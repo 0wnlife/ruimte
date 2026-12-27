@@ -6,6 +6,7 @@ import { isWithin } from '@adecore/utils/path';
 import { chatActivity, type ChatItem, type ChatTurnItem, type LaunchStatus } from '@ruimte/contracts';
 import { z } from 'zod';
 import { errorText } from '../error-text.ts';
+import type { TestLaunch, WorktreeFiles, WorktreeTestStore } from '../git/worktree-tests.ts';
 import type { OutboxWork, RunAfterSettleEntry } from '../outbox/outbox.ts';
 import type { LaunchRunner, WorktreeRun } from './runner.ts';
 import { LaunchError, type LaunchStore, type ResolvedLaunch } from './store.ts';
@@ -61,6 +62,8 @@ export interface AfterSettleDeps {
     chats: Pick<ChatCore, 'get' | 'isLoading' | 'loaded' | 'hasStored' | 'create' | 'deliverNote'>;
     launches: Pick<LaunchStore, 'inWorktree'>;
     runner: Pick<LaunchRunner, 'startIn' | 'ended'>;
+    /* How the runs went, per worktree, for who decides about a merge. */
+    tests: Pick<WorktreeTestStore, 'filesOf' | 'running' | 'waiting' | 'held' | 'ended' | 'lapsed'>;
     projectOf(chatId: string): string | null;
     /* Whether another machine gave this chat its task, which never starts a command of this machine's project on its own. */
     isPeerChat(chatId: string): boolean;
@@ -123,9 +126,10 @@ export class AfterSettleLaunches {
     }
 
     async handle(entry: RunAfterSettleEntry): Promise<OutboxOutcome> {
-        const { store, chats } = this.deps;
+        const { store, chats, tests } = this.deps;
         const { turnId, launchId, worktree } = entry.payload;
         const chatId = entry.target;
+        tests.lapsed(worktree);
         if (this.deps.isPeerChat(chatId)) {
             return;
         }
@@ -148,15 +152,20 @@ export class AfterSettleLaunches {
             chats.deliverNote(chatId, { noteId: `after-settle-${turnId}-${suffix}`, note: text, preamble });
         let resolved: ResolvedLaunch;
         let run: WorktreeRun;
+        let launch: TestLaunch;
+        let tested: WorktreeFiles | null;
         try {
             resolved = await this.deps.launches.inWorktree(entry.projectId, launchId, join(worktree, await this.deps.pathInRepo(folder)));
+            launch = { projectId: entry.projectId, launchId, name: resolved.launch.name };
             if (!resolved.approved) {
+                tests.held(worktree, launch);
                 await note(
                     'held',
                     `${resolved.launch.name} did not run in this worktree: it waits until a person approves its command and environment again in the launch menu.`
                 );
                 return;
             }
+            tested = await tests.filesOf(worktree);
             run = await this.deps.runner.startIn(resolved, worktree);
         } catch (e) {
             // The project or the machine is closing, and the entry runs once that is open again.
@@ -171,12 +180,19 @@ export class AfterSettleLaunches {
         const name = resolved.launch.name;
         if (run.outcome === 'running') {
             store.unmarkHandled(chatId);
+            tests.waiting(worktree, launch);
             await note('waits', `${name} is already running. It runs in this worktree once that ends, unless this chat takes another turn first.`);
             void (this.deps.runner.ended(entry.projectId, launchId) ?? Promise.resolve()).then(() => this.deps.wake(chatId));
             return 'wait';
         }
+        tests.running(worktree, launch);
+        const ended = run.ended.then((status) => {
+            tests.ended(worktree, launch, tested, status);
+
+            return status;
+        });
         await note('started', `${name} started in this worktree after this turn.`);
-        void run.ended
+        void ended
             .then((status) => note('ended', endedText(name, status), endedPreamble(name, launchId, status)))
             .catch((e: unknown) => console.error(`Noting how ${name} ended in ${chatId} failed:`, errorText(e)));
     }

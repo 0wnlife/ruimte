@@ -15,6 +15,7 @@ import { agentsWorkingIn, worktreeAgents } from '../git/worktree-agents.ts';
 import { checkoutHost, type CheckoutHost } from '../git/worktree-host.ts';
 import { WorktreeMerge } from '../git/worktree-merge.ts';
 import { WorktreeSets } from '../git/worktree-sets.ts';
+import type { WorktreeTestStore } from '../git/worktree-tests.ts';
 import type { Worktrees } from '../git/worktrees.ts';
 import { GitHubProvider } from '../hosts/providers/github/github-provider.ts';
 import { HostRegistry } from '../hosts/registry.ts';
@@ -23,6 +24,7 @@ import type { PeerLinks } from '../projects/peer-links.ts';
 import type { AgentWorkBundle } from './agent-work.ts';
 import type { AgentsBundle } from './agents.ts';
 import { cardPorts } from './card-ports.ts';
+import type { LaunchesBundle } from './launches.ts';
 import type { DaemonSeams } from './seams.ts';
 
 /* The folders of projects as files and as checkouts. */
@@ -36,6 +38,8 @@ export interface GitBundle {
     sets: WorktreeSets;
     /* The checkouts outside each project a person handed its agents. */
     addedFolders: AddedFolders;
+    /* How the launch after a worktree chat went, per worktree. */
+    tests: WorktreeTestStore;
     merges: WorktreeMerge;
     /* The cards in which an agent below Full access asks a person to let its merge run the repository's hooks. */
     mergeProposals: MergeProposals;
@@ -55,6 +59,7 @@ export function wireGit(
     machineHome: MachineHome,
     agents: AgentsBundle,
     work: AgentWorkBundle,
+    { worktreeTests: tests }: Pick<LaunchesBundle, 'worktreeTests'>,
     peers: PeerLinks,
     seams: Pick<DaemonSeams, 'clock' | 'git'>
 ): GitBundle {
@@ -84,6 +89,13 @@ export function wireGit(
             untrust: (path, branch) => peers.untrustFolder(path, branch)
         }
     });
+    worktrees.onRemoved((path) => tests.forget(path));
+    tests.onChange((path) => {
+        worktrees
+            .checkoutOf(path)
+            .then(({ main }) => worktrees.announce(main))
+            .catch((e: unknown) => console.warn(`Telling clients how the tests in ${path} went failed:`, errorText(e)));
+    });
     const merges = new WorktreeMerge(worktrees, agentsInWorktrees);
     const sets = new WorktreeSets(worktrees, agentsInWorktrees);
     const addedFolders = new AddedFolders({ home, worktreeFolder: () => worktrees.checkoutFolder() });
@@ -109,6 +121,7 @@ export function wireGit(
         worktrees,
         sets,
         addedFolders,
+        tests,
         merges,
         mergeProposals,
         checkouts: checkoutHost(worktrees, sets),

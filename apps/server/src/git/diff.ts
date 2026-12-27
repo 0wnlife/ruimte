@@ -11,7 +11,8 @@ import {
     type ChatCheckpointFile,
     type GitDiffFile,
     type GitDiffResult,
-    type GitDiffScope
+    type GitDiffScope,
+    type WorktreeSize
 } from '@ruimte/contracts';
 import { bestEffort } from '../best-effort.ts';
 import { addAll } from './add-all.ts';
@@ -159,6 +160,23 @@ export async function diffTrees(
     }
 
     return { files, truncated: counts.length > files.length };
+}
+
+/* How many files and lines differ between two trees, without the patches. */
+export async function sizeBetween(top: string, from: string, to: string): Promise<WorktreeSize | null> {
+    const numstat = await git(['diff', '--numstat', '-z', ...TREE_ARGS, from, to], top);
+
+    if (numstat === null) {
+        return null;
+    }
+
+    const files = parseNumstat(numstat);
+
+    return {
+        files: files.length,
+        added: files.reduce((sum, file) => sum + file.added, 0),
+        deleted: files.reduce((sum, file) => sum + file.deleted, 0)
+    };
 }
 
 function* patchBatches(files: ChatCheckpointFile[]): Generator<ChatCheckpointFile[]> {

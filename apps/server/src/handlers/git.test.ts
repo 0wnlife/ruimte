@@ -95,6 +95,25 @@ test('a bundle that cannot be removed when its client goes ends in no rejection,
     expect(await area.closed?.('phone', OWNER)).toBeUndefined();
 });
 
+test('git.worktree-list reads the tests of a worktree only for a client that has the work counted, as it is what costs git calls', async () => {
+    const replies: ServerFrame[] = [];
+    const dispatcher = new Dispatcher();
+    const worktree = { path: '/wt/lexer', branch: 'lexer' };
+    gitArea(
+        gitDepsWith({
+            worktrees: { list: async () => [worktree] } as never,
+            tests: { describeAll: async (listed) => listed.map((one) => ({ ...one, tests: {} })) }
+        })
+    ).handlers?.(dispatcher);
+    const client = { id: 'phone', closed: false, send: (frame: ServerFrame) => replies.push(frame) };
+
+    await dispatcher.handle(client, JSON.stringify({ id: 'a', type: 'git.worktree-list', payload: { repo: '/repo' } }));
+    await dispatcher.handle(client, JSON.stringify({ id: 'b', type: 'git.worktree-list', payload: { repo: '/repo', inspect: true } }));
+
+    expect(replies).toMatchObject([{ result: { worktrees: [worktree] } }, { result: { worktrees: [{ ...worktree, tests: {} }] } }]);
+    expect(JSON.stringify(replies[0])).not.toContain('tests');
+});
+
 test('git.worktree-list counts only the worktrees at the paths it names, and every one for a client that names none', async () => {
     const asked: unknown[] = [];
     const worktrees = {

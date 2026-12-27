@@ -1,5 +1,7 @@
+import { join } from 'node:path';
 import { checkCwd } from '../agent-calls/project-paths.ts';
 import { GitError, pathInRepo } from '../git/run.ts';
+import { WorktreeTestStore, gitWorktreeFiles } from '../git/worktree-tests.ts';
 import { AfterSettleLaunches } from '../launches/after-settle.ts';
 import type { LaunchHost } from '../launches/agent-host.ts';
 import { agentLaunches } from '../launches/agent-host.ts';
@@ -30,6 +32,8 @@ export interface LaunchesBundle {
     afterSettle: AfterSettleLaunches;
     /* The one launch a person chose to prepare a new worktree before the first chat in it starts. */
     beforeStart: BeforeStartLaunches;
+    /* How the launch after a worktree chat went, per worktree. */
+    worktreeTests: WorktreeTestStore;
 }
 
 interface LaunchesInput {
@@ -89,8 +93,31 @@ export function wireLaunches({ home, stores, agents, work, projects, later }: La
 
                 throw e;
             });
+    const worktreeTests = new WorktreeTestStore({
+        path: join(home, 'worktree-tests.json'),
+        files: gitWorktreeFiles(agents.checkpoints),
+        owed: (path, launchId) => stores.outbox.ofKind('run-after-settle').some(({ payload }) => payload.worktree === path && payload.launchId === launchId),
+        unapproved: async ({ projectId, launchId }, path) => {
+            if (work.afterSettleStore.choiceOf(projectId)?.launchId !== launchId) {
+                return false;
+            }
+
+            // A launch or project that is gone waits on nobody.
+            return await store.inWorktree(projectId, launchId, path).then(
+                (resolved) => !resolved.approved,
+                () => false
+            );
+        },
+        now: () => realClock.now()
+    });
+    store.subscribe('worktree-tests', (event) => {
+        if (event.event === 'launches.changed') {
+            worktreeTests.launchesChanged(event.payload.projectId);
+        }
+    });
     const afterSettle = new AfterSettleLaunches({
         store: work.afterSettleStore,
+        tests: worktreeTests,
         chats,
         launches: store,
         runner,
@@ -126,5 +153,5 @@ export function wireLaunches({ home, stores, agents, work, projects, later }: La
     agents.outboxLink.worker.handle('run-before-start', (entry) => beforeStart.handle(entry));
     stores.lifecycle.on('closed', (nodeId) => beforeStart.ended(nodeId));
 
-    return { store, runner, approvals, secretStore, agentHost, afterSettle, beforeStart };
+    return { store, runner, approvals, secretStore, agentHost, afterSettle, beforeStart, worktreeTests };
 }

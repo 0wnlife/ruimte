@@ -30,6 +30,7 @@ let peerChats: Set<string>;
 let finish: (status: Partial<LaunchStatus>) => void;
 let ended: Promise<LaunchStatus> | null;
 let woken: string[];
+let tested: string[];
 let settle: AfterSettleLaunches;
 
 function turn(id: string, state: 'running' | 'done' | 'aborted' | 'error', endedAt: number | null = 2_000): ChatItem {
@@ -57,6 +58,18 @@ function take(): Promise<LaunchStatus> {
 function deps(): AfterSettleDeps {
     return {
         store,
+        tests: {
+            filesOf: async () => {
+                tested.push(`files, ${started.length} started`);
+
+                return { commit: 'c1', tree: 't1' };
+            },
+            running: (path, { name }) => void tested.push(`running ${path} ${name}`),
+            waiting: (path) => void tested.push(`waiting ${path}`),
+            held: (path) => void tested.push(`held ${path}`),
+            lapsed: (path) => void tested.push(`lapsed ${path}`),
+            ended: (path, _launch, files, { exitCode }) => void tested.push(`ended ${path} ${files?.tree} ${exitCode}`)
+        },
         chats: {
             get: (chatId: string) => {
                 const found = chats.get(chatId);
@@ -135,6 +148,7 @@ beforeEach(async () => {
     finish = () => undefined;
     ended = null;
     woken = [];
+    tested = [];
     settle = new AfterSettleLaunches(deps());
 });
 
@@ -294,6 +308,25 @@ describe('running it', () => {
         });
     });
 
+    test('the worktree hears what ran on the files from before the start, and how it ended', async () => {
+        await settle.handle(await owed());
+        finish({ exitCode: 1 });
+        await flush();
+
+        expect(tested).toEqual([`lapsed ${WORKTREE}`, 'files, 0 started', `running ${WORKTREE} Run tests`, `ended ${WORKTREE} t1 1`]);
+    });
+
+    test('the worktree hears that its run waits for its turn, and once that no longer comes', async () => {
+        void take();
+        const entry = await owed();
+        await settle.handle(entry);
+        expect(tested.at(-1)).toBe(`waiting ${WORKTREE}`);
+
+        await choose(null);
+        await settle.handle(entry);
+        expect(tested.at(-1)).toBe(`lapsed ${WORKTREE}`);
+    });
+
     test('runs once per settled turn, across a restart too', async () => {
         const entry = await owed();
         await settle.handle(entry);
@@ -324,6 +357,7 @@ describe('running it', () => {
         await settle.handle(await owed());
         expect(started).toEqual([]);
         expect(notes.map((note) => note.noteId)).toEqual(['after-settle-turn-1-held']);
+        expect(tested.at(-1)).toBe(`held ${WORKTREE}`);
     });
 
     test('a task that will not start leaves the chat a note saying why', async () => {

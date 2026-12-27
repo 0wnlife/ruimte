@@ -29,6 +29,7 @@ import type { GitStatusWatcher } from '../git/status-watcher.ts';
 import { mergeBaseWith } from '../git/status.ts';
 import type { WorktreeMerge } from '../git/worktree-merge.ts';
 import type { WorktreeSets } from '../git/worktree-sets.ts';
+import type { WorktreeTestStore } from '../git/worktree-tests.ts';
 import type { Worktrees } from '../git/worktrees.ts';
 import type { OneShotPlace } from '../peer/worker/one-shot-place.ts';
 import type { ProviderRegistry } from '../providers/registry.ts';
@@ -39,6 +40,7 @@ import { sendEvent, type ClientConnection } from '../wire.ts';
 export interface GitDeps {
     worktrees: Worktrees;
     sets: WorktreeSets;
+    tests: Pick<WorktreeTestStore, 'describeAll'>;
     merges: WorktreeMerge;
     statuses: GitStatusWatcher;
     providers: ProviderRegistry;
@@ -102,8 +104,22 @@ export function gitArea(deps: GitDeps): Area {
 }
 
 function registerRequests(dispatcher: Dispatcher, deps: GitDeps): void {
-    const { worktrees, sets, merges, statuses, providers, machineHome, bundles, checkpoints, folderOf, untrusted, untrustFolder, oneShotPlace, textModels } =
-        deps;
+    const {
+        worktrees,
+        sets,
+        tests,
+        merges,
+        statuses,
+        providers,
+        machineHome,
+        bundles,
+        checkpoints,
+        folderOf,
+        untrusted,
+        untrustFolder,
+        oneShotPlace,
+        textModels
+    } = deps;
     // A checkout may hold the home, so what runs over all of it leaves the machine's state out and keeps the open folders.
     const leftOut: LeftOut = (top) => machineHome.stateWithin(top);
     const actions = new GitActions(leftOut);
@@ -135,12 +151,12 @@ function registerRequests(dispatcher: Dispatcher, deps: GitDeps): void {
     dispatcher.register('git.worktree-list', async (payload) => {
         await refuse(payload.repo);
 
-        return {
-            worktrees: await worktrees.list(payload.repo, {
-                inspect: payload.inspect === true,
-                ...(payload.paths === undefined ? {} : { paths: payload.paths })
-            })
-        };
+        const listed = await worktrees.list(payload.repo, {
+            inspect: payload.inspect === true,
+            ...(payload.paths === undefined ? {} : { paths: payload.paths })
+        });
+
+        return { worktrees: payload.inspect === true ? await tests.describeAll(listed) : listed };
     });
 
     dispatcher.register('git.worktree-remove', async (payload) => {
@@ -164,7 +180,9 @@ function registerRequests(dispatcher: Dispatcher, deps: GitDeps): void {
     dispatcher.register('git.worktreeSets', async (payload) => {
         await refuse(payload.folder);
 
-        return { sets: await sets.list(payload.folder) };
+        const listed = await sets.list(payload.folder);
+
+        return { sets: await Promise.all(listed.map(async (set) => ({ ...set, members: await tests.describeAll(set.members) }))) };
     });
 
     dispatcher.register('git.worktreeSetRemove', async (payload) => {

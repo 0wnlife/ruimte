@@ -1,8 +1,48 @@
 import { EmptySchema } from '@adecore/agent-contracts/protocol';
-import { WorktreeSchema, WorktreeWorkSchema } from '@adecore/agent-contracts/worktree';
+import { WorktreeSchema as BareWorktreeSchema, WorktreeWorkSchema } from '@adecore/agent-contracts/worktree';
 import { z } from 'zod';
 import { AgentKindSchema } from './agent.ts';
 import { BYTES_CHUNK_MAX } from './bytes.ts';
+
+/*
+ * How the launch a person chose to run after a worktree chat went in one worktree. Without `pending` and `result` it
+ * never ran there; a machine that keeps no results leaves the whole field out.
+ */
+export const WorktreeTestsSchema = z.object({
+    // A run that goes on, waits until the launch is done elsewhere, or waits until a person approves the launch.
+    pending: z.object({ state: z.enum(['running', 'waiting', 'approval']), launchId: z.string(), name: z.string() }).optional(),
+    // The last run that ended by itself; one that was stopped says nothing about the work.
+    result: z
+        .object({
+            launchId: z.string(),
+            name: z.string(),
+            exitCode: z.number().int(),
+            endedAt: z.number(),
+            // The commit that holds what the run ran on, or the one it stood on when it ran on uncommitted files.
+            commit: z.string(),
+            // The files differ from the ones the run ran on, with or without a new commit.
+            changed: z.boolean(),
+            // The commits made since; absent when only uncommitted files differ.
+            commitsSince: z.number().int().positive().optional()
+        })
+        .optional()
+});
+export type WorktreeTests = z.infer<typeof WorktreeTestsSchema>;
+
+/* How much a worktree changed since the branch it was made from, uncommitted and new files included. */
+export const WorktreeSizeSchema = z.object({
+    files: z.number().int().nonnegative(),
+    added: z.number().int().nonnegative(),
+    deleted: z.number().int().nonnegative()
+});
+export type WorktreeSize = z.infer<typeof WorktreeSizeSchema>;
+
+export const WorktreeSchema = BareWorktreeSchema.extend({
+    // Both only with `inspect` on the list, and never for one whose folder is gone.
+    tests: WorktreeTestsSchema.optional(),
+    size: WorktreeSizeSchema.optional()
+});
+export type Worktree = z.infer<typeof WorktreeSchema>;
 
 // Made under the app data dir when the branch has no worktree yet.
 export const WorktreeAddPayloadSchema = z.object({
@@ -68,7 +108,9 @@ export const WorktreeSetMemberSchema = z.object({
     // The worktree of the repository inside the set.
     path: z.string(),
     missing: z.boolean().optional(),
-    work: WorktreeWorkSchema.optional()
+    work: WorktreeWorkSchema.optional(),
+    tests: WorktreeTestsSchema.optional(),
+    size: WorktreeSizeSchema.optional()
 });
 export type WorktreeSetMember = z.infer<typeof WorktreeSetMemberSchema>;
 
@@ -724,7 +766,7 @@ export const WorktreeMergeResultSchema = GitActionResultSchema.extend({
 });
 export type WorktreeMergeResult = z.infer<typeof WorktreeMergeResultSchema>;
 
-export { WorktreeSchema, WorktreeWorkSchema, type Worktree, type WorktreeWork } from '@adecore/agent-contracts/worktree';
+export { WorktreeWorkSchema, type WorktreeWork } from '@adecore/agent-contracts/worktree';
 
 // Its own list, apart from the payload's: a newer machine may name a strategy an older client then leaves the card out for.
 export const MERGE_PROPOSAL_STRATEGIES = ['merge', 'squash', 'rebase'] as const;

@@ -10761,8 +10761,10 @@ public struct Worktree: Codable, Sendable, Equatable {
     public let `missing`: Bool?
     public let `locked`: Bool?
     public let `work`: WorktreeWork?
+    public let `tests`: WorktreeTests?
+    public let `size`: WorktreeSize?
 
-    public init(`path`: String, `branch`: String, `from`: WorktreeFrom? = nil, `projectId`: String? = nil, `nodeId`: String? = nil, `madeAt`: Double? = nil, `missing`: Bool? = nil, `locked`: Bool? = nil, `work`: WorktreeWork? = nil) {
+    public init(`path`: String, `branch`: String, `from`: WorktreeFrom? = nil, `projectId`: String? = nil, `nodeId`: String? = nil, `madeAt`: Double? = nil, `missing`: Bool? = nil, `locked`: Bool? = nil, `work`: WorktreeWork? = nil, `tests`: WorktreeTests? = nil, `size`: WorktreeSize? = nil) {
         self.`path` = `path`
         self.`branch` = `branch`
         self.`from` = `from`
@@ -10772,6 +10774,8 @@ public struct Worktree: Codable, Sendable, Equatable {
         self.`missing` = `missing`
         self.`locked` = `locked`
         self.`work` = `work`
+        self.`tests` = `tests`
+        self.`size` = `size`
     }
 
     public init(from decoder: Decoder) throws {
@@ -10785,6 +10789,8 @@ public struct Worktree: Codable, Sendable, Equatable {
         `missing` = try container.decodeIfPresent(Bool.self, forKey: .`missing`)
         `locked` = try container.decodeIfPresent(Bool.self, forKey: .`locked`)
         `work` = try container.decodeIfPresent(WorktreeWork.self, forKey: .`work`)
+        `tests` = try container.decodeIfPresent(WorktreeTests.self, forKey: .`tests`)
+        `size` = try container.decodeIfPresent(WorktreeSize.self, forKey: .`size`)
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -10798,6 +10804,8 @@ public struct Worktree: Codable, Sendable, Equatable {
         try container.encodeIfPresent(`missing`, forKey: .`missing`)
         try container.encodeIfPresent(`locked`, forKey: .`locked`)
         try container.encodeIfPresent(`work`, forKey: .`work`)
+        try container.encodeIfPresent(`tests`, forKey: .`tests`)
+        try container.encodeIfPresent(`size`, forKey: .`size`)
     }
 
     private enum CodingKeys: String, CodingKey {
@@ -10810,6 +10818,8 @@ public struct Worktree: Codable, Sendable, Equatable {
         case `missing` = "missing"
         case `locked` = "locked"
         case `work` = "work"
+        case `tests` = "tests"
+        case `size` = "size"
     }
 }
 
@@ -10879,6 +10889,155 @@ public struct WorktreeWork: Codable, Sendable, Equatable {
         case `ahead` = "ahead"
         case `operation` = "operation"
         case `behind` = "behind"
+    }
+}
+
+public struct WorktreeTests: Codable, Sendable, Equatable {
+    public let `pending`: WorktreeTestsPending?
+    public let `result`: WorktreeTestsResult?
+
+    public init(`pending`: WorktreeTestsPending? = nil, `result`: WorktreeTestsResult? = nil) {
+        self.`pending` = `pending`
+        self.`result` = `result`
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        `pending` = try container.decodeIfPresent(WorktreeTestsPending.self, forKey: .`pending`)
+        `result` = try container.decodeIfPresent(WorktreeTestsResult.self, forKey: .`result`)
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encodeIfPresent(`pending`, forKey: .`pending`)
+        try container.encodeIfPresent(`result`, forKey: .`result`)
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case `pending` = "pending"
+        case `result` = "result"
+    }
+}
+
+public struct WorktreeTestsPending: Codable, Sendable, Equatable {
+    public let `state`: WorktreeTestsPendingState
+    public let `launchId`: String
+    public let `name`: String
+
+    public init(`state`: WorktreeTestsPendingState, `launchId`: String, `name`: String) {
+        self.`state` = `state`
+        self.`launchId` = `launchId`
+        self.`name` = `name`
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        `state` = try container.decode(WorktreeTestsPendingState.self, forKey: .`state`)
+        `launchId` = try container.decode(String.self, forKey: .`launchId`)
+        `name` = try container.decode(String.self, forKey: .`name`)
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(`state`, forKey: .`state`)
+        try container.encode(`launchId`, forKey: .`launchId`)
+        try container.encode(`name`, forKey: .`name`)
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case `state` = "state"
+        case `launchId` = "launchId"
+        case `name` = "name"
+    }
+}
+
+public enum WorktreeTestsPendingState: String, CaseIterable, Codable, Sendable, Equatable {
+    case `running` = "running"
+    case `waiting` = "waiting"
+    case `approval` = "approval"
+}
+
+public struct WorktreeTestsResult: Codable, Sendable, Equatable {
+    public let `launchId`: String
+    public let `name`: String
+    public let `exitCode`: Int64
+    public let `endedAt`: Double
+    public let `commit`: String
+    public let `changed`: Bool
+    public let `commitsSince`: Int64?
+
+    public init(`launchId`: String, `name`: String, `exitCode`: Int64, `endedAt`: Double, `commit`: String, `changed`: Bool, `commitsSince`: Int64? = nil) {
+        self.`launchId` = `launchId`
+        self.`name` = `name`
+        self.`exitCode` = `exitCode`
+        self.`endedAt` = `endedAt`
+        self.`commit` = `commit`
+        self.`changed` = `changed`
+        self.`commitsSince` = `commitsSince`
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        `launchId` = try container.decode(String.self, forKey: .`launchId`)
+        `name` = try container.decode(String.self, forKey: .`name`)
+        `exitCode` = try container.decode(Int64.self, forKey: .`exitCode`)
+        `endedAt` = try container.decode(Double.self, forKey: .`endedAt`)
+        `commit` = try container.decode(String.self, forKey: .`commit`)
+        `changed` = try container.decode(Bool.self, forKey: .`changed`)
+        `commitsSince` = try container.decodeIfPresent(Int64.self, forKey: .`commitsSince`)
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(`launchId`, forKey: .`launchId`)
+        try container.encode(`name`, forKey: .`name`)
+        try container.encode(`exitCode`, forKey: .`exitCode`)
+        try container.encode(`endedAt`, forKey: .`endedAt`)
+        try container.encode(`commit`, forKey: .`commit`)
+        try container.encode(`changed`, forKey: .`changed`)
+        try container.encodeIfPresent(`commitsSince`, forKey: .`commitsSince`)
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case `launchId` = "launchId"
+        case `name` = "name"
+        case `exitCode` = "exitCode"
+        case `endedAt` = "endedAt"
+        case `commit` = "commit"
+        case `changed` = "changed"
+        case `commitsSince` = "commitsSince"
+    }
+}
+
+public struct WorktreeSize: Codable, Sendable, Equatable {
+    public let `files`: Int64
+    public let `added`: Int64
+    public let `deleted`: Int64
+
+    public init(`files`: Int64, `added`: Int64, `deleted`: Int64) {
+        self.`files` = `files`
+        self.`added` = `added`
+        self.`deleted` = `deleted`
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        `files` = try container.decode(Int64.self, forKey: .`files`)
+        `added` = try container.decode(Int64.self, forKey: .`added`)
+        `deleted` = try container.decode(Int64.self, forKey: .`deleted`)
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(`files`, forKey: .`files`)
+        try container.encode(`added`, forKey: .`added`)
+        try container.encode(`deleted`, forKey: .`deleted`)
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case `files` = "files"
+        case `added` = "added"
+        case `deleted` = "deleted"
     }
 }
 

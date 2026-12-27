@@ -331,6 +331,7 @@ export function gitDeps({ machine, providers, projects, git, agents }: AreaInput
     return {
         worktrees: git.worktrees,
         sets: git.sets,
+        tests: git.tests,
         merges: git.merges,
         statuses: git.statuses,
         providers: providers.providers,

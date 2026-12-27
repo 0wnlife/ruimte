@@ -1450,6 +1450,13 @@
     "request.git.status.result #/properties/operation": ["cherry-pick", "merge", "rebase", "revert"],
     "request.git.watch.result #/properties/status/properties/files/items/properties/state": ["conflicted", "staged", "unstaged", "untracked"],
     "request.git.watch.result #/properties/status/properties/operation": ["cherry-pick", "merge", "rebase", "revert"],
+    "request.git.worktree-add.result #/properties/worktree/properties/tests/properties/pending/properties/state": ["approval", "running", "waiting"],
+    "request.git.worktree-list.result #/properties/worktrees/items/properties/tests/properties/pending/properties/state": ["approval", "running", "waiting"],
+    "request.git.worktreeSets.result #/properties/sets/items/properties/members/items/properties/tests/properties/pending/properties/state": [
+        "approval",
+        "running",
+        "waiting"
+    ],
     "request.language.install.result #/properties/status/properties/sidecars/items/properties/state": ["crashed", "idle", "ready", "starting"],
     "request.language.install.result #/properties/status/properties/state": [
         "crashed",

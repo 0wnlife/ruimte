@@ -53449,6 +53449,98 @@
               "untracked",
               "ahead"
             ]
+          },
+          "tests": {
+            "type": "object",
+            "properties": {
+              "pending": {
+                "type": "object",
+                "properties": {
+                  "state": {
+                    "type": "string",
+                    "enum": [
+                      "running",
+                      "waiting",
+                      "approval"
+                    ]
+                  },
+                  "launchId": {
+                    "type": "string"
+                  },
+                  "name": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "state",
+                  "launchId",
+                  "name"
+                ]
+              },
+              "result": {
+                "type": "object",
+                "properties": {
+                  "launchId": {
+                    "type": "string"
+                  },
+                  "name": {
+                    "type": "string"
+                  },
+                  "exitCode": {
+                    "type": "integer",
+                    "minimum": -9007199254740991,
+                    "maximum": 9007199254740991
+                  },
+                  "endedAt": {
+                    "type": "number"
+                  },
+                  "commit": {
+                    "type": "string"
+                  },
+                  "changed": {
+                    "type": "boolean"
+                  },
+                  "commitsSince": {
+                    "type": "integer",
+                    "exclusiveMinimum": 0,
+                    "maximum": 9007199254740991
+                  }
+                },
+                "required": [
+                  "launchId",
+                  "name",
+                  "exitCode",
+                  "endedAt",
+                  "commit",
+                  "changed"
+                ]
+              }
+            }
+          },
+          "size": {
+            "type": "object",
+            "properties": {
+              "files": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 9007199254740991
+              },
+              "added": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 9007199254740991
+              },
+              "deleted": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 9007199254740991
+              }
+            },
+            "required": [
+              "files",
+              "added",
+              "deleted"
+            ]
           }
         },
         "required": [
@@ -53568,6 +53660,98 @@
                 "changed",
                 "untracked",
                 "ahead"
+              ]
+            },
+            "tests": {
+              "type": "object",
+              "properties": {
+                "pending": {
+                  "type": "object",
+                  "properties": {
+                    "state": {
+                      "type": "string",
+                      "enum": [
+                        "running",
+                        "waiting",
+                        "approval"
+                      ]
+                    },
+                    "launchId": {
+                      "type": "string"
+                    },
+                    "name": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "state",
+                    "launchId",
+                    "name"
+                  ]
+                },
+                "result": {
+                  "type": "object",
+                  "properties": {
+                    "launchId": {
+                      "type": "string"
+                    },
+                    "name": {
+                      "type": "string"
+                    },
+                    "exitCode": {
+                      "type": "integer",
+                      "minimum": -9007199254740991,
+                      "maximum": 9007199254740991
+                    },
+                    "endedAt": {
+                      "type": "number"
+                    },
+                    "commit": {
+                      "type": "string"
+                    },
+                    "changed": {
+                      "type": "boolean"
+                    },
+                    "commitsSince": {
+                      "type": "integer",
+                      "exclusiveMinimum": 0,
+                      "maximum": 9007199254740991
+                    }
+                  },
+                  "required": [
+                    "launchId",
+                    "name",
+                    "exitCode",
+                    "endedAt",
+                    "commit",
+                    "changed"
+                  ]
+                }
+              }
+            },
+            "size": {
+              "type": "object",
+              "properties": {
+                "files": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991
+                },
+                "added": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991
+                },
+                "deleted": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991
+                }
+              },
+              "required": [
+                "files",
+                "added",
+                "deleted"
               ]
             }
           },
@@ -53839,6 +54023,98 @@
                       "changed",
                       "untracked",
                       "ahead"
+                    ]
+                  },
+                  "tests": {
+                    "type": "object",
+                    "properties": {
+                      "pending": {
+                        "type": "object",
+                        "properties": {
+                          "state": {
+                            "type": "string",
+                            "enum": [
+                              "running",
+                              "waiting",
+                              "approval"
+                            ]
+                          },
+                          "launchId": {
+                            "type": "string"
+                          },
+                          "name": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "state",
+                          "launchId",
+                          "name"
+                        ]
+                      },
+                      "result": {
+                        "type": "object",
+                        "properties": {
+                          "launchId": {
+                            "type": "string"
+                          },
+                          "name": {
+                            "type": "string"
+                          },
+                          "exitCode": {
+                            "type": "integer",
+                            "minimum": -9007199254740991,
+                            "maximum": 9007199254740991
+                          },
+                          "endedAt": {
+                            "type": "number"
+                          },
+                          "commit": {
+                            "type": "string"
+                          },
+                          "changed": {
+                            "type": "boolean"
+                          },
+                          "commitsSince": {
+                            "type": "integer",
+                            "exclusiveMinimum": 0,
+                            "maximum": 9007199254740991
+                          }
+                        },
+                        "required": [
+                          "launchId",
+                          "name",
+                          "exitCode",
+                          "endedAt",
+                          "commit",
+                          "changed"
+                        ]
+                      }
+                    }
+                  },
+                  "size": {
+                    "type": "object",
+                    "properties": {
+                      "files": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 9007199254740991
+                      },
+                      "added": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 9007199254740991
+                      },
+                      "deleted": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 9007199254740991
+                      }
+                    },
+                    "required": [
+                      "files",
+                      "added",
+                      "deleted"
                     ]
                   }
                 },

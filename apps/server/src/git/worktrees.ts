@@ -181,6 +181,7 @@ export class Worktrees {
     private readonly listRepos: (folder: string) => Promise<GitReposResult>;
     readonly sets: WorktreeSetRegister;
     private readonly sinks = new ClientSinks();
+    private readonly removed = new Set<(path: string) => void>();
     // One removal at a time per repository, so two clients never inspect the same worktree against each other's half-done work.
     private readonly locks = new KeyedSerializer();
     // One per repository, since a register only makes the writes of its own instance wait for each other.
@@ -214,6 +215,11 @@ export class Worktrees {
 
     subscribe(clientId: string, sink: SessionSink): () => void {
         return this.sinks.subscribe(clientId, sink);
+    }
+
+    /* Hears the path of every worktree this daemon removed, for what is kept about it elsewhere. */
+    onRemoved(listener: (path: string) => void): void {
+        this.removed.add(listener);
     }
 
     /* The repositories of a project folder as the git panel lists them; empty when it holds none. */
@@ -686,6 +692,7 @@ export class Worktrees {
             await this.registerOf(main).delete(key);
         }
         await rm(join(this.checkpointsRoot, checkpointIndexFile(entry?.path ?? resolve(path))), { force: true });
+        this.removed.forEach((listener) => listener(entry?.path ?? resolve(path)));
         this.announce(main);
         return result;
     }
