@@ -432,7 +432,21 @@ describe('checkLog', () => {
         const { provider, calls } = recorded({ 'api repos/owner/app/actions/jobs/22/logs': { stdout: log } });
 
         expect(await provider.checkLog(REPO, check, 2)).toEqual({ log: 'two\nthree', cut: true });
-        expect(calls).toEqual([['api', 'repos/owner/app/actions/jobs/22/logs']]);
+        expect(calls).toEqual([['api', 'repos/owner/app/actions/jobs/22/logs', '--allow-escape-sequences']]);
+    });
+
+    test('reads the log from a gh that does not know the flag for colors', async () => {
+        const calls: string[][] = [];
+        const provider = new GitHubProvider(async (args) => {
+            calls.push(args);
+
+            return args.includes('--allow-escape-sequences')
+                ? { code: 1, stdout: '', stderr: 'unknown flag: --allow-escape-sequences\n\nUsage:  gh api <endpoint> [flags]\n' }
+                : { code: 0, stdout: 'one\ntwo\n', stderr: '' };
+        });
+
+        expect(await provider.checkLog(REPO, check)).toEqual({ log: 'one\ntwo', cut: false });
+        expect(calls).toHaveLength(2);
     });
 
     test('asks gh to keep only the end of a long log while it streams, and reads a full end as cut', async () => {

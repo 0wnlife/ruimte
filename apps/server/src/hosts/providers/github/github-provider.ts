@@ -328,7 +328,7 @@ export class GitHubProvider implements HostProvider {
             );
         }
 
-        const raw = await this.gh(['api', `repos/${repo.locator}/actions/jobs/${job}/logs`], repo.path, { keepTail: LOG_READ_CHARS });
+        const raw = await this.jobLog(repo, job);
         // A log that filled what was kept starts with a line cut in half, and had more before it.
         const read = raw.length >= LOG_READ_CHARS;
         const lines = stripVTControlCharacters(read ? raw.slice(raw.indexOf('\n') + 1) : raw)
@@ -350,6 +350,22 @@ export class GitHubProvider implements HostProvider {
         }
 
         return { log, cut };
+    }
+
+    /* A newer gh refuses to print a colored log unless told to, and an older one does not know the flag and prints it as it is. */
+    private async jobLog(repo: HostCheckout, job: string): Promise<string> {
+        const args = ['api', `repos/${repo.locator}/actions/jobs/${job}/logs`];
+        const options = { keepTail: LOG_READ_CHARS };
+
+        try {
+            return await this.gh([...args, '--allow-escape-sequences'], repo.path, options);
+        } catch (e) {
+            if (e instanceof HostError && e.message.startsWith('unknown flag: --allow-escape-sequences')) {
+                return await this.gh(args, repo.path, options);
+            }
+
+            throw e;
+        }
     }
 
     private async search<Item>(

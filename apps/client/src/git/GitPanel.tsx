@@ -771,7 +771,9 @@ export function GitPanel() {
                             return change === null ? null : (
                                 <div key={checkout.path} className="flex shrink-0 items-center gap-2 border-b border-border px-3 py-1.5 text-xs">
                                     {named && <span className="shrink-0 text-text-muted">{checkout.label}</span>}
-                                    <PullRequestButton change={change} cwd={checkout.path} detailed />
+                                    <div className="flex min-w-0 grow">
+                                        <PullRequestButton change={change} cwd={checkout.path} detailed />
+                                    </div>
                                 </div>
                             );
                         })}
