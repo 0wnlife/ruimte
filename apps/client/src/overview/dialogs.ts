@@ -3,7 +3,7 @@ import { useAttentionQueue } from '@/attention/queue';
 import type { DialogContribution } from '@/registry/dialogs';
 
 const AttentionQueue = lazyDialog(
-    () => import('@/attention/AttentionQueue'),
+    () => import('@/overview/AttentionQueue'),
     'AttentionQueue',
     useAttentionQueue,
     (state) => state.projectKey !== null

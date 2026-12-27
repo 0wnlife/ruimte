@@ -20,7 +20,7 @@ import { remoteEndpoint } from '../../testing/fake-link';
 import { connectFakeMachine, FakeMachine } from '../../testing/fake-machine';
 import { openFakeWorkspace, type FakeWorkspace } from '../../testing/fake-workspace';
 import { emptyCanvas } from '../../testing/project-fixtures';
-import { closeAttentionQueue } from './queue';
+import { closeAttentionQueue } from '../attention/queue';
 
 const NOW = Date.UTC(2026, 9, 30, 10);
 const REMOTE = 'queue-remote-machine';
@@ -225,7 +225,7 @@ describe('the attention queue', () => {
                 'Working1',
                 'Finished1'
             ]);
-            expect(titles.map((row) => row.querySelector('span')!.textContent)).toEqual([
+            expect(titles.map((row) => row.querySelector('.truncate')!.textContent)).toEqual([
                 'Database choice',
                 'Broken build',
                 'Quiet run',
