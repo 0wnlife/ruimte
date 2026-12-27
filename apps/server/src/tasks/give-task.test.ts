@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { ManualClock } from '@adecore/agents/testing';
-import type { ChatSubagentItem, ChatTurnItem, Task } from '@ruimte/contracts';
+import { isCanvasView, standaloneOf, type ChatSubagentItem, type ChatTurnItem, type ProjectCanvasView, type Task } from '@ruimte/contracts';
 import { leadIdle } from '../chat/lead-chat-test-helpers.ts';
 import type { ProjectStore } from '../projects/project-store.ts';
 import { canvasContent } from '../testing/canvas-content.ts';
@@ -59,6 +59,78 @@ async function give(daemon: TestDaemon, childId: string, input: Record<string, u
 function taskOf(daemon: TestDaemon, taskId: string): Task {
     return daemon.tasks.get(taskId)!;
 }
+
+describe('a follow-up task for a chat that stands on no canvas', () => {
+    async function followedUp(daemon: TestDaemon, childId: string): Promise<void> {
+        const { lines, taskId } = await give(daemon, childId, { prompt: 'check the colors' });
+        expect(lines[0]).toBe(`task\t${taskId}\t${childId}\tnow`);
+
+        await daemon.until(() => taskOf(daemon, taskId).wake === 'sent');
+        await daemon.worker.settled();
+        expect(taskOf(daemon, taskId).result?.text).toContain('check the colors');
+        expect(turnsFor(daemon, 'chat-lead', taskId)).toHaveLength(1);
+    }
+
+    /* The lead with a line to a design on its canvas, whose first chat is the person's. */
+    async function withDesign(daemon: TestDaemon): Promise<void> {
+        await store.mutate(projectId, (content) => {
+            const main = content.views.find((view): view is ProjectCanvasView => isCanvasView(view))!;
+            const design = { id: 'design-1', kind: 'design', title: 'Board', x: 1200, y: 0, w: 560, h: 640, provider: 'claude', path: 'board' } as const;
+            const edge = { id: 'edge-1', from: 'chat-lead', to: 'design-1' };
+
+            return {
+                content: { ...content, views: [{ ...main, nodes: [...main.nodes, design], edges: [...main.edges, edge] }] },
+                result: undefined
+            };
+        });
+        await leadIdle(daemon, folder);
+    }
+
+    test('reaches the chat the lead opened in a design with a task', async () => {
+        const daemon = await boot();
+        await withDesign(daemon);
+        const [line] = await invokeTool(daemon, 'chat-lead', 'agent_start', { cli: 'claude', view: 'design-1', task: 'Header', prompt: 'a header' });
+        const [childId = '', , , , , first = ''] = line!.split('\t');
+        await daemon.until(() => taskOf(daemon, first).wake === 'sent');
+        await daemon.worker.settled();
+
+        await followedUp(daemon, childId);
+    });
+
+    test('reaches an agent whose node a person made a view of its own', async () => {
+        const daemon = await boot();
+        await leadIdle(daemon, folder);
+        const childId = await opened(daemon, 'look around');
+        await daemon.until(() => turnsOf(daemon, childId).some((turn) => turn.state === 'done'));
+        await store.mutate(projectId, (content) => {
+            const main = content.views.find((view): view is ProjectCanvasView => isCanvasView(view))!;
+            const node = main.nodes.find((candidate) => candidate.id === childId)!;
+            const canvas = {
+                ...main,
+                nodes: main.nodes.filter((candidate) => candidate !== node),
+                edges: main.edges.filter((edge) => edge.from !== childId && edge.to !== childId)
+            };
+
+            return {
+                content: { ...content, views: [canvas, { kind: 'chat', id: childId, name: node.title, node: standaloneOf(node) }] },
+                result: undefined
+            };
+        });
+
+        await followedUp(daemon, childId);
+    });
+
+    test("never reaches a design's chat the lead did not open, and the refusal lists the one it did", async () => {
+        const daemon = await boot();
+        await withDesign(daemon);
+        const [line] = await invokeTool(daemon, 'chat-lead', 'agent_start', { cli: 'claude', view: 'design-1', title: 'Header', prompt: 'a header' });
+        const childId = line!.split('\t')[0]!;
+        const { lines } = await give(daemon, 'design-1', { prompt: 'check the colors' });
+
+        expect(lines[0]).toStartWith('refused\tnot-yours\t');
+        expect(lines[1]).toBe(`node\t${childId}\tchat\tHeader`);
+    });
+});
 
 describe('a task given to an agent that is already open', () => {
     test('runs in a turn of its own and wakes the chat that gave it exactly once', async () => {
