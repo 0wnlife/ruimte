@@ -100,6 +100,7 @@ Nothing is captured unless somebody asks. `view` goes past the queue of the agen
 
 - One display of 1920 by 1080 serves every agent. It exists from the first window until three seconds after the last one left.
 - It hangs off the bottom right corner of the rightmost screen, so the pointer does not slide onto it. The helper names the place of every real screen in the same change, and takes the display away again when one of them moved.
+- An app pulls a window that sticks out past the edge of a screen back in whenever a screen comes or goes. The helper puts such a window back within a second and a half, when the display opens and when it closes (`StrayWindows.swift`). When the helper quits with the display still open, nobody does.
 - A later window of an app the agent started follows. macOS opens it on the person's screen first, so it shows there for a moment.
 - `moved-windows.json` holds where each window stood, written before it moves. A helper that starts puts back what an earlier run left. A window goes home when the session of its agent ends, at a take-over, when the person brings the app forward and when the helper quits. An app that hangs keeps its window there, and the helper tries again every five seconds.
 - `doctor` answers `agentScreen` with `available` and a `problem`: `shared-spaces` while "Displays have separate Spaces" is off, or `unsupported` when macOS lacks the classes.
