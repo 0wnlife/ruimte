@@ -5,7 +5,6 @@ import {
     PUSH_NOTIFY_DEFAULT,
     chatWaitAsk,
     clipText,
-    pushWaitText,
     quietState,
     scheduledWakeupAt,
     terminalWaitAsk,
@@ -43,6 +42,7 @@ import { limitBody, limitKey, limitWindow, type LimitContext } from './limit-ale
 import { processAlertBody } from './process-alert.ts';
 import { QuietHold, type QuietRelease, type WithheldAlert } from './quiet-hold.ts';
 import type { SnoozeChange } from './snoozes.ts';
+import { waitText, type WaitCard } from './wait-text.ts';
 
 interface PushServiceOptions {
     auth: AuthStore;
@@ -61,6 +61,9 @@ interface PushServiceOptions {
     snoozes?: Snoozes;
     schedule?: (delayMs: number, run: () => void) => () => void;
     limitContext?: (chatId: string) => LimitContext | null;
+
+    /* The cards of Ruimte's own that hold a chat, which its requests do not name. */
+    cardsOf?: (chatId: string) => readonly WaitCard[];
 
     clock?: Clock;
 }
@@ -124,12 +127,14 @@ interface NodeState {
     startedAt: number;
     ask: WaitAsk | null;
 
+    /* When the oldest request was raised, which orders it among the cards; 0 for a terminal, which has none. */
+    askedAt: number;
+
     /* The limit the chat's latest state reports, so a chat that waits on a limit alert can be checked against it. */
     limit: ChatLimit | null;
 }
 
 const TITLE_MAX = 160;
-const NEEDS_YOU_BODY = 'The agent needs your attention.';
 const BODY_MAX = 500;
 const REASON_MAX = 250;
 /* How long a client's report of a person at it holds; the client renews it well within that. */
@@ -366,7 +371,11 @@ export class PushService {
             if (chat.type === 'info') {
                 const { info } = chat;
                 const limit = info.limit ? { limit: info.limit, provider: info.provider, account: info.account ?? info.provider } : null;
-                this.status('chat', chatId, info.status, info.suggestedTitle ?? 'Agent', chatWaitAsk(info.requests), limit, holdsMonitor(info));
+                this.status('chat', chatId, info.status, info.suggestedTitle ?? 'Agent', chatWaitAsk(info.requests), {
+                    askedAt: info.requests?.[0]?.createdAt ?? 0,
+                    limit,
+                    monitor: holdsMonitor(info)
+                });
             } else if (chat.type === 'item' && chat.item.kind === 'turn' && chat.item.state === 'running') {
                 // Every turn opens with `deliveryPending` until the CLI acknowledges its prompt; of the agent's own, only a wake does.
                 if (chat.item.deliveryPending === true) {
@@ -434,15 +443,14 @@ export class PushService {
         status: AgentStatus,
         title: string,
         ask: WaitAsk | null,
-        limit: ChatLimit | null = null,
-        monitor = false
+        { askedAt, limit, monitor }: { askedAt: number; limit: ChatLimit | null; monitor: boolean } = { askedAt: 0, limit: null, monitor: false }
     ): void {
         title = this.titleOf(nodeId, title);
         this.options.snoozes?.noteStatus(nodeId, status === 'needs-you');
         const previous = this.nodes.get(nodeId);
         const turnStarts = status === 'running' && previous?.status !== 'running' && previous?.status !== 'needs-you';
         const startedAt = turnStarts ? this.now() : (previous?.startedAt ?? this.now());
-        this.nodes.set(nodeId, { target, status, title, startedAt, ask, limit });
+        this.nodes.set(nodeId, { target, status, title, startedAt, ask, askedAt, limit });
         this.noteMonitor(nodeId, status, turnStarts, monitor);
         this.synchronizeActivities();
         if (status === previous?.status) {
@@ -588,8 +596,7 @@ export class PushService {
             // The pulsar worker refuses an envelope older than `PUSH_MAX_AGE_MS`, so a release goes out as issued now.
             const issuedAt = this.reissue(alert);
             const fresh = {
-                ...content,
-                ...(alert.wait ? { body: clipText(this.waitBody(content.nodeId), BODY_MAX) } : {}),
+                ...this.worded(content, alert.wait),
                 expiresAt: issuedAt + (content.kind === 'approval' ? PUSH_APPROVAL_MAX_AGE_MS : PUSH_MAX_AGE_MS)
             };
 
@@ -762,9 +769,14 @@ export class PushService {
     }
 
     private waitBody(nodeId: string): string {
-        const ask = this.nodes.get(nodeId)?.ask;
+        const node = this.nodes.get(nodeId);
 
-        return ask ? pushWaitText(ask) : NEEDS_YOU_BODY;
+        return waitText(node?.ask ?? null, node?.askedAt ?? 0, this.options.cardsOf?.(nodeId) ?? []);
+    }
+
+    /* What an alert says as it goes out: a card holds its chat before it stands, and what waits may have changed since. */
+    private worded(content: PushAlertContent, wait: boolean | undefined): PushAlertContent {
+        return wait ? { ...content, body: clipText(this.waitBody(content.nodeId), BODY_MAX) } : content;
     }
 
     private attentionContent(target: PushAlertContent['target'], nodeId: string, title: string, body: string): PushAlertContent {
@@ -954,7 +966,7 @@ export class PushService {
 
     private dispatch(alert: Omit<HeldAlert, 'dueAt'>): void {
         if (!this.present()) {
-            this.queueAlert(() => this.deliverAlert(alert.content, alert.issuedAt, alert.preference, alert.ledger, alert));
+            this.queueAlert(() => this.deliverAlert(this.worded(alert.content, alert.wait), alert.issuedAt, alert.preference, alert.ledger, alert));
             return;
         }
         this.held.push({ ...alert, dueAt: this.now() + holdMs(alert.content) });
@@ -984,7 +996,7 @@ export class PushService {
         const due = present ? this.held.filter((alert) => alert.dueAt <= now) : this.held;
         this.held = present ? this.held.filter((alert) => alert.dueAt > now) : [];
         for (const alert of due) {
-            const content = alert.wait ? { ...alert.content, body: clipText(this.waitBody(alert.content.nodeId), BODY_MAX) } : alert.content;
+            const content = this.worded(alert.content, alert.wait);
             if (
                 (present && !alert.ledger) ||
                 (this.snoozed(content.nodeId) && !alert.asked) ||

@@ -36,6 +36,7 @@ import { pushArea } from '../handlers/push.ts';
 import { makeHarness } from '../sessions/test-helpers.ts';
 import { PushService } from './service.ts';
 import { SnoozeStore } from './snoozes.ts';
+import type { WaitCard } from './wait-text.ts';
 
 const machine = generateKeyPair();
 const recipient = generateKeyPairSync('x25519');
@@ -393,6 +394,54 @@ describe('what a wait says on the phone', () => {
         service.consume(chatInfo('needs-you', { requests: [question, approval] }));
         await service.settled();
         expect(alertBodies()).toEqual(['Asks a question, and 1 more']);
+    });
+
+    for (const [card, body] of [
+        [{ kind: 'merge', hooks: 2 }, 'Wants to merge, runs 2 hooks'],
+        [{ kind: 'merge', hooks: 1 }, 'Wants to merge, runs 1 hook'],
+        [{ kind: 'launch' }, 'Wants to start a launch'],
+        [{ kind: 'secret' }, 'Asks for a secret'],
+        [{ kind: 'tunnel', action: 'add' }, 'Wants to open a public address'],
+        [{ kind: 'tunnel', action: 'remove' }, 'Wants to change a tunnel'],
+        [{ kind: 'project' }, 'Suggests a project']
+    ] as const) {
+        test(`a ${card.kind} card says "${body}"`, async () => {
+            const cards: WaitCard[] = [];
+
+            service = openPush({ cardsOf: (chatId) => (chatId === 'node' ? cards : []), titleFor: () => 'Release plan' });
+            service.consume(chatInfo('running'));
+            service.consume(chatInfo('needs-you'));
+            // A merge, a tunnel and a launch hold the chat a step before their card stands.
+            cards.push({ ...card, createdAt: NOW });
+            await service.settled();
+
+            expect(pushes.filter((push) => push.pushType === 'alert').map(decrypt)).toMatchObject([
+                { kind: 'attention', title: 'Release plan', body, event: 'question' }
+            ]);
+        });
+    }
+
+    test('the oldest of a request and the cards leads, and the rest is counted', async () => {
+        const request: ChatRequestSummary = {
+            requestId: 'question',
+            itemId: 'question',
+            kind: 'question',
+            createdAt: NOW,
+            question: { questions: [{ id: 'q', header: 'Database', question: 'Which customer database?', choices: [], multiSelect: false }] }
+        };
+        const later: WaitCard[] = [
+            { kind: 'secret', createdAt: NOW + 2 },
+            { kind: 'launch', createdAt: NOW + 1 }
+        ];
+
+        for (const cards of [later, [{ kind: 'secret', createdAt: NOW - 1 }, ...later.slice(1)] as WaitCard[]]) {
+            service = openPush({ cardsOf: () => cards });
+            service.consume(chatInfo('running'));
+            service.consume(chatInfo('needs-you', { requests: [request] }));
+            await service.settled();
+        }
+
+        expect(alertBodies()).toEqual(['Asks a question, and 2 more', 'Asks for a secret, and 2 more']);
     });
 });
 
