@@ -42,6 +42,7 @@
     "failed": {
         "title": "{{name}} is gestopt",
         "description": "Exitcode {{code}} na {{duration}}",
+        "descriptionInWorktree": "Exitcode {{code}} na {{duration}} in de worktree {{worktree}}",
         "again": "Herstarten"
     },
     "startFailed": "Kon {{name}} niet starten",
@@ -160,6 +161,14 @@
         "approve": "{{name}} opnieuw goedkeuren voor worktrees",
         "inWorktree": "in {{name}}",
         "failed": "Kon niet kiezen wat er draait als een worktree-chat klaar is"
+    },
+    "worktrees": {
+        "running": "In worktrees",
+        "run": "{{name}} in {{worktree}}",
+        "approve": "Goedkeuren voor worktrees",
+        "approved": "goedgekeurd",
+        "description": "Agents mogen een goedgekeurde launch in hun eigen worktree starten. Na een wijziging keur je hem opnieuw goed.",
+        "failed": "Kon {{name}} niet goedkeuren voor worktrees"
     },
     "device": {
         "show": "Apparaat tonen",

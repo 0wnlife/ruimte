@@ -79,10 +79,12 @@
     },
     "launchApproval": {
         "heading": "Run {{name}} on this machine?",
+        "headingInWorktree": "Run {{name}} in the worktree {{worktree}}?",
         "headingUnnamed": "Run this launch on this machine?",
         "body": "It runs only once you approve it:",
         "group": "{{name}} starts these once you approve them:",
         "again": "A change to a command, folder or variable asks again.",
+        "everyWorktree": "Agents may then start it in every worktree of this project. A change to a command, folder or variable asks again.",
         "changed": "{{name}} changed since this card asked. Start it again to see what it runs now.",
         "gone": "This card is gone or was answered elsewhere.",
         "confirm": "Approve and start",

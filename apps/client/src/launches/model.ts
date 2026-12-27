@@ -14,6 +14,8 @@ export interface LaunchView {
     /* Its own status; a group has none and reads its members'. */
     status: LaunchStatus | null;
     port: number | null;
+    /* The worktree of a run apart from the one in the project folder, on a machine that runs a launch in several places. */
+    worktree?: string;
 }
 
 export const EMPTY_DOCUMENT: LaunchesDocument = { rev: 0, launches: [], approved: [] };
@@ -79,6 +81,26 @@ export function launchViews(document: LaunchesDocument, statuses: Readonly<Recor
     return views;
 }
 
+/* What tells the run of a launch in one worktree from its runs elsewhere. */
+export function worktreeRunKey(launchId: string, worktree: string): string {
+    return `${launchId}@${worktree}`;
+}
+
+/* Every run in a worktree, in the order of the launches; one of a launch that is gone has no name to show. */
+export function worktreeRunViews(document: LaunchesDocument, runs: Readonly<Record<string, LaunchStatus>>): Map<string, LaunchView> {
+    const views = new Map<string, LaunchView>();
+
+    for (const launch of document.launches) {
+        for (const [key, status] of Object.entries(runs)) {
+            if (status.launchId === launch.id && status.worktree !== undefined) {
+                views.set(key, { ...singleView(launch, status, true), worktree: status.worktree });
+            }
+        }
+    }
+
+    return views;
+}
+
 /* The launch the chip shows: the one this client chose, else the first of the menu. */
 export function chosenLaunch(document: LaunchesDocument, chosenId: string | undefined): LaunchConfigEntry | null {
     return document.launches.find((launch) => launch.id === chosenId) ?? document.launches[0] ?? null;
@@ -108,12 +130,12 @@ export function headlineOf(views: ReadonlyMap<string, LaunchView>): LaunchView |
  * What runs beside the launch on the chip, or ended badly: the `+1`. A group counts through its
  * members, so a launch is never counted twice.
  */
-export function othersOf(views: ReadonlyMap<string, LaunchView>, chosen: LaunchConfigEntry | null): { count: number; failed: boolean } {
+export function othersOf(views: ReadonlyMap<string, LaunchView>, chosen: LaunchConfigEntry | null, worktree?: string): { count: number; failed: boolean } {
     const away = new Set([chosen?.id, ...(chosen?.launches ?? [])]);
     let count = 0;
     let failed = false;
     for (const view of views.values()) {
-        if (view.launch.kind === 'group' || away.has(view.launch.id)) {
+        if (view.launch.kind === 'group' || (view.worktree === worktree && away.has(view.launch.id))) {
             continue;
         }
         if (view.live) {

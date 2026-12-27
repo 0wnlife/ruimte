@@ -143,7 +143,11 @@ export function wireLaunches({ home, stores, agents, work, projects, later }: La
         launches: store,
         runner,
         clock: realClock,
-        outputOf: (projectId, launchId) => agentHost.text(projectId, launchId),
+        outputOf: (projectId, launchId, worktree) => {
+            const sessionId = runner.sessionOf(projectId, launchId, worktree);
+
+            return sessionId === null ? Promise.resolve(null) : (sessions.get(sessionId)?.plainText() ?? Promise.resolve(null));
+        },
         projectOf: (chatId) => projects.index.locate(chatId)?.projectId ?? null,
         isPeerChat: (chatId) => agents.untrusted.node(chatId),
         folderOf: (projectId) => projects.index.folderOf(projectId),

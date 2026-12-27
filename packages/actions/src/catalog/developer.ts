@@ -616,7 +616,8 @@ export const DEVELOPER_ACTIONS = {
     },
     'launch.list': {
         title: 'List launches',
-        description: 'Lists the launches of the project with what runs of each on this machine and whether a person approved it here.',
+        description:
+            'Lists the launches of the project with what runs of each on this machine and whether a person approved it here. An agent in a worktree reads what runs and is approved there.',
         effect: 'read',
         domain: 'developer',
         actors: PERSON_AGENT_AND_EXTENSION,
@@ -635,10 +636,12 @@ export const DEVELOPER_ACTIONS = {
                     url: z.string().nullable(),
                     // The launches a group starts; empty for any other kind.
                     members: z.array(z.string()),
-                    // The worktree its last run was in, when the machine ran it for a chat there; null for a run anywhere else.
+                    // The worktree its last run was in; null for a run anywhere else.
                     worktree: z.string().nullable()
                 })
             ),
+            // For an agent in a worktree: where its launches run, and the port they get there in a variable.
+            ownWorktree: z.object({ path: z.string(), port: z.object({ port: z.number().int(), variable: z.string() }).nullable() }).optional(),
             outsideWorktree
         })
     },
@@ -684,7 +687,7 @@ export const DEVELOPER_ACTIONS = {
     'launch.start': {
         title: 'Start a launch',
         description:
-            'Starts a launch approved on this machine as it stands now. One that already runs is left running, and one held for approval raises a card that asks a person.',
+            'Starts a launch approved on this machine as it stands now, for an agent in a worktree in that worktree. One that already runs is left running, and one held for approval raises a card that asks a person.',
         effect: 'external',
         domain: 'developer',
         actors: PERSON_AGENT_AND_EXTENSION,

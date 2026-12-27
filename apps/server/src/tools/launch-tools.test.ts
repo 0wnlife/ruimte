@@ -35,6 +35,8 @@ let nextSave: LaunchSaved | null;
 let launchHostSave: LaunchHost['save'] | null;
 let startResult: AgentLaunchStart;
 let calls: string[];
+/* The worktree each list was asked for, null for the project folder. */
+let places: (string | null)[];
 let modes: Record<string, RuntimeMode>;
 let untrusted: Set<string>;
 let host: AgentHost;
@@ -65,15 +67,20 @@ function launchHost(): LaunchHost {
 
             return approve ? { approval: 'saved', held: null, worktrees: launch.id === 'tests' } : { approval: 'held', held: null, worktrees: false };
         },
-        list: async () => launches,
+        list: async (_projectId, place) => {
+            places.push(place?.path ?? null);
+
+            return launches;
+        },
+        portOf: async () => ({ port: 4310, variable: 'PORT' }),
         text: async (_projectId, launchId) => (launchId === 'dev' ? 'one\ntwo\nthree' : null),
-        start: async (_projectId, launchId, restart, chatId) => {
-            calls.push(`${restart ? 'restart' : 'start'} ${launchId}${chatId === null ? '' : ` for ${chatId}`}`);
+        start: async (_projectId, launchId, restart, chatId, place) => {
+            calls.push(`${restart ? 'restart' : 'start'} ${launchId}${chatId === null ? '' : ` for ${chatId}`}${place ? ` in ${place.path}` : ''}`);
 
             return startResult;
         },
-        stop: async (_projectId, launchId) => {
-            calls.push(`stop ${launchId}`);
+        stop: async (_projectId, launchId, worktree) => {
+            calls.push(`stop ${launchId}${worktree ? ` in ${worktree}` : ''}`);
 
             return launchId === 'dev' ? 1 : 0;
         }
@@ -96,6 +103,7 @@ beforeEach(() => {
     launchHostSave = null;
     startResult = { outcome: 'started' };
     calls = [];
+    places = [];
     modes = { 'chat-1': 'supervised', 'term-1': 'full-access', 'chat-full': 'full-access', 'chat-auto': 'auto', 'chat-peer': 'full-access' };
     untrusted = new Set(['chat-peer']);
     const nodes = [
@@ -276,6 +284,7 @@ describe('where a launch runs', () => {
             },
             checkouts: {
                 setOf: async () => null,
+                repos: async () => [],
                 checkoutOf: async (folder: string) => (folder.startsWith(WORKTREE) ? { root: WORKTREE, main: '/tmp/p1' } : { root: '/tmp/p1', main: '/tmp/p1' })
             }
         } as unknown as AgentHost;
@@ -317,9 +326,66 @@ describe('where a launch runs', () => {
             })
         ];
 
-        expect(await call('launch_list', {}, 'chat-fix')).toEqual([`dev\tDev\tservice\texited:0\tyes\t-\t-\t-\tworktree:${WORKTREE}`]);
+        expect(await call('launch_list', {}, 'chat-fix')).toEqual([
+            `dev\tDev\tservice\texited:0\tyes\t-\t-\t-\tworktree:${WORKTREE}`,
+            `note\tThese run in your worktree ${WORKTREE}, and approved says whether a person allowed that`,
+            'port\t4310\tPORT\ta launch in your worktree reads this port from this variable'
+        ]);
         expect(await call('launch_read', { launch: 'dev', tail: 1 }, 'chat-fix')).toEqual([`worktree\t${WORKTREE}`, 'three']);
         expect(await call('launch_read', { launch: 'dev', tail: 1 })).toEqual([`worktree\t${WORKTREE}`, 'three']);
+    });
+});
+
+describe('launch_control of an agent in a worktree', () => {
+    const WORKTREE = resolve('/worktrees/p1-fix');
+
+    beforeEach(() => {
+        const cwd = `${WORKTREE}/src`;
+        const nodes = [
+            { id: 'chat-1', kind: 'chat', cwd },
+            { id: 'chat-peer', kind: 'chat', cwd },
+            { id: 'chat-full', kind: 'chat' }
+        ];
+
+        host = {
+            ...host,
+            projects: { ...host.projects, read: async () => ({ views: [{ id: 'main', kind: 'canvas', nodes }] }) },
+            checkouts: {
+                setOf: async () => null,
+                repos: async () => [],
+                checkoutOf: async (folder: string) => ({ root: folder.startsWith(WORKTREE) ? WORKTREE : '/tmp/p1', main: '/tmp/p1' })
+            }
+        } as unknown as AgentHost;
+    });
+
+    test('starts, restarts and stops in that worktree, and an agent elsewhere in the project folder', async () => {
+        for (const caller of ['chat-1', 'chat-full']) {
+            for (const action of ['start', 'restart', 'stop']) {
+                await call('launch_control', { action, launch: 'dev' }, caller);
+            }
+        }
+
+        expect(calls).toEqual([
+            `start dev for chat-1 in ${WORKTREE}`,
+            `restart dev for chat-1 in ${WORKTREE}`,
+            `stop dev in ${WORKTREE}`,
+            'start dev for chat-full',
+            'restart dev for chat-full',
+            'stop dev'
+        ]);
+        expect(new Set(places)).toEqual(new Set([WORKTREE, null]));
+    });
+
+    test('an agent that works for another machine never runs its worktree', async () => {
+        await call('launch_control', { action: 'start', launch: 'dev' }, 'chat-peer');
+        expect(calls).toEqual(['start dev']);
+    });
+
+    test('a port that is taken says how the launch runs beside the other one', async () => {
+        startResult = { outcome: 'busy', busy: { projectId: 'p1', launchId: 'dev', port: 5173 } };
+        expect((await call('launch_control', { action: 'start', launch: 'dev' }))[0]).toBe(
+            'refused\tport-busy\tPort 5173 is taken by the launch dev; nothing started. Your worktree has port 4310 in PORT; a launch whose command and address read PORT runs beside the other one'
+        );
     });
 });
 
@@ -488,6 +554,8 @@ describe('the launches an agent reaches', () => {
             { resolveAll: async () => [], read: unused, saveByAgent: unused },
             {
                 list: () => [],
+                inPlace: async (launch) => launch,
+                portOf: async () => null,
                 sessionOf: () => null,
                 ranIn: () => null,
                 start: async (_projectId, _launchId, given) => {
@@ -514,8 +582,11 @@ describe('the launches an agent reaches', () => {
         await reached.start('p1', 'dev', true, 'chat-1');
         await reached.stop('p1', 'dev');
 
-        expect(options).toEqual([{ actor: 'agent' }, { actor: 'agent', chatId: 'chat-1' }]);
-        expect(stops).toEqual([['p1', 'dev']]);
+        expect(options).toEqual([
+            { actor: 'agent', place: null },
+            { actor: 'agent', chatId: 'chat-1', place: null }
+        ]);
+        expect(stops).toEqual([['p1', 'dev', {}]]);
     });
 
     test('a group is approved once every launch it starts is, and reads the state of this project only', async () => {
@@ -533,6 +604,8 @@ describe('the launches an agent reaches', () => {
             {
                 list: () => [status('dev', { port: 5174 }), status('api', { projectId: 'p2' })],
                 ranIn: (_projectId, launchId) => (launchId === 'dev' ? '/tmp/p1' : null),
+                inPlace: async (launch) => launch,
+                portOf: async () => null,
                 sessionOf: (_projectId, launchId) => (launchId === 'dev' ? 'launch:p1:dev' : null),
                 start: async () => ({ outcome: 'started' }),
                 restart: async () => ({ outcome: 'started' }),

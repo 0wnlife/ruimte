@@ -77,7 +77,7 @@ export interface BeforeStartDeps {
     runner: Pick<LaunchRunner, 'startIn' | 'ended' | 'stop'>;
     clock: Pick<LaunchClock, 'set'>;
     /* The screen and scrollback of the task's last run; null when there is none. */
-    outputOf(projectId: string, launchId: string): Promise<string | null>;
+    outputOf(projectId: string, launchId: string, worktree: string): Promise<string | null>;
     /* Null as well for a chat a client opens before the project that places it is saved. */
     projectOf(chatId: string): string | null;
     /* Whether another machine gave this chat its task, which never starts a command of this machine's project on its own. */
@@ -457,7 +457,7 @@ export class BeforeStartLaunches {
 
                 if (first === 'left') {
                     if (run.outcome === 'started') {
-                        await bestEffort('Stopping the launch that prepares a worktree', runner.stop(projectId, launch.id));
+                        await bestEffort('Stopping the launch that prepares a worktree', runner.stop(projectId, launch.id, { worktree }));
                     }
 
                     return null;
@@ -468,7 +468,7 @@ export class BeforeStartLaunches {
                     void ended.finally(() => this.overdue.delete(key));
 
                     return run.outcome === 'started'
-                        ? stillRuns(launch.name, await this.outputEnd(resolved))
+                        ? stillRuns(launch.name, await this.outputEnd(resolved, worktree))
                         : failed(
                               `${launch.name} did not run in this worktree, because it was still running somewhere else after ${SETUP_LIMIT_MINUTES} minutes.`,
                               null
@@ -486,7 +486,7 @@ export class BeforeStartLaunches {
                     return { note: text, preamble: `${text} It ran in your worktree before you started.` };
                 }
 
-                return failed(text, await this.outputEnd(resolved));
+                return failed(text, await this.outputEnd(resolved, worktree));
             }
         } catch (e) {
             return failed(`${launch.name} did not start in this worktree: ${errorText(e)}`, null);
@@ -495,8 +495,8 @@ export class BeforeStartLaunches {
         }
     }
 
-    private async outputEnd({ projectId, launch }: ResolvedLaunch): Promise<string | null> {
-        return endOf(await this.deps.outputOf(projectId, launch.id).catch(() => null));
+    private async outputEnd({ projectId, launch }: ResolvedLaunch, worktree: string): Promise<string | null> {
+        return endOf(await this.deps.outputOf(projectId, launch.id, worktree).catch(() => null));
     }
 
     private leave(chatId: string): void {

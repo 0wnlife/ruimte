@@ -12,6 +12,7 @@ import {
     type TunnelProposal
 } from '@ruimte/contracts';
 import i18next from 'i18next';
+import { basenameOf } from '@/paths/file-path';
 import type { ProposalAnswers, TunnelProposalAnswers } from '@/proposals/answer';
 import type { SecretAnswers, SecretValues } from '@/secrets/answer';
 import { launchApprovalPromptId } from '@/state/launch-approvals';
@@ -166,7 +167,11 @@ export function launchApprovalPrompt(endpointId: string, approval: LaunchApprova
     };
 }
 
-export function launchApprovalHeading(approval: Pick<LaunchApproval, 'name'>): string {
+export function launchApprovalHeading(approval: Pick<LaunchApproval, 'name' | 'worktree'>): string {
+    if (approval.worktree !== undefined) {
+        return i18next.t('prompts:launchApproval.headingInWorktree', { name: approval.name, worktree: basenameOf(approval.worktree) });
+    }
+
     return i18next.t('prompts:launchApproval.heading', { name: approval.name });
 }
 

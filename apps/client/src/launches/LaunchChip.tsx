@@ -5,12 +5,22 @@ import { GitBranch, Pencil, Play, Plus, Search, ShieldCheck, SquareTerminal } fr
 import { useTranslation } from 'react-i18next';
 import { useProjectRepos } from '@/controllers/git-repos';
 import type { Translate } from '@/i18n/translate';
-import { chooseAfterSettle, chooseBeforeStart, chooseLaunch, launchActions, showLaunchOutput, startLaunch, worktreeTaskCandidates } from '@/launches/actions';
+import {
+    approveForWorktrees,
+    chooseAfterSettle,
+    chooseBeforeStart,
+    chooseLaunch,
+    launchActions,
+    showLaunchOutput,
+    startLaunch,
+    worktreeTaskCandidates
+} from '@/launches/actions';
 import { foundText, newSuggestions } from '@/launches/editing';
 import { LaunchApprovalDialog } from '@/launches/LaunchApprovalDialog';
 import { LaunchDot, LaunchStatusIcon } from '@/launches/LaunchControls';
 import { headlineOf, launchSections, type LaunchView } from '@/launches/model';
 import { useLaunches, useLaunchMenuOpen, useLaunchSuggestions, useProjectLaunches, type LaunchOwner } from '@/launches/state';
+import { basenameOf } from '@/paths/file-path';
 import { useEndpointId } from '@/state/current-endpoint';
 import { endpointKey } from '@/state/keys';
 import { useProjectList } from '@/state/project-list';
@@ -21,11 +31,11 @@ import { useMachineAnswers } from '@/transport/features';
 /* Launches belong to the project, so the button lives in the rail, and its menu opens beside it. */
 export function LaunchChip() {
     const { t } = useTranslation('launches');
-    const { key, document, folder, views } = useProjectLaunches();
+    const { key, document, folder, views, worktreeViews } = useProjectLaunches();
     const { repos } = useProjectRepos(folder);
     const pressed = useUi((s) => s.panel.open && s.panel.kind === 'launches');
     const ask = useLaunches((s) => s.ask);
-    const view = headlineOf(views);
+    const view = headlineOf(new Map([...views, ...worktreeViews]));
     const menu = useLaunchMenuOpen();
 
     if (key === null) {
@@ -116,7 +126,9 @@ function BusyQuestion({ owner, busy, name }: { owner: LaunchOwner; busy: LaunchB
  */
 export function LaunchMenu({ repos, showOutput = true }: { repos: readonly GitRepo[]; showOutput?: boolean }) {
     const { t } = useTranslation('launches');
-    const { document, folder, views } = useProjectLaunches();
+    const { document, folder, views, worktreeViews } = useProjectLaunches();
+    // One a person stopped, or whose worktree is gone, is no news any more.
+    const runs = [...worktreeViews].filter(([, view]) => view.phase !== 'idle');
     const sections = document === null || folder === null ? [] : launchSections(document.launches, folder, repos);
 
     return (
@@ -132,7 +144,16 @@ export function LaunchMenu({ repos, showOutput = true }: { repos: readonly GitRe
                     })}
                 </Menu.Group>
             ))}
+            {runs.length > 0 && (
+                <Menu.Group>
+                    <Menu.GroupLabel>{t('worktrees.running')}</Menu.GroupLabel>
+                    {runs.map(([key, view]) => (
+                        <LaunchRow key={key} view={view} />
+                    ))}
+                </Menu.Group>
+            )}
             {sections.length > 0 && <Menu.Separator />}
+            {document !== null && <WorktreeApprovals document={document} />}
             {document !== null && <WorktreeTasks document={document} />}
             {sections.length > 0 && showOutput && (
                 <Menu.Item onClick={() => showLaunchOutput()}>
@@ -144,6 +165,47 @@ export function LaunchMenu({ repos, showOutput = true }: { repos: readonly GitRe
             </Menu.Item>
         </>
     );
+}
+
+/* Which launches an agent may start in its own worktree. A yes covers the command as it stands, so the row shows it. */
+function WorktreeApprovals({ document }: { document: LaunchesDocument }) {
+    const { t } = useTranslation('launches');
+    const answers = useMachineAnswers(useEndpointId(), 'launch.approveWorktrees');
+
+    if (!answers || document.launches.length === 0) {
+        return null;
+    }
+
+    const approved = new Set(document.worktrees);
+
+    return (
+        <Menu.SubmenuRoot>
+            <Menu.SubmenuTrigger>
+                <span className="flex min-w-0 grow items-center gap-2">
+                    <Icon icon={ShieldCheck} size={14} />
+                    <span className="truncate">{t('worktrees.approve')}</span>
+                </span>
+            </Menu.SubmenuTrigger>
+            <Menu.Popup className="min-w-56">
+                {document.launches.map((launch) => (
+                    <Menu.Item key={launch.id} disabled={approved.has(launch.id)} onClick={() => void approveForWorktrees(launch.id)}>
+                        <span className="min-w-0 truncate">{launch.name}</span>
+                        <Menu.Hint className="max-w-48 truncate">
+                            {approved.has(launch.id) ? t('worktrees.approved') : (launch.command ?? membersText(document, launch.launches ?? []))}
+                        </Menu.Hint>
+                    </Menu.Item>
+                ))}
+                <p className="max-w-72 px-2.5 pt-1 pb-1.5 text-xs text-text-muted">{t('worktrees.description')}</p>
+            </Menu.Popup>
+        </Menu.SubmenuRoot>
+    );
+}
+
+function membersText(document: LaunchesDocument, members: readonly string[]): string {
+    return document.launches
+        .filter((launch) => members.includes(launch.id))
+        .map((launch) => launch.name)
+        .join(', ');
 }
 
 const NO_TASK = '';
@@ -251,15 +313,16 @@ function rowHint(view: LaunchView, now: number, t: Translate): string | null {
 function LaunchRow({ view }: { view: LaunchView }) {
     const { t } = useTranslation('launches');
     const now = useNow(30_000);
-    const { launch } = view;
-    const hint = rowHint(view, now, t);
+    const { launch, worktree } = view;
+    const place = worktree === undefined ? null : basenameOf(worktree);
+    const hint = [place, rowHint(view, now, t)].filter((part) => part !== null).join(' · ');
 
     return (
-        <Menu.Row aria-label={launch.name}>
-            <Menu.Item onClick={() => chooseLaunch(launch.id)}>
+        <Menu.Row aria-label={place === null ? launch.name : t('worktrees.run', { name: launch.name, worktree: place })}>
+            <Menu.Item onClick={() => chooseLaunch(launch.id, worktree)}>
                 <LaunchStatusIcon view={view} />
                 <span className="min-w-0 truncate">{launch.name}</span>
-                {hint !== null && <Menu.Hint className="max-w-48 truncate">{hint}</Menu.Hint>}
+                {hint !== '' && <Menu.Hint className="max-w-48 truncate">{hint}</Menu.Hint>}
             </Menu.Item>
             {launchActions(view, t).map((action) => (
                 <Menu.RowAction
@@ -271,11 +334,13 @@ function LaunchRow({ view }: { view: LaunchView }) {
                     onClick={action.run}
                 />
             ))}
-            <Menu.RowAction
-                icon={Pencil}
-                label={t('editLaunch', { name: launch.name })}
-                onClick={() => useLaunches.getState().setDialog({ kind: 'edit', launchId: launch.id })}
-            />
+            {worktree === undefined && (
+                <Menu.RowAction
+                    icon={Pencil}
+                    label={t('editLaunch', { name: launch.name })}
+                    onClick={() => useLaunches.getState().setDialog({ kind: 'edit', launchId: launch.id })}
+                />
+            )}
         </Menu.Row>
     );
 }

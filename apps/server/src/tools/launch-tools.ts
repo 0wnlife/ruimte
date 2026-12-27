@@ -93,6 +93,18 @@ function outsideLines(worktree: string | undefined, what: string): string[] {
         : [`note\tYou work in the worktree ${field(worktree)}. ${what} outside it, so its result says nothing about your changes`];
 }
 
+/* What launch_control does for an agent in a worktree, and the port that keeps its launches apart from the others. */
+function ownWorktreeLines(own: ActionOutput<'launch.list'>['ownWorktree']): string[] {
+    if (own === undefined) {
+        return [];
+    }
+
+    return [
+        `note\tThese run in your worktree ${field(own.path)}, and approved says whether a person allowed that`,
+        ...(own.port === null ? [] : [`port\t${own.port.port}\t${field(own.port.variable)}\ta launch in your worktree reads this port from this variable`])
+    ];
+}
+
 const ONE_OF_THESE = 'At least one of these launches runs';
 
 function startedLines(word: string, output: ActionOutput<'launch.start'>): string[] {
@@ -123,7 +135,7 @@ const launchList = defineActionTool('launches', {
     annotations: { readOnly: true },
     input: z.object({}),
     async run(_input, call) {
-        const { launches, outsideWorktree } = await runAction(call, 'launch.list', {});
+        const { launches, ownWorktree, outsideWorktree } = await runAction(call, 'launch.list', {});
         const rows = orNote(
             launches.map((launch) =>
                 [
@@ -141,7 +153,7 @@ const launchList = defineActionTool('launches', {
             'This project has no launches; a person adds them from the launch chip in the toolbar, and launch_new adds one'
         );
 
-        return [...rows, ...outsideLines(outsideWorktree, ONE_OF_THESE)];
+        return [...rows, ...ownWorktreeLines(ownWorktree), ...outsideLines(outsideWorktree, ONE_OF_THESE)];
     }
 });
 

@@ -12,7 +12,7 @@ import i18next from 'i18next';
 import { OctagonX, Play, RotateCw, Square, type LucideIcon } from 'lucide-react';
 import { createNodeAction, createViewAction } from '@/action-port/person-actions';
 import type { Translate } from '@/i18n/translate';
-import { chosenLaunch, EMPTY_DOCUMENT, launchViews, type LaunchView } from '@/launches/model';
+import { chosenLaunch, EMPTY_DOCUMENT, launchViews, worktreeRunKey, type LaunchView } from '@/launches/model';
 import { useLaunches, type LaunchOwner } from '@/launches/state';
 import { shownViewIdsIn } from '@/layout/split';
 import { revealNode } from '@/project/views';
@@ -147,7 +147,7 @@ export async function startLaunch(launchId: string, options: StartOptions = {}):
         return;
     }
     // The chip shows the launch a person used last.
-    useUi.getState().chooseLaunch(at.key, launchId);
+    chooseLaunch(launchId);
     const restart = options.restart === true;
     const payload = { projectId: at.projectId, launchId, approve: options.approve, replace: options.replace };
     try {
@@ -165,13 +165,14 @@ export function startAfterApprovalFailed(name: string, reason: string): void {
     useToasts.getState().show({ kind: 'error', title: i18next.t('launches:startFailed', { name }), description: reason });
 }
 
-export async function stopLaunch(launchId: string, force = false): Promise<void> {
+/* Without a worktree it stops what runs in the project folder. */
+export async function stopLaunch(launchId: string, force = false, worktree?: string): Promise<void> {
     const at = linkedTarget();
     if (at === null) {
         return;
     }
     try {
-        await at.link.request('launch.stop', { projectId: at.projectId, launchId, force });
+        await at.link.request('launch.stop', { projectId: at.projectId, launchId, force, ...(worktree === undefined ? {} : { worktree }) });
     } catch (e) {
         toastFailure(i18next.t('launches:stopFailed', { name: nameOfLaunch(at, launchId) }), e);
     }
@@ -183,10 +184,15 @@ export function stopAllLaunches(): void {
     if (at === null) {
         return;
     }
-    const statuses = useLaunches.getState().statuses[at.key] ?? {};
-    for (const status of Object.values(statuses)) {
+    const { statuses, worktreeRuns } = useLaunches.getState();
+    for (const status of Object.values(statuses[at.key] ?? {})) {
         if (status.state !== 'exited') {
             void stopLaunch(status.launchId);
+        }
+    }
+    for (const status of Object.values(worktreeRuns[at.key] ?? {})) {
+        if (status.state !== 'exited') {
+            void stopLaunch(status.launchId, false, status.worktree);
         }
     }
 }
@@ -219,6 +225,21 @@ export function chooseBeforeStart(launchId: string | null): Promise<void> {
     return chooseWorktreeTask('launch.beforeStart', 'launches:beforeStart.failed', launchId);
 }
 
+/* A person's yes to a launch in the project's worktrees, where an agent may start it from then on. */
+export async function approveForWorktrees(launchId: string): Promise<void> {
+    const at = linkedTarget();
+
+    if (at === null) {
+        return;
+    }
+
+    try {
+        await at.link.request('launch.approveWorktrees', { projectId: at.projectId, launchId });
+    } catch (e) {
+        toastFailure(i18next.t('launches:worktrees.failed', { name: nameOfLaunch(at, launchId) }), e);
+    }
+}
+
 /* Whether the machine of the project on screen prepares new worktrees, which an older one does not. */
 export function offersBeforeStart(): boolean {
     return machineAnswers(linkedTarget()?.link.connection, 'launch.beforeStart');
@@ -229,10 +250,12 @@ export function worktreeTaskCandidates(document: LaunchesDocument): LaunchConfig
     return document.launches.filter((launch) => launch.kind === 'task' && (launch.command ?? '').trim() !== '');
 }
 
-export function chooseLaunch(launchId: string): void {
+/* Puts a launch on the chip, and its run in a worktree in the panel when one is named. */
+export function chooseLaunch(launchId: string, worktree?: string): void {
     const at = target();
     if (at !== null) {
         useUi.getState().chooseLaunch(at.key, launchId);
+        useLaunches.getState().showRun(at.key, worktree === undefined ? null : worktreeRunKey(launchId, worktree));
     }
 }
 
@@ -265,17 +288,19 @@ interface LaunchAction {
     run(): void;
 }
 
-/* What a launch offers in its phase: a force stop while it stops, a restart and a stop while it runs, else a start. */
+/* What a launch offers in its phase: a force stop while it stops, a restart and a stop while it runs, else a start. A run in a worktree only stops. */
 export function launchActions(view: LaunchView, t: Translate): LaunchAction[] {
     const { id, name } = view.launch;
+    const { worktree } = view;
     if (view.phase === 'stopping') {
-        return [{ key: 'force', icon: OctagonX, label: t('forceStop', { name }), run: () => void stopLaunch(id, true) }];
+        return [{ key: 'force', icon: OctagonX, label: t('forceStop', { name }), run: () => void stopLaunch(id, true, worktree) }];
+    }
+    const stop = { key: 'stop', icon: Square, iconClassName: 'fill-current', label: t('stop', { name }), run: () => void stopLaunch(id, false, worktree) };
+    if (worktree !== undefined) {
+        return view.live ? [stop] : [];
     }
     if (view.live) {
-        return [
-            { key: 'restart', icon: RotateCw, label: t('restart', { name }), run: () => void startLaunch(id, { restart: true }) },
-            { key: 'stop', icon: Square, iconClassName: 'fill-current', label: t('stop', { name }), run: () => void stopLaunch(id) }
-        ];
+        return [{ key: 'restart', icon: RotateCw, label: t('restart', { name }), run: () => void startLaunch(id, { restart: true }) }, stop];
     }
     return [{ key: 'start', icon: Play, iconClassName: 'fill-current', label: t('start', { name }), run: () => void startLaunch(id) }];
 }
@@ -288,12 +313,12 @@ export function stopChosenLaunch(): void {
 }
 
 /* The launch's output in the panel, which also makes it the one on the chip. */
-export function showLaunchOutput(launchId?: string, owner?: LaunchOwner): void {
+export function showLaunchOutput(launchId?: string, owner?: LaunchOwner, worktree?: string): void {
     if (owner !== undefined && target(owner) === null) {
         return;
     }
     if (launchId !== undefined) {
-        chooseLaunch(launchId);
+        chooseLaunch(launchId, worktree);
     }
     useUi.getState().setPanel({ open: true, kind: 'launches' });
 }

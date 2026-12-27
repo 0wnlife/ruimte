@@ -6,9 +6,11 @@ import { field, orNote } from '../agent-calls/host.ts';
 import { callerWorktree } from '../agent-calls/worktree.ts';
 import { MAX_SCREEN_LINES, lastLines } from '../context/context-store.ts';
 import { realOfNearest } from '../disk/real-path.ts';
+import type { WorktreePlace } from '../git/worktree-place.ts';
 import type { LaunchHost, LaunchReading } from '../launches/agent-host.ts';
 import { unheardNote } from '../launches/approval-requests.ts';
 import { callerNodeKind, hostService, type ServerActionContext } from './context.ts';
+import { ownWorktree } from './own-worktree.ts';
 
 export function launchHostOf(context: ServerActionContext): LaunchHost {
     return hostService(context, 'launches', 'no-launches', 'This machine runs no launches');
@@ -72,6 +74,14 @@ async function askingChat(context: ServerActionContext, actor: ActionActor): Pro
 }
 
 /*
+ * The worktree whose launches the asking agent runs. An agent that works for another machine has none here: a yes for
+ * the project's worktrees was not given to code another machine sent.
+ */
+async function launchPlace(context: ServerActionContext, actor: ActionActor): Promise<WorktreePlace | null> {
+    return actor.kind === 'agent' && context.host.untrusted.node(actor.id) ? null : ownWorktree(context, actor);
+}
+
+/*
  * The worktree the asking agent works in, when one of these folders is outside it: a launch runs where its folder says,
  * so an agent in a worktree would else take the result for one about its own code.
  */
@@ -95,9 +105,10 @@ async function outsideWorktree(
 async function started(context: ServerActionContext, actor: ActionActor, wanted: string, restart: boolean) {
     const host = launchHostOf(context);
     const { projectId } = context.place;
-    const launch = named(await host.list(projectId), wanted);
+    const place = await launchPlace(context, actor);
+    const launch = named(await host.list(projectId, place), wanted);
     const chatId = await askingChat(context, actor);
-    const result = await host.start(projectId, launch.launchId, restart, chatId);
+    const result = await host.start(projectId, launch.launchId, restart, chatId, place);
     const own = { launchId: launch.launchId, name: launch.name, kind: launch.kind, members: launch.members };
     if (result.outcome === 'held') {
         const held = (result.held ?? []).map(({ launchId, command, cwd }) => ({ launchId, command, cwd }));
@@ -118,17 +129,22 @@ async function started(context: ServerActionContext, actor: ActionActor, wanted:
                 : "a card on the project's canvas asks them, and their answer wakes nobody";
         throw new ToolRefusal(
             'launch-held',
-            `${launch.name} runs only once a person approves it on this machine as it stands now; ${where}`,
+            `${launch.name} runs ${place === null ? '' : 'in your worktree '}only once a person approves it on this machine as it stands now; ${where}`,
             held.map((entry) => `held\t${field(entry.launchId)}\t${field(entry.command)}\t${field(entry.cwd)}`)
         );
     }
     if (result.outcome === 'busy' && result.busy) {
         const { busy } = result;
         const holder = busy.projectId === projectId ? `the launch ${busy.launchId}` : 'a launch of another project';
-        throw new ToolRefusal('port-busy', `Port ${busy.port} is taken by ${holder}; nothing started`);
+        const own = place === null ? null : await host.portOf(projectId, place);
+        const aside =
+            own === null || own.port === busy.port
+                ? ''
+                : `. Your worktree has port ${own.port} in ${own.variable}; a launch whose command and address read ${own.variable} runs beside the other one`;
+        throw new ToolRefusal('port-busy', `Port ${busy.port} is taken by ${holder}; nothing started${aside}`);
     }
     // Read after the start, since a launch that ran already goes on where it was.
-    const running = (await host.list(projectId)).filter(({ launchId }) => launchId === launch.launchId || launch.members.includes(launchId));
+    const running = (await host.list(projectId, place)).filter(({ launchId }) => launchId === launch.launchId || launch.members.includes(launchId));
     const folders = running.flatMap(({ launchId, ranIn }) => (ranIn === null ? [] : [{ launchId, folder: ranIn }]));
 
     return {
@@ -242,9 +258,15 @@ export const launchActions: ActionHandlers<ServerActionContext> = {
         return save(context, actor, launch, shared, entry);
     },
     'launch.list': async (_input, { context, actor }) => {
-        const launches = await launchHostOf(context).list(context.place.projectId);
+        const host = launchHostOf(context);
+        const { projectId } = context.place;
+        const place = await launchPlace(context, actor);
+        const launches = await host.list(projectId, place);
+        const port = place === null ? null : await host.portOf(projectId, place);
+
         return {
             output: {
+                ...(place === null ? {} : { ownWorktree: { path: place.path, port } }),
                 launches: launches.map((launch) => ({
                     launchId: launch.launchId,
                     name: launch.name,
@@ -268,7 +290,8 @@ export const launchActions: ActionHandlers<ServerActionContext> = {
     'launch.read': async ({ launch: wanted, tail }, { context, actor }) => {
         const host = launchHostOf(context);
         const { projectId } = context.place;
-        const launches = await host.list(projectId);
+        const place = await launchPlace(context, actor);
+        const launches = await host.list(projectId, place);
         const launch = named(launches, wanted);
         if (launch.kind === 'group') {
             throw new ToolRefusal(
@@ -277,7 +300,7 @@ export const launchActions: ActionHandlers<ServerActionContext> = {
                 launchLines(launches.filter((candidate) => launch.members.includes(candidate.launchId)))
             );
         }
-        const text = await host.text(projectId, launch.launchId);
+        const text = await host.text(projectId, launch.launchId, place);
         // The screen cap stays the ceiling, as for a terminal a person linked.
         const shown = text === null ? null : lastLines(text, Math.min(tail ?? MAX_SCREEN_LINES, MAX_SCREEN_LINES));
         return {
@@ -292,16 +315,23 @@ export const launchActions: ActionHandlers<ServerActionContext> = {
     },
     'launch.start': ({ launch }, { context, actor }) => started(context, actor, launch, false),
     'launch.restart': ({ launch }, { context, actor }) => started(context, actor, launch, true),
-    'launch.stop': async ({ launch: wanted }, { context }) => {
+    'launch.stop': async ({ launch: wanted }, { context, actor }) => {
         const host = launchHostOf(context);
         const { projectId } = context.place;
-        const launch = named(await host.list(projectId), wanted);
+        const place = await launchPlace(context, actor);
+        const launch = named(await host.list(projectId, place), wanted);
         if (!launch.approved) {
             throw new ToolRefusal(
                 'launch-held',
                 `${launch.name} is stopped only once it is approved on this machine as it stands now; launch_control start asks a person on a card`
             );
         }
-        return { output: { launchId: launch.launchId, name: launch.name, stopping: await host.stop(projectId, launch.launchId) } };
+        return {
+            output: {
+                launchId: launch.launchId,
+                name: launch.name,
+                stopping: await host.stop(projectId, launch.launchId, actor.kind === 'agent' ? (place?.path ?? null) : undefined)
+            }
+        };
     }
 };

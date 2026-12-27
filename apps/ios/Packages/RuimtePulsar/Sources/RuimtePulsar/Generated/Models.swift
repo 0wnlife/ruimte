@@ -9934,13 +9934,15 @@ public struct LaunchesDocument: Codable, Sendable, Equatable {
     public let `approved`: [String]
     public let `afterSettle`: LaunchesDocumentAfterSettle?
     public let `beforeStart`: LaunchesDocumentBeforeStart?
+    public let `worktrees`: [String]?
 
-    public init(`rev`: Int64, `launches`: [LaunchConfigEntry], `approved`: [String], `afterSettle`: LaunchesDocumentAfterSettle? = nil, `beforeStart`: LaunchesDocumentBeforeStart? = nil) {
+    public init(`rev`: Int64, `launches`: [LaunchConfigEntry], `approved`: [String], `afterSettle`: LaunchesDocumentAfterSettle? = nil, `beforeStart`: LaunchesDocumentBeforeStart? = nil, `worktrees`: [String]? = nil) {
         self.`rev` = `rev`
         self.`launches` = `launches`
         self.`approved` = `approved`
         self.`afterSettle` = `afterSettle`
         self.`beforeStart` = `beforeStart`
+        self.`worktrees` = `worktrees`
     }
 
     public init(from decoder: Decoder) throws {
@@ -9950,6 +9952,7 @@ public struct LaunchesDocument: Codable, Sendable, Equatable {
         `approved` = try container.decode([String].self, forKey: .`approved`)
         `afterSettle` = try container.decodeIfPresent(LaunchesDocumentAfterSettle.self, forKey: .`afterSettle`)
         `beforeStart` = try container.decodeIfPresent(LaunchesDocumentBeforeStart.self, forKey: .`beforeStart`)
+        `worktrees` = try container.decodeIfPresent([String].self, forKey: .`worktrees`)
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -9959,6 +9962,7 @@ public struct LaunchesDocument: Codable, Sendable, Equatable {
         try container.encode(`approved`, forKey: .`approved`)
         try container.encodeIfPresent(`afterSettle`, forKey: .`afterSettle`)
         try container.encodeIfPresent(`beforeStart`, forKey: .`beforeStart`)
+        try container.encodeIfPresent(`worktrees`, forKey: .`worktrees`)
     }
 
     private enum CodingKeys: String, CodingKey {
@@ -9967,6 +9971,7 @@ public struct LaunchesDocument: Codable, Sendable, Equatable {
         case `approved` = "approved"
         case `afterSettle` = "afterSettle"
         case `beforeStart` = "beforeStart"
+        case `worktrees` = "worktrees"
     }
 }
 
@@ -10252,23 +10257,28 @@ public enum LaunchState: String, CaseIterable, Codable, Sendable, Equatable {
 
 public struct LaunchListResult: Codable, Sendable, Equatable {
     public let `launches`: [LaunchStatus]
+    public let `worktrees`: [LaunchStatus]?
 
-    public init(`launches`: [LaunchStatus]) {
+    public init(`launches`: [LaunchStatus], `worktrees`: [LaunchStatus]? = nil) {
         self.`launches` = `launches`
+        self.`worktrees` = `worktrees`
     }
 
     public init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         `launches` = try container.decode([LaunchStatus].self, forKey: .`launches`)
+        `worktrees` = try container.decodeIfPresent([LaunchStatus].self, forKey: .`worktrees`)
     }
 
     public func encode(to encoder: Encoder) throws {
         var container = encoder.container(keyedBy: CodingKeys.self)
         try container.encode(`launches`, forKey: .`launches`)
+        try container.encodeIfPresent(`worktrees`, forKey: .`worktrees`)
     }
 
     private enum CodingKeys: String, CodingKey {
         case `launches` = "launches"
+        case `worktrees` = "worktrees"
     }
 }
 
@@ -10420,10 +10430,11 @@ public struct LaunchApproval: Codable, Sendable, Equatable {
     public let `held`: [LaunchHeld]
     public let `restart`: Bool
     public let `changed`: Bool
+    public let `worktree`: String?
     public let `createdAt`: Double
     public let `expiresAt`: Double
 
-    public init(`requestId`: String, `projectId`: String, `launchId`: String, `name`: String, `chatId`: String? = nil, `held`: [LaunchHeld], `restart`: Bool, `changed`: Bool, `createdAt`: Double, `expiresAt`: Double) {
+    public init(`requestId`: String, `projectId`: String, `launchId`: String, `name`: String, `chatId`: String? = nil, `held`: [LaunchHeld], `restart`: Bool, `changed`: Bool, `worktree`: String? = nil, `createdAt`: Double, `expiresAt`: Double) {
         self.`requestId` = `requestId`
         self.`projectId` = `projectId`
         self.`launchId` = `launchId`
@@ -10432,6 +10443,7 @@ public struct LaunchApproval: Codable, Sendable, Equatable {
         self.`held` = `held`
         self.`restart` = `restart`
         self.`changed` = `changed`
+        self.`worktree` = `worktree`
         self.`createdAt` = `createdAt`
         self.`expiresAt` = `expiresAt`
     }
@@ -10446,6 +10458,7 @@ public struct LaunchApproval: Codable, Sendable, Equatable {
         `held` = try container.decode([LaunchHeld].self, forKey: .`held`)
         `restart` = try container.decode(Bool.self, forKey: .`restart`)
         `changed` = try container.decode(Bool.self, forKey: .`changed`)
+        `worktree` = try container.decodeIfPresent(String.self, forKey: .`worktree`)
         `createdAt` = try container.decode(Double.self, forKey: .`createdAt`)
         `expiresAt` = try container.decode(Double.self, forKey: .`expiresAt`)
     }
@@ -10460,6 +10473,7 @@ public struct LaunchApproval: Codable, Sendable, Equatable {
         try container.encode(`held`, forKey: .`held`)
         try container.encode(`restart`, forKey: .`restart`)
         try container.encode(`changed`, forKey: .`changed`)
+        try container.encodeIfPresent(`worktree`, forKey: .`worktree`)
         try container.encode(`createdAt`, forKey: .`createdAt`)
         try container.encode(`expiresAt`, forKey: .`expiresAt`)
     }
@@ -10473,6 +10487,7 @@ public struct LaunchApproval: Codable, Sendable, Equatable {
         case `held` = "held"
         case `restart` = "restart"
         case `changed` = "changed"
+        case `worktree` = "worktree"
         case `createdAt` = "createdAt"
         case `expiresAt` = "expiresAt"
     }

@@ -3,12 +3,15 @@ import type { LaunchStatus } from '@ruimte/contracts';
 import i18next from 'i18next';
 import { mayNotify, raiseNotification } from '@/attention/system-notification';
 import { nameOfLaunch, projectOnScreen, showLaunchOutput, startLaunch } from '@/launches/actions';
+import { worktreeRunKey } from '@/launches/model';
 import { useLaunches } from '@/launches/state';
+import { basenameOf } from '@/paths/file-path';
 import { endpointKey } from '@/state/keys';
 import { defaultProjectStore } from '@/state/project';
 import { useToasts } from '@/state/toasts';
 import { transportFor } from '@/transport';
 import { fireAndForget } from '@/transport-api/transport';
+import { machineAnswers } from '@/transport/features';
 import { watchPool } from '@/transport/pool-watch';
 
 /* Asks the machine for the launches of a project; `useLaunches` holds them once it answered. */
@@ -35,12 +38,14 @@ function announceFailure(endpointId: string, previous: LaunchStatus | undefined,
     }
     const owner = { endpointId, projectId: status.projectId };
     const title = i18next.t('launches:failed.title', { name: nameOfLaunch(owner, status.launchId) });
-    const description = i18next.t('launches:failed.description', {
+    const { worktree } = status;
+    const description = i18next.t(worktree === undefined ? 'launches:failed.description' : 'launches:failed.descriptionInWorktree', {
         code: status.exitCode ?? '?',
-        duration: formatDuration((status.endedAt ?? Date.now()) - status.startedAt)
+        duration: formatDuration((status.endedAt ?? Date.now()) - status.startedAt),
+        worktree: basenameOf(worktree ?? '')
     });
-    const id = `${FAILED_TOAST}${endpointId}:${status.projectId}:${status.launchId}`;
-    const show = (): void => showLaunchOutput(status.launchId, owner);
+    const id = `${FAILED_TOAST}${endpointId}:${status.projectId}:${worktree === undefined ? status.launchId : worktreeRunKey(status.launchId, worktree)}`;
+    const show = (): void => showLaunchOutput(status.launchId, owner, worktree);
     const again = (): void => {
         useToasts.getState().dismiss(id);
         void startLaunch(status.launchId, { owner });
@@ -52,7 +57,8 @@ function announceFailure(endpointId: string, previous: LaunchStatus | undefined,
         description,
         actions: [
             { label: i18next.t('launches:showOutput'), run: show },
-            { label: i18next.t('launches:failed.again'), run: again }
+            // A person starts a launch only in the project folder, which is not where this one failed.
+            ...(worktree === undefined ? [{ label: i18next.t('launches:failed.again'), run: again }] : [])
         ]
     });
     if (document.hasFocus() || !mayNotify()) {
@@ -77,7 +83,10 @@ export function startLaunchWatch(): () => void {
             // A failed ask leaves the list as it was; the next open link asks again.
             void fireAndForget(
                 'launch.list',
-                link.request('launch.list', {}).then((result) => useLaunches.getState().setList(endpointId, result.launches))
+                link.request('launch.list', {}).then(({ launches, worktrees }) => {
+                    const inProjects = worktrees === undefined ? launches : launches.filter((status) => status.worktree === undefined);
+                    useLaunches.getState().setList(endpointId, inProjects, worktrees);
+                })
             );
             const open = projectOnScreen();
             if (open !== null && open.endpointId === endpointId) {
@@ -90,8 +99,19 @@ export function startLaunchWatch(): () => void {
         },
         subscriptions: [
             link.on('launch.status', (status) => {
+                // A machine with a run per worktree says this one in `launch.worktreeStatus` too.
+                if (status.worktree !== undefined && machineAnswers(link.connection, 'launch.approveWorktrees')) {
+                    return;
+                }
+
                 const previous = useLaunches.getState().statuses[endpointKey(endpointId, status.projectId)]?.[status.launchId];
                 useLaunches.getState().setStatus(endpointId, status);
+                announceFailure(endpointId, previous, status);
+            }),
+            link.on('launch.worktreeStatus', (status) => {
+                const run = worktreeRunKey(status.launchId, status.worktree ?? '');
+                const previous = useLaunches.getState().worktreeRuns[endpointKey(endpointId, status.projectId)]?.[run];
+                useLaunches.getState().setWorktreeStatus(endpointId, status);
                 announceFailure(endpointId, previous, status);
             }),
             link.on('launches.changed', (payload) => useLaunches.getState().setDocument(endpointId, payload.projectId, payload.document))

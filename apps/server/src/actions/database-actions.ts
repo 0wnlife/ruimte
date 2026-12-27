@@ -3,27 +3,24 @@ import { ToolRefusal } from '@adecore/agents/context';
 import { MODE_ORDER } from '@adecore/agents/providers';
 import { DATABASE_QUERY_ROWS, type ActionActor, type ActionHandlers } from '@ruimte/actions';
 import { callerMode } from '../agent-calls/mode.ts';
-import { callerPlace } from '../agent-calls/worktree.ts';
 import type { AgentQuery, DatabaseAgentHost, DatabasePlace } from '../database/agent-databases.ts';
 import { tableVisual } from '../database/table-visual.ts';
 import { hostService, type ServerActionContext } from './context.ts';
+import { ownWorktree } from './own-worktree.ts';
 import { showVisual } from './visual-actions.ts';
 
 export function databasesOf(context: ServerActionContext): DatabaseAgentHost {
     return hostService(context, 'databases', 'no-databases', 'This machine reaches no databases');
 }
 
-/*
- * Where a call opens a SQLite file: an agent in a worktree works on the copy in it. An agent that reached this project
- * from another one has its worktree over there, and a person has none.
- */
+/* Where a call opens a SQLite file: an agent in a worktree works on the copy in it. */
 async function databasePlace(context: ServerActionContext, actor: ActionActor): Promise<DatabasePlace> {
     const { projectId, folder } = context.place;
 
     return {
         projectId,
         folder,
-        worktree: actor.kind === 'agent' && context.origin === undefined ? await callerPlace(context.host, actor.id, context.place) : null
+        worktree: await ownWorktree(context, actor)
     };
 }
 

@@ -15,7 +15,7 @@ export const LAUNCH_GENERATED: readonly GeneratedCommands[] = [
     { prefix: LAUNCH_START_PREFIX, usage: 'launchStart' },
     { prefix: LAUNCH_RESTART_PREFIX, usage: 'launchRestart' },
     { prefix: LAUNCH_STOP_PREFIX, usage: 'launchStopListed' },
-    { prefix: LAUNCH_CHOOSE_PREFIX, usage: 'launchChoose', icon: Rocket, run: chooseLaunch },
+    { prefix: LAUNCH_CHOOSE_PREFIX, usage: 'launchChoose', icon: Rocket, run: (launchId) => chooseLaunch(launchId) },
     { prefix: BEFORE_START_PREFIX, usage: 'launchBeforeStart', icon: ListChecks, run: (taskId) => void chooseBeforeStart(taskId) },
     { prefix: AFTER_SETTLE_PREFIX, usage: 'launchAfterSettle', icon: ListChecks, run: (taskId) => void chooseAfterSettle(taskId) }
 ];

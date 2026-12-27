@@ -67,7 +67,7 @@ export function wireGit(
     machineHome: MachineHome,
     agents: AgentsBundle,
     work: AgentWorkBundle,
-    { worktreeTests: tests, namedPorts }: Pick<LaunchesBundle, 'worktreeTests' | 'namedPorts'>,
+    { worktreeTests: tests, namedPorts, runner: launches }: Pick<LaunchesBundle, 'worktreeTests' | 'namedPorts' | 'runner'>,
     peers: PeerLinks,
     folderOf: (projectId: string) => string | null,
     ownPorts: () => readonly number[],
@@ -116,6 +116,7 @@ export function wireGit(
     worktrees.providePorts(async (projectId, path, wanted) => (await ports.portFor(projectId, path, wanted))?.port ?? null);
     worktrees.onRemoved((path) => ports.forget(path));
     worktrees.onRemoved((path) => tests.forget(path));
+    worktrees.onRemoved((path) => void launches.worktreeRemoved(path));
     tests.onChange((path) => {
         worktrees
             .checkoutOf(path)

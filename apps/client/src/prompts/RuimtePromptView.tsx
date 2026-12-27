@@ -477,7 +477,7 @@ function LaunchApprovalCard({ approval, props }: { approval: LaunchApproval; pro
             {approval.changed ? (
                 <p className="text-xs text-status-needs-you">{t('launchApproval.changed', { name: approval.name })}</p>
             ) : (
-                <p className="text-xs text-text-muted">{t('launchApproval.again')}</p>
+                <p className="text-xs text-text-muted">{approval.worktree === undefined ? t('launchApproval.again') : t('launchApproval.everyWorktree')}</p>
             )}
         </QuestionCard>
     );

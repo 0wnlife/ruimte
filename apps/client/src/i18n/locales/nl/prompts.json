@@ -79,10 +79,12 @@
     },
     "launchApproval": {
         "heading": "{{name}} op deze machine draaien?",
+        "headingInWorktree": "{{name}} in de worktree {{worktree}} draaien?",
         "headingUnnamed": "Deze launch op deze machine draaien?",
         "body": "Het draait pas als je het goedkeurt:",
         "group": "{{name}} start deze zodra je ze goedkeurt:",
         "again": "Een wijziging van een commando, map of variabele vraagt het opnieuw.",
+        "everyWorktree": "Agents mogen het daarna in elke worktree van dit project starten. Een wijziging van een commando, map of variabele vraagt het opnieuw.",
         "changed": "{{name}} is veranderd sinds deze kaart het vroeg. Start het opnieuw om te zien wat het nu draait.",
         "gone": "Deze kaart is weg of elders beantwoord.",
         "confirm": "Goedkeuren en starten",

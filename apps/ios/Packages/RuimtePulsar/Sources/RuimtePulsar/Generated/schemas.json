@@ -57705,6 +57705,9 @@
             "changed": {
               "type": "boolean"
             },
+            "worktree": {
+              "type": "string"
+            },
             "createdAt": {
               "type": "number"
             },
@@ -57834,6 +57837,29 @@
       "accepted"
     ]
   },
+  "request.launch.approveWorktrees.payload": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+      "projectId": {
+        "type": "string",
+        "minLength": 1
+      },
+      "launchId": {
+        "type": "string",
+        "minLength": 1
+      }
+    },
+    "required": [
+      "projectId",
+      "launchId"
+    ]
+  },
+  "request.launch.approveWorktrees.result": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {}
+  },
   "request.launch.beforeStart.payload": {
     "$schema": "https://json-schema.org/draft/2020-12/schema",
     "type": "object",
@@ -57900,6 +57926,99 @@
     "type": "object",
     "properties": {
       "launches": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "properties": {
+            "projectId": {
+              "type": "string",
+              "minLength": 1
+            },
+            "launchId": {
+              "type": "string"
+            },
+            "sessionId": {
+              "type": "string"
+            },
+            "kind": {
+              "type": "string",
+              "enum": [
+                "service",
+                "task",
+                "group"
+              ]
+            },
+            "state": {
+              "type": "string",
+              "enum": [
+                "starting",
+                "running",
+                "stopping",
+                "exited"
+              ]
+            },
+            "exitCode": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "minimum": -9007199254740991,
+                  "maximum": 9007199254740991
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "startedAt": {
+              "type": "number"
+            },
+            "endedAt": {
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            "port": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "minimum": -9007199254740991,
+                  "maximum": 9007199254740991
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "url": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "stopped": {
+              "type": "boolean"
+            },
+            "worktree": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "projectId",
+            "launchId",
+            "sessionId",
+            "kind",
+            "state",
+            "exitCode",
+            "startedAt",
+            "endedAt",
+            "port",
+            "url",
+            "stopped"
+          ]
+        }
+      },
+      "worktrees": {
         "type": "array",
         "items": {
           "type": "object",
@@ -58211,6 +58330,9 @@
       },
       "force": {
         "type": "boolean"
+      },
+      "worktree": {
+        "type": "string"
       }
     },
     "required": [
@@ -58552,6 +58674,12 @@
           "launchId",
           "approved"
         ]
+      },
+      "worktrees": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        }
       }
     },
     "required": [
@@ -100119,6 +100247,9 @@
             "changed": {
               "type": "boolean"
             },
+            "worktree": {
+              "type": "string"
+            },
             "createdAt": {
               "type": "number"
             },
@@ -100145,6 +100276,97 @@
     ]
   },
   "event.launch.status": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+      "projectId": {
+        "type": "string",
+        "minLength": 1
+      },
+      "launchId": {
+        "type": "string"
+      },
+      "sessionId": {
+        "type": "string"
+      },
+      "kind": {
+        "type": "string",
+        "enum": [
+          "service",
+          "task",
+          "group"
+        ]
+      },
+      "state": {
+        "type": "string",
+        "enum": [
+          "starting",
+          "running",
+          "stopping",
+          "exited"
+        ]
+      },
+      "exitCode": {
+        "anyOf": [
+          {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "startedAt": {
+        "type": "number"
+      },
+      "endedAt": {
+        "type": [
+          "number",
+          "null"
+        ]
+      },
+      "port": {
+        "anyOf": [
+          {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "url": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "stopped": {
+        "type": "boolean"
+      },
+      "worktree": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "projectId",
+      "launchId",
+      "sessionId",
+      "kind",
+      "state",
+      "exitCode",
+      "startedAt",
+      "endedAt",
+      "port",
+      "url",
+      "stopped"
+    ]
+  },
+  "event.launch.worktreeStatus": {
     "$schema": "https://json-schema.org/draft/2020-12/schema",
     "type": "object",
     "properties": {
@@ -100387,6 +100609,12 @@
               "launchId",
               "approved"
             ]
+          },
+          "worktrees": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
           }
         },
         "required": [
