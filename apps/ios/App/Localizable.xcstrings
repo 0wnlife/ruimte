@@ -7888,7 +7888,7 @@
         "nl" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "%@ · bezig"
+            "value" : "%@ · aan het werk"
           }
         }
       }
@@ -10919,7 +10919,7 @@
         "nl" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "%lld bezig"
+            "value" : "%lld aan het werk"
           }
         }
       }
@@ -11409,7 +11409,7 @@
         "nl" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "3 bezig"
+            "value" : "3 aan het werk"
           }
         }
       }
