@@ -72,6 +72,13 @@ export class ProvenanceStore {
         await rm(this.dirOf(projectId), { recursive: true, force: true });
     }
 
+    /* Those of `paths` that have a record, told by the names alone. */
+    async recorded(projectId: string, paths: readonly string[]): Promise<string[]> {
+        const names = new Set(await this.recordNames(projectId));
+
+        return paths.filter((path) => names.has(recordNameOf(path)));
+    }
+
     /* How many records a project holds, without reading them. */
     async count(projectId: string): Promise<number> {
         return (await this.recordNames(projectId)).length;

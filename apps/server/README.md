@@ -617,7 +617,7 @@ Joining an account cuts off clients another account let in; leaving cuts off eve
 
 Which chat wrote which lines of a file, for the editor's gutter (`src/provenance/CLAUDE.md`). Each file has a record in `$RUIMTE_HOME/provenance/<projectId>/<hash of the path>.json`: line hashes as last read, and per run the chat, turn, provider, time, the first 400 characters of the prompt, the lines (`start`, `end`, one-based inclusive), the replaced lines (`before`), a review state (`pending`, `kept`, `undone`) and `via`.
 
-`provenance.read { projectId, path }` answers `{ mtime, lines, runs }` mapped onto the text on disk. `provenance.review { projectId, path, runIds, state }` sets a review state. Both refuse a path outside the project or under `$RUIMTE_HOME`. `provenance.changed` goes to the project's clients on a write, a review change and a turn's end. No tool reaches it and no setting turns it off.
+`provenance.read { projectId, path }` answers `{ mtime, lines, runs }` mapped onto the text on disk. `provenance.files { projectId, paths }` answers, for up to 1000 changed files, the chats that still have lines in each: the turn that wrote last, how many changes and how many of those nobody reviewed, and `via`, which is `checkpoint` when the CLI reported none of them. A file without a chat is left out. `provenance.review { projectId, path, runIds, state }` sets a review state. All refuse a path outside the project or under `$RUIMTE_HOME`. `provenance.changed` goes to the project's clients on a write, a review change and a turn's end. No tool reaches it and no setting turns it off.
 
 ## Git
 

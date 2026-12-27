@@ -12,6 +12,7 @@ import {
     type AgentKind,
     type ChatToolItem,
     type ChatTurnItem,
+    type ProvenanceFile,
     type ProvenanceReadResult,
     type ProvenanceReviewState,
     type ProvenanceRun
@@ -20,11 +21,23 @@ import { ClientSinks } from '../client-sinks.ts';
 import { realOrSelf } from '../disk/real-path.ts';
 import { errorText } from '../error-text.ts';
 import { repositoryRoot } from '../git/run.ts';
+import { mapLimited } from '../map-limited.ts';
 import type { SessionSink } from '../wire.ts';
 import { filesBetweenCommits, linesAtHead, linesInTree, MAX_TEXT_BYTES, pathInRepository } from './file-versions.ts';
 import { hashLines, sameLines } from './line-hash.ts';
 import { ProvenanceStore } from './provenance-store.ts';
-import { boundedBefore, dropCommitted, lineCount, locatedHunks, mapRuns, uncoveredRanges, writtenHunks, type FileRecord, type WriteSignature } from './runs.ts';
+import {
+    boundedBefore,
+    chatsOfRuns,
+    dropCommitted,
+    lineCount,
+    locatedHunks,
+    mapRuns,
+    uncoveredRanges,
+    writtenHunks,
+    type FileRecord,
+    type WriteSignature
+} from './runs.ts';
 import { toolWrites } from './tool-writes.ts';
 
 class ProvenanceError extends CodedError<'forbidden'> {}
@@ -35,6 +48,8 @@ const MAX_RUNS_PER_FILE = 500;
 const MAX_FILES_PER_PROJECT = 300;
 /* The sweep that checks every record of a project for files that are gone runs at most this often, unless the project holds too many. */
 const SWEEP_INTERVAL_MS = 60 * 60 * 1000;
+/* How many files one question reads at once, since each asks git a few times. */
+const PARALLEL_FILES = 4;
 /* How many tool calls and turns are remembered as done, so an item that is sent again records nothing twice. */
 const REMEMBERED = 2000;
 
@@ -180,6 +195,26 @@ export class ProvenanceService {
             }
             return { mtime: current.mtime, lines: current.lines.length, runs };
         });
+    }
+
+    /* The chats that still have lines in each of these files. A file without one, or that cannot be read right now, is left out. */
+    async files(projectId: string, paths: readonly string[]): Promise<ProvenanceFile[]> {
+        for (const path of paths) {
+            this.require(projectId, path);
+        }
+
+        const recorded = await this.store.recorded(projectId, [...new Set(paths)]);
+        const files = await mapLimited(recorded, PARALLEL_FILES, async (path) => {
+            try {
+                return { path, chats: chatsOfRuns((await this.read(projectId, path)).runs) };
+            } catch (e) {
+                this.fail(`who wrote ${path}`, e);
+
+                return { path, chats: [] };
+            }
+        });
+
+        return files.filter((file) => file.chats.length > 0);
     }
 
     /* Sets what a person decided about runs; a run cut in pieces takes the state in every piece. */

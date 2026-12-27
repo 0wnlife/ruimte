@@ -412,6 +412,7 @@
     "project.sidebar",
     "project.unwatch",
     "project.watch",
+    "provenance.files",
     "provenance.read",
     "provenance.review",
     "provider.detect",

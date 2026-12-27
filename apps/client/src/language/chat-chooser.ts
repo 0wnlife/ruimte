@@ -118,10 +118,17 @@ export function writableChats(chats: readonly ChooserChat[], hidden: readonly Hi
 }
 
 export function useAnyChat(chatId: string): ChooserChat | undefined {
+    return useChatsById().get(chatId);
+}
+
+/* Every chat of the project and every hidden agent, for a list that names one per row. */
+export function useChatsById(): ReadonlyMap<string, ChooserChat> {
     const source = useProjectSource();
     const hidden = useHiddenAgents();
+    // Backwards, so the first of two under one id is the one that stays.
+    const chats = writableChats(chooserChats(source.views, source.nodesOf), hidden).reverse();
 
-    return writableChats(chooserChats(source.views, source.nodesOf), hidden).find((chat) => chat.id === chatId);
+    return new Map(chats.map((chat) => [chat.id, chat]));
 }
 
 /*

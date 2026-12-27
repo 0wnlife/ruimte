@@ -21,18 +21,22 @@ import { useProjectNodes, useWorktrees, useWorktreeSets, worktreeLists } from '@
 import { SlotRow } from '@/extensions/SlotSurfaces';
 import { fullRefName, showBranchCompare } from '@/files/branch-compare';
 import { BranchMenu, type CheckoutRefs } from '@/files/BranchMenu';
-import { activeDiff, allCollapseKeys } from '@/files/git-tree';
+import { activeDiff, allCollapseKeys, stateGroups, treeSources, type GitGroup } from '@/files/git-tree';
 import { stageFiles } from '@/files/stage-files';
+import { chatGroups, stagedNote, summaryOf } from '@/git/changed-chats';
+import { ChatsBar, StagedFrom } from '@/git/ChatMarks';
 import { CommitBox } from '@/git/CommitBox';
 import { CommitLog, type LogSource } from '@/git/CommitLog';
 import { startDiffDrag, type DraggedDiff } from '@/git/diff-drag';
 import { GitChoice, GitDiverged, WorkingAgentsNote, type Choice } from '@/git/GitDialogs';
 import { GitFileList, type GitWork } from '@/git/GitFileList';
 import { PushMenu } from '@/git/PushMenu';
+import { useChangedChats } from '@/git/use-changed-chats';
 import { useGitActions, type ActionOutcome, type ManyJob } from '@/git/use-git-actions';
 import { useWorktreeEntries } from '@/git/worktree-entries';
 import { WorktreeHead } from '@/git/WorktreeHead';
 import { WorktreeList, type WorktreeActions } from '@/git/WorktreeList';
+import { useChatsById } from '@/language/chat-chooser';
 import { basenameOf } from '@/paths/file-path';
 import { revealNode } from '@/project/views';
 import { useCanvas } from '@/state/canvas';
@@ -150,6 +154,30 @@ export function GitPanel() {
     /* A repository this panel draws is not also an untracked folder in the one above it. */
     const checkouts = useMemo(() => withoutNestedCheckouts(read.checkouts), [read.checkouts]);
     const refresh = read.refresh;
+    const chats = useChangedChats(checkouts);
+    const chatsById = useChatsById();
+    const changesOrder = useGit((s) => s.changesOrder);
+    const { groups, chatsSummary, staged } = useMemo(() => {
+        const items = treeSources(checkouts).flatMap(({ path, entries }) => entries.map((entry) => ({ cwd: path, entry })));
+        const summary = summaryOf(items, chats);
+        const stateLabel = (group: GitGroup): string => t(`git.group.${group}`);
+        const byChat = changesOrder === 'chats' && summary !== null && summary.chatIds.length > 1;
+
+        return {
+            chatsSummary: summary,
+            staged: stagedNote(items, chats),
+            groups: byChat
+                ? chatGroups(items, chats, {
+                      conflicts: stateLabel('conflicts'),
+                      shared: t('git.chats.shared'),
+                      possible: t('git.chats.possible'),
+                      unknown: t('git.chats.unknown'),
+                      unversioned: stateLabel('unversioned'),
+                      chat: (chatId) => chatsById.get(chatId)?.title || t('git.chats.gone')
+                  })
+                : stateGroups(stateLabel)
+        };
+    }, [checkouts, chats, chatsById, changesOrder, t]);
 
     /* A folder with one repository names none: in the list, in the log and in the commit box, and its
        chip still carries the branch. With more than one, no single branch is the panel's. */
@@ -648,9 +676,7 @@ export function GitPanel() {
                         onAll={actAll}
                         onRefresh={refreshAll}
                         onExpandAll={() => useGit.getState().setCollapsedDirs([])}
-                        onCollapseAll={() =>
-                            useGit.getState().setCollapsedDirs(checkouts.flatMap((checkout) => allCollapseKeys(checkout.status?.files ?? [], checkout.path)))
-                        }
+                        onCollapseAll={() => useGit.getState().setCollapsedDirs(allCollapseKeys(treeSources(checkouts), groups))}
                     >
                         {!named && cwd !== null ? repoActions(cwd) : undefined}
                     </ActionsMenu>
@@ -762,13 +788,17 @@ export function GitPanel() {
                             })}
                         </div>
                     )}
+                    {chatsSummary !== null && <ChatsBar summary={chatsSummary} byId={chatsById} />}
                     <div ref={bodyRef} className="flex min-h-0 grow flex-col">
                         <GitFileList
                             checkouts={checkouts}
+                            groups={groups}
+                            chats={chats}
+                            chatsById={chatsById}
                             collapsed={collapsedDirs}
                             reading={reading}
                             reposTruncated={reposTruncated}
-                            busy={busy}
+                            busy={busy || !connected}
                             onOpen={openDiff}
                             onOpenFile={openFile}
                             onDrag={(path, file, transfer) => startDiffDrag(transfer, diffOf(path, file))}
@@ -778,7 +808,15 @@ export function GitPanel() {
                             {...(named ? { renderRepoActions: repoActions, onRepoMenu: loadRefs } : {})}
                         />
                         {checkouts.length > 0 && (
-                            <CommitBox messageKey={messageKey} checkouts={checkouts} named={named} capabilities={capabilities} busy={busy} onCommit={commit} />
+                            <CommitBox
+                                messageKey={messageKey}
+                                checkouts={checkouts}
+                                named={named}
+                                capabilities={capabilities}
+                                busy={busy || !connected}
+                                note={staged === null ? null : <StagedFrom note={staged} byId={chatsById} />}
+                                onCommit={commit}
+                            />
                         )}
                         {checkouts.length > 0 && (
                             <>

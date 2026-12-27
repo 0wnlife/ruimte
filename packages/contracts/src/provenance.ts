@@ -6,7 +6,9 @@ export const PROVENANCE_LIMITS = {
     promptExcerpt: 400,
     // What a run keeps of the lines it replaced, for a review to put back.
     beforeLines: 200,
-    beforeBytes: 16 * 1024
+    beforeBytes: 16 * 1024,
+    // How many files one `provenance.files` asks about.
+    files: 1000
 } as const;
 
 export const ProvenanceReviewStateSchema = z.enum(['pending', 'kept', 'undone']);
@@ -65,6 +67,37 @@ export const ProvenanceReviewResultSchema = z.object({
     updated: z.number().int().nonnegative()
 });
 
+export const ProvenanceFilesPayloadSchema = z.object({
+    projectId: z.string().min(1),
+    // Absolute on the machine, inside the project folder: the files a list of changes shows.
+    paths: z.array(z.string().min(1)).max(PROVENANCE_LIMITS.files)
+});
+
+// What one chat still has in a file: the turn that wrote last, how many of its changes there are and how many nobody looked at.
+export const ProvenanceFileChatSchema = z.object({
+    chatId: ChatIdSchema,
+    turnId: z.string().min(1),
+    turn: z.number().int().positive().optional(),
+    provider: AgentKindSchema.optional(),
+    changes: z.number().int().positive(),
+    pending: z.number().int().nonnegative(),
+    // `checkpoint` when the CLI reported none of its writes to the file, so that it wrote there is a guess.
+    via: ProvenanceViaSchema
+});
+export type ProvenanceFileChat = z.infer<typeof ProvenanceFileChatSchema>;
+
+export const ProvenanceFileSchema = z.object({
+    path: z.string().min(1),
+    chats: z.array(ProvenanceFileChatSchema).min(1)
+});
+export type ProvenanceFile = z.infer<typeof ProvenanceFileSchema>;
+
+export const ProvenanceFilesResultSchema = z.object({
+    // Only the files a chat has uncommitted lines in; the rest is a person's or nobody knows.
+    files: z.array(ProvenanceFileSchema)
+});
+export type ProvenanceFilesResult = z.infer<typeof ProvenanceFilesResultSchema>;
+
 // To every client that holds the project. `live` is set while the turn still runs.
 export const ProvenanceChangedEventSchema = z.object({
     projectId: z.string().min(1),
@@ -77,6 +110,7 @@ export type ProvenanceChangedEvent = z.infer<typeof ProvenanceChangedEventSchema
 
 export const PROVENANCE_REQUEST_SCHEMAS = {
     'provenance.read': { payload: ProvenanceReadPayloadSchema, result: ProvenanceReadResultSchema },
+    'provenance.files': { payload: ProvenanceFilesPayloadSchema, result: ProvenanceFilesResultSchema },
     'provenance.review': { payload: ProvenanceReviewPayloadSchema, result: ProvenanceReviewResultSchema }
 } as const;
 

@@ -333,6 +333,7 @@ public enum WireRequest: String, CaseIterable, Sendable {
     case `projectSidebar` = "project.sidebar"
     case `projectUnwatch` = "project.unwatch"
     case `projectWatch` = "project.watch"
+    case `provenanceFiles` = "provenance.files"
     case `provenanceRead` = "provenance.read"
     case `provenanceReview` = "provenance.review"
     case `providerDetect` = "provider.detect"

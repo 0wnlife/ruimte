@@ -118,6 +118,33 @@ describe('provenance.read', () => {
     });
 });
 
+describe('provenance.files', () => {
+    test('names the chat of each file it still has lines in and leaves out the rest', async () => {
+        const written = join(project, 'score.ts');
+        const untouched = join(project, 'readme.md');
+        await writeFile(untouched, 'by hand\n');
+        await recordWrite(written, 'one\ntwo\n');
+
+        expect(await request('provenance.files', { projectId: 'p1', paths: [written, untouched, join(project, 'gone.ts')] })).toMatchObject({
+            ok: true,
+            result: {
+                files: [{ path: written, chats: [{ chatId: 'chat-a', turnId: 'turn-1', turn: 4, provider: 'claude', changes: 1, pending: 1, via: 'tool' }] }]
+            }
+        });
+
+        // A person who replaced every line leaves the chat nothing in the file.
+        await writeFile(written, 'by hand\n');
+        expect(await request('provenance.files', { projectId: 'p1', paths: [written] })).toMatchObject({ ok: true, result: { files: [] } });
+    });
+
+    test('refuses the whole question over one path outside the project', async () => {
+        expect(await request('provenance.files', { projectId: 'p1', paths: [join(project, 'score.ts'), join(root, 'outside.ts')] })).toMatchObject({
+            ok: false,
+            error: { code: 'forbidden' }
+        });
+    });
+});
+
 describe('provenance.review', () => {
     test('sets the state of the runs, counts what changed and shows in the next read', async () => {
         const path = join(project, 'score.ts');

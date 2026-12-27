@@ -19,6 +19,12 @@ function registerRequests(dispatcher: Dispatcher, { provenance, machineHome }: P
         return provenance.read(payload.projectId, payload.path);
     });
 
+    dispatcher.register('provenance.files', async (payload) => {
+        await Promise.all(payload.paths.map((path) => machineHome.refuse(path)));
+
+        return { files: await provenance.files(payload.projectId, payload.paths) };
+    });
+
     dispatcher.register('provenance.review', async (payload) => {
         await machineHome.refuse(payload.path);
         return { updated: await provenance.review(payload.projectId, payload.path, payload.runIds, payload.state) };
