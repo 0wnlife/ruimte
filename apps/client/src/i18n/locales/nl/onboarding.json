@@ -60,8 +60,10 @@
         "notLoggedIn": "Niet ingelogd.",
         "chatAndTerminal": "chat en terminal",
         "terminalOnly": "alleen terminal",
-        "missing_one": "Installeer hem en start Ruimte op deze machine opnieuw.",
-        "missing_other": "Installeer ze en start Ruimte op deze machine opnieuw.",
+        "install": "Installeren",
+        "installNamed": "{{name}} installeren",
+        "installTitle": "Een agent-CLI installeren",
+        "notFound": "Niet gevonden na het installeren? Controleer eerst opnieuw. Helpt dat niet, start Ruimte dan opnieuw.",
         "doneWhen": "Klaar zodra er één provider is ingelogd"
     },
     "computer": {

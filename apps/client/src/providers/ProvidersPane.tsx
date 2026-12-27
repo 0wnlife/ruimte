@@ -19,10 +19,12 @@ function RegistryCatalog({ endpointId, onOpen }: { endpointId: string; onOpen(ki
     return <RegistryCatalogPage registry={registry} onOpen={onOpen} />;
 }
 
-export function ProvidersPane() {
+/* `target` is for a pane outside the settings, which otherwise follows the row the settings were opened at. */
+export function ProvidersPane({ target: ownTarget }: { target?: string }) {
     const { t } = useTranslation('settings');
     const endpointId = useEndpointId();
-    const target = useUi((s) => s.settings.target);
+    const settingsTarget = useUi((s) => s.settings.target);
+    const target = ownTarget ?? settingsTarget;
     const antigravity = useAcpServer(endpointId, 'antigravity');
     const registryAnswers = useMachineAnswers(endpointId, 'provider.registry');
     const versions = useCliVersions(endpointId);

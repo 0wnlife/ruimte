@@ -60,8 +60,10 @@
         "notLoggedIn": "Not logged in.",
         "chatAndTerminal": "chat and terminal",
         "terminalOnly": "terminal only",
-        "missing_one": "Install it, then restart Ruimte on this machine.",
-        "missing_other": "Install them, then restart Ruimte on this machine.",
+        "install": "Install",
+        "installNamed": "Install {{name}}",
+        "installTitle": "Install an agent CLI",
+        "notFound": "Not found after installing? Check again first. If that does not help, restart Ruimte.",
         "doneWhen": "Done once one provider is logged in"
     },
     "computer": {
