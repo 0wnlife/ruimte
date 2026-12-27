@@ -9090,146 +9090,6 @@
         }
       }
     },
-    "%lld chats and %lld terminals work here" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%#@chats@ and %#@terminals@ work here"
-          },
-          "substitutions" : {
-            "chats" : {
-              "argNum" : 1,
-              "formatSpecifier" : "lld",
-              "variations" : {
-                "plural" : {
-                  "one" : {
-                    "stringUnit" : {
-                      "state" : "translated",
-                      "value" : "%arg chat"
-                    }
-                  },
-                  "other" : {
-                    "stringUnit" : {
-                      "state" : "translated",
-                      "value" : "%arg chats"
-                    }
-                  }
-                }
-              }
-            },
-            "terminals" : {
-              "argNum" : 2,
-              "formatSpecifier" : "lld",
-              "variations" : {
-                "plural" : {
-                  "one" : {
-                    "stringUnit" : {
-                      "state" : "translated",
-                      "value" : "%arg terminal"
-                    }
-                  },
-                  "other" : {
-                    "stringUnit" : {
-                      "state" : "translated",
-                      "value" : "%arg terminals"
-                    }
-                  }
-                }
-              }
-            }
-          }
-        },
-        "nl" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Hier werken %#@chats@ en %#@terminals@"
-          },
-          "substitutions" : {
-            "chats" : {
-              "argNum" : 1,
-              "formatSpecifier" : "lld",
-              "variations" : {
-                "plural" : {
-                  "one" : {
-                    "stringUnit" : {
-                      "state" : "translated",
-                      "value" : "%arg chat"
-                    }
-                  },
-                  "other" : {
-                    "stringUnit" : {
-                      "state" : "translated",
-                      "value" : "%arg chats"
-                    }
-                  }
-                }
-              }
-            },
-            "terminals" : {
-              "argNum" : 2,
-              "formatSpecifier" : "lld",
-              "variations" : {
-                "plural" : {
-                  "one" : {
-                    "stringUnit" : {
-                      "state" : "translated",
-                      "value" : "%arg terminal"
-                    }
-                  },
-                  "other" : {
-                    "stringUnit" : {
-                      "state" : "translated",
-                      "value" : "%arg terminals"
-                    }
-                  }
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "%lld chats work here" : {
-      "localizations" : {
-        "en" : {
-          "variations" : {
-            "plural" : {
-              "one" : {
-                "stringUnit" : {
-                  "state" : "translated",
-                  "value" : "1 chat works here"
-                }
-              },
-              "other" : {
-                "stringUnit" : {
-                  "state" : "translated",
-                  "value" : "%lld chats work here"
-                }
-              }
-            }
-          }
-        },
-        "nl" : {
-          "variations" : {
-            "plural" : {
-              "one" : {
-                "stringUnit" : {
-                  "state" : "translated",
-                  "value" : "Hier werkt 1 chat"
-                }
-              },
-              "other" : {
-                "stringUnit" : {
-                  "state" : "translated",
-                  "value" : "Hier werken %lld chats"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
     "%lld commits" : {
       "localizations" : {
         "en" : {
@@ -10850,46 +10710,6 @@
         }
       }
     },
-    "%lld terminals work here" : {
-      "localizations" : {
-        "en" : {
-          "variations" : {
-            "plural" : {
-              "one" : {
-                "stringUnit" : {
-                  "state" : "translated",
-                  "value" : "1 terminal works here"
-                }
-              },
-              "other" : {
-                "stringUnit" : {
-                  "state" : "translated",
-                  "value" : "%lld terminals work here"
-                }
-              }
-            }
-          }
-        },
-        "nl" : {
-          "variations" : {
-            "plural" : {
-              "one" : {
-                "stringUnit" : {
-                  "state" : "translated",
-                  "value" : "Hier werkt 1 terminal"
-                }
-              },
-              "other" : {
-                "stringUnit" : {
-                  "state" : "translated",
-                  "value" : "Hier werken %lld terminals"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
     "%lld tool calls" : {
       "localizations" : {
         "en" : {
@@ -11948,16 +11768,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Webpagina"
-          }
-        }
-      }
-    },
-    "A worktree is a second checkout of this repository on a branch of its own." : {
-      "localizations" : {
-        "nl" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Een worktree is een tweede checkout van deze repository op een eigen branch."
           }
         }
       }
@@ -13494,17 +13304,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Gekoppeld aan"
-          }
-        }
-      }
-    },
-    "bound to %@" : {
-      "comment" : "%@ is the title of a group",
-      "localizations" : {
-        "nl" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "gekoppeld aan %@"
           }
         }
       }
@@ -32933,6 +32732,591 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Verplaatst vanuit %@, verder is er niets veranderd"
+          }
+        }
+      }
+    },
+    "No agent" : {
+      "localizations" : {
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Geen agent"
+          }
+        }
+      }
+    },
+    "Asks for approval" : {
+      "localizations" : {
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Vraagt goedkeuring"
+          }
+        }
+      }
+    },
+    "Waits for you" : {
+      "localizations" : {
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Wacht op je"
+          }
+        }
+      }
+    },
+    "No agent works here" : {
+      "localizations" : {
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Hier werkt geen agent"
+          }
+        }
+      }
+    },
+    "A chat in a worktree works on its own copy, apart from your files." : {
+      "localizations" : {
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Een chat in een worktree werkt in een eigen kopie, los van je bestanden."
+          }
+        }
+      }
+    },
+    "View all changes" : {
+      "localizations" : {
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Alle wijzigingen bekijken"
+          }
+        }
+      }
+    },
+    "Show agent" : {
+      "localizations" : {
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Agent tonen"
+          }
+        }
+      }
+    },
+    "Opened by %@" : {
+      "comment" : "%@ is the chat that opened an agent",
+      "localizations" : {
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Geopend door %@"
+          }
+        }
+      }
+    },
+    "%@ in %@" : {
+      "comment" : "%1$@ is a count of files, %2$@ a count of commits",
+      "localizations" : {
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@ in %2$@"
+          }
+        }
+      }
+    },
+    "%lld not committed" : {
+      "comment" : "A count of files",
+      "localizations" : {
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%lld niet gecommit"
+          }
+        }
+      }
+    },
+    "%@ lines added, %@ deleted" : {
+      "localizations" : {
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@ regels toegevoegd, %2$@ verwijderd"
+          }
+        }
+      }
+    },
+    "Not tested" : {
+      "localizations" : {
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Niet getest"
+          }
+        }
+      }
+    },
+    "Nothing ran here after a chat." : {
+      "localizations" : {
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Hier draaide niets na een chat."
+          }
+        }
+      }
+    },
+    "Running %@" : {
+      "comment" : "%@ is the name of a launch",
+      "localizations" : {
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ draait nu"
+          }
+        }
+      }
+    },
+    "Waiting to run %@" : {
+      "comment" : "%@ is the name of a launch",
+      "localizations" : {
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ wacht op zijn beurt"
+          }
+        }
+      }
+    },
+    "%@ waits for your approval" : {
+      "comment" : "%@ is the name of a launch",
+      "localizations" : {
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ wacht op je goedkeuring"
+          }
+        }
+      }
+    },
+    "Before that: %@" : {
+      "comment" : "%@ is how the tests went the time before",
+      "localizations" : {
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Daarvoor: %@"
+          }
+        }
+      }
+    },
+    "Ran %@." : {
+      "comment" : "%@ is how long ago",
+      "localizations" : {
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Gedraaid: %@."
+          }
+        }
+      }
+    },
+    "Exit code %lld, %@." : {
+      "comment" : "%@ is how long ago",
+      "localizations" : {
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Exitcode %1$lld, %2$@."
+          }
+        }
+      }
+    },
+    "%@ passed on %@" : {
+      "comment" : "A launch and a commit",
+      "localizations" : {
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@ geslaagd op %2$@"
+          }
+        }
+      }
+    },
+    "%@ failed on %@" : {
+      "comment" : "A launch and a commit",
+      "localizations" : {
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@ mislukt op %2$@"
+          }
+        }
+      }
+    },
+    "Nothing changed since." : {
+      "localizations" : {
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sindsdien is niets gewijzigd."
+          }
+        }
+      }
+    },
+    "The newest work is not tested." : {
+      "localizations" : {
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Het nieuwste werk is niet getest."
+          }
+        }
+      }
+    },
+    "%@ passed %lld commits ago" : {
+      "comment" : "%@ is the name of a launch",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@ passed %#@commits@ ago"
+          },
+          "substitutions" : {
+            "commits" : {
+              "argNum" : 2,
+              "formatSpecifier" : "lld",
+              "variations" : {
+                "plural" : {
+                  "one" : {
+                    "stringUnit" : {
+                      "state" : "translated",
+                      "value" : "%arg commit"
+                    }
+                  },
+                  "other" : {
+                    "stringUnit" : {
+                      "state" : "translated",
+                      "value" : "%arg commits"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@ %#@commits@ geleden geslaagd"
+          },
+          "substitutions" : {
+            "commits" : {
+              "argNum" : 2,
+              "formatSpecifier" : "lld",
+              "variations" : {
+                "plural" : {
+                  "one" : {
+                    "stringUnit" : {
+                      "state" : "translated",
+                      "value" : "%arg commit"
+                    }
+                  },
+                  "other" : {
+                    "stringUnit" : {
+                      "state" : "translated",
+                      "value" : "%arg commits"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "%@ failed %lld commits ago" : {
+      "comment" : "%@ is the name of a launch",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@ failed %#@commits@ ago"
+          },
+          "substitutions" : {
+            "commits" : {
+              "argNum" : 2,
+              "formatSpecifier" : "lld",
+              "variations" : {
+                "plural" : {
+                  "one" : {
+                    "stringUnit" : {
+                      "state" : "translated",
+                      "value" : "%arg commit"
+                    }
+                  },
+                  "other" : {
+                    "stringUnit" : {
+                      "state" : "translated",
+                      "value" : "%arg commits"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@ %#@commits@ geleden mislukt"
+          },
+          "substitutions" : {
+            "commits" : {
+              "argNum" : 2,
+              "formatSpecifier" : "lld",
+              "variations" : {
+                "plural" : {
+                  "one" : {
+                    "stringUnit" : {
+                      "state" : "translated",
+                      "value" : "%arg commit"
+                    }
+                  },
+                  "other" : {
+                    "stringUnit" : {
+                      "state" : "translated",
+                      "value" : "%arg commits"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "Files changed since %@ passed" : {
+      "comment" : "%@ is the name of a launch",
+      "localizations" : {
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ geslaagd, daarna zijn bestanden gewijzigd"
+          }
+        }
+      }
+    },
+    "Files changed since %@ failed" : {
+      "comment" : "%@ is the name of a launch",
+      "localizations" : {
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ mislukt, daarna zijn bestanden gewijzigd"
+          }
+        }
+      }
+    },
+    "Merge anyway" : {
+      "localizations" : {
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Toch mergen"
+          }
+        }
+      }
+    },
+    "Stop and merge" : {
+      "localizations" : {
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Stoppen en mergen"
+          }
+        }
+      }
+    },
+    "Stop and merge anyway" : {
+      "localizations" : {
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Stoppen en toch mergen"
+          }
+        }
+      }
+    },
+    "%@ did this work." : {
+      "localizations" : {
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ deed dit werk."
+          }
+        }
+      }
+    },
+    "%@ is still working. Merging stops it first." : {
+      "localizations" : {
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ is nog aan het werk. Mergen stopt hem eerst."
+          }
+        }
+      }
+    },
+    "%@ are still working. Merging stops them first." : {
+      "localizations" : {
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ zijn nog aan het werk. Mergen stopt ze eerst."
+          }
+        }
+      }
+    },
+    "%@ is still working. Merging stops it first, with %lld agents it opened." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@ is still working. Merging stops it first, with %#@agents@ it opened."
+          },
+          "substitutions" : {
+            "agents" : {
+              "argNum" : 2,
+              "formatSpecifier" : "lld",
+              "variations" : {
+                "plural" : {
+                  "one" : {
+                    "stringUnit" : {
+                      "state" : "translated",
+                      "value" : "%arg agent"
+                    }
+                  },
+                  "other" : {
+                    "stringUnit" : {
+                      "state" : "translated",
+                      "value" : "%arg agents"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@ is nog aan het werk. Mergen stopt hem eerst, met %#@agents@."
+          },
+          "substitutions" : {
+            "agents" : {
+              "argNum" : 2,
+              "formatSpecifier" : "lld",
+              "variations" : {
+                "plural" : {
+                  "one" : {
+                    "stringUnit" : {
+                      "state" : "translated",
+                      "value" : "%arg agent die hij opende"
+                    }
+                  },
+                  "other" : {
+                    "stringUnit" : {
+                      "state" : "translated",
+                      "value" : "%arg agents die hij opende"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "%@ are still working. Merging stops them first, with %lld agents they opened." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@ are still working. Merging stops them first, with %#@agents@ they opened."
+          },
+          "substitutions" : {
+            "agents" : {
+              "argNum" : 2,
+              "formatSpecifier" : "lld",
+              "variations" : {
+                "plural" : {
+                  "one" : {
+                    "stringUnit" : {
+                      "state" : "translated",
+                      "value" : "%arg agent"
+                    }
+                  },
+                  "other" : {
+                    "stringUnit" : {
+                      "state" : "translated",
+                      "value" : "%arg agents"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@ zijn nog aan het werk. Mergen stopt ze eerst, met %#@agents@."
+          },
+          "substitutions" : {
+            "agents" : {
+              "argNum" : 2,
+              "formatSpecifier" : "lld",
+              "variations" : {
+                "plural" : {
+                  "one" : {
+                    "stringUnit" : {
+                      "state" : "translated",
+                      "value" : "%arg agent die ze openden"
+                    }
+                  },
+                  "other" : {
+                    "stringUnit" : {
+                      "state" : "translated",
+                      "value" : "%arg agents die ze openden"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "%@ is still open in it. Ruimte stops it before removing the worktree." : {
+      "localizations" : {
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ staat er nog open. Ruimte stopt die voordat het de worktree verwijdert."
+          }
+        }
+      }
+    },
+    "%@ are still open in it. Ruimte stops them before removing the worktree." : {
+      "localizations" : {
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ staan er nog open. Ruimte stopt ze voordat het de worktree verwijdert."
           }
         }
       }

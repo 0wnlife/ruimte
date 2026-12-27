@@ -9,14 +9,19 @@ struct GitRepositoryPage: View {
     let repositories: GitRepositories
     let path: String
     var workspace: MobileWorkspace?
+    /// Opens a view of the project, closing Git; nil where nothing can.
+    var openView: ((String) -> Void)?
     @State private var actions: GitBranchActions
 
-    init(client: any MachineRequesting, repositories: GitRepositories, path: String, workspace: MobileWorkspace? = nil)
-    {
+    init(
+        client: any MachineRequesting, repositories: GitRepositories, path: String, workspace: MobileWorkspace? = nil,
+        openView: ((String) -> Void)? = nil
+    ) {
         self.client = client
         self.repositories = repositories
         self.path = path
         self.workspace = workspace
+        self.openView = openView
         _actions = State(initialValue: GitBranchActions(repositories: repositories, path: path))
     }
 
@@ -93,7 +98,9 @@ struct GitRepositoryPage: View {
                         Label(String(localized: "History"), lucideIcon: "git-commit-horizontal")
                     }
                     NavigationLink {
-                        GitWorktreesPage(client: client, repositories: repositories, repo: path, workspace: workspace)
+                        GitWorktreesPage(
+                            client: client, repositories: repositories, repo: path, workspace: workspace,
+                            openView: openView)
                     } label: {
                         Label(String(localized: "Worktrees"), lucideIcon: "folder-git-2")
                     }

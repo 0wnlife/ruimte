@@ -88,7 +88,13 @@ struct GitPage: View {
         .mobileSheet(isPresented: $branchSheet) {
             GitBranchSheet(
                 client: client, repositories: repositories, folder: folder, worktrees: projectWorktrees, root: root,
-                workspace: workspace, switchRoot: switchRoot(to:))
+                workspace: workspace,
+                openView: openView.map { open in
+                    { id in
+                        branchSheet = false
+                        open(id)
+                    }
+                }, switchRoot: switchRoot(to:))
         }
         .navigationDestination(item: $conflictFile) { target in
             GitConflictFilePage(client: client, session: repositories.conflicts[path: target.cwd], path: target.path)
@@ -96,10 +102,11 @@ struct GitPage: View {
         .navigationDestination(isPresented: $showRepositories) {
             GitRepositoriesPage(
                 client: client, repositories: repositories, workspace: workspace,
-                title: workspace?.title ?? MachinePath(inferring: current).name(current))
+                title: workspace?.title ?? MachinePath(inferring: current).name(current), openView: openView)
         }
         .navigationDestination(item: $repositoryPage) { path in
-            GitRepositoryPage(client: client, repositories: repositories, path: path, workspace: workspace)
+            GitRepositoryPage(
+                client: client, repositories: repositories, path: path, workspace: workspace, openView: openView)
         }
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) { moreMenu }
