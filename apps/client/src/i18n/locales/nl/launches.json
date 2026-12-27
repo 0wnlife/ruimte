@@ -50,6 +50,8 @@
         "ended": "Launch \"{{name}}\", exitcode {{code}} na {{duration}}, {{lines}}",
         "lastLines_one": "laatste {{formatted}} regel",
         "lastLines_other": "laatste {{formatted}} regels",
+        "noOutput": "geen output",
+        "silent": "de exitcode van {{name}} (geen output)",
         "failed": "Kon de output van {{name}} niet lezen"
     },
     "page": {
