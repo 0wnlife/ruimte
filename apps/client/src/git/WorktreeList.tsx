@@ -126,8 +126,6 @@ function WorktreeRow({ entry, repo, compact, disabled, actions }: WorktreeRowPro
     const missing = worktree.missing === true;
     const members = set?.members ?? [];
 
-    const buttons = <RowActions entry={entry} disabled={disabled} actions={actions} />;
-
     return (
         <div className="group/worktree relative flex gap-2 px-3 py-1.5 focus-within:bg-surface-hover hover:bg-surface-hover">
             <WorktreeMark entry={entry} />
@@ -145,7 +143,6 @@ function WorktreeRow({ entry, repo, compact, disabled, actions }: WorktreeRowPro
                         {title}
                     </button>
                     {worktree.locked === true && <Icon icon={Lock} size={12} className="shrink-0 text-text-muted" />}
-                    {compact && buttons}
                     {compact && <WorktreeSizeMark worktree={worktree} />}
                     <WorktreeStatus entry={entry} />
                 </div>
@@ -181,12 +178,11 @@ function WorktreeRow({ entry, repo, compact, disabled, actions }: WorktreeRowPro
                         <div className="flex min-h-6 min-w-0 items-center gap-3">
                             <WaitsOn entry={entry} />
                             {set === null && !missing && worktree.tests !== undefined && <WorktreeTestsLine tests={worktree.tests} />}
-                            <span className="grow" />
-                            {buttons}
                         </div>
                     </>
                 )}
             </div>
+            <RowActions entry={entry} disabled={disabled} actions={actions} />
         </div>
     );
 }
@@ -279,9 +275,12 @@ function WorktreeSizeMark({ worktree }: { worktree: Worktree }) {
     );
 }
 
-/* Out of the flow instead of `hidden` while the row is at rest, so the keyboard still reaches them. They stay while their menu is open. */
-const AT_REST =
-    'pointer-events-none absolute right-3 opacity-0 group-hover/worktree:pointer-events-auto group-hover/worktree:relative group-hover/worktree:right-0 group-hover/worktree:opacity-100 group-focus-within/worktree:pointer-events-auto group-focus-within/worktree:relative group-focus-within/worktree:right-0 group-focus-within/worktree:opacity-100 has-data-popup-open:pointer-events-auto has-data-popup-open:relative has-data-popup-open:right-0 has-data-popup-open:opacity-100';
+/*
+ * Laid over the last line on the ground of the row, so the row keeps its height when they appear. Transparent instead of
+ * `hidden` while the row is at rest, so the keyboard still reaches them. They stay while their menu is open.
+ */
+const ACTIONS =
+    'pointer-events-none absolute right-2 bottom-1 flex items-center gap-1 bg-surface-hover pl-2 opacity-0 group-hover/worktree:pointer-events-auto group-hover/worktree:opacity-100 group-focus-within/worktree:pointer-events-auto group-focus-within/worktree:opacity-100 has-data-popup-open:pointer-events-auto has-data-popup-open:opacity-100';
 
 function RowActions({ entry, disabled, actions }: { entry: WorktreeEntry; disabled: boolean; actions: WorktreeActions }) {
     const { t } = useTranslation('panels');
@@ -289,7 +288,7 @@ function RowActions({ entry, disabled, actions }: { entry: WorktreeEntry; disabl
 
     if (worktree.missing === true) {
         return (
-            <span className={clsx('flex shrink-0 items-center gap-1', AT_REST)}>
+            <span className={ACTIONS}>
                 <Button size="xs" variant="secondary" disabled={disabled} onClick={() => actions.onRemove(entry)}>
                     {t('worktree.list.remove')}
                 </Button>
@@ -298,7 +297,7 @@ function RowActions({ entry, disabled, actions }: { entry: WorktreeEntry; disabl
     }
 
     return (
-        <span className={clsx('flex shrink-0 items-center gap-1', AT_REST)}>
+        <span className={ACTIONS}>
             <Button size="xs" variant="secondary" disabled={disabled} onClick={() => actions.onView(entry)}>
                 {t('worktree.list.view')}
             </Button>

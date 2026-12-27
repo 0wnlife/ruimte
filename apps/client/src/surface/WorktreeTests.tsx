@@ -1,4 +1,4 @@
-import { Icon, useNow } from '@adecore/ui';
+import { Icon, Tooltip, useNow } from '@adecore/ui';
 import { formatNumber, useFormatLocale } from '@adecore/ui/format';
 import type { WorktreeSize, WorktreeTests } from '@ruimte/contracts';
 import clsx from 'clsx';
@@ -16,7 +16,10 @@ const LOOKS: Record<TestsTone, { icon: LucideIcon; className: string }> = {
     none: { icon: CircleDashed, className: 'text-text-muted' }
 };
 
-/* How the tests in a worktree went. `detailed` adds when they ran and whether anything changed since, for who decides about a merge. */
+/*
+ * How the tests in a worktree went. One line for a list, cut short where it does not fit, with the whole text in its
+ * tooltip. `detailed` writes everything out and adds when they ran and whether anything changed since, for who decides about a merge.
+ */
 export function WorktreeTestsLine({ tests, detailed = false, className }: { tests: WorktreeTests; detailed?: boolean; className?: string }) {
     useTranslation('panels');
     useFormatLocale();
@@ -24,12 +27,23 @@ export function WorktreeTestsLine({ tests, detailed = false, className }: { test
     const { tone, text, detail } = readTests(tests, now);
     const look = LOOKS[tone];
 
+    if (!detailed) {
+        return (
+            <Tooltip label={detail === null ? text : `${text}. ${detail}`}>
+                <span className={clsx('relative flex min-w-0 items-center gap-2 text-xs', look.className, className)}>
+                    <Icon icon={look.icon} size={14} className="shrink-0" />
+                    <span className="truncate">{text}</span>
+                </span>
+            </Tooltip>
+        );
+    }
+
     return (
         <span className={clsx('flex min-w-0 items-start gap-2 text-xs', className)}>
             <Icon icon={look.icon} size={14} className={clsx('mt-px shrink-0', look.className)} />
             <span className="flex min-w-0 flex-col">
                 <span className={clsx('min-w-0 break-words', look.className)}>{text}</span>
-                {detailed && detail !== null && <span className="text-text-muted">{detail}</span>}
+                {detail !== null && <span className="text-text-muted">{detail}</span>}
             </span>
         </span>
     );
