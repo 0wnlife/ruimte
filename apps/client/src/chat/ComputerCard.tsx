@@ -27,11 +27,12 @@ import {
 import { useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { openReference } from '@/chat/referables';
-import { appsOf, computerActions, DESKTOP_GONE, type ComputerAction, type ComputerApp, type ComputerVerb } from '@/computer/actions';
+import { appsOf, computerActions, DESKTOP_GONE, type ComputerAction, type ComputerApp } from '@/computer/actions';
 import { AppIcon } from '@/computer/AppIcon';
 import { useComputer, useNodeComputerApprovals } from '@/computer/computer';
 import { useNodeComputerSession } from '@/computer/indicator';
 import { pressComputer } from '@/computer/press';
+import type { ComputerVerb } from '@/computer/tools';
 import { useComputerFrame } from '@/computer/use-computer-frame';
 import { WindowStage } from '@/computer/WindowStage';
 import { localEndpointLabel, useEndpointLabel } from '@/state/endpoints';

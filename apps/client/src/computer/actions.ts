@@ -1,8 +1,7 @@
 import type { ToolRunStep } from '@adecore/agents-react';
+import { TOOL_VERBS, type ComputerVerb } from '@/computer/tools';
 
 type Call = Extract<ToolRunStep, { kind: 'call' }>;
-
-export type ComputerVerb = 'look' | 'apps' | 'open' | 'click' | 'type' | 'key' | 'setValue' | 'scroll' | 'drag' | 'menu' | 'read' | 'wait' | 'fill';
 
 export interface ComputerApp {
     name: string;
@@ -22,16 +21,6 @@ export interface ComputerAction {
     /* The code of the refusal; null for a failure that names none. */
     code: string | null;
 }
-
-const VERBS: Readonly<Record<string, ComputerVerb>> = {
-    computer_state: 'look',
-    computer_apps: 'apps',
-    computer_open: 'open',
-    computer_menu: 'menu',
-    computer_read: 'read',
-    computer_wait: 'wait',
-    computer_sequence: 'fill'
-};
 
 const ACT_VERBS: Readonly<Record<string, ComputerVerb>> = {
     click: 'click',
@@ -62,16 +51,12 @@ const REFUSAL = /^refused[\t ]([a-z-]+)/m;
 // An element line of a state: `[12] Button "Send" (…)`, in a whole tree or in what changed of it.
 const ELEMENT = /\[(\d+)\] [^\s"]+ "((?:[^"\\]|\\.)*)"/;
 
-export function takesComputerTool(tool: string): boolean {
-    return tool === 'computer_act' || Object.hasOwn(VERBS, tool);
-}
-
 function textOf(value: unknown): string | null {
     return typeof value === 'string' && value !== '' ? value : typeof value === 'number' ? String(value) : null;
 }
 
 function verbOf({ tool, input }: Call): ComputerVerb {
-    return VERBS[tool] ?? ACT_VERBS[String(input.action)] ?? 'click';
+    return TOOL_VERBS[tool] ?? ACT_VERBS[String(input.action)] ?? 'click';
 }
 
 /* So short a text sits in half the labels of an app, and tells nothing in one. */

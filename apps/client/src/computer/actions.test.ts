@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import type { ToolRunStep } from '@adecore/agents-react';
-import { appsOf, computerActions, takesComputerTool } from './actions';
+import { appsOf, computerActions } from './actions';
+import { takesComputerTool } from './tools';
 
 let ids = 0;
 
