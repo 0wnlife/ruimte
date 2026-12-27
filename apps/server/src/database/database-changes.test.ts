@@ -118,7 +118,9 @@ describe('a write to a database', () => {
             .then(() => heard.length);
 
         expect(await answered).toBe(3);
-        expect(heard.map(({ client, change }) => [client, change.projectId, change.connectionId, change.own, change.statement])).toEqual([
+        // The projects are read side by side, so which of them hears it first is open.
+        const told = heard.toSorted((a, b) => a.client.localeCompare(b.client));
+        expect(told.map(({ client, change }) => [client, change.projectId, change.connectionId, change.own, change.statement])).toEqual([
             ['client-1', 'p1', 'shop', true, false],
             ['client-2', 'p1', 'shop', false, false],
             ['client-3', 'p2', 'same-server', false, false]

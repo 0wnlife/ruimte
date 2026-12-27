@@ -55,6 +55,9 @@ Each of these goes with the chat or a clear, and a fork copies only what its cop
 Decisions the code cannot show. Do not reverse one without asking Bas.
 
 - A chat moves to another account after a limit only when a person asks, never by itself.
+- Claude's memory follows the account and the folder a chat runs in, unless a person turns on `shareClaudeMemory`, a trial that is off by default (December 27, 2026). Then every Claude chat and every Claude terminal Ruimte starts in a project uses the folder the default account keeps for that project (`src/providers/claude-memory.ts`), so it also holds outside Ruimte.
+    - Ruimte only names the folder. It never copies, merges or removes a memory, and a person who turned memory off keeps it off.
+    - Loose chats in Chats, chats on the Claude API and work of another machine keep their own. No tool changes the switch.
 - A draft belongs to a person and a chat (December 27, 2026). It is no per-client state such as the camera or the layout, so it follows the person to their other devices. It never goes in `project.json`, and no peer, agent, external MCP client or extension gets it. Nothing logs, counts or reports what it says.
     - The copy on a device is its source while the link is down. A save names the rev it was typed over, and the machine refuses it when another device saved something else since (`draft.set`).
     - Two different drafts never replace each other: the device asks the person to keep this one, use the other or keep both. Nothing changes in a composer while the person types there (`apps/client/src/state/draft-sync.ts`).

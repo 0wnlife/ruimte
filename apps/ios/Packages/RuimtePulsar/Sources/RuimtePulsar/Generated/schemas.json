@@ -43385,6 +43385,9 @@
       "promptSuggestions": {
         "type": "boolean"
       },
+      "shareClaudeMemory": {
+        "type": "boolean"
+      },
       "textModel": {
         "anyOf": [
           {
@@ -44019,6 +44022,9 @@
         "type": "boolean"
       },
       "promptSuggestions": {
+        "type": "boolean"
+      },
+      "shareClaudeMemory": {
         "type": "boolean"
       },
       "textModel": {
@@ -45025,6 +45031,9 @@
       "promptSuggestions": {
         "type": "boolean"
       },
+      "shareClaudeMemory": {
+        "type": "boolean"
+      },
       "textModel": {
         "anyOf": [
           {
@@ -45393,6 +45402,9 @@
         "type": "boolean"
       },
       "promptSuggestions": {
+        "type": "boolean"
+      },
+      "shareClaudeMemory": {
         "type": "boolean"
       },
       "textModel": {
@@ -46047,6 +46059,9 @@
       "promptSuggestions": {
         "type": "boolean"
       },
+      "shareClaudeMemory": {
+        "type": "boolean"
+      },
       "textModel": {
         "anyOf": [
           {
@@ -46659,6 +46674,9 @@
       "promptSuggestions": {
         "type": "boolean"
       },
+      "shareClaudeMemory": {
+        "type": "boolean"
+      },
       "textModel": {
         "anyOf": [
           {
@@ -47046,6 +47064,9 @@
       "promptSuggestions": {
         "type": "boolean"
       },
+      "shareClaudeMemory": {
+        "type": "boolean"
+      },
       "textModel": {
         "anyOf": [
           {
@@ -47410,6 +47431,9 @@
         "type": "boolean"
       },
       "promptSuggestions": {
+        "type": "boolean"
+      },
+      "shareClaudeMemory": {
         "type": "boolean"
       },
       "textModel": {
@@ -100717,6 +100741,9 @@
         "type": "boolean"
       },
       "promptSuggestions": {
+        "type": "boolean"
+      },
+      "shareClaudeMemory": {
         "type": "boolean"
       },
       "textModel": {

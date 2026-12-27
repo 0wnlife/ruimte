@@ -69,6 +69,8 @@ export interface ChatFacts {
     visualReplies(): boolean;
     // Whether a chat a person drives shows the next prompt its CLI predicts, read when a chat's CLI starts.
     promptSuggestions(): boolean;
+    // The folder a Claude chat keeps its memory in, asked before every turn; undefined leaves it to the CLI.
+    memoryFolder(chatId: string): string | undefined;
     // Whether the chat's project has database connections, read when a chat's CLI starts.
     databases(chatId: string): boolean;
     // A client may open an agent before its outbox start; the planned configuration wins over client defaults.
@@ -232,6 +234,8 @@ export class ChatManager {
                 resumeInstructionsFor: (chatId) => this.resumeInstructionsFor(chatId),
                 foldersFor: (chatId) => this.foldersFor(chatId),
                 projectConfigFor: (chatId) => !facts.peerChat(chatId),
+                // The Claude API runs in the same CLI, in a configuration folder that keeps what is the person's out.
+                memoryFolderFor: (chatId) => (this.core.get(chatId)?.info.provider === 'claude' ? facts.memoryFolder(chatId) : undefined),
                 // Only a person reads a suggestion, so a chat an agent or another machine drives spends nothing on one.
                 promptSuggestionsFor: (chatId) =>
                     facts.promptSuggestions() && facts.depthOf(chatId) === 0 && !facts.peerChat(chatId) && !facts.inlineChat(chatId),
