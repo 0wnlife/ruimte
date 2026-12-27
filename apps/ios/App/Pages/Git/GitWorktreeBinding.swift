@@ -3,39 +3,6 @@ import RuimtePulsar
 import RuimteTransport
 import SwiftUI
 
-/// Who works in a worktree, as the project's nodes say: a chat or terminal whose folder is in it, or a group
-/// bound to it.
-enum GitWorktreeOccupants {
-    static func line(in views: [StoredView], path: String) -> String? {
-        var chats = 0
-        var terminals = 0
-        var groups: [String] = []
-        let count = { (kind: String, cwd: String?) in
-            guard let cwd, cwd == path || cwd.hasPrefix(path + "/") else { return }
-            if kind == "chat" { chats += 1 }
-            if kind == "terminal" { terminals += 1 }
-        }
-        for view in views {
-            switch view {
-            case .chat(let chat): count("chat", chat.node.cwd)
-            case .terminal(let terminal): count("terminal", terminal.node.cwd)
-            default: break
-            }
-            for node in view.nodes {
-                count(node.kind.rawValue, node.cwd)
-                if node.kind == .group, node.worktree?.path == path { groups.append(node.title) }
-            }
-        }
-        switch (chats, terminals) {
-        case (0, 0): break
-        case (_, 0): return String(localized: "\(chats) chats work here")
-        case (0, _): return String(localized: "\(terminals) terminals work here")
-        default: return String(localized: "\(chats) chats and \(terminals) terminals work here")
-        }
-        return groups.first.map { String(localized: "bound to \($0)", comment: "%@ is the title of a group") }
-    }
-}
-
 struct GitBindableGroup: Identifiable, Equatable {
     let viewID: String
     let id: String

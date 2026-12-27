@@ -150,6 +150,36 @@ enum GitWorktreeText {
         return parts.joined(separator: ", ")
     }
 
+    /// What a worktree holds, for a machine that does not measure it.
+    static func changes(_ worktree: GitWorktree) -> String {
+        let held = workSentence(worktree)
+        return held.isEmpty ? String(localized: "No changes") : held
+    }
+
+    /// "from main, 2 commits behind main"; nil for one whose branch the machine does not know.
+    static func place(_ worktree: GitWorktree) -> String? {
+        var parts: [String] = []
+        if let from = worktree.fromBranch {
+            parts.append(String(localized: "from \(from)", comment: "%@ is a git branch"))
+        }
+        if let behind = worktree.work?.behind, behind > 0 {
+            parts.append(
+                String(localized: "\(behind) commits behind \(worktree.target)", comment: "%@ is a git branch"))
+        }
+        return parts.isEmpty ? nil : parts.joined(separator: ", ")
+    }
+
+    /// What stopped halfway in a worktree and waits on a person.
+    static func waiting(_ operation: String) -> String {
+        switch operation {
+        case "merge": String(localized: "A merge waits on you")
+        case "rebase": String(localized: "A rebase waits on you")
+        case "cherry-pick": String(localized: "A cherry-pick waits on you")
+        case "revert": String(localized: "A revert waits on you")
+        default: halted(operation)
+        }
+    }
+
     /// "2 commits and 3 uncommitted files" over a worktree, or "nothing yet".
     static func mergeContents(_ worktree: GitWorktree) -> String {
         var parts: [String] = []
@@ -159,8 +189,18 @@ enum GitWorktreeText {
         return parts.isEmpty ? String(localized: "nothing yet") : join(parts)
     }
 
-    /// Written into the repository rather than onto a screen, so it reads the same as the desktop's.
-    static func defaultSubject(_ branch: String) -> String { "\(branch): work of the agent" }
+    /// Written into the repository rather than onto a screen, so it reads the same as the desktop's. `name` is the
+    /// agent's title, or the branch without one.
+    static func defaultSubject(_ name: String) -> String { "\(name): work of the agent" }
+
+    static func mergeButton(stops: Bool, testsFailed: Bool) -> String {
+        switch (stops, testsFailed) {
+        case (false, false): String(localized: "Merge", comment: "Git merge strategy")
+        case (true, false): String(localized: "Stop and merge")
+        case (false, true): String(localized: "Merge anyway")
+        case (true, true): String(localized: "Stop and merge anyway")
+        }
+    }
 
     static func removal(_ worktree: GitWorktree) -> GitWorktreeRemoval {
         let title = String(localized: "Remove worktree \(worktree.branch)?")
@@ -275,8 +315,10 @@ enum GitWorktreeText {
     var removal: GitWorktreeRemoval?
     var confirmAbort: String?
 
-    init(repo: String) {
+    /// `worktrees` is what the page before already knew, which shows until the first read.
+    init(repo: String, worktrees: [GitWorktree] = []) {
         self.repo = repo
+        self.worktrees = worktrees
     }
 
     /// The merge sheet, asked with the work counted now and not with the numbers on the row.

@@ -88,6 +88,8 @@ enum GitPatch {
 /// Files and Git. A phone held upright has no room for two columns, so Split shows as Stacked there.
 struct GitPatchView: View {
     let diff: String
+    /// Takes comments on its lines; nil for a patch that only shows.
+    var commenting: PatchCommenting?
     @AppStorage(Settings.diffLayout) private var layout
     @Environment(\.horizontalSizeClass) private var horizontal
     @Environment(\.verticalSizeClass) private var vertical
@@ -103,22 +105,28 @@ struct GitPatchView: View {
         let widest = MonospacedWidth.widest(
             lines.lazy.filter { $0.kind != .hunk && $0.kind != .meta }.map(\.text), typeSize: typeSize)
         let column = Self.numberWidth + Self.numberSpacing + widest
+        let comments = commenting.map { PatchComments(lines: lines, commenting: $0) }
         // Selection stays on every line: iOS selects within one text anyway, and a lazy stack keeps it cheap.
         LazyVStack(alignment: .leading, spacing: 0) {
             if splits {
                 ForEach(Array(GitPatch.pairs(lines).enumerated()), id: \.offset) { _, pair in
                     HStack(spacing: 0) {
                         cell(pair.0, side: .removed, widest: widest)
+                            .modifier(PatchLineTap(line: pair.0, comments: comments))
                             .frame(minWidth: column, maxWidth: .infinity, alignment: .leading)
                         MobileStyle.hairline.frame(width: 1)
                         cell(pair.1, side: .added, widest: widest)
+                            .modifier(PatchLineTap(line: pair.1, comments: comments))
                             .frame(minWidth: column, maxWidth: .infinity, alignment: .leading)
                     }
+                    comments?.cards(under: [pair.0, pair.1])
                 }
             } else {
                 ForEach(Array(lines.enumerated()), id: \.offset) { _, line in
                     if line.kind != .meta {
                         cell(line, side: nil, widest: widest)
+                            .modifier(PatchLineTap(line: line, comments: comments))
+                        comments?.cards(under: [line])
                     }
                 }
             }
@@ -162,6 +170,85 @@ struct GitPatchView: View {
         case .added: MobileStyle.positive.opacity(0.2)
         case .removed: MobileStyle.statusError.opacity(0.2)
         default: .clear
+        }
+    }
+}
+
+/// The comments on one file of a diff, placed among its lines as they are now.
+private struct PatchComments {
+    let commenting: PatchCommenting
+    let rows: [DiffRow]
+    /// By the row they stand under.
+    private let placed: [DiffAnchor: [DiffComment]]
+    private let picked: Set<DiffAnchor>
+
+    @MainActor init(lines: [GitPatchLine], commenting: PatchCommenting) {
+        self.commenting = commenting
+        let rows = DiffCommentRules.rows(lines)
+        self.rows = rows
+        let own = DiffReviews.shared.comments(commenting.review).filter { $0.path == commenting.path }
+        placed =
+            rows.isEmpty
+            ? [:]
+            : Dictionary(grouping: own) {
+                rows[DiffCommentRules.row(rows, $0.lines)].anchor ?? DiffAnchor(side: .new, line: 0)
+            }
+        let draft = DiffReviews.shared.draft(commenting.review)
+        picked = draft.flatMap { $0.path == commenting.path ? Self.anchors(rows, $0.lines) : nil } ?? []
+    }
+
+    func isPicked(_ line: GitPatchLine) -> Bool {
+        DiffRow(line: line).anchor.map(picked.contains) ?? false
+    }
+
+    @MainActor func pick(_ line: GitPatchLine) {
+        guard let index = rows.firstIndex(where: { $0.line == line }) else { return }
+        DiffReviews.shared.pick(commenting.review, path: commenting.path, rows: rows, at: index)
+    }
+
+    @MainActor @ViewBuilder func cards(under lines: [GitPatchLine?]) -> some View {
+        let anchors = Set(lines.compactMap { $0.flatMap { DiffRow(line: $0).anchor } })
+        if !placed.isEmpty {
+            ForEach(anchors.sorted { $0.side == .old && $1.side == .new }.flatMap { placed[$0] ?? [] }) { comment in
+                DiffCommentCard(
+                    review: commenting.review, comment: comment,
+                    startLine: DiffCommentRules.currentStart(rows, comment.lines),
+                    standing: DiffCommentRules.standing(rows, comment.lines))
+            }
+        }
+    }
+
+    /// Every row a selection runs over, those of the other side between its lines included.
+    private static func anchors(_ rows: [DiffRow], _ lines: CommentedLines) -> Set<DiffAnchor> {
+        let start = DiffCommentRules.currentStart(rows, lines)
+        let end = start + lines.endLine - lines.startLine
+        guard let first = rows.firstIndex(where: { $0.number(lines.side) == start }),
+            let last = rows.lastIndex(where: { $0.number(lines.side) == end }), first <= last
+        else { return [] }
+        return Set(rows[first...last].compactMap(\.anchor))
+    }
+}
+
+/// A tap on a line of the file picks it for a comment.
+private struct PatchLineTap: ViewModifier {
+    let line: GitPatchLine?
+    let comments: PatchComments?
+
+    func body(content: Content) -> some View {
+        if let comments, let line, line.kind != .hunk, line.kind != .meta {
+            let picked = comments.isPicked(line)
+            content
+                .background(picked ? MobileStyle.accent.opacity(0.28) : .clear)
+                .overlay(alignment: .leading) {
+                    if picked { MobileStyle.accent.frame(width: 3) }
+                }
+                .contentShape(Rectangle())
+                .onTapGesture { comments.pick(line) }
+                .accessibilityElement(children: .combine)
+                .accessibilityAddTraits(picked ? [.isButton, .isSelected] : .isButton)
+                .accessibilityHint("Picks this line for a comment")
+        } else {
+            content
         }
     }
 }
