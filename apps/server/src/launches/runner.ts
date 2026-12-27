@@ -10,7 +10,7 @@ import type { WorktreePort } from '../git/worktree-ports.ts';
 import { countUsage } from '../stats/usage-stats.ts';
 import { realTimers } from '../timers.ts';
 import type { SessionSink } from '../wire.ts';
-import { partsOf, sameParts, type LaunchHolds, type LaunchPart } from './approval-requests.ts';
+import { partsOf, sameParts, worktreeOf, type LaunchHolds, type LaunchPart } from './approval-requests.ts';
 import { LaunchError, launchHeldOf, startedMembersOf, withWorktreePort, type LaunchStore, type ResolvedLaunch } from './store.ts';
 
 export const STOP_GRACE_MS = 5_000;
@@ -448,6 +448,9 @@ export class LaunchRunner {
         if (unapproved.length > 0) {
             // Only a person's yes counts, given on a card; `approve` is that yes from a client before the cards.
             if (options.actor !== 'person' || options.approve !== true) {
+                const { worktree } = worktreeOf(members);
+                const port = worktree === undefined ? null : await this.worktreePort(projectId, worktree);
+
                 // A close that began while this start read the launches must not leave a card behind for a project that is gone.
                 this.requireOpen(projectId);
 
@@ -459,10 +462,11 @@ export class LaunchRunner {
                         restart,
                         chatId: options.chatId ?? null,
                         place: options.place ?? null,
+                        port,
                         members
                     }) ?? null;
 
-                return { outcome: 'held', held: unapproved.map(launchHeldOf), ...(requestId === null ? {} : { requestId }) };
+                return { outcome: 'held', held: unapproved.map((member) => launchHeldOf(member, port)), ...(requestId === null ? {} : { requestId }) };
             }
 
             return this.approveAndStart(projectId, launchId, members, options, restart);

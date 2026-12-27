@@ -10331,13 +10331,15 @@ public struct LaunchHeld: Codable, Sendable, Equatable {
     public let `cwd`: String
     public let `env`: [String: String]?
     public let `name`: String?
+    public let `worktreePort`: LaunchHeldWorktreePort?
 
-    public init(`launchId`: String, `command`: String, `cwd`: String, `env`: [String: String]? = nil, `name`: String? = nil) {
+    public init(`launchId`: String, `command`: String, `cwd`: String, `env`: [String: String]? = nil, `name`: String? = nil, `worktreePort`: LaunchHeldWorktreePort? = nil) {
         self.`launchId` = `launchId`
         self.`command` = `command`
         self.`cwd` = `cwd`
         self.`env` = `env`
         self.`name` = `name`
+        self.`worktreePort` = `worktreePort`
     }
 
     public init(from decoder: Decoder) throws {
@@ -10347,6 +10349,7 @@ public struct LaunchHeld: Codable, Sendable, Equatable {
         `cwd` = try container.decode(String.self, forKey: .`cwd`)
         `env` = try container.decodeIfPresent([String: String].self, forKey: .`env`)
         `name` = try container.decodeIfPresent(String.self, forKey: .`name`)
+        `worktreePort` = try container.decodeIfPresent(LaunchHeldWorktreePort.self, forKey: .`worktreePort`)
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -10356,6 +10359,7 @@ public struct LaunchHeld: Codable, Sendable, Equatable {
         try container.encode(`cwd`, forKey: .`cwd`)
         try container.encodeIfPresent(`env`, forKey: .`env`)
         try container.encodeIfPresent(`name`, forKey: .`name`)
+        try container.encodeIfPresent(`worktreePort`, forKey: .`worktreePort`)
     }
 
     private enum CodingKeys: String, CodingKey {
@@ -10364,6 +10368,34 @@ public struct LaunchHeld: Codable, Sendable, Equatable {
         case `cwd` = "cwd"
         case `env` = "env"
         case `name` = "name"
+        case `worktreePort` = "worktreePort"
+    }
+}
+
+public struct LaunchHeldWorktreePort: Codable, Sendable, Equatable {
+    public let `port`: Int64
+    public let `variable`: String
+
+    public init(`port`: Int64, `variable`: String) {
+        self.`port` = `port`
+        self.`variable` = `variable`
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        `port` = try container.decode(Int64.self, forKey: .`port`)
+        `variable` = try container.decode(String.self, forKey: .`variable`)
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(`port`, forKey: .`port`)
+        try container.encode(`variable`, forKey: .`variable`)
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case `port` = "port"
+        case `variable` = "variable"
     }
 }
 

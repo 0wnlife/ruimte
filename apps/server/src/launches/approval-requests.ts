@@ -1,9 +1,10 @@
 import { randomUUID } from 'node:crypto';
 import { CodedError } from '@adecore/agents';
-import type { LaunchApproval, LaunchStartResult } from '@ruimte/contracts';
+import type { LaunchApproval, LaunchHeld, LaunchStartResult } from '@ruimte/contracts';
 import { ClientSinks } from '../client-sinks.ts';
 import { errorText } from '../error-text.ts';
 import type { WorktreePlace } from '../git/worktree-place.ts';
+import type { WorktreePort } from '../git/worktree-ports.ts';
 import { MAX_CARDS, MAX_CARDS_PER_CHAT, type ProposalChats, type ProposalWake } from '../proposal-cards.ts';
 import { realTimers, type Timers } from '../timers.ts';
 import { exitedChatOf, type SessionEvent, type SessionSink } from '../wire.ts';
@@ -33,6 +34,8 @@ export interface HeldStart {
     chatId: string | null;
     /* The worktree of the agent that asked, where its launches run; null for the project folder. */
     place: WorktreePlace | null;
+    /* The port that worktree gives its launches; null for the project folder, and for a project that gives none. */
+    port: WorktreePort | null;
     /* Every launch the start runs: the launch, or every launch of a group, approved ones too; the card asks about those that wait. */
     members: readonly ResolvedLaunch[];
 }
@@ -137,6 +140,10 @@ export function worktreeOf(members: readonly ResolvedLaunch[]): { worktree?: str
 
 function holdKeyOf(requestId: string): string {
     return `launch-approval:${requestId}`;
+}
+
+function heldOf({ members, port }: Pick<HeldStart, 'members' | 'port'>): LaunchHeld[] {
+    return members.filter((member) => !member.approved).map((member) => launchHeldOf(member, port));
 }
 
 export function partsOf(members: readonly ResolvedLaunch[]): LaunchPart[] {
@@ -316,7 +323,7 @@ export class LaunchApprovalRequests implements LaunchHolds {
                 projectId: start.projectId,
                 launchId: start.launchId,
                 name: start.name,
-                held: start.members.filter((member) => !member.approved).map(launchHeldOf),
+                held: heldOf(start),
                 restart: start.restart || standing?.card.restart === true,
                 ...where,
                 createdAt: now,
@@ -666,6 +673,8 @@ export class LaunchApprovalRequests implements LaunchHolds {
             pending.owner = null;
         }
 
+        // The digests are the same, so only the port of the worktree can differ from what the card showed.
+        pending.card.held = heldOf(start);
         // Asked again, so it is decided on from now.
         pending.cancelExpiry();
         pending.card.expiresAt = this.now() + LAUNCH_APPROVAL_CARD_MS;

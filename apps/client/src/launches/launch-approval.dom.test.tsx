@@ -87,6 +87,17 @@ afterEach(async () => {
 });
 
 describe('a held launch', () => {
+    test('in a worktree shows the port it runs on there, and the value of the launch it replaces', async () => {
+        holdStart({ ...CARD, worktree: '/trees/fix', held: [{ ...HELD, env: { PORT: '5199', MODE: 'dev' }, worktreePort: { port: 4310, variable: 'PORT' } }] });
+        await open();
+        await clickOn(startButton());
+        await until(() => text().includes('Run Dev in the worktree fix?'));
+
+        expect(text()).toContain('PORT=4310 the port of this worktree, instead of 5199');
+        expect(text()).not.toContain('PORT=5199');
+        expect(text()).toContain('MODE=dev');
+    });
+
     test("a person's start raises the card in the prompt stack, and its yes approves it over the wire", async () => {
         holdStart();
         machine.answer('launch.approve', () => {
