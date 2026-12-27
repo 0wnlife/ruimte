@@ -8,7 +8,7 @@ import { createContext, useContext, useRef, useState, type ReactElement, type Re
 import { useTranslation } from 'react-i18next';
 import { renameNodeAction, renameViewAction } from '@/action-port/person-actions';
 import { BackgroundMark } from '@/attention/BackgroundMark';
-import { UnseenMark } from '@/attention/UnseenMark';
+import { EndMark } from '@/attention/StopMark';
 import { WaitingCount } from '@/attention/WaitingCount';
 import { ChildWaitLabel, WaitLabel } from '@/attention/WaitLabel';
 import { WorkingMark } from '@/attention/WorkingMark';
@@ -241,7 +241,7 @@ export function NodeRow({ row, tabbable, snoozable }: RowProps & { row: SidebarN
                         </Tooltip>
                     )}
                     {node.task && showsTaskMark(node.task, node.work, node.finished === true) && <TaskMark task={node.task} />}
-                    {node.finished && <UnseenMark />}
+                    <EndMark status={node.status} stop={node.stop} finished={node.finished === true} />
                     {node.alert && <ProcessWarningMark />}
                     <SlotRow place="sidebarRow" context={{ node: nodeInfoOf(node.id) }} />
                     {node.snoozedUntil && <SnoozedMark until={node.snoozedUntil} />}
@@ -597,7 +597,7 @@ export function ViewRow({ row, tabbable, onToggle, onDrag }: Omit<ViewRowProps, 
                     </Tooltip>
                 )}
                 {(view.self ? view.self.alert : view.nodes.some((node) => node.alert)) && <ProcessWarningMark />}
-                {view.self?.finished && <UnseenMark />}
+                {view.self && <EndMark status={row.status} stop={view.self.stop} finished={view.self.finished === true} />}
                 {view.self?.snoozedUntil && <SnoozedMark until={view.self.snoozedUntil} />}
                 {childWait && row.status !== 'needs-you' && <ChildWaitLabel wait={childWait} />}
                 {view.self?.wait && row.status === 'needs-you' ? (
@@ -1002,7 +1002,7 @@ export function BackgroundRow({
                 {extraName && <span className="min-w-0 shrink truncate text-xs text-text-faint">{extraName}</span>}
                 <span className="grow" />
                 <span className={SNOOZE_MARKS}>
-                    {asked?.finished && !childWait && <UnseenMark />}
+                    {asked && <EndMark status={status} stop={asked.stop} finished={asked.finished === true && !childWait} />}
                     {childWait && status !== 'needs-you' && <ChildWaitLabel wait={childWait} />}
                     {ready && <RowStatus status={status} work={undefined} />}
                     {shared && <Icon icon={Users} size={12} className="shrink-0 text-text-faint" />}

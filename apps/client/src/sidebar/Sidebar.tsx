@@ -54,6 +54,7 @@ import { useEndpoints } from '@/state/endpoints';
 import { isDatabaseTab, isPromotableTab, useFiles } from '@/state/files';
 import { endpointKey, endpointOfNodeIn } from '@/state/keys';
 import { activityOf, useNodeActivity } from '@/state/node-activity';
+import { nodeStop } from '@/state/node-stop';
 import { useProcessWarnings } from '@/state/processes';
 import { isScratchProject, useProject } from '@/state/project';
 import { nodeProvider, nodeStatus, useSessions, type StatusOf } from '@/state/sessions';
@@ -206,6 +207,7 @@ export function Sidebar({ brandMenu }: { brandMenu?: ReactNode }) {
                     draft: (node.kind === 'chat' || node.kind === 'design') && drafts.includes(node.id),
                     alert: (warnings[machine] ?? []).some((alert) => alert.nodeId === node.id),
                     finished: isUnseen(unseen, machine, node.id),
+                    stop: nodeStop(node, chats, endpointId),
                     task: childTask(tasks[machine], node.id),
                     snoozedUntil: snoozeOf(snoozes, machine, node.id),
                     activity: activityOf(activities, machine, node.id),

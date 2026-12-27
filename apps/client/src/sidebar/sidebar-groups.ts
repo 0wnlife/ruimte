@@ -92,6 +92,7 @@ export function useSidebarGroups(enabled: boolean, active: SidebarProject, expan
                         draft: false,
                         status,
                         finished: endedUnseen(value.id, status),
+                        stop: state === 'ready' ? (snapshot?.stops[`${value.kind}:${value.id}`] ?? null) : null,
                         snoozedUntil: snoozeOf(snoozes, endpoint.id, value.id),
                         activity: activityOf(activities, endpoint.id, value.id),
                         wait: waitDetailsOf(value, sessions, chats, waitingSince, endpoint.id, cardWaits),

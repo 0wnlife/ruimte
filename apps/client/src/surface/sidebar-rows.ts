@@ -14,6 +14,7 @@ import i18next from 'i18next';
 import type { NodeSort, NodeSortThen } from '@/canvas-model/node-sort';
 import type { AgentWork } from '@/state/agent-work';
 import type { ChildWait } from '@/state/delegation';
+import type { NodeStop } from '@/state/node-stop';
 import { compareWaits, type WaitDetails } from '@/state/waiting';
 import { sortNodes } from './sidebar-node-sort';
 import type { SidebarTarget } from './sidebar-target';
@@ -37,6 +38,8 @@ export interface SidebarNode {
     alert?: boolean;
     /* Its turn ended while nobody was looking, and nobody has looked since. */
     finished?: boolean;
+    /* What its last turn stopped on, which outranks `finished` and stays until the next turn. */
+    stop?: NodeStop | null;
     /* The task another agent opened it with. */
     task?: Task | null;
     /* When a person's snooze runs out, while it holds: the node waits outside "Needs you" until then. */
@@ -231,6 +234,7 @@ export function withChats(own: SidebarNode, chats: SidebarNode[]): SidebarNode {
     const awake = waiting.filter((chat) => !chat.snoozedUntil);
     const status = heaviestStatus(chats);
     const work = heaviestWork(chats);
+    const stopped = chats.find((chat) => chat.stop?.state === 'failed') ?? chats.find((chat) => chat.stop);
 
     return {
         ...own,
@@ -241,6 +245,7 @@ export function withChats(own: SidebarNode, chats: SidebarNode[]): SidebarNode {
         draft: chats.some((chat) => chat.draft),
         alert: chats.some((chat) => chat.alert),
         finished: work === null && status !== 'needs-you' && chats.some((chat) => chat.finished),
+        stop: stopped?.stop ?? null,
         snoozedUntil: awake.length === 0 ? (waiting[0]?.snoozedUntil ?? null) : null,
         chats
     };
