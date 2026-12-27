@@ -239,6 +239,27 @@ export const COMMUNICATE_ACTIONS = {
             )
         })
     },
+    'context.find': {
+        title: 'Search the other chats of the project',
+        description: 'Finds a word or phrase in the messages of the other chats of the project, newest first.',
+        effect: 'read',
+        domain: 'communicate',
+        actors: AGENT,
+        input: z.object({ query: z.string().trim().min(1).max(256).describe('The text to find, in any case') }),
+        output: z.object({
+            found: z.array(
+                z.object({
+                    chatId: z.string(),
+                    title: z.string(),
+                    author: z.enum(['person', 'agent']),
+                    snippet: z.string(),
+                    createdAt: z.number()
+                })
+            ),
+            more: z.boolean().describe('Whether hits were left out'),
+            unread: z.number().int().nonnegative().describe('How many chats could not be read')
+        })
+    },
     'context.read': {
         title: 'Read linked context',
         description: 'Prints one linked source, whole or its last lines.',

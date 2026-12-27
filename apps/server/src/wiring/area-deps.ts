@@ -7,7 +7,7 @@ import { continueOn } from '../chat/continue-on.ts';
 import { ExternalChatSessions, ownSessionSources } from '../chat/external.ts';
 import { chatForkDeps, forkChat, readForkInfo, readHandoff } from '../chat/fork.ts';
 import { ChatImageFiles } from '../chat/image-files.ts';
-import { chatsLocatedIn, chatsOfViews, ProjectChatSearch } from '../chat/project-search.ts';
+import { chatsLocatedIn, chatsOfViews, chatThreadsOf, ProjectChatSearch } from '../chat/project-search.ts';
 import { storedHiddenChats } from '../chat/stored-hidden-chats.ts';
 import { readServedFile } from '../fs/read.ts';
 import { worktreeListsOnce, type WriteBoundary } from '../fs/write.ts';
@@ -174,9 +174,7 @@ export function chatSearchDeps({ projects, agents, providers, sessionFs }: AreaI
             holds,
             // The same rule holdsProject applies: a chat id written into this project's file may be another project's chat.
             chatsOf: (projectId) => chatsLocatedIn(chatsOfViews(store.index.viewsOf(projectId) ?? []), projectId, (chatId) => store.index.locate(chatId)),
-            loadedItems: (chatId) => chats.get(chatId)?.thread.list() ?? null,
-            // A chat node a teammate shared has no thread on this machine, which is no chat that failed to read.
-            readStored: async (chatId) => (await chats.readChat(chatId))?.items ?? ((await chats.hasStored(chatId)) ? null : [])
+            ...chatThreadsOf(chats)
         }),
         external: new ExternalChatSessions({
             holds,

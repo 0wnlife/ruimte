@@ -65,7 +65,7 @@ export function projectReach(
 }
 
 export const SETTING_LINE =
-    "setting\treachOpenProjects in this machine's endpoint.json lets agents reach the other open projects; a person turns it on under Agents in the settings";
+    "setting\treachOpenProjects in this machine's endpoint.json lets agents reach the other open projects and read the chats of their own; a person turns it on under Agents in the settings";
 
 export function reachableLines(projects: readonly ReachableProject[]): string[] {
     return projects.map((project) => `project\t${project.projectId}\t${field(project.name)}`);
@@ -141,6 +141,34 @@ function reachingFrom(host: Pick<AgentHost, 'reach' | 'projects'>, caller: strin
     }
 
     return { reach: host.reach, own: locatedPlace(host.projects, caller) };
+}
+
+/*
+ * Why the caller may not read the other chats of its own project, or null when it may: the switch that opens the
+ * other projects opens these too. The conversations in Chats are no project's, and an agent another machine
+ * started answers to that machine. Checked again at every call.
+ */
+export async function ownChatsRefusal(host: Pick<AgentHost, 'reach' | 'projects' | 'untrusted'>, caller: string): Promise<ToolRefusal | null> {
+    if (host.reach?.enabled() !== true) {
+        return new ToolRefusal(
+            'chats-not-reachable',
+            'Agents on this machine read only the chats linked to them; the others need the switch a person turns on',
+            [SETTING_LINE]
+        );
+    }
+
+    if (host.untrusted.fromPeer(caller)) {
+        return new ToolRefusal('chats-not-reachable', 'You work for another machine, so you read only the chats linked to you');
+    }
+
+    const own = locatedPlace(host.projects, caller);
+    const projects = [...(await host.reach.open()), ...(await host.reach.recent())];
+
+    if (!projects.some((project) => project.projectId === own.projectId)) {
+        return new ToolRefusal('chats-not-reachable', 'The conversations in Chats belong to no project, so you read only the ones linked to you');
+    }
+
+    return null;
 }
 
 /* A folder that `project_open` may open, as it really is on disk, and whether a project file is already in it. */

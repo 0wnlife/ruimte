@@ -52,6 +52,7 @@ describe('wireDaemon', () => {
                 'agents',
                 'artifacts',
                 'browsers',
+                'chatFinder',
                 'chatPrompts',
                 'chatThreads',
                 'checkouts',

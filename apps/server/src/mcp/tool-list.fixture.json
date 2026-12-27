@@ -1196,7 +1196,12 @@
             "description": "Lists what a person linked to this session.",
             "inputSchema": {
                 "type": "object",
-                "properties": {}
+                "properties": {
+                    "find": {
+                        "type": "string",
+                        "description": "Instead searches your project's other chats"
+                    }
+                }
             },
             "annotations": {
                 "readOnlyHint": true

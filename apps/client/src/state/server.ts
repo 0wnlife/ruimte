@@ -30,7 +30,7 @@ export interface ServerInfo {
     /* Whether an agent on this machine may remove a view it did not make. The daemon enforces it, so
        this is only what the Machines pane stands at. */
     agentsDeleteAnyView: boolean;
-    /* Whether an agent on this machine may reach its other open projects. The daemon enforces it. */
+    /* Whether an agent on this machine may reach its other open projects and read the other chats of its own. The daemon enforces it. */
     reachOpenProjects: boolean;
     streamingAllowed: boolean;
     /* Whether a chat that stopped on a limit may be taken up again on a clock. */
