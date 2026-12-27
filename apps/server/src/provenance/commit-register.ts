@@ -5,6 +5,7 @@ import { isNotFound } from '@adecore/utils/errors';
 import { fileExists, writeAtomic } from '@adecore/utils/fs';
 import { ProvenanceCommitChatSchema } from '@ruimte/contracts';
 import { z } from 'zod';
+import { FileCache } from '../disk/file-cache.ts';
 import { folderKey } from '../git/checkpoints.ts';
 import { readRecords } from '../git/record-file.ts';
 import type { Reclaimed } from '../maintenance/maintenance.ts';
@@ -12,6 +13,8 @@ import { sweepFolder } from '../maintenance/sweep-folder.ts';
 
 /* How many commits of one repository are kept; the oldest noted go first. */
 const MAX_COMMITS = 2000;
+/* How many of them stay in memory for a search, over all repositories. */
+const MAX_PEEKED = 10 * MAX_COMMITS;
 /* A repository on a disk that is not attached looks gone too, so its file stays this long after its last commit. */
 const GONE_FOR_MS = 30 * 24 * 60 * 60 * 1000;
 
@@ -42,6 +45,7 @@ function directoryOf(home: string): string {
 export class CommitRegister {
     private readonly dir: string;
     private readonly writes = new KeyedSerializer();
+    private readonly peeked = new FileCache<ReadonlyMap<string, CommitOrigin>>({ limit: MAX_PEEKED, sizeOf: (commits) => commits.size });
 
     constructor(home: string) {
         this.dir = directoryOf(home);
@@ -49,6 +53,13 @@ export class CommitRegister {
 
     async read(main: string): Promise<CommitOrigins> {
         return await readRecords(this.fileOf(main), 'commits', CommitOriginSchema);
+    }
+
+    /* The same as `read`, from memory while the file stays as it is, and shared by everyone who asks. */
+    async peek(main: string): Promise<ReadonlyMap<string, CommitOrigin>> {
+        const file = this.fileOf(main);
+
+        return await this.peeked.get(file, [file], () => this.read(main));
     }
 
     async update(main: string, change: (commits: CommitOrigins) => void): Promise<void> {

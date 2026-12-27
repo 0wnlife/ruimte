@@ -408,6 +408,8 @@
     "project.removeInlineChat",
     "project.save",
     "project.save-local",
+    "project.search",
+    "project.searchCancel",
     "project.setAccounts",
     "project.setIcon",
     "project.setIdentity",

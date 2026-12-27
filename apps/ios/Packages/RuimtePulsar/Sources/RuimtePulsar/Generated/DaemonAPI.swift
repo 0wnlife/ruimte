@@ -329,6 +329,8 @@ public enum WireRequest: String, CaseIterable, Sendable {
     case `projectRemoveInlineChat` = "project.removeInlineChat"
     case `projectSave` = "project.save"
     case `projectSaveLocal` = "project.save-local"
+    case `projectSearch` = "project.search"
+    case `projectSearchCancel` = "project.searchCancel"
     case `projectSetAccounts` = "project.setAccounts"
     case `projectSetIcon` = "project.setIcon"
     case `projectSetIdentity` = "project.setIdentity"

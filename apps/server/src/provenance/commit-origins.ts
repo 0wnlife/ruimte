@@ -125,6 +125,20 @@ export class CommitOrigins implements MergeNotes {
         }));
     }
 
+    /* The chats these commits came from for certain, as the register names them; no chat is opened for it, so a search may ask as it is typed. */
+    async certainChats(cwd: string, hashes: readonly string[]): Promise<Map<string, ChatOrigin[]>> {
+        const checkout = await this.options.checkoutOf(cwd);
+        const known = checkout === null ? null : await this.register.peek(checkout.main);
+
+        return new Map(
+            hashes.flatMap((hash) => {
+                const chats = known?.get(hash)?.chats.filter((chat) => chat.certain) ?? [];
+
+                return chats.length === 0 ? [] : [[hash, chats] as const];
+            })
+        );
+    }
+
     /* Reads who wrote what a commit of the git panel is about to hold. */
     async draft(cwd: string, all: boolean): Promise<CommitDraft | null> {
         try {
