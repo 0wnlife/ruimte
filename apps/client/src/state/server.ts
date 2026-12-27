@@ -83,6 +83,8 @@ export interface ServerInfo {
     startFolder: string;
     /* Whether the machine resolves `references` on `chat.send`; without it a `#` reaches only chats. */
     viewReferences: boolean;
+    /* Whether it also resolves a `#` to an artifact in Output. */
+    outputReferences: boolean;
 }
 
 /* One object for a machine that has not said hello yet, so a selector gets a stable snapshot. Its settings are the daemon's own defaults. */
@@ -123,7 +125,8 @@ const UNKNOWN: ServerInfo = {
     usageStats: undefined,
     devicesOpenLocalServers: undefined,
     startFolder: '',
-    viewReferences: false
+    viewReferences: false,
+    outputReferences: false
 };
 
 interface ServersStore {

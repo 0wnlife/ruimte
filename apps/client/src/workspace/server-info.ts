@@ -80,7 +80,8 @@ export function adoptEndpointInfo(endpointId: string, info: FromMachine<Endpoint
         usageStats: info.usageStats,
         devicesOpenLocalServers: info.devicesOpenLocalServers,
         startFolder: info.startFolder ?? '',
-        viewReferences: info.viewReferences === true
+        viewReferences: info.viewReferences === true,
+        outputReferences: info.outputReferences === true
     });
     adoptMachineName(endpointId, info.label, info.nameSource ?? 'default');
 }

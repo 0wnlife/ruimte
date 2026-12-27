@@ -43142,6 +43142,9 @@
       },
       "viewReferences": {
         "type": "boolean"
+      },
+      "outputReferences": {
+        "type": "boolean"
       }
     },
     "required": [
@@ -43774,6 +43777,9 @@
         }
       },
       "viewReferences": {
+        "type": "boolean"
+      },
+      "outputReferences": {
         "type": "boolean"
       }
     },
@@ -45146,6 +45152,9 @@
       },
       "viewReferences": {
         "type": "boolean"
+      },
+      "outputReferences": {
+        "type": "boolean"
       }
     },
     "required": [
@@ -45795,6 +45804,9 @@
       },
       "viewReferences": {
         "type": "boolean"
+      },
+      "outputReferences": {
+        "type": "boolean"
       }
     },
     "required": [
@@ -46403,6 +46415,9 @@
         }
       },
       "viewReferences": {
+        "type": "boolean"
+      },
+      "outputReferences": {
         "type": "boolean"
       }
     },
@@ -47153,6 +47168,9 @@
         }
       },
       "viewReferences": {
+        "type": "boolean"
+      },
+      "outputReferences": {
         "type": "boolean"
       }
     },
