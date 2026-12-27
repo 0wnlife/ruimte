@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, test } from 'bun:test';
+import { resolve } from 'node:path';
 import { LAUNCH_SECRET_REFERENCE, type LaunchConfig, type LaunchConfigEntry, type LaunchStatus, type RuntimeMode } from '@ruimte/contracts';
 import { saveHeldBecause } from '../actions/launch-actions.ts';
 import type { AgentHost } from '../agent-calls/host.ts';
@@ -255,7 +256,8 @@ describe('the launch tools', () => {
 });
 
 describe('where a launch runs', () => {
-    const WORKTREE = '/worktrees/p1-fix';
+    // As the platform writes it, since the agent's folder is resolved before its checkout is asked for.
+    const WORKTREE = resolve('/worktrees/p1-fix');
     const OUTSIDE = (what: string): string => `note\tYou work in the worktree ${WORKTREE}. ${what} outside it, so its result says nothing about your changes`;
 
     beforeEach(() => {
