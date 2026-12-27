@@ -401,6 +401,75 @@ describe('a project opened through a symlink', () => {
 
         expect(t.heard).toEqual([]);
     });
+
+    test('names a new file in a new folder before it is there, and keeps nothing of one that is deleted', async () => {
+        const t = await setup({
+            open: async (repo, home) => {
+                await symlink(repo, join(home, 'linked'));
+
+                return join(home, 'linked');
+            }
+        });
+        const path = join(t.repo, 'lib', 'new.ts');
+        const input = { file_path: join(await realpath(t.repo), 'lib', 'new.ts'), content: 'new\n' };
+        await t.startTurn('turn-1');
+        t.tool('turn-1', 'Write', input, { toolUseId: 'write', state: 'running' });
+        await t.service.idle();
+
+        expect(t.heard.map((event) => event.payload)).toMatchObject([{ path, live: true }]);
+
+        await mkdir(join(t.repo, 'lib'));
+        await t.write('lib/new.ts', 'new\n');
+        t.tool('turn-1', 'Write', input, { toolUseId: 'write' });
+        await t.service.idle();
+
+        expect((await t.service.read('p1', path)).runs).toMatchObject([{ start: 1, end: 1, via: 'tool' }]);
+
+        await rm(join(t.repo, 'lib'), { recursive: true });
+        t.tool('turn-1', 'fileChange', {}, { changes: [{ path: input.file_path, kind: 'delete', diff: '' }] });
+        await t.service.idle();
+
+        expect(await t.service.read('p1', path)).toEqual({ mtime: 0, lines: 0, runs: [] });
+    });
+});
+
+describe('a symlink inside the project', () => {
+    test('that leads out of it gets no provenance, as a folder, as a file or from a checkpoint', async () => {
+        const t = await setup();
+        const outside = join(t.home, 'outside');
+        await mkdir(outside);
+        await writeFile(join(outside, 'score.ts'), SCORE);
+        await symlink(outside, join(t.repo, 'folder'));
+        await t.startTurn('turn-1');
+        // Made in the turn, so its checkpoint names the link as a file the turn changed.
+        await symlink(join(outside, 'score.ts'), join(t.repo, 'file.ts'));
+        await writeFile(join(outside, 'score.ts'), SCORE.replace('    return list;', '    return [...list];'));
+
+        for (const name of ['folder/score.ts', 'file.ts']) {
+            t.tool('turn-1', 'Edit', { file_path: join(t.repo, name), old_string: '    return list;', new_string: '    return [...list];' });
+        }
+
+        await t.endTurn('turn-1');
+        await t.service.idle();
+
+        expect(t.heard).toEqual([]);
+        expect((await t.service.read('p1', join(t.repo, 'folder/score.ts'))).runs).toEqual([]);
+        expect((await t.service.read('p1', join(t.repo, 'file.ts'))).runs).toEqual([]);
+    });
+
+    test('that stays in it counts for the file git changes', async () => {
+        const t = await setup();
+        await mkdir(join(t.repo, 'src'));
+        await writeFile(join(t.repo, 'src/score.ts'), SCORE);
+        await symlink('src', join(t.repo, 'alias'));
+        await t.startTurn('turn-1');
+        await t.write('src/score.ts', SCORE.replace('    return list;', '    return [...list];'));
+        t.tool('turn-1', 'Edit', { file_path: join(t.repo, 'alias/score.ts'), old_string: '    return list;', new_string: '    return [...list];' });
+        await t.endTurn('turn-1');
+        await t.service.idle();
+
+        expect((await t.service.read('p1', join(t.repo, 'src/score.ts'))).runs).toMatchObject([{ start: 6, end: 6, via: 'tool' }]);
+    });
 });
 
 describe('what happens to a run afterwards', () => {

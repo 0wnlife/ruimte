@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from 'bun:test';
-import { readdir, rm, stat, writeFile } from 'node:fs/promises';
+import { mkdir, readdir, rm, stat, symlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { AgentEvent } from '@adecore/agents/host';
 import type { GitActionPayload, ProvenanceCommit, ServerFrame, WorktreeMergePayload } from '@ruimte/contracts';
@@ -292,6 +292,49 @@ describe('a turn in which HEAD moved', () => {
         await settle('chat-a', before);
 
         expect(await chatsOf(await head())).toMatchObject([{ chatId: 'chat-a', turnId: 'turn-chat-a', turn: 3, certain: true }]);
+    });
+
+    test('made one for certain in a checkout behind a symlink, also when the file it deleted took its folder along', async () => {
+        const linked = join(snapshots.root, 'linked');
+
+        await symlink(repo, linked);
+
+        try {
+            await mkdir(join(repo, 'lib'));
+            await writeFile(join(repo, 'lib/old.ts'), 'old\n');
+            await commitFiles(repo, 'Before', 'lib/old.ts');
+            cwds.set('chat-a', linked);
+
+            const before = await head();
+
+            await write('chat-a', 'score.ts', 'ONE\ntwo\n');
+
+            const changed = await commitFiles(repo, 'Rank', 'score.ts');
+
+            await rm(join(repo, 'lib'), { recursive: true });
+            send('chat-a', {
+                id: 'tool-delete',
+                createdAt: 1,
+                turnId: 'turn-chat-a',
+                kind: 'tool',
+                toolUseId: 'tool-delete',
+                name: 'fileChange',
+                input: {},
+                changes: [{ path: join(linked, 'lib/old.ts'), kind: 'delete', diff: '' }],
+                output: null,
+                state: 'done',
+                parentToolUseId: null
+            });
+
+            const deleted = await commitFiles(repo, 'Clean up', 'lib/old.ts');
+
+            await settle('chat-a', before);
+
+            expect(await chatsOf(changed)).toMatchObject([{ chatId: 'chat-a', certain: true }]);
+            expect(await chatsOf(deleted)).toMatchObject([{ chatId: 'chat-a', certain: true }]);
+        } finally {
+            await rm(linked, { force: true });
+        }
     });
 
     test('possibly made one that holds a file it did not write, or wrote only afterward', async () => {

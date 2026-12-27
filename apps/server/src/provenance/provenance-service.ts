@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { readFile, stat } from 'node:fs/promises';
-import { basename, dirname, join, relative } from 'node:path';
+import { dirname, join, relative } from 'node:path';
 import { CodedError } from '@adecore/agents';
 import type { AgentEvent } from '@adecore/agents/host';
 import { splitLines } from '@adecore/merge';
@@ -42,15 +42,12 @@ import { toolWrites, type ToolWrite } from './tool-writes.ts';
 
 class ProvenanceError extends CodedError<'forbidden'> {}
 
-/* A written path as the project spells it, null for one outside the folder. An agent may report the real path of a project opened through a symlink. */
+/*
+ * The file a path leads to, spelled from the folder the project was opened as; null when it is outside that folder. An
+ * agent may report the real path of a project opened through a symlink, and a symlink in the project may lead out of it.
+ */
 async function pathInProject(folder: string, path: string): Promise<string | null> {
-    if (isWithin(folder, path)) {
-        return path;
-    }
-
-    // Only the folder of the file is resolved: git, and so a checkpoint, names a symlink by itself and not by what it points at.
-    const [realFolder, directory] = await Promise.all([realOrSelf(folder), realOfNearest(dirname(path))]);
-    const real = join(directory, basename(path));
+    const [realFolder, real] = await Promise.all([realOrSelf(folder), realOfNearest(path)]);
 
     return isWithin(realFolder, real) ? join(folder, relative(realFolder, real)) : null;
 }
@@ -444,13 +441,11 @@ export class ProvenanceService {
                 if (top === null) {
                     return;
                 }
-                const [claimable, root, folder] = await Promise.all([this.unmoved(top, chat, turnId, files), realOrSelf(top), realOrSelf(place.folder)]);
-                for (const file of claimable) {
-                    const real = join(root, file);
-                    if (!isWithin(folder, real)) {
+                for (const file of await this.unmoved(top, chat, turnId, files)) {
+                    const path = await pathInProject(place.folder, join(top, file));
+                    if (path === null) {
                         continue;
                     }
-                    const path = join(place.folder, relative(folder, real));
                     const job: Job = { projectId: place.projectId, path, chatId, turnId, chat, via: 'checkpoint', signature: { all: true, blocks: [] } };
                     await this.queue(place.projectId, path, async () => {
                         if (await this.record(job)) {
