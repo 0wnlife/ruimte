@@ -279,12 +279,6 @@ struct AgentScreenPlanTests {
         #expect(AgentScreenPlan.home(for: frame, on: [laptop]) == CGRect(x: 256, y: 141, width: 1000, height: 700))
     }
 
-    @Test func aWindowSticksOutOnlyPastEveryScreen() {
-        #expect(AgentScreenPlan.sticksOut(CGRect(x: 100, y: 700, width: 600, height: 400), of: [laptop, wide]))
-        #expect(!AgentScreenPlan.sticksOut(CGRect(x: 1300, y: 100, width: 600, height: 400), of: [laptop, wide]))
-        #expect(!AgentScreenPlan.sticksOut(laptop, of: [laptop, wide]))
-    }
-
     @Test func whatMovedSurvivesOnDiskUntilNothingIsAway() throws {
         let path = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID().uuidString).json").path
         let moved = MovedWindow(pid: 12, number: 34, launchedAt: Date(timeIntervalSince1970: 1000), frame: wide)

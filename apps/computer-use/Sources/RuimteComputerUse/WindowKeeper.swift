@@ -146,8 +146,7 @@ final class WindowKeeper {
         }.map(\.id))
     }
 
-    /// The windows an app lists, and those of `hidden` that it still answers for.
-    nonisolated static func windows(of pid: pid_t, hidden: Set<CGWindowID>) -> [CGWindowID: HeldElement] {
+    private nonisolated static func windows(of pid: pid_t, hidden: Set<CGWindowID>) -> [CGWindowID: HeldElement] {
         var found: [CGWindowID: HeldElement] = [:]
         let listed = AX.attribute(AXUIElementCreateApplication(pid), kAXWindowsAttribute) as? [AXUIElement] ?? []
         for window in listed {

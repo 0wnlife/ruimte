@@ -43,15 +43,6 @@ enum AX {
         string(element, kAXRoleAttribute)
     }
 
-    /// False when the app did not take the place.
-    static func place(_ window: AXUIElement, at origin: CGPoint) -> Bool {
-        var origin = origin
-        guard let position = AXValueCreate(.cgPoint, &origin) else {
-            return false
-        }
-        return AXUIElementSetAttributeValue(window, kAXPositionAttribute as CFString, position) == .success
-    }
-
     static func frame(_ element: AXUIElement) -> CGRect? {
         frame(position: attribute(element, kAXPositionAttribute), size: attribute(element, kAXSizeAttribute))
     }
