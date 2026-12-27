@@ -70,7 +70,9 @@ extension Agent {
         } else {
             while true {
                 try checkSession(request)
-                let elements = walkKeyWindow(app, expected: watchedWindow, maxElements: Self.searchLimit)?.elements
+                // A poll of an app that hangs would hold up every agent, and tells nothing.
+                let answers = await AX.answers(app.processIdentifier)
+                let elements = !answers ? nil : walkKeyWindow(app, expected: watchedWindow, maxElements: Self.searchLimit)?.elements
                 if condition.holds(elements, value: nil) {
                     met = true
                     break

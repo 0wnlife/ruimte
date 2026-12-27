@@ -38,6 +38,7 @@ final class Helper {
     let home: Home
     let gate = FrontGate()
     let bar = SessionBar()
+    let windows = WindowKeeper()
     /// The first handle an agent may give out per app. Shared, so a number never means another element to an agent
     /// whose session was dropped in between.
     private(set) var nextHandle: [pid_t: Int] = [:]
@@ -101,6 +102,7 @@ final class Helper {
             result.merge(sessions(for: request)) { _, new in new }
             result["desktop"] = ["token": desktop.token, "unavailable": !desktopAvailable] as [String: Any]
             result["sequence"] = Agent.supportsSequence
+            result["privateAPI"] = PrivateAPI.report
             return Response.success(result)
         case "apps":
             do {

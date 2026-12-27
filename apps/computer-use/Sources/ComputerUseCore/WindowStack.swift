@@ -56,6 +56,25 @@ public enum WindowStack {
         new.frame.contains(point) || old.map { isAttached(new, to: $0) } ?? false
     }
 
+    /// The window of an app a click at the point is for: the root the agent works in, or what the app shows over it
+    /// there, such as a sheet or a second window, which the agent's picture shows as well. Nil outside the root's own
+    /// windows, and for a menu or a popover, which follows the pointer itself.
+    public static func clickTarget(at point: CGPoint, root: UInt32, in windows: [StackedWindow]) -> StackedWindow? {
+        guard let position = windows.firstIndex(where: { $0.id == root }) else {
+            return nil
+        }
+        let pid = windows[position].pid
+        let hit = windows[...position].first { $0.pid == pid && $0.alpha > 0 && $0.frame.contains(point) }
+        return hit.flatMap { $0.layer == 0 ? $0 : nil }
+    }
+
+    /// Whether an agent stays with its window while the app names another as its key window. It does when the window went
+    /// out of sight with its Space, since the person changed that and not the agent. A window that became key while the
+    /// Space stayed is one the agent opened.
+    public static func staysWithWindow(onScreen: Bool, spaceChanged: Bool, key: UInt32?, keyBefore: UInt32?) -> Bool {
+        !onScreen && (spaceChanged || key == keyBefore)
+    }
+
     private static func isAttached(_ window: StackedWindow, to target: StackedWindow) -> Bool {
         window.pid == target.pid && window.layer == 0 && target.frame.insetBy(dx: -1, dy: -1).contains(window.frame)
     }

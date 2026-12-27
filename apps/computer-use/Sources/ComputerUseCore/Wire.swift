@@ -110,6 +110,10 @@ public struct AgentError: Error, Sendable {
         code: "desktop-changed"
     )
 
+    public static func notAnswering(_ app: String) -> AgentError {
+        AgentError("\(app) does not answer right now, so nothing was read or sent. Wait a few seconds, then read a fresh state")
+    }
+
     /// The person did not take over, but the session is held the same way, so it keeps the code a caller waits on.
     public static func keptInFront(_ refusal: String) -> AgentError {
         AgentError("\(refusal), so the session is held as after a take-over; wait until the person resumes", code: "taken-over")

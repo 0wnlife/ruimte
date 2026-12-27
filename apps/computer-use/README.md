@@ -155,7 +155,8 @@ One line per meaningful element: controls, anything with a title, value or descr
 
 Without `--front`, a command never activates the app, moves the real pointer or posts to the system event stream. The app in front keeps the focus and the person's keys.
 
-- `click --element` uses `AXPress`, `AXFocused` for a field without a press, or `AXShowMenu` for `--button right`.
+- `click --element` uses `AXPress`, `AXFocused` for a field without a press, or `AXShowMenu` for `--button right`. Where the app takes none of these, and for a double click, the click goes to the window itself (`WindowInput.swift`): mouse events stamped with the number of the window reach it behind other windows and on a hidden Space, and the real pointer stays where it is. The app hears first that the window is active, since a view of its own otherwise takes the click as the one that activates the app, and afterwards that it no longer is. The app in front hears neither. macOS does not confirm such a click, so `note` says it was sent and the helper never sends a second one.
+- `drag` within one window goes the same way. In a web page it needs the front, since the page sees the moves without the button held.
 - `type` and `key` refocus the element (`KeyAim.swift`), raise its window with `AXMain`, and post keys to the app's process (`CGEvent.postToPid`), one character every 40 ms. `note` says when the focused value did not change. A native text field outside a web area gets text without a newline or tab in one write of `AXSelectedText` instead (`method` says which), once its value shows the write landed.
 - A background input checks the original window and focus again after the cursor moves and before each character or key combination. A change of field interrupts the remaining input. For example, when Tab moves to another field, inspect it before sending more text. Already sent keys cannot be withdrawn.
 - `scroll --element` uses page actions or the scroll bar's value, and in Chromium `AXScrollToVisible` (about half a page per step).
@@ -164,11 +165,25 @@ Without `--front`, a command never activates the app, moves the real pointer or 
 
 A key combo with cmd that is a shortcut in the app's menu presses that menu item instead, since keys posted to an app behind the person's work never reach its menu's shortcuts; `menu` names the items.
 
-A click or right click by pixel presses the smallest element of the last state around the point that takes `AXPress` or `AXShowMenu`; the app's own hit test is not asked, since an app behind others answers it with its menu bar.
+A click or right click by pixel presses the smallest element of the last state around the point that takes `AXPress` or `AXShowMenu`, and goes to the window when there is none; the app's own hit test is not asked, since an app behind others answers it with its menu bar.
 
-These need the front and are refused with `code` `needs-front`, never done in front on the helper's own: a click by pixel where no element of the last state takes the press, a double click, a click on an element without a press, a drag, a scroll by pixel or of an area without accessibility scrolling, keys for a minimized window or one on another Space, and select all, cut, copy, paste, undo and redo by key or menu. Menu items that go to the focused view (save, export, print) do nothing in the background, and `note` says so.
+These need the front and are refused with `code` `needs-front`, never done in front on the helper's own: a click in an open menu or a popover that takes no press, a drag in a web page or out of its window, a scroll by pixel or of an area without accessibility scrolling, keys, a menu or a drag for a minimized window or one on another Space, and select all, cut, copy, paste, undo and redo by key or menu. Menu items that go to the focused view (save, export, print) do nothing in the background, and `note` says so.
 
 With `--front` the app comes forward where an action needs it (a minimized window is restored first), keys go through the system event stream, and mouse events use the real pointer and put it back.
+
+### Other Spaces
+
+The helper keeps the windows of an app it works in from the moment they appear (`WindowKeeper.swift`), since accessibility stops listing a window once its Space is hidden while its element goes on answering. A state, `read`, `click`, `scroll` and `set-value` work there, and a screenshot too. A window that was on a hidden Space before the helper first saw the app is found by its accessibility number, which works only when some program read it out before; otherwise the person has to show it once.
+
+An agent stays with its window when the person switches Space, also when the app names a window on the visible Space as its key one. Pixels stay valid as long as the window has the same number, place and size. Chromium and Electron draw nothing new on a hidden Space, and `note` says that the picture may be old.
+
+### Private functions
+
+Everything macOS has no header for sits in `PrivateAPI.swift`, looked up once at the start. A missing function takes away only what needs it, and the click then answers `needs-front`. `cu doctor` lists each under `privateAPI`, which is the first thing to read after a macOS update.
+
+### An app that hangs
+
+Before a command the helper asks the app one thing away from the main thread. An app that does not answer within 1.5 seconds fails the command there, so the other agents do not wait for it. A press runs off the main thread as well, since one that opens a modal answers only after that time.
 
 ### Actions
 
@@ -250,8 +265,8 @@ The menu bar item (`StatusMenu.swift`) shows a template arrow and the time, or, 
 ## Known limitations
 
 - `cmd+z` on AZERTY or Dvorak presses the US-position key, since keys are ANSI key codes. `type` is unaffected.
-- A full state reads the key window, its sheet and open menus. A window on another Space may be missing from `AXWindows` even while its focused or main window reference and existing elements still answer. In an AppKit trial (2026-12-18), `read`, `set-value` and `state --no-screenshot` kept working after a different app went full screen. Starting with the target already on another Space failed.
-- A saved, live AX window can still supply a read when the key window disappears and the original window can be identified. Old pixels are invalid after a Space switch. Off-Space background writes are restricted to a single direct value change in an unchanged native text field with a live key window. Chromium and Electron cannot use that path. The helper skips screenshots of windows it cannot uniquely identify on the current Space.
+- A full state reads the key window, its sheet and open menus. The helper skips screenshots of windows it cannot uniquely identify.
+- An app that draws its own controls, such as a game, may ignore a click sent to its window.
 - When accessibility loses the window, the missing reading cannot satisfy `wait --gone` and breaks the three equal readings needed for `settled`. A wait for an element value checks that its original window is still available before reading that element.
 - The screenshot composes the app's windows in stacking order, so another window of the same app can show behind the key window.
 - Autocorrect and smart substitutions in the target app still apply.

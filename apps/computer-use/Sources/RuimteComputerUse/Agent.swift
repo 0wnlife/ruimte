@@ -8,7 +8,8 @@ struct Snapshot {
     let revision = UUID()
     let windowID: String
     let windowNumber: CGWindowID?
-    let seenOnScreen: Bool
+    /// The window the app named as its key one, which is another when the agent stays with a window on a hidden Space.
+    let keyNumber: CGWindowID?
     let wasActive: Bool
     let spaceGeneration: Int
     let fields: [Int: SequenceField]
@@ -169,7 +170,20 @@ final class Agent {
         try request.checkDeadline(nowMs: Date().timeIntervalSince1970 * 1000)
     }
 
+    /// Finds out whether the app answers before anything on the main thread asks it, since that would hold up every
+    /// other agent for as long as the app hangs, and starts keeping its windows.
+    private func prepare(_ request: Request) async throws {
+        guard request.command != "open", AXIsProcessTrusted(), let app = try? Targets.resolve(request.app) else {
+            return
+        }
+        guard await AX.answers(app.processIdentifier) else {
+            throw AgentError.notAnswering(Targets.name(app))
+        }
+        await helper.windows.watch(app.processIdentifier)
+    }
+
     private func perform(_ request: Request, started: ContinuousClock.Instant = .now) async throws -> [String: Any] {
+        try await prepare(request)
         try Task.checkCancellation()
         try checkDesktop(request)
         let target = request.command == "open" ? nil : try Targets.resolve(request.app)
@@ -191,14 +205,8 @@ final class Agent {
             switch request.command {
             case "click", "type", "key", "scroll", "drag", "menu", "set-value":
                 try checkAction(app, request)
-            case "read", "wait":
-                if let index = request.element, let snapshot = snapshots[pid],
-                   snapshot.spaceGeneration != overlay.spaceGeneration, snapshot.handles.byIndex[index] == nil {
-                    throw AgentError("the Space changed. Read a fresh state before using an older element")
-                }
-                if request.command == "read" {
-                    try checkRead(app, window: snapshots[pid]?.window)
-                }
+            case "read":
+                try checkRead(app, window: snapshots[pid]?.window)
             default:
                 break
             }
@@ -267,15 +275,6 @@ final class Agent {
         let sameWindow = earlier.flatMap { CFEqual($0.window, root) ? $0 : nil }
         // Never retire handles into a different window, where an identical label could redirect an action.
         let previous = sameWindow?.handles ?? HandleTable(startingAt: helper.nextHandle[pid] ?? 0)
-        let sameSpace = sameWindow?.spaceGeneration == generation
-        if let earlier, sameWindow == nil, earlier.spaceGeneration != generation {
-            // A sibling on this Space may have replaced the app's key window while the agent was away.
-            snapshots[pid] = nil
-            throw AgentError("the Space and window changed. Read a fresh state before operating another window")
-        }
-        if let index = request.within, !sameSpace, sameWindow?.handles.byIndex[index] == nil {
-            throw AgentError("the window or Space changed. Read the full state first")
-        }
         let subtree = try request.within.map { index in
             guard earlier != nil else {
                 throw AgentError("no state for \(Targets.name(app)) yet; run `cu state \(Targets.name(app))` first, then name one of its elements in within")
@@ -299,7 +298,7 @@ final class Agent {
             throw AgentError("accessibility lost the requested window or element while reading it")
         }
         var handles = walker.handles
-        if sameSpace {
+        if sameWindow != nil {
             if subtree != nil {
                 handles.keep(previous)
             } else {
@@ -325,14 +324,15 @@ final class Agent {
         var capture: CaptureResult?
         var shot: WindowCapture.Shot?
         var captureProblem: String?
-        if windowTarget?.onScreen != true || (sameWindow?.windowNumber != nil && sameWindow?.windowNumber != windowTarget?.id) {
-            captureProblem = "the window is outside the active Space, minimized, or could not be matched uniquely"
+        let outOfSight = windowTarget?.onScreen != true && (app.isHidden || AX.attribute(root, kAXMinimizedAttribute) as? Bool != false)
+        if windowTarget == nil || outOfSight || (sameWindow?.windowNumber != nil && sameWindow?.windowNumber != windowTarget?.id) {
+            captureProblem = "the window is hidden, minimized, or could not be matched uniquely"
             screenshot["error"] = captureProblem
             notes.append("no current picture of the original window is available")
         } else if request.screenshot == false {
             screenshot["error"] = "skipped (no_screenshot)"
             // Pixels the agent reads off its last picture still map while the window has not moved or changed size.
-            if sameSpace, let sameWindow, let picture = sameWindow.capture, sameWindow.frame == rootFrame {
+            if let sameWindow, let picture = sameWindow.capture, sameWindow.frame == rootFrame {
                 capture = picture
             } else {
                 captureProblem = "the window moved or changed size since the last screenshot, and this state was taken with no_screenshot; run `cu state \(Targets.name(app))` without it"
@@ -362,17 +362,17 @@ final class Agent {
         try checkSession(request)
         if let shot {
             let current = WindowCapture.window(of: root, pid: pid, frame: AX.frame(root))
-            guard current?.id == shot.windowID, current?.onScreen == true, current?.frame == windowTarget?.frame else {
+            guard current?.id == shot.windowID, current?.frame == windowTarget?.frame else {
                 throw AgentError("the original window changed while taking its screenshot. Read a fresh state")
             }
         }
-        guard generation == overlay.spaceGeneration, !app.isTerminated, snapshots[pid]?.revision == earlier?.revision else {
-            throw AgentError("the session or Space changed while reading the window. Read a fresh state")
+        guard !app.isTerminated, snapshots[pid]?.revision == earlier?.revision else {
+            throw AgentError("the session changed while reading the window. Read a fresh state")
         }
         let snapshot = Snapshot(
             app: app, windowID: sameWindow?.windowID ?? UUID().uuidString,
             windowNumber: sameWindow?.windowNumber ?? windowTarget?.id,
-            seenOnScreen: sameWindow?.seenOnScreen == true || windowTarget?.onScreen == true,
+            keyNumber: AX.keyWindow(of: appElement).map(AX.rootWindow).flatMap(PrivateAPI.windowNumber),
             wasActive: app.isActive, spaceGeneration: generation, fields: walker.sequenceFields, window: root,
             frame: rootFrame, handles: handles, capture: capture, captureProblem: captureProblem
         )
@@ -417,7 +417,10 @@ final class Agent {
         }
         if AX.attribute(root, kAXMinimizedAttribute) as? Bool == true {
             notes.append("the window is minimized. Its contents may be stale and keys cannot reach it without front")
-        } else if mode != .none, let windowTarget, !windowTarget.onScreen || WindowStack.isCovered(windowTarget.id, in: WindowCapture.onScreenStack().filter { $0.pid != getpid() }) {
+        } else if let windowTarget, !windowTarget.onScreen, !app.isHidden {
+            // Chromium goes on answering and taking clicks there, but draws nothing new.
+            notes.append("the window is on a Space the person does not see now" + (mode == .none ? "" : ", where this app stops drawing: its picture may be old, so go by the elements"))
+        } else if mode != .none, let windowTarget, WindowStack.isCovered(windowTarget.id, in: WindowCapture.onScreenStack().filter { $0.pid != getpid() }) {
             // Chromium stops drawing and updating its tree for a window nothing of which shows.
             notes.append("no part of this window is visible. Its picture and accessibility tree may be stale")
         }
@@ -468,6 +471,9 @@ final class Agent {
         var stability = TreeStability()
         try? await Task.sleep(for: .milliseconds(120))
         while !Task.isCancelled && clock.now < deadline {
+            guard await AX.answers(app.processIdentifier) else {
+                return false
+            }
             if stability.observe(walkKeyWindow(app, expected: expected, maxElements: 400)?.lines) {
                 return true
             }
@@ -554,7 +560,7 @@ final class Agent {
 
     /// A `state` shows as looking.
     private func look(_ app: NSRunningApplication, _ request: Request) async throws -> [String: Any] {
-        begin(app, request, window: keyWindow(app))
+        begin(app, request, window: try? targetWindow(app))
         defer {
             overlay.finishAction()
         }
