@@ -123,7 +123,7 @@ The unit raises the descriptor limit to 65536, one socket per online machine. To
 
 ## TURN
 
-When ICE cannot make a direct pair, a TURN relay carries the connection. The broker hands out TURN REST credentials (`use-auth-secret`) bound to the asking key in its `ice` frame, valid for an hour. ICE still prefers a direct pair. Nothing changes until `--turn` is set.
+When ICE cannot make a direct pair, a TURN relay carries the connection. The broker hands out TURN REST credentials (`use-auth-secret`) bound to the asking key in its `ice` frame, valid for an hour. A connection may open on the relay when that answers first. The machine then moves it to a direct pair as soon as one works, and gives its own place on the relay back once the direct pair has held for 30 seconds (`apps/server/src/pulsar/prefer-direct.ts`). Nothing changes until `--turn` is set.
 
 To run coturn on the broker's host:
 

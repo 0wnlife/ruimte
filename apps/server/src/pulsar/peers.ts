@@ -5,8 +5,10 @@ import type { IceServer, SignalEnvelope } from '@ruimte/pulsar';
 import type { RTCPeerConnection } from 'werift';
 import { bestEffort } from '../best-effort.ts';
 import { errorText } from '../error-text.ts';
+import type { Timers } from '../timers.ts';
 import type { ClientAccess } from '../wire.ts';
 import { directChannel, fromWerift, type DirectChannel } from './data-channel.ts';
+import { preferDirect, type RouteChange } from './prefer-direct.ts';
 import { closePeer } from './relay-release.ts';
 
 // Attempts that have not opened their channel yet, over every caller together.
@@ -29,6 +31,8 @@ interface DirectPeersOptions {
     log?: Pick<Console, 'log' | 'warn'>;
     /* werift's peer connection unless a test says otherwise. */
     createPeer?(configuration: PeerConfiguration): RTCPeerConnection;
+    /* The clock of the way to a direct route (`preferDirect`); the real one unless a test runs a faster one. */
+    routeTimers?: Timers;
 }
 
 type PeerConfiguration = ConstructorParameters<typeof RTCPeerConnection>[0];
@@ -48,6 +52,8 @@ interface Attempt {
     offered: { ipv4: number; ipv6: number };
     timer: ReturnType<typeof setTimeout> | null;
     channel: DirectChannel | null;
+    /* Ends the search for a direct route, and the wait to give the relay back. */
+    settleRoute(): void;
 }
 
 /*
@@ -132,6 +138,7 @@ export class DirectPeers {
             routedAt: null,
             offered: { ipv4: 0, ipv6: 0 },
             channel: null,
+            settleRoute: () => undefined,
             timer: setTimeout(() => {
                 reply({ connectionId, signal: { kind: 'close', reason: 'timeout' } });
                 this.end(connectionId, `did not open in time (${Math.round(timeoutMs / 1000)} s)`);
@@ -277,6 +284,10 @@ export class DirectPeers {
         this.log.log(
             `Direct connection ${tagOf(connectionId)} opened (${access.reachability}${compressionLabel}, ${route}, ${phases}, ${this.attempts.size} alive)`
         );
+        attempt.settleRoute = preferDirect(attempt.peer, {
+            timers: this.options.routeTimers,
+            told: (change) => this.log.log(`Direct connection ${tagOf(connectionId)} ${routeNews(attempt.peer, change)}`)
+        });
         this.options.open(channel, access);
     }
 
@@ -286,6 +297,7 @@ export class DirectPeers {
             return;
         }
         this.attempts.delete(connectionId);
+        attempt.settleRoute();
         this.log.log(`Direct connection ${tagOf(connectionId)} ended: ${reason} (${this.attempts.size} alive)`);
         if (attempt.timer) {
             clearTimeout(attempt.timer);
@@ -334,6 +346,19 @@ function selectedRoute(peer: RTCPeerConnection): string {
     }
 
     return `${pair.localCandidate.type} to ${pair.remoteCandidate.type} over ${isIPv6(pair.remoteAddr[0]) ? 'IPv6' : 'IPv4'}`;
+}
+
+function routeNews(peer: RTCPeerConnection, change: RouteChange): string {
+    switch (change.kind) {
+        case 'moved':
+            return `moved off the relay after ${change.afterMs} ms (${selectedRoute(peer)})`;
+        case 'returned':
+            return `went back to the relay, the direct route stopped answering (${selectedRoute(peer)})`;
+        case 'stayed':
+            return `stays on the relay (${change.tried} direct routes tried, the client was heard on ${change.heard})`;
+        case 'released':
+            return 'gave its place on the relay back';
+    }
 }
 
 /* The address the nominated candidate pair talks to, which is all `reachability` goes on; never proof of anything. */

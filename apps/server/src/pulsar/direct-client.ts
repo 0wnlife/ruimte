@@ -27,7 +27,9 @@ import { verifySignature } from '@ruimte/pulsar/verify-node';
 import { RTCPeerConnection, type RTCDataChannel, type RTCIceCandidateInit } from 'werift';
 import { bestEffort } from '../best-effort.ts';
 import { jsonOrNull } from '../json-or-null.ts';
+import type { Timers } from '../timers.ts';
 import { AUTHENTICATED_FRAME_CHARS, directChannel, fromWerift, UNAUTHENTICATED_FRAME_CHARS, type DirectChannel } from './data-channel.ts';
+import { preferDirect } from './prefer-direct.ts';
 import { closePeer } from './relay-release.ts';
 
 // How long a close waits for the channel's stream reset to be answered before the peer goes anyway.
@@ -53,6 +55,10 @@ interface DirectClientOptions {
     timeoutMs?: number;
     /* Pings a quiet channel the way the app does, and closes it when nothing answers; off unless asked. */
     ping?: { idleMs?: number; timeoutMs?: number };
+    /* werift's peer connection unless a test says otherwise. */
+    createPeer?(configuration: ConstructorParameters<typeof RTCPeerConnection>[0]): RTCPeerConnection;
+    /* The clock of the way to a direct route (`preferDirect`); the real one unless a test runs a faster one. */
+    routeTimers?: Timers;
 }
 
 interface Pending {
@@ -77,6 +83,7 @@ export class DirectClient {
     private channel: DirectChannel | null = null;
     private raw: RTCDataChannel | null = null;
     private closing = false;
+    private settleRoute: () => void = () => undefined;
     private offerSdp: string | null = null;
     private pendingCandidates: RTCIceCandidateInit[] | null = [];
     private answered: (sdp: string) => void = () => undefined;
@@ -89,7 +96,9 @@ export class DirectClient {
     constructor(options: DirectClientOptions) {
         this.options = options;
 
-        this.peer = new RTCPeerConnection({
+        const createPeer = options.createPeer ?? ((configuration) => new RTCPeerConnection(configuration));
+
+        this.peer = createPeer({
             iceServers: options.iceServers ?? [],
             iceUseDefaultStunServer: false
         });
@@ -160,6 +169,11 @@ export class DirectClient {
             'The channel did not open'
         );
         const verdict = await withTimeout(handshake, timeoutMs, 'The handshake did not finish');
+
+        if (!this.closing) {
+            this.settleRoute = preferDirect(this.peer, { timers: this.options.routeTimers });
+        }
+
         if (this.options.ping) {
             this.liveness = new ChannelLiveness({
                 ping: (id) => void this.send(directPingFrame(id)),
@@ -237,6 +251,8 @@ export class DirectClient {
             return;
         }
         this.closing = true;
+        this.settleRoute();
+
         if (this.livenessTimer !== null) {
             clearInterval(this.livenessTimer);
             this.livenessTimer = null;
