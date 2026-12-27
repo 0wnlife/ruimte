@@ -4,7 +4,10 @@ export const metadata = { title: 'Git and worktrees' };
 
 # Git and worktrees
 
-<p className="lead">The Git panel commits, pulls and pushes every repository in the project folder. You resolve merge conflicts in the app, and worktrees keep agents out of each other's files.</p>
+<p className="lead">
+    The Git panel commits, pulls and pushes every repository in the project folder. You resolve merge conflicts in the app, and worktrees keep agents out of
+    each other's files.
+</p>
 
 ## The Git panel
 
@@ -20,15 +23,15 @@ Click the branch icon in the rail, or run **Toggle git panel**. It covers the pr
 
 **Commit** commits what is staged in every repository with one message. **Amend** changes the last commit instead.
 
-| Action | What it does |
-| --- | --- |
-| Pull | Fetches and fast-forwards |
-| Push | Pushes the current branch to a remote branch of the same name |
-| Sync | Pulls, then pushes |
-| Fetch | Fetches without changing your branch |
-| Merge branch… | Merges another branch into this one |
-| Rebase onto… | Rebases this branch |
-| Stash changes…, Pop stash | Puts changes aside and back |
+| Action                    | What it does                                                  |
+| ------------------------- | ------------------------------------------------------------- |
+| Pull                      | Fetches and fast-forwards                                     |
+| Push                      | Pushes the current branch to a remote branch of the same name |
+| Sync                      | Pulls, then pushes                                            |
+| Fetch                     | Fetches without changing your branch                          |
+| Merge branch…             | Merges another branch into this one                           |
+| Rebase onto…              | Rebases this branch                                           |
+| Stash changes…, Pop stash | Puts changes aside and back                                   |
 
 With several repositories, **Pull all**, **Sync all** and **Fetch all** act on all of them. The branch menu switches, creates, renames and deletes branches. After a rename, the next push creates a remote branch with the new name and the old one stays. **Delete branch** leaves the remote branch alone.
 
@@ -44,7 +47,7 @@ In the diff of a file, a commit or a worktree you can write comments on the line
 
 1. Point at a line or click it, then click **Comment** after it. Select several lines first to comment on all of them.
 2. Say what should change and click **Add comment**. The comment stays under its lines, where you can edit or remove it.
-3. Click **Add to draft**. The comments go to the prompt of the chat that works in the worktree, each with its file, line numbers and code. **Another chat** picks a different one. For the project folder, or a worktree that several chats share, click **Choose a chat** instead.
+3. Click **Add to draft**. The comments go to the prompt of the chat that works in the worktree, each with its file, line numbers and code. **Another chat** picks a different one. For the project folder, or a worktree that several chats share, click **Choose a chat** instead. An agent that a chat opened gets the comments in a draft of its own. If that agent was stopped, they go to the chat that opened it.
 
 The chat gets nothing until you press Enter there. Until then your comments wait, also when you close the diff or open another file. They belong to the window, so reloading removes them.
 
@@ -62,10 +65,10 @@ Open the dialog from any of these:
 
 With several repositories, choose one first. Then choose the base branch, the branch to compare, and what to show:
 
-| Comparison | Shows |
-| --- | --- |
+| Comparison                          | Shows                                                      |
+| ----------------------------------- | ---------------------------------------------------------- |
 | Changes since the branches diverged | What the second branch added since it split from the first |
-| Difference between the two tips | The plain difference between the latest commit of each |
+| Difference between the two tips     | The plain difference between the latest commit of each     |
 
 The first one is the default, and it is what a pull request shows. Branches with no common ancestor can only be compared by their tips.
 
@@ -92,14 +95,14 @@ The wand resolves conflicts that need no choice. **Ask AI for this file** and **
 
 A worktree is a second checkout of the repository on its own branch, so two agents never edit the same files.
 
-| To | Do |
-| --- | --- |
+| To                             | Do                                                                                                                                     |
+| ------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------- |
 | Start a chat in a new worktree | Run **New chat in worktree**, name the branch and pick what to start from. With more than one account for a CLI, pick the account too. |
-| Give a group a worktree | Right-click the group, choose **Bind to worktree** and name the branch. Terminals and chats you add to the group start in it. |
-| Merge a worktree | Choose **Merge worktree…**, pick the target branch and click **Merge** |
-| Remove a worktree | Choose **Remove worktree…** |
+| Give a group a worktree        | Right-click the group, choose **Bind to worktree** and name the branch. Terminals and chats you add to the group start in it.          |
+| Merge a worktree               | Choose **Merge worktree…**, pick the target branch and click **Merge**                                                                 |
+| Remove a worktree              | Choose **Remove worktree…**                                                                                                            |
 
-**Merge worktree…** can commit what is still uncommitted first, and remove the worktree and its branch afterwards. A conflict waits for you to resolve.
+**Merge worktree…** can commit what is still uncommitted first, and remove the worktree and its branch afterwards. If an agent still works in it, the dialog names the agent and **Stop and merge** stops it first. A conflict waits for you to resolve, and **Add to draft** puts it in the draft of the chat that did the work.
 
 A worktree of a repository with submodules gets the submodules you have checked out, copied from your own checkout without going online. Merging moves the submodule's commit in the target branch, while your own submodule checkout stays where it was until you update it. When both branches moved a submodule, the conflict offers the commit of either side.
 
@@ -115,13 +118,13 @@ To install dependencies in a new worktree before the first chat in it starts, se
 
 When a repository of the project has its `origin` on GitHub, agents can read its issues, its pull requests and the logs of failing checks. They read through the GitHub CLI (`gh`) on the machine, signed in as you, so they see what you see. Ruimte runs `gh` and never reads its token. If `gh` is not installed or not signed in, the agent says so. Run `gh auth login` on the machine to fix it.
 
-| An agent can | How it names what it reads |
-| --- | --- |
-| List issues, open by default, or only the ones assigned to you | A search in GitHub's own syntax |
-| Read an issue with its comments | A link, `owner/name#12` or `#12` |
-| List pull requests, or only the ones you opened | A search in GitHub's own syntax |
+| An agent can                                                       | How it names what it reads                                          |
+| ------------------------------------------------------------------ | ------------------------------------------------------------------- |
+| List issues, open by default, or only the ones assigned to you     | A search in GitHub's own syntax                                     |
+| Read an issue with its comments                                    | A link, `owner/name#12` or `#12`                                    |
+| List pull requests, or only the ones you opened                    | A search in GitHub's own syntax                                     |
 | Read a pull request with its checks and unresolved review comments | A link or number, or nothing for the pull request of its own branch |
-| Read the end of the logs of the checks that failed | The pull request, and a check's name to read just that one |
+| Read the end of the logs of the checks that failed                 | The pull request, and a check's name to read just that one          |
 
 With several repositories, `#12` is read in the repository the agent works in. Agents only read. They comment, open, merge or rerun nothing on GitHub, unless they run `gh` themselves in a shell.
 

@@ -1,4 +1,9 @@
 {
+    "agentChat": {
+        "gone": "Deze agent is er niet meer",
+        "openedBy": "Geopend door {{chat}}",
+        "showOpener": "Naar die chat"
+    },
     "accents": {
         "red": "Rood",
         "orange": "Oranje",

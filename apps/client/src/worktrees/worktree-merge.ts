@@ -62,6 +62,8 @@ export interface MergeRun {
     payload: Omit<WorktreeMergePayload, 'actionId'>;
     /* The repository of a set this run merges, by its label; absent for a worktree of the project's own repository. */
     repo?: string;
+    /* The set it belongs to as one worktree, which is the folder its agent works in; absent for a worktree on its own. */
+    set?: Worktree;
 }
 
 /* The repositories of the runs after the one at `path`, which a merge that stopped there left as they were. */

@@ -7,15 +7,19 @@ import {
     type ProjectView,
     type SplitLayout,
     type ViewChat,
+    type Worktree,
     designNodeChats
 } from '@ruimte/contracts';
 import { create } from 'zustand';
 import { useChatDrawers } from '@/extensions/drawn-chats';
 import type { SelectionOffer } from '@/language/selection-to-chat';
 import { viewIdsIn } from '@/layout/split';
+import { isInFolder } from '@/paths/file-path';
 import { useProjectSource } from '@/project/project-source';
 import { useDocument } from '@/state/document';
+import { chatWrittenTo, useHiddenAgents, type HiddenAgent } from '@/state/hidden-agents';
 import type { NodesOfView } from '@/state/view-nodes';
+import { worktreeOfPath } from '@/worktree-rules/worktree-rows';
 
 export interface ChooserChat {
     readonly id: string;
@@ -87,6 +91,52 @@ export function useChooserSections(linkedIds: readonly string[]): ChooserSection
     const layout = useDocument((s) => s.layout);
     const draws = useChatDrawers();
     return chooserSections(chooserChats(source.views, source.nodesOf, draws), linkedIds, chatsOpenHere(source.views, source.nodesOf, layout, draws));
+}
+
+/* A hidden agent with the chats around it: the one that opened it and the one whose draft gets what is written for it, null where the project has none. */
+export interface AgentChat extends HiddenAgent {
+    readonly opener: ChooserChat | null;
+    readonly goesTo: ChooserChat | null;
+}
+
+export function agentChats(hidden: readonly HiddenAgent[], chats: readonly ChooserChat[]): AgentChat[] {
+    const byId = new Map([...chats, ...hidden].map((chat) => [chat.id, chat]));
+
+    return hidden.map((agent) => ({ ...agent, opener: byId.get(agent.openedBy) ?? null, goesTo: byId.get(chatWrittenTo(agent.id, hidden)) ?? null }));
+}
+
+export function useAgentChats(): AgentChat[] {
+    const source = useProjectSource();
+    const hidden = useHiddenAgents();
+
+    return agentChats(hidden, chooserChats(source.views, source.nodesOf));
+}
+
+/* Every chat a person can write to about its work: the chats of the project and the hidden agents. */
+export function writableChats(chats: readonly ChooserChat[], hidden: readonly HiddenAgent[]): ChooserChat[] {
+    return [...chats, ...agentChats(hidden, chats).filter((agent) => agent.goesTo !== null)];
+}
+
+export function useAnyChat(chatId: string): ChooserChat | undefined {
+    const source = useProjectSource();
+    const hidden = useHiddenAgents();
+
+    return writableChats(chooserChats(source.views, source.nodesOf), hidden).find((chat) => chat.id === chatId);
+}
+
+/*
+ * The chat of a worktree: the one it was made for, else the only one that works in it. The machine names no chat
+ * for a worktree a person made, such as the one of New chat in worktree.
+ */
+export function chatOfWorktree<T extends Pick<ChooserChat, 'id' | 'cwd'>>(chats: readonly T[], worktree: Worktree): T | null {
+    const inside = chats.filter((chat) => chat.id === worktree.nodeId || worktreeOfPath([worktree], chat.cwd) !== null);
+
+    return inside.find((chat) => chat.id === worktree.nodeId) ?? (inside.length === 1 ? inside[0]! : null);
+}
+
+/* The hidden agents a chooser offers for text from `folder`: the ones at work, and in a folder of its own also the ones that finished there. */
+export function agentsToOffer(agents: readonly AgentChat[], folder: string | null): AgentChat[] {
+    return agents.filter((agent) => agent.goesTo !== null && (agent.working || (folder !== null && agent.cwd !== undefined && isInFolder(agent.cwd, folder))));
 }
 
 interface ChatChooserState {

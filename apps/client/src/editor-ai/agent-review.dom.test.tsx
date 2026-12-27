@@ -1,14 +1,20 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
+import { useChats } from '@adecore/agents-react/state';
 import type { ProvenanceRun } from '@ruimte/contracts';
 import { act } from 'react';
+import { useEndpoints } from '@/state/endpoints';
+import { endpointKey } from '@/state/keys';
 import { useReviewFocus } from '@/state/review-focus';
 import { useSettings } from '@/state/settings';
+import { useTasks } from '@/state/tasks';
 import { textDrafts } from '@/state/text-drafts';
+import { chatInfoOf } from '../../testing/chat-info';
 import { clickOn, mount, until, type Mounted } from '../../testing/dom';
 import { buttonWithText } from '../../testing/dom-helpers';
 import { FakeMachine } from '../../testing/fake-machine';
 import { claudeProvider } from '../../testing/fake-provider';
 import { openFakeWorkspace, type FakeWorkspace } from '../../testing/fake-workspace';
+import { taskOf } from '../../testing/task';
 
 const VIEW = { kind: 'file', id: 'greet-view', name: 'greet.ts', path: 'greet.ts' };
 const PATH = '/work/atlas/greet.ts';
@@ -61,6 +67,7 @@ beforeEach(async () => {
 afterEach(async () => {
     await page.unmount();
     workspace.close();
+    useTasks.setState({ byEndpoint: {} });
     useSettings.setState({ aiAgentChanges: previousMode });
     useReviewFocus.setState({ onlyChanges: false });
     // An unsaved draft outlives the window that drew it, and the next test opens the same file.
@@ -100,6 +107,17 @@ describe('reviewing what an agent wrote in a file', () => {
 
         expect(machine.requests('provenance.review')).toEqual([{ projectId: 'project-atlas', path: PATH, runIds: ['run-1'], state: 'kept' }]);
         expect(input()!.value).toBe(TEXT);
+    });
+
+    test('an agent in no view keeps its Comment button and opens from the bar', async () => {
+        const endpointId = useEndpoints.getState().activeId;
+        useTasks.getState().putTask(endpointId, taskOf('task-1', { projectId: 'project-atlas', childId: RUN.chatId, title: 'Write the greeting' }));
+        useChats.getState().status(endpointKey(endpointId, RUN.chatId), chatInfoOf(RUN.chatId));
+        await openReview();
+        expect(buttonWithText('Comment', page.host)).not.toBeNull();
+
+        await clickOn(buttonWithText('Open chat', page.host));
+        await until(() => document.querySelector('[role="dialog"]')?.textContent?.includes('Write the greeting') === true);
     });
 
     test('Undo puts back the lines the agent replaced and marks the change undone', async () => {

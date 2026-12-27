@@ -1,4 +1,9 @@
 {
+    "agentChat": {
+        "gone": "This agent is no longer here",
+        "openedBy": "Opened by {{chat}}",
+        "showOpener": "Go to that chat"
+    },
     "accents": {
         "red": "Red",
         "orange": "Orange",

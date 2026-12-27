@@ -1,12 +1,14 @@
-import { type CanvasNodeKind, type Worktree, type WorktreeSet } from '@ruimte/contracts';
+import { isHiddenChatView, viewChats, type CanvasNodeKind, type ProjectView, type Worktree, type WorktreeSet } from '@ruimte/contracts';
 import { useEffect } from 'react';
 import { create } from 'zustand';
 import { shallow } from 'zustand/shallow';
 import { carriedByGroups, useCanvas, type CanvasNode } from '@/state/canvas';
 import { useEndpointId } from '@/state/current-endpoint';
+import { useDocument } from '@/state/document';
+import { hiddenAgents, useHiddenAgents, type HiddenAgent } from '@/state/hidden-agents';
 import { endpointKey } from '@/state/keys';
 import { useProject } from '@/state/project';
-import { useViewNodes } from '@/state/view-nodes';
+import { nodesOfView, useViewNodes } from '@/state/view-nodes';
 import { orNull, type Transport } from '@/transport-api/transport';
 import { machineAnswers } from '@/transport/features';
 import { useOptionalConnection } from '@/workspace/context';
@@ -210,11 +212,35 @@ export interface WorktreeNode {
     cwd?: string;
     /* The later chats of a design node, each working in a folder of its own. */
     chats?: readonly Record<string, unknown>[];
+    /* A chat in a view of its own, or an agent in no view at all: there is no canvas to show it on. */
+    offCanvas?: true;
 }
 
-/* The nodes of every canvas of the project, with every canvas on screen as it is now rather than as last saved. */
+function offCanvasNodes(views: readonly ProjectView[], hidden: readonly HiddenAgent[]): WorktreeNode[] {
+    const listed = views.filter((view) => !isHiddenChatView(view));
+    const chats = listed.flatMap(viewChats).map(({ id, name, node }): WorktreeNode => ({ id, kind: 'chat', title: name, cwd: node.cwd, offCanvas: true }));
+    const agents = hidden.map(({ id, kind, title, cwd }): WorktreeNode => ({ id, kind, title, cwd, offCanvas: true }));
+
+    return [...chats, ...agents];
+}
+
+/*
+ * The nodes of every canvas of the project, with every canvas on screen as it is now rather than as last saved, then
+ * the chats in a view of their own and the agents a chat opened that stand in no view.
+ */
 export function useProjectNodes(): readonly WorktreeNode[] {
-    return useViewNodes((views, nodesOf) => views.flatMap(nodesOf), shallow);
+    const nodes = useViewNodes((views, nodesOf) => views.flatMap(nodesOf), shallow);
+    const views = useDocument((state) => state.views);
+    const hidden = useHiddenAgents();
+
+    return [...nodes, ...offCanvasNodes(views, hidden)];
+}
+
+/* `useProjectNodes` outside a render, as they stand now. */
+export function projectNodesNow(): readonly WorktreeNode[] {
+    const { views } = useDocument.getState();
+
+    return [...views.flatMap(nodesOfView), ...offCanvasNodes(views, hiddenAgents())];
 }
 
 const NO_TEXTS = {};

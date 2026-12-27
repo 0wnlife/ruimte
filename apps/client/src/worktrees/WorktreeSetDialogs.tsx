@@ -4,6 +4,7 @@ import type { WorktreeSet } from '@ruimte/contracts';
 import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useProjectNodes, worktreeLists } from '@/controllers/worktrees';
+import { chatOfWorktree } from '@/language/chat-chooser';
 import { nodeWorking } from '@/state/agent-work';
 import { useEndpointId } from '@/state/current-endpoint';
 import { useSessions } from '@/state/sessions';
@@ -16,7 +17,7 @@ import { memberWorktree, setAsWorktree, setWorkSentence } from '@/worktree-rules
 import { worktreeSetMergeDialog, worktreeSetRemovalDialog, type WorktreeSetRequest } from '@/worktrees/dialogs';
 import { mergeWithToasts, showRemoveFailure } from '@/worktrees/merge-toasts';
 import { defaultSubject, hasLooseWork, mergeContents, type MergeRun } from '@/worktrees/worktree-merge';
-import { CommitFirstRow, MergeStrategyField, StoppingNote } from '@/worktrees/WorktreeDialogParts';
+import { CommitFirstRow, MergeStrategyField, StoppingNote, WorkedByLine } from '@/worktrees/WorktreeDialogParts';
 
 type Reading = { request: WorktreeSetRequest; set: WorktreeSet | null; error: string | null };
 
@@ -91,6 +92,14 @@ export function MergeWorktreeSetDialog() {
     const failure = shown === null ? null : (shown.error ?? (members.length === 0 ? t('merge.nothingLeft') : null));
     const inSet = set === null ? [] : nodesInWorktree(nodes, setAsWorktree(set));
     const working = inSet.filter((node) => nodeWorking(node, sessions, chats, endpointId));
+    const stops = working.length === 0 ? null : t('merge.working', { count: working.length, names: nodeNames(working), ended: '' });
+    const chat =
+        set === null
+            ? null
+            : chatOfWorktree(
+                  nodes.filter((node) => node.kind === 'chat'),
+                  setAsWorktree(set)
+              );
     const loose = worktrees.some(hasLooseWork);
     const blocked = shown === null || failure !== null || picked.length === 0 || (loose && !draft.commitFirst);
 
@@ -114,6 +123,7 @@ export function MergeWorktreeSetDialog() {
             return {
                 worktree,
                 repo: member.label,
+                set: setAsWorktree(set),
                 payload: {
                     repo: member.main,
                     path: member.path,
@@ -136,9 +146,7 @@ export function MergeWorktreeSetDialog() {
                 <Dialog.Text className="mt-1">
                     {shown === null ? t('removeWorktree.counting') : (failure ?? t('merge.holds', { contents: mergeContents(worktrees) }))}
                 </Dialog.Text>
-                {working.length > 0 && (
-                    <p className="mt-2 text-sm text-status-needs-you">{t('merge.working', { count: working.length, names: nodeNames(working), ended: '' })}</p>
-                )}
+                {failure === null && <WorkedByLine stops={stops} chat={chat} onOpen={close} />}
                 {set !== null && failure === null && (
                     <>
                         <Field group label={t('merge.setRepositories')} hint={t('merge.setOrder')} className="mt-4">

@@ -8,6 +8,7 @@ import clsx from 'clsx';
 import { Ban, CircleCheck, Hand, SquareArrowOutUpRight } from 'lucide-react';
 import { useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
+import { HiddenChat } from '@/nodes/HiddenChat';
 import { ArtifactOpenerContext } from '@/output/artifact-opener';
 import { ArtifactView } from '@/output/ArtifactView';
 import { openArtifact } from '@/output/open';
@@ -17,7 +18,6 @@ import { LookIcon } from '@/routines/look';
 import { useRoutineApproval } from '@/routines/routine-approval';
 import { useRoutineWhat } from '@/routines/routine-what';
 import { RoutinePrompt } from '@/routines/RoutinePrompt';
-import { RoutineRunChat } from '@/routines/RoutineRunChat';
 import { RoutineRunSettings } from '@/routines/RoutineRunSettings';
 import { useRunEdit } from '@/routines/run-edit';
 import { useSeesFailure } from '@/routines/sees-failure';
@@ -298,7 +298,7 @@ function RunPane({ entry, run, timeZone }: { entry: RoutineEntry; run: RoutineRu
                 </FileToolbarSlotProvider>
             ) : run.chatId !== undefined ? (
                 <ArtifactOpenerContext value={openHere}>
-                    <RoutineRunChat chatId={run.chatId} revision={`${run.state}:${run.endedAt ?? ''}`} />
+                    <HiddenChat chatId={run.chatId} revision={`${run.state}:${run.endedAt ?? ''}`} />
                 </ArtifactOpenerContext>
             ) : (
                 <div className="grid grow place-items-center">

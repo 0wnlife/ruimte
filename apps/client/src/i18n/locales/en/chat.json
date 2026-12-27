@@ -58,6 +58,7 @@
         "title": "Add selection to chat",
         "linked": "Linked",
         "here": "Open here",
+        "opened": "Opened by a chat",
         "others": "Other chats",
         "newWith": "New chat with {{provider}}",
         "note": "Adds {{label}} to the draft without sending.",

@@ -1,19 +1,30 @@
+import { useChats } from '@adecore/agents-react/state';
 import { messageOf } from '@adecore/ui';
-import type { WorktreeMergeResult } from '@ruimte/contracts';
+import type { Worktree, WorktreeMergeResult } from '@ruimte/contracts';
 import i18next from 'i18next';
 import { perform } from '@/action-port/perform';
 import { cancelGitRunAction } from '@/action-port/person-actions';
+import { projectNodesNow, type WorktreeNode } from '@/controllers/worktrees';
+import { chatOfWorktree } from '@/language/chat-chooser';
+import { sendToChat } from '@/language/selection-to-chat';
+import { focusChat } from '@/plan/plan-actions';
+import { nodeWorking } from '@/state/agent-work';
+import { currentEndpointId } from '@/state/current-endpoint';
+import { chatWrittenTo, hiddenAgents } from '@/state/hidden-agents';
+import { useSessions } from '@/state/sessions';
 import { useToasts } from '@/state/toasts';
 import type { Transport } from '@/transport-api/transport';
 import { orNull } from '@/transport-api/transport';
 import { nextActionId, phaseLabel } from '@/worktree-rules/git-actions';
+import { nodeNames, nodesInWorktree, worktreeSessionsOf } from '@/worktree-rules/worktree-rows';
 import { conflictsDialog } from '@/worktrees/dialogs';
 import { mergedDescription, notMergedAfter, runMerges, targetCheckout, type MergeOutcome, type MergeRun } from '@/worktrees/worktree-merge';
 
 /*
  * Runs the merges with a toast each that follows the daemon's progress. A conflict gets a button to the
- * conflicts overlay, and of the refusals only the two with a known way out get one: merge into the branch
- * the project folder is on, or stash their own change and try again.
+ * conflicts overlay and one that puts it in the draft of the chat that did the work. Of the refusals only the three
+ * with a known way out get one: merge into the branch the project folder is on, stash their own change and try
+ * again, or stop the agent that is still at work and merge.
  */
 export async function mergeWithToasts(transport: Transport, folder: string, runs: readonly MergeRun[], done: () => void): Promise<void> {
     const toasts = new Map<string, string>();
@@ -82,6 +93,8 @@ async function branchOf(transport: Transport, folder: string): Promise<string | 
     return status?.branch ?? null;
 }
 
+type ToastShow = ReturnType<typeof useToasts.getState>['show'];
+
 function toastOf(
     transport: Transport,
     folder: string,
@@ -90,7 +103,7 @@ function toastOf(
     run: MergeRun | undefined,
     retry: (run: MergeRun, patch: Partial<MergeRun['payload']>) => void,
     rest: string
-): Parameters<ReturnType<typeof useToasts.getState>['show']>[0] {
+): Parameters<ToastShow>[0] {
     if (outcome.kind === 'merged') {
         const description = mergedDescription(outcome.result);
         return { title: outcome.result.summary, kind: 'success', ...(description === undefined ? {} : { description }) };
@@ -105,12 +118,12 @@ function toastOf(
                     : i18next.t('shell:merge.resolve', { rest }),
             kind: 'error',
             output: outcome.result.output,
-            /* The overlay is where a conflict is worked through, and taking the whole merge back is
-               one of the things it offers, so this is the only button the toast needs. */
+            // The overlay is where a conflict is worked through, and it also offers to take the whole merge back.
             action: {
                 label: i18next.t('shell:merge.resolveAction'),
                 run: () => conflictsDialog.set({ cwd })
-            }
+            },
+            ...askInDraft(run?.set ?? outcome.worktree, outcome.result, cwd)
         };
     }
     const title =
@@ -120,6 +133,19 @@ function toastOf(
     const base = { title, description: `${outcome.message.split('\n')[0]}${rest}`, kind: 'error' as const, output: outcome.message };
     if (run === undefined) {
         return base;
+    }
+    if (outcome.code === 'agent-working') {
+        const working = workingIn(run.set ?? outcome.worktree);
+        const chat = chatOf(run.set ?? outcome.worktree);
+
+        return {
+            ...base,
+            ...(working.length === 0
+                ? {}
+                : { description: `${i18next.t('shell:merge.stillWorking', { count: working.length, names: nodeNames(working) })}${rest}` }),
+            action: { label: i18next.t('shell:merge.stopAndMerge'), run: () => retry(run, { stopAgent: true }) },
+            ...(chat === null ? {} : { actions: [{ label: i18next.t('panels:file.agent.openChat'), run: () => focusChat(chat.id) }] })
+        };
     }
     if (outcome.code === 'target-not-checked-out') {
         const branch = folderBranch;
@@ -144,6 +170,40 @@ function toastOf(
         };
     }
     return base;
+}
+
+function workingIn(worktree: Worktree): WorktreeNode[] {
+    const nodes = nodesInWorktree(worktreeSessionsOf(projectNodesNow()), worktree);
+
+    return nodes.filter((node) => nodeWorking(node, useSessions.getState().byKey, useChats.getState().statusByKey, currentEndpointId()));
+}
+
+function chatOf(worktree: Worktree): WorktreeNode | null {
+    return chatOfWorktree(
+        worktreeSessionsOf(projectNodesNow()).filter((node) => node.kind === 'chat'),
+        worktree
+    );
+}
+
+/* The button that puts a conflict in the draft of the chat that did the work, left out while the project has no such chat to write to. */
+function askInDraft(worktree: Worktree, { conflicts = [], into }: WorktreeMergeResult, cwd: string): Pick<Parameters<ToastShow>[0], 'actions'> {
+    const chat = chatOf(worktree);
+
+    if (chat === null || conflicts.length === 0) {
+        return {};
+    }
+
+    const target = chatWrittenTo(chat.id, hiddenAgents());
+
+    if (!worktreeSessionsOf(projectNodesNow()).some((node) => node.kind === 'chat' && node.id === target)) {
+        return {};
+    }
+
+    // English in every language, like every text written for an agent.
+    const merge = into === undefined ? `Merging ${worktree.branch}` : `Merging ${worktree.branch} into ${into}`;
+    const block = `${merge} stopped on conflicts in ${conflicts.join(', ')}. The merge is waiting in ${cwd}. Resolve the conflicts there.`;
+
+    return { actions: [{ label: i18next.t('panels:file.review.addToDraft'), run: () => sendToChat(chat.id, block) }] };
 }
 
 async function stashTarget(transport: Transport, folder: string, { worktree, payload }: MergeRun): Promise<void> {

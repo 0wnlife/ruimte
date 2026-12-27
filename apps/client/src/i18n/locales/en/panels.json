@@ -56,6 +56,7 @@
             "name_one": "{{count}} comment",
             "name_other": "{{count}} comments",
             "goesTo": "Goes to the draft in {{chat}}",
+            "goesToOpener": "Goes to the draft in {{chat}}, which opened {{agent}}",
             "chooseChat": "Choose a chat",
             "otherChat": "Another chat",
             "removeAll": "Remove all",

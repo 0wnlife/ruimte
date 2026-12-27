@@ -20,6 +20,7 @@ import {
 import type { ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { WorktreeNode } from '@/controllers/worktrees';
+import { focusChat } from '@/plan/plan-actions';
 import { nodeWorking } from '@/state/agent-work';
 import { useEndpointId } from '@/state/current-endpoint';
 import { hasActiveCanvas, useDocument } from '@/state/document';
@@ -73,6 +74,26 @@ export function WorktreeInspectDialog({ inspected, onClose, onRemove }: { inspec
     );
 }
 
+/* Brings the node that works in a worktree into view: on its canvas, or for one that stands on none by opening its chat. */
+function ShowNodeItem({ node, onReveal }: { node: WorktreeNode; onReveal(nodeId: string): void }) {
+    const { t } = useTranslation('panels');
+    const onCanvas = useDocument(hasActiveCanvas);
+
+    if (node.offCanvas === true) {
+        return node.kind === 'chat' ? (
+            <Menu.Item onClick={() => focusChat(node.id)}>
+                <Icon icon={MessageSquare} size={14} /> {t('file.agent.openChat')}
+            </Menu.Item>
+        ) : null;
+    }
+
+    return onCanvas ? (
+        <Menu.Item onClick={() => onReveal(node.id)}>
+            <Icon icon={LocateFixed} size={14} /> {t('file.menu.showOnCanvas')}
+        </Menu.Item>
+    ) : null;
+}
+
 interface WorktreeRowsProps {
     worktrees: readonly Worktree[];
     /* Every node of the project, on every canvas, so a row can name the node working in it. */
@@ -97,13 +118,12 @@ export function WorktreeRows({ worktrees, nodes, current, repo, busy, actions, o
     const endpointId = useEndpointId();
     const sessions = useSessions((s) => s.byKey);
     const chats = useChats((s) => s.activityByKey);
-    const onCanvas = useDocument(hasActiveCanvas);
 
     return worktrees.map((worktree) => {
         const working = nodesInWorktree(nodes, worktree);
         const names = nodeNames(working);
         const agentWorking = working.some((node) => nodeWorking(node, sessions, chats, endpointId));
-        const reveal = working[0]?.id ?? null;
+        const first = working[0];
         return (
             <Menu.Row key={worktree.path}>
                 <Menu.Item className="min-w-0 grow" disabled={worktree.missing === true} onClick={() => onEnter(worktree)}>
@@ -148,11 +168,7 @@ export function WorktreeRows({ worktrees, nodes, current, repo, busy, actions, o
                                     </Menu.Item>
                                 </>
                             )}
-                            {reveal !== null && onCanvas && (
-                                <Menu.Item onClick={() => actions.onReveal(reveal)}>
-                                    <Icon icon={LocateFixed} size={14} /> {t('file.menu.showOnCanvas')}
-                                </Menu.Item>
-                            )}
+                            {first !== undefined && <ShowNodeItem node={first} onReveal={actions.onReveal} />}
                             <Menu.Item onClick={() => actions.onInspect(worktree, agentWorking)}>
                                 <Icon icon={ScanSearch} size={14} /> {t('worktree.menu.inspect')}
                             </Menu.Item>
@@ -194,14 +210,13 @@ export function WorktreeSetRows({ sets, nodes, current, busy, actions, onEnter }
     const endpointId = useEndpointId();
     const sessions = useSessions((s) => s.byKey);
     const chats = useChats((s) => s.activityByKey);
-    const onCanvas = useDocument(hasActiveCanvas);
 
     return sets.map((set) => {
         const whole = setAsWorktree(set);
         const working = nodesInWorktree(nodes, whole);
         const names = nodeNames(working);
         const agentWorking = working.some((node) => nodeWorking(node, sessions, chats, endpointId));
-        const reveal = working[0]?.id ?? null;
+        const first = working[0];
         return (
             <Menu.Row key={set.path}>
                 <Menu.Item className="min-w-0 grow" disabled={whole.missing === true} onClick={() => onEnter(set)}>
@@ -245,11 +260,7 @@ export function WorktreeSetRows({ sets, nodes, current, busy, actions, onEnter }
                                     <Icon icon={GitMerge} size={14} /> {t('worktree.menu.merge')}
                                 </Menu.Item>
                             )}
-                            {reveal !== null && onCanvas && (
-                                <Menu.Item onClick={() => actions.onReveal(reveal)}>
-                                    <Icon icon={LocateFixed} size={14} /> {t('file.menu.showOnCanvas')}
-                                </Menu.Item>
-                            )}
+                            {first !== undefined && <ShowNodeItem node={first} onReveal={actions.onReveal} />}
                             <Menu.Separator />
                             <Menu.Item className="text-status-error" onClick={() => actions.onRemove(set)}>
                                 <Icon icon={Trash} size={14} /> {t('worktree.menu.remove')}

@@ -58,6 +58,7 @@
         "title": "Selectie aan chat toevoegen",
         "linked": "Gekoppeld",
         "here": "Hier geopend",
+        "opened": "Geopend door een chat",
         "others": "Andere chats",
         "newWith": "Nieuwe chat met {{provider}}",
         "note": "Zet {{label}} in het concept zonder te versturen.",

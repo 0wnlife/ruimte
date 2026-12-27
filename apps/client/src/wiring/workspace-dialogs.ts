@@ -10,6 +10,7 @@ import { DEVICE_DIALOGS } from '@/devices/dialogs';
 import { FILE_DIALOGS } from '@/files/dialogs';
 import { LAUNCH_DIALOGS } from '@/launches/dialogs';
 import { MACHINE_DIALOGS } from '@/machine-ui/dialogs';
+import { NODE_DIALOGS } from '@/nodes/dialogs';
 import { PROJECT_DIALOGS } from '@/project/dialogs';
 import { workspaceDialogs } from '@/registry/dialogs';
 import { ROUTINE_DIALOGS } from '@/routines/dialogs';
@@ -21,6 +22,7 @@ export function installWorkspaceDialogs(): void {
     workspaceDialogs.add(
         ...CANVAS_DIALOGS,
         ...CHAT_WORKSPACE_DIALOGS,
+        ...NODE_DIALOGS,
         ...VIEW_DIALOGS,
         ...AGENT_WORKSPACE_DIALOGS,
         ...FILE_DIALOGS,

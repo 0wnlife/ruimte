@@ -8,6 +8,7 @@ import { useChatChooser } from '@/language/chat-chooser';
 import { focusChat } from '@/plan/plan-actions';
 import { canvasForNode, showFileOnCanvas, showView } from '@/project/views';
 import { canvasOfNode } from '@/state/canvas';
+import { chatWrittenTo, hiddenAgents } from '@/state/hidden-agents';
 import { defaultNodeSize } from '@/state/node-size';
 import { useProject } from '@/state/project';
 import { useToasts } from '@/state/toasts';
@@ -50,12 +51,25 @@ export function selectionBlock(heading: string, text: string, language: string |
 }
 
 /*
+ * Puts text in the draft of a chat, or for a hidden agent that takes no more work in the draft of the chat that opened
+ * it, with a line that says which agent it is about. Answers the chat that got it.
+ */
+export function offerToChat(chatId: string, text: string): string {
+    const hidden = hiddenAgents();
+    const target = chatWrittenTo(chatId, hidden);
+    const agent = hidden.find((candidate) => candidate.id === chatId);
+
+    offerDraft(target, target === chatId || agent === undefined ? text : `About the work of the agent "${agent.title}":\n\n${text}`);
+
+    return target;
+}
+
+/*
  * Puts a block in a chat's prompt, below what was typed, and brings that chat into view. It is never
  * sent: the person reads it and presses Enter. The blank line after the block is where they type.
  */
-function sendToChat(chatId: string, block: string): void {
-    offerDraft(chatId, `${block}\n\n`);
-    focusChat(chatId);
+export function sendToChat(chatId: string, block: string): void {
+    focusChat(offerToChat(chatId, `${block}\n\n`));
 }
 
 export function sendOffer(chatId: string, offer: SelectionOffer): void {

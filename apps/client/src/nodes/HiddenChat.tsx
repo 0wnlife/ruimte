@@ -1,7 +1,7 @@
-import { failedSendOutcome, type ChatSendAnswer, type ChatSendExtras } from '@adecore/agents-react/chat';
-import { Composer, Timeline } from '@adecore/agents-react/chat/ui';
+import { composerWrites, failedSendOutcome, useSubagentTrail, type ChatSendAnswer, type ChatSendExtras } from '@adecore/agents-react/chat';
+import { Composer, SubagentTimeline, Timeline } from '@adecore/agents-react/chat/ui';
 import { useChatRow } from '@adecore/agents-react/state';
-import { LazyBoundary, messageOf } from '@adecore/ui';
+import { ErrorBoundary, LazyBoundary, messageOf } from '@adecore/ui';
 import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { perform } from '@/action-port/perform';
@@ -14,22 +14,23 @@ import { chatClientFor } from '@/workspace/connections';
 const RETRY_FIRST_MS = 2000;
 const RETRY_MAX_MS = 30_000;
 
-// A run keeps the agent its routine names, so the composer never offers another one to switch to.
+// A run keeps the agent its routine names, and an agent the one its opener picked, so the composer never offers another one to switch to.
 function keepProvider(): Promise<void> {
     return Promise.resolve();
 }
 
 /*
- * The chat of one run, drawn the way a chat view draws one. A run's chat is a hidden chat of the
- * project, so this only observes it: it never opens one, and a person still answers its questions here.
+ * A hidden chat of the project, a routine's run or an agent a chat opened, drawn the way a chat view draws one.
+ * This only observes it: it never opens one, and a person still answers its questions here.
  */
-export function RoutineRunChat({
+export function HiddenChat({
     chatId,
     revision,
     composer = true,
     onContentHeight
 }: {
     chatId: string;
+    /* Changes with whatever may have started the chat, which is then asked for again. */
     revision: string;
     composer?: boolean;
     /* The thread's rows and padding once laid out, for a card that sizes itself to them. */
@@ -39,6 +40,8 @@ export function RoutineRunChat({
     const endpointId = useEndpointId();
     const info = useChatRow(chatId, (row) => row?.info);
     const status = useTransportStatus();
+    const { trail } = useSubagentTrail(chatId);
+    const subagent = trail.at(-1);
     const [failure, setFailure] = useState<string | null>(null);
     /*
      * A run is on the list with its chat id before the outbox started that chat, so a first attach can
@@ -96,10 +99,18 @@ export function RoutineRunChat({
                                     info={info}
                                     focused={false}
                                     disabled={status !== 'open'}
+                                    readOnly={!composerWrites(trail)}
                                     providerFixed
                                     onSend={send}
                                     onRetarget={keepProvider}
                                 />
+                            )
+                        }
+                        overlay={
+                            subagent && (
+                                <ErrorBoundary key={subagent.toolUseId} label={t('chat.conversationFailed')} resetKeys={[subagent.toolUseId]}>
+                                    <SubagentTimeline chatId={chatId} toolUseId={subagent.toolUseId} />
+                                </ErrorBoundary>
                             )
                         }
                     />

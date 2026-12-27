@@ -4,6 +4,7 @@ import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { agentsEndedWith } from '@/agents/end-children';
 import { useProjectNodes, worktreeLists, type WorktreeNode } from '@/controllers/worktrees';
+import { chatOfWorktree } from '@/language/chat-chooser';
 import { nodeWorking } from '@/state/agent-work';
 import { useEndpointId } from '@/state/current-endpoint';
 import { endpointKey } from '@/state/keys';
@@ -16,7 +17,7 @@ import { worktreeMergeDialog } from '@/worktrees/dialogs';
 import { mergeWithToasts } from '@/worktrees/merge-toasts';
 import { useWorktreeReading } from '@/worktrees/worktree-inspection';
 import { defaultSubject, hasLooseWork, mergeContents, mergeTitle, type MergeRun } from '@/worktrees/worktree-merge';
-import { CommitFirstRow, MergeStrategyField } from '@/worktrees/WorktreeDialogParts';
+import { CommitFirstRow, MergeStrategyField, WorkedByLine } from '@/worktrees/WorktreeDialogParts';
 
 /*
  * The one question before worktrees are merged, one or a group's at once. It counts the work again when
@@ -73,6 +74,13 @@ export function MergeWorktreeDialog() {
     const loose = worktrees.some(hasLooseWork);
     const single = worktrees.length === 1 ? worktrees[0] : undefined;
     const singleNode = single === undefined ? null : (nodesInWorktree(nodes, single)[0] ?? null);
+    const chat =
+        single === undefined
+            ? null
+            : chatOfWorktree(
+                  nodes.filter((node) => node.kind === 'chat'),
+                  single
+              );
     const subject = draft.subject ?? (single === undefined ? '' : defaultSubject(singleNode?.title ?? null, single.branch));
     // Stopping is needed for an agent in a turn, and for any agent still open in a worktree that goes afterwards.
     const stopAgent = working.length > 0 || (draft.remove && live.length > 0);
@@ -123,7 +131,7 @@ export function MergeWorktreeDialog() {
                 <Dialog.Text className="mt-1">
                     {shown === null ? t('removeWorktree.counting') : (failure ?? t('merge.holds', { contents: mergeContents(worktrees) }))}
                 </Dialog.Text>
-                {agentLine !== null && <p className="mt-2 text-sm text-status-needs-you">{agentLine}</p>}
+                {failure === null && <WorkedByLine stops={agentLine} chat={chat} onOpen={close} />}
                 {shown !== null && failure === null && (
                     <>
                         {loose && <CommitFirstRow checked={draft.commitFirst} onChange={(commitFirst) => setDraft({ ...draft, commitFirst })} />}

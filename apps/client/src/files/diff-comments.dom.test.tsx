@@ -1,15 +1,22 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import { EMPTY_DRAFT, readDraft, writeDraft } from '@adecore/agents-react/chat';
+import { useChats } from '@adecore/agents-react/state';
 import type { Worktree } from '@ruimte/contracts';
 import { act } from 'react';
 import { useChatChooser } from '@/language/chat-chooser';
+import { useEndpoints } from '@/state/endpoints';
 import { useFiles, type FileTabView } from '@/state/files';
 import { useGit } from '@/state/git';
+import { endpointKey } from '@/state/keys';
 import { useSettings } from '@/state/settings';
+import { useTasks } from '@/state/tasks';
+import { agentChatDialog } from '@/surface/agent-chat-dialog';
+import { chatInfoOf } from '../../testing/chat-info';
 import { clickOn, mount, pressKey, until, type Mounted } from '../../testing/dom';
 import { buttonWithText, menuItem, typeInto } from '../../testing/dom-helpers';
 import { FakeMachine } from '../../testing/fake-machine';
 import { openFakeWorkspace, type FakeWorkspace } from '../../testing/fake-workspace';
+import { taskOf } from '../../testing/task';
 import { useDiffReviews } from './diff-comments';
 
 const CWD = '/work/atlas';
@@ -114,6 +121,9 @@ afterEach(async () => {
         useFiles.setState({ tabs: [] });
         writeDraft('writer', EMPTY_DRAFT);
         writeDraft('other', EMPTY_DRAFT);
+        writeDraft('importer', EMPTY_DRAFT);
+        useTasks.setState({ byEndpoint: {} });
+        agentChatDialog.set(null);
     });
     await page.unmount();
     workspace.close();
@@ -152,6 +162,29 @@ describe('commenting on a diff', () => {
 
         expect(readDraft('writer').text).toContain('src/cart.ts:3');
     });
+
+    for (const [status, line] of [
+        ['done', 'Goes to the draft in Import customers'],
+        ['cancelled', 'Goes to the draft in Other, which opened Import customers']
+    ] as const) {
+        test(`comments on the worktree of an agent in no view name it once its task is ${status}`, async () => {
+            machine.answer('git.worktree-list', () => ({ worktrees: [{ path: TREE, branch: 'cart', nodeId: 'importer' } as Worktree] }) as never);
+            await act(async () => {
+                const endpointId = useEndpoints.getState().activeId;
+                const task = taskOf('task-1', { projectId: 'project-atlas', parentId: 'other', childId: 'importer', title: 'Import customers', status });
+                useTasks.getState().putTask(endpointId, task);
+                useChats.getState().status(endpointKey(endpointId, 'importer'), chatInfoOf('importer', { cwd: TREE }));
+                machine.emit('git.worktrees', { repo: CWD } as never);
+            });
+            await open(TREE, { kind: 'diff', cwd: TREE, scope: 'base', staged: false, base: 'main' });
+            await comment(3, 'cart.ts:3', 'Rename this.');
+            await until(() => document.body.textContent?.includes(line) === true);
+            await clickOn(buttonWithText('Add to draft'));
+
+            expect(readDraft(status === 'done' ? 'importer' : 'other').text).toContain('src/cart.ts:3');
+            expect(machine.requests('chat.send')).toEqual([]);
+        });
+    }
 
     test('a comment waits while its diff is closed, and Remove takes it away', async () => {
         await open(`${CWD}/src/cart.ts`, FILE_DIFF);

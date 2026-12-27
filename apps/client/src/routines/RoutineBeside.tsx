@@ -8,13 +8,13 @@ import { useTranslation } from 'react-i18next';
 import { accentColor, accentHeaderStyle, accentShades } from '@/canvas-model/accents';
 import type { ResizeEdge } from '@/canvas-model/derived-frame';
 import type { Rect } from '@/canvas-model/math';
+import { HiddenChat } from '@/nodes/HiddenChat';
 import { ArtifactOnCanvas } from '@/output/ArtifactNode';
 import { OutputShownBesideContext } from '@/output/chat-scope';
 import { lookOfRun, type BlockLook } from '@/routines/agenda';
 import { besideLayout, type BesideCard } from '@/routines/beside-layout';
 import { LookIcon } from '@/routines/look';
 import { useRoutineList } from '@/routines/routine-list';
-import { RoutineRunChat } from '@/routines/RoutineRunChat';
 import { useRunsHidden } from '@/routines/runs-hidden';
 import { dayWords, runWords } from '@/routines/words';
 import { useCanvas } from '@/state/canvas';
@@ -254,7 +254,7 @@ function OpenRun({
                      * It keeps 16px at its sides and top; without a composer under it the bottom gets the same.
                      */}
                     <div className="flex shrink-0 flex-col [&_.chat-thread]:pb-4" style={{ height: OPEN_H - CHROME_H }}>
-                        <RoutineRunChat chatId={run.chatId} revision={`${run.state}:${run.endedAt ?? ''}`} composer={false} onContentHeight={report} />
+                        <HiddenChat chatId={run.chatId} revision={`${run.state}:${run.endedAt ?? ''}`} composer={false} onContentHeight={report} />
                     </div>
                 </OutputShownBesideContext>
             ) : (

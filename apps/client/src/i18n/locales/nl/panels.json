@@ -56,6 +56,7 @@
             "name_one": "{{count}} opmerking",
             "name_other": "{{count}} opmerkingen",
             "goesTo": "Gaat naar het concept in {{chat}}",
+            "goesToOpener": "Gaat naar het concept in {{chat}}, die {{agent}} opende",
             "chooseChat": "Kies een chat",
             "otherChat": "Andere chat",
             "removeAll": "Alles verwijderen",
