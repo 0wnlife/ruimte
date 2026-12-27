@@ -26,7 +26,7 @@ let project: string;
 let opened: unknown[][];
 let relayed: string[];
 let closed: number;
-let say: (from: string, text: string) => void;
+let say: ((from: string, text: string) => void) | null;
 
 const originalClose = window.close;
 
@@ -42,7 +42,7 @@ async function runFromMenu(id: string, done: () => boolean): Promise<void> {
 
 /* The auxiliary window `w1` with one view in it. The other views stay with the window that has the project. */
 async function openAuxWindow(viewId: string): Promise<void> {
-    await act(async () => say(project, JSON.stringify({ type: 'give', items: [{ kind: 'view', id: viewId }] })));
+    await act(async () => say!(project, JSON.stringify({ type: 'give', items: [{ kind: 'view', id: viewId }] })));
     await until(() => standsHere(viewId));
     opened.length = 0;
     relayed.length = 0;
@@ -52,7 +52,7 @@ beforeEach(async () => {
     opened = [];
     relayed = [];
     closed = 0;
-    say = () => undefined;
+    say = null;
     window.close = () => void (closed += 1);
     installDesktop({
         // The platform the keys of `MOD` are for.
@@ -81,6 +81,8 @@ beforeEach(async () => {
     project = currentProjectKey()!;
     page = mount();
     await page.renderApp();
+    // The workspace loads after the window is drawn, and what is said before it listens is lost.
+    await until(() => say !== null);
 });
 
 afterEach(async () => {
