@@ -108,7 +108,7 @@ extension Worktree {
 /// still to come goes before the result it replaces.
 struct WorktreeTestsReading: Equatable {
     /// `old` is a pass on files that changed since; a failure stays one until a run says otherwise.
-    enum Tone { case passed, failed, old, running, waiting, approval, none }
+    enum Tone: CaseIterable { case passed, failed, old, running, waiting, approval, none }
 
     let tone: Tone
     let text: String
@@ -179,7 +179,7 @@ extension WorktreeTestsReading.Tone {
         switch self {
         case .passed: "circle-check"
         case .failed: "circle-x"
-        case .old: "history"
+        case .old: "rotate-ccw-clock"
         case .running: "circle-play"
         case .waiting: "clock"
         case .approval: "shield-question-mark"
@@ -234,6 +234,7 @@ struct WorktreeLineCounts: View {
         .font(.caption.monospacedDigit())
         .accessibilityElement()
         .accessibilityLabel(
-            Text("\(Format.number(Double(size.added))) lines added, \(Format.number(Double(size.deleted))) deleted"))
+            [String(localized: "\(size.added) lines added"), String(localized: "\(size.deleted) lines removed")]
+                .joined(separator: ", "))
     }
 }

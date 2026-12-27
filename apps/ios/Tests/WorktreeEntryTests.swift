@@ -192,4 +192,10 @@ import XCTest
         XCTAssertEqual(GitWorktreeText.mergeButton(stops: false, testsFailed: true), "Merge anyway")
         XCTAssertEqual(GitWorktreeText.mergeButton(stops: true, testsFailed: true), "Stop and merge anyway")
     }
+
+    func testEveryStateOfTheTestsHasAnIcon() {
+        for tone in WorktreeTestsReading.Tone.allCases {
+            XCTAssertNotNil(LucideNames.icon(named: tone.icon), tone.icon)
+        }
+    }
 }

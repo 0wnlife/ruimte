@@ -23,7 +23,7 @@ struct DiffCommentCard: View {
             Text(verbatim: comment.text).font(.subheadline).foregroundStyle(MobileStyle.text)
                 .fixedSize(horizontal: false, vertical: true)
             if let note {
-                Label(note, lucideIcon: "history", iconSize: 14).font(.caption)
+                Label(note, lucideIcon: "rotate-ccw-clock", iconSize: 14).font(.caption)
                     .foregroundStyle(standing == .changed ? MobileStyle.statusNeedsYou : MobileStyle.muted)
             }
             HStack(spacing: MobileSpacing.small) {
@@ -148,20 +148,29 @@ private struct DiffCommentWaiting: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: MobileSpacing.small) {
-            VStack(alignment: .leading, spacing: 2) {
-                Text(
-                    files == 1
-                        ? "\(count) comments not sent yet" : "\(count) comments in \(files) files not sent yet"
-                )
-                .font(.subheadline)
-                if let target {
+            HStack(alignment: .top, spacing: MobileSpacing.small) {
+                VStack(alignment: .leading, spacing: 2) {
                     Text(
-                        target.chat.id == target.goesTo.id
-                            ? "Goes to the draft in \(target.chat.title)"
-                            : "Goes to the draft in \(target.goesTo.title), which opened \(target.chat.title)"
+                        files == 1
+                            ? "\(count) comments not sent yet" : "\(count) comments in \(files) files not sent yet"
                     )
-                    .font(.footnote).foregroundStyle(MobileStyle.muted).lineLimit(2)
+                    .font(.subheadline)
+                    if let target {
+                        Text(
+                            target.chat.id == target.goesTo.id
+                                ? "Goes to the draft in \(target.chat.title)"
+                                : "Goes to the draft in \(target.goesTo.title), which opened \(target.chat.title)"
+                        )
+                        .font(.footnote).foregroundStyle(MobileStyle.muted).lineLimit(2)
+                    }
                 }
+                Spacer(minLength: 0)
+                Button(role: .destructive, action: removeAll) {
+                    Label(String(localized: "Remove all"), lucideIcon: "trash", iconSize: 18)
+                        .labelStyle(.iconOnly).foregroundStyle(MobileStyle.statusError)
+                        .frame(width: 44, height: 32, alignment: .trailing).contentShape(Rectangle())
+                }
+                .buttonStyle(.plain).disabled(sending)
             }
             // Side by side while they fit, else one under the other.
             ViewThatFits(in: .horizontal) {
@@ -175,7 +184,6 @@ private struct DiffCommentWaiting: View {
     }
 
     @ViewBuilder private var buttons: some View {
-        Button("Remove all", role: .destructive, action: removeAll).buttonStyle(.mobileCapsuleSmall)
         if let target {
             Button("Another chat", action: choose).buttonStyle(.mobileCapsuleSmall)
             Button("Add to draft") { send(target) }.buttonStyle(.mobileCapsuleSmallProminent)

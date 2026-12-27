@@ -32839,16 +32839,6 @@
         }
       }
     },
-    "%@ lines added, %@ deleted" : {
-      "localizations" : {
-        "nl" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%1$@ regels toegevoegd, %2$@ verwijderd"
-          }
-        }
-      }
-    },
     "Not tested" : {
       "localizations" : {
         "nl" : {

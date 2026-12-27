@@ -119,6 +119,7 @@ struct GitWorktreeRow: View {
                     HStack(spacing: 6) {
                         Text(verbatim: entry.title)
                             .font(entry.agents.isEmpty ? .callout.monospaced() : .callout).lineLimit(1)
+                            .foregroundStyle(MobileStyle.text)
                         if worktree.isLocked {
                             Image(lucide: "lock", size: 12).foregroundStyle(MobileStyle.muted)
                                 .accessibilityLabel("Locked")
