@@ -11,8 +11,8 @@ type Env = Record<string, string | undefined>;
 
 /*
  * The folder Claude Code keeps its memory of a project in when it runs on the default account, which
- * is also where a `claude` a person starts outside Ruimte keeps it. The CLI has no way to ask for it,
- * so this follows how Claude Code 2.1.354 derives it. A version that derives it otherwise still gets
+ * is also where a `claude` a person starts outside Ruimte keeps it. The CLI names it only once a session
+ * runs, so this follows how Claude Code 2.1.354 derives it. A version that derives it otherwise still gets
  * one folder for the whole project, only not the one it would have picked itself.
  */
 export function defaultClaudeMemoryFolder(projectFolder: string, env: Env): string {
