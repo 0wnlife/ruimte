@@ -71,6 +71,7 @@ export * from './archive.ts';
 export * from './auth.ts';
 export * from './browser.ts';
 export * from './browser-url.ts';
+export * from './page-errors.ts';
 export * from './bytes.ts';
 export * from '@adecore/agent-contracts/chat';
 export * from './chat-image.ts';

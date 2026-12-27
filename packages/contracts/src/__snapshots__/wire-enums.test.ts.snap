@@ -224,6 +224,7 @@ exports[`every reply and event field keeps its vocabulary 1`] = `
   "reply artifact.list #/properties/artifacts/items/properties/latest/properties/origin/properties/provenance/properties/maker = ["agent", "person", "routine"]",
   "reply artifact.list #/properties/artifacts/items/properties/latest/properties/provenance/properties/maker = ["agent", "person", "routine"]",
   "reply auth.sessions #/properties/sessions/items/properties/origin = ["link", "statement"]",
+  "reply browser.errors #/properties/pageErrors/anyOf/0/properties/entries/items/properties/level = ["error", "warning"]",
   "reply chat.attach #/properties/events/items/oneOf/0/properties/item/oneOf/1/properties/uiQueries/properties/blocks/additionalProperties/properties/links/additionalProperties/properties/state = ["chip", "plain"]",
   "reply chat.attach #/properties/events/items/oneOf/0/properties/item/oneOf/1/properties/uiQueries/properties/blocks/additionalProperties/properties/readings/additionalProperties/properties/state = ["failed", "fresh", "refused"]",
   "reply chat.attach #/properties/events/items/oneOf/0/properties/item/oneOf/10/properties/outcome = ["cancelled", "declined", "saved", "timed-out"]",

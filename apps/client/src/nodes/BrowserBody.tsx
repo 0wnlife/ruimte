@@ -13,6 +13,7 @@ import { PageStart, PageWithoutServer } from '@/browser/LaunchSlots';
 import { classifyLoadError, isCertificateError } from '@/browser/load-error';
 import { drivePage, openPage } from '@/browser/open-page';
 import { usePageFar } from '@/browser/page-snapshots';
+import { PageErrorCounter } from '@/browser/PageErrors';
 import { prettyUrl } from '@/browser/pretty-url';
 import { browserStreamScaleLimit, browserStreamScaleOptions, clampBrowserStreamScale, useBrowserStreamQuality } from '@/browser/stream-quality';
 import { unreachableAddress } from '@/browser/unreachable';
@@ -125,6 +126,7 @@ export function BrowserToolbar({ id, focused }: { id: string; focused: boolean }
                     rather than fills: it says the wait is the page's, not how far along it is. */}
                 {state?.loading && <div className="progress-line absolute inset-x-0 bottom-0" role="progressbar" aria-label={t('browser.loading')} />}
             </div>
+            <PageErrorCounter id={id} />
             <ButtonGroup>
                 {!native && (
                     <Select

@@ -33,6 +33,12 @@ A browser node without an address lists the project's launches that have one, ea
 
 When a page finds no server and one of the project's launches has the same address, the node names that launch and has a button to start it. The page loads by itself once the launch runs. If the launch stopped with an error, you can restart it, show its output or add the output to a chat.
 
+### See the errors of a page
+
+When a page has errors or warnings, its bar shows how many. Click the counter for the list since the page loaded, with the script and line where the browser names them. The same error shows once, with how often it came. **Add to chat** puts one in a chat's draft and **Add all to chat** the whole list, without the login and everything after the path in an address.
+
+The count starts over when the page loads again. Requests that failed are not in it; **Inspect** shows those.
+
 ### Open a dev server of another machine
 
 Open a project on another machine, then go to its `localhost` address in a browser node, such as `localhost:5173`. The page comes from the dev server on the project's machine, over your connection to that machine. The address bar names the machine beside the address. On the iPhone, a browser view of the project does the same.

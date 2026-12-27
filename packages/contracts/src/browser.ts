@@ -1,5 +1,6 @@
 import { EmptySchema } from '@adecore/agent-contracts/protocol';
 import { z } from 'zod';
+import { PageErrorCountsSchema, PageErrorsSchema } from './page-errors.ts';
 
 const BrowserIdSchema = z.string().min(1).max(256);
 const BrowserSizeSchema = z.number().int().min(1).max(4096);
@@ -105,8 +106,13 @@ export const BrowserInfoSchema = z.object({
         .max(BROWSER_FAVICON_MAX_DATA_URL_LENGTH)
         .regex(/^data:image\/[a-z0-9.+-]+;base64,[a-z0-9+/]+=*$/i)
         .nullable()
-        .optional()
+        .optional(),
+    /* Absent from a daemon before `browser.errors`, which lists them. */
+    pageErrors: PageErrorCountsSchema.optional()
 });
+
+/* What a page the machine runs for this client put on its console; null when it runs none. */
+export const BrowserErrorsResultSchema = z.object({ pageErrors: PageErrorsSchema.nullable() });
 
 export const BrowserFrameSchema = z.object({
     browserId: BrowserIdSchema,
@@ -215,6 +221,7 @@ export const BROWSER_REQUEST_SCHEMAS = {
     'browser.resize': { payload: BrowserResizePayloadSchema, result: EmptySchema },
     'browser.input': { payload: BrowserInputPayloadSchema, result: EmptySchema },
     'browser.devServers': { payload: BrowserDevServersPayloadSchema, result: BrowserDevServersResultSchema },
+    'browser.errors': { payload: BrowserTargetPayloadSchema, result: BrowserErrorsResultSchema },
     'browser.hold': { payload: BrowserHoldPayloadSchema, result: EmptySchema },
     'browser.release': { payload: BrowserTargetPayloadSchema, result: EmptySchema },
     'browser.driveResult': { payload: BrowserDriveResultPayloadSchema, result: EmptySchema }

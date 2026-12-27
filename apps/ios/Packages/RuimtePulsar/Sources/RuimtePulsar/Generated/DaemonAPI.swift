@@ -33,6 +33,7 @@ public enum WireRequest: String, CaseIterable, Sendable {
     case `browserDetach` = "browser.detach"
     case `browserDevServers` = "browser.devServers"
     case `browserDriveResult` = "browser.driveResult"
+    case `browserErrors` = "browser.errors"
     case `browserHold` = "browser.hold"
     case `browserInput` = "browser.input"
     case `browserKill` = "browser.kill"

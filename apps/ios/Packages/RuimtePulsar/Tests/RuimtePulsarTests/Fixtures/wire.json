@@ -112,6 +112,7 @@
     "browser.detach",
     "browser.devServers",
     "browser.driveResult",
+    "browser.errors",
     "browser.hold",
     "browser.input",
     "browser.kill",

@@ -1,6 +1,7 @@
-import { normalizeUrl, PAGE_TEXT_EXPRESSION } from '@ruimte/contracts';
+import { normalizeUrl, PAGE_TEXT_EXPRESSION, type PageErrorCounts } from '@ruimte/contracts';
 import { BROWSER_PARTITION, type BrowserSignInAnswer, type BrowserSignInRequest } from '@ruimte/desktop-bridge';
 import { create } from 'zustand';
+import { clearPageErrors, forgetPageErrors, notePageMessage, type GuestConsoleMessage } from '@/clients/browser/page-errors';
 import {
     feedWheel,
     IDLE_SWIPE,
@@ -24,7 +25,7 @@ import { prepareGuestPaint, webContentsIdOf } from './preview-guests';
 
 /* A main-frame load that did not arrive or a page that crashed, in Chromium's own terms. What to say about it is
    `classifyLoadError`; the registry only reports what happened. */
-interface LoadFailure {
+export interface LoadFailure {
     url: string;
     code: number;
     description: string;
@@ -49,6 +50,8 @@ export interface BrowserState {
     streamId: string | null;
     /* The name and password the page's server waits for. */
     signIn: BrowserSignInRequest | null;
+    /* How many errors a page the machine runs has; the ones of a page here are in `usePageErrors`. */
+    pageErrors?: PageErrorCounts | null;
 }
 
 interface BrowserStore {
@@ -536,6 +539,7 @@ class BrowserRegistry {
         this.elements.delete(key);
         element.remove();
         useBrowser.getState().forget(key);
+        forgetPageErrors(key);
         this.endSwipe(key);
         useSwipeOverlay.getState().forget(key);
         const partition = this.partitions.get(key);
@@ -624,6 +628,9 @@ class BrowserRegistry {
         element.addEventListener('did-start-loading', () => patch({ loading: true, error: null }));
         element.addEventListener('did-stop-loading', sync);
         element.addEventListener('did-navigate', sync);
+        // Only a new document starts the errors over; a page that changes its own address goes on.
+        element.addEventListener('did-navigate', () => clearPageErrors(key));
+        element.addEventListener('console-message', (event) => notePageMessage(key, event as unknown as GuestConsoleMessage));
         element.addEventListener('did-navigate-in-page', sync);
         element.addEventListener('page-title-updated', sync);
         element.addEventListener('page-favicon-updated', (event) => {
