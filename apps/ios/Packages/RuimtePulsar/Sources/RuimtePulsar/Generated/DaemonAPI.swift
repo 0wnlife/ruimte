@@ -11,6 +11,7 @@ public enum WireRequest: String, CaseIterable, Sendable {
     case `activityTouch` = "activity.touch"
     case `agentChildren` = "agent.children"
     case `agentResume` = "agent.resume"
+    case `agentUsage` = "agent.usage"
     case `anthropicConfigure` = "anthropic.configure"
     case `anthropicStatus` = "anthropic.status"
     case `archiveExtract` = "archive.extract"

@@ -90,6 +90,7 @@
     "activity.touch",
     "agent.children",
     "agent.resume",
+    "agent.usage",
     "anthropic.configure",
     "anthropic.status",
     "archive.extract",
