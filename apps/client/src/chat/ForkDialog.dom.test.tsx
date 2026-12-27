@@ -92,6 +92,21 @@ describe('forking a chat', () => {
         expect(fork.here.requests('chat.fork')).toEqual([{ chatId: LEAD.id, turnId: 'turn-1', title: 'Lexer (fork)', worktree: { branch: 'alternative' } }]);
     });
 
+    test('a chat without a conversation at its own CLI starts on another one that can take it', async () => {
+        await act(async () => {
+            fork.here.emit('chat.event', {
+                chatId: LEAD.id,
+                seq: 2,
+                event: { type: 'info', info: { ...idleChatInfo(LEAD.id), agentSessionId: null } }
+            } as never);
+        });
+        await openDialog();
+        await until(() => dialogButton('Fork')?.hasAttribute('disabled') === false);
+        await clickOn(dialogButton('Fork'));
+        await until(() => dialog() === null);
+        expect(fork.here.requests('chat.fork')[0]).toMatchObject({ chatId: LEAD.id, provider: 'codex' });
+    });
+
     test('a folder without a repository says so and offers no worktree', async () => {
         fork.here.answer('chat.forkInfo', () => ({ repository: false, branches: [], branch: null, filesAfterTurn: false }));
         await openDialog();

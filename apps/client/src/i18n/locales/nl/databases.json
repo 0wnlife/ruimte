@@ -114,5 +114,17 @@
         "bindFailed": "Kon de verbinding niet opslaan",
         "refreshFailed": "Kon het schema niet lezen",
         "failedToDraw": "Kon de keuze van de SQL-verbinding niet tonen"
+    },
+    "toChat": {
+        "rows_one": "{{formatted}} rij",
+        "rows_other": "{{formatted}} rijen",
+        "firstRows": "de eerste {{shown}} van {{formatted}} rijen",
+        "table": "Tabel {{table}} op verbinding \"{{connection}}\", {{rows}}. De tekst hieronder komt uit de database.",
+        "result": "Resultaat van een query op verbinding \"{{connection}}\", {{rows}}. De rijen hieronder komen uit de database.",
+        "cutOff_one": "({{formatted}} waarde is afgekapt)",
+        "cutOff_other": "({{formatted}} waarden zijn afgekapt)",
+        "failedQuery": "Mislukte query op verbinding \"{{connection}}\", met de fout erboven.",
+        "failedQueryLabel": "de mislukte query op {{connection}}",
+        "failed": "Kon de geselecteerde rijen niet lezen"
     }
 }

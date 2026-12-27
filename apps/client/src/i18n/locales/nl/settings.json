@@ -2293,6 +2293,11 @@
             "removeDescription": "De chats van {{name}} blijven en werken weer na een herinstallatie.",
             "removeButton": "Verwijderen"
         },
+        "claudeMemory": {
+            "title": "Geheugen",
+            "label": "Zelfde geheugen voor elk account",
+            "description": "Alle Claude-chats in een project gebruiken het geheugen van het standaardaccount, ook in worktrees. De andere geheugens blijven staan en komen terug als je dit uitzet."
+        },
         "claudeApi": {
             "description": "Chat met Claude in Claude Code, met een eigen sleutel. Anthropic rekent elke call per token af, dus houd je uitgaven daar in de gaten.",
             "footer": "De sleutel blijft op deze machine en wordt nooit meer getoond. Tools volgen de toestemmingsmodus van de chat.",

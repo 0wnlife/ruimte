@@ -620,6 +620,7 @@ function forkInfoOf(
         skills: _skills,
         resumeAt: _resumeAt,
         limit: _limit,
+        failure: _failure,
         account: _account,
         requests: _requests,
         ...kept
