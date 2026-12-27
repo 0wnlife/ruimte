@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import { EMPTY_DRAFT, readDraft, writeDraft } from '@adecore/agents-react/chat';
+import { realTimers } from '@adecore/editor-react';
 import { keyOf as eventOf } from '@adecore/editor-react/testing';
 import { FakeEditorEngine } from '@adecore/editor/fake';
 import { useChatChooser } from '@/chat-offer/chat-chooser';
@@ -17,10 +18,10 @@ installWorkspaceRegistries();
 
 const uri = 'file:///work/app/src/score.ts';
 
-async function setup(text = 'let one = 1;\nlet two = 2;\nlet three = 3;\n') {
+async function setup(text = 'let one = 1;\nlet two = 2;\nlet three = 3;\n', serve = true) {
     const project = new RuimteProject(new FakeLanguageTransport(), 'p1', '/work/app', readOnlyFiles());
     const editor = new FakeEditorEngine().mount({} as HTMLElement, { text, theme: 'light' });
-    const language = createEditorLanguage(project, editor, uri, 'typescript');
+    const language = createEditorLanguage(project, editor, uri, 'typescript', realTimers, { serve });
     await language.document.ready;
     return { editor, language };
 }
@@ -58,6 +59,15 @@ describe('adding the selection to a chat from the editor', () => {
         expect(request?.offer.label).toBe('score.ts:2');
         expect(request?.offer.source).toEqual({ nodeId: 'score' });
         expect(readDraft('talk').text).toBe('');
+    });
+
+    test('the key works in a file no language server serves', async () => {
+        useDocument.getState().load(scoreDocument(['talk'], []), { activeViewId: 'main', views: {} });
+        const { editor, language } = await setup('error: port in use\n', false);
+        expect(language.served).toBe(false);
+
+        expect(editor.press(eventOf(keyOf('selectionToChat')!))).toBe(true);
+        expect(useChatChooser.getState().request?.offer.block).toContain('error: port in use');
     });
 
     test('a selection that ends at the start of a line leaves that line out, and a file in a tab offers its path', async () => {

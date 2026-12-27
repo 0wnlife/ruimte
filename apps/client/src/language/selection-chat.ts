@@ -24,7 +24,7 @@ export class SelectionChatFeature {
     constructor(language: EditorLanguage) {
         this.language = language;
         language.onDispose(
-            language.onServedKey((event) => {
+            language.onKey((event) => {
                 if (!isShortcut(keyOf('selectionToChat'), event)) {
                     return false;
                 }
