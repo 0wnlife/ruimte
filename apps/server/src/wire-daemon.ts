@@ -8,6 +8,7 @@ import { removeRetiredFiles } from './disk/retired-files.ts';
 import { Dispatcher } from './dispatcher.ts';
 import { errorText } from './error-text.ts';
 import { buildCatalog } from './mcp/catalog.ts';
+import { deniedRuimtePorts } from './ports/reserved-ports.ts';
 import { countUsages } from './stats/usage-stats.ts';
 import { noteActivity } from './telemetry/activity.ts';
 import { noteMoment, recordRequestDuration, type Launcher } from './telemetry/reporter.ts';
@@ -124,6 +125,7 @@ export async function wireDaemon({ runtime, launcher, seams, shutdown }: WireInp
             launches,
             projects.store.peers,
             (projectId) => projects.store.index.folderOf(projectId),
+            () => deniedRuimtePorts([servedPort, config.lanPort, config.externalPort].filter((port) => port !== null)),
             seams
         )
     );

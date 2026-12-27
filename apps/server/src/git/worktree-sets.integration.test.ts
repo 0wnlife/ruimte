@@ -42,6 +42,14 @@ beforeEach(() => {
 });
 
 test('a folder of two repositories gets one folder with a worktree of each, which an agent may stand in, removed whole', async () => {
+    const ports: string[] = [];
+    const removed: string[] = [];
+    worktrees.providePorts(async (_projectId, path) => {
+        ports.push(path);
+
+        return 4310;
+    });
+    worktrees.onRemoved((path) => removed.push(path));
     const set = await host.addSet(plain, { fresh: 'both' }, 'project-1');
 
     expect(set.path.endsWith(join('both', 'plain'))).toBe(true);
@@ -54,6 +62,9 @@ test('a folder of two repositories gets one folder with a worktree of each, whic
 
     await sets.remove(plain, set.path);
 
+    // One port for the whole folder, and none for each repository in it.
+    expect(ports).toEqual([set.path]);
+    expect(removed).toContain(set.path);
     expect(await fileExists(set.path)).toBe(false);
     expect(await host.paths(plain)).toEqual([]);
     expect((await gitIn(join(plain, 'api'), ['worktree', 'list'])).trim().split('\n')).toHaveLength(1);

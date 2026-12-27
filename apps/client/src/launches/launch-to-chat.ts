@@ -4,6 +4,7 @@ import i18next from 'i18next';
 import { linesLabel, oneLine, outsideBlock } from '@/chat-offer/outside-text';
 import { offerSelection, type SelectionOffer } from '@/chat-offer/selection-to-chat';
 import { launchTarget, nameOfLaunch, projectOnScreen } from '@/launches/actions';
+import { worktreeRunKey } from '@/launches/model';
 import { useLaunches, type LaunchOwner } from '@/launches/state';
 import { endpointKey } from '@/state/keys';
 import { useProject } from '@/state/project';
@@ -46,7 +47,11 @@ export async function offerFailedLaunch(owner: LaunchOwner, status: LaunchStatus
     const name = oneLine(nameOfLaunch(owner, status.launchId));
     // A start reuses the session, so after one its screen is no longer the run that failed.
     const stillThatRun = (): boolean => {
-        const now = useLaunches.getState().statuses[endpointKey(owner.endpointId, owner.projectId)]?.[status.launchId];
+        const key = endpointKey(owner.endpointId, owner.projectId);
+        const { statuses, worktreeRuns } = useLaunches.getState();
+        const inWorktree = status.worktree === undefined ? undefined : worktreeRuns[key]?.[worktreeRunKey(status.launchId, status.worktree)];
+        // A machine that keeps one run per launch lists a run in a worktree among the others.
+        const now = inWorktree ?? statuses[key]?.[status.launchId];
 
         return now?.state === 'exited' && now.startedAt === status.startedAt && launchTarget(projectOnScreen(), owner) !== null;
     };

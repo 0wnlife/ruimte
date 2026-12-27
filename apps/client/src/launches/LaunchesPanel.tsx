@@ -60,7 +60,8 @@ function pickerDetail(view: LaunchView, now: number, t: Translate): string {
  */
 export function LaunchesPanel() {
     const { t } = useTranslation('launches');
-    const { key, document, views } = useProjectLaunches();
+    const { key, document, views, worktreeViews } = useProjectLaunches();
+    const shownRun = useLaunches((s) => (key === null ? null : (s.shownRuns[key] ?? null)));
     const chosenId = useUi((s) => (key === null ? undefined : s.chosenLaunches[key]));
 
     if (document === null) {
@@ -83,8 +84,9 @@ export function LaunchesPanel() {
     }
 
     const chosen = chosenLaunch(document, chosenId);
-    const view = chosen === null ? null : (views.get(chosen.id) ?? null);
-    const output = chosen === null ? null : outputOf(views, chosen);
+    const run = shownRun === null ? null : (worktreeViews.get(shownRun) ?? null);
+    const view = run ?? (chosen === null ? null : (views.get(chosen.id) ?? null));
+    const output = run ?? (chosen === null ? null : outputOf(views, chosen));
 
     return (
         <div className="flex min-h-0 grow flex-col">
@@ -99,9 +101,9 @@ function LaunchPicker({ view, failed }: { view: LaunchView; failed: LaunchStatus
     const { t } = useTranslation(['launches', 'chat']);
     const endpointId = useEndpointId();
     const now = useNow(1_000);
-    const { folder, views } = useProjectLaunches();
+    const { folder, views, worktreeViews } = useProjectLaunches();
     const { repos } = useProjectRepos(folder);
-    const others = othersOf(views, view.launch);
+    const others = othersOf(new Map([...views, ...worktreeViews]), view.launch, view.worktree);
     const detail = pickerDetail(view, now, t);
     const menu = useLaunchMenuOpen();
 
@@ -235,7 +237,8 @@ function LaunchOutput({ view }: { view: LaunchView }) {
     const { t } = useTranslation('launches');
     const reachable = useAddressReachable();
     const { launch, status } = view;
-    const address = view.phase === 'running' && launch.url !== undefined ? launch.url : null;
+    // The run knows the address with its own port in it, which the launch only names.
+    const address = view.phase === 'running' ? (status?.url ?? launch.url ?? null) : null;
     const { command } = launch;
     const device = command === undefined ? null : deviceTargetOf(command);
 

@@ -14,19 +14,19 @@ import { proposedBranch } from '@/worktrees/new-worktree-chat';
 /* The commit the base names, or why there is none: a null failure when nothing here has that name. Null while it is looked up. */
 type BaseCommit = { ref: string; commit: string; subject: string } | { failure: string | null } | null;
 
-/* The branches a linked worktree has out, which a start reuses; a worktree gone from disk is no place to start. */
-export function reusableBranches(worktrees: readonly Pick<Worktree, 'branch' | 'missing'>[]): Set<string> {
-    return new Set(worktrees.filter((worktree) => worktree.missing !== true && worktree.branch !== '(detached)').map((worktree) => worktree.branch));
+/* The linked worktree that has a branch out, which a start reuses; a worktree gone from disk is no place to start. */
+export function reusableWorktree<Listed extends Pick<Worktree, 'branch' | 'missing'>>(worktrees: readonly Listed[], branch: string): Listed | null {
+    return worktrees.find((worktree) => worktree.missing !== true && worktree.branch !== '(detached)' && worktree.branch === branch) ?? null;
 }
 
 /*
  * Makes the worktree a start describes: its branch from the base, or a reused branch as it stands. Answers the ignored
- * files of the project that did not arrive in a new one too.
+ * files of the project that did not arrive in a new one too. A null `port` leaves the port to the machine.
  */
-export async function createStartWorktree(start: WorktreeStart): Promise<{ worktree: Worktree; uncopied: UncopiedFile[] }> {
+export async function createStartWorktree(start: WorktreeStart, port: number | null): Promise<{ worktree: Worktree; uncopied: UncopiedFile[] }> {
     const { worktree, uncopied = [] } = await perform('worktree.create', {
         branch: start.branch.trim(),
-        ...(start.reuses ? {} : { base: start.base.trim() })
+        ...(start.reuses ? {} : { base: start.base.trim(), ...(port === null ? {} : { port }) })
     });
     return { worktree, uncopied };
 }
@@ -50,6 +50,8 @@ export interface WorktreeStart {
     branchProblem: string | null;
     /* The branch already has a worktree: the start opens it, and a base does not apply. */
     reuses: boolean;
+    /* The port of the worktree it reuses; null for a new one, or one without. */
+    reusedPort: number | null;
     /* The folder is no repository itself but holds several, each of which starts from the branch it is on. */
     several: boolean;
     commit: BaseCommit;
@@ -76,7 +78,7 @@ export function useWorktreeStart(folder: string | null, rule: ProjectAccounts | 
     const [refsFailure, setRefsFailure] = useState<string | null>(null);
     const [typedBranch, setBranch] = useState<string | null>(null);
     const [typedBase, setBase] = useState<string | null>(null);
-    const [worktreeBranches, setWorktreeBranches] = useState<ReadonlySet<string>>(new Set());
+    const [worktrees, setWorktrees] = useState<readonly Worktree[]>([]);
     const [commit, setCommit] = useState<BaseCommit>(null);
     const [pick, setPick] = useState<{ provider: AgentKind; selection: ModelSelection } | null>(null);
     const [pickedAccount, setPickedAccount] = useState<string | null>(null);
@@ -106,7 +108,8 @@ export function useWorktreeStart(folder: string | null, rule: ProjectAccounts | 
                   nameOf: choice.nameOf
               }
             : null;
-    const reuses = worktreeBranches.has(branch.trim());
+    const reused = reusableWorktree(worktrees, branch.trim());
+    const reuses = reused !== null;
     const branchProblem = refs === null || reuses ? null : branchRefusal(branch, locals);
     const baseKnown = commit !== null && 'ref' in commit && commit.ref === baseName;
 
@@ -142,7 +145,7 @@ export function useWorktreeStart(folder: string | null, rule: ProjectAccounts | 
             'git.worktree-list',
             transport.request('git.worktree-list', { repo: folder }).then((answer) => {
                 if (current) {
-                    setWorktreeBranches(reusableBranches(answer.worktrees));
+                    setWorktrees(answer.worktrees);
                 }
             })
         );
@@ -188,6 +191,7 @@ export function useWorktreeStart(folder: string | null, rule: ProjectAccounts | 
         setBase,
         branchProblem,
         reuses,
+        reusedPort: reused?.port ?? null,
         several,
         commit,
         baseKnown,

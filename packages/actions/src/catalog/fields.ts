@@ -370,6 +370,8 @@ export const databaseConnection = z
     .min(1)
     .describe('The connection by id, or by its name when no other connection of the project carries that name');
 export const databaseSchema = z.string().min(1).nullable();
+/* The SQLite file a call opened, told to a caller in a worktree, where the project folder may hold another copy. */
+export const databaseFile = z.object({ path: z.string(), place: z.enum(['worktree', 'project']) }).nullable();
 export const languagePath = z
     .string()
     .trim()

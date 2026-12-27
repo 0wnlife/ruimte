@@ -340,6 +340,7 @@ export function gitDeps({ machine, providers, projects, git, agents, language }:
         bundles: git.bundles,
         checkpoints: git.checkpoints,
         ignoredCopies: git.ignoredCopies,
+        ports: git.ports,
         workingAgents: async (checkouts) => (await git.workingIn(checkouts)).map((nodeId) => ({ nodeId, title: store.index.titleFor(nodeId) ?? '' })),
         folderOf: async (projectId) => (await store.known()).find((project) => project.projectId === projectId)?.folder ?? null,
         untrusted: (path) => agents.untrusted.inFolder(path),

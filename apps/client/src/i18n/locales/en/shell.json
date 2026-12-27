@@ -571,6 +571,11 @@
             "choose": "Choose…",
             "chosen_one": "{{count}} file: {{files}}",
             "chosen_other": "{{count}} files: {{files}}",
+            "port": "Own port for each worktree",
+            "portNote": "Launches can run side by side.",
+            "portVariable": "Variable for the port",
+            "portVariableNote": "A launch reads the port from it, also in its address.",
+            "portVariableInvalid": "Use letters, digits and underscores, and start with no digit.",
             "peers": "Copy for agents of other machines",
             "peersNote": "When off, your keys stay out of their worktrees.",
             "unsupported": "Update Ruimte on this machine to copy ignored files to worktrees."
@@ -1608,6 +1613,20 @@
             "notHeld": "Save as only works for the last screenshot or recording. You can copy this one from the folder it was saved in.",
             "fileGone": "The file is no longer where Ruimte saved it."
         }
+    },
+    "worktreePort": {
+        "label": "Port",
+        "line": "Port {{port}}",
+        "free": "Free now",
+        "hint": "Free now. Launches in this worktree use it.",
+        "checking": "Checking the port…",
+        "change": "Change port",
+        "invalid": "Use a number from 1 to 65535.",
+        "takenByLaunch": "The launch {{name}} uses this port. {{free}} is free.",
+        "takenByWorktree": "Another worktree has this port. {{free}} is free.",
+        "takenByRuimte": "Ruimte uses this port itself. {{free}} is free.",
+        "takenByOther": "Another program uses this port. {{free}} is free.",
+        "failed": "Could not change the port of the worktrees"
     },
     "worktreeFiles": {
         "label": "Copy ignored files",

@@ -9,9 +9,11 @@ import { useDocument } from '@/state/document';
 import { useProject } from '@/state/project';
 import { newWorktreeChatDialog } from '@/worktrees/dialogs';
 import { copyWorktreeFilesAgain, useWorktreeFiles } from '@/worktrees/use-worktree-files';
+import { useWorktreePort } from '@/worktrees/use-worktree-port';
 import { createStartWorktree, useWorktreeStart } from '@/worktrees/use-worktree-start';
 import { createWorktreeChat } from '@/worktrees/worktree-chat';
 import { WorktreeFilesField } from '@/worktrees/WorktreeFilesPicker';
+import { ReusedWorktreePort, WorktreePortField } from '@/worktrees/WorktreePortField';
 import { WorktreeStartFields } from '@/worktrees/WorktreeStartFields';
 
 /*
@@ -44,12 +46,13 @@ function NewWorktreeChatForm({ onDone }: { onDone(): void }) {
     const rule = useDocument((s) => s.accounts);
     const start = useWorktreeStart(folder, rule);
     const files = useWorktreeFiles(endpointId, project?.projectId ?? null);
+    const port = useWorktreePort(endpointId, project?.projectId ?? null);
     // The worktree stands and misses files, so the person decides whether the chat starts without them.
     const [held, setHeld] = useState<{ worktree: Worktree; uncopied: UncopiedFile[] } | null>(null);
     const [busy, setBusy] = useState(false);
     const [failure, setFailure] = useState<string | null>(null);
     const readingFiles = files !== null && files.result === null && files.unread === null;
-    const ready = start !== null && start.ready && !busy && (start.reuses || !readingFiles);
+    const ready = start !== null && start.ready && !busy && (start.reuses || (!readingFiles && port?.ready !== false));
 
     async function openChat(worktree: Worktree): Promise<void> {
         if (start === null || start.provider === null) {
@@ -81,7 +84,7 @@ function NewWorktreeChatForm({ onDone }: { onDone(): void }) {
             await files.save();
         }
 
-        const made = await createStartWorktree(start);
+        const made = await createStartWorktree(start, port?.chosen ?? null);
 
         if (made.uncopied.length > 0) {
             setHeld(made);
@@ -157,6 +160,10 @@ function NewWorktreeChatForm({ onDone }: { onDone(): void }) {
             <Dialog.Text className="mt-1">{t('newWorktreeChat.description')}</Dialog.Text>
             {start !== null && <WorktreeStartFields start={start} idPrefix="new-worktree" onSubmit={begin} />}
             {start !== null && !start.several && files !== null && <WorktreeFilesField files={files} reuses={start.reuses} project={project?.name ?? ''} />}
+            {start !== null && !start.several && !start.reuses && port !== null && (
+                <WorktreePortField port={port} folded={files !== null && files.result !== null && files.result.choice !== null} onSubmit={begin} />
+            )}
+            {start !== null && start.reusedPort !== null && <ReusedWorktreePort port={start.reusedPort} />}
             {failure && <FormError className="mt-2">{failure}</FormError>}
             <Dialog.Footer>
                 <Button onClick={onDone}>{t('common:action.cancel')}</Button>

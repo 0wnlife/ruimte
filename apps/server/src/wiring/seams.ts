@@ -92,6 +92,8 @@ export interface DaemonSeams {
         checkpoints(home: string, machineHome: MachineHome): Checkpoints;
         /* The repository a file is in, for who wrote which lines. */
         repositoryOf(directory: string): Promise<string | null>;
+        /* Whether a program on this machine answers on a port. */
+        portAnswers(port: number): Promise<boolean>;
         /* Runs the person's own `gh`, through which every read of GitHub goes. */
         gh: GhRunner;
     };

@@ -101,7 +101,9 @@ export const LaunchesDocumentSchema = z.object({
     // Absent while nothing is chosen, and from a daemon before it.
     afterSettle: LaunchAfterSettleSchema.optional(),
     // The same.
-    beforeStart: LaunchBeforeStartSchema.optional()
+    beforeStart: LaunchBeforeStartSchema.optional(),
+    // The launches a person approved for the project's worktrees as they stand now, where an agent may start them. Absent while there is none.
+    worktrees: z.array(z.string()).optional()
 });
 export type LaunchesDocument = z.infer<typeof LaunchesDocumentSchema>;
 
@@ -156,6 +158,12 @@ export const LaunchesAfterSettlePayloadSchema = z.object({
 export const LaunchBeforeStartPayloadSchema = z.object({
     projectId: ProjectIdSchema,
     launchId: z.string().min(1).nullable()
+});
+
+/* A person's yes to a launch, or to every launch of a group, in the project's worktrees as it stands now. */
+export const LaunchApproveWorktreesPayloadSchema = z.object({
+    projectId: ProjectIdSchema,
+    launchId: z.string().min(1)
 });
 
 export const LaunchStartPayloadSchema = z.object({
@@ -216,6 +224,8 @@ export const LaunchApprovalSchema = z.object({
     restart: z.boolean(),
     // What it runs changed since the card was raised, so a yes approves nothing; the card can only be declined.
     changed: z.boolean(),
+    // The worktree it would run in; a yes then approves it for every worktree of the project and not for the project folder.
+    worktree: z.string().optional(),
     createdAt: z.number(),
     // When the card goes if nobody answers.
     expiresAt: z.number()
@@ -242,7 +252,9 @@ export const LaunchStopPayloadSchema = z.object({
     projectId: ProjectIdSchema,
     launchId: z.string().min(1),
     // SIGKILL at once, which only a person's Force stop asks for.
-    force: z.boolean().optional()
+    force: z.boolean().optional(),
+    // Stops only what runs in this worktree. Without it, what runs in the project folder, or in the worktrees when nothing runs there.
+    worktree: z.string().optional()
 });
 
 export const LaunchStateSchema = z.enum(['starting', 'running', 'stopping', 'exited']);
@@ -266,13 +278,16 @@ export const LaunchStatusSchema = z.object({
     url: z.string().nullable(),
     // Stopped by a person or an agent rather than on its own.
     stopped: z.boolean(),
-    // Absolute: the worktree it runs in, when the daemon ran it there before a chat in it started or after one settled.
+    // Absolute: the worktree it runs in, when an agent there started it or the daemon did, before a chat in it started or after one settled.
     worktree: z.string().optional()
 });
 export type LaunchStatus = z.infer<typeof LaunchStatusSchema>;
 
 export const LaunchListResultSchema = z.object({
-    launches: z.array(LaunchStatusSchema)
+    // One per launch: its run in the project folder, else its latest one in a worktree.
+    launches: z.array(LaunchStatusSchema),
+    // Every run in a worktree, since a launch runs in several side by side; absent from a daemon before that.
+    worktrees: z.array(LaunchStatusSchema).optional()
 });
 
 // A file changed: a save by another client, a hand edit, a pull, or an approval on this machine.
@@ -325,6 +340,7 @@ export const LAUNCHES_REQUEST_SCHEMAS = {
     // A person's choice, which approves the task for the project's worktrees as it stands now.
     'launches.afterSettle': { payload: LaunchesAfterSettlePayloadSchema, result: EmptySchema },
     'launch.beforeStart': { payload: LaunchBeforeStartPayloadSchema, result: EmptySchema },
+    'launch.approveWorktrees': { payload: LaunchApproveWorktreesPayloadSchema, result: EmptySchema },
     'launch.start': { payload: LaunchStartPayloadSchema, result: LaunchStartResultSchema },
     'launch.restart': { payload: LaunchStartPayloadSchema, result: LaunchStartResultSchema },
     'launch.stop': { payload: LaunchStopPayloadSchema, result: EmptySchema },
@@ -338,6 +354,8 @@ export const LAUNCHES_REQUEST_SCHEMAS = {
 
 export const LAUNCHES_EVENT_SCHEMAS = {
     'launch.status': LaunchStatusSchema,
+    // Every run in a worktree. `launch.status` has one as well while the launch does not run in the project folder, for a client that knows one run per launch.
+    'launch.worktreeStatus': LaunchStatusSchema,
     'launches.changed': LaunchesChangedEventSchema,
     'launch.approvals': LaunchApprovalsSchema
 } as const;

@@ -191,14 +191,14 @@ export async function wireRoutines({ home, machineId, stores, agents, projects, 
                 if (result.outcome !== 'started') {
                     return { outcome: result.outcome };
                 }
-                const ended = launches.runner.ended(projectId, launchId);
+                const ended = launches.runner.ended(projectId, launchId, null);
                 if (ended === null) {
                     return { outcome: 'busy' };
                 }
                 return {
                     outcome: 'started',
                     ended: ended.then(async (status) => {
-                        const sessionId = launches.runner.sessionOf(projectId, launchId);
+                        const sessionId = launches.runner.sessionOf(projectId, launchId, null);
                         const text = sessionId === null ? null : await agents.sessions.get(sessionId)?.plainText();
                         return { exitCode: status.exitCode ?? 1, output: new TextEncoder().encode(text ?? '') };
                     })

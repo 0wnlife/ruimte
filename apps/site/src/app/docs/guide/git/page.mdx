@@ -146,6 +146,16 @@ New worktrees go in Ruimte's data folder, or in a folder you choose under Settin
 
 To install dependencies in a new worktree before the first chat in it starts, see [Launches](/docs/guide/launches#run-a-task-before-a-worktree-chat). To run a task, such as the tests, each time a chat in a worktree finishes, see [Launches](/docs/guide/launches#run-a-task-after-a-worktree-chat).
 
+### A port for each worktree
+
+Every worktree gets a port of its own, so the app can run there while it also runs in your project folder. **New chat in worktree** shows which one. You can type another. If something already uses that port, the dialog names it and says which port is free.
+
+Launches that run in the worktree get the port in the variable `PORT`. When your app reads another variable, name that one in **Project settings…** under **Worktrees**. You can also turn the ports off there. Your project folder keeps the port it always had.
+
+At the top of the Git panel, inside a worktree, **Open** shows the app on its port in a browser. That works for a project on the machine you sit at.
+
+See [Launches in a worktree](/docs/guide/launches#launches-in-a-worktree) for the launches themselves.
+
 ## Issues and pull requests
 
 When a repository of the project has its `origin` on GitHub, agents can read its issues, its pull requests and the logs of failing checks. They read through the GitHub CLI (`gh`) on the machine, signed in as you, so they see what you see. Ruimte runs `gh` and never reads its token. If `gh` is not installed or not signed in, the agent says so. Run `gh auth login` on the machine to fix it.

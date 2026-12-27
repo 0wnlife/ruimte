@@ -14,6 +14,7 @@ import {
     launchCwdOf,
     launchGap,
     launchPortOf,
+    launchUrlOf,
     readLaunchEntries,
     type LaunchConfig,
     type LaunchConfigEntry,
@@ -29,6 +30,8 @@ import { ClientSinks } from '../client-sinks.ts';
 import { toPosix } from '../disk/posix-path.ts';
 import { errorText } from '../error-text.ts';
 import { cachedRepos } from '../git/repo-cache.ts';
+import { counterpartOf, type WorktreePlace } from '../git/worktree-place.ts';
+import type { WorktreePort } from '../git/worktree-ports.ts';
 import { PairedWriteRaced, PairedWriteStuck, recoverPaired, writePaired, type PairedFile } from '../projects/paired-write.ts';
 import {
     PROJECT_FILE,
@@ -134,7 +137,10 @@ export interface ResolvedLaunch {
     env: Record<string, string>;
     url: string | null;
     port: number | null;
+    /* Approved for where it runs: the project folder, or the project's worktrees when `worktree` names one. */
     approved: boolean;
+    /* The worktree it runs in, or the folder of a worktree set; absent where its own folder says. */
+    worktree?: string;
 }
 
 interface LoadedLaunches {
@@ -222,6 +228,20 @@ function worktreesDigestIn(resolved: ResolvedLaunch): string {
         throw new LaunchError('cwd-outside-project', `${resolved.launch.name} runs outside the project folder, so it has no place in a worktree`);
     }
     return digest;
+}
+
+/* The address of a launch in the environment it runs with, and the port a service waits on. */
+function addressOf(launch: LaunchConfig, env: Readonly<Record<string, string>>): Pick<ResolvedLaunch, 'url' | 'port'> {
+    const url = launchUrlOf(launch.url, env);
+
+    return { url, port: launch.kind === 'service' ? launchPortOf(url ?? undefined) : null };
+}
+
+/* A launch as it runs in a worktree that has a port of its own: the port wins over the same variable of the launch. */
+export function withWorktreePort(resolved: ResolvedLaunch, { port, variable }: WorktreePort): ResolvedLaunch {
+    const env = { ...resolved.env, [variable]: String(port) };
+
+    return { ...resolved, env, ...addressOf(resolved.launch, env) };
 }
 
 /* Everything that decides what runs, approved as one, so a change to any of it asks again. */
@@ -565,26 +585,90 @@ export class LaunchStore {
 
     /*
      * A yes to several launches at once: `select` names them from the launches as they stand, or answers null to approve
-     * none. Both happen in one write, so nothing changes a launch between that check and the last approval.
+     * none. Both happen in one write, so nothing changes a launch between that check and the last approval. With `place`
+     * the launches stand as they run in that worktree, and the yes counts for every worktree of the project.
      */
-    approveTogether(projectId: string, select: (all: readonly ResolvedLaunch[]) => readonly ResolvedLaunch[] | null): Promise<boolean> {
+    approveTogether(
+        projectId: string,
+        select: (all: readonly ResolvedLaunch[]) => readonly ResolvedLaunch[] | null,
+        place: WorktreePlace | null = null
+    ): Promise<boolean> {
         return this.writes.run(async () => {
             const state = await this.load(projectId);
             await this.takeOutsideEdits(projectId, state);
-            const selected = select(this.resolvedAll(projectId, state));
+            const own = this.resolvedAll(projectId, state);
+            const selected = select(await this.placed(own, place));
 
             if (selected === null) {
                 return false;
             }
 
             for (const resolved of selected.filter((entry) => !entry.approved)) {
-                await this.approvals.approve(state.folder, approvalKeyOf(resolved.launch.id), digestOf(resolved));
+                if (resolved.worktree === undefined) {
+                    await this.approvals.approve(state.folder, approvalKeyOf(resolved.launch.id), digestOf(resolved));
+                } else {
+                    await this.approveForWorktrees(own.find((entry) => entry.launch.id === resolved.launch.id)!);
+                }
             }
 
             this.emitChanged(projectId, state);
 
             return true;
         });
+    }
+
+    /* A person's yes to a launch in the project's worktrees, given in the launch menu; of a group, to every launch of it that has a place there. */
+    approveWorktrees(projectId: string, launchId: string): Promise<void> {
+        return this.writes.run(async () => {
+            const state = await this.load(projectId);
+            await this.takeBeforeWrite(projectId, state);
+            const all = this.resolvedAll(projectId, state);
+            const launch = this.resolvedOne(projectId, state, launchId);
+            const inside = startedMembersOf(launch, all).filter((member) => worktreesDigestOf(member) !== null);
+
+            if (inside.length === 0) {
+                throw new LaunchError('cwd-outside-project', `${launch.launch.name} runs outside the project folder, so it has no place in a worktree`);
+            }
+
+            for (const member of inside) {
+                await this.approveForWorktrees(member);
+            }
+
+            this.emitChanged(projectId, state);
+        });
+    }
+
+    /* `own` is the launch as it stands in the project folder, which the approval for worktrees is relative to. */
+    private async approveForWorktrees(own: ResolvedLaunch): Promise<void> {
+        const digest = worktreesDigestOf(own);
+
+        if (digest !== null && !this.approvals.has(own.folder, worktreesKeyOf(own.launch.id), digest)) {
+            await this.approvals.approve(own.folder, worktreesKeyOf(own.launch.id), digest);
+        }
+    }
+
+    private approvedForWorktrees(own: ResolvedLaunch): boolean {
+        const digest = worktreesDigestOf(own);
+
+        return own.launch.kind !== 'group' && digest !== null && this.approvals.has(own.folder, worktreesKeyOf(own.launch.id), digest);
+    }
+
+    /*
+     * The launches as they run in a worktree: each at the same folder there, under the approval for worktrees. One that
+     * runs outside the project folder has no place in it and stays as it is.
+     */
+    private async placed(all: readonly ResolvedLaunch[], place: WorktreePlace | null): Promise<ResolvedLaunch[]> {
+        if (place === null) {
+            return [...all];
+        }
+
+        return Promise.all(
+            all.map(async (own) => {
+                const cwd = own.launch.kind === 'group' || worktreesDigestOf(own) === null ? null : await counterpartOf(place, own.cwd);
+
+                return cwd === null ? own : { ...own, cwd, worktree: place.path, approved: this.approvedForWorktrees(own) };
+            })
+        );
     }
 
     /*
@@ -628,8 +712,9 @@ export class LaunchStore {
         });
     }
 
-    resolveAll(projectId: string): Promise<ResolvedLaunch[]> {
-        return this.writes.run(async () => this.resolvedAll(projectId, await this.load(projectId)));
+    /* With `place`, the launches as they run in that worktree. */
+    resolveAll(projectId: string, place: WorktreePlace | null = null): Promise<ResolvedLaunch[]> {
+        return this.writes.run(async () => this.placed(this.resolvedAll(projectId, await this.load(projectId)), place));
     }
 
     /* What the project's own files describe, in the folder and each checkout the git panel knows. */
@@ -677,8 +762,7 @@ export class LaunchStore {
                 cwd,
                 command,
                 env,
-                url: launch.url?.trim() ? launch.url.trim() : null,
-                port: launch.kind === 'service' ? launchPortOf(launch.url) : null
+                ...addressOf(launch, env)
             };
             return { ...resolved, approved: launch.kind !== 'group' && this.approvals.has(state.folder, approvalKeyOf(launch.id), digestOf(resolved)) };
         });
@@ -688,6 +772,8 @@ export class LaunchStore {
         const resolved = this.resolvedAll(projectId, state);
         const afterSettle = this.worktreeTaskOf(this.afterSettle, projectId, state.folder, resolved);
         const beforeStart = this.worktreeTaskOf(this.beforeStart, projectId, state.folder, resolved);
+        const forWorktrees = resolved.map((entry) => ({ ...entry, approved: this.approvedForWorktrees(entry) }));
+        const worktrees = forWorktrees.filter((entry) => startsApproved(entry, forWorktrees)).map((entry) => entry.launch.id);
 
         return {
             rev: state.rev,
@@ -697,7 +783,8 @@ export class LaunchStore {
             }),
             approved: resolved.filter((entry) => startsApproved(entry, resolved)).map((entry) => entry.launch.id),
             ...(afterSettle === null ? {} : { afterSettle }),
-            ...(beforeStart === null ? {} : { beforeStart })
+            ...(beforeStart === null ? {} : { beforeStart }),
+            ...(worktrees.length === 0 ? {} : { worktrees })
         };
     }
 

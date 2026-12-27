@@ -42,6 +42,7 @@
     "failed": {
         "title": "{{name}} stopped",
         "description": "Exit code {{code}} after {{duration}}",
+        "descriptionInWorktree": "Exit code {{code}} after {{duration}} in the worktree {{worktree}}",
         "again": "Restart"
     },
     "toChat": {
@@ -179,6 +180,14 @@
         "approve": "Approve {{name}} for worktrees again",
         "inWorktree": "in {{name}}",
         "failed": "Could not choose what runs after a worktree chat finishes"
+    },
+    "worktrees": {
+        "running": "In worktrees",
+        "run": "{{name}} in {{worktree}}",
+        "approve": "Approve for worktrees",
+        "approved": "approved",
+        "description": "Agents may start an approved launch in their own worktree. After a change to it, you approve it again.",
+        "failed": "Could not approve {{name}} for worktrees"
     },
     "device": {
         "show": "Show device",

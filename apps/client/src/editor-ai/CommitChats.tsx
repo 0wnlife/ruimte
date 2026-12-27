@@ -1,11 +1,11 @@
 import { Button, ContextMenu, Tooltip } from '@adecore/ui';
 import type { ProvenanceCommit, ProvenanceCommitChat } from '@ruimte/contracts';
 import { useTranslation } from 'react-i18next';
+import { useChatsById } from '@/chat-offer/chat-chooser';
 import { colorOfChat } from '@/editor-ai/agent-runs';
 import { openChatAtTurn } from '@/editor-ai/chat-turn';
 import { ChatOriginMark } from '@/editor-ai/ChatMark';
 import { useCommitChats } from '@/editor-ai/use-commit-chats';
-import { useChatsById } from '@/language/chat-chooser';
 import { focusChat } from '@/plan/plan-actions';
 import { useEndpointId } from '@/state/current-endpoint';
 

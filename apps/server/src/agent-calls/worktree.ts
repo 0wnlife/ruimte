@@ -5,6 +5,7 @@ import { slugOf, type GitRepo, type UncopiedFile } from '@ruimte/contracts';
 import { realOfNearest, realOrNull } from '../disk/real-path.ts';
 import { errorText } from '../error-text.ts';
 import type { WorktreeWant } from '../git/worktree-host.ts';
+import { worktreePlaceOf, type WorktreePlace } from '../git/worktree-place.ts';
 import { makesSet } from '../git/worktree-sets.ts';
 import { field, type AgentCall, type AgentHost } from './host.ts';
 import { storedCwd } from './project-paths.ts';
@@ -111,6 +112,13 @@ export async function callerWorktree(host: AgentHost, caller: string, place: { f
     const checkout = await host.checkouts.checkoutOf(cwd);
 
     return checkout === null || (await realOfNearest(checkout.root)) === (await realOfNearest(checkout.main)) ? null : checkout.root;
+}
+
+/* The caller's worktree beside the project it was made of, which finds a file or a folder of the project in it; null where `callerWorktree` is. */
+export async function callerPlace(host: AgentHost, caller: string, place: { folder: string; projectId: string }): Promise<WorktreePlace | null> {
+    const cwd = await callerFolder(host, caller, place);
+
+    return cwd === place.folder ? null : worktreePlaceOf(host.checkouts, place.folder, cwd);
 }
 
 /*

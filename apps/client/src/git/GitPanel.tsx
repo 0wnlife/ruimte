@@ -16,6 +16,7 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useShallow } from 'zustand/react/shallow';
 import { ignoreRefusal, perform } from '@/action-port/perform';
+import { useChatsById } from '@/chat-offer/chat-chooser';
 import { assumeStaged, useGitCheckouts, useProjectRepos, visibleRepos, withoutNestedCheckouts, type GitCheckoutRef } from '@/controllers/git-repos';
 import { useProjectNodes, useWorktrees, useWorktreeSets, worktreeLists } from '@/controllers/worktrees';
 import { SlotRow } from '@/extensions/SlotSurfaces';
@@ -36,7 +37,6 @@ import { useGitActions, type ActionOutcome, type ManyJob } from '@/git/use-git-a
 import { useWorktreeEntries } from '@/git/worktree-entries';
 import { WorktreeHead } from '@/git/WorktreeHead';
 import { WorktreeList, type WorktreeActions } from '@/git/WorktreeList';
-import { useChatsById } from '@/language/chat-chooser';
 import { basenameOf } from '@/paths/file-path';
 import { revealNode } from '@/project/views';
 import { useCanvas } from '@/state/canvas';

@@ -646,7 +646,7 @@ export function developerActions(document: StoreApi<DocumentState>, overrides: P
             const diff = await ask('git.diff', { cwd: worktree.path, scope: 'base', ...(base === undefined ? {} : { base }) });
             return { output: worktreeDiffOutput(branch, worktree, diff) };
         },
-        'worktree.create': async ({ branch, base }, call) => {
+        'worktree.create': async ({ branch, base, port }, call) => {
             const folder = projectFolder();
             if (asksFirst(call)) {
                 return {
@@ -660,7 +660,13 @@ export function developerActions(document: StoreApi<DocumentState>, overrides: P
             }
             const projectId = machine.projectId();
             return {
-                output: await ask('git.worktree-add', { repo: folder, branch, ...(base == null ? {} : { base }), ...(projectId === null ? {} : { projectId }) })
+                output: await ask('git.worktree-add', {
+                    repo: folder,
+                    branch,
+                    ...(base == null ? {} : { base }),
+                    ...(port == null ? {} : { port }),
+                    ...(projectId === null ? {} : { projectId })
+                })
             };
         },
         'worktree.merge': async ({ branch, strategy, message, body, commitFirst, remove, stopAgent, into, run }, call) => {

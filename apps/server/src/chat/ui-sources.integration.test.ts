@@ -64,6 +64,7 @@ beforeEach(async () => {
                     ? { projectId: 'other', title: 'Other', canvasId: null, hidden: false }
                     : null,
         worktreePaths: async () => [],
+        worktreeAt: async () => null,
         gitStatus: async (cwd) => {
             reads.push(cwd);
             return statusOf();

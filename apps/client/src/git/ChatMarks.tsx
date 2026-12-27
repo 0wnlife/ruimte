@@ -3,10 +3,10 @@ import { formatNumber } from '@adecore/ui/format';
 import type { ProvenanceFileChat } from '@ruimte/contracts';
 import { Check, TriangleAlert } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
+import type { ChooserChat } from '@/chat-offer/chat-chooser';
 import { colorOfChat } from '@/editor-ai/agent-runs';
 import { ChatOriginMark } from '@/editor-ai/ChatMark';
 import type { ChatsSummary, StagedNote } from '@/git/changed-chats';
-import type { ChooserChat } from '@/language/chat-chooser';
 import { basenameOf } from '@/paths/file-path';
 import { useGit, type GitChangesOrder } from '@/state/git';
 

@@ -40,6 +40,7 @@ import {
     PERSON_AND_AGENT,
     PERSON,
     databaseConnection,
+    databaseFile,
     databaseSchema,
     languagePath,
     languageLine,
@@ -523,7 +524,8 @@ export const DEVELOPER_ACTIONS = {
         actors: PERSON_AND_VOICE,
         input: z.object({
             branch: z.string().trim().min(1).describe('The branch of the worktree; made when it does not exist'),
-            base: forActors(PERSON, z.string().trim().min(1)).describe('The branch, tag or commit a new branch starts at instead of HEAD')
+            base: forActors(PERSON, z.string().trim().min(1)).describe('The branch, tag or commit a new branch starts at instead of HEAD'),
+            port: forActors(PERSON, z.number().int().min(1).max(65_535)).describe('The port of a new worktree instead of one the machine chooses')
         }),
         // False when the branch already had a worktree and that one was answered.
         output: z.object({ worktree: WorktreeSchema, created: z.boolean(), uncopied: uncopied.optional() })
@@ -615,7 +617,8 @@ export const DEVELOPER_ACTIONS = {
     },
     'launch.list': {
         title: 'List launches',
-        description: 'Lists the launches of the project with what runs of each on this machine and whether a person approved it here.',
+        description:
+            'Lists the launches of the project with what runs of each on this machine and whether a person approved it here. An agent in a worktree reads what runs and is approved there.',
         effect: 'read',
         domain: 'developer',
         actors: PERSON_AGENT_AND_EXTENSION,
@@ -634,10 +637,12 @@ export const DEVELOPER_ACTIONS = {
                     url: z.string().nullable(),
                     // The launches a group starts; empty for any other kind.
                     members: z.array(z.string()),
-                    // The worktree its last run was in, when the machine ran it for a chat there; null for a run anywhere else.
+                    // The worktree its last run was in; null for a run anywhere else.
                     worktree: z.string().nullable()
                 })
             ),
+            // For an agent in a worktree: where its launches run, and the port they get there in a variable.
+            ownWorktree: z.object({ path: z.string(), port: z.object({ port: z.number().int(), variable: z.string() }).nullable() }).optional(),
             outsideWorktree
         })
     },
@@ -683,7 +688,7 @@ export const DEVELOPER_ACTIONS = {
     'launch.start': {
         title: 'Start a launch',
         description:
-            'Starts a launch approved on this machine as it stands now. One that already runs is left running, and one held for approval raises a card that asks a person.',
+            'Starts a launch approved on this machine as it stands now, for an agent in a worktree in that worktree. One that already runs is left running, and one held for approval raises a card that asks a person.',
         effect: 'external',
         domain: 'developer',
         actors: PERSON_AGENT_AND_EXTENSION,
@@ -860,7 +865,8 @@ export const DEVELOPER_ACTIONS = {
                     engine: z.string(),
                     target: z.string(),
                     access: DatabaseAgentAccessSchema,
-                    outsideProject: z.boolean()
+                    outsideProject: z.boolean(),
+                    file: databaseFile
                 })
             )
         })
@@ -878,7 +884,8 @@ export const DEVELOPER_ACTIONS = {
         output: z.object({
             connection: z.string(),
             schemas: z.array(z.string()),
-            tables: z.array(z.object({ schema: z.string(), name: z.string(), kind: z.string(), rowEstimate: z.number().nullable() }))
+            tables: z.array(z.object({ schema: z.string(), name: z.string(), kind: z.string(), rowEstimate: z.number().nullable() })),
+            file: databaseFile
         })
     },
     'database.describe': {
@@ -918,7 +925,8 @@ export const DEVELOPER_ACTIONS = {
                     onUpdate: z.string().nullable(),
                     onDelete: z.string().nullable()
                 })
-            )
+            ),
+            file: databaseFile
         })
     },
     /* A query that shows its rows publishes a visual the way `visual.show` does, under the same rules. */
@@ -942,6 +950,7 @@ export const DEVELOPER_ACTIONS = {
             rows: z.array(z.array(z.unknown())),
             hasMore: z.boolean(),
             elapsedMs: z.number(),
+            file: databaseFile,
             // What became of `show`: the visual, or why the table was not shown; null without `show`.
             shown: z.union([z.object({ visual: ChatVisualSchema }), z.object({ reason: z.string() })]).nullable()
         })
@@ -961,7 +970,8 @@ export const DEVELOPER_ACTIONS = {
         output: z.object({
             connection: z.string(),
             results: z.array(z.looseObject({ kind: z.enum(['rows', 'done', 'error']), sql: z.string(), elapsedMs: z.number() })),
-            inTransaction: z.boolean()
+            inTransaction: z.boolean(),
+            file: databaseFile
         })
     },
     'language.diagnostics': {

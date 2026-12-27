@@ -157,6 +157,80 @@ function opened(): Record<string, unknown>[] {
     return helper.written.filter((message) => message.method === 'open').map((message) => message.params.connection as Record<string, unknown>);
 }
 
+/* A worktree of the project's repository, with chat-1 working in it. */
+async function workInWorktree(files: string[]): Promise<string> {
+    const worktree = join(root, 'worktree');
+    await mkdir(join(worktree, 'data'), { recursive: true });
+
+    for (const file of files) {
+        await writeFile(join(worktree, file), '');
+    }
+
+    CONTENT.views[0] = { kind: 'chat', id: 'chat-1', name: 'Planner', node: { cwd: worktree } } as ProjectContent['views'][number];
+    host = {
+        ...host,
+        checkouts: {
+            setOf: async () => null,
+            repos: async () => [],
+            checkoutOf: async (path: string) => ({ root: path.startsWith(worktree) ? worktree : folder, main: folder })
+        }
+    } as unknown as AgentHost;
+
+    return worktree;
+}
+
+describe('database tools of an agent in a worktree', () => {
+    const planner = CONTENT.views[0]!;
+
+    afterEach(() => {
+        CONTENT.views[0] = planner;
+    });
+
+    test('open the copy of the file in its own worktree and say so', async () => {
+        const worktree = await workInWorktree(['data/local.sqlite']);
+        const own = join(worktree, 'data', 'local.sqlite');
+        script = (method) => (method === 'page' ? { result: PAGE } : undefined);
+
+        expect(await run('database_query', { connection: 'local', sql: 'SELECT 1' })).toContain(`file\t${own}\tyour worktree`);
+        expect(opened()).toEqual([{ engine: 'sqlite', path: own, readOnly: true }]);
+        expect(await run('database_list')).toContain(`local\tLocal\tsqlite\t${own}\tread\tyour worktree`);
+    });
+
+    test('open the file of the project folder when the worktree has none, and say so', async () => {
+        await workInWorktree([]);
+        script = (method) => (method === 'page' ? { result: PAGE } : undefined);
+        const lines = await run('database_query', { connection: 'local', sql: 'SELECT 1' });
+
+        expect(lines).toContain(`file\t${join(folder, 'data', 'local.sqlite')}\tproject folder`);
+        expect(lines.at(-1)).toStartWith('note\tYour worktree has no copy of this file');
+    });
+
+    test('write to it only on a connection a person set to write', async () => {
+        const worktree = await workInWorktree(['data/local.sqlite']);
+        expect((await run('database_execute', { connection: 'local', sql: 'DELETE FROM orders' }))[0]).toStartWith('refused\tdatabase-write-off\t');
+
+        await agents.setAccess('p1', 'local', 'write', 'client-1', true);
+        script = (method) => (method === 'execute' ? { result: { results: [], inTransaction: false } } : undefined);
+        await run('database_execute', { connection: 'local', sql: 'DELETE FROM orders' });
+        expect(opened()).toEqual([{ engine: 'sqlite', path: join(worktree, 'data', 'local.sqlite') }]);
+    });
+
+    test('keep the file of another worktree and one a link leads to closed', async () => {
+        const worktree = await workInWorktree([]);
+        const other = join(root, 'other');
+        await mkdir(other);
+        await writeFile(join(other, 'other.sqlite'), '');
+        await symlink(join(other, 'other.sqlite'), join(worktree, 'data', 'linked.sqlite'));
+        connections.push({ id: 'other', name: 'Other', shared: false, config: { engine: 'sqlite', path: join(other, 'other.sqlite') } });
+
+        for (const connection of ['other', 'linked']) {
+            expect((await run('database_tables', { connection }))[0]).toStartWith('refused\tdatabase-outside-project\t');
+        }
+
+        expect(opened()).toEqual([]);
+    });
+});
+
 describe('database tools', () => {
     test('lists the connections with where they point and what agents may do, never a password', async () => {
         await agents.setAccess('p1', 'local', 'write', 'client-1', true);

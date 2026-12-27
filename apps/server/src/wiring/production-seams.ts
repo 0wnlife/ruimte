@@ -8,6 +8,7 @@ import { repositoryRoot } from '../git/run.ts';
 import { Worktrees } from '../git/worktrees.ts';
 import { runCommand } from '../language/runtime.ts';
 import { toolchainCandidates } from '../language/toolchain.ts';
+import { tcpProbe } from '../launches/runner.ts';
 import { readMachineModel } from '../machine-model.ts';
 import { macClosedLidSystem } from '../power/closed-lid-system.ts';
 import { ProjectStore } from '../projects/project-store.ts';
@@ -39,6 +40,7 @@ export function productionSeams(runtime: DaemonRuntime): DaemonSeams {
             worktrees: ({ home, agents, now, checkoutRoot, foreign }) => new Worktrees(home, agents, now, checkoutRoot, foreign),
             checkpoints: (home, machineHome) => new Checkpoints(home, machineHome),
             repositoryOf: repositoryRoot,
+            portAnswers: (port) => tcpProbe('localhost', port),
             gh: runGh
         },
         projectStore: ({ home, links, overlays }) => new ProjectStore(home, links, overlays),
