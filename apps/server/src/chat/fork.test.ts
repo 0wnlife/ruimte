@@ -407,6 +407,7 @@ describe('forkChat', () => {
                 asked.written.push({ info: written, items, preambles });
             },
             deleteRecord: async () => undefined,
+            keepsOpenPlan: async () => false,
             copySidecars: async (from, to, kept) => {
                 asked.sidecars.push({ from, to, kept });
             },
@@ -543,6 +544,21 @@ describe('forkChat', () => {
                 .filter((candidate) => kept.visual(candidate))
                 .map((candidate) => candidate.id)
         ).toEqual(['in-turn', 'before']);
+    });
+
+    test('a fork into another CLI hears of a plan with open steps, and one that keeps the conversation does not need to', async () => {
+        const items = [turn('turn-1', { lastUuid: 'u-1' }), user('user-1', 'turn-1'), turn('turn-2', { lastUuid: 'u-2' }), user('user-2', 'turn-2')];
+        const { deps, asked } = stub({ info: info('claude'), items });
+        const planned = { ...deps, keepsOpenPlan: async (chatId: string) => chatId === 'chat-lead' };
+        await forkChat(planned, { chatId: 'chat-lead', turnId: 'turn-2', provider: 'codex' });
+        await forkChat(planned, { chatId: 'chat-lead', turnId: 'turn-1', provider: 'codex' });
+        await forkChat(planned, { chatId: 'chat-lead', turnId: 'turn-2' });
+        const [last, earlier, same] = asked.written.map((written) => written.preambles[0]!);
+
+        expect(last).toContain('plan_read');
+        expect(last).not.toContain('may be ahead');
+        expect(earlier).toContain('it may be ahead of turn 1.');
+        expect(same).not.toContain('plan_read');
     });
 
     test('a fork into another CLI reads as much of the conversation as the window of its model allows', async () => {

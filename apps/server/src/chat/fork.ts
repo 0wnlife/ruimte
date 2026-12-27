@@ -116,6 +116,8 @@ export interface ChatForkDeps {
     restoreTree(cwd: string, tree: string): Promise<void>;
     writeRecord(chatId: string, info: ChatInfo, items: ChatItem[], preambles: string[], options: { historyOwed: boolean }): Promise<void>;
     deleteRecord(chatId: string): Promise<void>;
+    /* Whether a plan of the chat has open steps, which a CLI that reads the conversation as text has to be told of. */
+    keepsOpenPlan(chatId: string): Promise<boolean>;
     /* Gives the fork what the original keeps beside its record (plans, bookmarks, visuals, the images its agent attached); `deleteRecord` takes it back. */
     copySidecars(fromChatId: string, toChatId: string, kept: ForkKept): Promise<void>;
     newSessionId(): string;
@@ -473,7 +475,8 @@ export async function forkChat(deps: ChatForkDeps, payload: ChatForkPayload, ope
                 totalTurns: cut.total,
                 at: now,
                 cwd,
-                worktree: files.kind === 'worktree' ? { branch: files.branch, afterTurn: files.afterTurn } : null
+                worktree: files.kind === 'worktree' ? { branch: files.branch, afterTurn: files.afterTurn } : null,
+                ...((await undo.guard(() => deps.keepsOpenPlan(payload.chatId))) ? { plan: { newer: !cut.last } } : {})
             },
             handoffBudget(start.contextWindow)
         );
@@ -913,6 +916,7 @@ export function chatForkDeps(wiring: {
         deleteRecord: async (chatId) => {
             await wiring.chats.core.deleteRecord(chatId);
         },
+        keepsOpenPlan: (chatId) => wiring.chats.keepsOpenPlan(chatId),
         copySidecars: (fromChatId, toChatId, kept) => wiring.chats.core.copySidecars(fromChatId, toChatId, kept),
         newSessionId: () => randomUUID(),
         now: () => Date.now(),

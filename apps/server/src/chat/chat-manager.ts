@@ -642,12 +642,18 @@ export class ChatManager {
         }
     }
 
-    /* A resumed agent that keeps a plan hears where to find it, since the restart may have cut it off in the middle of one. */
-    private async resumeWords(chatId: string): Promise<ResumeWords> {
-        const open = await (this.plans?.hasOpenSteps(chatId) ?? Promise.resolve(false)).catch((e: unknown) => {
+    /* False as well when its plans cannot be read, since neither a resume nor a fork stops on that. */
+    async keepsOpenPlan(chatId: string): Promise<boolean> {
+        return (this.plans?.hasOpenSteps(chatId) ?? Promise.resolve(false)).catch((e: unknown) => {
             console.error(`Reading the plans of chat ${chatId} failed:`, errorText(e));
             return false;
         });
+    }
+
+    /* A resumed agent that keeps a plan hears where to find it, since the restart may have cut it off in the middle of one. */
+    private async resumeWords(chatId: string): Promise<ResumeWords> {
+        const open = await this.keepsOpenPlan(chatId);
+
         return { prompt: RESUME_PROMPT, note: 'Resumed after the machine restarted', preamble: open ? PLAN_RESUME_PREAMBLE : null };
     }
 

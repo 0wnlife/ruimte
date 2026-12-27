@@ -16,7 +16,7 @@
 - Its record is written before its node, and its agent's note waits in `preambles`, never on the wire. Its lineage has `relation: 'fork'`, so ending, capping or orphaning the original never touches it. A fork and its original with no shared canvas read each other through that lineage (`apps/server/src/context/fork-origin.ts`).
 - A chat view forks into a chat view after it; a node forks into a node, or with `asView` into a view after its canvas.
 - A fork in a worktree puts its files to the turn's settled tree (`checkpointAfter`) only in its new worktree, never in a shared folder.
-- A fork into another CLI, or into an account without the original's transcripts, copies no conversation: it gets a handoff preamble (`handoff.ts`) and a mode no wider than the original's. A fork stays on the original's account unless it names another; another CLI starts on its default account.
+- A fork into another CLI, or into an account without the original's transcripts, copies no conversation: it gets a handoff preamble (`handoff.ts`), which names a plan with open steps the fork took along, and a mode no wider than the original's. A fork stays on the original's account unless it names another; another CLI starts on its default account.
 - A chat on a provider the machine no longer offers forks only as a handoff, which is how it goes on with another provider. A started chat has no other way to change provider.
 - A fork's summary is delivered through a `deliver-summary` entry, whose note id `summary-<turnId>` lands once.
 - A fork node deleted before anyone wrote in it takes its record and transcript copy along, never its worktree.

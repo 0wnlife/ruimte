@@ -63,6 +63,18 @@ describe('handoffText', () => {
         expect(text).not.toMatch(/[–—]/);
     });
 
+    test('a plan with open steps is named, with a warning when the cut is an earlier turn', () => {
+        expect(handoffText(sixTurns(10), meta).text).not.toContain('plan_read');
+
+        const last = handoffText(sixTurns(10), { ...meta, plan: { newer: false } }).text;
+        expect(last).toContain('read it with plan_read and go on with it instead of making a new one.');
+        expect(last).not.toContain('may be ahead of turn');
+
+        const earlier = handoffText(sixTurns(10), { ...meta, turnNumber: 2, plan: { newer: true } }).text;
+        expect(earlier).toContain('it may be ahead of turn 2.');
+        expect(earlier.indexOf('plan_read')).toBeLessThan(earlier.indexOf('---'));
+    });
+
     test('a conversation from another machine names it and says nothing about reading the original', () => {
         const { text } = handoffText(sixTurns(10), { ...meta, cwd: '/Users/b/lexer', remote: { machine: 'Studio' } });
         expect(text).toStartWith(
