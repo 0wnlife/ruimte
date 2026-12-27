@@ -43260,6 +43260,9 @@
         "type": "string",
         "maxLength": 64
       },
+      "clientInBackground": {
+        "type": "boolean"
+      },
       "clientFeatures": {
         "maxItems": 32,
         "type": "array",

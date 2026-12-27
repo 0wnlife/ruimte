@@ -49,6 +49,17 @@ private func event(_ name: String) -> String {
                 ]))
     }
 
+    @Test func startSaysThatNobodyLooksAtTheApp() throws {
+        var sent: [String] = []
+        let gate = ProtocolGate(
+            send: { sent.append($0) }, open: { _ in }, message: { _ in }, refuse: { _ in },
+            identity: ClientIdentity(inBackground: true))
+        gate.start()
+        let text = try #require(sent.first)
+        let payload = try JSONValue.decode(Data(text.utf8))["payload"]
+        #expect(payload?["clientInBackground"] == .bool(true))
+    }
+
     @Test func startLeavesOutWhatIsUnknown() throws {
         var sent: [String] = []
         let gate = ProtocolGate(

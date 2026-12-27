@@ -99,6 +99,8 @@ export const EndpointInfoPayloadSchema = z.object({
     clientOs: z.string().max(64).optional(),
     clientOsVersion: z.string().max(64).optional(),
     clientDevice: z.string().max(64).optional(),
+    /* Set by an app that connects while nobody looks at it, such as a phone that refreshes a widget. */
+    clientInBackground: z.boolean().optional(),
     /*
      * What the app reads beyond the wire it shipped with, the reverse of `features`. `tolerantWire`: it keeps a chat
      * item, union member, list element or state word it does not know in its place instead of refusing the answer.
