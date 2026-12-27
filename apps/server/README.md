@@ -230,6 +230,7 @@ $RUIMTE_HOME/
   checkpoints/<repo>-<hash>.index  0700, the private git index a turn's checkpoint is written through
   provenance/<projectId>/<hash>.json
                                    0700, which chat wrote which lines of a file
+  commit-chats/<repo>-<hash>.json  0700, which chat and turn a commit of a repository came from
   computer-use/                    0700, shared with the computer use helper
     settings.json                  whether computer use is on, and the language it speaks
     grants.json                    apps let in for always, and apps seen running shells
@@ -618,6 +619,8 @@ Joining an account cuts off clients another account let in; leaving cuts off eve
 Which chat wrote which lines of a file, for the editor's gutter (`src/provenance/CLAUDE.md`). Each file has a record in `$RUIMTE_HOME/provenance/<projectId>/<hash of the path>.json`: line hashes as last read, and per run the chat, turn, provider, time, the first 400 characters of the prompt, the lines (`start`, `end`, one-based inclusive), the replaced lines (`before`), a review state (`pending`, `kept`, `undone`) and `via`.
 
 `provenance.read { projectId, path }` answers `{ mtime, lines, runs }` mapped onto the text on disk. `provenance.files { projectId, paths }` answers, for up to 1000 changed files, the chats that still have lines in each: the turn that wrote last, how many changes and how many of those nobody reviewed, and `via`, which is `checkpoint` when the CLI reported none of them. A file without a chat is left out. `provenance.review { projectId, path, runIds, state }` sets a review state. All refuse a path outside the project or under `$RUIMTE_HOME`. `provenance.changed` goes to the project's clients on a write, a review change and a turn's end. No tool reaches it and no setting turns it off.
+
+A line's provenance ends with the commit that holds it. From there `$RUIMTE_HOME/commit-chats` says which chat a commit came from: per hash the chats with their title, provider, turn and the start of its prompt, `certain`, who opened the chat, and the branch of the worktree it was merged from. A commit in the git panel, a worktree merge and a turn in which HEAD moved write it. `provenance.commits { cwd, hashes }` answers it for up to 500 commits, with each chat's title as it is now and `deleted` for a chat this machine no longer has. A commit without a chat is left out. `provenance.committed { projectId, hashes }` goes to the clients of that chat's project when commits were noted.
 
 ## Git
 

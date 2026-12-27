@@ -82,6 +82,7 @@ async function setup(options: { project?: boolean; git?: boolean; open?: (repo: 
         home,
         locate: () => (options.project === false ? null : { projectId: 'p1', folder: repo }),
         folderOf: (projectId) => (projectId === 'p1' ? repo : null),
+        projectIds: () => ['p1'],
         holders: () => ['client-1'],
         chat: () => chat,
         now: () => clock.now

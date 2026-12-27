@@ -79,6 +79,27 @@ const WOULD_OVERWRITE = /would be overwritten by merge|commit your changes or st
 /* What git exits with over an option it does not know, as one before 2.38 does over `merge-tree --write-tree`. */
 const GIT_USAGE_CODE = 129;
 
+/* A merge that ran, for whoever notes where the commits came from. */
+export interface MergedWorktree {
+    main: string;
+    /* The checkout it was merged in. */
+    cwd: string;
+    branch: string;
+    /* The node the worktree was made for. */
+    nodeId?: string;
+    strategy: WorktreeMergePayload['strategy'];
+    /* The target and the branch as they were when the merge began. */
+    before: string;
+    tip: string;
+}
+
+export interface MergeNotes {
+    /* Called before the worktree is removed; the merge goes on once it resolves, and it never rejects. */
+    done(merge: MergedWorktree): Promise<void>;
+    /* The merge waits in its target for a person. */
+    waits(merge: MergedWorktree): void;
+}
+
 export const STILL_WAITING = 'Still waiting on git. A hook or a prompt may be holding it up; cancel to stop it.';
 
 function plural(count: number, one: string, many: string): string {
@@ -102,12 +123,18 @@ export class WorktreeMerge {
     private readonly worktrees: Worktrees;
     private readonly agents: WorktreeAgents;
     private readonly waitNotice: number;
+    private notes: MergeNotes | null = null;
 
     /* `waitNotice` is the milliseconds a step runs before it says it is still waiting. */
     constructor(worktrees: Worktrees, agents: WorktreeAgents, options: { waitNotice?: number } = {}) {
         this.worktrees = worktrees;
         this.agents = agents;
         this.waitNotice = options.waitNotice ?? WAIT_NOTICE_MS;
+    }
+
+    /* Says who hears of every merge. */
+    provideNotes(notes: MergeNotes): void {
+        this.notes = notes;
     }
 
     /* Ends the git that runs now, and no step after it starts. */
@@ -298,6 +325,19 @@ export class WorktreeMerge {
         await carrySubmoduleCommits(main, entry.path, target.path, into, branch);
         // A count git cannot make throws: read as none, it would call a branch merged that never was.
         const ahead = Number.parseInt(await gitOrThrow(['rev-list', '--count', `refs/heads/${into}..refs/heads/${branch}`], main), 10);
+        const [before, tip] = await Promise.all([verifyRev(`refs/heads/${into}`, main), verifyRev(`refs/heads/${branch}`, main)]);
+        const merge =
+            before === null || tip === null
+                ? null
+                : {
+                      main,
+                      cwd: target.path,
+                      branch,
+                      strategy: payload.strategy,
+                      before,
+                      tip,
+                      ...(record?.nodeId === undefined ? {} : { nodeId: record.nodeId })
+                  };
         const base: WorktreeMergeResult = { actionId: payload.actionId, summary: '', output: '', cwd: target.path, into };
         let summary: string;
         let squashed = false;
@@ -377,6 +417,9 @@ export class WorktreeMerge {
                     output: output.join('\n').trim(),
                     conflicts
                 };
+                if (merge !== null) {
+                    this.notes?.waits(merge);
+                }
                 sink('failed', result.summary);
                 this.worktrees.announce(main);
                 return result;
@@ -398,6 +441,10 @@ export class WorktreeMerge {
                 countUsage('worktree.merges');
                 summary = `Merged ${branch} into ${into}.`;
             }
+        }
+
+        if (merge !== null && ahead > 0) {
+            await this.notes?.done(merge);
         }
 
         let removal: Pick<WorktreeMergeResult, 'removed' | 'branchDeleted' | 'kept'> = {};

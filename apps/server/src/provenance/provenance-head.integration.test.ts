@@ -62,6 +62,7 @@ async function setup(withHeads = true) {
         home,
         locate: () => ({ projectId: 'p1', folder: repo }),
         folderOf: () => repo,
+        projectIds: () => ['p1'],
         holders: () => [],
         chat: () => chat
     });

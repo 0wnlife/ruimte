@@ -67,11 +67,24 @@ export interface ProvenanceChat {
     promptOf(turnId: string): string | null;
 }
 
+/* A chat with uncommitted lines in a file, with the turn that wrote there last. */
+export interface FileWriter {
+    chatId: string;
+    turnId: string;
+    turn?: number;
+    prompt: string;
+    at: number;
+    /* False when the CLI reported none of its writes to the file, so that it wrote there is a guess. */
+    reported: boolean;
+}
+
 interface ProvenanceOptions {
     home: string;
     /* The project a chat belongs to and the folder it is in; null for a chat no project places. */
     locate(chatId: string): { projectId: string; folder: string } | null;
     folderOf(projectId: string): string | null;
+    /* The projects this machine has open. */
+    projectIds(): string[];
     chat(chatId: string): ProvenanceChat | null;
     /* The clients that have the project open, which is who hears a change. */
     holders(projectId: string): string[];
@@ -103,6 +116,14 @@ function remember(seen: Set<string>, key: string): boolean {
 
 function isGone(e: unknown): boolean {
     return hasErrorCode(e, 'ENOENT', 'ENOTDIR');
+}
+
+function writersIn(runs: readonly ProvenanceRun[]): FileWriter[] {
+    return chatsOfRuns(runs).map(({ chatId, turnId, turn, via }) => {
+        const latest = runs.filter((run) => run.chatId === chatId && run.turnId === turnId).reduce((left, right) => (right.at > left.at ? right : left));
+
+        return { chatId, turnId, ...(turn === undefined ? {} : { turn }), prompt: latest.promptExcerpt, at: latest.at, reported: via === 'tool' };
+    });
 }
 
 /* Null for a file that has no lines to note: gone, too large or binary. One that cannot be read right now throws, since its record must stay. */
@@ -215,6 +236,40 @@ export class ProvenanceService {
         });
 
         return files.filter((file) => file.chats.length > 0);
+    }
+
+    /*
+     * The chats with uncommitted lines in these files of a checkout, whichever project they are of. Null when no project
+     * folder holds any of the checkout, as for a worktree, whose files have no records.
+     */
+    async writersOf(root: string, files: readonly string[]): Promise<Map<string, FileWriter[]> | null> {
+        const writers = new Map<string, FileWriter[]>();
+        const real = await realOrSelf(root);
+        let covered = false;
+
+        for (const projectId of this.options.projectIds()) {
+            const folder = this.options.folderOf(projectId);
+            const realFolder = folder === null ? null : await realOrSelf(folder);
+
+            if (folder === null || realFolder === null || (!isWithin(realFolder, real) && !isWithin(real, realFolder))) {
+                continue;
+            }
+
+            covered = true;
+
+            const inside = new Map(
+                files.filter((file) => isWithin(realFolder, join(real, file))).map((file) => [join(folder, relative(realFolder, join(real, file))), file])
+            );
+
+            await mapLimited(await this.store.recorded(projectId, [...inside.keys()]), PARALLEL_FILES, async (path) => {
+                const file = inside.get(path)!;
+                const { runs } = await this.read(projectId, path);
+
+                writers.set(file, [...(writers.get(file) ?? []), ...writersIn(runs)]);
+            });
+        }
+
+        return covered ? writers : null;
     }
 
     /* Sets what a person decided about runs; a run cut in pieces takes the state in every piece. */

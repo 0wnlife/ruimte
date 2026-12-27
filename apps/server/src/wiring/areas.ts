@@ -170,7 +170,7 @@ export function daemonAreas(input: AreaInput, later: AreaLater): Area[] {
         databaseArea({ service: databases.service, connections: databases.connections, agents: databases.agents, sql: databases.sqlAnalysis }),
         languageArea({ host: language.host }),
         editorAssistArea({ model: language.editorAssist }),
-        provenanceArea({ provenance: language.provenance, machineHome: machine.machineHome }),
+        provenanceArea({ provenance: language.provenance, origins: language.origins, machineHome: machine.machineHome }),
         fsArea(fsDeps(input)),
         archiveArea(archiveDeps(input)),
         bytesArea(bytesDeps(input)),

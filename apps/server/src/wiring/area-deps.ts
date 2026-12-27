@@ -325,7 +325,7 @@ export function designDeps({ projects }: AreaInput): DesignDeps {
     };
 }
 
-export function gitDeps({ machine, providers, projects, git, agents }: AreaInput): GitDeps {
+export function gitDeps({ machine, providers, projects, git, agents, language }: AreaInput): GitDeps {
     const store = projects.store;
 
     return {
@@ -333,6 +333,7 @@ export function gitDeps({ machine, providers, projects, git, agents }: AreaInput
         sets: git.sets,
         tests: git.tests,
         merges: git.merges,
+        origins: language.origins,
         statuses: git.statuses,
         providers: providers.providers,
         machineHome: machine.machineHome,
