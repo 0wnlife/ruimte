@@ -46,6 +46,12 @@ describe('what an agent did in the apps of a Mac', () => {
         expect(appsOf(computerActions(steps))).toEqual([{ name: 'Rekenmachine', bundleId: 'com.apple.calculator' }]);
     });
 
+    test('names an app asked for by its bundle id before the Mac answers', () => {
+        const steps = [call('computer_open', { app: 'com.apple.Chess' }, 'refused helper-failed: no socket', 'error')];
+        expect(told(steps)).toEqual([['open', 'Chess', 'Chess', 'failed']]);
+        expect(appsOf(computerActions(steps))).toEqual([{ name: 'Chess', bundleId: 'com.apple.Chess' }]);
+    });
+
     test('never holds what was typed, whether the app names a field after it, the call failed or the keys spell it', () => {
         const secret = 'hunter2 is the word';
         const steps = [

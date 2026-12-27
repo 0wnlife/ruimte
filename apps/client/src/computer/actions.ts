@@ -81,6 +81,13 @@ function answeredName(lines: readonly string[][]): string | null {
 }
 
 /* Reads the calls in order, since a later one may name an element only by the number an earlier one gave it. */
+/* Until the Mac answers, an app asked for by its bundle id goes by the last word of it. */
+function appAskedFor(name: string): ComputerApp {
+    const word = /^[\w-]+(?:\.[\w-]+)+\.([\w-]+)$/.exec(name)?.[1];
+
+    return word === undefined ? { name, bundleId: null } : { name: word, bundleId: name };
+}
+
 class RunReader {
     private readonly apps = new Map<string, ComputerApp>();
     /* What the agent calls an app, by the name the Mac answered with: "Calculator" is "Rekenmachine" on a Dutch one. */
@@ -136,7 +143,7 @@ class RunReader {
         const asked = textOf(input.app);
         const name = answeredName(lines) ?? (asked === null ? null : (this.names.get(asked.toLowerCase()) ?? asked));
 
-        return name === null ? null : (this.apps.get(name.toLowerCase()) ?? { name, bundleId: null });
+        return name === null ? null : (this.apps.get(name.toLowerCase()) ?? appAskedFor(name));
     }
 
     private objectOf(call: Call, verb: ComputerVerb, app: ComputerApp | null, lines: readonly string[][]): string | null {
