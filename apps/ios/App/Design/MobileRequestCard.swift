@@ -37,6 +37,8 @@ struct MobileRequestCard<Accessory: View, Content: View>: View {
             if highlighted {
                 RoundedRectangle(cornerRadius: MobileMetrics.cardRadius)
                     .strokeBorder(MobileStyle.statusNeedsYou.opacity(0.7), lineWidth: 1)
+                    // The margin `mobileCard` puts around the panel.
+                    .padding(.horizontal, MobileSpacing.cardPadding)
             }
         }
         .accessibilityElement(children: .contain)
