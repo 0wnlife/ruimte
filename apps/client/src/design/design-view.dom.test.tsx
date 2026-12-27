@@ -158,7 +158,7 @@ describe('a design view', () => {
         machine.answer('fs.read', () => ({ kind: 'too-large' as const, size: 17 * 1024 * 1024, mtime: 300 }));
         await remount();
 
-        await until(() => mounted.host.textContent?.includes('a page holds at most') === true);
+        await until(() => mounted.host.textContent?.includes('The limit is') === true);
 
         expect(mounted.host.textContent).toContain('Could not show 2a Dense.html');
     });
@@ -379,7 +379,7 @@ describe('a design view on a machine that builds its pages', () => {
         machine.answer('design.page', ({ file }) => ({ kind: 'too-large' as const, name: file, size: 17 * 1024 * 1024, limit: 16 * 1024 * 1024 }));
         await showAgain();
 
-        await until(() => mounted.host.textContent?.includes('a page holds at most') === true);
+        await until(() => mounted.host.textContent?.includes('The limit is') === true);
 
         expect(mounted.host.textContent).toContain('Could not show 2a Dense.html');
         expect(machine.requests('bytes.read')).toEqual([]);

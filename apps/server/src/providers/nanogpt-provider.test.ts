@@ -155,7 +155,7 @@ describe('a NanoGPT chat', () => {
 
     describe('a 429', () => {
         const refused = () => new Response('', { status: 429 });
-        const RATE_LIMITED = 'NanoGPT reached a limit. Wait a moment and try again. You were not charged extra.';
+        const RATE_LIMITED = 'NanoGPT reached a limit. Try again in a moment. You were not charged extra.';
 
         async function endOf(usage: () => Response) {
             const chat = await rig([refused], { usage });

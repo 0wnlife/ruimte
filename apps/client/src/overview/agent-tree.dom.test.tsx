@@ -134,7 +134,7 @@ describe('the agents of a chat and what they cost', () => {
         expect(line('Check the versions').textContent).toContain('1.2M tokens');
         expect(line('Test on Linux').textContent).toContain('Unknown');
         expect(tree()!.textContent).toContain('4 agents · ≈ $9.10 and up · 1 agent without a price · Cost of 1 agent unknown');
-        expect(tree()!.textContent).toContain('On a subscription you do not pay this amount.');
+        expect(tree()!.textContent).toContain('With a subscription you do not pay this.');
         expect(machine.requests('agent.usage')).toEqual([{ nodeId: LEAD.id }]);
     });
 
@@ -228,7 +228,7 @@ describe('the agents of a chat and what they cost', () => {
         await openTree();
 
         expect(lines()).toHaveLength(5);
-        expect(tree()!.textContent).toContain('This machine cannot say what a chat cost. Update Ruimte on it.');
+        expect(tree()!.textContent).toContain('Update Ruimte on this machine to see what a chat cost.');
         expect(tree()!.textContent).not.toContain('≈');
         expect(machine.requests('agent.usage')).toEqual([]);
     });

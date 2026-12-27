@@ -511,7 +511,7 @@ export class LaunchRunner {
             });
 
             if (!approved) {
-                throw new LaunchError('launch-changed', 'What this launch runs changed while you approved it, so nothing started; start it again');
+                throw new LaunchError('launch-changed', 'This launch changed while you approved it, so nothing started. Start it again');
             }
         } catch (e) {
             answered?.(null);

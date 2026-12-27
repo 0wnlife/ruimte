@@ -110,7 +110,7 @@ describe('forking a chat', () => {
     test('a folder without a repository says so and offers no worktree', async () => {
         fork.here.answer('chat.forkInfo', () => ({ repository: false, branches: [], branch: null, filesAfterTurn: false }));
         await openDialog();
-        await until(() => dialog()?.textContent?.includes('This folder is not a git repository') === true);
+        await until(() => dialog()?.textContent?.includes('Not a git repository') === true);
         expect(dialog()?.textContent).not.toContain('Work in a git worktree');
     });
 
@@ -119,9 +119,9 @@ describe('forking a chat', () => {
             throw new TransportError('timeout', 'The machine did not answer');
         });
         await openDialog();
-        await until(() => dialog()?.textContent?.includes('Could not look at the folder') === true);
+        await until(() => dialog()?.textContent?.includes('Could not read the folder') === true);
         expect(dialog()?.textContent).toContain('The machine did not answer');
-        expect(dialog()?.textContent).not.toContain('not a git repository');
+        expect(dialog()?.textContent).not.toContain('Not a git repository');
         expect(dialog()?.textContent).not.toContain('Work in a git worktree');
 
         await clickOn(dialogButton('Fork'));
@@ -202,7 +202,7 @@ describe('forking a chat to another machine', () => {
     ])('a folder that %s sends nothing in its place, and the dialog says so', async (_case, cwd, statuses) => {
         await workIn(cwd, { [PROJECT]: { root: PROJECT, files: [{ path: 'other.ts' }] as never }, ...statuses });
         await openCheckoutDialog();
-        await until(() => dialog()?.textContent?.includes(`The chat works in ${cwd}, which cannot be sent.`) === true);
+        await until(() => dialog()?.textContent?.includes(`The files in ${cwd} cannot come along.`) === true);
         expect(dialog()?.textContent).not.toContain('Your files here');
         await clickOn(dialogButton('Create'));
 

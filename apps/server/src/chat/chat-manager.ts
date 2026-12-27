@@ -363,7 +363,7 @@ export class ChatManager {
         this.facts.projectAccount(chatId, kind, account);
         this.core.requireAccount(kind, account);
         if (session.info.activeTurnId !== null) {
-            throw new ChatError('chat-busy', 'The chat is working on a turn; go on under another account once it ends');
+            throw new ChatError('chat-busy', 'The chat is working. Switch accounts when this turn ends');
         }
         const turn = limitedTurn(session.thread.list());
         if (turn === null) {
@@ -391,7 +391,7 @@ export class ChatManager {
         }
         // Another account needs another CLI, and the one there is still runs work or waits on a request.
         if (session.replacementWouldWait) {
-            throw new ChatError('chat-busy', 'This chat still runs work in the background or waits on a request; go on under another account once that ends');
+            throw new ChatError('chat-busy', 'This chat still has background work or a question open. Switch accounts when that is done');
         }
         this.core.switchAccount(session, account);
         const { provider: kind, account: to } = session.info;

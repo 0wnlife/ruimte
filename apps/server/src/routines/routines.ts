@@ -375,7 +375,7 @@ export class Routines {
         const document = await this.deps.store.fresh(projectId);
         const stored = this.find(document, routineId);
         if (digestOf(stored.routine) !== digest) {
-            throw new RoutineError('digest-stale', 'This routine changed since it was shown; look at it again before you approve it');
+            throw new RoutineError('digest-stale', 'This routine changed while you looked at it. Check it again before you approve');
         }
         await this.deps.approvals.approve(document.folder, approvalKey(routineId), digest);
         if (stored.local.declined !== undefined) {

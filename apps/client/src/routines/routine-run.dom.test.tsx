@@ -224,7 +224,7 @@ describe('what the form of a routine saves', () => {
 
         expect((await submit(form)).baseRev).toBe(4);
         await until(() => form.querySelector('[role="alert"]') !== null);
-        expect(form.querySelector('[role="alert"]')!.textContent).toContain('The routines changed elsewhere.');
+        expect(form.querySelector('[role="alert"]')!.textContent).toContain('This list changed elsewhere.');
 
         await clickOn(buttonWithText('Save anyway', form));
         await until(() => document.querySelector('form') === null);

@@ -90,7 +90,7 @@ test('a person has every account share one memory on the page of Claude Code, an
     shared = false;
     await openClaude();
     await until(() => memorySwitch() !== null);
-    expect(document.body.textContent).toContain('The other memories stay and come back when you turn this off.');
+    expect(document.body.textContent).toContain('When you turn this off, each account gets its own back.');
     expect(memorySwitch()!.getAttribute('aria-checked')).toBe('false');
 
     await clickOn(memorySwitch());

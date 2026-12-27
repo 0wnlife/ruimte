@@ -177,7 +177,7 @@ describe('Settings > Agents > Text model', () => {
 
     test('a choice whose CLI is gone says so instead of showing another CLI', async () => {
         await start({ provider: 'grok', model: null });
-        await until(() => document.body.textContent?.includes('is not available on this machine') === true);
+        await until(() => document.body.textContent?.includes('is not on this machine') === true);
 
         expect(pickerChip('Codex')).toBeNull();
         expect(mode('Choose')?.getAttribute('aria-checked')).toBe('true');

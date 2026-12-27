@@ -31,7 +31,7 @@ export function nanoHttpError(status: number): Error {
     }
 
     if (status === 429) {
-        return new Error('NanoGPT reached a limit. Wait a moment and try again. You were not charged extra.');
+        return new Error('NanoGPT reached a limit. Try again in a moment. You were not charged extra.');
     }
 
     if (status === 402 || status === 403) {
@@ -53,7 +53,7 @@ export class NanoGptService extends KeyedApiService<NanoGptSettings, NanoModel> 
                 notLoaded: 'NanoGPT is not loaded on this machine.',
                 enterKey: 'Enter a NanoGPT API key.',
                 noModels: 'NanoGPT returned no models included in the subscription.',
-                unreadableKey: 'The NanoGPT credential could not be read and counts as missing'
+                unreadableKey: 'Could not read the NanoGPT API key. Enter it again'
             }
         });
     }

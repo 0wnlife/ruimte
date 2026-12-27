@@ -230,7 +230,7 @@ describe('the attention queue over all projects', () => {
         restHere();
         remoteInfos = [];
         await openAll();
-        await until(() => dialog().textContent?.includes('Nothing is waiting, and you have seen everything that finished.') === true);
+        await until(() => dialog().textContent?.includes('Nothing is waiting for you.') === true);
         expect(dialog().textContent).toContain('All open projects');
     });
 

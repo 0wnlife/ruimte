@@ -1470,7 +1470,7 @@ export class ComputerUse {
         const replaced = await this.helper.request(request, DoctorResultSchema, canSend);
 
         if (replaced.sessions === undefined) {
-            throw new HelperFailure('helper-invalid', 'Ruimte Computer Use is older than this Ruimte; install Ruimte again to update it');
+            throw new HelperFailure('helper-invalid', 'Ruimte Computer Use is out of date. Install Ruimte again to update it');
         }
 
         return replaced;

@@ -524,7 +524,7 @@ describe('the artifact view', () => {
 
     test('Copy to project refuses a name that is taken, beside the name', async () => {
         machine.answer('artifact.copyToProject', () => {
-            throw new TransportError('exists', 'That name exists in the project already. Ruimte never overwrites a file.');
+            throw new TransportError('exists', 'The project already has a file with that name. Choose another name.');
         });
         await openDependencies();
         await openMore();

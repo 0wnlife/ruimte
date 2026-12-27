@@ -183,7 +183,7 @@ describe('the card of what an agent does in the apps of a Mac', () => {
         expect(text()).toContain('Paused');
         await clickOn(buttonWithText('Resume', page.host)!);
         await atWork({}, 'takenOver');
-        expect(text()).toContain('You have control. The agent goes on 5 seconds after you leave the app.');
+        expect(text()).toContain('You have control. The agent continues 5 seconds after you leave the app.');
         expect(buttonWithText('Take over', page.host)).toBeNull();
         await clickOn(buttonWithText('Stop', page.host)!);
         await until(() => machine.requests('computer.control').length === 4);
@@ -256,7 +256,7 @@ describe('the card of what an agent does in the apps of a Mac', () => {
         await openChat([LOOK(), call('computer_state', { app: 'Mail' }, 'refused desktop-unavailable: The Mac is locked', 'error')], {
             frame: { locked: true, picture: null }
         });
-        await until(() => text().includes("The Mac is locked, so the agent can't use its apps."));
+        await until(() => text().includes('The Mac is locked, so the agent cannot use its apps.'));
     });
 
     test('keeps the actions and the buttons on a machine that sends no picture, and asks to update it', async () => {

@@ -87,7 +87,7 @@ describe('Settings > Agents > Computer use of an app that runs no machine', () =
             })
         );
         expect(everything()).toContain('Allow computer use on this Mac');
-        expect(everything()).toContain('Run a machine here first.');
+        expect(everything()).toContain('Run one here first.');
         const switchControl = document.querySelector<HTMLElement>('[role="switch"][aria-label="Allow computer use on this Mac"]');
         expect(switchControl).not.toBeNull();
         expect(switchControl?.getAttribute('aria-checked')).toBe('false');
