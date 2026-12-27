@@ -4,7 +4,7 @@ import { splitLines } from '@adecore/merge';
 import type { ChatToolItem } from '@ruimte/contracts';
 import type { WriteSignature } from './runs.ts';
 
-interface ToolWrite {
+export interface ToolWrite {
     path: string;
     signature: WriteSignature;
 }

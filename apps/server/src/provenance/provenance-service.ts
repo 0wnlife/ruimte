@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { readFile, stat } from 'node:fs/promises';
-import { dirname, join, relative } from 'node:path';
+import { basename, dirname, join, relative } from 'node:path';
 import { CodedError } from '@adecore/agents';
 import type { AgentEvent } from '@adecore/agents/host';
 import { splitLines } from '@adecore/merge';
@@ -18,7 +18,7 @@ import {
     type ProvenanceRun
 } from '@ruimte/contracts';
 import { ClientSinks } from '../client-sinks.ts';
-import { realOrSelf } from '../disk/real-path.ts';
+import { realOfNearest, realOrSelf } from '../disk/real-path.ts';
 import { errorText } from '../error-text.ts';
 import { repositoryRoot } from '../git/run.ts';
 import { mapLimited } from '../map-limited.ts';
@@ -38,9 +38,22 @@ import {
     type FileRecord,
     type WriteSignature
 } from './runs.ts';
-import { toolWrites } from './tool-writes.ts';
+import { toolWrites, type ToolWrite } from './tool-writes.ts';
 
 class ProvenanceError extends CodedError<'forbidden'> {}
+
+/* A written path as the project spells it, null for one outside the folder. An agent may report the real path of a project opened through a symlink. */
+async function pathInProject(folder: string, path: string): Promise<string | null> {
+    if (isWithin(folder, path)) {
+        return path;
+    }
+
+    // Only the folder of the file is resolved: git, and so a checkpoint, names a symlink by itself and not by what it points at.
+    const [realFolder, directory] = await Promise.all([realOrSelf(folder), realOfNearest(dirname(path))]);
+    const real = join(directory, basename(path));
+
+    return isWithin(realFolder, real) ? join(folder, relative(realFolder, real)) : null;
+}
 
 /* Runs older than this are dropped; whoever wrote the lines is in the history of the checkout by then. */
 const MAX_AGE_MS = 30 * 24 * 60 * 60 * 1000;
@@ -156,6 +169,7 @@ export class ProvenanceService {
     private readonly repositoryOf: (directory: string) => Promise<string | null>;
     private readonly sinks = new ClientSinks();
     private readonly writes = new KeyedSerializer();
+    private readonly arrivals = new KeyedSerializer();
     private readonly pending = new Set<Promise<unknown>>();
     private readonly seenTools = new Set<string>();
     private readonly seenTurns = new Set<string>();
@@ -185,7 +199,7 @@ export class ProvenanceService {
         if (item.kind === 'tool') {
             this.toolItem(chatId, item);
         } else if (item.kind === 'turn') {
-            this.turnItem(chatId, item);
+            this.arrive(chatId, () => this.turnItem(chatId, item));
         }
     }
 
@@ -343,11 +357,39 @@ export class ProvenanceService {
         if (place === null || chat === null) {
             return;
         }
-        const writes = toolWrites(item, chat.cwd).filter((write) => isWithin(place.folder, write.path));
+        const { turnId } = item;
+        const reported = toolWrites(item, chat.cwd);
+        if (reported.length === 0) {
+            return;
+        }
+        this.arrive(chatId, async () => {
+            const writes: ToolWrite[] = [];
+            for (const write of reported) {
+                const path = await pathInProject(place.folder, write.path);
+                if (path !== null) {
+                    writes.push({ ...write, path });
+                }
+            }
+            this.noteWrites(chatId, item, turnId, place, chat, writes);
+        });
+    }
+
+    /* Runs what the events of one chat ask for in the order they came, since finding where a write landed takes a moment. */
+    private arrive(chatId: string, work: () => void | Promise<void>): void {
+        void this.track(this.arrivals.run(chatId, async () => work())).catch((e: unknown) => this.fail(`what chat ${chatId} did`, e));
+    }
+
+    private noteWrites(
+        chatId: string,
+        item: ChatToolItem,
+        turnId: string,
+        place: { projectId: string },
+        chat: ProvenanceChat,
+        writes: readonly ToolWrite[]
+    ): void {
         if (writes.length === 0 || !remember(this.seenTools, `${chatId}\0${item.toolUseId}\0${item.state}`)) {
             return;
         }
-        const { turnId } = item;
         const turn = this.touched.get(`${chatId}\0${turnId}`) ?? { projectId: place.projectId, chatId, turnId, paths: new Set<string>() };
         this.touched.set(`${chatId}\0${turnId}`, turn);
         for (const write of writes) {

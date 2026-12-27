@@ -1,5 +1,5 @@
 import { afterAll, afterEach, beforeAll, describe, expect, spyOn, test } from 'bun:test';
-import { chmod, mkdir, mkdtemp, rm, symlink, unlink, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, realpath, rm, symlink, unlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { AgentEvent } from '@adecore/agents/host';
@@ -357,6 +357,49 @@ describe('a project opened through a symlink', () => {
 
         await gitIn(t.repo, ['commit', '--quiet', '--all', '--message', 'copy']);
         expect((await t.service.read('p1', path)).runs).toEqual([]);
+    });
+
+    test('takes an edit the agent reports under the real path as its own, under the path the project has', async () => {
+        const t = await setup({
+            open: async (repo, home) => {
+                await symlink(repo, join(home, 'linked'));
+
+                return join(home, 'linked');
+            }
+        });
+        const path = join(t.repo, 'score.ts');
+        const input = { file_path: await realpath(path), old_string: '    return list;', new_string: '    return [...list];' };
+        await t.startTurn('turn-1');
+        await t.write('score.ts', SCORE.replace('    return list;', '    return [...list];'));
+        t.tool('turn-1', 'Edit', input);
+        await t.endTurn('turn-1');
+        await t.service.idle();
+
+        const { runs } = await t.service.read('p1', path);
+
+        expect(spans(runs)).toEqual([[6, 6]]);
+        expect(runs[0]).toMatchObject({ via: 'tool', before: ['    return list;'] });
+        expect(t.heard.map((event) => event.payload)).toMatchObject([
+            { path, live: true },
+            { path, live: false }
+        ]);
+    });
+
+    test('leaves a file outside the real folder alone', async () => {
+        const t = await setup({
+            open: async (repo, home) => {
+                await mkdir(join(repo, 'app'));
+                await symlink(join(repo, 'app'), join(home, 'linked'));
+
+                return join(home, 'linked');
+            }
+        });
+        const outside = join(await realpath(t.repo), '..', 'score.ts');
+        await t.startTurn('turn-1');
+        t.tool('turn-1', 'Edit', { file_path: outside, old_string: '    return list;', new_string: '    return [...list];' });
+        await t.service.idle();
+
+        expect(t.heard).toEqual([]);
     });
 });
 
