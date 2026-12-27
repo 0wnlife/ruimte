@@ -31,6 +31,7 @@ Its files sit under `$RUIMTE_HOME/computer-use/` (mode `0700`):
 ```
 agent.sock        the socket, mode 0600
 overlay.json      the words of the overlay, written by the daemon
+moved-windows.json where the windows on the screen for agents stood
 screenshots/      window captures; one older than an hour goes at the next capture
 ```
 
@@ -83,14 +84,25 @@ The daemon tells the helper what it cannot see itself:
     "height": 640,
     "scale": 1,
     "still": false,
+    "agentScreen": true,
     "title": "Inbox",
     "cursor": { "x": 0.42, "y": 0.31, "state": "click" }
 }
 ```
 
-`cursor` is a fraction of the picture and absent while the cursor stands outside it. A caller that sends the last `stamp` as `since` gets no `image` when nothing changed. `scale` is how many pixels of the picture one point of the window takes. `still` says the app draws nothing new, as Chromium on a hidden Space. `state` is `none` without a window or a session and `locked` while the desktop is unavailable.
+`cursor` is a fraction of the picture and absent while the cursor stands outside it. A caller that sends the last `stamp` as `since` gets no `image` when nothing changed. `scale` is how many pixels of the picture one point of the window takes. `still` says the app draws nothing new, as Chromium on a hidden Space, and `agentScreen` that the window is on the screen for agents. `state` is `none` without a window or a session and `locked` while the desktop is unavailable.
 
 Nothing is captured unless somebody asks. `view` goes past the queue of the agent and does not keep its session alive. `icon` with a bundle id as `app` answers the app's icon as a base64 PNG in `image`, or null.
+
+### The screen for agents
+
+`open` with `agentScreen` sends an app it starts to a display without a panel (`AgentScreen.swift`, made in `Sources/VirtualDisplay` from private classes of CoreGraphics). Windows there stay visible to macOS while the person changes Space, so Chromium goes on drawing. `to-agent-screen` with `agent` sends the window that agent works in, and `close-agent-screen` brings all of them back. A failure has the code `agent-screen`; for `open` it is only a `note`, and the window stays with the person.
+
+- One display of 1920 by 1080 serves every agent. It exists from the first window until three seconds after the last one left.
+- It hangs off the bottom right corner of the rightmost screen, so the pointer does not slide onto it. The helper names the place of every real screen in the same change, and takes the display away again when one of them moved.
+- A later window of an app the agent started follows. macOS opens it on the person's screen first, so it shows there for a moment.
+- `moved-windows.json` holds where each window stood, written before it moves. A helper that starts puts back what an earlier run left. A window goes home when the session of its agent ends, at a take-over, when the person brings the app forward and when the helper quits. An app that hangs keeps its window there, and the helper tries again every five seconds.
+- `doctor` answers `agentScreen` with `available` and a `problem`: `shared-spaces` while "Displays have separate Spaces" is off, or `unsupported` when macOS lacks the classes.
 
 ## Grant the permissions
 

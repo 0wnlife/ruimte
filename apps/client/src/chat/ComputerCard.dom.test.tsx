@@ -192,6 +192,31 @@ describe('the card of what an agent does in the apps of a Mac', () => {
         );
     });
 
+    test('says the window is on the screen for agents, and brings it here', async () => {
+        installDesktop({ machine: machineBridge('local') });
+        restores.push(removeDesktop);
+        await openChat([LOOK()], { thisMachine: true, frame: { locked: false, picture: { ...PICTURE, agentScreen: true } } });
+        await atWork();
+        await until(() => text().includes('Agent screen'));
+        expect(buttonWithText('Take over', page.host)).toBeNull();
+        machine.answer('computer.control', () => useComputer.getState().statuses[currentEndpointId()]!);
+        await clickOn(buttonWithText('Bring here', page.host)!);
+        await until(() => machine.requests('computer.control').length === 1);
+        expect(machine.requests('computer.control')[0]).toEqual({ action: 'takeOver', nodeId: chatId });
+    });
+
+    test('offers the screen for agents for a window that stopped drawing, only while it is on', async () => {
+        await openChat([LOOK()], { frame: { locked: false, picture: { ...PICTURE, still: true } } });
+        await atWork({ agentScreen: { enabled: false, problem: null } });
+        await until(() => text().includes('The picture stands still'));
+        expect(buttonWithText('Move to agent screen', page.host)).toBeNull();
+        await atWork({ agentScreen: { enabled: true, problem: null } });
+        machine.answer('computer.control', () => useComputer.getState().statuses[currentEndpointId()]!);
+        await clickOn(buttonWithText('Move to agent screen', page.host)!);
+        await until(() => machine.requests('computer.control').length === 1);
+        expect(machine.requests('computer.control')[0]).toEqual({ action: 'toAgentScreen', nodeId: chatId });
+    });
+
     test('shrinks to its header while it needs a permission', async () => {
         await openChat([LOOK()]);
         const approval = {

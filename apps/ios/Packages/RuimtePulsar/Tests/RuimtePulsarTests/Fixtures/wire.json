@@ -178,6 +178,7 @@
     "computer.requestGrant",
     "computer.restart",
     "computer.revoke",
+    "computer.setAgentScreen",
     "computer.setEnabled",
     "computer.setLanguage",
     "computer.status",

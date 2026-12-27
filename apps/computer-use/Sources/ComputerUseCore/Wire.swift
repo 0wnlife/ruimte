@@ -65,6 +65,8 @@ public struct Request: Codable, Sendable {
     /// For `view`: how many pixels wide the picture may be, and the stamp of the one the caller already has.
     public var width: Double?
     public var since: String?
+    /// For `open`: an app this call starts goes to the agents' screen.
+    public var agentScreen: Bool?
 
     public init(command: String) {
         self.command = command

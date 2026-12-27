@@ -1,7 +1,7 @@
 import type { ToolRunCardProps, ToolRunStep } from '@adecore/agents-react';
 import { Button, Dialog, Icon, IconButton, useMeasuredWidth, useTickingText } from '@adecore/ui';
 import { formatClockDuration } from '@adecore/ui/format';
-import type { ComputerControlAction, ComputerFrame, ComputerSessionMode } from '@ruimte/contracts';
+import type { ComputerControlAction, ComputerFrame, ComputerPicture, ComputerSessionMode } from '@ruimte/contracts';
 import clsx from 'clsx';
 import {
     AppWindow,
@@ -273,11 +273,20 @@ function FinishedRun({ endpointId, steps, actions, expanded, onToggle }: Omit<Ac
     );
 }
 
-function Controls({ endpointId, chatId, mode, narrow }: { endpointId: string; chatId: string; mode: ComputerSessionMode; narrow: boolean }) {
+interface ControlsProps {
+    endpointId: string;
+    chatId: string;
+    mode: ComputerSessionMode;
+    /* The window stands on the screen for agents, whose own button brings it here. */
+    away: boolean;
+    narrow: boolean;
+}
+
+function Controls({ endpointId, chatId, mode, away, narrow }: ControlsProps) {
     const { t } = useTranslation('computer');
     const views = useMachineAnswers(endpointId, 'computer.frame');
     // Only here the window can come to the person, and `takeOver` came with the picture.
-    const offersTakeOver = mode !== 'takenOver' && views && isThisMachine(endpointId);
+    const offersTakeOver = mode !== 'takenOver' && !away && views && isThisMachine(endpointId);
     const press = (action: ComputerControlAction) => () => pressComputer(endpointId, chatId, action);
     const wide = narrow ? 'grow' : undefined;
 
@@ -306,13 +315,46 @@ function Controls({ endpointId, chatId, mode, narrow }: { endpointId: string; ch
     );
 }
 
+/* Where the window stands when the person does not see it there, and the way between that screen and theirs. */
+function AgentScreenPlace({ endpointId, chatId, picture }: { endpointId: string; chatId: string; picture: ComputerPicture }) {
+    const { t } = useTranslation('computer');
+    const offered = useComputer((s) => {
+        const screen = s.statuses[endpointId]?.agentScreen;
+
+        return screen?.enabled === true && screen.problem === null;
+    });
+
+    if (picture.agentScreen === true) {
+        return (
+            <>
+                <span className="shrink-0 text-text-faint">{t('card.agentScreen')}</span>
+                {isThisMachine(endpointId) && (
+                    <Button size="sm" variant="ghost" onClick={() => pressComputer(endpointId, chatId, 'takeOver')}>
+                        {t('card.bringHere')}
+                    </Button>
+                )}
+            </>
+        );
+    }
+
+    return offered && picture.still ? (
+        <Button size="sm" variant="ghost" onClick={() => pressComputer(endpointId, chatId, 'toAgentScreen')}>
+            {t('card.toAgentScreen')}
+        </Button>
+    ) : null;
+}
+
 /* The window under the header, with its title and a larger view of it. */
 function WindowPane({
+    endpointId,
+    chatId,
     frame,
     narrow,
     enlarged,
     onEnlarge
 }: {
+    endpointId: string;
+    chatId: string;
     frame: ComputerFrame | null;
     narrow: boolean;
     enlarged: boolean;
@@ -326,6 +368,7 @@ function WindowPane({
             <WindowStage frame={frame} closeUp={narrow} className={narrow ? 'h-52' : 'h-80'} />
             <div className="flex h-9 items-center gap-2 border-t border-border pr-1 pl-3 text-xs text-text-muted">
                 <span className="min-w-0 grow truncate">{title}</span>
+                {frame?.picture != null && !frame.locked && <AgentScreenPlace endpointId={endpointId} chatId={chatId} picture={frame.picture} />}
                 <IconButton icon={Maximize2} label={t('card.enlarge')} size="sm" disabled={frame?.picture == null} onClick={() => onEnlarge(true)} />
             </div>
             <Dialog.Root open={enlarged} onOpenChange={onEnlarge}>
@@ -417,7 +460,10 @@ export function ComputerCard({ scopeId: endpointId, chatId, steps, latest, expan
                   : session === 'takenOver'
                     ? t(narrow ? 'indicator.takenOver' : 'card.takenOver')
                     : step;
-    const controls = session === null ? null : <Controls endpointId={endpointId} chatId={chatId} mode={session} narrow={narrow} />;
+    const controls =
+        session === null ? null : (
+            <Controls endpointId={endpointId} chatId={chatId} mode={session} away={frame?.picture?.agentScreen === true} narrow={narrow} />
+        );
 
     return (
         <div
@@ -443,7 +489,9 @@ export function ComputerCard({ scopeId: endpointId, chatId, steps, latest, expan
             {place !== null && approval === null && <HeldApp endpointId={endpointId} app={appName} holder={place.holder} />}
             {!waits && (
                 <div className={clsx('flex border-t border-border', narrow ? 'flex-col' : 'items-stretch')}>
-                    {views && (session !== null || locked) && <WindowPane frame={frame} narrow={narrow} enlarged={enlarged} onEnlarge={setEnlarged} />}
+                    {views && (session !== null || locked) && (
+                        <WindowPane endpointId={endpointId} chatId={chatId} frame={frame} narrow={narrow} enlarged={enlarged} onEnlarge={setEnlarged} />
+                    )}
                     <div
                         className={clsx(
                             'min-w-0 overflow-y-auto px-3 py-2',

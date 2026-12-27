@@ -9,7 +9,7 @@ import Foundation
 enum WindowView {
     private static let widths: ClosedRange<CGFloat> = 160...1600
 
-    static func of(_ agent: Agent, chromium: [pid_t: ChromiumMode], width: Double?, since: String?) async -> [String: Any] {
+    static func of(_ agent: Agent, on screen: AgentScreen, chromium: [pid_t: ChromiumMode], width: Double?, since: String?) async -> [String: Any] {
         guard CGPreflightScreenCaptureAccess(),
               let window = agent.overlay.scenery?.window,
               let picture = try? await WindowCapture.picture(
@@ -33,6 +33,9 @@ enum WindowView {
             // Chromium draws nothing for a window on a Space nobody sees.
             "still": WindowCapture.window(id: window.id, pid: window.pid)?.onScreen != true && chromium[window.pid, default: .none] != .none,
         ]
+        if screen.holds(window.id) {
+            result["agentScreen"] = true
+        }
         if stamp != since {
             result["image"] = data.base64EncodedString()
         }

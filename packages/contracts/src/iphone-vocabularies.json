@@ -1014,6 +1014,8 @@
     "request.computer.requestGrant.result #/properties/sessions/items/properties/mode": ["paused", "running", "takenOver"],
     "request.computer.restart.result #/properties/session/anyOf/0/properties/mode": ["paused", "running", "takenOver"],
     "request.computer.restart.result #/properties/sessions/items/properties/mode": ["paused", "running", "takenOver"],
+    "request.computer.setAgentScreen.result #/properties/session/anyOf/0/properties/mode": ["paused", "running", "takenOver"],
+    "request.computer.setAgentScreen.result #/properties/sessions/items/properties/mode": ["paused", "running", "takenOver"],
     "request.computer.setEnabled.result #/properties/session/anyOf/0/properties/mode": ["paused", "running", "takenOver"],
     "request.computer.setEnabled.result #/properties/sessions/items/properties/mode": ["paused", "running", "takenOver"],
     "request.computer.status.result #/properties/session/anyOf/0/properties/mode": ["paused", "running", "takenOver"],

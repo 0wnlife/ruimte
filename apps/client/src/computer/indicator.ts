@@ -4,8 +4,8 @@ import { useComputer } from '@/computer/computer';
 import { accentContrast, THEME_SURFACE } from '@/state/accent-contrast';
 import { isHexColor } from '@/state/palette';
 
-/* The items of the menu bar item; taking over by a button is the card's, which shows the window it brings. */
-export type IndicatorAction = Exclude<ComputerControlAction, 'takeOver'>;
+/* The items of the menu bar item; moving the window is the card's, which shows it. */
+export type IndicatorAction = Extract<ComputerControlAction, 'pause' | 'resume' | 'stop'>;
 
 interface IndicatorLook {
     // The color of the project while the agent acts, muted while the person holds it.

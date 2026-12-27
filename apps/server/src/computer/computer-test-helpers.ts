@@ -78,6 +78,8 @@ export class FakeHelper implements HelperTransport {
     sequence = false;
     instance?: string;
     desktop?: { token: string; unavailable: boolean };
+    // Whether the Mac can have a screen for agents; absent for a helper from before it.
+    agentScreen?: { available: boolean; problem?: string };
     sequenceStep: ((request: HelperRequest) => Promise<SequenceStepResult>) | null = null;
     // The grants macOS already showed its dialog for, which it shows once per app.
     readonly askedBefore = new Set<string>();
@@ -158,6 +160,7 @@ export class FakeHelper implements HelperTransport {
                     ready: this.accessibility && this.screenRecording,
                     ...(this.sequence ? { sequence: true } : {}),
                     ...(this.desktop ? { desktop: this.desktop } : {}),
+                    ...(this.agentScreen ? { agentScreen: this.agentScreen } : {}),
                     ...(this.outdated ? { session: NO_SESSION } : this.report),
                     ...(asks ? { asked: [grant] } : {})
                 }
@@ -168,6 +171,9 @@ export class FakeHelper implements HelperTransport {
         }
         if (request.command === 'presence') {
             return this.presence(request);
+        }
+        if (request.command === 'to-agent-screen' || request.command === 'close-agent-screen') {
+            return { ok: true, result: this.report };
         }
         if (request.command === 'view') {
             return { ok: true, result: this.view };

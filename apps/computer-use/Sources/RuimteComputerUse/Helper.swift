@@ -39,6 +39,7 @@ final class Helper {
     let gate = FrontGate()
     let bar = SessionBar()
     let windows = WindowKeeper()
+    let screen: AgentScreen
     /// The first handle an agent may give out per app. Shared, so a number never means another element to an agent
     /// whose session was dropped in between.
     private(set) var nextHandle: [pid_t: Int] = [:]
@@ -50,8 +51,15 @@ final class Helper {
 
     init(home: Home) {
         self.home = home
+        screen = AgentScreen(path: home.movedWindowsPath, windows: windows)
         AXUIElementSetMessagingTimeout(AXUIElementCreateSystemWide(), 1.5)
         observeDesktop()
+        windows.onAppear = { [weak self] pid in
+            self?.screen.windowAppeared(in: pid)
+        }
+        Task {
+            await screen.recover()
+        }
     }
 
     // A helper started after a switch may have missed the notification.
@@ -72,6 +80,7 @@ final class Helper {
         for agent in agents.values {
             agent.cancelAll()
         }
+        screen.leaveNow()
     }
 
     func handle(_ data: Data) async -> Data {
@@ -103,6 +112,7 @@ final class Helper {
             result["desktop"] = ["token": desktop.token, "unavailable": !desktopAvailable] as [String: Any]
             result["sequence"] = Agent.supportsSequence
             result["privateAPI"] = PrivateAPI.report
+            result["agentScreen"] = screen.report
             return Response.success(result)
         case "apps":
             do {
@@ -122,7 +132,22 @@ final class Helper {
             guard let agent = request.agent.flatMap({ agents[$0] }) else {
                 return Response.success(["state": "none"])
             }
-            return Response.success(await WindowView.of(agent, chromium: chromium, width: request.width, since: request.since))
+            return Response.success(await WindowView.of(agent, on: screen, chromium: chromium, width: request.width, since: request.since))
+        case "to-agent-screen":
+            guard desktopAvailable else {
+                return Response.failure(.desktopUnavailable)
+            }
+            do {
+                try await request.agent.flatMap { agents[$0] }?.moveToAgentScreen()
+                return Response.success(sessions(for: request))
+            } catch let error as AgentError {
+                return Response.failure(error)
+            } catch {
+                return Response.failure("\(error)")
+            }
+        case "close-agent-screen":
+            await screen.sendAllHome()
+            return Response.success([:])
         case "icon":
             return Response.success(["image": Targets.icon(of: request.app ?? "")?.base64EncodedString() ?? NSNull()] as [String: Any])
         case "quit":

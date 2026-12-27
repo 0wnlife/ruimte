@@ -14,6 +14,7 @@
 - The daemon rechecks the turn and app grant at the socket write and before returning the result. Only the initial status check can launch a helper for an agent call, and it replaces a running one that knows no `sessions`, left over from an update. A missing helper ends the action.
 - A change in the helper's desktop token or availability retires the turn, sequence references and remembered trees. The token stays between daemon and helper. A reported desktop change never authorizes a retry.
 - The card in a chat asks for its picture (`computer.frame`), again after each answer and never pushed: the helper films only the window an agent has now, and only while somebody looks. The picture is never stored or logged. Equal asks share one answer, and one with `since` gets no bytes while nothing changed.
+- The screen for agents (`computer.setAgentScreen`, off by default) is one display without a panel that the helper makes for all agents and that exists only while a window stands on it. `open` sends an app there only when it starts it; any other window goes only when a person presses for it (`toAgentScreen`). A window goes home at the end of its agent's session, at a take-over and when the switch goes off.
 - What the card says about each action the client reads from the stored tool calls (`apps/client/src/computer/actions.ts`). Typed text never shows there.
 - The tree an agent last saw lives in the daemon (`tree-diff.ts`) and also goes with the node or when computer use is turned off.
 

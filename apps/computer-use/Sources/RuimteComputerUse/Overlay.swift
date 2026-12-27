@@ -50,6 +50,8 @@ final class Overlay {
     /// Called when the person pauses, takes over or stops, with what an agent command answers from then on.
     var onInterrupt: ((AgentError) -> Void)?
     var onEnd: (() -> Void)?
+    /// Called when the person took the operated app, before its window comes to them.
+    var onWanted: (() async -> Void)?
     private(set) var spaceGeneration = 0
     private(set) var control = SessionControl()
     var tag = AgentTag()
@@ -313,6 +315,13 @@ final class Overlay {
         control.takeOver(at: now, because: refusal)
         onInterrupt?(refusal)
         render(animated: true)
+        personWantsWindow()
+    }
+
+    private func personWantsWindow() {
+        Task {
+            await onWanted?()
+        }
     }
 
     /// A take-over ends by itself once the person's mouse and keys rest, so a test they interrupted for a moment goes on.
@@ -347,6 +356,14 @@ final class Overlay {
         return (window, cursor.point)
     }
 
+    /// The element and the number of the window the agent works in.
+    var operated: (element: AXUIElement, window: StackedWindow)? {
+        guard control.isActive, let operatedWindow, let target = cursor.target else {
+            return nil
+        }
+        return (operatedWindow, target)
+    }
+
     /// Hands the window to the person who asked for it in Ruimte, where they may not even see it.
     private func bringToPerson() {
         keepFrontUntil = nil
@@ -358,6 +375,7 @@ final class Overlay {
             guard await AX.answers(operatedPid) else {
                 return
             }
+            await onWanted?()
             try? await Targets.activate(app, window: window)
         }
     }
@@ -442,6 +460,10 @@ final class Overlay {
                     return
                 }
                 let outcome = self.undoActivation()
+                if outcome != .restored, self.now > self.activationGrace {
+                    // Also while paused, when nothing takes over: the app in front must not have its window out of sight.
+                    self.personWantsWindow()
+                }
                 let consequence = ActivationUndo.consequence(of: outcome, inGrace: self.now <= self.activationGrace, acceptsTakeover: self.control.acceptsTakeover)
                 let refusal = ActivationUndo.refusal(operated: operatedName, person: self.personsApp?.localizedName ?? "the person's app")
                 switch consequence {

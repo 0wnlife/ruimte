@@ -1227,3 +1227,56 @@ describe('the picture of the window an agent works in', () => {
         expect(views(setup.helper)).toEqual([]);
     });
 });
+
+describe('the screen for agents', () => {
+    const sent = (helper: FakeHelper, command: string) => helper.requests.filter((request) => request.command === command);
+
+    test('takes the apps an agent opens only once a person turned it on, and gives their windows back when it goes off', async () => {
+        const setup = await computerSetup();
+        const { computer, helper } = setup;
+        helper.agentScreen = { available: true };
+        expect((await computer.refreshStatus()).agentScreen).toEqual({ enabled: false, problem: null });
+        await letIn(setup);
+        await computer.operate('chat-1', 'open', 'TextEdit', {});
+        expect(helper.acted.at(-1)?.agentScreen).toBeUndefined();
+
+        expect((await computer.setAgentScreen(true)).agentScreen).toEqual({ enabled: true, problem: null });
+        await computer.operate('chat-1', 'open', 'TextEdit', {});
+        expect(helper.acted.at(-1)).toMatchObject({ command: 'open', agentScreen: true });
+        expect(sent(helper, 'close-agent-screen')).toEqual([]);
+
+        expect((await computer.setAgentScreen(false)).agentScreen?.enabled).toBe(false);
+        expect(sent(helper, 'close-agent-screen')).toHaveLength(1);
+    });
+
+    test('takes the window of one agent, and none while it is off', async () => {
+        const setup = await computerSetup();
+        const { computer, helper } = setup;
+        helper.agentScreen = { available: true };
+        await letIn(setup);
+        await computer.control('toAgentScreen', 'chat-1');
+        expect(sent(helper, 'to-agent-screen')).toEqual([]);
+
+        await computer.setAgentScreen(true);
+        await computer.control('toAgentScreen');
+        expect(sent(helper, 'to-agent-screen')).toEqual([]);
+        await computer.control('toAgentScreen', 'chat-1');
+        expect(sent(helper, 'to-agent-screen').map(({ agent }) => agent)).toEqual(['chat-1']);
+    });
+
+    test('stays on when computer use goes off and on, and says why a Mac has none', async () => {
+        const { computer, helper } = await computerSetup();
+        helper.agentScreen = { available: false, problem: 'shared-spaces' };
+        await computer.setAgentScreen(true);
+        await computer.setEnabled(false, undefined);
+        helper.running = true;
+        expect((await computer.setEnabled(true, undefined)).agentScreen).toEqual({ enabled: true, problem: 'shared-spaces' });
+    });
+
+    test('is no part of the status of a helper from before it, which is asked nothing about it', async () => {
+        const { computer, helper } = await computerSetup();
+        await computer.setAgentScreen(true);
+        expect((await computer.setAgentScreen(false)).agentScreen).toBeUndefined();
+        expect(sent(helper, 'close-agent-screen')).toEqual([]);
+    });
+});

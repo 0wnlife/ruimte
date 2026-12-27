@@ -51,6 +51,8 @@ final class WindowKeeper {
     /// A window an app made gets a low number, and an app that never read out its windows has none to find.
     private nonisolated static let searchedElements: UInt64 = 1000
 
+    /// An app made or showed a window that was not here yet.
+    var onAppear: ((pid_t) -> Void)?
     private var watched: [pid_t: Watched] = [:]
     private var observers: [NSObjectProtocol] = []
 
@@ -91,6 +93,17 @@ final class WindowKeeper {
             .filter { AX.role($0) == kAXWindowRole && AX.attribute($0, kAXMinimizedAttribute) as? Bool == false }
     }
 
+    func element(_ number: CGWindowID, of pid: pid_t) -> AXUIElement? {
+        watched[pid]?.windows[number]
+    }
+
+    /// The windows and dialogs of an app that show somewhere now, by number.
+    func shown(of pid: pid_t) -> [(CGWindowID, AXUIElement)] {
+        (watched[pid]?.windows ?? [:]).sorted { $0.key < $1.key }.filter { number, element in
+            WindowCapture.window(id: number, pid: pid)?.onScreen == true && AX.role(element) == kAXWindowRole
+        }.map { ($0.key, $0.value) }
+    }
+
     private func forget(_ pid: pid_t?) {
         guard let pid, let entry = watched.removeValue(forKey: pid), let observer = entry.observer else {
             return
@@ -112,6 +125,9 @@ final class WindowKeeper {
         let found = await AX.offMain { Self.windows(of: pid, hidden: hidden.subtracting(known)) }
         // A window that closed keeps its number in the table until the app quits; its element no longer answers.
         watched[pid]?.windows.merge(found.mapValues(\.element)) { _, new in new }
+        if !known.isSuperset(of: found.keys) {
+            onAppear?(pid)
+        }
     }
 
     private static func hiddenNumbers(of pid: pid_t) -> Set<CGWindowID> {

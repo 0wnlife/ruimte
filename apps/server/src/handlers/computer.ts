@@ -26,6 +26,8 @@ function registerRequests(dispatcher: Dispatcher, { computer }: ComputerDeps): v
 
     dispatcher.register('computer.setEnabled', (payload) => computer.setEnabled(payload.enabled, payload.language));
 
+    dispatcher.register('computer.setAgentScreen', (payload) => computer.setAgentScreen(payload.enabled));
+
     dispatcher.register('computer.restart', () => computer.restart());
 
     dispatcher.register('computer.requestGrant', (payload) => computer.requestGrant(payload.grant));

@@ -19,6 +19,8 @@ type HelperCommand =
     | 'take-over'
     | 'clear-stop'
     | 'view'
+    | 'to-agent-screen'
+    | 'close-agent-screen'
     | 'icon'
     | 'sequence-step'
     | 'sequence-state'
@@ -89,6 +91,8 @@ export interface HelperRequest extends StateOptions {
     // For `view`: how many pixels wide, and the stamp of the picture the caller has.
     width?: number;
     since?: string;
+    // For `open`: an app this call starts goes to the screen for agents.
+    agentScreen?: boolean;
 }
 
 export const HelperReplySchema = z.union([
@@ -128,6 +132,7 @@ export const ViewResultSchema = z.union([
         height: z.number(),
         scale: z.number(),
         still: z.boolean(),
+        agentScreen: z.boolean().optional(),
         image: z.string().optional(),
         title: z.string().optional(),
         cursor: z.object({ x: z.number(), y: z.number(), state: z.string() }).optional()
@@ -135,6 +140,9 @@ export const ViewResultSchema = z.union([
     z.object({ state: z.enum(['none', 'locked']) })
 ]);
 export type ViewResult = z.infer<typeof ViewResultSchema>;
+
+/* What `close-agent-screen` answers once every window is back. */
+export const ClosedScreenSchema = z.object({});
 
 export const IconResultSchema = z.object({ image: z.string().nullable() });
 
@@ -144,6 +152,8 @@ export const DoctorResultSchema = HelperSessionsSchema.extend({
     ready: z.boolean(),
     sequence: z.boolean().optional(),
     desktop: z.object({ token: z.string().min(1), unavailable: z.boolean() }).optional(),
+    // Absent from a helper that knows no screen for agents.
+    agentScreen: z.object({ available: z.boolean(), problem: z.string().optional() }).optional(),
     // The grants macOS showed its own dialog for on this request.
     asked: z.array(z.string()).optional()
 });

@@ -29,6 +29,7 @@ import {
     ActionResultSchema,
     AppsResultSchema,
     DoctorResultSchema,
+    ClosedScreenSchema,
     IconResultSchema,
     PresenceResultSchema,
     PressResultSchema,
@@ -102,6 +103,15 @@ function notInSessionRefusal(): ComputerRefusal {
 function runningStatus(doctor: DoctorResult): ComputerUseStatus {
     return { enabled: true, present: true, running: true, accessibility: doctor.accessibility.granted, screenRecording: doctor.screenRecording.granted };
 }
+
+/* The helper's command for each press of a person. */
+const PRESSES = {
+    pause: 'pause',
+    resume: 'resume',
+    stop: 'stop',
+    takeOver: 'take-over',
+    toAgentScreen: 'to-agent-screen'
+} as const satisfies Record<ComputerControlAction, HelperRequest['command']>;
 
 const DOCTOR: HelperRequest = { command: 'doctor', prompt: false };
 
@@ -352,6 +362,7 @@ export class ComputerUse {
     private current: ComputerUseStatus;
     private publishedGrants = '';
     private sequenceCapable = false;
+    private screen: DoctorResult['agentScreen'];
     private desktop: DoctorResult['desktop'];
     private generation = 0;
     // How often the person stopped every agent at once, as this run of the helper counts it.
@@ -598,6 +609,17 @@ export class ComputerUse {
         return this.setStatus({ ...this.current, enabled: false, running: false });
     }
 
+    /* From the next app an agent opens on. Turning it off brings back every window that stands there. */
+    async setAgentScreen(enabled: boolean): Promise<ComputerUseStatus> {
+        await this.store.setAgentScreen(enabled);
+
+        if (!enabled && this.store.enabled && this.screen !== undefined) {
+            await this.helper.ask({ command: 'close-agent-screen' }, ClosedScreenSchema);
+        }
+
+        return this.setStatus(this.current);
+    }
+
     /* A person's interface language changed: the helper speaks it from its next action or presence on, since it reads the words again for each. */
     async setLanguage(language: string): Promise<void> {
         if (!this.store.enabled || language === this.store.language) {
@@ -662,13 +684,17 @@ export class ComputerUse {
             return this.current;
         }
 
+        if (action === 'toAgentScreen' && (session === null || !this.store.agentScreen)) {
+            return this.current;
+        }
+
         for (const pressed of session === null ? this.sessions.values() : [session]) {
             if (action !== 'resume' && pressed.turn) {
                 pressed.turn.reference = null;
             }
         }
 
-        const request: HelperRequest = { command: action === 'takeOver' ? 'take-over' : action };
+        const request: HelperRequest = { command: PRESSES[action] };
         const reply = session === null ? await this.helper.ask(request, PressResultSchema) : await session.ask(request, PressResultSchema);
         this.noteSessions(reply);
         return this.setStatus(this.current);
@@ -896,7 +922,8 @@ export class ComputerUse {
             desktopToken: turn.desktopToken,
             ...(command === 'wait' && input.timeout !== undefined ? { timeout: waitSliceS(input.timeout, started, this.now()) } : {}),
             command,
-            app: pid === null ? app.bundleId : String(pid)
+            app: pid === null ? app.bundleId : String(pid),
+            ...(command === 'open' && this.store.agentScreen ? { agentScreen: true } : {})
         };
 
         const expires = Math.min(started + CALL_BUDGET_MS, this.now() + answerWithinMs(request));
@@ -1511,6 +1538,11 @@ export class ComputerUse {
             delete next.waiting;
             delete next.waitingFor;
         }
+        if (this.screen !== undefined) {
+            next.agentScreen = { enabled: this.store.agentScreen, problem: this.screen.available ? null : (this.screen.problem ?? 'unsupported') };
+        } else {
+            delete next.agentScreen;
+        }
         if (JSON.stringify(next) !== JSON.stringify(this.current)) {
             this.current = next;
             this.sinks.emit({ event: 'computer.status', payload: next });
@@ -1565,6 +1597,7 @@ export class ComputerUse {
         }
 
         this.sequenceCapable = doctor?.ready === true && doctor.sequence === true;
+        this.screen = doctor?.agentScreen;
         this.noteSessions(doctor);
     }
 

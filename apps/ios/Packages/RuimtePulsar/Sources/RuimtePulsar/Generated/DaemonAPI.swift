@@ -99,6 +99,7 @@ public enum WireRequest: String, CaseIterable, Sendable {
     case `computerRequestGrant` = "computer.requestGrant"
     case `computerRestart` = "computer.restart"
     case `computerRevoke` = "computer.revoke"
+    case `computerSetAgentScreen` = "computer.setAgentScreen"
     case `computerSetEnabled` = "computer.setEnabled"
     case `computerSetLanguage` = "computer.setLanguage"
     case `computerStatus` = "computer.status"

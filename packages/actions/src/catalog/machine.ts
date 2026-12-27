@@ -667,7 +667,7 @@ export const MACHINE_ACTIONS = {
     'computer.control': {
         title: "Pause, resume or stop an agent's computer use",
         description:
-            "Pause an agent that operates an app on the Mac, let it go on, or stop it, as from Ruimte's menu bar item there. Without a node it is about every such agent.",
+            "Pause an agent that operates an app on the Mac, let it go on, or stop it, as from Ruimte's menu bar item there, or bring its window here or to the screen for agents. Without a node it is about every such agent.",
         effect: 'external',
         domain: 'machine',
         // The person's own hand on the menu bar item; an agent never lets itself go on.

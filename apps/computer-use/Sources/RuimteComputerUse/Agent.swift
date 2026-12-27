@@ -70,10 +70,16 @@ final class Agent {
         overlay = Overlay(id: id, configPath: helper.home.overlayConfigPath, bar: helper.bar)
         overlay.onEnd = { [weak self] in
             self?.releaseWindows()
+            Task {
+                await helper.screen.sendHome(of: id)
+            }
         }
         overlay.onInterrupt = { [weak self] _ in
             self?.sequence = nil
             self?.cancelAll()
+        }
+        overlay.onWanted = {
+            await helper.screen.sendHome(of: id)
         }
     }
 
@@ -96,6 +102,17 @@ final class Agent {
         if overlay.control.mode == .running {
             _ = try? overlay.presence("end", step: nil, ends: false)
         }
+    }
+
+    /// The person sends the window the agent works in to the agents' screen.
+    func moveToAgentScreen() async throws {
+        guard let (window, target) = overlay.operated else {
+            throw AgentError("the agent has no window to move", code: "agent-screen")
+        }
+        guard await AX.answers(target.pid) else {
+            throw AgentError("the app does not answer right now", code: "agent-screen")
+        }
+        try await helper.screen.host(AX.rootWindow(of: window), number: target.id, pid: target.pid, for: id)
     }
 
     func presence(_ request: Request) -> Data {

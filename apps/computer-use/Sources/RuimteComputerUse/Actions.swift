@@ -635,6 +635,14 @@ extension Agent {
         } else {
             notes.append("no window appeared within 5 seconds; the app may show one only after a menu command")
         }
+        if behind, launched, request.agentScreen == true {
+            do {
+                try await helper.screen.follow(app.processIdentifier, for: id)
+            } catch let error as AgentError {
+                notes.append("the window stayed on the person's screen: \(error.message)")
+            }
+            try checkSession(request)
+        }
         if behind && launched && Targets.frontmostPid() == app.processIdentifier {
             notes.append("the app came to the front by itself as it started")
         }

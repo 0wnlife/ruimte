@@ -54,6 +54,14 @@ export const ComputerUseStatusSchema = z.object({
                 holder: z.object({ nodeId: z.string(), title: z.string().nullable() }).nullable()
             })
         )
+        .optional(),
+    // The screen without a panel for the apps agents open; absent until the helper said whether this Mac can have one.
+    agentScreen: z
+        .object({
+            enabled: z.boolean(),
+            // Why this Mac has none: `shared-spaces` until its screens have separate Spaces, else `unsupported`. Null when it can.
+            problem: z.string().nullable()
+        })
         .optional()
 });
 export type ComputerUseStatus = z.infer<typeof ComputerUseStatusSchema>;
@@ -63,6 +71,9 @@ export const ComputerUseSetEnabledPayloadSchema = z.object({
     // The interface language of the client that turned it on, which the helper's pill then speaks.
     language: z.string().min(2).max(16).optional()
 });
+
+// Whether the apps an agent opens go to a screen of their own. Off by default; turning it off brings their windows back.
+export const ComputerSetAgentScreenPayloadSchema = z.object({ enabled: z.boolean() });
 
 // The interface language of a client changed; the machine's overlay speaks it from then on, while computer use is on.
 export const ComputerSetLanguagePayloadSchema = z.object({
@@ -85,10 +96,11 @@ export const ComputerRequestGrantResultSchema = ComputerUseStatusSchema.extend({
 export type ComputerRequestGrantResult = z.infer<typeof ComputerRequestGrantResultSchema>;
 
 /*
- * What a person presses on the node of an agent at work: the items of the helper's menu bar item, and
- * `takeOver`, which brings the agent's window to the person and came with `computer.frame`.
+ * What a person presses on the node of an agent at work: the items of the helper's menu bar item,
+ * `takeOver`, which brings the agent's window to the person and came with `computer.frame`, and
+ * `toAgentScreen`, which sends it to the screen for agents and came with `computer.setAgentScreen`.
  */
-export const ComputerControlActionSchema = z.enum(['pause', 'resume', 'stop', 'takeOver']);
+export const ComputerControlActionSchema = z.enum(['pause', 'resume', 'stop', 'takeOver', 'toAgentScreen']);
 export type ComputerControlAction = z.infer<typeof ComputerControlActionSchema>;
 
 export const ComputerControlPayloadSchema = z.object({
@@ -120,7 +132,9 @@ export const ComputerPictureSchema = z.object({
     // The agent's cursor as fractions of the picture, with what it shows; null while it stands outside the window.
     cursor: z.object({ x: z.number(), y: z.number(), state: z.string() }).nullable(),
     // The app draws nothing new where its window is now, so the picture may be old.
-    still: z.boolean()
+    still: z.boolean(),
+    // The window stands on the screen for agents, where the person does not see it.
+    agentScreen: z.boolean().optional()
 });
 export type ComputerPicture = z.infer<typeof ComputerPictureSchema>;
 
@@ -228,6 +242,7 @@ export const ComputerRevokeResultSchema = z.object({
 export const COMPUTER_REQUEST_SCHEMAS = {
     'computer.status': { payload: EmptySchema, result: ComputerUseStatusSchema },
     'computer.setEnabled': { payload: ComputerUseSetEnabledPayloadSchema, result: ComputerUseStatusSchema },
+    'computer.setAgentScreen': { payload: ComputerSetAgentScreenPayloadSchema, result: ComputerUseStatusSchema },
     'computer.approvals': { payload: EmptySchema, result: ComputerApprovalsSchema },
     'computer.answer': { payload: ComputerAnswerPayloadSchema, result: ComputerAnswerResultSchema },
     // Quits the helper and starts it again, which is when macOS applies a Screen Recording grant.
