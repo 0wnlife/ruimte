@@ -15,7 +15,7 @@ import { snoozeOf, useSnoozes } from '@/state/snooze';
 import { useTasks } from '@/state/tasks';
 import { useWaitingSince, waitDetailsOf } from '@/state/waiting';
 import { machineTransport } from '@/transport/index';
-import { placeSeparators, sidebarProjectKey, useSidebarMachines, useSidebarProjects, type SeparatorPlaces } from '../project/sidebar-projects';
+import { placeSeparators, sidebarProjectKey, useSidebarMachines, useSidebarProjects, withNewProjects, type SeparatorPlaces } from '../project/sidebar-projects';
 import { withChats, type SidebarGroup, type SidebarNode, type SidebarProject } from '../surface/sidebar-rows';
 import { sidebarSelection } from './sidebar-selection';
 import { subagentsUnder } from './subagents';
@@ -171,7 +171,11 @@ export function useSidebarGroups(enabled: boolean, active: SidebarProject, expan
             added.sort((a, b) => b.summary.lastOpenedAt - a.summary.lastOpenedAt);
         }
         // The keys of projects not on screen stay, so a project that opens again takes its old place.
-        const nextOrder = [...order, ...added.map((group) => group.key)];
+        const nextOrder = withNewProjects(
+            order,
+            added.map((group) => group.key),
+            separators
+        );
         // The Chats project leads, wherever the order has it.
         const rank = (group: SidebarGroup): number => (group.summary.scratch === true ? -1 : nextOrder.indexOf(group.key));
         groups.sort((a, b) => rank(a) - rank(b));

@@ -18,7 +18,7 @@ import { useRef, useSyncExternalStore } from 'react';
 import { useReachedProjects, useReachedReferables } from '@/chat/reached-referables';
 import { useExtensionReferables } from '@/extensions/chat-references';
 import { useChatDrawers } from '@/extensions/drawn-chats';
-import { openProject } from '@/project/open';
+import { showInProject } from '@/project/open';
 import { readProjectSource, subscribeProjectSource, type ProjectSource } from '@/project/project-source';
 import { revealNode, showView } from '@/project/views';
 import { loadedCanvas, type TextElement } from '@/state/canvas';
@@ -327,7 +327,9 @@ export function openReference(endpointId: string, id: string): void {
         return;
     }
 
-    void openProject(endpointId, elsewhere.project.projectId).then(() => openHere(id));
+    // Another window is told of a view, so a node there comes up as its canvas.
+    const viewId = elsewhere.items.find((item) => item.id === id)?.canvas?.id ?? id;
+    void showInProject(endpointId, elsewhere.project.projectId, viewId, () => openHere(id));
 }
 
 /* An external MCP client that sent a message: the MCP tab lists it, and only this machine's settings show its clients. */
