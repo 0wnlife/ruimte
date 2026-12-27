@@ -509,7 +509,7 @@ private struct ChatProposalCard: View {
                     .font(.caption).foregroundStyle(MobileStyle.statusNeedsYou)
                 }
                 if proposal.stale {
-                    Text("\(proposal.hostname) changed since the agent asked. Decline this and ask again.")
+                    Text("\(proposal.hostname) changed after the agent asked. Decline this and let it ask again.")
                         .font(.caption).foregroundStyle(MobileStyle.statusNeedsYou)
                 }
             }
@@ -534,11 +534,11 @@ private struct ChatProposalCard: View {
                     }
                 }
                 if proposal.stale {
-                    Text("A hook changed since the agent asked. Decline this and ask again.")
+                    Text("A hook changed after the agent asked. Decline this and let it ask again.")
                         .font(.caption).foregroundStyle(MobileStyle.statusNeedsYou)
                 } else {
                     Label {
-                        Text("Hooks run as you, with access to everything you can reach on this machine.")
+                        Text("Hooks can do anything on this machine that you can.")
                     } icon: {
                         Image(lucide: "triangle-alert", size: 12)
                     }

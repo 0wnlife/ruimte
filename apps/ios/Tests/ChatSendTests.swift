@@ -357,7 +357,7 @@ import XCTest
 
         XCTAssertEqual(
             problem,
-            "Sending was interrupted. The machine may already have it, so check the chat before you send again.")
+            "This message may already be sent. Check the chat before you send it again.")
     }
 
     func testPillsLeaveAsLabelsWithTheFilesInTheOrderTheTextNamesThem() async throws {

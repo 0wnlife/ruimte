@@ -140,7 +140,7 @@ struct RoutineDetailPage: View {
             Button(String(localized: "Run now")) { runNow() }
             Button(String(localized: "Cancel"), role: .cancel) {}
         } message: {
-            Text("It starts on \(machineName) right away, and what it delivers lands in Output.")
+            Text("It starts on \(machineName) right away. The result goes to Output.")
         }
         .routineNotice($notice)
     }
@@ -370,7 +370,7 @@ struct RoutineDetailPage: View {
             notice = RoutineNotice(
                 title: String(localized: "Not approved"),
                 message: String(
-                    localized: "This routine changed while you had it open. Read it again before you answer."))
+                    localized: "This routine changed while you looked at it. Check it again before you answer."))
         }
     }
 

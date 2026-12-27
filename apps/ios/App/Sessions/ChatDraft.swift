@@ -347,7 +347,7 @@ final class ChatComposition {
         // A second model of an open chat reads the draft too, and may not write over the one on screen.
         saveTask?.cancel()
         if uploads.contains(where: { !FileManager.default.fileExists(atPath: $0.url.path) }) {
-            problem = String(localized: "A saved attachment is missing. Remove it and attach it again before sending.")
+            problem = String(localized: "An attachment is missing. Remove it and add it again.")
         }
         noted = Noted(self)
         ChatDraftInbox.register(self, machineID: machineID, chatID: chatID)

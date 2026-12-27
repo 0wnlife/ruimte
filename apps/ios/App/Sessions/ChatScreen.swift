@@ -326,7 +326,7 @@ struct ChatScreen: View {
                 }
             }
         } message: {
-            Text("This removes the conversation history and stops any active turn on every device.")
+            Text("Deletes the conversation on every device and stops the current turn.")
         }
         .onAppear { AppUsage.screen(.screenChat) }
     }
