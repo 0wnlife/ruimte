@@ -220,6 +220,11 @@ struct DraftFailure: LocalizedError, Sendable {
         composition.addMention(path)
         await composition.flush()
     }
+
+    /// Puts a block of text in the chat's draft and returns only once it is saved. It is never sent.
+    static func add(block: String, machineID: String, chatID: String, root: URL? = nil) async throws {
+        try await draft(machineID: machineID, chatID: chatID, root: root).add(block: block)
+    }
 }
 
 struct ChatDraftImport: Identifiable {
@@ -326,6 +331,20 @@ final class ChatComposition {
     /// Whether the composer holds a message nothing may be added to: a queued one being edited, or one that may have
     /// gone out already.
     var isHeld: Bool { editing != nil || deliveryUncertain }
+
+    /// Adds a block under what is written so far, with a blank line under it to type on.
+    func add(block: String) async throws {
+        guard canSave else { throw DraftFailure(storageProblem ?? "") }
+        guard !isHeld else {
+            throw DraftFailure(String(localized: "Finish the message that is open in this chat first."))
+        }
+        var written = text
+        while written.last?.isWhitespace == true { written.removeLast() }
+        text = (written.isEmpty ? "" : written + "\n\n") + block + "\n\n"
+        selection = NSRange(location: (text as NSString).length, length: 0)
+        await flush()
+        if let storageProblem { throw DraftFailure(storageProblem) }
+    }
 
     /// Adds what a person shared under what is written so far, once per share, and returns only once it is saved.
     func add(_ share: SharedContent, file location: (SharedFile) -> URL) async throws {

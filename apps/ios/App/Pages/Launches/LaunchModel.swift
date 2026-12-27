@@ -121,6 +121,35 @@ extension LaunchHeld {
     static let secretReference = "ruimte:secret"
 
     var label: String { name ?? launchId }
+
+    /// Its variables as a card shows them. The port of the worktree comes first and names the value it replaces, which
+    /// the approval covers and the port itself does not.
+    var shownVariables: [LaunchHeldVariable] {
+        let env = env ?? [:]
+        let variables = env.filter { $0.key != worktreePort?.variable }.sorted { $0.key < $1.key }
+            .map { LaunchHeldVariable(name: $0.key, value: Self.shown($0.value)) }
+        guard let worktreePort else { return variables }
+
+        let note =
+            if let replaced = env[worktreePort.variable] {
+                String(localized: "the port of this worktree, instead of \(Self.shown(replaced))")
+            } else {
+                String(localized: "the port of this worktree")
+            }
+        return [LaunchHeldVariable(name: worktreePort.variable, value: String(worktreePort.port), note: note)]
+            + variables
+    }
+
+    private static func shown(_ value: String) -> String {
+        value == secretReference ? String(localized: "Secret, kept on this machine") : VisibleText.of(value)
+    }
+}
+
+/// A variable of a held launch: its value ready to read, and what Ruimte adds about it.
+struct LaunchHeldVariable: Equatable {
+    let name: String
+    let value: String
+    var note: String?
 }
 
 extension LaunchApproval: Identifiable {

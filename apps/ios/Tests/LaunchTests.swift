@@ -92,6 +92,37 @@ final class LaunchLogicTests: XCTestCase {
     }
 }
 
+final class LaunchHeldVariablesTests: XCTestCase {
+    private func lines(env: [String: String]?, port: LaunchHeldWorktreePort? = nil) -> [String] {
+        LaunchHeld(launchId: "web", command: "bun dev", cwd: "/trees/fix", env: env, worktreePort: port)
+            .shownVariables.map { String($0.line.characters) }
+    }
+
+    func testTheWorktreePortStandsForTheValueItReplaces() {
+        let port = LaunchHeldWorktreePort(port: 4310, variable: "PORT")
+        XCTAssertEqual(
+            lines(env: ["PORT": "5199", "MODE": "dev"], port: port),
+            ["PORT=4310 the port of this worktree, instead of 5199", "MODE=dev"])
+        XCTAssertEqual(lines(env: nil, port: port), ["PORT=4310 the port of this worktree"])
+    }
+
+    func testAReplacedSecretIsNeverShownAndHiddenTextIs() {
+        let port = LaunchHeldWorktreePort(port: 4310, variable: "PORT")
+        XCTAssertEqual(
+            lines(env: ["PORT": LaunchHeld.secretReference], port: port),
+            ["PORT=4310 the port of this worktree, instead of Secret, kept on this machine"])
+        XCTAssertEqual(
+            lines(env: ["PORT": "1\r2"], port: port), ["PORT=4310 the port of this worktree, instead of 1␍2"])
+    }
+
+    func testAMachineWithoutThePortShowsTheVariablesAsTheyAre() {
+        XCTAssertEqual(
+            lines(env: ["PORT": "5199", "KEY": LaunchHeld.secretReference]),
+            ["KEY=Secret, kept on this machine", "PORT=5199"])
+        XCTAssertEqual(lines(env: nil), [])
+    }
+}
+
 final class LaunchEditingTests: XCTestCase {
     func testANewLaunchIsNamedAfterItselfAndItsGroupFollows() {
         var site = LaunchEditing.newDraft(id: "new:1")
