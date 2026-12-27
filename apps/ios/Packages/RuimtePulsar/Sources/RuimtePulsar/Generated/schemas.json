@@ -34031,6 +34031,10 @@
           "resume",
           "stop"
         ]
+      },
+      "nodeId": {
+        "type": "string",
+        "minLength": 1
       }
     },
     "required": [
@@ -34094,6 +34098,55 @@
             "type": "null"
           }
         ]
+      },
+      "sessions": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "properties": {
+            "nodeId": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "mode": {
+              "type": "string",
+              "enum": [
+                "running",
+                "paused",
+                "takenOver"
+              ]
+            },
+            "app": {
+              "anyOf": [
+                {
+                  "type": "object",
+                  "properties": {
+                    "name": {
+                      "type": "string"
+                    },
+                    "bundleId": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "name",
+                    "bundleId"
+                  ]
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "required": [
+            "nodeId",
+            "mode",
+            "app"
+          ]
+        }
       },
       "waiting": {
         "type": "array",
@@ -34288,6 +34341,55 @@
           }
         ]
       },
+      "sessions": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "properties": {
+            "nodeId": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "mode": {
+              "type": "string",
+              "enum": [
+                "running",
+                "paused",
+                "takenOver"
+              ]
+            },
+            "app": {
+              "anyOf": [
+                {
+                  "type": "object",
+                  "properties": {
+                    "name": {
+                      "type": "string"
+                    },
+                    "bundleId": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "name",
+                    "bundleId"
+                  ]
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "required": [
+            "nodeId",
+            "mode",
+            "app"
+          ]
+        }
+      },
       "waiting": {
         "type": "array",
         "items": {
@@ -34368,6 +34470,55 @@
             "type": "null"
           }
         ]
+      },
+      "sessions": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "properties": {
+            "nodeId": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "mode": {
+              "type": "string",
+              "enum": [
+                "running",
+                "paused",
+                "takenOver"
+              ]
+            },
+            "app": {
+              "anyOf": [
+                {
+                  "type": "object",
+                  "properties": {
+                    "name": {
+                      "type": "string"
+                    },
+                    "bundleId": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "name",
+                    "bundleId"
+                  ]
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "required": [
+            "nodeId",
+            "mode",
+            "app"
+          ]
+        }
       },
       "waiting": {
         "type": "array",
@@ -34497,6 +34648,55 @@
           }
         ]
       },
+      "sessions": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "properties": {
+            "nodeId": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "mode": {
+              "type": "string",
+              "enum": [
+                "running",
+                "paused",
+                "takenOver"
+              ]
+            },
+            "app": {
+              "anyOf": [
+                {
+                  "type": "object",
+                  "properties": {
+                    "name": {
+                      "type": "string"
+                    },
+                    "bundleId": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "name",
+                    "bundleId"
+                  ]
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "required": [
+            "nodeId",
+            "mode",
+            "app"
+          ]
+        }
+      },
       "waiting": {
         "type": "array",
         "items": {
@@ -34593,6 +34793,55 @@
             "type": "null"
           }
         ]
+      },
+      "sessions": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "properties": {
+            "nodeId": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "mode": {
+              "type": "string",
+              "enum": [
+                "running",
+                "paused",
+                "takenOver"
+              ]
+            },
+            "app": {
+              "anyOf": [
+                {
+                  "type": "object",
+                  "properties": {
+                    "name": {
+                      "type": "string"
+                    },
+                    "bundleId": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "name",
+                    "bundleId"
+                  ]
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "required": [
+            "nodeId",
+            "mode",
+            "app"
+          ]
+        }
       },
       "waiting": {
         "type": "array",
@@ -97852,6 +98101,55 @@
             "type": "null"
           }
         ]
+      },
+      "sessions": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "properties": {
+            "nodeId": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "mode": {
+              "type": "string",
+              "enum": [
+                "running",
+                "paused",
+                "takenOver"
+              ]
+            },
+            "app": {
+              "anyOf": [
+                {
+                  "type": "object",
+                  "properties": {
+                    "name": {
+                      "type": "string"
+                    },
+                    "bundleId": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "name",
+                    "bundleId"
+                  ]
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "required": [
+            "nodeId",
+            "mode",
+            "app"
+          ]
+        }
       },
       "waiting": {
         "type": "array",

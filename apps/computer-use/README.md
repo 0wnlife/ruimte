@@ -50,7 +50,11 @@ To check the real socket on an unlocked Mac, build the dev helper and run this f
 RUIMTE_COMPUTER_USE_TEST_APP="$PWD/apps/computer-use/dist/Ruimte Computer Use Dev.app" bun run test:devices ./apps/server/src/computer/desktop-session.device.integration.test.ts
 ```
 
-Acting commands run one at a time, in order. `wait` only reads and may take two minutes, so it runs beside the queue; a pause, take-over or stop cancels it too. Every state carries `instance`, a UUID per helper run, because handles restart at 0 after a restart.
+### Agents side by side
+
+`agent` names whose session a command is about: any text that stays the same for that agent. Each agent has a session of its own (`Agent.swift`) with its own cursor, window references, handles and pause, so a call of one never outdates what another saw. `name` and `color` (`#rrggbb`) are the chat and the project it belongs to. Commands without `agent`, as from `cu`, share one session. The caller keeps two agents out of the same app; the helper does not.
+
+The commands of one agent run one at a time, in order. Agents do not wait for each other, except for the front: an action with `front` has the pointer, the keyboard and the focus, so it runs alone (`FrontGate`). `wait` only reads and may take two minutes, so it runs beside the queue; a pause, take-over or stop cancels it too. Every state carries `instance`, a UUID per helper run, because handles restart at 0 after a restart.
 
 The daemon writes the overlay's words to `overlay.json`, reread at every action; English defaults are in `Sources/ComputerUseCore/OverlayConfig.swift`.
 
@@ -224,12 +228,12 @@ The helper cancels queued work and drops its window references when it observes 
 
 In an AppKit trial on December 18, 2026, the sample app's counter advanced throughout a 14.5 second lock. The helper failed 17 consecutive reads, including after display wake. Live readings returned around unlock. The trial used no screenshots or input.
 
-- The menu bar item holds the title, the step, pause, take over and stop. ⌥Space or the menu pauses and resumes; ⌥⎋ or the menu stops. Both keys are registered only during a session and never reach the app in front. A key another app holds is logged, and the menu then shows no shortcut.
-- The person takes over with a click, or more than 12 points of mouse movement within half a second, inside the window the agent acts in. In the background, only bringing that app forward or clicking its window takes over. The helper marks its own events so they never count.
+- The menu bar item holds the title, the step, pause, take over and stop. With several agents it counts them, and its menu has a row for each with the same three, then pause and stop for all. ⌥Space or the menu pauses and resumes; ⌥⎋ or the menu stops. The keys are about every agent at once. Both are registered only during a session and never reach the app in front. A key another app holds is logged, and the menu then shows no shortcut.
+- The person takes over one agent with a click, or more than 12 points of mouse movement within half a second, inside the window the agent acts in. In the background, only bringing that app forward or clicking its window takes over. The helper marks its own events so they never count.
 - While paused or taken over, every command that reads or operates an app is refused with `paused` or `taken-over`, and a running action is cancelled.
 - A take-over ends by itself once the person's mouse and keys rested 5 seconds, unless, behind their work, the operated app is in front. A pause lasts until they resume.
 - A stop cancels what runs and ends the session. Later commands get `stopped` until the next `cu state` or a `clear-stop`, which the daemon sends once it told its agents.
-- `pause`, `resume` and `stop` on the socket are the same items. `doctor` answers with `session` (`active`, `mode`, `stopped`) without changing it.
+- `pause`, `resume` and `stop` on the socket are the same items, for one `agent` or without it for all. They and `doctor` answer with `sessions`, each with its `agent`, `active`, `mode` and `stopped`, and with `stops`, which counts how often the person stopped all of them.
 
 ### The look
 

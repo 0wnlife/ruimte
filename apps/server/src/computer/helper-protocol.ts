@@ -25,6 +25,11 @@ export interface HelperRequest extends StateOptions {
     command: HelperCommand;
     // The content of `$RUIMTE_HOME/local.key`; the transport puts it on, so nothing above it holds the secret.
     secret?: string;
+    // The node whose agent this is about, opaque to the helper and the same for every turn; without it a press is about all of them.
+    agent?: string;
+    // The name of its chat and the color of its project, which tell it apart from others at work.
+    name?: string;
+    color?: string;
     // Opaque to the helper. A new holder or turn starts with no usable window from the old one.
     sessionID?: string;
     // Opaque to the daemon. A lock, console change or helper restart retires it.
@@ -80,23 +85,29 @@ const SessionModeSchema = z.enum(['running', 'paused', 'takenOver']);
 const HelperSessionSchema = z.object({ active: z.boolean(), mode: SessionModeSchema, stopped: z.boolean() });
 export type HelperSession = z.infer<typeof HelperSessionSchema>;
 
-/* What `pause`, `resume` and `stop` answer: the session after the press, which may have changed nothing. */
-export const PressResultSchema = z.object({ session: HelperSessionSchema });
+const HelperSessionsSchema = z.object({
+    // Absent from a helper that knew one session for the whole Mac.
+    sessions: z.array(HelperSessionSchema.extend({ agent: z.string() })).optional(),
+    // How often the person stopped every agent at once since this run of the helper started.
+    stops: z.number().int().optional(),
+    instance: z.string().optional()
+});
+export type HelperSessions = z.infer<typeof HelperSessionsSchema>;
+
+/* What `pause`, `resume`, `stop` and `clear-stop` answer: the sessions after the press, which may have changed nothing. */
+export const PressResultSchema = HelperSessionsSchema;
 
 export const PresenceResultSchema = z.union([
     z.object({ session: z.literal(true), shown: z.string(), mode: SessionModeSchema }),
     z.object({ session: z.literal(false), shown: z.null() })
 ]);
 
-export const DoctorResultSchema = z.object({
+export const DoctorResultSchema = HelperSessionsSchema.extend({
     accessibility: z.object({ granted: z.boolean() }),
     screenRecording: z.object({ granted: z.boolean() }),
     ready: z.boolean(),
     sequence: z.boolean().optional(),
-    instance: z.string().optional(),
     desktop: z.object({ token: z.string().min(1), unavailable: z.boolean() }).optional(),
-    // Absent from a helper older than session control.
-    session: HelperSessionSchema.optional(),
     // The grants macOS showed its own dialog for on this request.
     asked: z.array(z.string()).optional()
 });

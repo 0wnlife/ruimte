@@ -30,7 +30,7 @@ function registerRequests(dispatcher: Dispatcher, { computer }: ComputerDeps): v
 
     dispatcher.register('computer.requestGrant', (payload) => computer.requestGrant(payload.grant));
 
-    dispatcher.register('computer.control', (payload) => computer.control(payload.action), { count: ['actions.computer'] });
+    dispatcher.register('computer.control', (payload) => computer.control(payload.action, payload.nodeId), { count: ['actions.computer'] });
 
     dispatcher.register('computer.setLanguage', async (payload) => {
         await computer.setLanguage(payload.language);

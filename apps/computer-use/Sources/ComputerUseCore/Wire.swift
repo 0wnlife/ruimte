@@ -6,6 +6,12 @@ public struct Request: Codable, Sendable {
     public var secret: String?
     public var command: String
     public var app: String?
+    /// Whose session this is about, opaque here. Without it a command shares one session with every other such caller,
+    /// and a presence, press or `clear-stop` is about all of them.
+    public var agent: String?
+    /// The name of its chat and the color of its project as `#rrggbb`, which tell it apart from others at work.
+    public var name: String?
+    public var color: String?
     /// A daemon assigns a new ID when the holder, turn, or grant changes.
     public var sessionID: String?
     /// From the doctor call that started this operation, before any wait for approval.
@@ -59,6 +65,14 @@ public struct Request: Codable, Sendable {
 
     public init(command: String) {
         self.command = command
+    }
+
+    /// Nil for a request that says nothing about who sent it, so the agent keeps the tag it had.
+    public var tag: AgentTag? {
+        guard name != nil || color != nil else {
+            return nil
+        }
+        return AgentTag(name: name.flatMap { $0.isEmpty ? nil : $0 }, color: color.flatMap(ProjectColor.init(hex:)) ?? .standard)
     }
 
     public func checkDeadline(nowMs: Double) throws {

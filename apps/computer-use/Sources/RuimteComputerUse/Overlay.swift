@@ -38,7 +38,7 @@ struct ActionLook {
     var direction = ScrollDirection.down
 }
 
-/// The visible session: the phantom cursor, the menu bar item, the hot keys, and noticing the person's own hand on
+/// The visible session: the phantom cursor, the session's line in the menu bar item, and noticing the person's own hand on
 /// the mouse. It also holds the person's control over the session, which the agent obeys.
 @MainActor
 final class Overlay {
@@ -52,6 +52,7 @@ final class Overlay {
     var onEnd: (() -> Void)?
     private(set) var spaceGeneration = 0
     private(set) var control = SessionControl()
+    var tag = AgentTag()
     private let configPath: String
     private var config = OverlayConfig()
     private let cursor = CursorWindow()
@@ -63,6 +64,8 @@ final class Overlay {
     private var operatedPid: pid_t?
     /// The app the agent works in behind the person's work, named in the menu; nil while it works in front.
     private var background: String?
+    /// The app it acted in last, wherever that is.
+    private var app: String?
     /// Until when the operated app coming to the front is its own launch and not the person.
     private var activationGrace: TimeInterval = 0
     /// The app the person had in front when the agent began an action behind it, and until when it goes back there.
@@ -71,37 +74,18 @@ final class Overlay {
     private var activationNote: String?
     private var mouseMonitor: Any?
     private var activationObserver: NSObjectProtocol?
+    private var spaceObserver: NSObjectProtocol?
     private var tick: Timer?
     private var holdTask: Task<Void, Never>?
     private var idleTask: Task<Void, Never>?
     private var endTask: Task<Void, Never>?
-    private let menu = StatusMenu()
-    private lazy var hotkeys = Hotkeys { [weak self] action in
-        switch action {
-        case .togglePause:
-            self?.togglePause()
-        case .stop:
-            self?.stop()
-        }
-    }
+    private let id: String
+    private let bar: SessionBar
 
-    init(configPath: String) {
+    init(id: String, configPath: String, bar: SessionBar) {
+        self.id = id
         self.configPath = configPath
-        menu.onTogglePause = { [weak self] in
-            self?.togglePause()
-        }
-        menu.onTakeOver = { [weak self] in
-            self?.takeOver()
-        }
-        menu.onStop = { [weak self] in
-            self?.stop()
-        }
-        NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.activeSpaceDidChangeNotification, object: nil, queue: .main) { [weak self] _ in
-            MainActor.assumeIsolated {
-                self?.spaceGeneration += 1
-                self?.cursor.refresh()
-            }
-        }
+        self.bar = bar
     }
 
     private var now: TimeInterval {
@@ -130,8 +114,9 @@ final class Overlay {
     }
 
     /// Starts the session, or keeps it going.
-    func begin(background app: String?) {
-        background = app
+    func begin(in app: String?, background: Bool) {
+        self.app = app
+        self.background = background ? app : nil
         endTask?.cancel()
         endTask = nil
         holdTask?.cancel()
@@ -140,9 +125,9 @@ final class Overlay {
         cursor.wake()
         if !control.isActive {
             control.begin(at: now)
-            hotkeys.register()
             installMouseMonitor()
             installActivationObserver()
+            installSpaceObserver()
             let tick = Timer(timeInterval: 1, repeats: true) { [weak self] _ in
                 MainActor.assumeIsolated {
                     self?.reloadConfig()
@@ -277,7 +262,7 @@ final class Overlay {
             guard !settles else {
                 return ["session": false, "shown": NSNull()]
             }
-            begin(background: background)
+            begin(in: app, background: background != nil)
         }
         config = OverlayConfig.load(from: configPath)
         holdTask?.cancel()
@@ -348,7 +333,7 @@ final class Overlay {
     }
 
     /// What the menu's items do, for a person who presses them in Ruimte instead.
-    func press(_ action: SessionAction) -> [String: Any] {
+    func press(_ action: SessionAction) {
         if action.applies(to: control) {
             switch action {
             case .pause, .resume:
@@ -357,7 +342,6 @@ final class Overlay {
                 stop()
             }
         }
-        return ["session": control.summary]
     }
 
     /// Only the person's own input: the helper's events carry the marker, and the grace after them covers what
@@ -379,7 +363,9 @@ final class Overlay {
     }
 
     private func personMoved(synthetic: Bool, press: Bool, distance: CGFloat, at time: TimeInterval) {
-        guard !synthetic, !SyntheticInput.postedRecently, control.acceptsTakeover else {
+        // What an action in front posts moves the real pointer. Behind, keys go to one app, and another agent's typing
+        // must not hide the person's click.
+        guard !synthetic, background != nil || !SyntheticInput.postedRecently, control.acceptsTakeover else {
             return
         }
         let pointer = Geometry.global(fromCocoa: NSEvent.mouseLocation)
@@ -393,6 +379,18 @@ final class Overlay {
         }
         if takeover.note(press: press, distance: distance, inside: inside, at: time) {
             takeOver()
+        }
+    }
+
+    private func installSpaceObserver() {
+        guard spaceObserver == nil else {
+            return
+        }
+        spaceObserver = NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.activeSpaceDidChangeNotification, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated {
+                self?.spaceGeneration += 1
+                self?.cursor.refresh()
+            }
         }
     }
 
@@ -454,16 +452,16 @@ final class Overlay {
         let time = SessionControl.clock(control.elapsed(at: now))
         let held = control.mode != .running
         let stepLine = held ? config.step(for: shown, target: nil) : step
-        let keys = hotkeys.registered
-        menu.show(StatusMenu.Content(
+        bar.show(StatusMenu.Content(
+            id: id,
+            tag: tag,
+            app: app,
             title: config.menuTitle(background: background),
             state: shown,
             mode: control.mode,
             time: time,
-            step: stepLine,
-            pauseKey: keys.contains(.togglePause),
-            stopKey: keys.contains(.stop)
-        ), config: config)
+            step: stepLine
+        ), of: self, config: config)
     }
 
     private func armIdleTimeout() {
@@ -488,23 +486,24 @@ final class Overlay {
         endTask = nil
         tick?.invalidate()
         tick = nil
-        hotkeys.unregister()
         if let mouseMonitor {
             NSEvent.removeMonitor(mouseMonitor)
         }
         mouseMonitor = nil
-        if let activationObserver {
-            NSWorkspace.shared.notificationCenter.removeObserver(activationObserver)
+        for observer in [activationObserver, spaceObserver].compactMap({ $0 }) {
+            NSWorkspace.shared.notificationCenter.removeObserver(observer)
         }
         activationObserver = nil
+        spaceObserver = nil
         background = nil
+        app = nil
         operatedPid = nil
         activationGrace = 0
         personsApp = nil
         keepFrontUntil = nil
         activationNote = nil
         operatedFrame = nil
-        menu.hide()
+        bar.remove(self, config: config)
         look = ActionLook(state: .idle)
         cursor.fadeOut()
     }

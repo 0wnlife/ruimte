@@ -22,7 +22,7 @@ export const ComputerUseStatusSchema = z.object({
     screenRecording: z.boolean().nullable(),
     // Why the helper could not be asked, in words; absent when nothing went wrong.
     problem: z.string().optional(),
-    // The helper's session as the machine last heard of it: null while none runs.
+    // The agent that is at work longest, for a client that does not read `sessions`: null while none is.
     session: z
         .object({
             mode: ComputerSessionModeSchema,
@@ -31,7 +31,18 @@ export const ComputerUseStatusSchema = z.object({
         })
         .nullable()
         .optional(),
-    // The chats and terminals whose agents wait for the Mac while another holds it, first in line first; absent when none does.
+    // Every agent at work, the longest first; absent from a machine that lets one at a time.
+    sessions: z
+        .array(
+            z.object({
+                nodeId: z.string().nullable(),
+                mode: ComputerSessionModeSchema,
+                // The app it operated last; null when it has yet to.
+                app: z.object({ name: z.string(), bundleId: z.string() }).nullable()
+            })
+        )
+        .optional(),
+    // The chats and terminals whose agents wait for an app another acts in; absent when none does.
     waiting: z.array(z.string()).optional()
 });
 export type ComputerUseStatus = z.infer<typeof ComputerUseStatusSchema>;
@@ -62,12 +73,14 @@ export const ComputerRequestGrantResultSchema = ComputerUseStatusSchema.extend({
 });
 export type ComputerRequestGrantResult = z.infer<typeof ComputerRequestGrantResultSchema>;
 
-/* The items of the helper's menu bar item, pressed by a person on the node whose agent holds the Mac. */
+/* The items of the helper's menu bar item, pressed by a person on the node of an agent at work. */
 export const ComputerControlActionSchema = z.enum(['pause', 'resume', 'stop']);
 export type ComputerControlAction = z.infer<typeof ComputerControlActionSchema>;
 
 export const ComputerControlPayloadSchema = z.object({
-    action: ComputerControlActionSchema
+    action: ComputerControlActionSchema,
+    // The chat or terminal whose agent it is about; absent for every agent at work.
+    nodeId: z.string().min(1).optional()
 });
 
 /*

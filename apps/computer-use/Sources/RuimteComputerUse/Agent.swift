@@ -38,32 +38,7 @@ enum ChromiumMode {
     case enhanced
 }
 
-private enum Response {
-    static func success(_ result: [String: Any]) -> Data {
-        encode(["ok": true, "result": result])
-    }
-
-    static func failure(_ message: String, code: String? = nil) -> Data {
-        var object: [String: Any] = ["ok": false, "error": message]
-        if let code {
-            object["code"] = code
-        }
-        return encode(object)
-    }
-
-    static func failure(_ error: AgentError) -> Data {
-        failure(error.message, code: error.code)
-    }
-
-    private static func encode(_ object: [String: Any]) -> Data {
-        guard JSONSerialization.isValidJSONObject(object),
-              let data = try? JSONSerialization.data(withJSONObject: object, options: [.withoutEscapingSlashes]) else {
-            return Data(#"{"ok":false,"error":"the agent could not encode its answer"}"#.utf8)
-        }
-        return data
-    }
-}
-
+/// One agent's session: its cursor, what the person did to it, and the windows, handles and screenshots it was shown.
 @MainActor
 final class Agent {
     static let defaultMaxDepth = 60
@@ -72,69 +47,49 @@ final class Agent {
     static let maxScreenshotWidth: CGFloat = 1280
     /// How much of a window `--find` and `wait` read before they give up on the rest.
     static let searchLimit = 5000
-    /// Tells a daemon that the handles it remembers came from another run of this app, which numbers from 0 again.
-    static let instance = UUID().uuidString
     static let supportsSequence = !CommandLine.arguments.contains("--no-sequence")
-    private static let queuedCommands: Set<String> = ["state", "click", "scroll", "type", "key", "set-value", "open", "menu", "read", "drag", "sequence-step", "sequence-state"]
+    static let commands: Set<String> = ["state", "click", "scroll", "type", "key", "set-value", "open", "menu", "read", "drag", "sequence-step", "sequence-state", "wait"]
 
-    let home: Home
+    let id: String
     let overlay: Overlay
+    unowned let helper: Helper
     var snapshots: [pid_t: Snapshot] = [:]
     var sequence: GuardedSequence?
     var sessionID: String?
-    /// Releasing AX objects at a turn boundary must not make an old number point at a new element.
-    private var nextHandle: [pid_t: Int] = [:]
     var menuTables: [pid_t: HandleTable] = [:]
-    private var chromium: [pid_t: ChromiumMode] = [:]
     private var queueTail: Task<Void, Never>?
     private var queued: [UUID: Task<Data, Never>] = [:]
-    private var desktop = DesktopSession()
-    private var quitting = false
+    /// Of its own, since a fresh state after a lock only lets the agent that read it go on.
+    private var desktop: DesktopSession
 
-    init(home: Home) {
-        self.home = home
-        overlay = Overlay(configPath: home.overlayConfigPath)
-        AXUIElementSetMessagingTimeout(AXUIElementCreateSystemWide(), 1.5)
+    init(id: String, helper: Helper, desktop: DesktopSession) {
+        self.id = id
+        self.helper = helper
+        self.desktop = desktop
+        overlay = Overlay(id: id, configPath: helper.home.overlayConfigPath, bar: helper.bar)
         overlay.onEnd = { [weak self] in
             self?.releaseWindows()
         }
         overlay.onInterrupt = { [weak self] _ in
-            guard let self else {
-                return
-            }
-            self.sequence = nil
-            for task in self.queued.values {
-                task.cancel()
-            }
-        }
-        observeDesktop()
-    }
-
-    private func observeDesktop() {
-        let workspace = NSWorkspace.shared.notificationCenter
-        let distributed = DistributedNotificationCenter.default()
-        // The distributed signals are advisory. A lock invalidates work, an unlock never
-        // authorizes a write. Neither the screen waking nor a quiet input device is an unlock.
-        let changes: [(NotificationCenter, Notification.Name, DesktopSession.Change)] = [
-            (workspace, NSWorkspace.sessionDidResignActiveNotification, .leftConsole),
-            (workspace, NSWorkspace.sessionDidBecomeActiveNotification, .returnedToConsole),
-            (distributed, Notification.Name("com.apple.screenIsLocked"), .locked),
-            (distributed, Notification.Name("com.apple.screenIsUnlocked"), .unlocked),
-        ]
-        for (center, name, change) in changes {
-            center.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
-                MainActor.assumeIsolated {
-                    self?.desktopChanged(change)
-                }
-            }
+            self?.sequence = nil
+            self?.cancelAll()
         }
     }
 
-    private func desktopChanged(_ change: DesktopSession.Change) {
-        desktop.receive(change)
+    /// Nothing runs for it, shows of it or has to be told to it, so it can go.
+    var isSpent: Bool {
+        queued.isEmpty && !overlay.control.isActive && !overlay.control.stopped
+    }
+
+    func cancelAll() {
         for task in queued.values {
             task.cancel()
         }
+    }
+
+    func desktopChanged(to desktop: DesktopSession) {
+        self.desktop = desktop
+        cancelAll()
         releaseWindows()
         // A session the person paused or took over must not resume on unlock.
         if overlay.control.mode == .running {
@@ -142,95 +97,34 @@ final class Agent {
         }
     }
 
-    func prepareForTermination() {
-        guard !quitting else { return }
-        quitting = true
-        for task in queued.values {
-            task.cancel()
+    func presence(_ request: Request) -> Data {
+        do {
+            return Response.success(try overlay.presence(request.state, step: request.step, ends: request.ends == true))
+        } catch let error as AgentError {
+            return Response.failure(error)
+        } catch {
+            return Response.failure("\(error)")
         }
     }
 
-    func handle(_ data: Data) async -> Data {
-        if let refusal = authenticate(data) {
-            return Response.failure(refusal, code: "home-refused")
-        }
-        guard !quitting else {
-            return Response.failure("the Computer Use helper is quitting")
-        }
-        let request: Request
-        do {
-            request = try JSONDecoder().decode(Request.self, from: data)
-        } catch {
-            return Response.failure("malformed request: \(error)")
-        }
-        if let action = SessionAction(rawValue: request.command) {
-            return Response.success(overlay.press(action))
-        }
-        switch request.command {
-        case "doctor":
-            return await respond {
-                var result = Permissions.doctor(prompt: (request.prompt ?? true) && self.desktopAvailable, only: request.grant)
-                result["session"] = self.overlay.control.summary
-                result["instance"] = Self.instance
-                result["desktop"] = ["token": self.desktop.token, "unavailable": !self.desktopAvailable] as [String: Any]
-                result["sequence"] = Self.supportsSequence
-                return result
-            }
-        case "apps":
-            return await respond {
-                try self.checkDesktop(request)
-                return Targets.list()
-            }
-        case "quit":
-            prepareForTermination()
-            Task {
-                try? await Task.sleep(for: .milliseconds(150))
-                NSApp.terminate(nil)
-            }
-            return Response.success(["stopped": true])
-        case "presence":
-            if desktop.unavailable && request.state != "end" {
-                return Response.success(["session": false, "shown": NSNull()])
-            }
-            return await respond { try self.overlay.presence(request.state, step: request.step, ends: request.ends == true) }
-        case "clear-stop":
-            // The daemon tells the stopped agent itself, so another agent it serves is not refused for that stop.
-            overlay.clearStop()
-            return Response.success(["session": overlay.control.summary])
-        case let command where Self.queuedCommands.contains(command):
-            let started = ContinuousClock.now
-            return await enqueue {
-                await self.respond { try await self.perform(request, started: started) }
-            }
-        case "wait":
+    func run(_ request: Request) async -> Data {
+        guard request.command != "wait" else {
             // Outside the queue, since it only reads and may take two minutes; a pause or a stop still cancels it.
             return await interruptible(Task {
                 await self.respond { try await self.perform(request) }
             })
-        default:
-            return Response.failure("unknown command \"\(request.command)\"")
         }
-    }
-
-    /// Security boundary: this app holds Accessibility and Screen Recording, so a caller has to prove it is the
-    /// Ruimte of this home the same way a local process proves it to the daemon.
-    private func authenticate(_ data: Data) -> String? {
-        guard let secret = LocalSecret.read(at: home.secretPath) else {
-            return "refused: there is no local secret at \(home.secretPath) yet; the daemon writes it on its first start"
+        let started = ContinuousClock.now
+        return await enqueue {
+            await self.respond { try await self.perform(request, started: started) }
         }
-        guard let credential = try? JSONDecoder().decode(Credential.self, from: data),
-              let presented = credential.secret,
-              LocalSecret.matches(presented, secret) else {
-            return "refused: the request does not carry the local secret of \(home.path)"
-        }
-        return nil
     }
 
     private func respond(_ body: () async throws -> [String: Any]) async -> Data {
         do {
             return Response.success(try await body())
         } catch is CancellationError {
-            if quitting {
+            if helper.quitting {
                 return Response.failure("the Computer Use helper is quitting")
             }
             return Response.failure(overlay.refusal ?? AgentError.stopped)
@@ -241,7 +135,7 @@ final class Agent {
         }
     }
 
-    /// Runs commands one at a time: two clients interleaving clicks and keys would race for the focus.
+    /// Runs the commands of one agent one at a time, in the order they came.
     private func enqueue(_ work: @escaping @MainActor () async -> Data) async -> Data {
         let previous = queueTail
         let task = Task { @MainActor in
@@ -266,19 +160,11 @@ final class Agent {
         return result
     }
 
-    // A helper started after a switch may have missed the notification.
-    private var desktopAvailable: Bool {
-        guard !desktop.unavailable, let session = CGSessionCopyCurrentDictionary() as? [String: Any] else { return false }
-        return session[kCGSessionOnConsoleKey] as? Bool == true
-            && session[kCGSessionLoginDoneKey] as? Bool == true
-            && NSWorkspace.shared.frontmostApplication?.bundleIdentifier != "com.apple.loginwindow"
-    }
-
     func checkDesktop(_ request: Request) throws {
         if overlay.control.stopped && request.command != "state" {
             throw AgentError.stopped
         }
-        guard desktopAvailable else { throw AgentError.desktopUnavailable }
+        guard helper.desktopAvailable else { throw AgentError.desktopUnavailable }
         try desktop.checkToken(request.desktopToken)
         try request.checkDeadline(nowMs: Date().timeIntervalSince1970 * 1000)
     }
@@ -299,7 +185,7 @@ final class Agent {
             if snapshots[pid]?.app.isTerminated == true {
                 snapshots[pid] = nil
                 menuTables[pid] = nil
-                chromium[pid] = nil
+                helper.chromium[pid] = nil
                 sequence = nil
             }
             switch request.command {
@@ -380,7 +266,7 @@ final class Agent {
         let earlier = snapshots[pid]
         let sameWindow = earlier.flatMap { CFEqual($0.window, root) ? $0 : nil }
         // Never retire handles into a different window, where an identical label could redirect an action.
-        let previous = sameWindow?.handles ?? HandleTable(startingAt: nextHandle[pid] ?? 0)
+        let previous = sameWindow?.handles ?? HandleTable(startingAt: helper.nextHandle[pid] ?? 0)
         let sameSpace = sameWindow?.spaceGeneration == generation
         if let earlier, sameWindow == nil, earlier.spaceGeneration != generation {
             // A sibling on this Space may have replaced the app's key window while the agent was away.
@@ -404,7 +290,7 @@ final class Agent {
         if subtree == nil && mode == .manual && walker.handles.count < 5 {
             // Some Chromium builds only fill their tree for AXEnhancedUserInterface, which is kept away from native apps.
             AXUIElementSetAttributeValue(appElement, "AXEnhancedUserInterface" as CFString, kCFBooleanTrue)
-            chromium[pid] = .enhanced
+            helper.chromium[pid] = .enhanced
             mode = .enhanced
             try await Task.sleep(for: .milliseconds(600))
             walker = walkTree(appElement, root: root, keyWindow: keyWindow, request: request, previous: previous, from: subtree)
@@ -463,7 +349,7 @@ final class Agent {
                     windowFrame: rootFrame,
                     label: app.bundleIdentifier ?? "pid-\(pid)",
                     maxWidth: Self.maxScreenshotWidth,
-                    directory: URL(fileURLWithPath: home.screenshotDirectory, isDirectory: true)
+                    directory: URL(fileURLWithPath: helper.home.screenshotDirectory, isDirectory: true)
                 )
                 capture = shot?.result
                 screenshot = capture?.json ?? [:]
@@ -492,7 +378,7 @@ final class Agent {
         )
         sequence = nil
         snapshots[pid] = snapshot
-        nextHandle[pid] = handles.nextIndex
+        helper.gaveHandles(to: pid, upTo: handles.nextIndex)
 
         var window: [String: Any] = [
             "title": VisibleText.clean(AX.string(root, kAXTitleAttribute)) ?? "",
@@ -511,7 +397,7 @@ final class Agent {
             "screenshot": screenshot,
             "elements": lines.count,
             "tree": lines,
-            "instance": Self.instance,
+            "instance": Helper.instance,
         ]
         if Self.supportsSequence, request.offersSequence, let sessionID = request.sessionID {
             offerSequence(snapshot, sessionID: sessionID, walker: walker, result: &result)
@@ -605,15 +491,15 @@ final class Agent {
     /// Chromium and Electron build their accessibility tree only once an assistive app asks for it.
     private func prepareChromium(_ app: NSRunningApplication, _ appElement: AXUIElement) async -> ChromiumMode {
         let pid = app.processIdentifier
-        if let known = chromium[pid] {
+        if let known = helper.chromium[pid] {
             return known
         }
         guard Self.looksChromiumBased(app.bundleURL) else {
-            chromium[pid] = ChromiumMode.none
+            helper.chromium[pid] = ChromiumMode.none
             return .none
         }
         AXUIElementSetAttributeValue(appElement, "AXManualAccessibility" as CFString, kCFBooleanTrue)
-        chromium[pid] = .manual
+        helper.chromium[pid] = .manual
         try? await Task.sleep(for: .milliseconds(400))
         return .manual
     }
@@ -662,7 +548,7 @@ final class Agent {
     /// Starts or keeps the session for a call on the app: the person's hand in `window`
     /// takes over. Behind the person's work, which is unless the call asked for the front, the menu names the app.
     func begin(_ app: NSRunningApplication, _ request: Request, window: AXUIElement?) {
-        overlay.begin(background: request.front == true ? nil : Targets.name(app))
+        overlay.begin(in: Targets.name(app), background: request.front != true)
         overlay.operating(in: window, pid: app.processIdentifier)
     }
 
@@ -680,23 +566,26 @@ final class Agent {
     func act(_ app: NSRunningApplication, _ request: Request, at point: CGPoint?, as action: ActionLook, reportPoint: Bool = true, _ body: () async throws -> [String: Any]) async throws -> [String: Any] {
         try checkStopped()
         begin(app, request, window: actionWindow(app, request))
-        if request.front != true {
-            overlay.keepPersonInFront(for: 3)
-        }
         defer {
             overlay.finishAction()
         }
         if let point {
             try await overlay.glide(to: point)
         }
-        try checkAction(app, request)
-        var shown = action
-        // A click points first and presses at the moment the event goes out.
-        if action.state == .click {
-            shown.state = .hover
+        // The way there holds nobody up; only the action itself waits for an agent that has the front.
+        var result = try await helper.gate.hold(front: request.front == true) {
+            if request.front != true {
+                overlay.keepPersonInFront(for: 3)
+            }
+            try checkAction(app, request)
+            var shown = action
+            // A click points first and presses at the moment the event goes out.
+            if action.state == .click {
+                shown.state = .hover
+            }
+            overlay.show(shown)
+            return try await body()
         }
-        overlay.show(shown)
-        var result = try await body()
         if let point, reportPoint {
             result["point"] = ["x": Double(point.x.rounded()), "y": Double(point.y.rounded())]
         }

@@ -508,7 +508,10 @@ extension Agent {
                 app.unhide()
             }
             if !behind {
-                try await Targets.activate(app, window: nil)
+                try await helper.gate.hold(front: true) {
+                    try checkSession(request)
+                    try await Targets.activate(app, window: nil)
+                }
             }
         } else {
             guard let url = Targets.applicationURL(for: query) else {
@@ -518,7 +521,7 @@ extension Agent {
             let configuration = NSWorkspace.OpenConfiguration()
             configuration.activates = !behind
             let name = url.deletingPathExtension().lastPathComponent
-            overlay.begin(background: behind ? name : nil)
+            overlay.begin(in: name, background: behind)
             defer {
                 overlay.finishAction()
             }
@@ -528,7 +531,9 @@ extension Agent {
                 overlay.keepPersonInFront(for: 10)
             }
             do {
-                app = try await NSWorkspace.shared.openApplication(at: url, configuration: configuration)
+                app = try await helper.gate.hold(front: !behind) {
+                    try await NSWorkspace.shared.openApplication(at: url, configuration: configuration)
+                }
             } catch {
                 throw AgentError("could not launch \(url.path): \(error.localizedDescription)")
             }

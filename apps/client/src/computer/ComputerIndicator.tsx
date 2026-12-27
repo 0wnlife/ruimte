@@ -5,9 +5,10 @@ import i18next from 'i18next';
 import { Pause, Play, Square, type LucideIcon } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { perform } from '@/action-port/perform';
-import { indicatorLook, useNodeComputerSession } from '@/computer/indicator';
+import { cursorColor, indicatorLook, useNodeComputerSession } from '@/computer/indicator';
 import { useEndpointId } from '@/state/current-endpoint';
 import { localEndpointLabel, useEndpointLabel } from '@/state/endpoints';
+import { useProject } from '@/state/project';
 import { useToasts } from '@/state/toasts';
 
 const ACTION_ICONS: Record<ComputerControlAction, LucideIcon> = {
@@ -28,8 +29,8 @@ function CursorMark() {
     );
 }
 
-function press(endpointId: string, action: ComputerControlAction): void {
-    perform('computer.control', { endpointId, action }).catch((error: unknown) => {
+function press(endpointId: string, nodeId: string, action: ComputerControlAction): void {
+    perform('computer.control', { endpointId, action, nodeId }).catch((error: unknown) => {
         useToasts.getState().show({
             kind: 'error',
             title: i18next.t('computer:indicator.failed'),
@@ -38,11 +39,12 @@ function press(endpointId: string, action: ComputerControlAction): void {
     });
 }
 
-/* In the header of the chat or terminal whose agent operates the Mac right now; a click offers what the menu bar item on the Mac offers. */
+/* In the header of the chat or terminal whose agent operates an app on the Mac right now; a click offers what the menu bar item on the Mac offers. */
 export function ComputerIndicator({ nodeId }: { nodeId: string }) {
     const { t } = useTranslation('computer');
     const endpointId = useEndpointId();
     const mode = useNodeComputerSession(endpointId, nodeId);
+    const color = useProject((s) => s.current?.color ?? null);
     const machine = useEndpointLabel(endpointId) ?? localEndpointLabel();
     if (mode === null) {
         return null;
@@ -54,13 +56,14 @@ export function ComputerIndicator({ nodeId }: { nodeId: string }) {
                 render={<Menu.Trigger />}
                 label={look.label}
                 size="sm"
-                className={clsx('data-[popup-open]:bg-surface-active', look.tone === 'accent' ? 'text-accent hover:text-accent' : 'text-text-muted')}
+                className={clsx('data-[popup-open]:bg-surface-active', look.tone === 'muted' && 'text-text-muted')}
+                style={look.tone === 'project' ? { color: cursorColor(color) } : undefined}
             >
                 <CursorMark />
             </IconButton>
             <Menu.Popup align="end">
                 {look.actions.map((action) => (
-                    <Menu.Item key={action} onClick={() => press(endpointId, action)}>
+                    <Menu.Item key={action} onClick={() => press(endpointId, nodeId, action)}>
                         <Icon icon={ACTION_ICONS[action]} size={14} />
                         {t(`indicator.${action}`)}
                     </Menu.Item>
