@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, setSystemTime, spyOn, test } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, jest, setSystemTime, spyOn, test } from 'bun:test';
 import type { Credential, ProjectSummary, TunnelState } from '@ruimte/contracts';
 import { act } from 'react';
 import { usePickedMachineState } from '@/machines/picked-machine';
@@ -6,6 +6,7 @@ import { useConsent } from '@/state/consent';
 import { useEndpoints } from '@/state/endpoints';
 import { useProjectList } from '@/state/project-list';
 import { useUi } from '@/state/ui';
+import { pool } from '@/transport';
 import { ConsentDialog } from '@/tunnels/ConsentDialog';
 import { clickOn, mount, pressKey, until, type Mounted } from '../../testing/dom';
 import { buttonWithText, dialog, everything, installDesktop, menuItem, menuLabels, removeDesktop, typeInto } from '../../testing/dom-helpers';
@@ -333,6 +334,42 @@ describe('the Cloudflare card', () => {
         expect(buttonWithText('Install')).toBeNull();
         // The machine lists credentials to the window that manages it alone.
         expect(other.requests('credential.list')).toEqual([]);
+    });
+
+    test('connects to a picked machine this window had no link to, and says so until it answers', async () => {
+        const other = new FakeMachine();
+
+        other.answer('tunnel.state', () => stateOf({ clients: 1 }));
+        other.connection = { ...other.connection, status: 'connecting' };
+        pickOtherMachine(other);
+        pool.drop('tunnels-other');
+        await open();
+        expect(everything()).toContain('Connecting');
+        expect(everything()).not.toContain('Not answering');
+
+        await act(async () => other.reopen());
+        await until(() => everything().includes('1 client active lately'));
+
+        jest.useFakeTimers();
+        closedAfterTest(() => void jest.useRealTimers());
+        await page.unmount();
+        jest.advanceTimersByTime(30_000);
+        expect(pool.ids()).not.toContain('tunnels-other');
+    });
+
+    test('says a machine that stays away does not answer, also while it is tried again', async () => {
+        const other = new FakeMachine();
+
+        pickOtherMachine(other);
+        await act(async () => other.lose());
+        await open();
+        expect(everything()).toContain('Not answering');
+
+        other.connection = { ...other.connection, status: 'connecting' };
+        await page.unmount();
+        page = mount();
+        await open();
+        expect(everything()).toContain('Not answering');
     });
 });
 

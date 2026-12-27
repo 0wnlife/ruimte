@@ -695,7 +695,7 @@
             "title": "New nodes",
             "description": "The size a new node starts at, also when an agent adds it. Or right-click a node and choose Set as default size.",
             "searchLabel": "Default node sizes",
-            "unknown": "{{machine}} has not answered yet. Open one of its projects to see its sizes.",
+            "unknown": "{{machine}} has not answered yet.",
             "builtIn": "Built in",
             "custom": "Custom, built in {{builtIn}}",
             "width": "Width",
@@ -1272,32 +1272,27 @@
         "deleteAnyView": {
             "label": "Agents may delete any view or node",
             "rowLabel": "Agents on {{machine}} may delete any view or node",
-            "description": "When off, an agent deletes only the views and nodes it created.",
-            "notConnected": "{{machine}} is not connected. Change this from its details under Account, or open one of its projects."
+            "description": "When off, an agent deletes only the views and nodes it created."
         },
         "reachOpenProjects": {
             "label": "Agents may reach all open projects",
             "rowLabel": "Agents on {{machine}} may reach all open projects",
-            "description": "Agents in one project can read your other open projects and start agents there. In their own project they can search and read every chat. They can also open a project from Recent, bring one to the front, and ask you to close one. They make a new project only once you confirm.",
-            "notConnected": "{{machine}} is not connected. Change this from its details under Account, or open one of its projects."
+            "description": "Agents in one project can read your other open projects and start agents there. In their own project they can search and read every chat. They can also open a project from Recent, bring one to the front, and ask you to close one. They make a new project only once you confirm."
         },
         "resumeAtReset": {
             "label": "Continue after a usage limit",
             "rowLabel": "Chats on {{machine}} continue after a usage limit",
-            "description": "A chat stopped by a usage limit continues once it resets. A turn that failed on an overloaded model tries again later.",
-            "notConnected": "{{machine}} is not connected. Open one of its projects to change this."
+            "description": "A chat stopped by a usage limit continues once it resets. A turn that failed on an overloaded model tries again later."
         },
         "visualReplies": {
             "label": "Visual replies",
             "rowLabel": "Agents on {{machine}} may show visual replies",
-            "description": "A chart, table or mockup above a reply. When off, agents answer in text.",
-            "notConnected": "{{machine}} is not connected. Open one of its projects to change this."
+            "description": "A chart, table or mockup above a reply. When off, agents answer in text."
         },
         "promptSuggestions": {
             "label": "Suggest next prompt",
             "rowLabel": "Chats on {{machine}} suggest your next prompt",
-            "description": "After a reply, shows what you might send next. Uses a little of your plan.",
-            "notConnected": "{{machine}} is not connected. Open one of its projects to change this."
+            "description": "After a reply, shows what you might send next. Uses a little of your plan."
         },
         "textModel": {
             "title": "Short texts",
@@ -1759,6 +1754,7 @@
         "saveFailed": "The machine could not save the change"
     },
     "machine": {
+        "connecting": "Connecting…",
         "notAnswering": "Not answering. Change this once the machine is back.",
         "toast": {
             "saveFailed": "{{machine}} could not save the change",
