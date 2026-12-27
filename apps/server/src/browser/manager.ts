@@ -75,6 +75,8 @@ function addressOf(input: string): string {
     return value;
 }
 
+/* The page Chrome puts up for a load that failed, after it reported the failure. */
+const FAILURE_PAGE = 'chrome-error:';
 const JPEG_QUALITY = 78;
 const LOCATION_EXPRESSION = 'location.href';
 const TITLE_EXPRESSION = 'document.title';
@@ -155,6 +157,10 @@ class BrowserSession implements LiveFrameSource {
         };
         page.onNavigated = (url, title) => {
             if (this.bootstrapping) {
+                return;
+            }
+            if (url.startsWith(FAILURE_PAGE)) {
+                void this.readFailure();
                 return;
             }
             const reportedUrl = url === 'about:blank' && this.state.loading && this.state.url !== 'about:blank' ? this.state.url : url;
@@ -464,6 +470,16 @@ class BrowserSession implements LiveFrameSource {
         const value = await this.enqueuePage(() => this.page.evaluate<unknown>(TITLE_EXPRESSION)).catch(() => null);
 
         return typeof value === 'string' ? value : (this.page.title ?? '');
+    }
+
+    /* Keeps the address that failed and why, which a reload reports only on Chrome's own page. */
+    private async readFailure(): Promise<void> {
+        const text = this.state.error === null ? await this.enqueuePage(() => this.page.evaluate<unknown>(PAGE_TEXT_EXPRESSION)).catch(() => null) : null;
+
+        if (this.state.error === null) {
+            const name = typeof text === 'string' ? /\bERR_[A-Z_]+/.exec(text)?.[0] : undefined;
+            this.update({ loading: false, error: `net::${name ?? 'ERR_FAILED'}` });
+        }
     }
 
     private async refreshPage(fallbackUrl: string): Promise<void> {

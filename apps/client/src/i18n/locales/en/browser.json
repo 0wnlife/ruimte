@@ -72,6 +72,7 @@
     "splash": {
         "title": "Open a page here",
         "hint": "Pick a dev server or type an address above.",
+        "launches": "Launches",
         "running": "Running",
         "common": "Common ports",
         "tunnel": {

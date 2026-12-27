@@ -13,6 +13,7 @@ import { OctagonX, Play, RotateCw, Square, type LucideIcon } from 'lucide-react'
 import { createNodeAction, createViewAction } from '@/action-port/person-actions';
 import type { Translate } from '@/i18n/translate';
 import { chosenLaunch, EMPTY_DOCUMENT, launchViews, type LaunchView } from '@/launches/model';
+import { originOf } from '@/launches/page-launch';
 import { useLaunches, type LaunchOwner } from '@/launches/state';
 import { shownViewIdsIn } from '@/layout/split';
 import { revealNode } from '@/project/views';
@@ -140,11 +141,11 @@ export function followStart(
     }
 }
 
-/* Starts a launch, or starts it again; what it has to ask a person first comes back as a card or the store's `ask`. */
-export async function startLaunch(launchId: string, options: StartOptions = {}): Promise<void> {
+/* Starts a launch, or starts it again, and says whether it did; what it has to ask a person first comes back as a card or the store's `ask`. */
+export async function startLaunch(launchId: string, options: StartOptions = {}): Promise<boolean> {
     const at = linkedTarget(options.owner);
     if (at === null) {
-        return;
+        return false;
     }
     // The chip shows the launch a person used last.
     useUi.getState().chooseLaunch(at.key, launchId);
@@ -155,8 +156,12 @@ export async function startLaunch(launchId: string, options: StartOptions = {}):
         const owner = { endpointId: at.endpointId, projectId: at.projectId };
         const cards = machineAnswers(at.link.connection, 'launch.approve');
         followStart(owner, launchId, { restart, replace: options.replace === true, approve: options.approve === true, cards }, result);
+
+        return result.outcome === 'started';
     } catch (e) {
         toastFailure(i18next.t('launches:startFailed', { name: nameOfLaunch(at, launchId) }), e);
+
+        return false;
     }
 }
 
@@ -298,14 +303,6 @@ export function showLaunchOutput(launchId?: string, owner?: LaunchOwner): void {
     useUi.getState().setPanel({ open: true, kind: 'launches' });
 }
 
-function originOf(url: string): string | null {
-    try {
-        return new URL(url).origin;
-    } catch {
-        return null;
-    }
-}
-
 /* Reveals the first view, or else node within it, that shows what `shows` looks for; false when none does. */
 function revealShowing(shows: (item: { kind: string; url?: unknown; device?: DeviceReference }) => boolean): boolean {
     for (const view of useDocument.getState().views) {
@@ -321,7 +318,7 @@ function revealShowing(shows: (item: { kind: string; url?: unknown; device?: Dev
 /* The page at a launch's address: the browser node that already shows it, else a new one on the canvas on screen. */
 export function openLaunchAddress(url: string): void {
     const origin = originOf(url);
-    if (!revealShowing((item) => item.kind === 'browser' && typeof item.url === 'string' && originOf(item.url) === origin)) {
+    if (origin === null || !revealShowing((item) => item.kind === 'browser' && typeof item.url === 'string' && originOf(item.url) === origin)) {
         void createNodeAction('browser', { url });
     }
 }

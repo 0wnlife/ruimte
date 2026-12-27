@@ -197,6 +197,27 @@ describe('BrowserManager', () => {
         manager.closeAll();
     });
 
+    test('a load that failed keeps its address and its reason over the page Chrome puts up for it, also after a reload', async () => {
+        const page = new FakePage();
+        const manager = new BrowserManager(new LiveStreamHub(), () => page);
+        await manager.open('node-1', 'client-1', 'http://localhost:5199/orders', 800, 600);
+        const state = async (): Promise<BrowserInfo | null> => manager.drive('node-1', { kind: 'state' });
+        page.pageText = 'This site cannot be reached\n\nERR_CONNECTION_REFUSED\nReload';
+
+        page.onNavigationFailed?.(new Error('net::ERR_CONNECTION_REFUSED'));
+        page.onNavigated?.('chrome-error://chromewebdata/', 'localhost');
+        await until(() => page.activeOperations === 0);
+        expect(await state()).toMatchObject({ url: 'http://localhost:5199/orders', loading: false, error: 'net::ERR_CONNECTION_REFUSED' });
+
+        // Bun reports no failure for a reload, only the page.
+        await manager.command('node-1', 'client-1', 'reload');
+        page.onNavigated?.('chrome-error://chromewebdata/', 'localhost');
+        await until(() => page.activeOperations === 0 && page.loading === false);
+        await Bun.sleep(0);
+        expect(await state()).toMatchObject({ url: 'http://localhost:5199/orders', loading: false, error: 'net::ERR_CONNECTION_REFUSED' });
+        manager.closeAll();
+    });
+
     test('normalizes local addresses without allowing local file access', async () => {
         const page = new FakePage();
         const manager = new BrowserManager(new LiveStreamHub(), () => page);

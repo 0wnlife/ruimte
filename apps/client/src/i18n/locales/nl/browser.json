@@ -72,6 +72,7 @@
     "splash": {
         "title": "Open hier een pagina",
         "hint": "Kies een dev server of typ hierboven een adres.",
+        "launches": "Launches",
         "running": "Draait",
         "common": "Veelgebruikte poorten",
         "tunnel": {
