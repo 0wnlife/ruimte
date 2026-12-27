@@ -126,23 +126,35 @@ struct ChatSecretDock: View {
     let chatID: String
     let client: any MachineRequesting
     let connected: Bool
-    @State private var answers = ChatSecretAnswers()
 
     var body: some View {
-        let canAnswer = client.machineAnswers(.secretSave) && client.machineAnswers(.secretDecline)
         VStack(spacing: 0) {
-            ForEach(answers.cards, id: \.requestId) { request in
-                ChatSecretCard(
-                    request: request, canAnswer: canAnswer,
-                    sending: answers.sending?.id == request.requestId ? answers.sending?.answer : nil,
-                    locked: answers.sending != nil, error: answers.errors[request.requestId], connected: connected,
-                    save: { values, lifetime in
-                        await answers.save(request, values: values, lifetime: lifetime, client: client)
-                    },
-                    decline: { Task { await answers.decline(request, client: client) } })
+            ForEach(store.secretCards(for: chatID), id: \.requestId) { request in
+                SecretAnswerCard(store: store, request: request, client: client, connected: connected)
+                    .chatDockCard(vertical: 12)
             }
         }
-        .onChange(of: store.secretCards(for: chatID), initial: true) { _, cards in answers.update(cards) }
+    }
+}
+
+/// A secret card with its answers, above a chat's composer and in the Inbox alike.
+struct SecretAnswerCard: View {
+    let store: ProposalStore
+    let request: SecretRequest
+    let client: any MachineRequesting
+    let connected: Bool
+
+    var body: some View {
+        let answers = store.secretAnswers
+        ChatSecretCard(
+            request: request,
+            canAnswer: client.machineAnswers(.secretSave) && client.machineAnswers(.secretDecline),
+            sending: answers.sending[request.requestId], error: answers.errors[request.requestId],
+            connected: connected,
+            save: { values, lifetime in
+                await answers.save(request, values: values, lifetime: lifetime, client: client)
+            },
+            decline: { Task { await answers.decline(request, client: client) } })
     }
 }
 
@@ -150,7 +162,6 @@ private struct ChatSecretCard: View {
     let request: SecretRequest
     let canAnswer: Bool
     let sending: SecretAnswer?
-    let locked: Bool
     let error: String?
     let connected: Bool
     let save: ([String: String], String?) async -> Bool
@@ -162,6 +173,7 @@ private struct ChatSecretCard: View {
     @State private var revealed: Set<String> = []
     @Environment(\.openURL) private var openURL
 
+    private var locked: Bool { sending != nil }
     private var disabled: Bool { locked || !connected || !canAnswer }
     private var lifetime: String? { picked ?? request.offeredLifetimes.first }
     private var ready: Bool { request.savePayload(values) != nil }
@@ -204,7 +216,6 @@ private struct ChatSecretCard: View {
             footer
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .chatDockCard(vertical: 12)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("chat.secret")
     }

@@ -50,6 +50,16 @@ enum ChatProposal: Equatable, Identifiable, ChatAnswerCard {
         }
     }
 
+    /// The chat that asks; nil for a launch of the project.
+    var chatID: String? {
+        switch self {
+        case .project(let proposal): proposal.chatId
+        case .tunnel(let proposal, _): proposal.chatId
+        case .merge(let proposal, _): proposal.chatId
+        case .launch(let approval): approval.chatId
+        }
+    }
+
     var heading: String {
         switch self {
         case .project:
@@ -165,13 +175,14 @@ protocol ChatAnswerCard {
     var id: String { get }
 }
 
-/// The cards of one chat and the person's answers to them. A card asked again comes under a new id, so what was kept
+/// The cards of one machine and the person's answers to them. A card asked again comes under a new id, so what was kept
 /// for the old one goes with it. It keeps nothing of what an answer carries, which may be a secret.
 @MainActor @Observable
 final class ChatCardAnswers<Card: ChatAnswerCard, Answer> {
     private var live: [Card] = []
     private var answered: Set<String> = []
-    private(set) var sending: (id: String, answer: Answer)?
+    /// The answer on its way for each card.
+    private(set) var sending: [String: Answer] = [:]
     private(set) var errors: [String: String] = [:]
 
     var cards: [Card] { live.filter { !answered.contains($0.id) } }
@@ -188,11 +199,11 @@ final class ChatCardAnswers<Card: ChatAnswerCard, Answer> {
         _ card: Card, _ answer: Answer, _ request: WireRequest, _ payload: JSONValue, client: any MachineRequesting,
         reason: (any Error) -> String = { $0.localizedDescription }
     ) async -> JSONValue? {
-        guard sending == nil else { return nil }
         let id = card.id
-        sending = (id, answer)
+        guard sending[id] == nil else { return nil }
+        sending[id] = answer
         errors[id] = nil
-        defer { sending = nil }
+        defer { sending[id] = nil }
         let failure: String
         do {
             let result = try await client.request(request, payload: payload)
@@ -235,39 +246,78 @@ struct ChatProposalDock: View {
     let chatID: String
     let client: any MachineRequesting
     let connected: Bool
-    @State private var answers = ChatProposalAnswers()
-    /// Follows the start after a yes on a launch's card, which may fail or ask about a port that is taken.
-    @State private var launched: ProjectLaunches?
+    @State private var followUp = LaunchFollowUp()
 
     var body: some View {
         VStack(spacing: 0) {
-            ForEach(answers.cards) { card in
-                ChatProposalCard(
-                    card: card,
-                    actions: card.actions { client.machineAnswers($0) },
-                    sending: answers.sending?.id == card.id ? answers.sending?.answer : nil,
-                    locked: answers.sending != nil,
-                    error: answers.errors[card.id], connected: connected
-                ) { answer in
-                    Task { await send(card, answer) }
-                }
+            ForEach(store.cards(for: chatID)) { card in
+                ProposalAnswerCard(
+                    store: store, card: card, client: client, connected: connected, followUp: followUp
+                )
+                .chatDockCard(vertical: 12)
             }
         }
-        .background {
-            if let launched { ChatLaunchFollowUp(store: launched) }
-        }
-        .onChange(of: store.cards(for: chatID), initial: true) { _, cards in answers.update(cards) }
+        .modifier(LaunchFollowUpModifier(followUp: followUp))
         .task(id: store.unread) { await store.readAgainIfFailed() }
     }
+}
 
-    private func send(_ card: ChatProposal, _ answer: ChatProposalAnswer) async {
-        let reply = await answers.answer(card, answer, client: client)
-        guard case .launch(let approval) = card, answer == .confirm,
-            let result = try? reply?.decoded(as: LaunchApproveResult.self)
-        else { return }
+/// Follows the start after a yes on a launch's card, which may fail or ask about a port that is taken. The page holds
+/// it, since the card goes with the yes.
+@MainActor @Observable
+final class LaunchFollowUp {
+    fileprivate var launches: ProjectLaunches?
+    private var starting = 0
+
+    /// Whether a start is under way or still has something to ask or say, which keeps its page up.
+    var isActive: Bool { starting > 0 || launches?.ask != nil || launches?.problem != nil }
+
+    func answer(
+        _ card: ChatProposal, _ answer: ChatProposalAnswer, store: ProposalStore, client: any MachineRequesting
+    ) async {
+        guard case .launch(let approval) = card, answer == .confirm else {
+            await store.proposalAnswers.answer(card, answer, client: client)
+            return
+        }
+        starting += 1
+        defer { starting -= 1 }
+        let reply = await store.proposalAnswers.answer(card, answer, client: client)
+        guard let result = try? reply?.decoded(as: LaunchApproveResult.self) else { return }
         let launches = ProjectLaunches(client: client, projectID: approval.projectId, folder: "")
-        launched = launches
+        self.launches = launches
         await launches.approved(approval, result: result)
+    }
+}
+
+/// Shows on the page what a start still asks or why it failed.
+struct LaunchFollowUpModifier: ViewModifier {
+    let followUp: LaunchFollowUp
+
+    func body(content: Content) -> some View {
+        content.background {
+            if let launches = followUp.launches { ChatLaunchFollowUp(store: launches) }
+        }
+    }
+}
+
+/// A card with its answers, above a chat's composer and in the Inbox alike.
+struct ProposalAnswerCard: View {
+    let store: ProposalStore
+    let card: ChatProposal
+    let client: any MachineRequesting
+    let connected: Bool
+    let followUp: LaunchFollowUp
+    /// Above the composer, where room is short. On a page the card shows everything and its buttons span it.
+    var docked = true
+
+    var body: some View {
+        ChatProposalCard(
+            card: card, actions: card.actions { client.machineAnswers($0) },
+            sending: store.proposalAnswers.sending[card.id], error: store.proposalAnswers.errors[card.id],
+            connected: connected, docked: docked
+        ) { answer in
+            Task { await followUp.answer(card, answer, store: store, client: client) }
+        }
     }
 }
 
@@ -309,10 +359,12 @@ private struct ChatProposalCard: View {
     let card: ChatProposal
     let actions: ChatProposalActions
     let sending: ChatProposalAnswer?
-    let locked: Bool
     let error: String?
     let connected: Bool
+    let docked: Bool
     let answer: (ChatProposalAnswer) -> Void
+
+    private var disabled: Bool { sending != nil || !connected }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -330,22 +382,21 @@ private struct ChatProposalCard: View {
             MobileRequestProblem(error: error, connected: connected, font: .footnote)
             if actions.declines || actions.confirms {
                 HStack {
-                    Spacer(minLength: 0)
+                    if docked { Spacer(minLength: 0) }
                     if actions.declines {
                         Button(card.label(.decline, sending: sending == .decline)) { answer(.decline) }
-                            .buttonStyle(.mobileCapsuleSmall)
-                            .disabled(locked || !connected)
+                            .buttonStyle(MobileCapsuleButtonStyle(size: docked ? .small : .regular))
                     }
+                    if !docked { Spacer(minLength: 0) }
                     if actions.confirms {
                         Button(card.label(.confirm, sending: sending == .confirm)) { answer(.confirm) }
-                            .buttonStyle(.mobileCapsuleSmallProminent)
-                            .disabled(locked || !connected)
+                            .buttonStyle(MobileCapsuleButtonStyle(prominent: true, size: docked ? .small : .regular))
                     }
                 }
+                .disabled(disabled)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .chatDockCard(vertical: 12)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("chat.proposal")
     }
@@ -364,7 +415,7 @@ private struct ChatProposalCard: View {
                 }
             }
         case .launch(let approval):
-            ChatLaunchDetails(card: approval)
+            if docked { ChatLaunchDetails(card: approval) } else { LaunchCardDetails(card: approval) }
         case .tunnel(let proposal, let change):
             VStack(alignment: .leading, spacing: 4) {
                 if let origin = Self.originLine(proposal, change: change) {

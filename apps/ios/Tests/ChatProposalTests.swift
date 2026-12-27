@@ -324,7 +324,44 @@ final class ChatProposalTests: XCTestCase {
         machine.failure = MachineClientError.server(code: "internal", message: "The machine could not answer")
         await answers.answer(tunnelCard, .decline, client: machine)
         XCTAssertEqual(answers.errors[tunnelCard.id], "The machine could not answer")
-        XCTAssertNil(answers.sending)
+        XCTAssertTrue(answers.sending.isEmpty)
+    }
+
+    func testACardAnsweredInTheInboxLeavesItsChatTooAndOneAnsweredElsewhereLeavesBoth() async throws {
+        let machine = ProposalMachine(answering: [.tunnelProposalDecline])
+        machine.replies[.tunnelProposalDecline] = .object(["accepted": .bool(true)])
+        let store = ProposalStore(client: machine)
+        store.setTunnels(TunnelProposals(proposals: .array([tunnel("t1"), tunnel("t2", chat: "other")])))
+        XCTAssertEqual(store.waiting.map(\.id), ["tunnel:t1", "tunnel:t2"])
+
+        let card = try XCTUnwrap(store.cards(for: "chat").first)
+        await store.proposalAnswers.answer(card, .decline, client: machine)
+        XCTAssertTrue(store.cards(for: "chat").isEmpty, "the machine still lists it, but it was answered here")
+        XCTAssertEqual(store.waiting.map(\.id), ["tunnel:t2"])
+
+        store.setTunnels(TunnelProposals(proposals: .array([])))
+        XCTAssertTrue(store.waiting.isEmpty)
+    }
+
+    func testAnAnswerOnItsWayHoldsOnlyItsOwnCard() async throws {
+        let machine = ProposalMachine(answering: [.tunnelProposalDecline, .chatProposalDecline])
+        machine.replies[.tunnelProposalDecline] = .object(["accepted": .bool(true)])
+        machine.replies[.chatProposalDecline] = .object(["accepted": .bool(true)])
+        machine.suspended = [.tunnelProposalDecline]
+        let slow = try card(tunnel("t1"))
+        let other = try ChatProposal.project(project("p1").decoded(as: ProjectProposal.self))
+        let answers = ChatProposalAnswers()
+        answers.update([slow, other])
+
+        let first = Task { await answers.answer(slow, .decline, client: machine) }
+        let asked = await waitUntil(timeout: .seconds(1)) { answers.sending[slow.id] != nil }
+        XCTAssertTrue(asked)
+        await answers.answer(other, .decline, client: machine)
+        XCTAssertEqual(answers.cards, [slow], "a card of another chat is answered meanwhile")
+
+        machine.resume(.tunnelProposalDecline)
+        _ = await first.value
+        XCTAssertTrue(answers.cards.isEmpty)
     }
 
     func testACardAskedAgainReplacesTheOldOne() async throws {

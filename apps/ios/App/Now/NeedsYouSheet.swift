@@ -12,6 +12,7 @@ struct NeedsYouSheet: View {
     /// works elsewhere is the sidebar's there.
     var popover = false
     let open: (ProjectViewTarget) -> Void
+    @State private var followUp = LaunchFollowUp()
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
@@ -28,15 +29,17 @@ struct NeedsYouSheet: View {
                     .padding(MobileSpacing.large)
                 }
                 .scrollBounceBehavior(.basedOnSize)
-                .onChange(of: board.needsYou.isEmpty) { _, empty in
-                    if empty { dismiss() }
+                .onChange(of: isOver(board)) { _, over in
+                    if over { dismiss() }
                 }
             } else {
                 sheet(board)
             }
         }
-        .modifier(NowWatch(now: now))
+        .modifier(NowWatch(now: now, followUp: followUp))
     }
+
+    private func isOver(_ board: NowBoard) -> Bool { board.needsYou.isEmpty && !followUp.isActive }
 
     private func sheet(_ board: NowBoard) -> some View {
         NavigationStack {
@@ -60,8 +63,8 @@ struct NeedsYouSheet: View {
                 }
             }
         }
-        .onChange(of: board.needsYou.isEmpty) { _, empty in
-            if empty { dismiss() }
+        .onChange(of: isOver(board)) { _, over in
+            if over { dismiss() }
         }
         .presentationDetents([.medium, .large])
     }
@@ -72,7 +75,7 @@ struct NeedsYouSheet: View {
 
     private func card(_ entry: ProjectViewEntry) -> some View {
         NowCard(
-            now: now, entry: entry, answerField: true, highlighted: entry.target.itemID == focus
+            now: now, entry: entry, answerField: true, highlighted: entry.target.itemID == focus, followUp: followUp
         ) {
             go(entry.target)
         }

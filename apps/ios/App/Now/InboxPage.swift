@@ -11,6 +11,7 @@ struct InboxPage: View {
     let open: (ProjectViewTarget) -> Void
     let openProject: (ProjectViewTarget) -> Void
     let addMachine: () -> Void
+    @State private var followUp = LaunchFollowUp()
 
     var body: some View {
         TimelineView(.periodic(from: .now, by: 60)) { timeline in
@@ -24,11 +25,11 @@ struct InboxPage: View {
                 } else {
                     InboxSections(
                         runtime: runtime, now: now, board: board, routines: scheduled.board(now: timeline.date),
-                        date: timeline.date, open: open, openProject: openProject)
+                        date: timeline.date, followUp: followUp, open: open, openProject: openProject)
                 }
             }
         }
-        .modifier(NowWatch(now: now))
+        .modifier(NowWatch(now: now, followUp: followUp))
         .onAppear { AppUsage.screen(.screenNow) }
     }
 }
@@ -40,6 +41,7 @@ struct InboxSections: View {
     let board: NowBoard
     let routines: ScheduledBoard
     let date: Date
+    let followUp: LaunchFollowUp
     let open: (ProjectViewTarget) -> Void
     let openProject: (ProjectViewTarget) -> Void
 
@@ -82,7 +84,7 @@ struct InboxSections: View {
     }
 
     private func card(_ entry: ProjectViewEntry) -> some View {
-        NowCard(now: now, entry: entry) { open(entry.target) }
+        NowCard(now: now, entry: entry, followUp: followUp) { open(entry.target) }
             .contextMenu { menu(entry) }
             .accessibilityIdentifier("now.\(entry.target.itemID)")
     }

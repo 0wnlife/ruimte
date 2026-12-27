@@ -16,8 +16,12 @@ final class ProposalStore {
     private(set) var launches: [LaunchApproval] = []
     /// The cards carry no value: a typed secret lives only in its card's view until it is sent.
     private(set) var secrets: [SecretRequest] = []
-    /// The lists whose last read failed. With the link up nothing reads them again until a chat shows its cards.
+    /// The lists whose last read failed. With the link up nothing reads them again until a chat shows its cards or
+    /// the Inbox reads its projects.
     private(set) var unread: Set<WireRequest> = []
+    /// What a person answered or sends from this phone, so a card answered in the chat leaves the Inbox too.
+    let proposalAnswers = ChatProposalAnswers()
+    let secretAnswers = ChatSecretAnswers()
     @ObservationIgnored private let client: any MachineRequesting
     @ObservationIgnored private lazy var live = LiveResource(
         client: client,
@@ -42,9 +46,11 @@ final class ProposalStore {
         launches = []
         secrets = []
         unread = []
+        updateProposals()
+        secretAnswers.update([])
     }
 
-    /// Reads again what the last read missed, for a chat that shows its cards now. Each missed list is asked on its own,
+    /// Reads again what the last read missed, for a chat or an Inbox that shows its cards now. Each missed list is asked on its own,
     /// since a refresh would join a read still waiting on the other list and ask nothing new.
     func readAgainIfFailed() async {
         await readLists { unread.contains($0) }
@@ -52,52 +58,76 @@ final class ProposalStore {
 
     /// The secret cards of one chat, the oldest first. A card belongs to the chat whose node asked.
     func secretCards(for chatID: String) -> [SecretRequest] {
-        secrets.filter { $0.nodeId == chatID }.sorted { $0.createdAt < $1.createdAt }
+        secretAnswers.cards.filter { $0.nodeId == chatID }.sorted { $0.createdAt < $1.createdAt }
     }
 
     /// The cards of one chat, the oldest first.
     func cards(for chatID: String) -> [ChatProposal] {
-        let project = projects.filter { $0.chatId == chatID }.map(ChatProposal.project)
-        let tunnel = tunnels.filter { $0.chatId == chatID }.compactMap(ChatProposal.init(tunnel:))
-        let merge = merges.filter { $0.chatId == chatID }.compactMap(ChatProposal.init(merge:))
-        let launch = launches.filter { $0.chatId == chatID }.map(ChatProposal.launch)
-        return (project + tunnel + merge + launch).sorted { $0.createdAt < $1.createdAt }
+        proposalAnswers.cards.filter { $0.chatID == chatID }.sorted { $0.createdAt < $1.createdAt }
+    }
+
+    /// Every card that stands and was not answered here, for the Inbox.
+    var waiting: [WaitingCard] {
+        proposalAnswers.cards.map(WaitingCard.proposal) + secretAnswers.cards.map(WaitingCard.secret)
+    }
+
+    /// The launch cards that stand under no chat.
+    var launchCards: [LaunchApproval] {
+        proposalAnswers.cards.compactMap { card in
+            if case .launch(let approval) = card, approval.chatId == nil { approval } else { nil }
+        }
+    }
+
+    private func updateProposals() {
+        proposalAnswers.update(
+            projects.map(ChatProposal.project) + tunnels.compactMap(ChatProposal.init(tunnel:))
+                + merges.compactMap(ChatProposal.init(merge:)) + launches.map(ChatProposal.launch))
     }
 
     func setProjects(_ list: [ProjectProposal]) {
         unread.remove(.chatProposals)
-        if list != projects { projects = list }
+        guard list != projects else { return }
+        projects = list
+        updateProposals()
     }
 
     /// A card this app cannot read stays out alone, so it never blanks the others.
     func setTunnels(_ list: TunnelProposals) {
         unread.remove(.tunnelProposals)
         let next = (list.proposals.arrayValue ?? []).compactMap { try? $0.decoded(as: TunnelProposal.self) }
-        if next != tunnels { tunnels = next }
+        guard next != tunnels else { return }
+        tunnels = next
+        updateProposals()
     }
 
     /// A card this app cannot read stays out alone, as a tunnel card does.
     func setMerges(_ list: MergeProposals) {
         unread.remove(.gitMergeProposals)
         let next = (list.proposals.arrayValue ?? []).compactMap { try? $0.decoded(as: MergeProposal.self) }
-        if next != merges { merges = next }
+        guard next != merges else { return }
+        merges = next
+        updateProposals()
     }
 
     func setLaunches(_ list: LaunchApprovals) {
         unread.remove(.launchApprovals)
-        if list.cards != launches { launches = list.cards }
+        guard list.cards != launches else { return }
+        launches = list.cards
+        updateProposals()
     }
 
     /// The launch cards of a project that stand under no chat, which its Launches page shows.
     func launchCards(ofProject projectID: String) -> [LaunchApproval] {
-        launches.filter { $0.projectId == projectID && $0.chatId == nil }
+        launchCards.filter { $0.projectId == projectID }
     }
 
     /// A card this app cannot read stays out alone, as a tunnel card does.
     func setSecrets(_ list: SecretRequests) {
         unread.remove(.secretRequests)
         let next = (list.requests.arrayValue ?? []).compactMap { try? $0.decoded(as: SecretRequest.self) }
-        if next != secrets { secrets = next }
+        guard next != secrets else { return }
+        secrets = next
+        secretAnswers.update(next)
     }
 
     private func read() async {

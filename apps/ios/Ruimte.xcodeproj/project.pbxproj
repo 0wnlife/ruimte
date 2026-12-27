@@ -209,6 +209,7 @@
 		463A507003FD3BD4836E508E /* VoiceActivityWidget.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4D3C7FEE7D5E4836DE528B32 /* VoiceActivityWidget.swift */; };
 		46BDAEFA32FAF3B0D0A7A896 /* tone.m4a in Resources */ = {isa = PBXBuildFile; fileRef = F88143232F57172C105B62F4 /* tone.m4a */; };
 		472AD5EFDFDBF34FEED69DD1 /* RuimteWatchLink in Frameworks */ = {isa = PBXBuildFile; productRef = E7224F7B200D21B8D066AA08 /* RuimteWatchLink */; };
+		4781422F5CEDA02F8EA64ECE /* WaitingCard.swift in Sources */ = {isa = PBXBuildFile; fileRef = 653400259795084F3F4C6924 /* WaitingCard.swift */; };
 		47F63AED54BDD919F5D130A2 /* ChatFileChanges.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7B3EDC89A5AF9677DD9A62E7 /* ChatFileChanges.swift */; };
 		48437C2B5BE9581B5612DF61 /* ChatActivityViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0F3F8DD20F1E6829F55FE104 /* ChatActivityViews.swift */; };
 		4892CB31B601F1EF8436EFCF /* PadWindowTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 41B934F07901920AB55218FD /* PadWindowTests.swift */; };
@@ -1036,6 +1037,7 @@
 		619E5D2CE354026694C8D72A /* ChatShellPrepareTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChatShellPrepareTests.swift; sourceTree = "<group>"; };
 		62D07C5E01735816B53D3E59 /* ProjectArtwork.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProjectArtwork.swift; sourceTree = "<group>"; };
 		6373676D3BA4E6739EFE4484 /* FileIconSet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FileIconSet.swift; sourceTree = "<group>"; };
+		653400259795084F3F4C6924 /* WaitingCard.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WaitingCard.swift; sourceTree = "<group>"; };
 		653536E5B98BEFB676B13733 /* SharedMachineSession.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SharedMachineSession.swift; sourceTree = "<group>"; };
 		65FE3E25FCB85CCD415693B4 /* CanvasTerminalPreviewsTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CanvasTerminalPreviewsTests.swift; sourceTree = "<group>"; };
 		660952DFC7C7DA25ADB2BC92 /* ProjectPageTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProjectPageTests.swift; sourceTree = "<group>"; };
@@ -2228,6 +2230,7 @@
 				1CCC8558F490A8E4F9031C90 /* PadNowPage.swift */,
 				566C1E19358915198CF965D3 /* ProjectWidgetRecorder.swift */,
 				7B1DE29305B2BAF4D255B60D /* Snoozes.swift */,
+				653400259795084F3F4C6924 /* WaitingCard.swift */,
 			);
 			path = Now;
 			sourceTree = "<group>";
@@ -3465,6 +3468,7 @@
 				4E8F299AA65A370E9D134A1B /* VoiceTimeline.swift in Sources */,
 				7046416C1B45DDCB24BAE3FA /* VoiceTimelineList.swift in Sources */,
 				C054F0A30DFF3ECB484AA3A5 /* VoiceWaveform.swift in Sources */,
+				4781422F5CEDA02F8EA64ECE /* WaitingCard.swift in Sources */,
 				00E22352FA591C615D4A72A3 /* WatchDesk.swift in Sources */,
 				0F8612E1127CFB525D9CB3BE /* WatchInbox.swift in Sources */,
 				3ECF00EA0B208F0F375B3604 /* WatchLedger.swift in Sources */,

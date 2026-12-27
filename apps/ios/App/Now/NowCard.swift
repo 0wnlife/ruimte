@@ -13,10 +13,12 @@ struct NowCard: View {
     var answerField = false
     /// The card a person came for, outlined, as a notification lands on it.
     var highlighted = false
+    /// Held by the page, since a launch that starts outlives its card.
+    let followUp: LaunchFollowUp
     let open: () -> Void
     @FocusState private var replyFocused: Bool
 
-    private var request: NowRequest? { entry.kind == "chat" ? entry.requests.first : nil }
+    private var request: NowRequest? { entry.shownRequest }
     private var key: String {
         NowAnswers.key(machineID: entry.target.machineID, requestID: request?.requestID ?? "")
     }
@@ -61,17 +63,36 @@ struct NowCard: View {
                 case .approval(let approval): approvalBody(request, approval)
                 case .questions: questionBody(request)
                 }
-                if entry.requests.count > 1 {
-                    Text("\(entry.requests.count - 1) more requests wait")
-                        .font(.caption).foregroundStyle(MobileStyle.muted)
-                }
+                moreWait
                 MobileRequestProblem(error: now.answers.problems[key], connected: connected, font: .caption)
+            } else if case .card(let card) = entry.asks.first, let session = now.session(entry.target.machineID) {
+                // A new identity per card, so nothing typed for one secret is ever offered to the next.
+                cardBody(card, session: session).id(card.id).labelStyle(MobileButtonLabelStyle())
+                moreWait
             } else {
                 MobileRequestHeadline(
                     text: entry.kind == "chat"
                         ? String(localized: "Waiting for your answer")
                         : String(localized: "Waiting for you in the terminal"))
             }
+        }
+    }
+
+    @ViewBuilder private var moreWait: some View {
+        let more = entry.asks.count - 1
+        if more > 0 {
+            Text("\(more) more requests wait").font(.caption).foregroundStyle(MobileStyle.muted)
+        }
+    }
+
+    @ViewBuilder private func cardBody(_ card: WaitingCard, session: SharedMachineSession) -> some View {
+        switch card {
+        case .proposal(let proposal):
+            ProposalAnswerCard(
+                store: session.proposals, card: proposal, client: session.rpc, connected: connected,
+                followUp: followUp, docked: false)
+        case .secret(let request):
+            SecretAnswerCard(store: session.proposals, request: request, client: session.rpc, connected: connected)
         }
     }
 

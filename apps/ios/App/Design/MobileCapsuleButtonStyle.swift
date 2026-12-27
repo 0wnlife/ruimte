@@ -169,7 +169,7 @@ struct MobileGlassButtonStyle<GlassShape: Shape>: ButtonStyle {
 
 /// The icon close to its text, where the system's label leaves a gap meant for a list row. An icon-only label stays
 /// as the caller styled it.
-private struct MobileButtonLabelStyle: LabelStyle {
+struct MobileButtonLabelStyle: LabelStyle {
     func makeBody(configuration: Configuration) -> some View {
         HStack(spacing: 6) {
             configuration.icon

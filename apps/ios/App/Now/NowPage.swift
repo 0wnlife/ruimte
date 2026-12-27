@@ -1,12 +1,14 @@
 import SwiftUI
 
-/// What a page of Now keeps up while it shows: answers that settled, a pull to refresh and, for a machine that cannot
-/// say when a project changed, a read every 15 seconds.
+/// What a page of Now keeps up while it shows: answers that settled, what an approved launch still asks, a pull to
+/// refresh and, for a machine that cannot say when a project changed, a read every 15 seconds.
 struct NowWatch: ViewModifier {
     let now: NowModel
+    let followUp: LaunchFollowUp
 
     func body(content: Content) -> some View {
         content
+            .modifier(LaunchFollowUpModifier(followUp: followUp))
             .onChange(of: now.liveRequests) { _, live in now.answers.keep(live) }
             .refreshable { await now.refresh() }
             .task {
@@ -32,7 +34,7 @@ struct NowEntryMenu: View {
             entry.kind == "chat" ? String(localized: "Open chat") : String(localized: "Open", comment: "Opens a view"),
             lucideIcon: entry.iconName, action: open)
         Button(String(localized: "Open project"), lucideIcon: "folder", action: openProject)
-        let request = entry.kind == "chat" ? entry.requests.first : nil
+        let request = entry.shownRequest
         if entry.canSnooze || request?.approval != nil {
             Divider()
         }

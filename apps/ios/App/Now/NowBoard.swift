@@ -24,6 +24,8 @@ struct NowAttention: Equatable {
     var unseen: Set<String> = []
     /// What each chat waits on, oldest first.
     var requests: [String: [NowRequest]] = [:]
+    /// The cards that hold each chat.
+    var cards: [String: [WaitingCard]] = [:]
     /// The CLI each waiting chat runs.
     var providers: [String: String] = [:]
     /// Nodes between turns that still have work out: sub-agents or a workflow of their CLI, or a task they gave
@@ -63,11 +65,12 @@ struct ProjectViewEntry: Identifiable, Hashable {
     var status: AgentStatus?
     var unseen = false
     var requests: [NowRequest] = []
+    var cards: [WaitingCard] = []
     /// Its own turn ended, but work it started still runs; the desktop draws such a node working, in gray.
     var delegating = false
     /// A child agent it gave a task that waits on a person or on a limit; its own status stays as it is.
     var waitingChild: WaitingChild?
-    /// The chat whose requests `requests` holds when that is not this one: a child that waits on a person while this
+    /// The chat whose requests and cards it holds when that is not this one: a child that waits on a person while this
     /// one asks nothing itself, as the desktop's Needs you card shows what a hidden sub-agent asks.
     var asking: String?
     var snoozedUntil: Date?
@@ -101,8 +104,8 @@ struct ProjectViewEntry: Identifiable, Hashable {
     /// The chat a request on its card is answered in.
     var requestChatID: String { asking ?? target.itemID }
 
-    /// Since when its oldest request waits, in epoch milliseconds; nil without a request that says.
-    var waitingSince: Double? { requests.map(\.createdAt).filter { $0 > 0 }.min() }
+    /// Since when its oldest request or card waits, in epoch milliseconds; nil without one that says.
+    var waitingSince: Double? { asks.map(\.createdAt).filter { $0 > 0 }.min() }
 
     /// The second line of a working row: where it stands, then what runs beside its turn where the machine says.
     /// The machine names no step of a turn itself, so a turn with nothing beside it reads as its place alone.
@@ -216,7 +219,8 @@ struct NowBoard: Equatable {
                     let title = row.title
                     let child = machine.attention.waitingChildren[itemID]
                     let own = machine.attention.requests[itemID] ?? []
-                    let asking = own.isEmpty && child?.reason == .person ? child?.id : nil
+                    let ownCards = machine.attention.cards[itemID] ?? []
+                    let asking = own.isEmpty && ownCards.isEmpty && child?.reason == .person ? child?.id : nil
                     result.append(
                         ProjectViewEntry(
                             target: ProjectViewTarget(
@@ -227,6 +231,7 @@ struct NowBoard: Equatable {
                             status: machine.attention.statuses[itemID],
                             unseen: machine.attention.unseen.contains(itemID),
                             requests: asking.flatMap { machine.attention.requests[$0] } ?? own,
+                            cards: asking.flatMap { machine.attention.cards[$0] } ?? ownCards,
                             delegating: Self.delegates(machine.attention, itemID),
                             waitingChild: child,
                             asking: asking,

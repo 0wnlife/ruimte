@@ -377,6 +377,52 @@ final class NowBoardTests: XCTestCase {
         XCTAssertEqual(board.needsYou.map(\.repliesWithMessage), [true, false])
     }
 
+    private func secret(_ id: String, chat: String, at createdAt: Double) throws -> WaitingCard {
+        try .secret(
+            JSONValue.object([
+                "requestId": .string(id), "nodeId": .string(chat), "projectId": .string("app"),
+                "label": .string("Stripe test key"), "reason": .string("To try the checkout"),
+                "replaces": .bool(false), "createdAt": .number(createdAt), "expiresAt": .number(createdAt + 600),
+            ]).decoded(as: SecretRequest.self))
+    }
+
+    func testTheOldestOfARequestAndACardIsShownAndTheOtherWaitsBehindIt() throws {
+        let request = try question("r", at: 5)
+        let projects = [
+            project("app", name: "App", opened: 1, views: [view("a", kind: "chat"), view("b", kind: "chat")])
+        ]
+        let entries = try NowBoard.build([
+            NowMachineInput(
+                machineID: "mac", machineName: "MacBook Pro", projects: projects,
+                attention: NowAttention(
+                    statuses: ["a": .needsYou, "b": .needsYou], requests: ["a": [request], "b": [request]],
+                    cards: ["a": [secret("old", chat: "a", at: 2)], "b": [secret("new", chat: "b", at: 9)]]))
+        ]).needsYou
+        let byID = Dictionary(uniqueKeysWithValues: entries.map { ($0.target.itemID, $0) })
+        let old = try secret("old", chat: "a", at: 2)
+        XCTAssertEqual(byID["a"]?.asks, [.card(old), .request(request)])
+        XCTAssertNil(byID["a"]?.shownRequest)
+        XCTAssertEqual(byID["a"]?.waitingSince, 2)
+        XCTAssertEqual(byID["b"]?.shownRequest, request, "a card that comes in later takes no request's place")
+    }
+
+    @MainActor func testAParentsCardShowsTheCardOfItsHiddenChildUnlessItHasOneItself() throws {
+        let projects = [project("app", name: "App", opened: 1, views: [view("lead", kind: "chat")])]
+        func shown(_ cards: [String: [WaitingCard]]) -> ProjectViewEntry? {
+            NowBoard.build([
+                NowMachineInput(
+                    machineID: "mac", machineName: "MacBook Pro", projects: projects,
+                    attention: NowAttention(
+                        statuses: ["lead": .needsYou, "hidden": .needsYou], cards: cards, delegating: ["lead"],
+                        waitingChildren: ["lead": WaitingChild(id: "hidden", title: "Install", reason: .person)]))
+            ]).needsYou.first
+        }
+        let child = try secret("child", chat: "hidden", at: 1)
+        let own = try secret("own", chat: "lead", at: 2)
+        XCTAssertEqual(shown(["hidden": [child]])?.cards, [child])
+        XCTAssertEqual(shown(["hidden": [child], "lead": [own]])?.cards, [own])
+    }
+
     func testTheWidgetsGetWhatNeedsYouWithWhatEachWaitsOnAndHowManyWork() throws {
         let edit = try XCTUnwrap(
             NowRequest(

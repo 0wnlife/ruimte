@@ -66,10 +66,12 @@ final class NowModel {
             let attention = feed.session.attention
             let machineID = feed.session.machine.id
             let requests = attention.waits.mapValues { unanswered($0.requests, machineID: machineID) }
+            let cards = feed.session.proposals.waiting
             return NowMachineInput(
                 machineID: machineID, machineName: feed.session.machine.name, projects: feed.projects,
                 attention: NowAttention(
                     statuses: attention.statuses, unseen: attention.unseen, requests: requests,
+                    cards: Dictionary(grouping: cards.filter { $0.chatID != nil }) { $0.chatID ?? "" },
                     providers: attention.waits.mapValues(\.provider),
                     delegating: attention.delegating.union(feed.session.tasks.parentsWithOpenTasks),
                     waitingChildren: feed.session.tasks.waitingChildren {
@@ -119,6 +121,7 @@ final class NowModel {
                 machineID: machineID, projectID: wait.item.entry.projectId, viewID: chatID, itemID: chatID),
             machineName: wait.item.machineName, projectName: wait.item.entry.projectName,
             title: wait.item.entry.title, kind: "chat", iconName: "workflow", status: .needsYou, requests: requests,
+            cards: feeds[machineID]?.session.proposals.waiting.filter { $0.chatID == chatID } ?? [],
             repliesWithMessage: chat.map { feeds[machineID]?.denyReason.contains($0.provider) == true } ?? false)
     }
 
@@ -130,6 +133,8 @@ final class NowModel {
     }
 
     func snoozes(for machineID: String) -> MachineSnoozes? { feeds[machineID]?.session.snoozes }
+
+    func session(_ machineID: String) -> SharedMachineSession? { feeds[machineID]?.session }
 
     func connected(_ machineID: String) -> Bool { feeds[machineID]?.session.connected == true }
 
@@ -313,6 +318,7 @@ final class NowFeed: MachineFeed {
             loaded = true
             problem = nil
             watchTasks()
+            await session.proposals.readAgainIfFailed()
             await loadProviders(generation: generation)
         } catch {
             guard !Task.isCancelled, generation == session.generation else { return }
