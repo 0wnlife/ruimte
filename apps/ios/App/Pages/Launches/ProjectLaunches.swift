@@ -30,7 +30,7 @@ enum LaunchesText {
     private(set) var statuses: [String: LaunchStatus] = [:]
     private(set) var repos: [GitRepo] = []
     private(set) var connected = false
-    /// The launch cards of every project this phone has open; nil until the machine told them.
+    /// The launch cards of every project on the machine; nil until the machine told them.
     private(set) var approvals: [LaunchApproval]?
     /// Why the launches could not be read, until a read works again.
     private var readProblem: String?

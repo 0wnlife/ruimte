@@ -222,7 +222,7 @@ export const LaunchApprovalSchema = z.object({
 });
 export type LaunchApproval = z.infer<typeof LaunchApprovalSchema>;
 
-// Every card of the projects this client has open, the whole list each time, so a client that missed one catches up.
+// Every card of the machine, also of a project this client does not have open, the whole list each time, so a client that missed one catches up.
 export const LaunchApprovalsSchema = z.object({ approvals: z.array(LaunchApprovalSchema).max(100) });
 
 export const LaunchApprovalAnswerPayloadSchema = z.object({ requestId: LaunchApprovalSchema.shape.requestId });

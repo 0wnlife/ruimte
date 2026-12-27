@@ -8,7 +8,7 @@ import type { LaunchStore } from '../launches/store.ts';
 interface LaunchesDeps {
     store: LaunchStore;
     runner: LaunchRunner;
-    approvals: Pick<LaunchApprovalRequests, 'listFor' | 'approve' | 'decline' | 'subscribe'>;
+    approvals: Pick<LaunchApprovalRequests, 'list' | 'approve' | 'decline' | 'subscribe'>;
     beforeStart: Pick<BeforeStartLaunches, 'close' | 'choiceChanged'>;
 }
 
@@ -67,7 +67,7 @@ function registerRequests(dispatcher: Dispatcher, { store, runner, approvals, be
 
     dispatcher.register('launch.list', () => ({ launches: runner.list() }));
 
-    dispatcher.register('launch.approvals', (_payload, client) => ({ approvals: approvals.listFor(client.id) }));
+    dispatcher.register('launch.approvals', () => ({ approvals: approvals.list() }));
 
     dispatcher.register('launch.approve', ({ requestId }) => approvals.approve(requestId));
 

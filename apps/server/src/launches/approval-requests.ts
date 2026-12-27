@@ -47,9 +47,6 @@ export interface LaunchHolds {
 }
 
 interface ApprovalProjects {
-    /* The clients that have the project open, and so hear its cards. */
-    holdersOf(projectId: string): string[];
-
     /* From the first step of closing, before the launches end with the project. */
     isClosing(projectId: string): boolean;
 }
@@ -325,7 +322,7 @@ export class LaunchApprovalRequests implements LaunchHolds {
 
         pending.cancelExpiry = this.expireLater(pending);
         this.pending.set(key, pending);
-        this.publish(start.projectId);
+        this.publish();
 
         return pending.card.requestId;
     }
@@ -334,18 +331,6 @@ export class LaunchApprovalRequests implements LaunchHolds {
         return [...this.pending.values()]
             .map((pending) => ({ ...pending.card, ...(pending.owner === null ? {} : { chatId: pending.owner }), changed: pending.changed }))
             .sort((left, right) => left.createdAt - right.createdAt);
-    }
-
-    /* The cards of the projects this client has open. */
-    listFor(clientId: string): LaunchApproval[] {
-        return this.list().filter((card) => this.projects.holdersOf(card.projectId).includes(clientId));
-    }
-
-    /* This client opened or let go of a project, so the cards it hears are other ones now. */
-    holdsChanged(clientId: string): void {
-        if (this.pending.size > 0) {
-            this.tell(clientId);
-        }
     }
 
     /* Under which chat a standing card asks, null for a card of the project; undefined once it is gone. */
@@ -398,7 +383,7 @@ export class LaunchApprovalRequests implements LaunchHolds {
 
         this.close(pending);
         this.starting.add(pending);
-        this.publish(projectId);
+        this.publish();
 
         const key = keyOf(projectId, launchId);
         const options: ApprovalStartOptions = { actor: 'person', expect: pending.parts };
@@ -496,7 +481,7 @@ export class LaunchApprovalRequests implements LaunchHolds {
         }
 
         if (moved) {
-            this.publish(projectId);
+            this.publish();
         }
     }
 
@@ -539,7 +524,7 @@ export class LaunchApprovalRequests implements LaunchHolds {
         }
 
         if (going.length > 0) {
-            this.publish(projectId);
+            this.publish();
         }
     }
 
@@ -558,7 +543,7 @@ export class LaunchApprovalRequests implements LaunchHolds {
             }
         }
 
-        const moved = new Set<string>();
+        let moved = false;
 
         for (const pending of [...this.pending.values()]) {
             if (pending.owner !== chatId) {
@@ -567,7 +552,7 @@ export class LaunchApprovalRequests implements LaunchHolds {
 
             const next = [...pending.waking][0];
 
-            moved.add(pending.card.projectId);
+            moved = true;
 
             if (next === undefined) {
                 this.close(pending);
@@ -579,8 +564,8 @@ export class LaunchApprovalRequests implements LaunchHolds {
             pending.owner = next;
         }
 
-        for (const projectId of moved) {
-            this.publish(projectId);
+        if (moved) {
+            this.publish();
         }
     }
 
@@ -628,7 +613,7 @@ export class LaunchApprovalRequests implements LaunchHolds {
     private markChanged(pending: Pending): void {
         if (!pending.changed) {
             pending.changed = true;
-            this.publish(pending.card.projectId);
+            this.publish();
         }
     }
 
@@ -660,7 +645,7 @@ export class LaunchApprovalRequests implements LaunchHolds {
         pending.cancelExpiry();
         pending.card.expiresAt = this.now() + LAUNCH_APPROVAL_CARD_MS;
         pending.cancelExpiry = this.expireLater(pending);
-        this.publish(pending.card.projectId);
+        this.publish();
     }
 
     private wakeLater(pending: Pending, chatId: string | null): void {
@@ -725,17 +710,11 @@ export class LaunchApprovalRequests implements LaunchHolds {
 
     private settle(pending: Pending): void {
         this.close(pending);
-        this.publish(pending.card.projectId);
+        this.publish();
     }
 
-    /* Only the clients that have the project open hear its cards, as with `project.changed`. */
-    private publish(projectId: string): void {
-        for (const clientId of this.projects.holdersOf(projectId)) {
-            this.tell(clientId);
-        }
-    }
-
-    private tell(clientId: string): void {
-        this.sinks.to(clientId, { event: 'launch.approvals', payload: { approvals: this.listFor(clientId) } });
+    /* Every client of the person hears every card, so a phone or a window on another project can answer it. */
+    private publish(): void {
+        this.sinks.emit({ event: 'launch.approvals', payload: { approvals: this.list() } });
     }
 }

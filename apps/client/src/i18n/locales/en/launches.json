@@ -36,7 +36,8 @@
         "title": "Port {{port}} is in use",
         "description": "Stop {{other}} and launch {{name}}?",
         "otherProject": "Stop {{other}} in the project {{project}} and launch {{name}}?",
-        "confirm": "Stop and launch"
+        "confirm": "Stop and launch",
+        "elsewhere": "Port {{port}} is in use. Open the project and launch it again to choose which one runs."
     },
     "failed": {
         "title": "{{name}} stopped",

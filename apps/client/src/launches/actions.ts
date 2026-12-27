@@ -91,13 +91,14 @@ export function followStart(
     owner: LaunchOwner,
     launchId: string,
     start: { restart: boolean; replace: boolean; approve: boolean; cards: boolean },
-    result: LaunchStartResult
+    result: LaunchStartResult,
+    name = nameOfLaunch(owner, launchId)
 ): void {
     if (result.outcome === 'held' && start.cards && result.requestId === undefined) {
         // The machine has cards but raised none: approving what runs now without one would skip what a card binds a yes to.
         useToasts.getState().show({
             kind: 'error',
-            title: i18next.t('launches:approval.noCard', { name: nameOfLaunch(owner, launchId) }),
+            title: i18next.t('launches:approval.noCard', { name }),
             description: i18next.t('launches:approval.noCardDescription')
         });
 
@@ -105,7 +106,15 @@ export function followStart(
     }
 
     if (target(owner) === null) {
-        // The person went to another project meanwhile, where a yes acts on nothing; a card waits in its own.
+        // Another project is on screen, where the question about the port could not act; a card waits in its own.
+        if (result.outcome === 'busy' && result.busy !== undefined) {
+            useToasts.getState().show({
+                kind: 'error',
+                title: i18next.t('launches:startFailed', { name }),
+                description: i18next.t('launches:busy.elsewhere', { port: result.busy.port })
+            });
+        }
+
         return;
     }
 

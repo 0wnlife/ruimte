@@ -14,7 +14,6 @@ let starts: Array<{ launchId: string; restart: boolean; options: ApprovalStartOp
 let startResult: () => Promise<LaunchStartResult>;
 let approving: (() => Promise<void>) | null;
 let reading: (() => Promise<void>) | null;
-let holders: Record<string, string[]>;
 let closing: boolean;
 let cards: LaunchApprovalRequests;
 
@@ -64,7 +63,6 @@ beforeEach(() => {
     startResult = async () => ({ outcome: 'started' });
     approving = null;
     reading = null;
-    holders = { p1: ['client'] };
     closing = false;
     cards = new LaunchApprovalRequests({
         launches: {
@@ -86,7 +84,7 @@ beforeEach(() => {
             },
             resolveAll: async () => [...launches.values()]
         },
-        projects: { holdersOf: (projectId) => holders[projectId] ?? [], isClosing: () => closing },
+        projects: { isClosing: () => closing },
         starts: {
             start: (_projectId, launchId, options) => {
                 starts.push({ launchId, restart: false, options });
@@ -261,30 +259,22 @@ describe('a card for a held start', () => {
 });
 
 describe('who hears the cards', () => {
-    test('only a client with the project open does, also when it opens or lets go of the project later', () => {
+    test('every client does, whichever project it has open, and can ask for them', () => {
         const heard: string[][] = [];
-        cards.subscribe('other', (event) => {
+        cards.subscribe('phone', (event) => {
             if (event.event === 'launch.approvals') {
                 heard.push(event.payload.approvals.map((card) => card.launchId));
             }
         });
-        holders = { p1: ['client'], p2: ['other'] };
         launches.set('elsewhere', { ...resolved('elsewhere'), projectId: 'p2' });
 
         cards.held(held('dev', null));
-        expect(heard).toEqual([]);
-        cards.held(held('elsewhere', null));
-        expect(heard).toEqual([['elsewhere']]);
-        expect(published.map((list) => list.map((card) => card.launchId))).toEqual([['dev']]);
-        expect(cards.listFor('client').map((card) => card.launchId)).toEqual(['dev']);
+        const elsewhere = cards.held(held('elsewhere', null))!;
+        cards.decline(elsewhere);
 
-        holders = { p1: ['client', 'other'], p2: ['other'] };
-        cards.holdsChanged('other');
-        expect(heard.at(-1)).toEqual(['dev', 'elsewhere']);
-
-        holders = { p1: ['client'], p2: [] };
-        cards.holdsChanged('other');
-        expect(heard.at(-1)).toEqual([]);
+        expect(heard).toEqual([['dev'], ['dev', 'elsewhere'], ['dev']]);
+        expect(published.map((list) => list.map((card) => card.launchId))).toEqual(heard);
+        expect(cards.list().map((card) => card.launchId)).toEqual(['dev']);
     });
 });
 

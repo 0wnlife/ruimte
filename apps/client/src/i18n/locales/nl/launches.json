@@ -36,7 +36,8 @@
         "title": "Poort {{port}} is bezet",
         "description": "{{other}} stoppen en {{name}} starten?",
         "otherProject": "{{other}} in het project {{project}} stoppen en {{name}} starten?",
-        "confirm": "Stoppen en starten"
+        "confirm": "Stoppen en starten",
+        "elsewhere": "Poort {{port}} is bezet. Open het project en start opnieuw om te kiezen welke draait."
     },
     "failed": {
         "title": "{{name}} is gestopt",

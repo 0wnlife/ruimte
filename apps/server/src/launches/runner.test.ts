@@ -504,7 +504,7 @@ describe('a held start', () => {
         woken = [];
         cards = new LaunchApprovalRequests({
             launches: store,
-            projects: { holdersOf: () => [], isClosing: () => false },
+            projects: { isClosing: () => false },
             starts: {
                 start: (projectId, launchId, options) => carded.start(projectId, launchId, options),
                 restart: (projectId, launchId, options) => carded.restart(projectId, launchId, options)

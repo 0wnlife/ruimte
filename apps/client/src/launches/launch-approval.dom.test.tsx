@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import { REQUEST_SCHEMAS, type LaunchApproval, type LaunchHeld, type LaunchStartResult, type ProjectView, type RequestType } from '@ruimte/contracts';
 import { act } from 'react';
+import { launchApprovalAnswers } from '@/launches/approval-answer';
 import { startLaunchApprovalWatch } from '@/launches/approval-watch';
 import { useLaunches } from '@/launches/state';
 import { useLaunchApprovals } from '@/state/launch-approvals';
@@ -263,6 +264,28 @@ describe('a held launch', () => {
         });
 
         expect(useLaunches.getState().ask).toBeNull();
+    });
+
+    test('a card of another project stands on no canvas or Launches here, and a port in use after its yes is told', async () => {
+        const other: LaunchApproval = { ...CARD, requestId: 'card-shop', projectId: 'project-shop', name: 'Storefront' };
+
+        machine.answer('launch.approve', () => ({
+            accepted: true,
+            start: { outcome: 'busy' as const, busy: { projectId: 'project-atlas', launchId: 'dev', port: 5173 } }
+        }));
+        await open();
+        await act(async () => machine.emit('launch.approvals', { approvals: [other] }));
+        await until(() => useLaunchApprovals.getState().proposals[ENDPOINT_ID]?.length === 1);
+
+        expect(everything()).not.toContain('Storefront');
+
+        // As the card under Needs you answers it, for a chat of a project that is not on screen.
+        await act(async () => expect(await launchApprovalAnswers.approve(ENDPOINT_ID, other)).toBe(true));
+        await until(() => everything().includes('Could not launch Storefront'));
+
+        expect(everything()).toContain('Port 5173 is in use.');
+        expect(useLaunches.getState().ask).toBeNull();
+        expect(machine.requests('launch.approve')).toEqual([{ requestId: 'card-shop' }]);
     });
 
     test('Not now in the chip declines the card', async () => {

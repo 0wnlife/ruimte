@@ -19,7 +19,7 @@ export const launchApprovalAnswers: LaunchApprovalAnswers = {
         } else if (result.start !== undefined) {
             const owner = { endpointId, projectId: approval.projectId };
 
-            followStart(owner, approval.launchId, { restart: approval.restart, replace: false, approve: false, cards: true }, result.start);
+            followStart(owner, approval.launchId, { restart: approval.restart, replace: false, approve: false, cards: true }, result.start, approval.name);
         }
 
         return true;

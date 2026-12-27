@@ -284,6 +284,32 @@ final class ChatProposalTests: XCTestCase {
         XCTAssertEqual(answers.cards.map(\.id), ["launch:l2"])
     }
 
+    func testAYesFromTheInboxFollowsTheStartOfAProjectThisPhoneDoesNotHaveOpen() async throws {
+        let approval = try JSONValue.object([
+            "requestId": .string("l1"), "projectId": .string("elsewhere"), "launchId": .string("dev"),
+            "name": .string("Dev"), "held": .array([]), "restart": .bool(false), "changed": .bool(false),
+            "createdAt": .number(1), "expiresAt": .number(2),
+        ]).decoded(as: LaunchApproval.self)
+        let busy: JSONValue = .object([
+            "projectId": .string("elsewhere"), "launchId": .string("web"), "port": .number(5173),
+        ])
+        let outcomes: [JSONValue] = [
+            .object(["accepted": .bool(true), "start": .object(["outcome": .string("busy"), "busy": busy])]),
+            .object(["accepted": .bool(true), "failed": .string("No such folder")]),
+        ]
+        for outcome in outcomes {
+            let machine = ProposalMachine(answering: [.launchApprove, .launchDecline])
+            machine.replies[.launchApprove] = outcome
+            let store = ProposalStore(client: machine)
+            let followUp = LaunchFollowUp()
+
+            await followUp.answer(.launch(approval), .confirm, store: store, client: machine)
+
+            XCTAssertTrue(followUp.isActive)
+            XCTAssertFalse(machine.sent.contains { $0.0 == .projectOpen })
+        }
+    }
+
     func testHeadingsFollowTheChange() throws {
         XCTAssertEqual(try card(tunnel("t", action: "add")).heading, "Add app.example.com → port 5173")
         XCTAssertEqual(try card(tunnel("t", action: "on", kind: "mcp")).heading, "Turn on app.example.com → Ruimte MCP")

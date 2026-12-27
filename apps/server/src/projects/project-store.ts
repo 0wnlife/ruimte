@@ -164,8 +164,6 @@ export interface ProjectPlace {
 /* What the store needs of the launches: they may start with a project and they end with it. */
 interface ProjectLaunches {
     opened(projectId: string): void;
-    /* This client opened or let go of a project, which decides whose approval cards it hears. */
-    holdsChanged(clientId: string): void;
     running(projectId: string): number;
     /* Ends every launch of the project and says how many still ran. */
     end(projectId: string): Promise<number>;
@@ -445,7 +443,6 @@ export class ProjectStore {
      */
     hold(clientId: string, projectId: string, options: { startsLaunches?: boolean } = {}): void {
         this.holds.add(clientId, projectId);
-        this.links.launches.holdsChanged(clientId);
         if (options.startsLaunches !== false) {
             this.links.launches.opened(projectId);
         }
@@ -457,7 +454,6 @@ export class ProjectStore {
      */
     letGo(clientId: string, projectId: string): void {
         const last = this.holds.remove(clientId, projectId);
-        this.links.launches.holdsChanged(clientId);
 
         if (last) {
             this.release(projectId);
@@ -1453,7 +1449,6 @@ export class ProjectStore {
     async closeProject(projectId: string, clientId: string): Promise<ProjectCloseResult> {
         const otherClients = this.holds.others(clientId, projectId);
         this.holds.remove(clientId, projectId);
-        this.links.launches.holdsChanged(clientId);
         if (otherClients > 0) {
             return { ended: 0, otherClients };
         }

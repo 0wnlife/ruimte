@@ -107,7 +107,6 @@ export async function wireProjects({ home, machineId, machineHome, stores, agent
         },
         launches: {
             opened: (projectId) => void later.launches().runner.opened(projectId),
-            holdsChanged: (clientId) => later.launches().approvals.holdsChanged(clientId),
             running: (projectId) => later.launches().runner.running(projectId),
             end: (projectId) => later.launches().runner.end(projectId)
         },

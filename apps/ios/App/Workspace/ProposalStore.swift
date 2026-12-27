@@ -12,7 +12,7 @@ final class ProposalStore {
     private(set) var projects: [ProjectProposal] = []
     private(set) var tunnels: [TunnelProposal] = []
     private(set) var merges: [MergeProposal] = []
-    /// Of the projects this phone has open, those that belong to a project and to no chat included.
+    /// Of every project of the machine, those that belong to a project and to no chat included.
     private(set) var launches: [LaunchApproval] = []
     /// The cards carry no value: a typed secret lives only in its card's view until it is sent.
     private(set) var secrets: [SecretRequest] = []
