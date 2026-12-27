@@ -93,6 +93,19 @@ async function secondCheckout(): Promise<{ folder: string; projectId: string }> 
 }
 
 describe('work in a project a person closed', () => {
+    test('the launch after a chat settled waits for the next open', async () => {
+        await daemon.worker.enqueue(projectId, 'chat-lead', {
+            kind: 'run-after-settle',
+            payload: { turnId: 'turn-1', launchId: 'run-tests', worktree: folder }
+        });
+        await daemon.worker.settled();
+        expect(owed('run-after-settle')).toBe(1);
+
+        // Nobody chose a task here, so the entry lapses as soon as it is looked at.
+        await store.openProject({ projectId });
+        await daemon.until(() => owed('run-after-settle') === 0);
+    });
+
     test.each(['peer', 'routine', 'child of a routine', 'holder'] as const)('a finished task wakes a chat of a %s', async (who) => {
         await ownedBy(who);
         await daemon.chats.create({ chatId: 'chat-lead', provider: 'claude', cwd: folder });

@@ -19,7 +19,7 @@ import type { TaskWiring } from '../tasks/wiring.ts';
 import type { AgentStores, AgentsBundle } from './agents.ts';
 import type { ClientsBundle } from './clients.ts';
 import type { GitBundle } from './git.ts';
-import { wireOutbox } from './outbox.ts';
+import { wireOutbox, type UnlessClosed } from './outbox.ts';
 import type { ProvidersBundle } from './providers.ts';
 import type { RemoteBundle } from './remote.ts';
 import type { DaemonSeams } from './seams.ts';
@@ -30,6 +30,7 @@ export interface AgentWorkBundle {
     tasks: TaskWiring;
     endChildren: EndChildrenWiring;
     summaries: SummaryWiring;
+    unlessClosed: UnlessClosed;
     snoozes: SnoozeStore;
     activity: NodeActivityStore;
     afterSettleStore: AfterSettleStore;
@@ -187,6 +188,7 @@ export function wireAgentWork({ home, identity, stores, agents, projects, remote
         tasks: wiring.tasks,
         endChildren: wiring.endChildren,
         summaries: wiring.summaries,
+        unlessClosed: wiring.unlessClosed,
         snoozes,
         activity,
         afterSettleStore,

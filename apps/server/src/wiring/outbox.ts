@@ -154,11 +154,15 @@ interface OutboxWiringDeps {
     remoteStop(nodeId: string): Promise<void>;
 }
 
+/* Makes the work of a kind wait while every project that places its chat is closed. */
+export type UnlessClosed = <Entry extends { target: string }>(handler: (entry: Entry) => Promise<OutboxOutcome>) => (entry: Entry) => Promise<OutboxOutcome>;
+
 interface OutboxWiring {
     worker: OutboxWorker<OutboxWork>;
     tasks: TaskWiring;
     endChildren: EndChildrenWiring;
     summaries: SummaryWiring;
+    unlessClosed: UnlessClosed;
 }
 
 /*
@@ -254,34 +258,32 @@ export function wireOutbox(deps: OutboxWiringDeps): OutboxWiring {
     const openChat = chatOpener({ chats, placed });
 
     // Closing keeps a chat's record for the next open, so nothing may start its CLI while every project that places it is under Recent.
-    const unlessClosed =
-        <Entry extends { target: string }>(handler: (entry: Entry) => Promise<OutboxOutcome>) =>
-        async (entry: Entry): Promise<OutboxOutcome> => {
-            const placing = projects.index.projectsPlacing(entry.target);
+    const unlessClosed: UnlessClosed = (handler) => async (entry) => {
+        const placing = projects.index.projectsPlacing(entry.target);
 
-            if (placing.length === 0 || workOfPeerOrRoutine(entry.target)) {
-                return handler(entry);
-            }
+        if (placing.length === 0 || workOfPeerOrRoutine(entry.target)) {
+            return handler(entry);
+        }
 
-            for (const projectId of placing) {
-                const outcome = await projects.runWake(projectId, async (): Promise<OutboxOutcome | 'closed'> => {
-                    if (await projects.isClosed(projectId)) {
-                        return 'closed';
-                    }
-
-                    // A stored chat takes I/O to load, in which the project may start closing, so it loads before the last look.
-                    await openChat(entry.target);
-
-                    return projects.isClosing(projectId) ? 'closed' : handler(entry);
-                });
-
-                if (outcome !== 'closed') {
-                    return outcome;
+        for (const projectId of placing) {
+            const outcome = await projects.runWake(projectId, async (): Promise<OutboxOutcome | 'closed'> => {
+                if (await projects.isClosed(projectId)) {
+                    return 'closed';
                 }
-            }
 
-            return 'wait';
-        };
+                // A stored chat takes I/O to load, in which the project may start closing, so it loads before the last look.
+                await openChat(entry.target);
+
+                return projects.isClosing(projectId) ? 'closed' : handler(entry);
+            });
+
+            if (outcome !== 'closed') {
+                return outcome;
+            }
+        }
+
+        return 'wait';
+    };
 
     const wakeParent = unlessClosed(taskWiring.wakeParent);
     const runParked = resumeRunParked(chats);
@@ -371,5 +373,5 @@ export function wireOutbox(deps: OutboxWiringDeps): OutboxWiring {
         }
     });
 
-    return { worker, tasks: taskWiring, endChildren, summaries };
+    return { worker, tasks: taskWiring, endChildren, summaries, unlessClosed };
 }

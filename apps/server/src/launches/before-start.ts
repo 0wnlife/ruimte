@@ -12,6 +12,7 @@ import type { OutboxWork, RunBeforeStartEntry } from '../outbox/outbox.ts';
 import { endedText } from './after-settle.ts';
 import type { LaunchClock, LaunchRunner } from './runner.ts';
 import { LaunchError, type LaunchStore, type ResolvedLaunch } from './store.ts';
+import { loadStoredChat } from './stored-chat.ts';
 import { WorktreeChoicesSchema, WorktreeChoiceStore } from './worktree-choices.ts';
 
 const SETUP_LIMIT_MINUTES = 10;
@@ -201,15 +202,8 @@ export class BeforeStartLaunches {
         const { chats } = this.deps;
         const chatId = entry.target;
 
-        // After a restart nobody may have opened the chat yet, and its prompt waits in its stored queue.
-        await chats.loaded(chatId);
-
-        if (chats.get(chatId) === undefined) {
-            if (!(await chats.hasStored(chatId))) {
-                return;
-            }
-
-            await chats.create({ chatId });
+        if (!(await loadStoredChat(chats, chatId))) {
+            return;
         }
 
         const { promise: left, resolve: leave } = Promise.withResolvers<'left'>();

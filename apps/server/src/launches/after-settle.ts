@@ -1,5 +1,6 @@
 import { join } from 'node:path';
 import { type ChatCore, runningInBackground } from '@adecore/agents/chat';
+import type { OutboxOutcome } from '@adecore/agents/coordination';
 import type { AgentEvent } from '@adecore/agents/host';
 import { isWithin } from '@adecore/utils/path';
 import { chatActivity, type ChatItem, type ChatTurnItem, type LaunchStatus } from '@ruimte/contracts';
@@ -7,7 +8,8 @@ import { z } from 'zod';
 import { errorText } from '../error-text.ts';
 import type { OutboxWork, RunAfterSettleEntry } from '../outbox/outbox.ts';
 import type { LaunchRunner, WorktreeRun } from './runner.ts';
-import type { LaunchStore, ResolvedLaunch } from './store.ts';
+import { LaunchError, type LaunchStore, type ResolvedLaunch } from './store.ts';
+import { loadStoredChat } from './stored-chat.ts';
 import { WorktreeChoicesSchema, WorktreeChoiceStore } from './worktree-choices.ts';
 
 const FileSchema = z.object({
@@ -36,6 +38,12 @@ export class AfterSettleStore extends WorktreeChoiceStore<z.infer<typeof FileSch
         this.save();
     }
 
+    /* The run did not start after all, so the turn is still owed one. */
+    unmarkHandled(chatId: string): void {
+        delete this.file.handled[chatId];
+        this.save();
+    }
+
     /* For `ProjectIndex.onPlaces`: a chat that left its project takes what it ran along. */
     places(projectId: string, ids: ReadonlySet<string>): void {
         const leaving = Object.entries(this.file.handled).filter(([chatId, entry]) => entry.projectId === projectId && !ids.has(chatId));
@@ -50,9 +58,9 @@ export class AfterSettleStore extends WorktreeChoiceStore<z.infer<typeof FileSch
 
 export interface AfterSettleDeps {
     store: AfterSettleStore;
-    chats: Pick<ChatCore, 'get' | 'isLoading' | 'deliverNote'>;
+    chats: Pick<ChatCore, 'get' | 'isLoading' | 'loaded' | 'hasStored' | 'create' | 'deliverNote'>;
     launches: Pick<LaunchStore, 'inWorktree'>;
-    runner: Pick<LaunchRunner, 'startIn'>;
+    runner: Pick<LaunchRunner, 'startIn' | 'ended'>;
     projectOf(chatId: string): string | null;
     /* Whether another machine gave this chat its task, which never starts a command of this machine's project on its own. */
     isPeerChat(chatId: string): boolean;
@@ -63,6 +71,8 @@ export interface AfterSettleDeps {
     pathInRepo(folder: string): Promise<string>;
     ofKind(kind: 'run-after-settle'): readonly RunAfterSettleEntry[];
     enqueue(projectId: string, target: string, work: OutboxWork): Promise<void>;
+    /* Has the outbox look again at what waits for this chat. */
+    wake(chatId: string): void;
 }
 
 function lastTurn(items: readonly ChatItem[]): ChatTurnItem | null {
@@ -86,7 +96,8 @@ export function endedText(name: string, status: LaunchStatus): string {
  * Runs a project's chosen task in a chat's worktree once that chat settles: its last turn ended done,
  * with nothing in the background, no goal holding it, nothing queued and nothing waiting on a person.
  * Hearing that only owes a `run-after-settle` entry; the outbox starts the task, once per settled turn,
- * and the chat gets notes, never a wake.
+ * and the chat gets notes, never a wake. A launch has one session, so while the task runs elsewhere the
+ * entry waits in the outbox, which keeps the line across a restart.
  */
 export class AfterSettleLaunches {
     private readonly deps: AfterSettleDeps;
@@ -111,7 +122,7 @@ export class AfterSettleLaunches {
         void this.consider(chatId).catch((e: unknown) => console.error(`Owing the launch after ${chatId} settled failed:`, errorText(e)));
     }
 
-    async handle(entry: RunAfterSettleEntry): Promise<void> {
+    async handle(entry: RunAfterSettleEntry): Promise<OutboxOutcome> {
         const { store, chats } = this.deps;
         const { turnId, launchId, worktree } = entry.payload;
         const chatId = entry.target;
@@ -125,6 +136,10 @@ export class AfterSettleLaunches {
         const folder = this.deps.folderOf(entry.projectId);
         const worktrees = folder === null ? [] : await this.deps.worktreesOf(folder);
         if (folder === null || !worktrees.includes(worktree)) {
+            return;
+        }
+        // A later turn may change what this run would test, and owes a run of its own once it settles.
+        if (!(await loadStoredChat(chats, chatId)) || lastTurn(chats.get(chatId)?.thread.list() ?? [])?.id !== turnId) {
             return;
         }
         // Written before the start, so a restart in between misses a run rather than run it twice.
@@ -144,14 +159,21 @@ export class AfterSettleLaunches {
             }
             run = await this.deps.runner.startIn(resolved, worktree);
         } catch (e) {
+            // The project or the machine is closing, and the entry runs once that is open again.
+            if (e instanceof LaunchError && e.code === 'launch-closed') {
+                store.unmarkHandled(chatId);
+                return 'wait';
+            }
             // Marked already, so the outbox trying again would run nothing; the chat hears why instead.
             await note('failed', `The launch chosen to run after this turn did not start in this worktree: ${errorText(e)}`);
             return;
         }
         const name = resolved.launch.name;
         if (run.outcome === 'running') {
-            await note('busy', `${name} did not run in this worktree after this turn: it was already running.`);
-            return;
+            store.unmarkHandled(chatId);
+            await note('waits', `${name} is already running. It runs in this worktree once that ends, unless this chat takes another turn first.`);
+            void (this.deps.runner.ended(entry.projectId, launchId) ?? Promise.resolve()).then(() => this.deps.wake(chatId));
+            return 'wait';
         }
         await note('started', `${name} started in this worktree after this turn.`);
         void run.ended

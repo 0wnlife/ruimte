@@ -100,9 +100,13 @@ export function wireLaunches({ home, stores, agents, work, projects, later }: La
         worktreesOf: async (folder) => (await worktreesOf(folder)).map((worktree) => worktree.path),
         pathInRepo,
         ofKind: (kind) => stores.outbox.ofKind(kind),
-        enqueue: (projectId, chatId, entryWork) => agents.outboxLink.enqueue(projectId, chatId, entryWork)
+        enqueue: (projectId, chatId, entryWork) => agents.outboxLink.enqueue(projectId, chatId, entryWork),
+        wake: (chatId) => agents.outboxLink.worker.wake(chatId)
     });
-    agents.outboxLink.worker.handle('run-after-settle', (entry) => afterSettle.handle(entry));
+    agents.outboxLink.worker.handle(
+        'run-after-settle',
+        work.unlessClosed((entry) => afterSettle.handle(entry))
+    );
     const beforeStart = new BeforeStartLaunches({
         store: work.beforeStartStore,
         chats,
