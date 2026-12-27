@@ -802,6 +802,17 @@ describe("a Monitor's turns", () => {
         expect(await finished()).toBe(1);
     });
 
+    test("a line's turn that failed as the Monitor ended pushes the error", async () => {
+        turns += 1;
+        runningTurn('agent');
+        watching.consume(chatInfo('running', { background: [monitor] }));
+        watching.consume(chatInfo('idle', { background: [], failure: { at: NOW, kind: 'error' } }));
+        clock.advance(5_000);
+        await watching.settled();
+
+        expect(alertBodies()).toEqual(['The agent stopped with an error.']);
+    });
+
     test("a turn that starts within those 5 seconds replaces the line's turn", async () => {
         turn('agent', [monitor], []);
         clock.advance(4_000);
@@ -1296,6 +1307,27 @@ describe('a chat stopped on a usage limit', () => {
         stop('chat', { kind: 'overload' });
         await limited.settled();
         expect(alerts()).toMatchObject([{ kind: 'turn', body: 'The agent stopped with an error.' }]);
+    });
+
+    test('an idle chat whose turn failed pushes an error, one stopped on an overload a finished turn, and one on a usage limit only its limit', async () => {
+        const end = (chatId: string, ended: Partial<ChatInfo>): void => {
+            limited.consume(chatInfo('running', { chatId }));
+            limited.consume(chatInfo('idle', { chatId, ...ended }));
+        };
+
+        end('failed', { failure: { at: NOW, kind: 'error' } });
+        end('busy', { failure: { at: NOW, kind: 'overload' }, limit: { kind: 'overload' } });
+        end('limited', { failure: { at: NOW, kind: 'usage' }, limit: { kind: 'usage', resetsAt: RESET } });
+        end('stopped', {});
+        await limited.settled();
+
+        expect(alerts().map(({ nodeId, event }) => [nodeId, event])).toEqual([
+            ['failed', 'error'],
+            ['busy', 'finished'],
+            ['limited', 'limit'],
+            ['stopped', 'finished']
+        ]);
+        expect(alerts()[0]).toMatchObject({ kind: 'turn', body: 'The agent stopped with an error.' });
     });
 
     test('a snoozed chat raises nothing', async () => {
