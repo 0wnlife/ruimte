@@ -1,3 +1,4 @@
+import { bestEffort } from '../best-effort.ts';
 import type { MachineHome } from '../disk/machine-home.ts';
 import { SharedWatch } from '../disk/shared-watch.ts';
 import type { EndpointIdentity } from '../endpoint-id.ts';
@@ -104,6 +105,7 @@ export function wireGit(
     addedFolders.load().catch((e: unknown) => console.warn('Reading the added folders failed:', errorText(e)));
     worktrees.sets.load().catch((e: unknown) => console.warn('Reading the worktree sets failed:', errorText(e)));
     const mergeProposals = new MergeProposals(cardPorts(() => agents));
+    tests.onChange((path) => void bestEffort('Reading a worktree again for the card that asks to merge it', mergeProposals.refresh(path)));
     const hosts = new HostRegistry({
         providers: [new GitHubProvider(seams.git.gh)],
         repos: (folder) => worktrees.repos(folder),

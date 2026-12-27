@@ -630,7 +630,9 @@ export function developerActions(document: StoreApi<DocumentState>, overrides: P
                         from: worktree.from?.branch ?? null,
                         changed: worktree.work?.changed ?? 0,
                         untracked: worktree.work?.untracked ?? 0,
-                        ahead: worktree.work?.ahead ?? 0
+                        ahead: worktree.work?.ahead ?? 0,
+                        ...(worktree.tests === undefined ? {} : { tests: worktree.tests }),
+                        ...(worktree.size === undefined ? {} : { size: worktree.size })
                     }))
                 }
             };

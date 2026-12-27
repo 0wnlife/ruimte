@@ -804,7 +804,17 @@ export const MergeProposalSchema = z.object({
     stale: z.boolean(),
     createdAt: z.number(),
     // When the card goes if nobody answers.
-    expiresAt: z.number()
+    expiresAt: z.number(),
+    // What the merge would bring in, read when the agent asked and again when a run there starts or ends. An older machine leaves it out.
+    worktree: z
+        .object({
+            path: z.string().min(1),
+            // The branch or commit `size` is counted from, for the diff that shows the same files.
+            base: z.string().optional(),
+            size: WorktreeSizeSchema.optional(),
+            tests: WorktreeTestsSchema.optional()
+        })
+        .optional()
 });
 export type MergeProposal = z.infer<typeof MergeProposalSchema>;
 

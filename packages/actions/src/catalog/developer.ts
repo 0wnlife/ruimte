@@ -29,7 +29,9 @@ import {
     GitResolveResultSchema,
     GitStatusSchema,
     WorktreeMergeStrategySchema,
-    WorktreeSchema
+    WorktreeSchema,
+    WorktreeSizeSchema,
+    WorktreeTestsSchema
 } from '@ruimte/contracts';
 import { z } from 'zod';
 import {
@@ -482,7 +484,10 @@ export const DEVELOPER_ACTIONS = {
                     from: z.string().nullable(),
                     changed: z.number().int(),
                     untracked: z.number().int(),
-                    ahead: z.number().int()
+                    ahead: z.number().int(),
+                    // How the launch after a chat there went; absent without a folder or from an older machine.
+                    tests: WorktreeTestsSchema.optional(),
+                    size: WorktreeSizeSchema.optional()
                 })
             )
         })
@@ -557,6 +562,8 @@ export const DEVELOPER_ACTIONS = {
             into: z.string().nullable(),
             strategy: WorktreeMergeStrategySchema,
             summary: z.string(),
+            // How the tests in each merged worktree went, as they stood before the merge; only from the daemon.
+            tests: z.array(z.object({ repo: z.string(), tests: WorktreeTestsSchema.optional() })).optional(),
             // What only the client's merge answers; the daemon's own merge refuses a conflict instead.
             output: z.string().optional(),
             cwd: z.string().optional(),

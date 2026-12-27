@@ -3,11 +3,12 @@ import { isWithin } from '@adecore/utils/path';
 import type { GitDiffResult, GitRepo, Worktree, WorktreeMergePayload, WorktreeMergeResult, WorktreeSet } from '@ruimte/contracts';
 import { realOrNull } from '../disk/real-path.ts';
 import { diffCheckout } from './diff.ts';
-import type { MergeProposalAnswer, MergeProposals } from './merge-proposals.ts';
+import type { MergeProposalAnswer, MergeProposalAsk, MergeProposals } from './merge-proposals.ts';
 import { GitError } from './run.ts';
 import { mergeBaseWith } from './status.ts';
 import type { PlannedHooks, WorktreeMerge } from './worktree-merge.ts';
 import type { WorktreeSets, WorktreeSetWant } from './worktree-sets.ts';
+import type { WorktreeTestStore } from './worktree-tests.ts';
 import type { Worktrees } from './worktrees.ts';
 
 let merges = 0;
@@ -54,7 +55,7 @@ export type AgentMerge = Omit<WorktreeMergePayload, 'actionId' | 'stopAgent' | '
 export type RepoWorktree = Worktree & { repo: string; main: string };
 
 export interface WorktreeHost {
-    /* The worktrees of every repository of a project folder; refused with `not-a-repo` when it holds none. */
+    /* The worktrees of every repository of a project folder, with how the tests in each went; refused with `not-a-repo` when it holds none. */
     list(folder: string): Promise<RepoWorktree[]>;
     /* Everything a worktree holds over where it was made from, uncommitted and untracked files included. */
     diff(path: string, base: string | undefined): Promise<GitDiffResult>;
@@ -70,28 +71,45 @@ export interface WorktreeHost {
      */
     merge(payload: AgentMerge): Promise<WorktreeMergeResult>;
     /* Holds a merge whose hooks the agent may not run on its own for a person's answer on a card in its chat. */
-    propose(chatId: string, payload: AgentMerge, hooks: PlannedHooks): MergeProposalAnswer;
+    propose(chatId: string, payload: AgentMerge, hooks: PlannedHooks): Promise<MergeProposalAnswer>;
 }
 
 const AGENT_LIMITS = { cleanTarget: true, abortOnConflict: true } as const;
 
 /* What the `worktree` tool reaches git through: the same register, diff and merge a person's panel uses. */
-export function worktreeHost(worktrees: Worktrees, merge: WorktreeMerge, proposals: MergeProposals, sets: WorktreeSets): WorktreeHost {
+export function worktreeHost(
+    worktrees: Worktrees,
+    merge: WorktreeMerge,
+    proposals: MergeProposals,
+    sets: WorktreeSets,
+    tests: Pick<WorktreeTestStore, 'describeAll'>
+): WorktreeHost {
     const run = (payload: AgentMerge, hooks?: string): Promise<WorktreeMergeResult> =>
         merge.merge({ ...payload, actionId: `tool-merge-${++merges}`, commitFirst: true }, () => undefined, {
             ...AGENT_LIMITS,
             ...(hooks === undefined ? {} : { hooks })
         });
     const hooksOf = (payload: AgentMerge): Promise<PlannedHooks> => merge.hooks({ ...payload, commitFirst: true }, AGENT_LIMITS);
+    const asked = async ({ repo, path }: AgentMerge): Promise<MergeProposalAsk['worktree']> => {
+        const [worktree] = await tests.describeAll(await worktrees.list(repo, { inspect: true, paths: [path] }));
+        const base = worktree?.from?.branch ?? worktree?.from?.commit;
+
+        return {
+            path,
+            ...(base === undefined ? {} : { base }),
+            ...(worktree?.size === undefined ? {} : { size: worktree.size }),
+            ...(worktree?.tests === undefined ? {} : { tests: worktree.tests })
+        };
+    };
 
     return {
-        list: (folder) => everyWorktree(worktrees, folder),
+        list: async (folder) => await tests.describeAll(await everyWorktree(worktrees, folder)),
         diff: async (path, base) => diffCheckout(path, await mergeBaseWith(path, base)),
         hooks: hooksOf,
         predict: (payload) => merge.predict(payload, AGENT_LIMITS),
         setOf: (path) => sets.holding(path),
         merge: (payload) => run(payload),
-        propose: (chatId, payload, hooks) =>
+        propose: async (chatId, payload, hooks) =>
             proposals.ask({
                 chatId,
                 path: payload.path,
@@ -101,6 +119,8 @@ export function worktreeHost(worktrees: Worktrees, merge: WorktreeMerge, proposa
                 strategy: payload.strategy,
                 hooks: hooks.hooks,
                 digest: hooks.digest,
+                worktree: await asked(payload),
+                readWorktree: () => asked(payload),
                 reread: async () => (await hooksOf(payload)).digest,
                 run: (digest) => run(payload, digest)
             })

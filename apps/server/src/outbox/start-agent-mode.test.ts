@@ -384,7 +384,7 @@ describe('every reader of the mode reads a chat that left memory as the mode it 
                     merged++;
                     return { actionId: `merge-${merged}`, summary: 'Merged lexer into main.', output: '', into: 'main' };
                 },
-                propose: () => {
+                propose: async () => {
                     proposed++;
                     return { proposalId: `proposal-${proposed}`, outcome: 'waiting' };
                 }

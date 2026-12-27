@@ -30,8 +30,13 @@ import {
     waitingHeading,
     type RuimtePrompt
 } from '@/prompts/ruimte-prompts';
+import { useFiles } from '@/state/files';
 import { startsGroup } from '@/state/launch-approvals';
+import { useSettings } from '@/state/settings';
 import { HeldCommands } from '@/surface/HeldCommand';
+import { LineCounts, WorktreeTestsLine } from '@/surface/WorktreeTests';
+import { diffTabSince } from '@/worktree-rules/worktree-rows';
+import { testsFailed } from '@/worktree-rules/worktree-tests';
 
 /* A card of Ruimte's own, drawn the way a chat draws its prompts. */
 export function RuimtePromptView({ prompt, props }: { prompt: RuimtePrompt; props: PromptViewProps }) {
@@ -382,8 +387,19 @@ function TunnelProposalCard({ proposal, props }: { proposal: TunnelProposal; pro
  * read the hooks again and start the merge; a card whose hooks changed since can only be declined.
  */
 function MergeProposalCard({ proposal, props }: { proposal: MergeProposal; props: PromptViewProps }) {
-    const { t } = useTranslation('prompts');
+    const { t } = useTranslation(['prompts', 'panels']);
     const { onAction, sending } = props;
+    // A machine from before the results names no worktree on the card.
+    const { worktree } = proposal;
+
+    const viewChanges = (): void => {
+        if (worktree === undefined) {
+            return;
+        }
+
+        const tab = diffTabSince(worktree.path, worktree.base);
+        useFiles.getState().open(tab.path, useSettings.getState().filesTabLimit, tab.view);
+    };
 
     return (
         <QuestionCard
@@ -391,13 +407,21 @@ function MergeProposalCard({ proposal, props }: { proposal: MergeProposal; props
             heading={mergeProposalHeading(proposal)}
             decline={t('mergeProposal.decline')}
             primary={{
-                label: sending ? t('mergeProposal.confirming') : t('mergeProposal.confirm'),
+                label: sending ? t('mergeProposal.confirming') : testsFailed(worktree?.tests) ? t('mergeProposal.anyway') : t('mergeProposal.confirm'),
                 disabled: proposal.stale,
                 busy: sending,
                 onClick: () => onAction({ kind: 'choose', choiceId: PROPOSAL_CONFIRM })
             }}
+            {...(worktree === undefined || proposal.stale ? {} : { secondary: { label: t('mergeProposal.viewChanges'), onClick: viewChanges } })}
         >
             <TextMenu className="break-all font-mono text-xs text-text-muted select-text">{proposal.target}</TextMenu>
+            {worktree?.size !== undefined && (
+                <span className="flex items-center gap-3 text-sm text-text">
+                    {t('panels:worktree.size.files', { count: worktree.size.files })}
+                    <LineCounts size={worktree.size} />
+                </span>
+            )}
+            {worktree?.tests !== undefined && <WorktreeTestsLine tests={worktree.tests} detailed />}
             <p className="text-sm text-text">{t('mergeProposal.hooks', { count: proposal.hooks.length })}</p>
             <ul className="flex min-w-0 flex-col gap-1.5">
                 {proposal.hooks.map((hook) => (
@@ -464,11 +488,13 @@ interface QuestionCardProps {
     heading: string;
     decline: string;
     primary: { label: string; disabled: boolean; busy?: boolean; onClick(): void };
+    /* A look at what is asked, which answers nothing and so works while the card is locked too. */
+    secondary?: { label: string; onClick(): void };
     children: ReactNode;
 }
 
 /* A question of Ruimte's own: Decline goes to the machine, the primary is the card's own answer. */
-function QuestionCard({ props, heading, decline, primary, children }: QuestionCardProps) {
+function QuestionCard({ props, heading, decline, primary, secondary, children }: QuestionCardProps) {
     const { t } = useTranslation('prompts');
     const { onAction, disabled, sending, error, top } = props;
     const locked = sending || disabled;
@@ -486,6 +512,11 @@ function QuestionCard({ props, heading, decline, primary, children }: QuestionCa
                         {decline}
                     </Button>
                     <span className="grow" />
+                    {secondary !== undefined && (
+                        <Button size="sm" onClick={secondary.onClick}>
+                            {secondary.label}
+                        </Button>
+                    )}
                     <PromptPrimary disabled={locked || primary.disabled} onClick={primary.onClick}>
                         {primary.busy === true && <Spinner size={14} />}
                         {primary.label}

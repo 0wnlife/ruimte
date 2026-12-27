@@ -18413,8 +18413,9 @@ public struct MergeProposal: Codable, Sendable, Equatable {
     public let `stale`: Bool
     public let `createdAt`: Double
     public let `expiresAt`: Double
+    public let `worktree`: MergeProposalWorktree?
 
-    public init(`proposalId`: String, `chatId`: String, `branch`: String, `into`: String, `target`: String, `strategy`: String, `hooks`: [MergeHook], `stale`: Bool, `createdAt`: Double, `expiresAt`: Double) {
+    public init(`proposalId`: String, `chatId`: String, `branch`: String, `into`: String, `target`: String, `strategy`: String, `hooks`: [MergeHook], `stale`: Bool, `createdAt`: Double, `expiresAt`: Double, `worktree`: MergeProposalWorktree? = nil) {
         self.`proposalId` = `proposalId`
         self.`chatId` = `chatId`
         self.`branch` = `branch`
@@ -18425,6 +18426,7 @@ public struct MergeProposal: Codable, Sendable, Equatable {
         self.`stale` = `stale`
         self.`createdAt` = `createdAt`
         self.`expiresAt` = `expiresAt`
+        self.`worktree` = `worktree`
     }
 
     public init(from decoder: Decoder) throws {
@@ -18439,6 +18441,7 @@ public struct MergeProposal: Codable, Sendable, Equatable {
         `stale` = try container.decode(Bool.self, forKey: .`stale`)
         `createdAt` = try container.decode(Double.self, forKey: .`createdAt`)
         `expiresAt` = try container.decode(Double.self, forKey: .`expiresAt`)
+        `worktree` = try container.decodeIfPresent(MergeProposalWorktree.self, forKey: .`worktree`)
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -18453,6 +18456,7 @@ public struct MergeProposal: Codable, Sendable, Equatable {
         try container.encode(`stale`, forKey: .`stale`)
         try container.encode(`createdAt`, forKey: .`createdAt`)
         try container.encode(`expiresAt`, forKey: .`expiresAt`)
+        try container.encodeIfPresent(`worktree`, forKey: .`worktree`)
     }
 
     private enum CodingKeys: String, CodingKey {
@@ -18466,6 +18470,7 @@ public struct MergeProposal: Codable, Sendable, Equatable {
         case `stale` = "stale"
         case `createdAt` = "createdAt"
         case `expiresAt` = "expiresAt"
+        case `worktree` = "worktree"
     }
 }
 
@@ -18503,6 +18508,192 @@ public struct MergeHook: Codable, Sendable, Equatable {
         case `events` = "events"
         case `path` = "path"
         case `command` = "command"
+    }
+}
+
+public struct MergeProposalWorktree: Codable, Sendable, Equatable {
+    public let `path`: String
+    public let `base`: String?
+    public let `size`: MergeProposalWorktreeSize?
+    public let `tests`: MergeProposalWorktreeTests?
+
+    public init(`path`: String, `base`: String? = nil, `size`: MergeProposalWorktreeSize? = nil, `tests`: MergeProposalWorktreeTests? = nil) {
+        self.`path` = `path`
+        self.`base` = `base`
+        self.`size` = `size`
+        self.`tests` = `tests`
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        `path` = try container.decode(String.self, forKey: .`path`)
+        `base` = try container.decodeIfPresent(String.self, forKey: .`base`)
+        `size` = try container.decodeIfPresent(MergeProposalWorktreeSize.self, forKey: .`size`)
+        `tests` = try container.decodeIfPresent(MergeProposalWorktreeTests.self, forKey: .`tests`)
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(`path`, forKey: .`path`)
+        try container.encodeIfPresent(`base`, forKey: .`base`)
+        try container.encodeIfPresent(`size`, forKey: .`size`)
+        try container.encodeIfPresent(`tests`, forKey: .`tests`)
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case `path` = "path"
+        case `base` = "base"
+        case `size` = "size"
+        case `tests` = "tests"
+    }
+}
+
+public struct MergeProposalWorktreeSize: Codable, Sendable, Equatable {
+    public let `files`: Int64
+    public let `added`: Int64
+    public let `deleted`: Int64
+
+    public init(`files`: Int64, `added`: Int64, `deleted`: Int64) {
+        self.`files` = `files`
+        self.`added` = `added`
+        self.`deleted` = `deleted`
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        `files` = try container.decode(Int64.self, forKey: .`files`)
+        `added` = try container.decode(Int64.self, forKey: .`added`)
+        `deleted` = try container.decode(Int64.self, forKey: .`deleted`)
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(`files`, forKey: .`files`)
+        try container.encode(`added`, forKey: .`added`)
+        try container.encode(`deleted`, forKey: .`deleted`)
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case `files` = "files"
+        case `added` = "added"
+        case `deleted` = "deleted"
+    }
+}
+
+public struct MergeProposalWorktreeTests: Codable, Sendable, Equatable {
+    public let `pending`: MergeProposalWorktreeTestsPending?
+    public let `result`: MergeProposalWorktreeTestsResult?
+
+    public init(`pending`: MergeProposalWorktreeTestsPending? = nil, `result`: MergeProposalWorktreeTestsResult? = nil) {
+        self.`pending` = `pending`
+        self.`result` = `result`
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        `pending` = try container.decodeIfPresent(MergeProposalWorktreeTestsPending.self, forKey: .`pending`)
+        `result` = try container.decodeIfPresent(MergeProposalWorktreeTestsResult.self, forKey: .`result`)
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encodeIfPresent(`pending`, forKey: .`pending`)
+        try container.encodeIfPresent(`result`, forKey: .`result`)
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case `pending` = "pending"
+        case `result` = "result"
+    }
+}
+
+public struct MergeProposalWorktreeTestsPending: Codable, Sendable, Equatable {
+    public let `state`: MergeProposalWorktreeTestsPendingState
+    public let `launchId`: String
+    public let `name`: String
+
+    public init(`state`: MergeProposalWorktreeTestsPendingState, `launchId`: String, `name`: String) {
+        self.`state` = `state`
+        self.`launchId` = `launchId`
+        self.`name` = `name`
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        `state` = try container.decode(MergeProposalWorktreeTestsPendingState.self, forKey: .`state`)
+        `launchId` = try container.decode(String.self, forKey: .`launchId`)
+        `name` = try container.decode(String.self, forKey: .`name`)
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(`state`, forKey: .`state`)
+        try container.encode(`launchId`, forKey: .`launchId`)
+        try container.encode(`name`, forKey: .`name`)
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case `state` = "state"
+        case `launchId` = "launchId"
+        case `name` = "name"
+    }
+}
+
+public enum MergeProposalWorktreeTestsPendingState: String, CaseIterable, Codable, Sendable, Equatable {
+    case `running` = "running"
+    case `waiting` = "waiting"
+    case `approval` = "approval"
+}
+
+public struct MergeProposalWorktreeTestsResult: Codable, Sendable, Equatable {
+    public let `launchId`: String
+    public let `name`: String
+    public let `exitCode`: Int64
+    public let `endedAt`: Double
+    public let `commit`: String
+    public let `changed`: Bool
+    public let `commitsSince`: Int64?
+
+    public init(`launchId`: String, `name`: String, `exitCode`: Int64, `endedAt`: Double, `commit`: String, `changed`: Bool, `commitsSince`: Int64? = nil) {
+        self.`launchId` = `launchId`
+        self.`name` = `name`
+        self.`exitCode` = `exitCode`
+        self.`endedAt` = `endedAt`
+        self.`commit` = `commit`
+        self.`changed` = `changed`
+        self.`commitsSince` = `commitsSince`
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        `launchId` = try container.decode(String.self, forKey: .`launchId`)
+        `name` = try container.decode(String.self, forKey: .`name`)
+        `exitCode` = try container.decode(Int64.self, forKey: .`exitCode`)
+        `endedAt` = try container.decode(Double.self, forKey: .`endedAt`)
+        `commit` = try container.decode(String.self, forKey: .`commit`)
+        `changed` = try container.decode(Bool.self, forKey: .`changed`)
+        `commitsSince` = try container.decodeIfPresent(Int64.self, forKey: .`commitsSince`)
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(`launchId`, forKey: .`launchId`)
+        try container.encode(`name`, forKey: .`name`)
+        try container.encode(`exitCode`, forKey: .`exitCode`)
+        try container.encode(`endedAt`, forKey: .`endedAt`)
+        try container.encode(`commit`, forKey: .`commit`)
+        try container.encode(`changed`, forKey: .`changed`)
+        try container.encodeIfPresent(`commitsSince`, forKey: .`commitsSince`)
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case `launchId` = "launchId"
+        case `name` = "name"
+        case `exitCode` = "exitCode"
+        case `endedAt` = "endedAt"
+        case `commit` = "commit"
+        case `changed` = "changed"
+        case `commitsSince` = "commitsSince"
     }
 }
 

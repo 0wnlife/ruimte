@@ -1187,6 +1187,31 @@
             "operation": "een {{operation}} die halverwege stopte",
             "untracked_one": "{{count}} nieuw bestand",
             "untracked_other": "{{count}} nieuwe bestanden"
+        },
+        "tests": {
+            "passed": "{{name}} geslaagd op {{commit}}",
+            "failed": "{{name}} mislukt op {{commit}}",
+            "passedCommitsAgo_one": "{{name}} {{count}} commit geleden geslaagd",
+            "passedCommitsAgo_other": "{{name}} {{count}} commits geleden geslaagd",
+            "failedCommitsAgo_one": "{{name}} {{count}} commit geleden mislukt",
+            "failedCommitsAgo_other": "{{name}} {{count}} commits geleden mislukt",
+            "changedSincePassed": "{{name}} geslaagd, daarna zijn bestanden gewijzigd",
+            "changedSinceFailed": "{{name}} mislukt, daarna zijn bestanden gewijzigd",
+            "running": "{{name}} draait nu",
+            "waiting": "{{name}} wacht op zijn beurt",
+            "approval": "{{name}} wacht op je goedkeuring",
+            "none": "Niet getest",
+            "noneDetail": "Hier draaide niets na een chat.",
+            "ran": "Gedraaid: {{ago}}.",
+            "exitCode": "Exitcode {{code}}, {{ago}}.",
+            "unchanged": "Sindsdien is niets gewijzigd.",
+            "outdated": "Het nieuwste werk is niet getest.",
+            "before": "Daarvoor: {{result}}"
+        },
+        "size": {
+            "lines": "{{added}} regels toegevoegd, {{deleted}} verwijderd",
+            "files_one": "{{count}} bestand",
+            "files_other": "{{count}} bestanden"
         }
     }
 }

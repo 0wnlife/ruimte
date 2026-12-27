@@ -18,6 +18,8 @@ import { exitedChatOf, type SessionEvent, type SessionSink } from '../wire.ts';
 /* A card about code the repository would run is decided on now; an agent that still wants the merge asks again. */
 export const MERGE_PROPOSAL_CARD_MS = 60 * 60_000;
 
+type MergeProposalWorktree = NonNullable<MergeProposal['worktree']>;
+
 export interface MergeProposalAsk {
     chatId: string;
     /* The worktree; a chat has one card per worktree, and asking again replaces it. */
@@ -28,6 +30,10 @@ export interface MergeProposalAsk {
     strategy: MergeProposalStrategy;
     hooks: MergeHook[];
     digest: string;
+    /* What the merge would bring in, as it stood when the card was asked for. */
+    worktree: MergeProposalWorktree;
+    /* Reads that again. */
+    readWorktree(): Promise<MergeProposalWorktree>;
     /* Reads the hooks of the merge again and answers their digest; throws when the merge could no longer start. */
     reread(): Promise<string>;
     /* Runs the merge, held to the hooks of this digest; throws its refusal, a conflict it took back included. */
@@ -145,7 +151,8 @@ export class MergeProposals {
                 hooks: ask.hooks,
                 stale: false,
                 createdAt: now,
-                expiresAt: now + MERGE_PROPOSAL_CARD_MS
+                expiresAt: now + MERGE_PROPOSAL_CARD_MS,
+                worktree: ask.worktree
             },
             ask,
             confirming: false,
@@ -176,6 +183,18 @@ export class MergeProposals {
 
     list(): MergeProposal[] {
         return [...this.pending.values()].map((pending) => ({ ...pending.proposal })).sort((left, right) => left.createdAt - right.createdAt);
+    }
+
+    /* A run in the worktree started or ended, so the cards that ask to merge it say how it stands now. */
+    async refresh(path: string): Promise<void> {
+        for (const pending of [...this.pending.values()].filter((candidate) => candidate.ask.path === path)) {
+            const worktree = await pending.ask.readWorktree();
+
+            if (this.pending.get(keyOf(pending.proposal.chatId, path)) === pending) {
+                pending.proposal.worktree = worktree;
+                this.publish();
+            }
+        }
     }
 
     /*

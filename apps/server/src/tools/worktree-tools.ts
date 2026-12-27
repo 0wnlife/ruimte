@@ -1,4 +1,6 @@
 import { ToolRefusal } from '@adecore/agents/context';
+import type { ActionOutput } from '@ruimte/actions';
+import type { WorktreeTests } from '@ruimte/contracts';
 import { z } from 'zod';
 import { hookLines } from '../actions/worktree-actions.ts';
 import { ANSWER_WAKES_NOTE, field, orNote, requiredField } from '../agent-calls/host.ts';
@@ -11,10 +13,45 @@ function branchInput(tool: string) {
 
 const REPO_INPUT = z.string().min(1, 'repo needs a repository worktree_list names').optional().describe('Its repository, as worktree_list names it');
 
+function pendingText({ state, name }: NonNullable<WorktreeTests['pending']>): string {
+    switch (state) {
+        case 'running':
+            return `running ${name}`;
+        case 'waiting':
+            return `waiting for its turn to run ${name}`;
+        case 'approval':
+            return `${name} needs the approval of a person`;
+    }
+}
+
+/* How the launch after a chat in a worktree went, in one cell of a row. */
+function testsText({ pending, result }: WorktreeTests): string {
+    if (result === undefined) {
+        return field(pending === undefined ? 'not tested' : `not tested, ${pendingText(pending)}`);
+    }
+
+    const since = result.commitsSince === undefined ? 'files changed since' : `${result.commitsSince} commits since`;
+
+    return field(
+        [
+            `${result.name} ${result.exitCode === 0 ? 'passed' : `failed with exit code ${result.exitCode}`} on ${result.commit.slice(0, 7)}`,
+            `ended ${new Date(result.endedAt).toISOString()}`,
+            ...(result.changed ? [since] : []),
+            ...(pending === undefined ? [] : [`${pendingText(pending)} now`])
+        ].join(', ')
+    );
+}
+
+function testsLines(merged: ActionOutput<'worktree.merge'>['tests'] = []): string[] {
+    return merged.flatMap(({ repo, tests }) =>
+        tests === undefined ? [] : [['tests', ...(merged.length > 1 ? [field(repo)] : []), testsText(tests)].join('\t')]
+    );
+}
+
 const worktreeList = defineActionTool('worktree', {
     name: 'worktree_list',
     action: 'worktree.list',
-    description: 'Lists the worktrees of every repository.',
+    description: 'Lists the worktrees of every repository, each with how the tests in it went.',
     annotations: { readOnly: true },
     input: z.object({}),
     async run(_input, call) {
@@ -30,7 +67,9 @@ const worktreeList = defineActionTool('worktree', {
                     String(worktree.changed),
                     String(worktree.untracked),
                     String(worktree.ahead),
-                    ...(worktree.repo === undefined ? [] : [field(worktree.repo)])
+                    ...(worktree.repo === undefined ? [] : [field(worktree.repo)]),
+                    ...(worktree.size === undefined ? [] : [`+${worktree.size.added} -${worktree.size.deleted} in ${worktree.size.files} files`]),
+                    ...(worktree.tests === undefined ? [] : [testsText(worktree.tests)])
                 ].join('\t')
             ),
             'This project has no worktrees'
@@ -88,6 +127,7 @@ const worktreeMerge = defineActionTool('worktree', {
             return [
                 `proposal\t${merged.waiting.proposalId}\twaiting`,
                 `summary\t${field(merged.summary)}`,
+                ...testsLines(merged.tests),
                 ...hookLines(merged.waiting.hooks),
                 ANSWER_WAKES_NOTE
             ];
@@ -96,6 +136,7 @@ const worktreeMerge = defineActionTool('worktree', {
         return [
             `merged\t${field(merged.branch)}\t${field(merged.into ?? '-')}\t${merged.strategy}`,
             `summary\t${field(merged.summary)}`,
+            ...testsLines(merged.tests),
             'kept\tthe worktree and its branch stay until a person removes them'
         ];
     }

@@ -150,7 +150,8 @@ test('a lead reads what a child wrote and merges its worktree into main, and the
     const lines = await invokeTool(daemon, 'chat-lead', 'worktree_merge', { branch: 'lexer', squash: true });
 
     expect(lines[0]).toBe('merged\tlexer\tmain\tsquash');
-    expect(lines[2]).toBe('kept\tthe worktree and its branch stay until a person removes them');
+    expect(lines[2]).toBe('tests\tnot tested');
+    expect(lines[3]).toBe('kept\tthe worktree and its branch stay until a person removes them');
     expect(await readFile(join(folder, 'lexer.txt'), 'utf8')).toBe('from the lexer\n');
     expect((await gitIn(folder, ['log', '-1', '--format=%s'])).trim()).toBe('Lexer: work of the agent');
     expect((await invokeTool(daemon, 'chat-lead', 'worktree_list', {})).map((line) => line.split('\t')[0])).toEqual(['lexer']);

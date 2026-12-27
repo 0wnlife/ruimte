@@ -23,6 +23,12 @@ function ask(path = '/work/lexer'): MergeProposalAsk {
         strategy: 'merge',
         hooks: [{ name: 'post-merge', events: ['post-merge'], path: '/work/repo/.git/hooks/post-merge' }],
         digest: 'first',
+        worktree: { path, tests: {} },
+        readWorktree: async () => ({
+            path,
+            size: { files: 1, added: 2, deleted: 0 },
+            tests: { pending: { state: 'running', launchId: 'tests', name: 'Unit tests' } }
+        }),
         reread: async () => digestNow,
         run: (digest) => {
             merged.push({ path, digest });
@@ -60,6 +66,19 @@ describe('MergeProposals', () => {
         expect(published.at(-1)).toMatchObject([
             { branch: 'lexer', into: 'main', target: '/work/repo', stale: false, expiresAt: 1_000 + MERGE_PROPOSAL_CARD_MS }
         ]);
+    });
+
+    test('a run in the worktree shows on its card, and on no other', async () => {
+        proposals.ask(ask());
+        proposals.ask(ask('/work/parser'));
+        expect(proposals.list().map((card) => card.worktree)).toEqual([
+            { path: '/work/lexer', tests: {} },
+            { path: '/work/parser', tests: {} }
+        ]);
+
+        await proposals.refresh('/work/lexer');
+
+        expect(published.at(-1)?.map((card) => card.worktree?.tests?.pending?.state)).toEqual(['running', undefined]);
     });
 
     test('a confirm runs the merge held to the digest it read, takes the card down and wakes the chat once with the outcome', async () => {

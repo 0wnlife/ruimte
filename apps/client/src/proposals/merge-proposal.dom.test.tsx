@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import type { MergeProposal, ProjectView } from '@ruimte/contracts';
 import { act } from 'react';
+import { useFiles } from '@/state/files';
 import { useMergeProposals } from '@/state/merge-proposals';
 import { chatInfoOf } from '../../testing/chat-info';
 import { clickOn, mount, until, type Mounted } from '../../testing/dom';
@@ -75,9 +76,9 @@ describe('an agent whose merge would run hooks of the repository', () => {
         expect(machine.requests('git.mergeProposalConfirm')).toHaveLength(0);
     });
 
-    test('Confirm sends one confirm for the card', async () => {
+    test('Merge sends one confirm for the card', async () => {
         machine.answer('git.mergeProposalConfirm', () => ({ accepted: true }));
-        await clickOn(buttonWithText('Confirm', page.host));
+        await clickOn(buttonWithText('Merge', page.host));
         await until(() => machine.requests('git.mergeProposalConfirm').length === 1);
 
         expect(machine.requests('git.mergeProposalConfirm')).toEqual([{ proposalId: MERGE.proposalId }]);
@@ -87,7 +88,7 @@ describe('an agent whose merge would run hooks of the repository', () => {
         machine.answer('git.mergeProposalConfirm', () => {
             throw new Error('A hook changed since the agent asked to merge lexer into main, so nothing was merged.');
         });
-        await clickOn(buttonWithText('Confirm', page.host));
+        await clickOn(buttonWithText('Merge', page.host));
         await until(() => text().includes('A hook changed since the agent asked to merge lexer into main'));
     });
 
@@ -99,13 +100,41 @@ describe('an agent whose merge would run hooks of the repository', () => {
         expect(machine.requests('git.mergeProposalConfirm')).toHaveLength(0);
     });
 
+    test('says how much the worktree changed and how its tests went, and opens the changes without answering', async () => {
+        expect(buttonWithText('View changes', page.host)).toBeNull();
+
+        const result = { launchId: 'tests', name: 'Unit tests', exitCode: 1, endedAt: 1, commit: 'b81d03e000', changed: false };
+        const worktree = { path: '/work/lexer', base: 'main', size: { files: 7, added: 212, deleted: 48 }, tests: { result } };
+        await show([{ ...MERGE, worktree }]);
+        await until(() => text().includes('Unit tests failed on b81d03e'));
+
+        expect(text()).toContain('7 files');
+        expect(text()).toContain('+212-48');
+        expect(text()).toContain('Exit code 1');
+        expect(buttonWithText('Merge anyway', page.host)!.disabled).toBe(false);
+
+        await clickOn(buttonWithText('View changes', page.host));
+        expect(machine.requests('git.mergeProposalConfirm')).toHaveLength(0);
+        expect(useFiles.getState().tabs).toContainEqual(
+            expect.objectContaining({ view: { kind: 'diff', cwd: '/work/lexer', scope: 'base', staged: false, base: 'main' } })
+        );
+    });
+
+    test('says that tests which passed are older than the newest work, and still offers a plain merge', async () => {
+        const result = { launchId: 'tests', name: 'Unit tests', exitCode: 0, endedAt: 1, commit: 'b81d03e000', changed: false };
+        await show([{ ...MERGE, worktree: { path: '/work/lexer', tests: { result: { ...result, changed: true, commitsSince: 2 } } } }]);
+        await until(() => text().includes('Unit tests passed 2 commits ago'));
+        expect(text()).toContain('The newest work is not tested.');
+        expect(buttonWithText('Merge', page.host)!.disabled).toBe(false);
+    });
+
     test('a stale card says a hook changed and only declines', async () => {
         await show([{ ...MERGE, strategy: 'squash', stale: true }]);
         await until(() => text().includes('A hook changed since the agent asked.'));
 
         expect(text()).toContain('Squash lexer into main');
         expect(text()).not.toContain('Hooks run as you');
-        expect(buttonWithText('Confirm', page.host)!.disabled).toBe(true);
+        expect(buttonWithText('Merge', page.host)!.disabled).toBe(true);
         expect(buttonWithText('Decline', page.host)!.disabled).toBe(false);
     });
 });

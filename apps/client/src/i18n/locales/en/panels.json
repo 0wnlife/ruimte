@@ -1187,6 +1187,31 @@
             "operation": "a {{operation}} that stopped halfway",
             "untracked_one": "{{count}} new file",
             "untracked_other": "{{count}} new files"
+        },
+        "tests": {
+            "passed": "{{name}} passed on {{commit}}",
+            "failed": "{{name}} failed on {{commit}}",
+            "passedCommitsAgo_one": "{{name}} passed {{count}} commit ago",
+            "passedCommitsAgo_other": "{{name}} passed {{count}} commits ago",
+            "failedCommitsAgo_one": "{{name}} failed {{count}} commit ago",
+            "failedCommitsAgo_other": "{{name}} failed {{count}} commits ago",
+            "changedSincePassed": "Files changed since {{name}} passed",
+            "changedSinceFailed": "Files changed since {{name}} failed",
+            "running": "Running {{name}}",
+            "waiting": "Waiting to run {{name}}",
+            "approval": "{{name}} waits for your approval",
+            "none": "Not tested",
+            "noneDetail": "Nothing ran here after a chat.",
+            "ran": "Ran {{ago}}.",
+            "exitCode": "Exit code {{code}}, {{ago}}.",
+            "unchanged": "Nothing changed since.",
+            "outdated": "The newest work is not tested.",
+            "before": "Before that: {{result}}"
+        },
+        "size": {
+            "lines": "{{added}} lines added, {{deleted}} deleted",
+            "files_one": "{{count}} file",
+            "files_other": "{{count}} files"
         }
     }
 }
