@@ -129,7 +129,6 @@ struct ChatScreen: View {
         .modifier(
             ChatForkTitle(subtitle: forkSubtitle, plain: subtitle) { Section(forkLine ?? "") { forkBackItems } }
         )
-        .modifier(ChatStateToolbar(model: model, alerts: machineSession?.alerts))
         .navigationBarTitleDisplayMode(.inline)
         .accessibilityAction(.escape) { composerFocused = false }
         .toolbar {
@@ -143,6 +142,7 @@ struct ChatScreen: View {
                 .accessibilityIdentifier("chat.menu")
             }
         }
+        .modifier(ChatStateToolbar(model: model, alerts: machineSession?.alerts))
         // Kept off the toolbar item: presentations inside it went with the item's host whenever the menu opened.
         .popover(isPresented: $showingIndex, attachmentAnchor: .point(.topTrailing), arrowEdge: .top) {
             ChatMessageIndex(
