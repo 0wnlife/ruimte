@@ -12,6 +12,7 @@
         "failed": "Could not show this tab",
         "discard": {
             "title": "Discard changes to {{table}}?",
+            "newTable": "Discard this new table?",
             "description": "You never submitted these edits.",
             "confirm": "Discard and close"
         }

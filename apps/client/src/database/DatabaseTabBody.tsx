@@ -75,7 +75,14 @@ export function DatabaseBody({
                     <StructureView connection={connection} schema={surface.schema} table={surface.table} toolbarStart={location} className="h-full" />
                 )}
                 {surface.kind === 'designer' && (
-                    <TableDesigner connection={connection} schema={surface.schema} table={surface.table} toolbarStart={location} className="h-full" />
+                    <TableDesigner
+                        connection={connection}
+                        schema={surface.schema}
+                        table={surface.table}
+                        toolbarStart={location}
+                        onDirtyChange={(dirty) => useFiles.getState().setUnsubmitted(stateKey, dirty)}
+                        className="h-full"
+                    />
                 )}
             </DatabaseTabProvider>
         </RuimteDatabaseProvider>
