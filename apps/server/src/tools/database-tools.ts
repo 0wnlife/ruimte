@@ -11,11 +11,24 @@ import { SHOWN_LINE } from './visual-tools.ts';
 
 const ESCAPES: Readonly<Record<string, string>> = { '\\': '\\\\', '\t': '\\t', '\n': '\\n', '\r': '\\r' };
 
+const PROJECT_FILE_NOTE = 'Your worktree has no copy of this file, so this is the one of the project folder, which everyone there uses';
+
 const LIMIT_MESSAGE = `limit takes a whole number from 1 to ${DATABASE_QUERY_MAX_ROWS}`;
 
 const CONNECTION_INPUT = requiredField('connection needs the id or the name of a connection; database_list names them');
 
 const SCHEMA_INPUT = z.string().min(1, 'schema needs the name of a schema').optional();
+
+/* Which copy of a SQLite file a caller in a worktree read or wrote; nothing for any other. */
+function fileLines(file: { path: string; place: 'worktree' | 'project' } | null): string[] {
+    if (file === null) {
+        return [];
+    }
+
+    return file.place === 'worktree'
+        ? [`file\t${field(file.path)}\tyour worktree`]
+        : [`file\t${field(file.path)}\tproject folder`, `note\t${PROJECT_FILE_NOTE}`];
+}
 
 /* A text cell on one tab-separated line, readable back byte for byte. */
 function escapedText(text: string): string {
@@ -76,7 +89,8 @@ const databaseList = defineActionTool('database', {
                 field(connection.name),
                 connection.engine,
                 field(connection.target),
-                connection.outsideProject ? 'outside-project' : connection.access
+                connection.outsideProject ? 'outside-project' : connection.access,
+                ...(connection.file === null ? [] : [connection.file.place === 'worktree' ? 'your worktree' : 'project folder'])
             ].join('\t')
         );
 
@@ -99,7 +113,8 @@ const databaseTables = defineActionTool('database', {
 
         return [
             ...listed.schemas.map((schema) => `schema\t${field(schema)}`),
-            ...orNote(tables, 'No table or view in the listed schemas; name another with schema')
+            ...orNote(tables, 'No table or view in the listed schemas; name another with schema'),
+            ...fileLines(listed.file)
         ];
     }
 });
@@ -150,7 +165,8 @@ const databaseDescribe = defineActionTool('database', {
                     key.onUpdate ?? '-',
                     key.onDelete ?? '-'
                 ].join('\t')
-            )
+            ),
+            ...fileLines(structure.file)
         ];
     }
 });
@@ -199,7 +215,7 @@ const databaseQuery = defineActionTool('database', {
                   ? [visualRow(query.shown.visual), SHOWN_LINE]
                   : [`note\tThe table was not shown: ${field(query.shown.reason)}`];
 
-        return [...rowsLines(query, more), elapsed(query.elapsedMs), ...shown];
+        return [...rowsLines(query, more), elapsed(query.elapsedMs), ...fileLines(query.file), ...shown];
     }
 });
 
@@ -246,6 +262,7 @@ const databaseExecute = defineActionTool('database', {
                 throw new ToolRefusal(result.error.code, `Statement ${index + 1} failed: ${result.error.message}${state}`, [
                     ...lines,
                     ...statementLines(result, index),
+                    ...fileLines(executed.file),
                     'note\tThe statements before it ran; the ones after it did not',
                     ...(executed.inTransaction ? ['note\tThe transaction left open was rolled back, so nothing since its BEGIN was saved'] : [])
                 ]);
@@ -258,7 +275,7 @@ const databaseExecute = defineActionTool('database', {
             lines.push('note\tA transaction was still open when the call ended and was rolled back; begin and commit it in one call');
         }
 
-        return orNote(lines, 'There was no statement to run');
+        return [...orNote(lines, 'There was no statement to run'), ...fileLines(executed.file)];
     }
 });
 

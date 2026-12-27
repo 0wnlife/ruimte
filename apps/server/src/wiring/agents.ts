@@ -24,6 +24,7 @@ import type { EndpointIdentity } from '../endpoint-id.ts';
 import type { Checkpoints } from '../git/checkpoints.ts';
 import { fileChange } from '../git/diff.ts';
 import { readLog } from '../git/log.ts';
+import { worktreePlaceOf } from '../git/worktree-place.ts';
 import { NodeLifecycle } from '../node-lifecycle.ts';
 import { OutboxStore } from '../outbox/outbox.ts';
 import { agentChatOpening } from '../outbox/start-agent.ts';
@@ -328,6 +329,7 @@ export async function wireAgents({ runtime, identity, stores, providers, compute
                       };
             },
             worktreePaths: (folder) => later.git().checkouts.paths(folder),
+            worktreeAt: (folder, cwd) => worktreePlaceOf(later.git().checkouts, folder, cwd),
             gitStatus: (cwd) => later.git().statuses.status(cwd),
             gitLog: readLog,
             // A checkout may hold the home, so the file is judged where it really lies before git reads it.

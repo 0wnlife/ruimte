@@ -40,6 +40,7 @@ import {
     PERSON_AND_AGENT,
     PERSON,
     databaseConnection,
+    databaseFile,
     databaseSchema,
     languagePath,
     languageLine,
@@ -860,7 +861,8 @@ export const DEVELOPER_ACTIONS = {
                     engine: z.string(),
                     target: z.string(),
                     access: DatabaseAgentAccessSchema,
-                    outsideProject: z.boolean()
+                    outsideProject: z.boolean(),
+                    file: databaseFile
                 })
             )
         })
@@ -878,7 +880,8 @@ export const DEVELOPER_ACTIONS = {
         output: z.object({
             connection: z.string(),
             schemas: z.array(z.string()),
-            tables: z.array(z.object({ schema: z.string(), name: z.string(), kind: z.string(), rowEstimate: z.number().nullable() }))
+            tables: z.array(z.object({ schema: z.string(), name: z.string(), kind: z.string(), rowEstimate: z.number().nullable() })),
+            file: databaseFile
         })
     },
     'database.describe': {
@@ -918,7 +921,8 @@ export const DEVELOPER_ACTIONS = {
                     onUpdate: z.string().nullable(),
                     onDelete: z.string().nullable()
                 })
-            )
+            ),
+            file: databaseFile
         })
     },
     /* A query that shows its rows publishes a visual the way `visual.show` does, under the same rules. */
@@ -942,6 +946,7 @@ export const DEVELOPER_ACTIONS = {
             rows: z.array(z.array(z.unknown())),
             hasMore: z.boolean(),
             elapsedMs: z.number(),
+            file: databaseFile,
             // What became of `show`: the visual, or why the table was not shown; null without `show`.
             shown: z.union([z.object({ visual: ChatVisualSchema }), z.object({ reason: z.string() })]).nullable()
         })
@@ -961,7 +966,8 @@ export const DEVELOPER_ACTIONS = {
         output: z.object({
             connection: z.string(),
             results: z.array(z.looseObject({ kind: z.enum(['rows', 'done', 'error']), sql: z.string(), elapsedMs: z.number() })),
-            inTransaction: z.boolean()
+            inTransaction: z.boolean(),
+            file: databaseFile
         })
     },
     'language.diagnostics': {

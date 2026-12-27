@@ -20,6 +20,7 @@ const SOURCE_HOSTS: UiSourceHosts = {
     place: unused,
     node: unused,
     worktreePaths: unused,
+    worktreeAt: unused,
     gitStatus: unused,
     gitLog: unused,
     gitDiff: unused,

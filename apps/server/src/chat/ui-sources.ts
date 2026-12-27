@@ -23,6 +23,7 @@ import { UI_SOURCE_ARGS } from '../context/ui-source-args.ts';
 import type { AgentDatabases, DatabasePlace } from '../database/agent-databases.ts';
 import { realOrNull } from '../disk/real-path.ts';
 import type { FileChangeOptions } from '../git/diff.ts';
+import type { WorktreePlace } from '../git/worktree-place.ts';
 import { UiSourceAccessSchema } from './ui-access.ts';
 import { readUiProjectDiff, resolveUiProjectLink } from './ui-links.ts';
 
@@ -39,6 +40,8 @@ export interface UiSourceHosts {
     // `hidden` for an agent that works out of sight, with no node or view to open.
     node(id: string): { projectId: string; title: string; canvasId: string | null; hidden: boolean } | null;
     worktreePaths(folder: string): Promise<string[]>;
+    /* The worktree a chat started in `cwd` works in, whose databases its blocks read. */
+    worktreeAt(folder: string, cwd: string): Promise<WorktreePlace | null>;
     gitStatus(cwd: string): Promise<GitStatus>;
     gitLog(cwd: string, limit: number): Promise<GitLogResult>;
     // `path` is relative to the root of the checkout `root`.
@@ -101,6 +104,11 @@ export function ruimteUiSources(host: UiSourceHosts): ChatUiHost {
             throw new ChatUiRefusal('access-unavailable', 'This chat is no longer in a project.');
         }
         return current;
+    };
+    const databasePlace = async (info: ChatInfo, input: unknown): Promise<DatabasePlace> => {
+        const current = place(info);
+        // The folder the reply was written in, so a chat that moved since reads the file its agent read.
+        return { ...current, worktree: await host.worktreeAt(current.folder, UiSourceAccessSchema.parse(input).cwd) };
     };
     const authorize = async (info: ChatInfo, input: unknown) => {
         const access = UiSourceAccessSchema.parse(input);
@@ -197,11 +205,11 @@ export function ruimteUiSources(host: UiSourceHosts): ChatUiHost {
             }),
             authorize: async (info, input, args) => {
                 const access = await authorize(info, input);
-                await host.databases().authorizeUiRead(place(info), String(args.connection), access.databases);
+                await host.databases().authorizeUiRead(await databasePlace(info, input), String(args.connection), access.databases);
             },
             read: async (info, args, signal, input) => {
                 const access = UiSourceAccessSchema.parse(input);
-                const answer = await host.databases().query(place(info), info.chatId, String(args.connection), String(args.sql), {
+                const answer = await host.databases().query(await databasePlace(info, input), info.chatId, String(args.connection), String(args.sql), {
                     schema: args.schema as string | null,
                     limit: Number(args.limit),
                     signal,

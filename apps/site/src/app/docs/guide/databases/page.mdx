@@ -44,4 +44,6 @@ Under **Manage connections**, set **Agents** per connection:
 
 <Note>Only someone at the machine itself can allow writing. An agent in Supervised mode never writes.</Note>
 
+An agent in a [worktree](/docs/guide/git#worktrees) opens the SQLite file in that worktree, so it can change data there without touching yours. If the worktree has no such file, the agent opens the one in your project folder. It reads which of the two it got.
+
 An agent can show the rows it read as a table above its reply. A connection with a password works for agents only while you have the project open.

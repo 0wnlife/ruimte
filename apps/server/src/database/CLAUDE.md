@@ -9,6 +9,7 @@
 
 Decisions the code cannot show. Do not reverse one without asking Bas.
 
-- Agents read a project's databases through the `database_*` tools, read-only by default: one SELECT or WITH statement through `page` on a read-only session, and a SQLite file only inside the project folder.
+- Agents read a project's databases through the `database_*` tools, read-only by default: one SELECT or WITH statement through `page` on a read-only session, and a SQLite file only inside the project folder or the agent's own worktree.
+- An agent in a worktree opens the copy of a SQLite file in that worktree (Bas, December 27, 2026). Without one it opens the file of the project folder, and every answer names the file and which of the two it is. The file of another worktree stays closed. What a person allowed (off, read, write) counts for the connection, so it holds for both files.
 - Writing (`execute`) works only on a connection a person on this machine set to write, kept under `$RUIMTE_HOME/database-access`, never in the project (`agent-access.ts`), and never from `supervised`. A client elsewhere is judged by the ceiling on its credential (`callerMode` in `agent-calls/mode.ts`).
 - The daemon holds a password only in memory, handed over by a project client and bound to where the connection pointed then. It drops it when the last client lets the project go (`agent-passwords.ts`).
