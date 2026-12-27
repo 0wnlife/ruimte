@@ -87,6 +87,18 @@ describe('a launch that failed', () => {
         expect(machine.requests('session.detach')).toEqual([{ sessionId: 'launch-web' }]);
     });
 
+    test('goes to a chat from the worktree it failed in, while the project folder has a run of its own', async () => {
+        const inWorktree = { ...FAILED, sessionId: 'launch-web-checkout', worktree: '/worktrees/checkout' };
+        await act(async () => machine.emit('launch.worktreeStatus', inWorktree));
+        await until(() => buttonWithText('Add to chat') !== null);
+        await clickOn(buttonWithText('Add to chat'));
+        await until(() => useChatChooser.getState().request !== null);
+
+        expectLastLines();
+        expect(useChatChooser.getState().request?.offer.source.folder).toBe('/worktrees/checkout');
+        expect(machine.requests('session.attach')).toEqual([{ sessionId: 'launch-web-checkout', follow: true }]);
+    });
+
     test('has the same button in the panel, which a launch that runs has not', async () => {
         await act(async () => useUi.getState().setPanel({ open: true, kind: 'launches' }));
         await until(() => buttonNamed('Stop Web app') !== null);

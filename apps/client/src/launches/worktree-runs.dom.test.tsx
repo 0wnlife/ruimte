@@ -125,7 +125,7 @@ test('a run that fails in a worktree says which one, and offers no start in the 
 
     const toast = useToasts.getState().toasts.find((candidate) => candidate.title === 'Web stopped');
     expect(toast?.description).toContain('in the worktree checkout');
-    expect(toast?.actions?.map((action) => action.label)).toEqual(['Show output']);
+    expect(toast?.actions?.map((action) => action.label)).toEqual(['Show output', 'Add to chat']);
 });
 
 test('a person approves a launch for worktrees in the menu', async () => {
