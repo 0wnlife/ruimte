@@ -517,7 +517,6 @@
             "folder": "Folder",
             "inWorktree": "in another worktree",
             "loading": "Reading branches…",
-            "mergeWorktrees": "Merge worktrees…",
             "noMatch": "No matching branch.",
             "project": "Project",
             "search": "Search branches",
@@ -812,8 +811,7 @@
             "repo_other": "{{repo}} is {{count}} commits behind {{remote}}"
         },
         "worktree": {
-            "label": "Worktree",
-            "merge": "Merge"
+            "label": "Worktree"
         },
         "repo": {
             "ahead_one": "{{count}} commit to push",
@@ -1158,7 +1156,6 @@
             "actions": "Worktree actions",
             "clean": "clean",
             "folderMissing": "folder missing",
-            "merge": "Merge worktree…",
             "inspect": "Inspect",
             "remove": "Remove worktree…",
             "view": "View all changes"
@@ -1211,7 +1208,41 @@
         "size": {
             "lines": "{{added}} lines added, {{deleted}} deleted",
             "files_one": "{{count}} file",
-            "files_other": "{{count}} files"
+            "files_other": "{{count}} files",
+            "inCommits": "{{files}} in {{commits}}",
+            "loose_one": "{{count}} not committed",
+            "loose_other": "{{count}} not committed"
+        },
+        "list": {
+            "mode": {
+                "label": "What the panel shows",
+                "changes": "Changes",
+                "worktrees": "Worktrees",
+                "counted": "Worktrees {{formatted}}"
+            },
+            "group": {
+                "needsYou": "Needs you",
+                "failed": "Failed",
+                "finished": "Finished",
+                "working": "Working",
+                "noAgent": "No agent"
+            },
+            "asks": {
+                "approval": "Asks for approval",
+                "question": "Asks a question",
+                "waiting": "Waits for you"
+            },
+            "noAgentHere": "No agent works here",
+            "view": "View",
+            "merge": "Merge…",
+            "remove": "Remove…",
+            "showAgent": "Show agent",
+            "newChat": "New chat in worktree…",
+            "mergeAll": "Merge worktrees…",
+            "empty": {
+                "title": "No worktrees",
+                "text": "A chat in a worktree works on its own copy, apart from your files."
+            }
         }
     }
 }

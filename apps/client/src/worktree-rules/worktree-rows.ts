@@ -33,6 +33,22 @@ export function hasWork(work: WorktreeWork | undefined): boolean {
     return work !== undefined && (work.changed + work.untracked + work.ahead > 0 || work.operation !== undefined);
 }
 
+/* "12 files in 5 commits, 2 not committed", for a worktree the machine measured; empty for any other. */
+export function sizeSentence({ size, work }: Worktree): string {
+    if (size === undefined) {
+        return '';
+    }
+
+    const files = i18next.t('panels:worktree.size.files', { count: size.files });
+    const loose = work === undefined ? 0 : work.changed + work.untracked;
+    const done =
+        work === undefined || work.ahead === 0
+            ? files
+            : i18next.t('panels:worktree.size.inCommits', { files, commits: i18next.t('panels:worktree.merge.commits', { count: work.ahead }) });
+
+    return loose === 0 ? done : `${done}, ${i18next.t('panels:worktree.size.loose', { count: loose })}`;
+}
+
 interface RemoveQuestion {
     title: string;
     description: string;

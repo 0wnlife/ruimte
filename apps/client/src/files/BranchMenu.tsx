@@ -1,14 +1,14 @@
 import { copyText, cameThroughPortal, Button, Icon, IconButton, Input, Menu, Tooltip, ContextMenu } from '@adecore/ui';
 import { formatNumber } from '@adecore/ui/format';
 import type { GitRef, Worktree, WorktreeSet } from '@ruimte/contracts';
-import { ChevronDown, Copy, Eye, Folders, GitBranch, GitCompare, GitFork, GitMerge, Plus, Search } from 'lucide-react';
+import { ChevronDown, Copy, Eye, Folders, GitBranch, GitCompare, GitFork, Plus, Search } from 'lucide-react';
 import { useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { WorktreeNode } from '@/controllers/worktrees';
 import { basenameOf } from '@/paths/file-path';
 import type { CheckoutTarget, GitTarget } from '@/state/git-target';
 import { withoutSetMembers } from '@/worktree-rules/worktree-sets';
-import { WorktreeRows, WorktreeSetRows, type WorktreeActions, type WorktreeSetActions } from '@/worktrees/WorktreeMenu';
+import { WorktreeRows, WorktreeSetRows } from '@/worktrees/WorktreeMenu';
 
 // The keys the menu itself owns while the field has focus; every other key is the field's.
 const MENU_KEYS = new Set(['ArrowDown', 'ArrowUp', 'Escape', 'Tab', 'Enter']);
@@ -60,10 +60,6 @@ interface BranchMenuProps {
     worktreeRepo: string | null;
     /* How many repositories of the folder a person folded away. */
     hidden?: number;
-    busy: boolean;
-    /* Without these a worktree's row only enters it. */
-    worktreeActions?: WorktreeActions;
-    setActions?: WorktreeSetActions;
     /* Without these the picker only chooses where the panel stands. */
     branches?: BranchActions;
     /* The chip was opened; the worktrees beside the repositories are read again then. */
@@ -72,7 +68,6 @@ interface BranchMenuProps {
     onEnterSet?(set: WorktreeSet): void;
     onLeaveWorktree(): void;
     onShowRepos?(): void;
-    onMergeWorktrees?(): void;
 }
 
 /* Which worktree the branch is in, named after the group that binds it since that says more than its path does. */
@@ -104,16 +99,12 @@ export function BranchMenu({
     projectChanges,
     worktreeRepo,
     hidden = 0,
-    busy,
-    worktreeActions,
-    setActions,
     branches,
     onOpenMenu,
     onEnterWorktree,
     onEnterSet,
     onLeaveWorktree,
-    onShowRepos,
-    onMergeWorktrees
+    onShowRepos
 }: BranchMenuProps) {
     const { t } = useTranslation('panels');
     const [open, setOpen] = useState(false);
@@ -125,9 +116,7 @@ export function BranchMenu({
     const several = repos.length > 1;
     const checkouts = levels ?? repos;
     const chipCount = checkouts.length;
-    const mergeable = worktrees.filter((entry) => entry.missing !== true);
     const showRepos = several && hidden > 0 && onShowRepos !== undefined;
-    const mergeWorktrees = !several && mergeable.length > 0 && onMergeWorktrees !== undefined;
 
     /* A row of the list cannot close the menu by itself, since it belongs to its own context menu, and an open menu stands on top of the question a switch may ask. */
     const checkout = (cwd: string, ref: GitRef): void => {
@@ -206,21 +195,12 @@ export function BranchMenu({
                                 <Menu.Separator />
                                 <Menu.Group>
                                     <Menu.GroupLabel>{t('git.branchMenu.worktrees')}</Menu.GroupLabel>
-                                    <WorktreeSetRows
-                                        sets={sets}
-                                        nodes={nodes}
-                                        current={worktree?.cwd ?? null}
-                                        busy={busy}
-                                        actions={setActions}
-                                        onEnter={(set) => onEnterSet?.(set)}
-                                    />
+                                    <WorktreeSetRows sets={sets} nodes={nodes} current={worktree?.cwd ?? null} onEnter={(set) => onEnterSet?.(set)} />
                                     <WorktreeRows
                                         worktrees={worktrees}
                                         nodes={nodes}
                                         current={worktree?.cwd ?? null}
                                         repo={worktreeRepo}
-                                        busy={busy}
-                                        actions={worktreeActions}
                                         onEnter={onEnterWorktree}
                                     />
                                 </Menu.Group>
@@ -246,7 +226,7 @@ export function BranchMenu({
                                 </Menu.Group>
                             </>
                         )}
-                        {((branches !== undefined && !nested) || showRepos || mergeWorktrees) && <Menu.Separator />}
+                        {((branches !== undefined && !nested) || showRepos) && <Menu.Separator />}
                         {branches !== undefined && !nested && target.cwd !== null && (
                             <>
                                 <BranchLevel
@@ -266,11 +246,6 @@ export function BranchMenu({
                         {showRepos && (
                             <Menu.Item onClick={onShowRepos}>
                                 <Icon icon={Eye} size={14} /> {t('git.repo.showAll', { count: hidden })}
-                            </Menu.Item>
-                        )}
-                        {mergeWorktrees && (
-                            <Menu.Item disabled={busy} onClick={onMergeWorktrees}>
-                                <Icon icon={GitMerge} size={14} /> {t('git.branchMenu.mergeWorktrees')}
                             </Menu.Item>
                         )}
                     </Menu.Popup>

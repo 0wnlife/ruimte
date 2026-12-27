@@ -9,7 +9,9 @@ export function memberWorktree(set: WorktreeSet, member: WorktreeSetMember): Wor
         path: member.path,
         branch: set.branch,
         ...(member.missing === true ? { missing: true } : {}),
-        ...(member.work === undefined ? {} : { work: member.work })
+        ...(member.work === undefined ? {} : { work: member.work }),
+        ...(member.tests === undefined ? {} : { tests: member.tests }),
+        ...(member.size === undefined ? {} : { size: member.size })
     };
 }
 

@@ -96,10 +96,17 @@ A worktree is a second checkout of the repository on its own branch, so two agen
 | --- | --- |
 | Start a chat in a new worktree | Run **New chat in worktree**, name the branch and pick what to start from. With more than one account for a CLI, pick the account too. |
 | Give a group a worktree | Right-click the group, choose **Bind to worktree** and name the branch. Terminals and chats you add to the group start in it. |
-| Merge a worktree | Choose **Merge worktree…**, pick the target branch and click **Merge** |
-| Remove a worktree | Choose **Remove worktree…** |
+| Merge a worktree | In the Git panel, under **Worktrees**, point at the worktree and click **Merge…** |
+| Merge every worktree | Click **Merge worktrees…** under the list |
+| Remove a worktree | Choose **Remove worktree…** in the menu of its row |
 
-**Merge worktree…** can commit what is still uncommitted first, and remove the worktree and its branch afterwards. If an agent still works in it, the dialog names the agent and **Stop and merge** stops it first. A conflict waits for you to resolve, and **Add to draft** puts it in the draft of the chat that did the work.
+**Worktrees** at the top of the Git panel lists every worktree of the project by the title of the chat that works in it, with the lines it added and deleted. What waits for you is on top. Below it come the worktrees whose tests failed, then the finished ones, the ones an agent is working in, and the ones without an agent. Click the name of a group to fold it.
+
+When you picked a task to run [after a worktree chat](/docs/guide/launches#run-a-task-after-a-worktree-chat), each row says how it went, on which commit, and whether files changed since. It also says when the task is running, waits its turn or needs your approval. **Not tested** means it never finished there.
+
+**View** opens everything the worktree changed and shows it in the panel, with whose work it is and how the tests went at the top. **Changes** and **Worktrees** switch between its files and the list. To go back to the project's own files, pick the project in the branch menu.
+
+**Merge…** can commit what is still uncommitted first, and remove the worktree and its branch afterwards. If an agent still works in it, the dialog names the agent and **Stop and merge** stops it first. A conflict waits for you to resolve, and **Add to draft** puts it in the draft of the chat that did the work.
 
 A worktree of a repository with submodules gets the submodules you have checked out, copied from your own checkout without going online. Merging moves the submodule's commit in the target branch, while your own submodule checkout stays where it was until you update it. When both branches moved a submodule, the conflict offers the commit of either side.
 

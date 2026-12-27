@@ -11,6 +11,7 @@ import {
 import { act } from 'react';
 import { COUNTS_QUIET_MS } from '@/controllers/worktrees';
 import { focusedCanvas } from '@/state/canvas';
+import { useGit } from '@/state/git';
 import { serverInfoOf, useServers } from '@/state/server';
 import { useToasts } from '@/state/toasts';
 import { useUi } from '@/state/ui';
@@ -80,9 +81,9 @@ function answerRefs(): void {
     }));
 }
 
-/* The row under the header that says the panel is inside a worktree. */
+/* The top of the panel while it is inside a worktree. */
 function worktreeRow(): HTMLElement | null {
-    return buttonWithText('Merge')?.parentElement ?? null;
+    return document.body.querySelector<HTMLElement>('section[aria-label="Worktree"]');
 }
 
 beforeEach(async () => {
@@ -119,7 +120,10 @@ beforeEach(async () => {
 });
 
 afterEach(async () => {
-    await act(async () => useUi.getState().setPanel({ open: false, kind: 'git' }));
+    await act(async () => {
+        useUi.getState().setPanel({ open: false, kind: 'git' });
+        useGit.getState().setListMode('changes');
+    });
     await page.unmount();
     workspace.close();
     useServers.getState().forget('fake-machine');
@@ -226,9 +230,10 @@ describe('the git panel over a folder of two repositories', () => {
             const lexer = { path: WORKTREE, branch: 'lexer', work: { changed: 0, untracked: 0, ahead: 0 } };
             const inspected = Promise.withResolvers<{ worktrees: Worktree[] }>();
             machine.answer('git.worktree-list', ({ paths }) => (paths === undefined ? { worktrees: [lexer, parser] } : inspected.promise));
-            await clickOn(chip('2 repos'));
-            await until(() => menuItem('lexer') !== null);
-            await clickOn(menuItem('lexer')!.parentElement!.querySelector('[aria-label="Worktree actions"]'));
+            await until(() => document.body.querySelector('[role="radio"]') !== null);
+            await clickOn(buttonWithText('Worktrees 1'));
+            await until(() => document.body.querySelector('[aria-label="Worktree actions"]') !== null);
+            await clickOn(document.body.querySelector<HTMLElement>('[aria-label="Worktree actions"]'));
             await until(() => menuItem('Inspect') !== null);
             // Past the quiet window of the count the picker asked for.
             setSystemTime(new Date(Date.now() + COUNTS_QUIET_MS));

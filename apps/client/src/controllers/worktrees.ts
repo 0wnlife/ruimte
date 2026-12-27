@@ -110,7 +110,8 @@ export class WorktreeLists {
                         }
                     })
                     .catch(() => {
-                        if (asked === generation) {
+                        // A link that is down says nothing about the worktrees, so what was read last stays to be seen.
+                        if (asked === generation && transport.status === 'open') {
                             useWorktreeRows.getState().put(key, NONE);
                         }
                     });

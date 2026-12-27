@@ -895,7 +895,6 @@ export function FilesPanel() {
                     folderLabel={basenameOf(folder)}
                     projectChanges={worktree === null ? changes : null}
                     worktreeRepo={several ? folderRepo : null}
-                    busy={false}
                     onOpenMenu={() => worktreeLists.reload(endpointId, folder)}
                     onEnterWorktree={enterWorktree}
                     onLeaveWorktree={leaveWorktree}

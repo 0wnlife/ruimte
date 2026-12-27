@@ -517,7 +517,6 @@
             "folder": "Map",
             "inWorktree": "in een andere worktree",
             "loading": "Branches lezen…",
-            "mergeWorktrees": "Worktrees mergen…",
             "noMatch": "Geen passende branch.",
             "project": "Project",
             "search": "Branches zoeken",
@@ -812,8 +811,7 @@
             "repo_other": "{{repo}} loopt {{count}} commits achter op {{remote}}"
         },
         "worktree": {
-            "label": "Worktree",
-            "merge": "Merge"
+            "label": "Worktree"
         },
         "repo": {
             "ahead_one": "{{count}} commit om te pushen",
@@ -1158,7 +1156,6 @@
             "actions": "Worktree-acties",
             "clean": "schoon",
             "folderMissing": "map ontbreekt",
-            "merge": "Worktree mergen…",
             "inspect": "Controleren",
             "remove": "Worktree verwijderen…",
             "view": "Alle wijzigingen bekijken"
@@ -1211,7 +1208,41 @@
         "size": {
             "lines": "{{added}} regels toegevoegd, {{deleted}} verwijderd",
             "files_one": "{{count}} bestand",
-            "files_other": "{{count}} bestanden"
+            "files_other": "{{count}} bestanden",
+            "inCommits": "{{files}} in {{commits}}",
+            "loose_one": "{{count}} niet gecommit",
+            "loose_other": "{{count}} niet gecommit"
+        },
+        "list": {
+            "mode": {
+                "label": "Wat het paneel toont",
+                "changes": "Wijzigingen",
+                "worktrees": "Worktrees",
+                "counted": "Worktrees {{formatted}}"
+            },
+            "group": {
+                "needsYou": "Wacht op jou",
+                "failed": "Mislukt",
+                "finished": "Klaar",
+                "working": "Bezig",
+                "noAgent": "Geen agent"
+            },
+            "asks": {
+                "approval": "Vraagt goedkeuring",
+                "question": "Stelt een vraag",
+                "waiting": "Wacht op je"
+            },
+            "noAgentHere": "Hier werkt geen agent",
+            "view": "Bekijken",
+            "merge": "Mergen…",
+            "remove": "Verwijderen…",
+            "showAgent": "Agent tonen",
+            "newChat": "Nieuwe chat in worktree…",
+            "mergeAll": "Worktrees mergen…",
+            "empty": {
+                "title": "Geen worktrees",
+                "text": "Een chat in een worktree werkt in een eigen kopie, los van je bestanden."
+            }
         }
     }
 }
