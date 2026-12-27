@@ -75,6 +75,15 @@ public enum AgentScreenPlan {
         return zip(corners, covered).first { $1 == least }?.0 ?? CGRect(origin: screen.origin, size: size)
     }
 
+    /// Whether part of a window lies past the edge of every screen.
+    public static func sticksOut(_ frame: CGRect, of screens: [CGRect]) -> Bool {
+        let seen = screens.reduce(0) { sum, screen in
+            let shared = frame.intersection(screen)
+            return sum + (shared.isNull ? 0 : shared.width * shared.height)
+        }
+        return seen < frame.width * frame.height
+    }
+
     /// Where a window goes back to: its old place, or the first screen when the one it stood on is gone.
     public static func home(for frame: CGRect, on screens: [CGRect]) -> CGRect {
         let center = CGPoint(x: frame.midX, y: frame.midY)

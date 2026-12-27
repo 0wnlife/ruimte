@@ -336,6 +336,12 @@ final class AgentScreen {
 
     private func create() async throws {
         let before = physicalScreens()
+        let strays = strayWindows()
+        defer {
+            Task {
+                await strays.putBack()
+            }
+        }
         guard let origin = AgentScreenPlan.origin(beside: before.map(\.bounds)),
               let made = VirtualDisplay(name: Self.name, width: UInt32(AgentScreenPlan.size.width), height: UInt32(AgentScreenPlan.size.height)) else {
             throw Self.refusal(.unsupported)
@@ -420,9 +426,15 @@ final class AgentScreen {
             guard !Task.isCancelled, guests.isEmpty, opening == nil else {
                 return
             }
+            let strays = strayWindows()
             display?.close()
             display = nil
+            await strays.putBack()
         }
+    }
+
+    private func strayWindows() -> StrayWindows {
+        StrayWindows(past: physicalScreens().map(\.bounds), except: Set(guests.keys))
     }
 
     // MARK: - Moving a window
@@ -438,19 +450,14 @@ final class AgentScreen {
 
     /// False when the app did not take the place.
     private nonisolated static func set(_ window: HeldElement, to frame: CGRect, resizing: Bool) -> Bool {
-        var origin = frame.origin
         var size = frame.size
-        guard let position = AXValueCreate(.cgPoint, &origin), let extent = AXValueCreate(.cgSize, &size) else {
-            return false
-        }
-        let placed = AXUIElementSetAttributeValue(window.element, kAXPositionAttribute as CFString, position)
-        guard placed == .success else {
+        guard let extent = AXValueCreate(.cgSize, &size), AX.place(window.element, at: frame.origin) else {
             return false
         }
         if resizing {
             AXUIElementSetAttributeValue(window.element, kAXSizeAttribute as CFString, extent)
             // An app keeps a window that grew within its screen by moving it.
-            AXUIElementSetAttributeValue(window.element, kAXPositionAttribute as CFString, position)
+            _ = AX.place(window.element, at: frame.origin)
         }
         return true
     }
