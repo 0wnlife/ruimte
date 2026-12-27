@@ -10,7 +10,7 @@ const ROWS = [
     {
         label: 'Agents may reach all open projects',
         description:
-            'Agents in one project can read your other open projects and start agents there. They can also open a project from Recent, bring one to the front, and ask you to close one. They make a new project only once you confirm.',
+            'Agents in one project can read your other open projects and start agents there. In their own project they can search and read every chat. They can also open a project from Recent, bring one to the front, and ask you to close one. They make a new project only once you confirm.',
         on: false
     },
     {
