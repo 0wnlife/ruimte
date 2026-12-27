@@ -2301,6 +2301,11 @@
             "removeDescription": "{{name}}'s chats stay and work again once it is reinstalled.",
             "removeButton": "Remove"
         },
+        "claudeMemory": {
+            "title": "Memory",
+            "label": "Same memory for every account",
+            "description": "All Claude chats in a project use the memory of the default account, also in worktrees. The other memories stay and come back when you turn this off."
+        },
         "claudeApi": {
             "description": "Chat with Claude in Claude Code, on a key of your own. Anthropic bills every call per token, so check your spending there.",
             "footer": "The key stays on this machine and is never shown again. Tools follow the chat's permission mode.",

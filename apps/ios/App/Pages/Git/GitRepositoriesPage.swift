@@ -10,6 +10,8 @@ struct GitRepositoriesPage: View {
     let repositories: GitRepositories
     var workspace: MobileWorkspace?
     let title: String
+    /// Opens a view of the project, closing Git; nil where nothing can.
+    var openView: ((String) -> Void)?
 
     private var checkouts: [GitCheckout] { repositories.checkouts }
     private var pushable: [(checkout: GitCheckout, kind: String)] { GitPanel.pushable(checkouts) }
@@ -28,7 +30,8 @@ struct GitRepositoriesPage: View {
             ForEach(checkouts) { checkout in
                 NavigationLink {
                     GitRepositoryPage(
-                        client: client, repositories: repositories, path: checkout.path, workspace: workspace)
+                        client: client, repositories: repositories, path: checkout.path, workspace: workspace,
+                        openView: openView)
                 } label: {
                     row(checkout)
                 }

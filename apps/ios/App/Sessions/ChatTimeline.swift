@@ -1354,6 +1354,8 @@ struct ChatEntryView: View {
                 if let card = entry.output {
                     ChatOutputCardView(card: card, presentation: presentation, client: client)
                 }
+            case .todos:
+                if let list = entry.todos { ChatTodosRow(list: list, presentation: presentation) }
             case .tools:
                 DisclosureGroup(
                     isExpanded: Binding(
@@ -1397,7 +1399,7 @@ struct ChatEntryView: View {
                 context: ChatContentContext(
                     client: client, chatID: chatID, cwd: presentation.cwd, workspace: workspace,
                     connected: presentation.connected, scopeID: uiModels?.scopeID,
-                    referenced: presentation.referenced))
+                    referenced: presentation.referenced, output: presentation.projectOutput))
         )
         .background { ChatRowFlashLight(presentation: presentation, entryID: entry.id) }
         .frame(maxWidth: entry.visual?.wide == true ? .infinity : MobileMetrics.chatColumn, alignment: .leading)

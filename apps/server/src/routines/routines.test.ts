@@ -228,6 +228,20 @@ describe('the clock', () => {
         expect(outbox.ofKind('end-run-process').map((entry) => entry.target)).toEqual([chatId]);
     });
 
+    test('a run whose turn ended on an error failed, though its chat is idle, and the failure of an earlier run is not its own', async () => {
+        const { routines, runs } = await build();
+        await routines.save(PROJECT, 0, morning, false);
+        const { runId } = await routines.runNow(PROJECT, 'morning');
+        const chatId = started[0]!.chatId;
+        const failedAt = (at: number, turns: number) => ({ status: 'idle', usage: { turns }, failure: { at, kind: 'error' } }) as ChatInfo;
+
+        await routines.observe(chatId, failedAt(now - 1, 0));
+        expect(runs.get(runId!)?.state).toBe('starting');
+
+        await routines.observe(chatId, failedAt(now + 1, 1));
+        expect(runs.get(runId!)).toMatchObject({ state: 'failed', error: 'The agent stopped with an error' });
+    });
+
     test('a due run is skipped, never queued, while the previous one still waits on a person', async () => {
         const { routines, runs } = await build();
         await routines.save(PROJECT, 0, morning, false);

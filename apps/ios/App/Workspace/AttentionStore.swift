@@ -45,6 +45,15 @@ struct ChatAgentIdentity: Hashable {
     var account: String?
 }
 
+/// Where a chat works and how far it got, for an agent that stands in no view and so has no node to say it.
+struct ChatRun: Hashable {
+    let provider: String
+    let cwd: String
+    /// Whether its CLI runs, in a turn or between two.
+    let running: Bool
+    let turns: Int
+}
+
 /// The requests a chat waits on, with the CLI it runs, which decides whether a denial can carry a message.
 struct ChatWait: Equatable {
     let provider: String
@@ -93,7 +102,10 @@ final class AttentionStore {
     /// Chats between turns whose CLI still runs sub-agents or a workflow in the background (`ChatInfo.delegating`).
     private(set) var delegating = Set<String>()
     private(set) var agents: [String: ChatAgentIdentity] = [:]
+    private(set) var runs: [String: ChatRun] = [:]
     private(set) var activity: [String: ChatActivity] = [:]
+    /// Chats whose last turn failed or stopped on a limit.
+    private(set) var stops: [String: NodeStop] = [:]
     /// When this client saw a session stop, or when the machine raised its mark, in epoch milliseconds.
     private var stoppedAt: [String: Double] = [:]
     /// When the machine says a session's last turn ended, in epoch milliseconds.
@@ -156,6 +168,9 @@ final class AttentionStore {
         stoppedAt.merging(endedAt.filter { statuses[$0.key] != .needsYou }) { _, ended in ended }
     }
 
+    /// The record of the agent that runs or ran in a terminal; nil for a plain shell.
+    func agent(inTerminal id: String) -> SessionAgent? { readings[id]?.agent }
+
     /// The sessions the machine lists whose shell has not ended.
     var runningShells: Set<String> { Set(readings.filter { !$0.value.shellExited }.keys) }
     /// Every shell the machine listed, the ended ones too, whose screen it still holds.
@@ -194,9 +209,14 @@ final class AttentionStore {
         if delegates != delegating.contains(id) {
             if delegates { delegating.insert(id) } else { delegating.remove(id) }
         }
+        let stop = NodeStop(info)
+        if stops[id] != stop { stops[id] = stop }
         let going = ChatActivity(info: info)
         let kept = going.isEmpty ? nil : going
         if activity[id] != kept { activity[id] = kept }
+        let run = ChatRun(
+            provider: info.provider, cwd: info.cwd, running: info.running, turns: Int(info.usage.turns))
+        if runs[id] != run { runs[id] = run }
         let provider = info.provider
         if !provider.isEmpty {
             let model = info.model ?? ""
@@ -290,7 +310,9 @@ final class AttentionStore {
             if let kept = Self.pruned(waits, to: ids) { waits = kept }
             if !delegating.isSubset(of: ids) { delegating.formIntersection(ids) }
             if let kept = Self.pruned(agents, to: ids) { agents = kept }
+            if let kept = Self.pruned(runs, to: ids) { runs = kept }
             if let kept = Self.pruned(activity, to: ids) { activity = kept }
+            if let kept = Self.pruned(stops, to: ids) { stops = kept }
             let timed = ids.union(pushEntries.keys)
             if let kept = Self.pruned(stoppedAt, to: timed) { stoppedAt = kept }
             if let kept = Self.pruned(endedAt, to: timed) { endedAt = kept }

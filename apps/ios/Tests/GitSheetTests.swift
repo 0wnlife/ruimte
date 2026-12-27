@@ -326,29 +326,6 @@ final class GitSheetTests: XCTestCase {
         XCTAssertFalse(repositories.busy)
     }
 
-    func testAWorktreeSaysWhoWorksInIt() {
-        let views = ProjectWire.stored([
-            .object([
-                "id": .string("main"), "kind": .string("canvas"),
-                "nodes": .array([
-                    .object(["id": .string("a"), "kind": .string("chat"), "cwd": .string("/wt/redesign")]),
-                    .object(["id": .string("b"), "kind": .string("chat"), "cwd": .string("/wt/redesign/apps")]),
-                    .object(["id": .string("c"), "kind": .string("terminal"), "cwd": .string("/work/app")]),
-                    .object([
-                        "id": .string("g"), "kind": .string("group"), "title": .string("Login"),
-                        "worktree": .object(["path": .string("/wt/login"), "branch": .string("login")]),
-                    ]),
-                ]),
-            ]),
-            .object([
-                "id": .string("t"), "kind": .string("terminal"), "node": .object(["cwd": .string("/wt/redesign")]),
-            ]),
-        ])
-        XCTAssertEqual(GitWorktreeOccupants.line(in: views, path: "/wt/redesign"), "2 chats and 1 terminal work here")
-        XCTAssertEqual(GitWorktreeOccupants.line(in: views, path: "/wt/login"), "bound to Login")
-        XCTAssertNil(GitWorktreeOccupants.line(in: views, path: "/wt/redesign-2"))
-    }
-
     func testAGroupTitleBecomesABranchNameGitAccepts() {
         XCTAssertEqual(GitWorktreeBinding.branchName(fromTitle: "Shopping list"), "shopping-list")
         XCTAssertEqual(GitWorktreeBinding.branchName(fromTitle: "  Fix: login / redirect!  "), "fix-login-/-redirect")

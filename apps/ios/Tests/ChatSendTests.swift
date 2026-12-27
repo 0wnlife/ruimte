@@ -43,6 +43,20 @@ import XCTest
         XCTAssertFalse(ChatComposition(machineID: "machine", chatID: "chat", root: root).hasContent)
     }
 
+    func testAQuoteOfAnotherDeviceIsSentAboveTheTextAndComesBackWhenTheSendFails() async throws {
+        model.composition.take(DraftContent(text: "Why?", quote: "One\n\nTwo", quoteSource: "reply"), rev: 1)
+        client.failure = .server(code: "refused", message: "No")
+        await model.send()
+        XCTAssertEqual(model.draft, "Why?")
+        XCTAssertEqual(model.composition.quote, "One\n\nTwo")
+        client.failure = nil
+        await model.send()
+        let payload = try XCTUnwrap(client.requests.last { $0.0 == .chatSend }?.1)
+        XCTAssertEqual(payload["text"], .string("> One\n>\n> Two\n\nWhy?"))
+        XCTAssertEqual(payload["quoteSource"]?["itemId"], .string("reply"))
+        XCTAssertFalse(model.composition.hasContent)
+    }
+
     func testTypingAndImportingDuringSendRetainsNewWork() async throws {
         model.draft = "First"
         await model.addAttachment(data: Data("First".utf8), name: "first.txt", mime: "text/plain")

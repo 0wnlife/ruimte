@@ -512,6 +512,10 @@ export class ProjectStore {
         return this.holds.clientsOf(projectId);
     }
 
+    heldProjects(): string[] {
+        return this.holds.projects();
+    }
+
     /* The folders of the projects this client has on screen, which is as far as a save from it may reach. */
     async heldFolders(clientId: string): Promise<string[]> {
         const held = new Set(this.holds.projectsOf(clientId));

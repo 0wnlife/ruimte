@@ -93,15 +93,18 @@ struct GitDiffPage: View {
                         ContentUnavailableView(
                             String(localized: "Moved from \(oldPath), nothing else changed"), lucideIcon: "file-text")
                     } else if files.isEmpty {
-                        patch(diff.diff, omitted: diff.omitted)
+                        patch(diff.diff, path: target.path ?? diff.path, omitted: diff.omitted)
                     } else {
                         ForEach(files, id: \.path) { file in
                             VStack(alignment: .leading, spacing: 6) {
                                 Text(file.path).font(.caption.monospaced()).foregroundStyle(MobileStyle.muted)
                                     .padding(.horizontal, MobileSpacing.medium)
-                                patch(file.diff, omitted: file.omitted)
+                                patch(file.diff, path: file.path, omitted: file.omitted)
                             }
                         }
+                    }
+                    if let review, target.path == nil {
+                        DiffOrphanComments(review: review, shown: Set(files.map(\.path)))
                     }
                     if diff.truncated == true {
                         Text("Some files of this commit were left out.")
@@ -121,6 +124,7 @@ struct GitDiffPage: View {
                 ToolbarItem(placement: .topBarTrailing) { menu }
             }
         }
+        .modifier(OptionalDiffCommentLayer(review: review, project: project))
         .modifier(GitDiffBar(show: target.path != nil && (siblings.count > 1 || canStage)) { bar })
         .navigationDestination(isPresented: $openFile) {
             if let path = target.path {
@@ -139,6 +143,14 @@ struct GitDiffPage: View {
                 client: client, events: [.gitStatus],
                 matches: RemotePageLifecycle.typed(GitStatusEvent.self) { $0.cwd == cwd },
                 watch: { GitPanel.watch(cwd: cwd) }, load: load)
+        }
+    }
+
+    /// The comments on this checkout or commit; nil outside a project, which has no chat to send them to.
+    private var review: DiffReviews.Key? {
+        project.map {
+            DiffReviews.Key(
+                machineID: $0.workspace.session.machine.id, cwd: target.cwd, commit: target.commit)
         }
     }
 
@@ -237,13 +249,13 @@ struct GitDiffPage: View {
         }
     }
 
-    @ViewBuilder private func patch(_ diff: String, omitted: GitDiffOmitted?) -> some View {
+    @ViewBuilder private func patch(_ diff: String, path: String, omitted: GitDiffOmitted?) -> some View {
         if let omitted {
             ContentUnavailableView(
                 omitted == .binary ? String(localized: "Binary file") : String(localized: "Diff too large"),
                 lucideIcon: "file-text")
         } else {
-            GitPatchView(diff: diff)
+            GitPatchView(diff: diff, commenting: review.map { PatchCommenting(review: $0, path: path) })
         }
     }
 
@@ -255,6 +267,20 @@ struct GitDiffPage: View {
             ).decoded(as: GitDiffResult.self)
             try stillTheLatest()
             diff = result
+        }
+    }
+}
+
+/// The comments of a diff, left off where nothing can take them.
+private struct OptionalDiffCommentLayer: ViewModifier {
+    let review: DiffReviews.Key?
+    let project: FilesProject?
+
+    func body(content: Content) -> some View {
+        if let review, let project {
+            content.modifier(DiffCommentLayer(review: review, project: project))
+        } else {
+            content
         }
     }
 }
