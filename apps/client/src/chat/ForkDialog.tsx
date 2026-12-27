@@ -4,11 +4,11 @@ import {
     useAccountChoice,
     type AccountChoice,
     branchRefusal,
-    canForkWith,
     forkPayload,
     forkPointLabel,
     forkPointOf,
     forkShapes,
+    forkTargets,
     type ForkCliChoice,
     type ForkShape,
     accountFor,
@@ -124,7 +124,7 @@ function ForkForm({ chatId, turnId, source, onDone }: { chatId: string; turnId: 
     const branchProblem = worktree ? branchRefusal(branchName, folder.branches) : null;
     const originalCli: ForkCliChoice | null =
         info === null ? null : { provider: info.provider, selection: info.selection, account: info.account ?? info.provider };
-    const pickable = providers.filter((entry) => canForkWith(entry) && entry.installed && entry.capabilities.chat);
+    const pickable = forkTargets(providers);
     const providerGone = chatProviderGone(info, providers);
     const firstPickable = providerGone ? pickable[0] : undefined;
     const startingCli: ForkCliChoice | null = firstPickable?.defaultModel
