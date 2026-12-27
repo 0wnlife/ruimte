@@ -3501,22 +3501,6 @@
         }
       }
     },
-    "Search views and nodes" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Search views and nodes"
-          }
-        },
-        "nl" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Views en nodes zoeken"
-          }
-        }
-      }
-    },
     "Secret, kept on this machine" : {
       "localizations" : {
         "nl" : {
@@ -7622,16 +7606,6 @@
         }
       }
     },
-    "Views and nodes" : {
-      "localizations" : {
-        "nl" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Weergaven en nodes"
-          }
-        }
-      }
-    },
     "Violet" : {
       "localizations" : {
         "nl" : {
@@ -7914,7 +7888,7 @@
         "nl" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "%@ · bezig"
+            "value" : "%@ · aan het werk"
           }
         }
       }
@@ -10945,7 +10919,7 @@
         "nl" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "%lld bezig"
+            "value" : "%lld aan het werk"
           }
         }
       }
@@ -11435,7 +11409,7 @@
         "nl" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "3 bezig"
+            "value" : "3 aan het werk"
           }
         }
       }
@@ -28693,7 +28667,7 @@
         "nl" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Bezig"
+            "value" : "Aan het werk"
           }
         }
       }
@@ -33641,6 +33615,218 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Kiest deze regel voor een opmerking"
+          }
+        }
+      }
+    },
+    "The last turn ended with an error" : {
+      "localizations" : {
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "De laatste turn eindigde met een fout"
+          }
+        }
+      }
+    },
+    "Working, but nothing heard for a while" : {
+      "localizations" : {
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Aan het werk, maar al een tijd stil"
+          }
+        }
+      }
+    },
+    "Silent" : {
+      "comment" : "The agents that work without a word for a while",
+      "localizations" : {
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Stil"
+          }
+        }
+      }
+    },
+    "To-do" : {
+      "comment" : "The to-do list an agent keeps for itself",
+      "localizations" : {
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Te doen"
+          }
+        }
+      }
+    },
+    "%lld more" : {
+      "comment" : "Later steps folded into one line",
+      "localizations" : {
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nog %lld"
+          }
+        }
+      }
+    },
+    "To do" : {
+      "localizations" : {
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Te doen"
+          }
+        }
+      }
+    },
+    "Stopped here" : {
+      "localizations" : {
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Hier gestopt"
+          }
+        }
+      }
+    },
+    "Search views, nodes and Output" : {
+      "localizations" : {
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Weergaven, nodes en Output zoeken"
+          }
+        }
+      }
+    },
+    "Views, nodes and Output" : {
+      "localizations" : {
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Weergaven, nodes en Output"
+          }
+        }
+      }
+    },
+    "Two drafts for this chat" : {
+      "localizations" : {
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Twee concepten voor deze chat"
+          }
+        }
+      }
+    },
+    "Typed on %@, %@." : {
+      "comment" : "A device's name, then how long ago",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Typed on %1$@, %2$@."
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Getypt op %1$@, %2$@."
+          }
+        }
+      }
+    },
+    "Typed on another device, %@." : {
+      "comment" : "How long ago",
+      "localizations" : {
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Getypt op een ander apparaat, %@."
+          }
+        }
+      }
+    },
+    "%lld files stay there." : {
+      "comment" : "Files attached on the other device",
+      "localizations" : {
+        "en" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld file stays there."
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld files stay there."
+                }
+              }
+            }
+          }
+        },
+        "nl" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld bestand blijft daar."
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld bestanden blijven daar."
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "Keep both" : {
+      "localizations" : {
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Beide houden"
+          }
+        }
+      }
+    },
+    "Keep this one" : {
+      "localizations" : {
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Deze houden"
+          }
+        }
+      }
+    },
+    "Use the other" : {
+      "localizations" : {
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "De andere nemen"
+          }
+        }
+      }
+    },
+    "Remove quote" : {
+      "localizations" : {
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Citaat verwijderen"
           }
         }
       }

@@ -48,7 +48,8 @@ beforeEach(async () => {
     workspace = await openFakeWorkspace(new FakeMachine(), { views: [LEAD, HELPER] }, { activeViewId: LEAD.id, views: {} });
     page = mount();
     await page.renderApp();
-    await until(() => leadRow() !== null);
+    // What the machine says of a chat on screen as it attaches replaces what a test sets before that.
+    await until(() => leadRow() !== null && Object.keys(useChats.getState().statusByKey).some((key) => key.endsWith(`:${LEAD.id}`)));
 });
 
 afterEach(async () => {

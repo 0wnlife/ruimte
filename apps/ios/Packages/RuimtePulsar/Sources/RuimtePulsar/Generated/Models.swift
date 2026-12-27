@@ -3057,14 +3057,16 @@ public struct PushActivityContent: Codable, Sendable, Equatable {
     public let `startedAt`: Int64
     public let `runningCount`: Int64?
     public let `attentionCount`: Int64?
+    public let `failedCount`: Int64?
     public let `agents`: [PushActivityAgent]?
 
-    public init(`title`: String, `phase`: PushActivityContentPhase, `startedAt`: Int64, `runningCount`: Int64? = nil, `attentionCount`: Int64? = nil, `agents`: [PushActivityAgent]? = nil) {
+    public init(`title`: String, `phase`: PushActivityContentPhase, `startedAt`: Int64, `runningCount`: Int64? = nil, `attentionCount`: Int64? = nil, `failedCount`: Int64? = nil, `agents`: [PushActivityAgent]? = nil) {
         self.`title` = `title`
         self.`phase` = `phase`
         self.`startedAt` = `startedAt`
         self.`runningCount` = `runningCount`
         self.`attentionCount` = `attentionCount`
+        self.`failedCount` = `failedCount`
         self.`agents` = `agents`
     }
 
@@ -3076,6 +3078,7 @@ public struct PushActivityContent: Codable, Sendable, Equatable {
         `startedAt` = try container.decode(Int64.self, forKey: .`startedAt`)
         `runningCount` = try container.decodeIfPresent(Int64.self, forKey: .`runningCount`)
         `attentionCount` = try container.decodeIfPresent(Int64.self, forKey: .`attentionCount`)
+        `failedCount` = try container.decodeIfPresent(Int64.self, forKey: .`failedCount`)
         `agents` = try container.decodeIfPresent([PushActivityAgent].self, forKey: .`agents`)
     }
 
@@ -3086,6 +3089,7 @@ public struct PushActivityContent: Codable, Sendable, Equatable {
         try container.encode(`startedAt`, forKey: .`startedAt`)
         try container.encodeIfPresent(`runningCount`, forKey: .`runningCount`)
         try container.encodeIfPresent(`attentionCount`, forKey: .`attentionCount`)
+        try container.encodeIfPresent(`failedCount`, forKey: .`failedCount`)
         try container.encodeIfPresent(`agents`, forKey: .`agents`)
     }
 
@@ -3095,6 +3099,7 @@ public struct PushActivityContent: Codable, Sendable, Equatable {
         case `startedAt` = "startedAt"
         case `runningCount` = "runningCount"
         case `attentionCount` = "attentionCount"
+        case `failedCount` = "failedCount"
         case `agents` = "agents"
     }
 }
@@ -6395,13 +6400,14 @@ public struct ChatInfo: Codable, Sendable, Equatable {
     public let `forkOf`: ChatInfoForkOf?
     public let `resumeAtReset`: Bool?
     public let `limit`: ChatInfoLimit?
+    public let `failure`: ChatInfoFailure?
     public let `resumeAt`: Double?
     public let `requests`: [ChatInfoRequestsItem]?
     public let `goal`: ChatInfoGoal?
     public let `thinking`: ChatInfoThinking?
     public let `createdAt`: Double
 
-    public init(`chatId`: String, `provider`: String, `account`: String? = nil, `cwd`: String, `workdir`: String? = nil, `agentSessionId`: String?, `model`: String?, `selection`: ChatInfoSelection, `runtimeMode`: String, `effectiveRuntimeMode`: String? = nil, `permissionMode`: String? = nil, `status`: String, `running`: Bool, `activeTurnId`: String?, `slashCommands`: [String], `skills`: [String]? = nil, `queue`: [ChatInfoQueueItem]? = nil, `queuePaused`: Bool? = nil, `queueHeld`: ChatInfoQueueHeld? = nil, `background`: [ChatInfoBackgroundItem]? = nil, `delegating`: Bool? = nil, `subagents`: [ChatInfoSubagentsItem]? = nil, `usage`: ChatInfoUsage, `suggestedTitle`: String? = nil, `hidden`: Bool? = nil, `forkOf`: ChatInfoForkOf? = nil, `resumeAtReset`: Bool? = nil, `limit`: ChatInfoLimit? = nil, `resumeAt`: Double? = nil, `requests`: [ChatInfoRequestsItem]? = nil, `goal`: ChatInfoGoal? = nil, `thinking`: ChatInfoThinking? = nil, `createdAt`: Double) {
+    public init(`chatId`: String, `provider`: String, `account`: String? = nil, `cwd`: String, `workdir`: String? = nil, `agentSessionId`: String?, `model`: String?, `selection`: ChatInfoSelection, `runtimeMode`: String, `effectiveRuntimeMode`: String? = nil, `permissionMode`: String? = nil, `status`: String, `running`: Bool, `activeTurnId`: String?, `slashCommands`: [String], `skills`: [String]? = nil, `queue`: [ChatInfoQueueItem]? = nil, `queuePaused`: Bool? = nil, `queueHeld`: ChatInfoQueueHeld? = nil, `background`: [ChatInfoBackgroundItem]? = nil, `delegating`: Bool? = nil, `subagents`: [ChatInfoSubagentsItem]? = nil, `usage`: ChatInfoUsage, `suggestedTitle`: String? = nil, `hidden`: Bool? = nil, `forkOf`: ChatInfoForkOf? = nil, `resumeAtReset`: Bool? = nil, `limit`: ChatInfoLimit? = nil, `failure`: ChatInfoFailure? = nil, `resumeAt`: Double? = nil, `requests`: [ChatInfoRequestsItem]? = nil, `goal`: ChatInfoGoal? = nil, `thinking`: ChatInfoThinking? = nil, `createdAt`: Double) {
         self.`chatId` = `chatId`
         self.`provider` = `provider`
         self.`account` = `account`
@@ -6430,6 +6436,7 @@ public struct ChatInfo: Codable, Sendable, Equatable {
         self.`forkOf` = `forkOf`
         self.`resumeAtReset` = `resumeAtReset`
         self.`limit` = `limit`
+        self.`failure` = `failure`
         self.`resumeAt` = `resumeAt`
         self.`requests` = `requests`
         self.`goal` = `goal`
@@ -6467,6 +6474,7 @@ public struct ChatInfo: Codable, Sendable, Equatable {
         `forkOf` = try container.decodeIfPresent(ChatInfoForkOf.self, forKey: .`forkOf`)
         `resumeAtReset` = try container.decodeIfPresent(Bool.self, forKey: .`resumeAtReset`)
         `limit` = try container.decodeIfPresent(ChatInfoLimit.self, forKey: .`limit`)
+        `failure` = try container.decodeIfPresent(ChatInfoFailure.self, forKey: .`failure`)
         `resumeAt` = try container.decodeIfPresent(Double.self, forKey: .`resumeAt`)
         `requests` = try container.decodeIfPresent([ChatInfoRequestsItem].self, forKey: .`requests`)
         `goal` = try container.decodeIfPresent(ChatInfoGoal.self, forKey: .`goal`)
@@ -6504,6 +6512,7 @@ public struct ChatInfo: Codable, Sendable, Equatable {
         try container.encodeIfPresent(`forkOf`, forKey: .`forkOf`)
         try container.encodeIfPresent(`resumeAtReset`, forKey: .`resumeAtReset`)
         try container.encodeIfPresent(`limit`, forKey: .`limit`)
+        try container.encodeIfPresent(`failure`, forKey: .`failure`)
         try container.encodeIfPresent(`resumeAt`, forKey: .`resumeAt`)
         try container.encodeIfPresent(`requests`, forKey: .`requests`)
         try container.encodeIfPresent(`goal`, forKey: .`goal`)
@@ -6540,6 +6549,7 @@ public struct ChatInfo: Codable, Sendable, Equatable {
         case `forkOf` = "forkOf"
         case `resumeAtReset` = "resumeAtReset"
         case `limit` = "limit"
+        case `failure` = "failure"
         case `resumeAt` = "resumeAt"
         case `requests` = "requests"
         case `goal` = "goal"
@@ -7110,6 +7120,68 @@ public enum ChatInfoLimitKind: RawRepresentable, Codable, Sendable, Equatable, H
 
     public var rawValue: String {
         switch self {
+        case .`usage`: "usage"
+        case .`overload`: "overload"
+        case .unknown(let value): value
+        }
+    }
+
+    public init(from decoder: Decoder) throws {
+        self.init(rawValue: try decoder.singleValueContainer().decode(String.self))
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var container = encoder.singleValueContainer()
+        try container.encode(rawValue)
+    }
+}
+
+public struct ChatInfoFailure: Codable, Sendable, Equatable {
+    public let `at`: Double
+    public let `kind`: ChatInfoFailureKind
+
+    public init(`at`: Double, `kind`: ChatInfoFailureKind) {
+        self.`at` = `at`
+        self.`kind` = `kind`
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        `at` = try container.decode(Double.self, forKey: .`at`)
+        `kind` = try container.decode(ChatInfoFailureKind.self, forKey: .`kind`)
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(`at`, forKey: .`at`)
+        try container.encode(`kind`, forKey: .`kind`)
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case `at` = "at"
+        case `kind` = "kind"
+    }
+}
+
+public enum ChatInfoFailureKind: RawRepresentable, Codable, Sendable, Equatable, Hashable {
+    case `error`
+    case `usage`
+    case `overload`
+    /// A word of a newer machine.
+    case unknown(String)
+
+    public init(rawValue: String) {
+        switch rawValue {
+        case "error": self = .`error`
+        case "usage": self = .`usage`
+        case "overload": self = .`overload`
+        default: self = .unknown(rawValue)
+        }
+    }
+
+    public var rawValue: String {
+        switch self {
+        case .`error`: "error"
         case .`usage`: "usage"
         case .`overload`: "overload"
         case .unknown(let value): value
@@ -8432,6 +8504,7 @@ public struct EndpointInfo: Codable, Sendable, Equatable {
     public let `resumeAtReset`: Bool?
     public let `visualReplies`: Bool?
     public let `promptSuggestions`: Bool?
+    public let `shareClaudeMemory`: Bool?
     public let `textModel`: Presence<EndpointInfoTextModel>
     public let `keepAwake`: KeepAwakeMode?
     public let `keepAwakeOnBattery`: Bool?
@@ -8463,8 +8536,9 @@ public struct EndpointInfo: Codable, Sendable, Equatable {
     public let `gitBashMissing`: Bool?
     public let `features`: [String]?
     public let `viewReferences`: Bool?
+    public let `outputReferences`: Bool?
 
-    public init(`id`: String, `label`: String, `nameSource`: EndpointNameSource? = nil, `icon`: Presence<MachineIcon> = .missing, `agentsDeleteAnyView`: Bool? = nil, `reachOpenProjects`: Bool? = nil, `steerMessages`: Bool? = nil, `streamingAllowed`: Bool? = nil, `devicesOpenLocalServers`: Bool? = nil, `resumeAtReset`: Bool? = nil, `visualReplies`: Bool? = nil, `promptSuggestions`: Bool? = nil, `textModel`: Presence<EndpointInfoTextModel> = .missing, `keepAwake`: KeepAwakeMode? = nil, `keepAwakeOnBattery`: Bool? = nil, `keepAwakeDisplay`: Bool? = nil, `keepAwakeLidClosed`: Bool? = nil, `broker`: EndpointBroker? = nil, `lanDoor`: Bool? = nil, `worktreeRoot`: Presence<String> = .missing, `terminalShell`: EndpointTerminalShell? = nil, `nodeSizes`: [String: EndpointNodeSize]? = nil, `usageStats`: Bool? = nil, `startFolder`: String? = nil, `keepAwakeAvailable`: Bool? = nil, `keepAwakeLidAvailable`: Bool? = nil, `keepAwakeLidRule`: Bool? = nil, `update`: EndpointUpdate? = nil, `platform`: String, `version`: String, `protocol`: Int64? = nil, `reachability`: EndpointInfoReachability, `authenticated`: Bool, `publicKey`: String? = nil, `brokerUrl`: Presence<String> = .missing, `brokerFixed`: Bool? = nil, `lan`: Presence<LanDoor> = .missing, `lanDoorFixed`: Bool? = nil, `accountId`: Presence<String> = .missing, `agentIntegrations`: EndpointAgentIntegrations? = nil, `gitBashMissing`: Bool? = nil, `features`: [String]? = nil, `viewReferences`: Bool? = nil) {
+    public init(`id`: String, `label`: String, `nameSource`: EndpointNameSource? = nil, `icon`: Presence<MachineIcon> = .missing, `agentsDeleteAnyView`: Bool? = nil, `reachOpenProjects`: Bool? = nil, `steerMessages`: Bool? = nil, `streamingAllowed`: Bool? = nil, `devicesOpenLocalServers`: Bool? = nil, `resumeAtReset`: Bool? = nil, `visualReplies`: Bool? = nil, `promptSuggestions`: Bool? = nil, `shareClaudeMemory`: Bool? = nil, `textModel`: Presence<EndpointInfoTextModel> = .missing, `keepAwake`: KeepAwakeMode? = nil, `keepAwakeOnBattery`: Bool? = nil, `keepAwakeDisplay`: Bool? = nil, `keepAwakeLidClosed`: Bool? = nil, `broker`: EndpointBroker? = nil, `lanDoor`: Bool? = nil, `worktreeRoot`: Presence<String> = .missing, `terminalShell`: EndpointTerminalShell? = nil, `nodeSizes`: [String: EndpointNodeSize]? = nil, `usageStats`: Bool? = nil, `startFolder`: String? = nil, `keepAwakeAvailable`: Bool? = nil, `keepAwakeLidAvailable`: Bool? = nil, `keepAwakeLidRule`: Bool? = nil, `update`: EndpointUpdate? = nil, `platform`: String, `version`: String, `protocol`: Int64? = nil, `reachability`: EndpointInfoReachability, `authenticated`: Bool, `publicKey`: String? = nil, `brokerUrl`: Presence<String> = .missing, `brokerFixed`: Bool? = nil, `lan`: Presence<LanDoor> = .missing, `lanDoorFixed`: Bool? = nil, `accountId`: Presence<String> = .missing, `agentIntegrations`: EndpointAgentIntegrations? = nil, `gitBashMissing`: Bool? = nil, `features`: [String]? = nil, `viewReferences`: Bool? = nil, `outputReferences`: Bool? = nil) {
         self.`id` = `id`
         self.`label` = `label`
         self.`nameSource` = `nameSource`
@@ -8477,6 +8551,7 @@ public struct EndpointInfo: Codable, Sendable, Equatable {
         self.`resumeAtReset` = `resumeAtReset`
         self.`visualReplies` = `visualReplies`
         self.`promptSuggestions` = `promptSuggestions`
+        self.`shareClaudeMemory` = `shareClaudeMemory`
         self.`textModel` = `textModel`
         self.`keepAwake` = `keepAwake`
         self.`keepAwakeOnBattery` = `keepAwakeOnBattery`
@@ -8508,6 +8583,7 @@ public struct EndpointInfo: Codable, Sendable, Equatable {
         self.`gitBashMissing` = `gitBashMissing`
         self.`features` = `features`
         self.`viewReferences` = `viewReferences`
+        self.`outputReferences` = `outputReferences`
     }
 
     public init(from decoder: Decoder) throws {
@@ -8524,6 +8600,7 @@ public struct EndpointInfo: Codable, Sendable, Equatable {
         `resumeAtReset` = try container.decodeIfPresent(Bool.self, forKey: .`resumeAtReset`)
         `visualReplies` = try container.decodeIfPresent(Bool.self, forKey: .`visualReplies`)
         `promptSuggestions` = try container.decodeIfPresent(Bool.self, forKey: .`promptSuggestions`)
+        `shareClaudeMemory` = try container.decodeIfPresent(Bool.self, forKey: .`shareClaudeMemory`)
         `textModel` = try container.contains(.`textModel`) ? (container.decodeNil(forKey: .`textModel`) ? .null : .value(container.decode(EndpointInfoTextModel.self, forKey: .`textModel`))) : .missing
         `keepAwake` = try container.decodeIfPresent(KeepAwakeMode.self, forKey: .`keepAwake`)
         `keepAwakeOnBattery` = try container.decodeIfPresent(Bool.self, forKey: .`keepAwakeOnBattery`)
@@ -8555,6 +8632,7 @@ public struct EndpointInfo: Codable, Sendable, Equatable {
         `gitBashMissing` = try container.decodeIfPresent(Bool.self, forKey: .`gitBashMissing`)
         `features` = try container.decodeIfPresent([String].self, forKey: .`features`)
         `viewReferences` = try container.decodeIfPresent(Bool.self, forKey: .`viewReferences`)
+        `outputReferences` = try container.decodeIfPresent(Bool.self, forKey: .`outputReferences`)
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -8575,6 +8653,7 @@ public struct EndpointInfo: Codable, Sendable, Equatable {
         try container.encodeIfPresent(`resumeAtReset`, forKey: .`resumeAtReset`)
         try container.encodeIfPresent(`visualReplies`, forKey: .`visualReplies`)
         try container.encodeIfPresent(`promptSuggestions`, forKey: .`promptSuggestions`)
+        try container.encodeIfPresent(`shareClaudeMemory`, forKey: .`shareClaudeMemory`)
         switch `textModel` {
         case .missing: break
         case .null: try container.encodeNil(forKey: .`textModel`)
@@ -8626,6 +8705,7 @@ public struct EndpointInfo: Codable, Sendable, Equatable {
         try container.encodeIfPresent(`gitBashMissing`, forKey: .`gitBashMissing`)
         try container.encodeIfPresent(`features`, forKey: .`features`)
         try container.encodeIfPresent(`viewReferences`, forKey: .`viewReferences`)
+        try container.encodeIfPresent(`outputReferences`, forKey: .`outputReferences`)
     }
 
     private enum CodingKeys: String, CodingKey {
@@ -8641,6 +8721,7 @@ public struct EndpointInfo: Codable, Sendable, Equatable {
         case `resumeAtReset` = "resumeAtReset"
         case `visualReplies` = "visualReplies"
         case `promptSuggestions` = "promptSuggestions"
+        case `shareClaudeMemory` = "shareClaudeMemory"
         case `textModel` = "textModel"
         case `keepAwake` = "keepAwake"
         case `keepAwakeOnBattery` = "keepAwakeOnBattery"
@@ -8672,6 +8753,7 @@ public struct EndpointInfo: Codable, Sendable, Equatable {
         case `gitBashMissing` = "gitBashMissing"
         case `features` = "features"
         case `viewReferences` = "viewReferences"
+        case `outputReferences` = "outputReferences"
     }
 }
 
@@ -9159,6 +9241,7 @@ public struct EndpointChangedEvent: Codable, Sendable, Equatable {
     public let `resumeAtReset`: Bool?
     public let `visualReplies`: Bool?
     public let `promptSuggestions`: Bool?
+    public let `shareClaudeMemory`: Bool?
     public let `textModel`: Presence<EndpointChangedEventTextModel>
     public let `keepAwake`: KeepAwakeMode?
     public let `keepAwakeOnBattery`: Bool?
@@ -9176,7 +9259,7 @@ public struct EndpointChangedEvent: Codable, Sendable, Equatable {
     public let `lanDoorFixed`: Bool?
     public let `agentIntegrations`: EndpointAgentIntegrations?
 
-    public init(`id`: String, `label`: String, `nameSource`: EndpointNameSource, `icon`: MachineIcon?, `agentsDeleteAnyView`: Bool? = nil, `reachOpenProjects`: Bool? = nil, `steerMessages`: Bool? = nil, `streamingAllowed`: Bool? = nil, `devicesOpenLocalServers`: Bool? = nil, `resumeAtReset`: Bool? = nil, `visualReplies`: Bool? = nil, `promptSuggestions`: Bool? = nil, `textModel`: Presence<EndpointChangedEventTextModel> = .missing, `keepAwake`: KeepAwakeMode? = nil, `keepAwakeOnBattery`: Bool? = nil, `keepAwakeDisplay`: Bool? = nil, `keepAwakeLidClosed`: Bool? = nil, `broker`: EndpointBroker? = nil, `lanDoor`: Bool? = nil, `nodeSizes`: [String: EndpointNodeSize]? = nil, `usageStats`: Bool? = nil, `startFolder`: String? = nil, `keepAwakeLidRule`: Bool? = nil, `brokerUrl`: Presence<String> = .missing, `brokerFixed`: Bool? = nil, `lan`: Presence<LanDoor> = .missing, `lanDoorFixed`: Bool? = nil, `agentIntegrations`: EndpointAgentIntegrations? = nil) {
+    public init(`id`: String, `label`: String, `nameSource`: EndpointNameSource, `icon`: MachineIcon?, `agentsDeleteAnyView`: Bool? = nil, `reachOpenProjects`: Bool? = nil, `steerMessages`: Bool? = nil, `streamingAllowed`: Bool? = nil, `devicesOpenLocalServers`: Bool? = nil, `resumeAtReset`: Bool? = nil, `visualReplies`: Bool? = nil, `promptSuggestions`: Bool? = nil, `shareClaudeMemory`: Bool? = nil, `textModel`: Presence<EndpointChangedEventTextModel> = .missing, `keepAwake`: KeepAwakeMode? = nil, `keepAwakeOnBattery`: Bool? = nil, `keepAwakeDisplay`: Bool? = nil, `keepAwakeLidClosed`: Bool? = nil, `broker`: EndpointBroker? = nil, `lanDoor`: Bool? = nil, `nodeSizes`: [String: EndpointNodeSize]? = nil, `usageStats`: Bool? = nil, `startFolder`: String? = nil, `keepAwakeLidRule`: Bool? = nil, `brokerUrl`: Presence<String> = .missing, `brokerFixed`: Bool? = nil, `lan`: Presence<LanDoor> = .missing, `lanDoorFixed`: Bool? = nil, `agentIntegrations`: EndpointAgentIntegrations? = nil) {
         self.`id` = `id`
         self.`label` = `label`
         self.`nameSource` = `nameSource`
@@ -9189,6 +9272,7 @@ public struct EndpointChangedEvent: Codable, Sendable, Equatable {
         self.`resumeAtReset` = `resumeAtReset`
         self.`visualReplies` = `visualReplies`
         self.`promptSuggestions` = `promptSuggestions`
+        self.`shareClaudeMemory` = `shareClaudeMemory`
         self.`textModel` = `textModel`
         self.`keepAwake` = `keepAwake`
         self.`keepAwakeOnBattery` = `keepAwakeOnBattery`
@@ -9221,6 +9305,7 @@ public struct EndpointChangedEvent: Codable, Sendable, Equatable {
         `resumeAtReset` = try container.decodeIfPresent(Bool.self, forKey: .`resumeAtReset`)
         `visualReplies` = try container.decodeIfPresent(Bool.self, forKey: .`visualReplies`)
         `promptSuggestions` = try container.decodeIfPresent(Bool.self, forKey: .`promptSuggestions`)
+        `shareClaudeMemory` = try container.decodeIfPresent(Bool.self, forKey: .`shareClaudeMemory`)
         `textModel` = try container.contains(.`textModel`) ? (container.decodeNil(forKey: .`textModel`) ? .null : .value(container.decode(EndpointChangedEventTextModel.self, forKey: .`textModel`))) : .missing
         `keepAwake` = try container.decodeIfPresent(KeepAwakeMode.self, forKey: .`keepAwake`)
         `keepAwakeOnBattery` = try container.decodeIfPresent(Bool.self, forKey: .`keepAwakeOnBattery`)
@@ -9253,6 +9338,7 @@ public struct EndpointChangedEvent: Codable, Sendable, Equatable {
         try container.encodeIfPresent(`resumeAtReset`, forKey: .`resumeAtReset`)
         try container.encodeIfPresent(`visualReplies`, forKey: .`visualReplies`)
         try container.encodeIfPresent(`promptSuggestions`, forKey: .`promptSuggestions`)
+        try container.encodeIfPresent(`shareClaudeMemory`, forKey: .`shareClaudeMemory`)
         switch `textModel` {
         case .missing: break
         case .null: try container.encodeNil(forKey: .`textModel`)
@@ -9296,6 +9382,7 @@ public struct EndpointChangedEvent: Codable, Sendable, Equatable {
         case `resumeAtReset` = "resumeAtReset"
         case `visualReplies` = "visualReplies"
         case `promptSuggestions` = "promptSuggestions"
+        case `shareClaudeMemory` = "shareClaudeMemory"
         case `textModel` = "textModel"
         case `keepAwake` = "keepAwake"
         case `keepAwakeOnBattery` = "keepAwakeOnBattery"
@@ -12551,6 +12638,154 @@ public struct ArtifactChangedEvent: Codable, Sendable, Equatable {
         case `artifactId` = "artifactId"
         case `projectId` = "projectId"
         case `removed` = "removed"
+    }
+}
+
+public struct DraftListResult: Codable, Sendable, Equatable {
+    public let `drafts`: [StoredDraft]
+
+    public init(`drafts`: [StoredDraft]) {
+        self.`drafts` = `drafts`
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        `drafts` = try container.decode([StoredDraft].self, forKey: .`drafts`)
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(`drafts`, forKey: .`drafts`)
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case `drafts` = "drafts"
+    }
+}
+
+public struct StoredDraft: Codable, Sendable, Equatable {
+    public let `chatId`: String
+    public let `rev`: Int64
+    public let `draft`: DraftContent?
+    public let `device`: String?
+    public let `files`: Int64?
+
+    public init(`chatId`: String, `rev`: Int64, `draft`: DraftContent?, `device`: String? = nil, `files`: Int64? = nil) {
+        self.`chatId` = `chatId`
+        self.`rev` = `rev`
+        self.`draft` = `draft`
+        self.`device` = `device`
+        self.`files` = `files`
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        `chatId` = try container.decode(String.self, forKey: .`chatId`)
+        `rev` = try container.decode(Int64.self, forKey: .`rev`)
+        `draft` = try container.decode(DraftContent?.self, forKey: .`draft`)
+        `device` = try container.decodeIfPresent(String.self, forKey: .`device`)
+        `files` = try container.decodeIfPresent(Int64.self, forKey: .`files`)
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(`chatId`, forKey: .`chatId`)
+        try container.encode(`rev`, forKey: .`rev`)
+        try container.encode(`draft`, forKey: .`draft`)
+        try container.encodeIfPresent(`device`, forKey: .`device`)
+        try container.encodeIfPresent(`files`, forKey: .`files`)
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case `chatId` = "chatId"
+        case `rev` = "rev"
+        case `draft` = "draft"
+        case `device` = "device"
+        case `files` = "files"
+    }
+}
+
+public struct DraftContent: Codable, Sendable, Equatable {
+    public let `text`: String
+    public let `quote`: String?
+    public let `quoteSource`: String?
+    public let `mentions`: [String]?
+    public let `skills`: [String]?
+    public let `chats`: [String]?
+    public let `references`: [String]?
+    public let `referenceNames`: [String: String]?
+
+    public init(`text`: String, `quote`: String? = nil, `quoteSource`: String? = nil, `mentions`: [String]? = nil, `skills`: [String]? = nil, `chats`: [String]? = nil, `references`: [String]? = nil, `referenceNames`: [String: String]? = nil) {
+        self.`text` = `text`
+        self.`quote` = `quote`
+        self.`quoteSource` = `quoteSource`
+        self.`mentions` = `mentions`
+        self.`skills` = `skills`
+        self.`chats` = `chats`
+        self.`references` = `references`
+        self.`referenceNames` = `referenceNames`
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        `text` = try container.decode(String.self, forKey: .`text`)
+        `quote` = try container.decodeIfPresent(String.self, forKey: .`quote`)
+        `quoteSource` = try container.decodeIfPresent(String.self, forKey: .`quoteSource`)
+        `mentions` = try container.decodeIfPresent([String].self, forKey: .`mentions`)
+        `skills` = try container.decodeIfPresent([String].self, forKey: .`skills`)
+        `chats` = try container.decodeIfPresent([String].self, forKey: .`chats`)
+        `references` = try container.decodeIfPresent([String].self, forKey: .`references`)
+        `referenceNames` = try container.decodeIfPresent([String: String].self, forKey: .`referenceNames`)
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(`text`, forKey: .`text`)
+        try container.encodeIfPresent(`quote`, forKey: .`quote`)
+        try container.encodeIfPresent(`quoteSource`, forKey: .`quoteSource`)
+        try container.encodeIfPresent(`mentions`, forKey: .`mentions`)
+        try container.encodeIfPresent(`skills`, forKey: .`skills`)
+        try container.encodeIfPresent(`chats`, forKey: .`chats`)
+        try container.encodeIfPresent(`references`, forKey: .`references`)
+        try container.encodeIfPresent(`referenceNames`, forKey: .`referenceNames`)
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case `text` = "text"
+        case `quote` = "quote"
+        case `quoteSource` = "quoteSource"
+        case `mentions` = "mentions"
+        case `skills` = "skills"
+        case `chats` = "chats"
+        case `references` = "references"
+        case `referenceNames` = "referenceNames"
+    }
+}
+
+public struct DraftSetResult: Codable, Sendable, Equatable {
+    public let `saved`: Bool
+    public let `current`: StoredDraft
+
+    public init(`saved`: Bool, `current`: StoredDraft) {
+        self.`saved` = `saved`
+        self.`current` = `current`
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        `saved` = try container.decode(Bool.self, forKey: .`saved`)
+        `current` = try container.decode(StoredDraft.self, forKey: .`current`)
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(`saved`, forKey: .`saved`)
+        try container.encode(`current`, forKey: .`current`)
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case `saved` = "saved"
+        case `current` = "current"
     }
 }
 
@@ -16847,8 +17082,9 @@ public struct ProviderCapabilities: Codable, Sendable, Equatable {
     public let `slashCommands`: Bool
     public let `goals`: ProviderGoals?
     public let `fork`: Bool?
+    public let `skills`: Bool?
 
-    public init(`chat`: Bool, `terminal`: Bool, `hooks`: Bool, `streamsToolOutput`: Bool, `diffs`: ProviderDiffs, `attachments`: Bool, `mentions`: Bool, `denyReason`: Bool, `allowAlways`: Bool, `asyncQuestions`: Bool, `steer`: Bool? = nil, `compaction`: ProviderCompaction, `reportsCost`: Bool, `reportsContextWindow`: Bool, `reportsThinking`: Bool, `slashCommands`: Bool, `goals`: ProviderGoals? = nil, `fork`: Bool? = nil) {
+    public init(`chat`: Bool, `terminal`: Bool, `hooks`: Bool, `streamsToolOutput`: Bool, `diffs`: ProviderDiffs, `attachments`: Bool, `mentions`: Bool, `denyReason`: Bool, `allowAlways`: Bool, `asyncQuestions`: Bool, `steer`: Bool? = nil, `compaction`: ProviderCompaction, `reportsCost`: Bool, `reportsContextWindow`: Bool, `reportsThinking`: Bool, `slashCommands`: Bool, `goals`: ProviderGoals? = nil, `fork`: Bool? = nil, `skills`: Bool? = nil) {
         self.`chat` = `chat`
         self.`terminal` = `terminal`
         self.`hooks` = `hooks`
@@ -16867,6 +17103,7 @@ public struct ProviderCapabilities: Codable, Sendable, Equatable {
         self.`slashCommands` = `slashCommands`
         self.`goals` = `goals`
         self.`fork` = `fork`
+        self.`skills` = `skills`
     }
 
     public init(from decoder: Decoder) throws {
@@ -16889,6 +17126,7 @@ public struct ProviderCapabilities: Codable, Sendable, Equatable {
         `slashCommands` = try container.decode(Bool.self, forKey: .`slashCommands`)
         `goals` = try container.decodeIfPresent(ProviderGoals.self, forKey: .`goals`)
         `fork` = try container.decodeIfPresent(Bool.self, forKey: .`fork`)
+        `skills` = try container.decodeIfPresent(Bool.self, forKey: .`skills`)
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -16911,6 +17149,7 @@ public struct ProviderCapabilities: Codable, Sendable, Equatable {
         try container.encode(`slashCommands`, forKey: .`slashCommands`)
         try container.encodeIfPresent(`goals`, forKey: .`goals`)
         try container.encodeIfPresent(`fork`, forKey: .`fork`)
+        try container.encodeIfPresent(`skills`, forKey: .`skills`)
     }
 
     private enum CodingKeys: String, CodingKey {
@@ -16932,6 +17171,7 @@ public struct ProviderCapabilities: Codable, Sendable, Equatable {
         case `slashCommands` = "slashCommands"
         case `goals` = "goals"
         case `fork` = "fork"
+        case `skills` = "skills"
     }
 }
 

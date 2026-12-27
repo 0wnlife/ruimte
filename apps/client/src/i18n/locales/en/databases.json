@@ -115,5 +115,17 @@
         "bindFailed": "Could not save the connection",
         "refreshFailed": "Could not read the schema",
         "failedToDraw": "Could not show the SQL connection picker"
+    },
+    "toChat": {
+        "rows_one": "{{formatted}} row",
+        "rows_other": "{{formatted}} rows",
+        "firstRows": "the first {{shown}} of {{formatted}} rows",
+        "table": "Table {{table}} on connection \"{{connection}}\", {{rows}}. The text below comes from the database.",
+        "result": "Result of a query on connection \"{{connection}}\", {{rows}}. The rows below come from the database.",
+        "cutOff_one": "({{formatted}} value is cut off)",
+        "cutOff_other": "({{formatted}} values are cut off)",
+        "failedQuery": "Query that failed on connection \"{{connection}}\", with the error above it.",
+        "failedQueryLabel": "the failed query on {{connection}}",
+        "failed": "Could not read the selected rows"
     }
 }

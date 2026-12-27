@@ -59,7 +59,7 @@ struct ChatAgentSources {
 struct ChatTimelineEntry: Identifiable, Equatable {
     enum Kind: Equatable {
         case message, tools, activity, turnFold, turnStart, selectionSwitch, changedFiles, subagent, forks, visual,
-            liveThought, output
+            liveThought, output, todos
     }
     let id: String
     let kind: Kind
@@ -67,6 +67,7 @@ struct ChatTimelineEntry: Identifiable, Equatable {
     var visual: ChatVisual?
     var branch: ChatSubagentBranch?
     var output: ChatOutputCard?
+    var todos: ChatTodoList?
     /// What the turn before a `selectionSwitch` ran on; the turn in `items` carries what it switched to.
     var switchedFrom: ChatTurnItemSelection?
     /// Whether a `turnFold` hides anything a person may see; one that does not is a label that opens nothing.
@@ -76,7 +77,7 @@ struct ChatTimelineEntry: Identifiable, Equatable {
         lhs.id == rhs.id && lhs.kind == rhs.kind
             && lhs.items.map(ObjectIdentifier.init) == rhs.items.map(ObjectIdentifier.init) && lhs.visual == rhs.visual
             && lhs.branch == rhs.branch && lhs.output == rhs.output && lhs.switchedFrom == rhs.switchedFrom
-            && lhs.expandable == rhs.expandable
+            && lhs.expandable == rhs.expandable && lhs.todos == rhs.todos
     }
 }
 
@@ -136,6 +137,14 @@ struct ChatQuoteJump: Equatable {
 
 /// A message that opens with the blockquote it was sent with, apart from what the person wrote under it.
 enum ChatQuote {
+    /// The message as it goes out: the quote as a blockquote, a blank line, then what was typed. Mirrors the shared
+    /// composer's `withQuote`.
+    static func with(_ quote: String, text: String) -> String {
+        guard !quote.isEmpty else { return text }
+        let block = quote.components(separatedBy: "\n").map { $0.isEmpty ? ">" : "> " + $0 }.joined(separator: "\n")
+        return text.isEmpty ? block : block + "\n\n" + text
+    }
+
     static func split(_ text: String) -> (quote: String, rest: String)? {
         let lines = text.components(separatedBy: "\n")
         let end = lines.firstIndex { $0 != ">" && !$0.hasPrefix("> ") } ?? lines.count
@@ -152,7 +161,7 @@ extension ChatTimelineEntry {
     @MainActor var isWorkLine: Bool {
         switch kind {
         case .tools, .turnFold, .turnStart, .subagent, .liveThought, .activity, .forks: return true
-        case .selectionSwitch, .changedFiles, .visual, .output: return false
+        case .selectionSwitch, .changedFiles, .visual, .output, .todos: return false
         case .message:
             switch items.first?.item {
             case .approval?, .question?, .note?, .secret?: return true
@@ -279,6 +288,8 @@ final class ChatPresentation {
     private(set) var saved: [ChatSavedVersion] = []
     /// A card asked to open an item of Output; the screen pushes it.
     var outputRequest: ChatOutputOpen?
+    /// The Output of the chat's project, for the `#` of the composer and the chips of a message.
+    var projectOutput: ProjectOutput?
     /// A design agent's card asked to open its design; the screen pushes it.
     var designRequest: ChatDesignOpen?
     @ObservationIgnored let visualPages = ChatVisualPages()
@@ -325,7 +336,7 @@ final class ChatPresentation {
         }
         // By the items of a turn, since a page may start inside one and leave out the turn's own item.
         expandedTurns.formIntersection(values.compactMap(\.turnId))
-        expandedGroups.formIntersection(order.map(Self.groupID))
+        expandedGroups.formIntersection(order.flatMap { [Self.groupID($0), "todos-\($0)", "todos-\($0):open"] })
         expandedSubagents.formIntersection(order)
         setInfo(info)
     }
@@ -545,7 +556,8 @@ final class ChatPresentation {
         var selection: ChatTurnItemSelection?
         for (turnID, items) in chunks {
             guard let turnID else {
-                rows += shown(rowsFor(items, children: children))
+                let todos = Self.todosRow(items, running: activeID != nil)
+                rows += shown(rowsFor(items, todos: todos, children: children))
                 continue
             }
             let turn = items.first { Self.turn($0) != nil }
@@ -568,8 +580,9 @@ final class ChatPresentation {
             }
             let conversation = items.filter { Self.turn($0) == nil }
             let active = turnID == activeID || turnItem?.state == .running
+            let todos = Self.todosRow(conversation, running: active || (turnItem == nil && activeID != nil))
             guard let turn, let turnItem, !active else {
-                let live = shown(rowsFor(conversation, children: children))
+                let live = shown(rowsFor(conversation, todos: todos, children: children))
                 rows += active ? Self.withLiveThought(live, items: conversation) : live
                 if active { rows.append(Self.workingRow(turnID: turnID, turn: turn, conversation: conversation)) }
                 continue
@@ -584,9 +597,9 @@ final class ChatPresentation {
                 }
             }
             let split = (lastInput ?? -1) + 1
-            rows += shown(rowsFor(Array(conversation[..<split]), children: children))
+            rows += shown(rowsFor(Array(conversation[..<split]), todos: todos, children: children))
             let work = Array(conversation[split...])
-            let workRows = rowsFor(work, children: children)
+            let workRows = rowsFor(work, todos: todos, children: children)
             // The closing answer stays in sight; the work after the last input folds behind the label.
             // A turn the machine ended mid-call has no closing answer, but what it last said is still the most a person
             // can read of it.
@@ -617,7 +630,7 @@ final class ChatPresentation {
                 let tools = work.filter {
                     guard let tool = $0.item.toolItem else { return false }
                     return $0.item.parentToolUseID == nil && ChatSubagents.handbackReport($0.item) == nil
-                        && !UiGeneratedImage.isGeneration(tool)
+                        && !UiGeneratedImage.isGeneration(tool) && ChatTodoList.todos(of: tool) == nil
                 }
                 var fold = ChatTimelineEntry(id: "fold-\(turnID)", kind: .turnFold, items: [turn] + notes + tools)
                 fold.expandable = expandable
@@ -661,7 +674,8 @@ final class ChatPresentation {
         -> ChatTimelineEntry
     {
         let call = conversation.last {
-            $0.item.toolItem?.state == .running && $0.item.parentToolUseID == nil
+            guard let tool = $0.item.toolItem else { return false }
+            return tool.state == .running && $0.item.parentToolUseID == nil && ChatTodoList.todos(of: tool) == nil
         }
         return ChatTimelineEntry(id: "working-\(turnID)", kind: .activity, items: [turn, call].compactMap { $0 })
     }
@@ -755,11 +769,12 @@ final class ChatPresentation {
         return Set(stays.map(\.id))
     }
 
-    /// Images and sub-agents stay a turn's visible result, and a workflow may still run after its turn ended. A
+    /// Images, sub-agents and the to-do list stay a turn's visible result, and a workflow may still run after its turn ended. A
     /// compaction is never folded away, so a turn that only compacted shows its divider and no fold. Nor is a note that
     /// names tool servers the turn went without, since the answer above it may be wrong for that reason.
     private static func stands(_ row: ChatTimelineEntry) -> Bool {
-        switch row.items.first?.item {
+        if row.kind == .todos { return true }
+        return switch row.items.first?.item {
         case .compaction? where row.kind == .message: true
         case .tool(let tool)? where row.kind == .message:
             UiGeneratedImage.isGeneration(tool) || tool.workflow != nil && tool.state == .running
@@ -771,8 +786,26 @@ final class ChatPresentation {
 
     private static func groupID(_ firstCall: String) -> String { "tools-\(firstCall)" }
 
-    /// The first call anchors the group so completing calls never moves them between rows.
-    private func rowsFor(_ items: [ChatItemState], children: [String: [ChatItemState]]) -> [ChatTimelineEntry] {
+    /// The one list of a turn, where the agent began it. An agent sends the whole list at every change, so a row for
+    /// each would repeat it.
+    private static func todosRow(_ items: [ChatItemState], running: Bool) -> ChatTimelineEntry? {
+        let updates = items.compactMap { record -> (record: ChatItemState, todos: [ChatTodo])? in
+            guard record.item.parentToolUseID == nil, let tool = record.item.toolItem else { return nil }
+            return ChatTodoList.todos(of: tool).map { (record, $0) }
+        }
+        guard let first = updates.first(where: { !$0.todos.isEmpty })?.record, let todos = updates.last?.todos,
+            !todos.isEmpty
+        else { return nil }
+        return ChatTimelineEntry(
+            id: first.id, kind: .todos, items: [first],
+            todos: ChatTodoList(id: first.id, todos: todos, running: running))
+    }
+
+    /// The first call anchors the group so completing calls never moves them between rows. `todos` is the turn's list,
+    /// which stands in the place of the call that began it.
+    private func rowsFor(_ items: [ChatItemState], todos: ChatTimelineEntry?, children: [String: [ChatItemState]])
+        -> [ChatTimelineEntry]
+    {
         var rows: [ChatTimelineEntry] = []
         var calls: [ChatItemState] = []
         func flush() {
@@ -782,6 +815,13 @@ final class ChatPresentation {
             calls = []
         }
         for item in items where item.item.parentToolUseID == nil {
+            if let tool = item.item.toolItem, ChatTodoList.todos(of: tool) != nil {
+                if let todos, item.id == todos.id {
+                    flush()
+                    rows.append(todos)
+                }
+                continue
+            }
             // A subagent's `SubagentHandback` call reads as the report it carries rather than as a tool call.
             if case .tool(let tool) = item.item, tool.workflow == nil, ChatSubagents.handbackReport(item.item) == nil,
                 !UiGeneratedImage.isGeneration(tool), RuimteCommandLook.sent(of: tool) == nil
