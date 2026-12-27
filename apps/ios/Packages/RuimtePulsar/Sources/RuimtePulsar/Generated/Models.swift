@@ -6395,13 +6395,14 @@ public struct ChatInfo: Codable, Sendable, Equatable {
     public let `forkOf`: ChatInfoForkOf?
     public let `resumeAtReset`: Bool?
     public let `limit`: ChatInfoLimit?
+    public let `failure`: ChatInfoFailure?
     public let `resumeAt`: Double?
     public let `requests`: [ChatInfoRequestsItem]?
     public let `goal`: ChatInfoGoal?
     public let `thinking`: ChatInfoThinking?
     public let `createdAt`: Double
 
-    public init(`chatId`: String, `provider`: String, `account`: String? = nil, `cwd`: String, `workdir`: String? = nil, `agentSessionId`: String?, `model`: String?, `selection`: ChatInfoSelection, `runtimeMode`: String, `effectiveRuntimeMode`: String? = nil, `permissionMode`: String? = nil, `status`: String, `running`: Bool, `activeTurnId`: String?, `slashCommands`: [String], `skills`: [String]? = nil, `queue`: [ChatInfoQueueItem]? = nil, `queuePaused`: Bool? = nil, `queueHeld`: ChatInfoQueueHeld? = nil, `background`: [ChatInfoBackgroundItem]? = nil, `delegating`: Bool? = nil, `subagents`: [ChatInfoSubagentsItem]? = nil, `usage`: ChatInfoUsage, `suggestedTitle`: String? = nil, `hidden`: Bool? = nil, `forkOf`: ChatInfoForkOf? = nil, `resumeAtReset`: Bool? = nil, `limit`: ChatInfoLimit? = nil, `resumeAt`: Double? = nil, `requests`: [ChatInfoRequestsItem]? = nil, `goal`: ChatInfoGoal? = nil, `thinking`: ChatInfoThinking? = nil, `createdAt`: Double) {
+    public init(`chatId`: String, `provider`: String, `account`: String? = nil, `cwd`: String, `workdir`: String? = nil, `agentSessionId`: String?, `model`: String?, `selection`: ChatInfoSelection, `runtimeMode`: String, `effectiveRuntimeMode`: String? = nil, `permissionMode`: String? = nil, `status`: String, `running`: Bool, `activeTurnId`: String?, `slashCommands`: [String], `skills`: [String]? = nil, `queue`: [ChatInfoQueueItem]? = nil, `queuePaused`: Bool? = nil, `queueHeld`: ChatInfoQueueHeld? = nil, `background`: [ChatInfoBackgroundItem]? = nil, `delegating`: Bool? = nil, `subagents`: [ChatInfoSubagentsItem]? = nil, `usage`: ChatInfoUsage, `suggestedTitle`: String? = nil, `hidden`: Bool? = nil, `forkOf`: ChatInfoForkOf? = nil, `resumeAtReset`: Bool? = nil, `limit`: ChatInfoLimit? = nil, `failure`: ChatInfoFailure? = nil, `resumeAt`: Double? = nil, `requests`: [ChatInfoRequestsItem]? = nil, `goal`: ChatInfoGoal? = nil, `thinking`: ChatInfoThinking? = nil, `createdAt`: Double) {
         self.`chatId` = `chatId`
         self.`provider` = `provider`
         self.`account` = `account`
@@ -6430,6 +6431,7 @@ public struct ChatInfo: Codable, Sendable, Equatable {
         self.`forkOf` = `forkOf`
         self.`resumeAtReset` = `resumeAtReset`
         self.`limit` = `limit`
+        self.`failure` = `failure`
         self.`resumeAt` = `resumeAt`
         self.`requests` = `requests`
         self.`goal` = `goal`
@@ -6467,6 +6469,7 @@ public struct ChatInfo: Codable, Sendable, Equatable {
         `forkOf` = try container.decodeIfPresent(ChatInfoForkOf.self, forKey: .`forkOf`)
         `resumeAtReset` = try container.decodeIfPresent(Bool.self, forKey: .`resumeAtReset`)
         `limit` = try container.decodeIfPresent(ChatInfoLimit.self, forKey: .`limit`)
+        `failure` = try container.decodeIfPresent(ChatInfoFailure.self, forKey: .`failure`)
         `resumeAt` = try container.decodeIfPresent(Double.self, forKey: .`resumeAt`)
         `requests` = try container.decodeIfPresent([ChatInfoRequestsItem].self, forKey: .`requests`)
         `goal` = try container.decodeIfPresent(ChatInfoGoal.self, forKey: .`goal`)
@@ -6504,6 +6507,7 @@ public struct ChatInfo: Codable, Sendable, Equatable {
         try container.encodeIfPresent(`forkOf`, forKey: .`forkOf`)
         try container.encodeIfPresent(`resumeAtReset`, forKey: .`resumeAtReset`)
         try container.encodeIfPresent(`limit`, forKey: .`limit`)
+        try container.encodeIfPresent(`failure`, forKey: .`failure`)
         try container.encodeIfPresent(`resumeAt`, forKey: .`resumeAt`)
         try container.encodeIfPresent(`requests`, forKey: .`requests`)
         try container.encodeIfPresent(`goal`, forKey: .`goal`)
@@ -6540,6 +6544,7 @@ public struct ChatInfo: Codable, Sendable, Equatable {
         case `forkOf` = "forkOf"
         case `resumeAtReset` = "resumeAtReset"
         case `limit` = "limit"
+        case `failure` = "failure"
         case `resumeAt` = "resumeAt"
         case `requests` = "requests"
         case `goal` = "goal"
@@ -7110,6 +7115,68 @@ public enum ChatInfoLimitKind: RawRepresentable, Codable, Sendable, Equatable, H
 
     public var rawValue: String {
         switch self {
+        case .`usage`: "usage"
+        case .`overload`: "overload"
+        case .unknown(let value): value
+        }
+    }
+
+    public init(from decoder: Decoder) throws {
+        self.init(rawValue: try decoder.singleValueContainer().decode(String.self))
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var container = encoder.singleValueContainer()
+        try container.encode(rawValue)
+    }
+}
+
+public struct ChatInfoFailure: Codable, Sendable, Equatable {
+    public let `at`: Double
+    public let `kind`: ChatInfoFailureKind
+
+    public init(`at`: Double, `kind`: ChatInfoFailureKind) {
+        self.`at` = `at`
+        self.`kind` = `kind`
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        `at` = try container.decode(Double.self, forKey: .`at`)
+        `kind` = try container.decode(ChatInfoFailureKind.self, forKey: .`kind`)
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(`at`, forKey: .`at`)
+        try container.encode(`kind`, forKey: .`kind`)
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case `at` = "at"
+        case `kind` = "kind"
+    }
+}
+
+public enum ChatInfoFailureKind: RawRepresentable, Codable, Sendable, Equatable, Hashable {
+    case `error`
+    case `usage`
+    case `overload`
+    /// A word of a newer machine.
+    case unknown(String)
+
+    public init(rawValue: String) {
+        switch rawValue {
+        case "error": self = .`error`
+        case "usage": self = .`usage`
+        case "overload": self = .`overload`
+        default: self = .unknown(rawValue)
+        }
+    }
+
+    public var rawValue: String {
+        switch self {
+        case .`error`: "error"
         case .`usage`: "usage"
         case .`overload`: "overload"
         case .unknown(let value): value
@@ -16847,8 +16914,9 @@ public struct ProviderCapabilities: Codable, Sendable, Equatable {
     public let `slashCommands`: Bool
     public let `goals`: ProviderGoals?
     public let `fork`: Bool?
+    public let `skills`: Bool?
 
-    public init(`chat`: Bool, `terminal`: Bool, `hooks`: Bool, `streamsToolOutput`: Bool, `diffs`: ProviderDiffs, `attachments`: Bool, `mentions`: Bool, `denyReason`: Bool, `allowAlways`: Bool, `asyncQuestions`: Bool, `steer`: Bool? = nil, `compaction`: ProviderCompaction, `reportsCost`: Bool, `reportsContextWindow`: Bool, `reportsThinking`: Bool, `slashCommands`: Bool, `goals`: ProviderGoals? = nil, `fork`: Bool? = nil) {
+    public init(`chat`: Bool, `terminal`: Bool, `hooks`: Bool, `streamsToolOutput`: Bool, `diffs`: ProviderDiffs, `attachments`: Bool, `mentions`: Bool, `denyReason`: Bool, `allowAlways`: Bool, `asyncQuestions`: Bool, `steer`: Bool? = nil, `compaction`: ProviderCompaction, `reportsCost`: Bool, `reportsContextWindow`: Bool, `reportsThinking`: Bool, `slashCommands`: Bool, `goals`: ProviderGoals? = nil, `fork`: Bool? = nil, `skills`: Bool? = nil) {
         self.`chat` = `chat`
         self.`terminal` = `terminal`
         self.`hooks` = `hooks`
@@ -16867,6 +16935,7 @@ public struct ProviderCapabilities: Codable, Sendable, Equatable {
         self.`slashCommands` = `slashCommands`
         self.`goals` = `goals`
         self.`fork` = `fork`
+        self.`skills` = `skills`
     }
 
     public init(from decoder: Decoder) throws {
@@ -16889,6 +16958,7 @@ public struct ProviderCapabilities: Codable, Sendable, Equatable {
         `slashCommands` = try container.decode(Bool.self, forKey: .`slashCommands`)
         `goals` = try container.decodeIfPresent(ProviderGoals.self, forKey: .`goals`)
         `fork` = try container.decodeIfPresent(Bool.self, forKey: .`fork`)
+        `skills` = try container.decodeIfPresent(Bool.self, forKey: .`skills`)
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -16911,6 +16981,7 @@ public struct ProviderCapabilities: Codable, Sendable, Equatable {
         try container.encode(`slashCommands`, forKey: .`slashCommands`)
         try container.encodeIfPresent(`goals`, forKey: .`goals`)
         try container.encodeIfPresent(`fork`, forKey: .`fork`)
+        try container.encodeIfPresent(`skills`, forKey: .`skills`)
     }
 
     private enum CodingKeys: String, CodingKey {
@@ -16932,6 +17003,7 @@ public struct ProviderCapabilities: Codable, Sendable, Equatable {
         case `slashCommands` = "slashCommands"
         case `goals` = "goals"
         case `fork` = "fork"
+        case `skills` = "skills"
     }
 }
 

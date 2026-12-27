@@ -11627,6 +11627,27 @@
               "kind"
             ]
           },
+          "failure": {
+            "type": "object",
+            "properties": {
+              "at": {
+                "type": "number"
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "error",
+                  "usage",
+                  "overload"
+                ],
+                "x-open-values": true
+              }
+            },
+            "required": [
+              "at",
+              "kind"
+            ]
+          },
           "resumeAt": {
             "type": "number"
           },
@@ -18027,6 +18048,27 @@
                         "kind"
                       ]
                     },
+                    "failure": {
+                      "type": "object",
+                      "properties": {
+                        "at": {
+                          "type": "number"
+                        },
+                        "kind": {
+                          "type": "string",
+                          "enum": [
+                            "error",
+                            "usage",
+                            "overload"
+                          ],
+                          "x-open-values": true
+                        }
+                      },
+                      "required": [
+                        "at",
+                        "kind"
+                      ]
+                    },
                     "resumeAt": {
                       "type": "number"
                     },
@@ -18781,6 +18823,27 @@
                         }
                       },
                       "required": [
+                        "kind"
+                      ]
+                    },
+                    "failure": {
+                      "type": "object",
+                      "properties": {
+                        "at": {
+                          "type": "number"
+                        },
+                        "kind": {
+                          "type": "string",
+                          "enum": [
+                            "error",
+                            "usage",
+                            "overload"
+                          ],
+                          "x-open-values": true
+                        }
+                      },
+                      "required": [
+                        "at",
                         "kind"
                       ]
                     },
@@ -23818,6 +23881,27 @@
           "kind"
         ]
       },
+      "failure": {
+        "type": "object",
+        "properties": {
+          "at": {
+            "type": "number"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "error",
+              "usage",
+              "overload"
+            ],
+            "x-open-values": true
+          }
+        },
+        "required": [
+          "at",
+          "kind"
+        ]
+      },
       "resumeAt": {
         "type": "number"
       },
@@ -24584,6 +24668,27 @@
                   }
                 },
                 "required": [
+                  "kind"
+                ]
+              },
+              "failure": {
+                "type": "object",
+                "properties": {
+                  "at": {
+                    "type": "number"
+                  },
+                  "kind": {
+                    "type": "string",
+                    "enum": [
+                      "error",
+                      "usage",
+                      "overload"
+                    ],
+                    "x-open-values": true
+                  }
+                },
+                "required": [
+                  "at",
                   "kind"
                 ]
               },
@@ -25495,6 +25600,27 @@
           }
         },
         "required": [
+          "kind"
+        ]
+      },
+      "failure": {
+        "type": "object",
+        "properties": {
+          "at": {
+            "type": "number"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "error",
+              "usage",
+              "overload"
+            ],
+            "x-open-values": true
+          }
+        },
+        "required": [
+          "at",
           "kind"
         ]
       },
@@ -26720,6 +26846,27 @@
               }
             },
             "required": [
+              "kind"
+            ]
+          },
+          "failure": {
+            "type": "object",
+            "properties": {
+              "at": {
+                "type": "number"
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "error",
+                  "usage",
+                  "overload"
+                ],
+                "x-open-values": true
+              }
+            },
+            "required": [
+              "at",
               "kind"
             ]
           },
@@ -29654,6 +29801,27 @@
                 }
               },
               "required": [
+                "kind"
+              ]
+            },
+            "failure": {
+              "type": "object",
+              "properties": {
+                "at": {
+                  "type": "number"
+                },
+                "kind": {
+                  "type": "string",
+                  "enum": [
+                    "error",
+                    "usage",
+                    "overload"
+                  ],
+                  "x-open-values": true
+                }
+              },
+              "required": [
+                "at",
                 "kind"
               ]
             },
@@ -77606,6 +77774,9 @@
                 },
                 "fork": {
                   "type": "boolean"
+                },
+                "skills": {
+                  "type": "boolean"
                 }
               },
               "required": [
@@ -78089,6 +78260,9 @@
                   ]
                 },
                 "fork": {
+                  "type": "boolean"
+                },
+                "skills": {
                   "type": "boolean"
                 }
               },
@@ -93843,6 +94017,27 @@
                       "kind"
                     ]
                   },
+                  "failure": {
+                    "type": "object",
+                    "properties": {
+                      "at": {
+                        "type": "number"
+                      },
+                      "kind": {
+                        "type": "string",
+                        "enum": [
+                          "error",
+                          "usage",
+                          "overload"
+                        ],
+                        "x-open-values": true
+                      }
+                    },
+                    "required": [
+                      "at",
+                      "kind"
+                    ]
+                  },
                   "resumeAt": {
                     "type": "number"
                   },
@@ -94597,6 +94792,27 @@
                       }
                     },
                     "required": [
+                      "kind"
+                    ]
+                  },
+                  "failure": {
+                    "type": "object",
+                    "properties": {
+                      "at": {
+                        "type": "number"
+                      },
+                      "kind": {
+                        "type": "string",
+                        "enum": [
+                          "error",
+                          "usage",
+                          "overload"
+                        ],
+                        "x-open-values": true
+                      }
+                    },
+                    "required": [
+                      "at",
                       "kind"
                     ]
                   },
@@ -97242,6 +97458,27 @@
               }
             },
             "required": [
+              "kind"
+            ]
+          },
+          "failure": {
+            "type": "object",
+            "properties": {
+              "at": {
+                "type": "number"
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "error",
+                  "usage",
+                  "overload"
+                ],
+                "x-open-values": true
+              }
+            },
+            "required": [
+              "at",
               "kind"
             ]
           },
@@ -108564,6 +108801,9 @@
                   ]
                 },
                 "fork": {
+                  "type": "boolean"
+                },
+                "skills": {
                   "type": "boolean"
                 }
               },
