@@ -38,6 +38,8 @@ export interface ServerInfo {
     visualReplies: boolean;
     /* Whether a chat a person drives shows the next prompt its CLI predicts. */
     promptSuggestions: boolean;
+    /* Whether every Claude account remembers the same about a project; undefined from a machine without the switch. */
+    shareClaudeMemory: boolean | undefined;
     /* The model that writes the machine's short texts; null is Automatic, undefined a machine that predates the setting. */
     textModel?: TextModelChoice | null;
     // The words below come from the machine as it reads them, so one of a newer machine shows as set there.
@@ -102,6 +104,7 @@ const UNKNOWN: ServerInfo = {
     resumeAtReset: false,
     visualReplies: true,
     promptSuggestions: false,
+    shareClaudeMemory: undefined,
     keepAwake: 'off',
     keepAwakeOnBattery: false,
     keepAwakeDisplay: false,

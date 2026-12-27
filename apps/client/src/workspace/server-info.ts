@@ -56,6 +56,7 @@ export function adoptEndpointInfo(endpointId: string, info: FromMachine<Endpoint
         resumeAtReset: info.resumeAtReset === true,
         visualReplies: info.visualReplies ?? true,
         promptSuggestions: info.promptSuggestions === true,
+        shareClaudeMemory: info.shareClaudeMemory,
         textModel: info.textModel,
         keepAwake: info.keepAwake ?? 'off',
         keepAwakeOnBattery: info.keepAwakeOnBattery === true,
