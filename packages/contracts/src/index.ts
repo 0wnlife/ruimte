@@ -4,6 +4,7 @@ import { ACTIVITY_REQUEST_SCHEMAS, ACTIVITY_EVENT_SCHEMAS } from './activity.ts'
 import { AGENT_INTEGRATIONS_REQUEST_SCHEMAS } from './agent-integrations.ts';
 import { AGENT_REGISTRY_REQUEST_SCHEMAS } from './agent-registry.ts';
 import { AGENT_SERVER_REQUEST_SCHEMAS, AGENT_SERVER_EVENT_SCHEMAS } from './agent-server.ts';
+import { AGENT_USAGE_REQUEST_SCHEMAS } from './agent-usage.ts';
 import { RUIMTE_AGENT_REQUEST_SCHEMAS, RUIMTE_AGENT_EVENT_SCHEMAS } from './agent.ts';
 import { ARCHIVE_REQUEST_SCHEMAS } from './archive.ts';
 import { ARTIFACT_REQUEST_SCHEMAS, ARTIFACT_EVENT_SCHEMAS } from './artifact.ts';
@@ -68,6 +69,7 @@ export * from './ruimte-folder.ts';
 export * from './routine-schedule.ts';
 export * from './routine-cron.ts';
 export * from './agent-server.ts';
+export * from './agent-usage.ts';
 export * from './archive.ts';
 export * from './auth.ts';
 export * from './browser.ts';
@@ -252,6 +254,7 @@ export const REQUEST_SCHEMAS = {
     ...REACH_REQUEST_SCHEMAS,
     ...DIRECT_REQUEST_SCHEMAS,
     ...TASK_REQUEST_SCHEMAS,
+    ...AGENT_USAGE_REQUEST_SCHEMAS,
     ...PLAN_HOST_REQUEST_SCHEMAS,
     ...ARTIFACT_REQUEST_SCHEMAS,
     ...ROUTINE_REQUEST_SCHEMAS,

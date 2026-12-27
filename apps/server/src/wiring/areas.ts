@@ -142,7 +142,7 @@ export function daemonAreas(input: AreaInput, later: AreaLater): Area[] {
         agentWorkLifecycle(work, stores.outbox),
         agentsLifecycle(agents),
         usageCountsLifecycle(stats),
-        usageArea({ usage: usage.usage, limits: usage.limits }),
+        usageArea({ usage: usage.usage, limits: usage.limits, agentUsage: usage.agentUsage }),
         accountsArea({ accounts: providers.accounts }),
         processesArea({ monitor: processes.processes }),
         sessionPortsArea({ ports: processes.sessionPorts }),

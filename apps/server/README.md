@@ -187,6 +187,7 @@ $RUIMTE_HOME/
   peer-worktrees/                  folders made from another machine's work, recorded as untrusted (src/peer/CLAUDE.md)
   oneshot/                         the empty folder a one-shot CLI run in an untrusted folder works in
   hidden-agents/<id>.json          agents a chat view started outside the canvas, with their placement and a design agent's folder
+  agent-sessions/<chatId>.json     the CLI sessions of a chat and who opened it, so `agent.usage` finds what an agent used after its chat was cleaned up
   skills/                          the skills Ruimte ships, a `ruimte-<name>/` folder each, compared and rewritten at every start
     .ruimte-skills.json            the folders the daemon wrote; it changes or removes no other folder there
   sessions/                        0700
