@@ -52,7 +52,7 @@ export interface AgentHost {
     snoozes?: { until(nodeId: string): number | null };
     /* The machines this machine can give tasks to; absent on a host that links to none. */
     remote?: RemoteAgentHost;
-    /* The other open projects an agent may reach with `project`; absent on a host that reaches none. */
+    /* The other open projects an agent may reach with `project`, and the switch that also opens the chats of its own; absent on a host that reaches none. */
     reach?: ReachHost;
 }
 

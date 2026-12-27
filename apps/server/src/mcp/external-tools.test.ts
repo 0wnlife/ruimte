@@ -170,6 +170,15 @@ describe('a client elsewhere reads', () => {
         expect(terminal).toEqual({ refused: false, text: 'the body of the note' });
     });
 
+    test('gets no search of the chats, whatever the switch of the agents says', async () => {
+        const opened = machine();
+        const host = { ...opened, reach: { ...opened.reach!, enabled: () => true } };
+        const { refused, text } = await callTool(caller('machine'), host, 'context_list', { find: 'maps' });
+
+        expect(refused).toBe(true);
+        expect(text).toContain('refused unknown-tool');
+    });
+
     test('still names the canvas for any other node', async () => {
         const { refused, text } = await call(caller('read'), 'context_read', { project: projectId, id: 'note-1' });
 

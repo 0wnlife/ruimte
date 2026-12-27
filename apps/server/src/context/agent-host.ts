@@ -11,6 +11,20 @@ export interface ContextReading {
     image?: string;
 }
 
+/* A message of another chat that holds what an agent searched for, cut to a line around the match. */
+export interface FoundMessage {
+    chatId: string;
+    title: string;
+    author: 'person' | 'agent';
+    snippet: string;
+    createdAt: number;
+}
+
+export interface ChatFinder {
+    /* `more` says that hits were left out, `unread` how many chats could not be read. */
+    find(projectId: string, query: string, exceptChatId: string): Promise<{ found: FoundMessage[]; more: boolean; unread: number }>;
+}
+
 export interface ContextHost {
     list(targetId: string): Pick<ContextSource, 'id' | 'kind' | 'title'>[];
     /* One linked source as text; a source it cannot answer throws a `CodedError` that says why. */

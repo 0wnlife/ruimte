@@ -151,7 +151,7 @@ const ROUTINE_NOTE =
 
 // The tool rather than the projects themselves, since which projects are open changes during a session.
 const REACH_NOTE =
-    'This machine lets you reach its other open projects: `project_list` lists them, and the tools that take `project` work there. Use that only for what the person asks of another project.';
+    "You may work in the other open projects (`project_list`, then `project`) for what the person asks of them, and search your own project's other chats (`context_list` with `find`).";
 
 // Two chats may carry one name, so the link says which one is meant and follows a rename. A terminal would print it as it is.
 const CHAT_NAMES_NOTE = 'Ids are for tool calls; to the person, link a view, node or chat as `[title](#id)` and name the rest by title, never by id.';
