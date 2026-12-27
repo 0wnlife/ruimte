@@ -33321,6 +33321,320 @@
         }
       }
     },
+    "Remove this comment?" : {
+      "localizations" : {
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Deze opmerking verwijderen?"
+          }
+        }
+      }
+    },
+    "Discard this comment?" : {
+      "localizations" : {
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Deze opmerking weggooien?"
+          }
+        }
+      }
+    },
+    "Remove all comments?" : {
+      "localizations" : {
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Alle opmerkingen verwijderen?"
+          }
+        }
+      }
+    },
+    "These lines changed after you wrote this." : {
+      "localizations" : {
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Deze regels zijn gewijzigd nadat je dit schreef."
+          }
+        }
+      }
+    },
+    "These lines are no longer in this diff." : {
+      "localizations" : {
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Deze regels staan niet meer in deze diff."
+          }
+        }
+      }
+    },
+    "Comment on %@" : {
+      "localizations" : {
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Opmerking bij %@"
+          }
+        }
+      }
+    },
+    "What should change here?" : {
+      "localizations" : {
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Wat moet hier anders?"
+          }
+        }
+      }
+    },
+    "%@ before the change" : {
+      "comment" : "%@ is a file with line numbers",
+      "localizations" : {
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ vóór de wijziging"
+          }
+        }
+      }
+    },
+    "Add comment" : {
+      "localizations" : {
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Opmerking toevoegen"
+          }
+        }
+      }
+    },
+    "Remove all" : {
+      "localizations" : {
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Alles verwijderen"
+          }
+        }
+      }
+    },
+    "Choose a chat" : {
+      "localizations" : {
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kies een chat"
+          }
+        }
+      }
+    },
+    "Add to draft" : {
+      "localizations" : {
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Aan concept toevoegen"
+          }
+        }
+      }
+    },
+    "%lld comments not sent yet" : {
+      "localizations" : {
+        "en" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "1 comment not sent yet"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld comments not sent yet"
+                }
+              }
+            }
+          }
+        },
+        "nl" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "1 opmerking nog niet verstuurd"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld opmerkingen nog niet verstuurd"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "%lld comments in %lld files not sent yet" : {
+      "localizations" : {
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$lld opmerkingen in %2$lld bestanden nog niet verstuurd"
+          }
+        }
+      }
+    },
+    "%lld comments are not sent yet." : {
+      "localizations" : {
+        "en" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "1 comment is not sent yet."
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld comments are not sent yet."
+                }
+              }
+            }
+          }
+        },
+        "nl" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "1 opmerking is nog niet verstuurd."
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld opmerkingen zijn nog niet verstuurd."
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "Goes to the draft in %@" : {
+      "comment" : "%@ is a chat",
+      "localizations" : {
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Gaat naar het concept in %@"
+          }
+        }
+      }
+    },
+    "Goes to the draft in %@, which opened %@" : {
+      "localizations" : {
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Gaat naar het concept in %1$@, die %2$@ opende"
+          }
+        }
+      }
+    },
+    "Works here" : {
+      "localizations" : {
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Werkt hier"
+          }
+        }
+      }
+    },
+    "Chats in %@" : {
+      "comment" : "%@ is a project",
+      "localizations" : {
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Chats in %@"
+          }
+        }
+      }
+    },
+    "Other chats in %@" : {
+      "comment" : "%@ is a project",
+      "localizations" : {
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Andere chats in %@"
+          }
+        }
+      }
+    },
+    "No chats" : {
+      "localizations" : {
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Geen chats"
+          }
+        }
+      }
+    },
+    "The comments go to the draft of that chat. You send them yourself." : {
+      "localizations" : {
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "De opmerkingen gaan naar het concept van die chat. Je verstuurt ze zelf."
+          }
+        }
+      }
+    },
+    "Could not add the comments to the draft" : {
+      "localizations" : {
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kon de opmerkingen niet aan het concept toevoegen"
+          }
+        }
+      }
+    },
+    "Finish the message that is open in this chat first." : {
+      "localizations" : {
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Maak eerst het bericht af dat in deze chat openstaat."
+          }
+        }
+      }
+    },
+    "Picks this line for a comment" : {
+      "localizations" : {
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kiest deze regel voor een opmerking"
+          }
+        }
+      }
+    },
     "Your packs" : {
       "localizations" : {
         "nl" : {

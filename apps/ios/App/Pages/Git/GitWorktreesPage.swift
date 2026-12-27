@@ -57,7 +57,9 @@ struct GitWorktreesPage: View {
         .navigationTitle("Worktrees")
         .navigationBarTitleDisplayMode(.inline)
         .navigationDestination(item: $diff) { target in
-            GitDiffPage(client: client, target: target)
+            GitDiffPage(
+                client: client, target: target,
+                project: workspace.map { FilesProject(workspace: $0, openView: openView) })
         }
         .navigationDestination(item: $opened) { path in
             if let worktree = state.worktrees.first(where: { $0.path == path }) {
@@ -347,7 +349,9 @@ struct GitWorktreeMergeSheet: View {
                         Text("\(chat.title) did this work.").foregroundStyle(MobileStyle.muted)
                     }
                     NavigationLink {
-                        GitDiffPage(client: client, target: .all(of: worktree))
+                        GitDiffPage(
+                            client: client, target: .all(of: worktree),
+                            project: workspace.map { FilesProject(workspace: $0) })
                     } label: {
                         Text("View all changes")
                     }
