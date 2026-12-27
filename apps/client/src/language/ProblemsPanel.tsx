@@ -2,12 +2,14 @@ import type { EditorPosition } from '@adecore/editor';
 import { countsOf, type ProblemFile } from '@adecore/editor-react';
 import { codeLabelOf, severityOf } from '@adecore/editor-react/models';
 import { pathToFileUri } from '@adecore/lsp';
-import { Button, ButtonGroup, Icon, IconButton, Input, PanelEmpty, ScrollArea } from '@adecore/ui';
+import { Button, ButtonGroup, ContextMenu, Icon, IconButton, Input, PanelEmpty, ScrollArea } from '@adecore/ui';
 import { formatNumber } from '@adecore/ui/format';
 import { resolveStoredPath, type LanguageServerStatus } from '@ruimte/contracts';
-import { CircleX, Info, ScanSearch, Search, TriangleAlert } from 'lucide-react';
+import { CircleX, Info, MessageSquarePlus, ScanSearch, Search, TriangleAlert } from 'lucide-react';
 import { useState, useSyncExternalStore } from 'react';
 import { useTranslation } from 'react-i18next';
+import { oneLine, outsideBlock } from '@/chat-offer/outside-text';
+import { offerSelection } from '@/chat-offer/selection-to-chat';
 import { basenameOf, dirnameOf } from '@/paths/file-path';
 import { useEndpointId } from '@/state/current-endpoint';
 import { useProject } from '@/state/project';
@@ -34,7 +36,7 @@ const NO_STATUSES: readonly LanguageServerStatus[] = [];
  * only servers that report for the whole project answer. A press on a problem opens its file at the line.
  */
 export function ProblemsPanel() {
-    const { t } = useTranslation('panels');
+    const { t } = useTranslation(['panels', 'chat']);
     const endpointId = useEndpointId();
     const folder = useProject((state) => state.current?.folder ?? null);
     const project = useWindowProject();
@@ -94,6 +96,26 @@ export function ProblemsPanel() {
         if (absolute !== null) {
             language?.jumpTo({ uri: pathToFileUri(absolute), position });
         }
+    }
+
+    /* The message comes from a language server and quotes the code, so it goes in the block and not beside it. */
+    function addToChat(path: string, position: EditorPosition, message: string, at: { x: number; y: number }): void {
+        const absolute = folder === null ? null : resolveStoredPath(folder, path);
+
+        if (absolute === null) {
+            return;
+        }
+
+        const place = `${position.line + 1}:${position.character + 1}`;
+
+        offerSelection(
+            {
+                block: outsideBlock(t('chat:selection.problemAt', { place: `${oneLine(path)}:${place}` }), message, 'start'),
+                label: `${basenameOf(path)}:${place}`,
+                source: { path: absolute }
+            },
+            at
+        );
     }
 
     return (
@@ -178,20 +200,32 @@ export function ProblemsPanel() {
                                             .filter((part, at, all) => part !== '' && all.indexOf(part) === at)
                                             .join(' · ');
                                         return (
-                                            <button
-                                                key={index}
-                                                type="button"
-                                                className="flex w-full items-start gap-2 px-3 py-1 text-left text-xs hover:bg-surface-hover"
-                                                onClick={() => open(file.path, start)}
-                                            >
-                                                <Icon icon={ICONS[severity]} size={14} className={`mt-px shrink-0 ${COLORS[severity]}`} />
-                                                <span className="min-w-0 grow break-words">
-                                                    {row.diagnostic.message.split('\n')[0]} <span className="text-text-faint">{label}</span>
-                                                </span>
-                                                <span className="shrink-0 font-mono text-text-faint">
-                                                    {formatNumber(start.line + 1)}:{formatNumber(start.character + 1)}
-                                                </span>
-                                            </button>
+                                            <ContextMenu.Root key={index}>
+                                                <ContextMenu.Trigger
+                                                    render={<button type="button" />}
+                                                    className="flex w-full items-start gap-2 px-3 py-1 text-left text-xs hover:bg-surface-hover"
+                                                    onClick={() => open(file.path, start)}
+                                                >
+                                                    <Icon icon={ICONS[severity]} size={14} className={`mt-px shrink-0 ${COLORS[severity]}`} />
+                                                    <span className="min-w-0 grow break-words">
+                                                        {row.diagnostic.message.split('\n')[0]} <span className="text-text-faint">{label}</span>
+                                                    </span>
+                                                    <span className="shrink-0 font-mono text-text-faint">
+                                                        {formatNumber(start.line + 1)}:{formatNumber(start.character + 1)}
+                                                    </span>
+                                                </ContextMenu.Trigger>
+                                                <ContextMenu.Popup>
+                                                    <ContextMenu.Item
+                                                        onClick={(event) => {
+                                                            const { left, top } = event.currentTarget.getBoundingClientRect();
+                                                            const { message } = row.diagnostic;
+                                                            addToChat(file.path, start, label === '' ? message : `${message}\n${label}`, { x: left, y: top });
+                                                        }}
+                                                    >
+                                                        <Icon icon={MessageSquarePlus} size={14} /> {t('chat:selection.title')}
+                                                    </ContextMenu.Item>
+                                                </ContextMenu.Popup>
+                                            </ContextMenu.Root>
                                         );
                                     })}
                                 </div>

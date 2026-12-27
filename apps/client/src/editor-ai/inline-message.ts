@@ -1,5 +1,5 @@
 import type { LineSpan, InlineProblem } from '@adecore/editor-react/models';
-import { lineRangeLabel, selectionBlock } from '@/language/selection-to-chat';
+import { lineRangeLabel, selectionBlock } from '@/chat-offer/selection-to-chat';
 
 interface InlineRequest {
     readonly instruction: string;

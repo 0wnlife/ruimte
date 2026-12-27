@@ -1,6 +1,6 @@
 import { Tooltip } from '@adecore/ui';
 import { useTranslation } from 'react-i18next';
-import { useAnyChat } from '@/language/chat-chooser';
+import { useAnyChat } from '@/chat-offer/chat-chooser';
 import { focusChat } from '@/plan/plan-actions';
 import type { LiveWriter } from './agent-changes';
 import { colorOfChat } from './agent-runs';

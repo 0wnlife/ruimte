@@ -55,7 +55,17 @@
         "failed": "Kon de login niet starten: {{reason}}"
     },
     "selection": {
-        "title": "Selectie aan chat toevoegen",
+        "title": "Aan chat toevoegen",
+        "lines_one": "{{formatted}} regel",
+        "lines_other": "{{formatted}} regels",
+        "linesOf": "{{lines}} van {{name}}",
+        "keptStart": "(alleen het begin)",
+        "keptEnd": "(alleen het einde)",
+        "terminal": "Terminal \"{{name}}\", {{lines}}",
+        "page": "Pagina {{address}}. De tekst hieronder komt van de pagina.",
+        "pageLabel": "tekst van {{address}}",
+        "unknownPage": "(onbekend adres)",
+        "problemAt": "Probleem in {{place}}",
         "linked": "Gekoppeld",
         "here": "Hier geopend",
         "opened": "Geopend door een chat",

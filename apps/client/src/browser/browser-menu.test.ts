@@ -81,7 +81,8 @@ describe('buildBrowserMenu', () => {
                 editFlags: { canCopy: true }
             })
         );
-        expect(ids(menu)[1]).toEqual(['copy', 'search']);
+        expect(ids(menu)[1]).toEqual(['copy', 'add-to-chat', 'search']);
+        expect(find(menu, 'add-to-chat')?.action).toEqual({ kind: 'add-to-chat', text: 'the  quick brown fox jumps over the lazy dog' });
         expect(find(menu, 'copy')?.disabled).toBe(false);
         expect(find(menu, 'search')?.label).toBe('Search the web for "the quick brown fox jump…"');
         expect(find(menu, 'search')?.action).toEqual({
@@ -100,7 +101,7 @@ describe('buildBrowserMenu', () => {
         const menu = buildBrowserMenu(input({ external: false, linkURL: 'http://localhost:5173/next', selectionText: 'word' }));
 
         expect(ids(menu)[1]).toEqual(['link-node', 'link-address']);
-        expect(ids(menu)[2]).toEqual(['copy']);
+        expect(ids(menu)[2]).toEqual(['copy', 'add-to-chat']);
     });
 });
 

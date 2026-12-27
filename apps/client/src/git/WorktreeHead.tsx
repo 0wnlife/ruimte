@@ -1,9 +1,9 @@
 import { Button, Icon, Tooltip } from '@adecore/ui';
 import { LocateFixed } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
+import { useAgentChats } from '@/chat-offer/chat-chooser';
 import type { WorktreeEntry } from '@/git/worktree-entries';
 import { MergeButton, WorktreeMark, WorktreeStatus, type WorktreeActions } from '@/git/WorktreeList';
-import { useAgentChats } from '@/language/chat-chooser';
 import { focusChat } from '@/plan/plan-actions';
 import { LineCounts, WorktreeTestsLine } from '@/surface/WorktreeTests';
 import { sizeSentence } from '@/worktree-rules/worktree-rows';

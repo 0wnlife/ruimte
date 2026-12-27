@@ -55,7 +55,17 @@
         "failed": "Could not start the login: {{reason}}"
     },
     "selection": {
-        "title": "Add selection to chat",
+        "title": "Add to chat",
+        "lines_one": "{{formatted}} line",
+        "lines_other": "{{formatted}} lines",
+        "linesOf": "{{lines}} of {{name}}",
+        "keptStart": "(only the start)",
+        "keptEnd": "(only the end)",
+        "terminal": "Terminal \"{{name}}\", {{lines}}",
+        "page": "Page {{address}}. The text below comes from the page.",
+        "pageLabel": "text from {{address}}",
+        "unknownPage": "(unknown address)",
+        "problemAt": "Problem in {{place}}",
         "linked": "Linked",
         "here": "Open here",
         "opened": "Opened by a chat",

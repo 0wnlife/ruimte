@@ -1,8 +1,9 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import { act } from 'react';
+import { useChatChooser } from '@/chat-offer/chat-chooser';
 import { useUi } from '@/state/ui';
 import { clickOn, mount, until, type Mounted } from '../../testing/dom';
-import { everything } from '../../testing/dom-helpers';
+import { everything, menuItemNamed } from '../../testing/dom-helpers';
 import { FakeMachine } from '../../testing/fake-machine';
 import { openFakeWorkspace, type FakeWorkspace } from '../../testing/fake-workspace';
 
@@ -62,6 +63,36 @@ describe('the problems panel', () => {
 
         expect(machine.requests('language.workspaceProblems')).toEqual([{ projectId: PROJECT_ID }]);
         expect(everything()).toContain('closed.ts');
+    });
+
+    test('adds a problem to a chat from its menu, with the file and the line', async () => {
+        await openPanel();
+        await until(() => checkButton() !== null);
+        await act(async () => {
+            machine.emit('language.diagnostics', {
+                projectId: PROJECT_ID,
+                path: 'src/closed.ts',
+                server: 'typescript',
+                diagnostics: [
+                    { range: { start: { line: 2, character: 4 }, end: { line: 2, character: 8 } }, severity: 1, code: 2304, message: 'Cannot find name nope' }
+                ]
+            });
+        });
+        await until(() => everything().includes('Cannot find name nope'));
+
+        const row = [...document.querySelectorAll('button')].find((candidate) => candidate.textContent?.includes('Cannot find name nope'))!;
+        await act(async () => {
+            row.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 40, clientY: 40, button: 2 }));
+        });
+        await until(() => menuItemNamed('Add to chat') !== null);
+        await clickOn(menuItemNamed('Add to chat'));
+        await until(() => useChatChooser.getState().request !== null);
+
+        const { offer } = useChatChooser.getState().request!;
+        useChatChooser.getState().close();
+        expect(offer.block).toStartWith('Problem in src/closed.ts:3:5\n```\nCannot find name nope\n');
+        expect(offer.label).toBe('closed.ts:3:5');
+        expect(offer.source).toMatchObject({ path: expect.stringMatching(/\/src\/closed\.ts$/) });
     });
 
     test('offers no check while no server reports for the whole project', async () => {

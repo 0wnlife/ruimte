@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import { isApplePlatform } from '@adecore/ui';
 import type { ProjectCanvasView, ProjectNode } from '@ruimte/contracts';
 import { act } from 'react';
+import { useChatChooser } from '@/chat-offer/chat-chooser';
 import { canvasOfNode } from '@/state/canvas';
 import { endpointKey } from '@/state/keys';
 import { useServers } from '@/state/server';
@@ -10,7 +11,7 @@ import { useToasts } from '@/state/toasts';
 import { TransportError } from '@/transport-api/transport';
 import { windowWorkspace } from '@/workspace/window';
 import { clickOn, mount, pressKey, until, type Mounted } from '../../testing/dom';
-import { buttonWithText, installDesktop, removeDesktop } from '../../testing/dom-helpers';
+import { buttonWithText, installDesktop, menuItemNamed, removeDesktop } from '../../testing/dom-helpers';
 import { FakeMachine } from '../../testing/fake-machine';
 import { openFakeWorkspace, type FakeWorkspace } from '../../testing/fake-workspace';
 
@@ -61,6 +62,40 @@ describe('a command the machine holds for a terminal node', () => {
 
         await until(() => useToasts.getState().toasts.some((toast) => toast.description === 'The approval could not be written'));
         expect(page.host.textContent).toContain('Run npm run dev?');
+    });
+});
+
+describe('the menu of a terminal node', () => {
+    afterEach(() => useChatChooser.getState().close());
+
+    async function openMenu(): Promise<HTMLElement> {
+        const body = page.host.querySelector(`[data-node-id="${SHELL.id}"] .bg-term-bg`)!;
+        await act(async () => {
+            body.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 40, clientY: 40, button: 2 }));
+        });
+        await until(() => menuItemNamed('Add to chat') !== null);
+
+        return menuItemNamed('Add to chat')!;
+    }
+
+    test('adds the selection to a chat with the name of the terminal, and nothing while none is selected', async () => {
+        expect((await openMenu()).getAttribute('aria-disabled')).toBe('true');
+        await pressKey(menuItemNamed('Add to chat')!, 'Escape');
+        await until(() => menuItemNamed('Add to chat') === null);
+
+        await act(async () => machine.emit('session.output', { sessionId: SHELL.id, data: '\x1b[31merror\x1b[0m: port in use\r\nat server.ts:3' }));
+        await openMenu();
+        await clickOn(menuItemNamed('Select all'));
+        await until(() => menuItemNamed('Add to chat') === null);
+        await clickOn(await openMenu());
+
+        await until(() => useChatChooser.getState().request !== null);
+        expect(useChatChooser.getState().request?.offer).toMatchObject({
+            block: 'Terminal "Shell", 2 lines\n```\nerror: port in use\nat server.ts:3\n```',
+            label: '2 lines of Shell',
+            source: { nodeId: SHELL.id }
+        });
+        expect(machine.requests('session.write')).toEqual([]);
     });
 });
 

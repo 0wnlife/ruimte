@@ -192,6 +192,27 @@ export class SessionClient {
         }
     }
 
+    /*
+     * The screen of a session that has ended, without staying attached. A renderer may be drawing the same session: a
+     * running one would lose the output this snapshot takes along, and one that ended has none left.
+     */
+    async readEnded(nodeId: string): Promise<SessionAttachResult> {
+        if (this.disposed || this.transport.status !== 'open') {
+            throw disconnected();
+        }
+
+        const attachment = this.attachment(nodeId);
+        const holder = Symbol();
+        attachment.followers.add(holder);
+
+        try {
+            return await this.requestAttachment(nodeId, attachment, { sessionId: nodeId, follow: true });
+        } finally {
+            attachment.followers.delete(holder);
+            void this.releaseUnused(nodeId, attachment);
+        }
+    }
+
     async detach(nodeId: string): Promise<void> {
         this.mounted.delete(nodeId);
         const attachment = this.attachments.get(nodeId);

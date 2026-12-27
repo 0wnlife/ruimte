@@ -6,6 +6,8 @@ import { Eye, Play, RotateCw } from 'lucide-react';
 import { useEffect, useRef, useState, type RefObject } from 'react';
 import { useTranslation } from 'react-i18next';
 import { clearTerminalAction, restartTerminalAction, resumeTerminalAgentAction } from '@/action-port/person-actions';
+import { linesLabel, oneLine, outsideBlock, sourceOfHost } from '@/chat-offer/outside-text';
+import { offerSelection } from '@/chat-offer/selection-to-chat';
 import { lastScreenOf, registerTerminal } from '@/clients/terminal/registry';
 import { TerminalDictation } from '@/dictation/TerminalDictation';
 import { nodeInfoOf } from '@/extensions/slots';
@@ -165,6 +167,28 @@ export function TerminalBody({ id, focused }: { id: string; focused: boolean }) 
         viewRef.current?.focus();
     };
 
+    const addToChat = (text: string, at: { x: number; y: number }): void => {
+        const host = readNodeHost(id);
+        const folder = host?.cwd ?? useProject.getState().current?.folder;
+
+        if (host === null || folder === undefined) {
+            return;
+        }
+
+        const name = oneLine(host.title);
+        const lines = linesLabel(text);
+
+        offerSelection(
+            {
+                block: outsideBlock(i18next.t('chat:selection.terminal', { name, lines }), text, 'end'),
+                label: i18next.t('chat:selection.linesOf', { lines, name }),
+                source: sourceOfHost(id, folder),
+                returnFocus: () => viewRef.current?.focus()
+            },
+            at
+        );
+    };
+
     return (
         <ContextMenu.Root
             onOpenChange={(open) => {
@@ -233,7 +257,7 @@ export function TerminalBody({ id, focused }: { id: string; focused: boolean }) 
                         <ContextMenu.Separator />
                     </>
                 )}
-                <TerminalMenuItems view={viewRef} selected={selected} onClear={() => clearTerminalAction(id)} />
+                <TerminalMenuItems view={viewRef} selected={selected} onClear={() => clearTerminalAction(id)} onAddToChat={addToChat} />
                 <SlotMenuItems place="terminalMenu" context={{ node: nodeInfoOf(id) }} />
             </ContextMenu.Popup>
             {/* Outside the trigger, so a right click in the field is the field's own menu and not the terminal's. */}

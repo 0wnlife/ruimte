@@ -3,6 +3,7 @@ import type { LaunchStatus } from '@ruimte/contracts';
 import i18next from 'i18next';
 import { mayNotify, raiseNotification } from '@/attention/system-notification';
 import { nameOfLaunch, projectOnScreen, showLaunchOutput, startLaunch } from '@/launches/actions';
+import { offerFailedLaunch } from '@/launches/launch-to-chat';
 import { useLaunches } from '@/launches/state';
 import { endpointKey } from '@/state/keys';
 import { defaultProjectStore } from '@/state/project';
@@ -23,6 +24,10 @@ export function readLaunches(endpointId: string, projectId: string): void {
 
 const FAILED_TOAST = 'launch-failed:';
 
+function failedToastId(endpointId: string, status: LaunchStatus): string {
+    return `${FAILED_TOAST}${endpointId}:${status.projectId}:${status.launchId}`;
+}
+
 /* The failure notification of each launch, closed before the next failure of that launch raises its own. */
 const failureNotifications = new Map<string, Notification>();
 
@@ -39,7 +44,7 @@ function announceFailure(endpointId: string, previous: LaunchStatus | undefined,
         code: status.exitCode ?? '?',
         duration: formatDuration((status.endedAt ?? Date.now()) - status.startedAt)
     });
-    const id = `${FAILED_TOAST}${endpointId}:${status.projectId}:${status.launchId}`;
+    const id = failedToastId(endpointId, status);
     const show = (): void => showLaunchOutput(status.launchId, owner);
     const again = (): void => {
         useToasts.getState().dismiss(id);
@@ -52,7 +57,12 @@ function announceFailure(endpointId: string, previous: LaunchStatus | undefined,
         description,
         actions: [
             { label: i18next.t('launches:showOutput'), run: show },
-            { label: i18next.t('launches:failed.again'), run: again }
+            { label: i18next.t('launches:failed.again'), run: again },
+            // The toasts stand in the bottom right corner, and the menu opens from there.
+            {
+                label: i18next.t('chat:selection.title'),
+                run: () => void offerFailedLaunch(owner, status, { x: window.innerWidth - 16, y: window.innerHeight - 16 })
+            }
         ]
     });
     if (document.hasFocus() || !mayNotify()) {
@@ -92,6 +102,12 @@ export function startLaunchWatch(): () => void {
             link.on('launch.status', (status) => {
                 const previous = useLaunches.getState().statuses[endpointKey(endpointId, status.projectId)]?.[status.launchId];
                 useLaunches.getState().setStatus(endpointId, status);
+
+                if (status.state !== 'exited') {
+                    // It runs again, so the output and the restart the toast offers are of a run that is gone.
+                    useToasts.getState().dismiss(failedToastId(endpointId, status));
+                }
+
                 announceFailure(endpointId, previous, status);
             }),
             link.on('launches.changed', (payload) => useLaunches.getState().setDocument(endpointId, payload.projectId, payload.document))

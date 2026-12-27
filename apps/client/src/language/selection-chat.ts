@@ -4,7 +4,7 @@ import { inlineRangeOf, lineSpanOf, type Problem } from '@adecore/editor-react/m
 import { fileUriToPath } from '@adecore/lsp';
 import { storedPathOf, type AgentKind } from '@ruimte/contracts';
 import i18next from 'i18next';
-import { lineRangeLabel, offerSelection, selectionBlock, startLinkedChatOrTell, type SelectionOffer } from '@/language/selection-to-chat';
+import { lineRangeLabel, offerSelection, selectionBlock, startLinkedChatOrTell, type SelectionOffer } from '@/chat-offer/selection-to-chat';
 import { basenameOf } from '@/paths/file-path';
 import { useProject } from '@/state/project';
 import { keyOf } from '@/surface/shortcut-overrides';
@@ -24,7 +24,7 @@ export class SelectionChatFeature {
     constructor(language: EditorLanguage) {
         this.language = language;
         language.onDispose(
-            language.onServedKey((event) => {
+            language.onKey((event) => {
                 if (!isShortcut(keyOf('selectionToChat'), event)) {
                     return false;
                 }
