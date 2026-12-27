@@ -41,6 +41,7 @@ pathIgnorePatterns = [
     "apps/server/src/peer/worker/peer-chat-start.test.ts",
     "apps/server/src/plans/plans.test.ts",
     "apps/server/src/peer/giver/start-remote-agent.test.ts",
+    "apps/server/src/search/project-search.test.ts",
     "apps/server/src/tasks/cross-project.test.ts",
     "apps/server/src/tasks/give-task.test.ts",
     "apps/server/src/tasks/hidden-agents.test.ts",

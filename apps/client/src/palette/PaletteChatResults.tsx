@@ -7,8 +7,13 @@ import type { PaletteRow } from '@/palette/palette-entries';
 
 export type ChatRow = PaletteRow & ({ hit: ChatSearchHit; session?: undefined } | { hit?: undefined; session: ChatExternalSession });
 
-function Snippet({ hit }: { hit: ChatSearchHit }) {
+export function Snippet({ hit }: { hit: Pick<ChatSearchHit, 'snippet' | 'matchStart' | 'matchLength'> }) {
     const end = hit.matchStart + hit.matchLength;
+
+    if (hit.matchLength === 0) {
+        return hit.snippet;
+    }
+
     return (
         <>
             {hit.snippet.slice(0, hit.matchStart)}
@@ -31,7 +36,9 @@ function HitItem({ row, hit, onRun }: { row: ChatRow; hit: ChatSearchHit; onRun(
     );
 }
 
-function ExternalItem({ row, session, onRun }: { row: ChatRow; session: ChatExternalSession; onRun(row: ChatRow): void }) {
+export type ExternalRow = PaletteRow & { session: ChatExternalSession };
+
+export function ExternalItem<Row extends PaletteRow>({ row, session, onRun }: { row: Row; session: ChatExternalSession; onRun(row: Row): void }) {
     const { t } = useTranslation('shell');
     return (
         <CommandPalette.Item

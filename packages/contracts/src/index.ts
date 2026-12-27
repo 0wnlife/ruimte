@@ -35,6 +35,7 @@ import { PEER_REQUEST_SCHEMAS, PEER_EVENT_SCHEMAS } from './peer.ts';
 import { PLAN_HOST_REQUEST_SCHEMAS, PLAN_HOST_EVENT_SCHEMAS } from './plan-host.ts';
 import { PORT_REQUEST_SCHEMAS, PORT_EVENT_SCHEMAS } from './port.ts';
 import { PROCESSES_REQUEST_SCHEMAS, PROCESSES_EVENT_SCHEMAS } from './processes.ts';
+import { PROJECT_SEARCH_REQUEST_SCHEMAS } from './project-search.ts';
 import { PROJECT_SIDEBAR_REQUEST_SCHEMAS, PROJECT_SIDEBAR_EVENT_SCHEMAS } from './project-sidebar.ts';
 import { PROJECT_REQUEST_SCHEMAS, PROJECT_EVENT_SCHEMAS } from './project.ts';
 import { PROVENANCE_REQUEST_SCHEMAS, PROVENANCE_EVENT_SCHEMAS } from './provenance.ts';
@@ -154,6 +155,7 @@ export * from './provenance.ts';
 export * from './reach.ts';
 export * from './project.ts';
 export * from './project-flags.ts';
+export * from './project-search.ts';
 export * from './project-sidebar.ts';
 export * from './project-migrate.ts';
 export * from './project-split.ts';
@@ -218,6 +220,7 @@ export const REQUEST_SCHEMAS = {
     ...RUIMTE_AGENT_REQUEST_SCHEMAS,
     ...CHAT_IMAGE_REQUEST_SCHEMAS,
     ...CHAT_SEARCH_REQUEST_SCHEMAS,
+    ...PROJECT_SEARCH_REQUEST_SCHEMAS,
     ...CHAT_HANDOFF_REQUEST_SCHEMAS,
     ...CHAT_MOVE_REQUEST_SCHEMAS,
     ...AGENT_SERVER_REQUEST_SCHEMAS,

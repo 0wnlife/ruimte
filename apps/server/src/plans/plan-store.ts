@@ -57,6 +57,11 @@ export class PlanStore implements ChatSidecar {
         return isPlanFileName(name);
     }
 
+    /* The file the plans of a chat are in, whether or not it has any. */
+    pathOf(chatId: string): string {
+        return join(this.dir, planFileName(chatId));
+    }
+
     /* Every connection hears every plan, since a chat's pill shows whether or not anyone attached the chat. */
     subscribe(clientId: string, sink: SessionSink): () => void {
         return this.sinks.subscribe(clientId, sink);

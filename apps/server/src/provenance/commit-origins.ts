@@ -1,8 +1,8 @@
-import { basename, dirname, join } from 'node:path';
+import { join } from 'node:path';
 import type { AgentEvent } from '@adecore/agents/host';
 import { type AgentKind, type ChatToolItem, type ChatTurnItem, PROVENANCE_LIMITS, type ProvenanceCommit, type ProvenanceCommitChat } from '@ruimte/contracts';
 import { ClientSinks } from '../client-sinks.ts';
-import { realOrSelf } from '../disk/real-path.ts';
+import { realOfNearest } from '../disk/real-path.ts';
 import { errorText } from '../error-text.ts';
 import { verifyRev } from '../git/run.ts';
 import type { MergedWorktree, MergeNotes } from '../git/worktree-merge.ts';
@@ -123,6 +123,20 @@ export class CommitOrigins implements MergeNotes {
                 return now === null ? { ...chat, deleted: true } : { ...chat, title: now.title || chat.title };
             })
         }));
+    }
+
+    /* The chats these commits came from for certain, as the register names them; no chat is opened for it, so a search may ask as it is typed. */
+    async certainChats(cwd: string, hashes: readonly string[]): Promise<Map<string, ChatOrigin[]>> {
+        const checkout = await this.options.checkoutOf(cwd);
+        const known = checkout === null ? null : await this.register.peek(checkout.main);
+
+        return new Map(
+            hashes.flatMap((hash) => {
+                const chats = known?.get(hash)?.chats.filter((chat) => chat.certain) ?? [];
+
+                return chats.length === 0 ? [] : [[hash, chats] as const];
+            })
+        );
     }
 
     /* Reads who wrote what a commit of the git panel is about to hold. */
@@ -451,9 +465,9 @@ async function wroteAll(root: string, hash: string, written: ReadonlyMap<string,
     return files.length > 0 && files.every((file) => Math.floor((written.get(join(root, file)) ?? Infinity) / 1000) <= made.at);
 }
 
-/* Git names its root with every link resolved, while a tool names a file as the project was opened. */
+/* Git names its root with every link resolved, while a tool names a file as the project was opened. A file the commit deleted may have taken its folder along. */
 async function realFiles(written: ReadonlyMap<string, number>): Promise<Map<string, number>> {
-    return new Map(await Promise.all([...written].map(async ([path, at]) => [join(await realOrSelf(dirname(path)), basename(path)), at] as const)));
+    return new Map(await Promise.all([...written].map(async ([path, at]) => [await realOfNearest(path), at] as const)));
 }
 
 /* Chats that are known for certain keep a commit; without one it is the owner's, with the turn a guess had for them. */

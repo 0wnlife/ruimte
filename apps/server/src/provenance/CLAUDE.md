@@ -8,7 +8,7 @@
 - A run from the checkpoint alone is `via: 'checkpoint'`, a guess. When HEAD moved in a turn, a touched file gets such a run only if it differs from the new HEAD, and an unreadable move claims nothing. A run noted over a checkpoint that already differed from the turn's starting HEAD is not dropped against HEAD at note time.
 - Provenance ends where git blame begins: a line HEAD holds unchanged is dropped, whoever wrote it. Never keep a run to show it next to a commit.
 - A run is a place, mapped through every change by line hashes, one id across its pieces. Replaced lines lose their run.
-- Only files inside the project folder count, and every request is held to that folder and `MachineHome`. A worktree chat's files are not the project's.
+- Only files inside the project folder count, and every request is held to that folder and `MachineHome`. A written path is compared on its real path and kept under the folder as the project was opened, since a CLI may report the real path of a project opened through a symlink. A write through a symlink in the project belongs to the file it leads to, and to nothing when that is outside. A worktree chat's files are not the project's.
 - Bounds: runs past 30 days, gone files and forgotten projects (`forget`) are dropped; 300 records per project, 500 runs per file; `before` up to 200 lines or 16 KB, left out above that, never cut.
 - Nothing here changes a file or schedules work on a clock.
 

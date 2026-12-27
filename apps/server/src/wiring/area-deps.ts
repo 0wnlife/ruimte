@@ -33,6 +33,7 @@ import { realTimers } from '../timers.ts';
 import { VERSION } from '../version.ts';
 import type { DaemonBundles } from './bundles.ts';
 import type { Later } from './later.ts';
+import { projectSearch } from './project-search.ts';
 import type { DaemonRuntime } from './runtime.ts';
 
 /* What the list of areas is made of: every bundle but the clients, which exist only once the areas do, and what the daemon read before them. */
@@ -161,7 +162,8 @@ export function chatImageDeps({ projects, agents, machine }: AreaInput): ChatIma
     };
 }
 
-export function chatSearchDeps({ projects, agents, providers, sessionFs }: AreaInput): ChatSearchDeps {
+export function chatSearchDeps(input: AreaInput): ChatSearchDeps {
+    const { projects, agents, providers, sessionFs } = input;
     const store = projects.store;
     const { chats } = agents;
     const holds = async (clientId: string, projectId: string): Promise<boolean> => {
@@ -170,6 +172,7 @@ export function chatSearchDeps({ projects, agents, providers, sessionFs }: AreaI
     };
 
     return {
+        project: projectSearch(input, holds),
         search: new ProjectChatSearch({
             holds,
             // The same rule holdsProject applies: a chat id written into this project's file may be another project's chat.

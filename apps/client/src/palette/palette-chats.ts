@@ -116,7 +116,7 @@ export function useChatSearch(projectId: string | null, query: string): ChatSear
     return chatSearchState(answer, projectId, query);
 }
 
-export function openChatHit(endpointId: string, hit: ChatSearchHit): void {
+export function openChatHit(endpointId: string, hit: Pick<ChatSearchHit, 'chatId' | 'itemId'>): void {
     focusChat(hit.chatId);
     jumpToTimelineItem(endpointKey(endpointId, hit.chatId), hit.itemId, {
         flash: true,

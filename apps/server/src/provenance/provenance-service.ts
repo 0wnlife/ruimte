@@ -18,7 +18,7 @@ import {
     type ProvenanceRun
 } from '@ruimte/contracts';
 import { ClientSinks } from '../client-sinks.ts';
-import { realOrSelf } from '../disk/real-path.ts';
+import { realOfNearest, realOrSelf } from '../disk/real-path.ts';
 import { errorText } from '../error-text.ts';
 import { repositoryRoot } from '../git/run.ts';
 import { mapLimited } from '../map-limited.ts';
@@ -38,9 +38,19 @@ import {
     type FileRecord,
     type WriteSignature
 } from './runs.ts';
-import { toolWrites } from './tool-writes.ts';
+import { toolWrites, type ToolWrite } from './tool-writes.ts';
 
 class ProvenanceError extends CodedError<'forbidden'> {}
+
+/*
+ * The file a path leads to, spelled from the folder the project was opened as; null when it is outside that folder. An
+ * agent may report the real path of a project opened through a symlink, and a symlink in the project may lead out of it.
+ */
+async function pathInProject(folder: string, path: string): Promise<string | null> {
+    const [realFolder, real] = await Promise.all([realOrSelf(folder), realOfNearest(path)]);
+
+    return isWithin(realFolder, real) ? join(folder, relative(realFolder, real)) : null;
+}
 
 /* Runs older than this are dropped; whoever wrote the lines is in the history of the checkout by then. */
 const MAX_AGE_MS = 30 * 24 * 60 * 60 * 1000;
@@ -156,6 +166,7 @@ export class ProvenanceService {
     private readonly repositoryOf: (directory: string) => Promise<string | null>;
     private readonly sinks = new ClientSinks();
     private readonly writes = new KeyedSerializer();
+    private readonly arrivals = new KeyedSerializer();
     private readonly pending = new Set<Promise<unknown>>();
     private readonly seenTools = new Set<string>();
     private readonly seenTurns = new Set<string>();
@@ -185,7 +196,7 @@ export class ProvenanceService {
         if (item.kind === 'tool') {
             this.toolItem(chatId, item);
         } else if (item.kind === 'turn') {
-            this.turnItem(chatId, item);
+            this.arrive(chatId, () => this.turnItem(chatId, item));
         }
     }
 
@@ -343,11 +354,39 @@ export class ProvenanceService {
         if (place === null || chat === null) {
             return;
         }
-        const writes = toolWrites(item, chat.cwd).filter((write) => isWithin(place.folder, write.path));
+        const { turnId } = item;
+        const reported = toolWrites(item, chat.cwd);
+        if (reported.length === 0) {
+            return;
+        }
+        this.arrive(chatId, async () => {
+            const writes: ToolWrite[] = [];
+            for (const write of reported) {
+                const path = await pathInProject(place.folder, write.path);
+                if (path !== null) {
+                    writes.push({ ...write, path });
+                }
+            }
+            this.noteWrites(chatId, item, turnId, place, chat, writes);
+        });
+    }
+
+    /* Runs what the events of one chat ask for in the order they came, since finding where a write landed takes a moment. */
+    private arrive(chatId: string, work: () => void | Promise<void>): void {
+        void this.track(this.arrivals.run(chatId, async () => work())).catch((e: unknown) => this.fail(`what chat ${chatId} did`, e));
+    }
+
+    private noteWrites(
+        chatId: string,
+        item: ChatToolItem,
+        turnId: string,
+        place: { projectId: string },
+        chat: ProvenanceChat,
+        writes: readonly ToolWrite[]
+    ): void {
         if (writes.length === 0 || !remember(this.seenTools, `${chatId}\0${item.toolUseId}\0${item.state}`)) {
             return;
         }
-        const { turnId } = item;
         const turn = this.touched.get(`${chatId}\0${turnId}`) ?? { projectId: place.projectId, chatId, turnId, paths: new Set<string>() };
         this.touched.set(`${chatId}\0${turnId}`, turn);
         for (const write of writes) {
@@ -402,13 +441,11 @@ export class ProvenanceService {
                 if (top === null) {
                     return;
                 }
-                const [claimable, root, folder] = await Promise.all([this.unmoved(top, chat, turnId, files), realOrSelf(top), realOrSelf(place.folder)]);
-                for (const file of claimable) {
-                    const real = join(root, file);
-                    if (!isWithin(folder, real)) {
+                for (const file of await this.unmoved(top, chat, turnId, files)) {
+                    const path = await pathInProject(place.folder, join(top, file));
+                    if (path === null) {
                         continue;
                     }
-                    const path = join(place.folder, relative(folder, real));
                     const job: Job = { projectId: place.projectId, path, chatId, turnId, chat, via: 'checkpoint', signature: { all: true, blocks: [] } };
                     await this.queue(place.projectId, path, async () => {
                         if (await this.record(job)) {
