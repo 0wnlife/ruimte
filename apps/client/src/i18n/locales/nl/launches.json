@@ -43,6 +43,13 @@
         "description": "Exitcode {{code}} na {{duration}}",
         "again": "Herstarten"
     },
+    "toChat": {
+        "origin": "Launch \"{{name}}\", {{lines}}",
+        "ended": "Launch \"{{name}}\", exitcode {{code}} na {{duration}}, {{lines}}",
+        "lastLines_one": "laatste {{formatted}} regel",
+        "lastLines_other": "laatste {{formatted}} regels",
+        "failed": "Kon de output van {{name}} niet lezen"
+    },
     "startFailed": "Kon {{name}} niet starten",
     "stopFailed": "Kon {{name}} niet stoppen",
     "panel": {

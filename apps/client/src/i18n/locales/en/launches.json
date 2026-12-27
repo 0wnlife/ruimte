@@ -43,6 +43,13 @@
         "description": "Exit code {{code}} after {{duration}}",
         "again": "Restart"
     },
+    "toChat": {
+        "origin": "Launch \"{{name}}\", {{lines}}",
+        "ended": "Launch \"{{name}}\", exit code {{code}} after {{duration}}, {{lines}}",
+        "lastLines_one": "last {{formatted}} line",
+        "lastLines_other": "last {{formatted}} lines",
+        "failed": "Could not read the output of {{name}}"
+    },
     "startFailed": "Could not launch {{name}}",
     "stopFailed": "Could not stop {{name}}",
     "panel": {

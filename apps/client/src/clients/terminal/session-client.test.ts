@@ -498,6 +498,21 @@ describe('SessionClient', () => {
         expect(transport.of('agent.resume')).toHaveLength(1);
     });
 
+    test('reading a session that ended lets go of it again, and never of one a node draws', async () => {
+        const { transport, client } = setup();
+
+        expect(await client.readEnded('launch')).toMatchObject({ screen: 'screen', cols: 80, rows: 24 });
+        await flush();
+        expect(transport.of('session.attach').map((call) => call.payload)).toEqual([{ sessionId: 'launch', follow: true }]);
+        expect(transport.of('session.detach').map((call) => call.payload)).toEqual([{ sessionId: 'launch' }]);
+
+        await client.open('drawn', { follow: true }, { cols: 80, rows: 24 });
+        await client.readEnded('drawn');
+        await flush();
+        expect(client.isMounted('drawn')).toBe(true);
+        expect(transport.of('session.detach')).toHaveLength(1);
+    });
+
     test('open rethrows errors that are not about the connection', async () => {
         const { transport, client } = setup();
         transport.request = () => Promise.reject(new TransportError('spawn-failed', 'no shell'));

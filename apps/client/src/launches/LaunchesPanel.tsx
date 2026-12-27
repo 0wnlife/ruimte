@@ -1,9 +1,10 @@
 import type { TerminalViewHandle } from '@adecore/terminal';
-import { Button, ButtonGroup, ContextMenu, copyText, Icon, Menu, PanelEmpty, useNow, messageOf } from '@adecore/ui';
+import { Button, ButtonGroup, ContextMenu, copyText, Icon, IconButton, Menu, PanelEmpty, useNow, messageOf } from '@adecore/ui';
 import { formatAgo, formatDuration } from '@adecore/ui/format';
+import type { LaunchStatus } from '@ruimte/contracts';
 import clsx from 'clsx';
 import i18next from 'i18next';
-import { ChevronDown, Copy, ExternalLink, Link, Play, Plus, Smartphone } from 'lucide-react';
+import { ChevronDown, Copy, ExternalLink, Link, MessageSquarePlus, Play, Plus, Smartphone } from 'lucide-react';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useDeviceList } from '@/clients/devices/state';
@@ -11,6 +12,7 @@ import { useProjectRepos } from '@/controllers/git-repos';
 import type { Translate } from '@/i18n/translate';
 import { openLaunchAddress, showLaunchDevice, startLaunch } from '@/launches/actions';
 import { deviceTargetOf, matchLaunchDevice, type DeviceTarget } from '@/launches/device-target';
+import { offerFailedLaunch, offerLaunchSelection } from '@/launches/launch-to-chat';
 import { LaunchMenu } from '@/launches/LaunchChip';
 import { LaunchButtons, LaunchStatusIcon } from '@/launches/LaunchControls';
 import { chosenLaunch, othersOf, outputOf, shortAddress, type LaunchView } from '@/launches/model';
@@ -86,15 +88,16 @@ export function LaunchesPanel() {
 
     return (
         <div className="flex min-h-0 grow flex-col">
-            {view !== null && <LaunchPicker view={view} />}
+            {view !== null && <LaunchPicker view={view} failed={output?.phase === 'failed' ? output.status : null} />}
             {output === null ? null : <LaunchOutput view={output} />}
         </div>
     );
 }
 
-/* The chosen launch with its buttons, in the panel's header; the others are one click away in the same menu as the chip's. */
-function LaunchPicker({ view }: { view: LaunchView }) {
-    const { t } = useTranslation('launches');
+/* The chosen launch with its buttons, in the panel's header, and the run that failed when the output shows one; the others are one click away in the same menu as the chip's. */
+function LaunchPicker({ view, failed }: { view: LaunchView; failed: LaunchStatus | null }) {
+    const { t } = useTranslation(['launches', 'chat']);
+    const endpointId = useEndpointId();
     const now = useNow(1_000);
     const { folder, views } = useProjectLaunches();
     const { repos } = useProjectRepos(folder);
@@ -126,6 +129,19 @@ function LaunchPicker({ view }: { view: LaunchView }) {
                 </Menu.Popup>
             </Menu.Root>
             <PanelHeaderActions>
+                {failed !== null && (
+                    <ButtonGroup>
+                        <IconButton
+                            icon={MessageSquarePlus}
+                            size="xs"
+                            label={t('chat:selection.title')}
+                            onClick={(event) => {
+                                const { left, bottom } = event.currentTarget.getBoundingClientRect();
+                                void offerFailedLaunch({ endpointId, projectId: failed.projectId }, failed, { x: left, y: bottom });
+                            }}
+                        />
+                    </ButtonGroup>
+                )}
                 <ButtonGroup>
                     <LaunchButtons view={view} />
                 </ButtonGroup>
@@ -264,13 +280,14 @@ function LaunchOutput({ view }: { view: LaunchView }) {
                 </PanelEmpty>
             ) : (
                 // A start makes a fresh session under the same id, so a new start time mounts a fresh terminal.
-                <LaunchTerminal key={`${status.sessionId}:${status.startedAt}`} sessionId={status.sessionId} />
+                <LaunchTerminal key={`${status.sessionId}:${status.startedAt}`} status={status} />
             )}
         </div>
     );
 }
 
-function LaunchTerminal({ sessionId }: { sessionId: string }) {
+function LaunchTerminal({ status }: { status: LaunchStatus }) {
+    const { sessionId, projectId } = status;
     const viewRef = useRef<TerminalViewHandle>(null);
     const [failure, setFailure] = useState<string | null>(null);
     const fontSize = useSettings((s) => s.fontSize);
@@ -313,7 +330,11 @@ function LaunchTerminal({ sessionId }: { sessionId: string }) {
     }, [sessions, sessionId]);
 
     return (
-        <TerminalMenu view={viewRef} className="relative min-h-0 grow bg-term-bg">
+        <TerminalMenu
+            view={viewRef}
+            className="relative min-h-0 grow bg-term-bg"
+            onAddToChat={(text, at) => offerLaunchSelection({ endpointId, projectId }, status, text, at, () => viewRef.current?.focus())}
+        >
             {sessions && (
                 <MachineTerminal
                     ref={viewRef}
