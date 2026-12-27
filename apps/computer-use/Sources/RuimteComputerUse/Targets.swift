@@ -4,6 +4,9 @@ import ComputerUseCore
 
 @MainActor
 enum Targets {
+    /// Twice the largest size Ruimte draws one at.
+    private static let iconPixels = 64
+
     static func regularApps() -> [NSRunningApplication] {
         NSWorkspace.shared.runningApplications.filter { $0.activationPolicy == .regular && !$0.isTerminated }
     }
@@ -75,6 +78,16 @@ enum Targets {
             entry["bundleId"] = bundleIdentifier
         }
         return entry
+    }
+
+    /// The icon of an installed app as a PNG of `iconPixels`; nil when no app has that bundle id.
+    static func icon(of bundleIdentifier: String) -> Data? {
+        guard let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleIdentifier) else {
+            return nil
+        }
+        var box = CGRect(x: 0, y: 0, width: iconPixels, height: iconPixels)
+        let image = NSWorkspace.shared.icon(forFile: url.path).cgImage(forProposedRect: &box, context: nil, hints: nil)
+        return image.flatMap(PNG.data)
     }
 
     static func frontmostPid() -> pid_t? {

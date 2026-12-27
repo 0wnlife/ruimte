@@ -152,8 +152,11 @@ struct SessionControlTests {
         control.pause(at: 1)
         #expect(!SessionAction.pause.applies(to: control))
         #expect(SessionAction.resume.applies(to: control))
+        #expect(SessionAction.takeOver.applies(to: control))
         control.resume(at: 2)
+        #expect(SessionAction.takeOver.applies(to: control))
         control.takeOver(at: 3)
+        #expect(!SessionAction.takeOver.applies(to: control))
         #expect(SessionAction.resume.applies(to: control))
         #expect(SessionAction.stop.applies(to: control))
     }

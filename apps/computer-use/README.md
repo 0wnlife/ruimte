@@ -70,6 +70,28 @@ The daemon tells the helper what it cannot see itself:
 
 `think`, `waiting`, `permission` and `error` start a session when none runs and are refused after a stop. `done` ends the session once its cursor faded; `"ends": true` makes any state do that after three seconds. `end` ends it at once, also paused or taken over, without the checkmark. Without a session, `done` and `end` answer `{"session": false, "shown": null}`.
 
+### The view in Ruimte
+
+`view` with `agent` and `width` answers how the window that agent works in looks now, for the card in its chat:
+
+```json
+{
+    "state": "live",
+    "image": "<base64 JPEG>",
+    "stamp": "9f2c...",
+    "width": 1020,
+    "height": 640,
+    "scale": 1,
+    "still": false,
+    "title": "Inbox",
+    "cursor": { "x": 0.42, "y": 0.31, "state": "click" }
+}
+```
+
+`cursor` is a fraction of the picture and absent while the cursor stands outside it. A caller that sends the last `stamp` as `since` gets no `image` when nothing changed. `scale` is how many pixels of the picture one point of the window takes. `still` says the app draws nothing new, as Chromium on a hidden Space. `state` is `none` without a window or a session and `locked` while the desktop is unavailable.
+
+Nothing is captured unless somebody asks. `view` goes past the queue of the agent and does not keep its session alive. `icon` with a bundle id as `app` answers the app's icon as a base64 PNG in `image`, or null.
+
 ## Grant the permissions
 
 Run `cu doctor`. It asks macOS for what is missing and opens System Settings.
@@ -248,6 +270,7 @@ In an AppKit trial on December 18, 2026, the sample app's counter advanced throu
 - While paused or taken over, every command that reads or operates an app is refused with `paused` or `taken-over`, and a running action is cancelled.
 - A take-over ends by itself once the person's mouse and keys rested 5 seconds, unless, behind their work, the operated app is in front. A pause lasts until they resume.
 - A stop cancels what runs and ends the session. Later commands get `stopped` until the next `cu state` or a `clear-stop`, which the daemon sends once it told its agents.
+- `take-over` on the socket is the button in Ruimte. It holds the session like a click in the window and brings that window to the person, on whatever Space it is. The app is then in front, so the agent gets it back once the person leaves it.
 - `pause`, `resume` and `stop` on the socket are the same items, for one `agent` or without it for all. They and `doctor` answer with `sessions`, each with its `agent`, `active`, `mode` and `stopped`, and with `stops`, which counts how often the person stopped all of them.
 
 ### The look

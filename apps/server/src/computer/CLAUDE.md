@@ -13,6 +13,8 @@
 - A pause or take-over makes calls wait within the same budget, then refuse with `paused` or `taken-over`. The helper hands a take-over back once the person rested 5 seconds (`SessionControl.handBackIfQuiet`), so a held call goes on. A cut-off action is never resent. A pause, take-over or stop is about one agent; ⌥Space, ⌥⎋ and a press without a node are about all. A stop tells the agent `stopped` once, drops its this-time grants, and then clears; a stop of all does so for every agent that called since computer use was turned on (`stops` in the helper's replies).
 - The daemon rechecks the turn and app grant at the socket write and before returning the result. Only the initial status check can launch a helper for an agent call, and it replaces a running one that knows no `sessions`, left over from an update. A missing helper ends the action.
 - A change in the helper's desktop token or availability retires the turn, sequence references and remembered trees. The token stays between daemon and helper. A reported desktop change never authorizes a retry.
+- The card in a chat asks for its picture (`computer.frame`), again after each answer and never pushed: the helper films only the window an agent has now, and only while somebody looks. The picture is never stored or logged. Equal asks share one answer, and one with `since` gets no bytes while nothing changed.
+- What the card says about each action the client reads from the stored tool calls (`apps/client/src/computer/actions.ts`). Typed text never shows there.
 - The tree an agent last saw lives in the daemon (`tree-diff.ts`) and also goes with the node or when computer use is turned off.
 
 ## Product rules

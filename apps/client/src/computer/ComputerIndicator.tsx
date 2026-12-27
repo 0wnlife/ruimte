@@ -1,17 +1,14 @@
-import { Icon, IconButton, Menu, messageOf } from '@adecore/ui';
-import type { ComputerControlAction } from '@ruimte/contracts';
+import { Icon, IconButton, Menu } from '@adecore/ui';
 import clsx from 'clsx';
-import i18next from 'i18next';
 import { Pause, Play, Square, type LucideIcon } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
-import { perform } from '@/action-port/perform';
-import { cursorColor, indicatorLook, useNodeComputerSession } from '@/computer/indicator';
+import { cursorColor, indicatorLook, useNodeComputerSession, type IndicatorAction } from '@/computer/indicator';
+import { pressComputer } from '@/computer/press';
 import { useEndpointId } from '@/state/current-endpoint';
 import { localEndpointLabel, useEndpointLabel } from '@/state/endpoints';
 import { useProject } from '@/state/project';
-import { useToasts } from '@/state/toasts';
 
-const ACTION_ICONS: Record<ComputerControlAction, LucideIcon> = {
+const ACTION_ICONS: Record<IndicatorAction, LucideIcon> = {
     pause: Pause,
     resume: Play,
     stop: Square
@@ -27,16 +24,6 @@ function CursorMark() {
             <path d="M4 3.5L20.5 10.5L13.5 13.5L10.5 20.5Z" fill="currentColor" stroke="currentColor" strokeWidth={2} strokeLinejoin="round" />
         </svg>
     );
-}
-
-function press(endpointId: string, nodeId: string, action: ComputerControlAction): void {
-    perform('computer.control', { endpointId, action, nodeId }).catch((error: unknown) => {
-        useToasts.getState().show({
-            kind: 'error',
-            title: i18next.t('computer:indicator.failed'),
-            description: messageOf(error)
-        });
-    });
 }
 
 /* In the header of the chat or terminal whose agent operates an app on the Mac right now; a click offers what the menu bar item on the Mac offers. */
@@ -63,7 +50,7 @@ export function ComputerIndicator({ nodeId }: { nodeId: string }) {
             </IconButton>
             <Menu.Popup align="end">
                 {look.actions.map((action) => (
-                    <Menu.Item key={action} onClick={() => press(endpointId, nodeId, action)}>
+                    <Menu.Item key={action} onClick={() => pressComputer(endpointId, nodeId, action)}>
                         <Icon icon={ACTION_ICONS[action]} size={14} />
                         {t(`indicator.${action}`)}
                     </Menu.Item>

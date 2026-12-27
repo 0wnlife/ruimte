@@ -43,7 +43,18 @@ export const ComputerUseStatusSchema = z.object({
         )
         .optional(),
     // The chats and terminals whose agents wait for an app another acts in; absent when none does.
-    waiting: z.array(z.string()).optional()
+    waiting: z.array(z.string()).optional(),
+    // The same wait with the app and who has it; absent when none waits and from a machine that names only the waiters.
+    waitingFor: z
+        .array(
+            z.object({
+                nodeId: z.string(),
+                bundleId: z.string(),
+                // The agent that acts in the app, and the name of its chat; null between two holders.
+                holder: z.object({ nodeId: z.string(), title: z.string().nullable() }).nullable()
+            })
+        )
+        .optional()
 });
 export type ComputerUseStatus = z.infer<typeof ComputerUseStatusSchema>;
 
@@ -73,14 +84,59 @@ export const ComputerRequestGrantResultSchema = ComputerUseStatusSchema.extend({
 });
 export type ComputerRequestGrantResult = z.infer<typeof ComputerRequestGrantResultSchema>;
 
-/* The items of the helper's menu bar item, pressed by a person on the node of an agent at work. */
-export const ComputerControlActionSchema = z.enum(['pause', 'resume', 'stop']);
+/*
+ * What a person presses on the node of an agent at work: the items of the helper's menu bar item, and
+ * `takeOver`, which brings the agent's window to the person and came with `computer.frame`.
+ */
+export const ComputerControlActionSchema = z.enum(['pause', 'resume', 'stop', 'takeOver']);
 export type ComputerControlAction = z.infer<typeof ComputerControlActionSchema>;
 
 export const ComputerControlPayloadSchema = z.object({
     action: ComputerControlActionSchema,
     // The chat or terminal whose agent it is about; absent for every agent at work.
     nodeId: z.string().min(1).optional()
+});
+
+/* The window an agent works in, for the person who follows it in the chat. */
+export const ComputerFramePayloadSchema = z.object({
+    // The chat or terminal whose agent it is.
+    nodeId: z.string().min(1),
+    // How many pixels wide the picture may be.
+    width: z.number().int().min(1).max(4096),
+    // The `stamp` of the picture the client shows, so one that did not change is not sent again.
+    since: z.string().optional()
+});
+export type ComputerFramePayload = z.infer<typeof ComputerFramePayloadSchema>;
+
+export const ComputerPictureSchema = z.object({
+    // A JPEG as base64; null when it is still the one of `since`.
+    image: z.string().nullable(),
+    stamp: z.string(),
+    width: z.number(),
+    height: z.number(),
+    // How many of its pixels are one point of the window, so a close-up can show text at the size the app draws it.
+    scale: z.number(),
+    title: z.string().nullable(),
+    // The agent's cursor as fractions of the picture, with what it shows; null while it stands outside the window.
+    cursor: z.object({ x: z.number(), y: z.number(), state: z.string() }).nullable(),
+    // The app draws nothing new where its window is now, so the picture may be old.
+    still: z.boolean()
+});
+export type ComputerPicture = z.infer<typeof ComputerPictureSchema>;
+
+export const ComputerFrameSchema = z.object({
+    // The Mac is locked or another person is on it.
+    locked: z.boolean(),
+    // Null while the agent has no window.
+    picture: ComputerPictureSchema.nullable()
+});
+export type ComputerFrame = z.infer<typeof ComputerFrameSchema>;
+
+export const ComputerIconPayloadSchema = z.object({ bundleId: z.string().min(1).max(256) });
+
+export const ComputerIconResultSchema = z.object({
+    // A PNG as base64; null when the app is not installed or no helper runs.
+    image: z.string().nullable()
 });
 
 /*
@@ -177,6 +233,9 @@ export const COMPUTER_REQUEST_SCHEMAS = {
     // Quits the helper and starts it again, which is when macOS applies a Screen Recording grant.
     'computer.restart': { payload: EmptySchema, result: ComputerUseStatusSchema },
     'computer.control': { payload: ComputerControlPayloadSchema, result: ComputerUseStatusSchema },
+    // Asked again after each answer for as long as somebody looks, so nothing is captured for nobody.
+    'computer.frame': { payload: ComputerFramePayloadSchema, result: ComputerFrameSchema },
+    'computer.icon': { payload: ComputerIconPayloadSchema, result: ComputerIconResultSchema },
     'computer.requestGrant': { payload: ComputerRequestGrantPayloadSchema, result: ComputerRequestGrantResultSchema },
     'computer.setLanguage': { payload: ComputerSetLanguagePayloadSchema, result: EmptySchema },
     'computer.grants': { payload: EmptySchema, result: ComputerAppGrantsSchema },

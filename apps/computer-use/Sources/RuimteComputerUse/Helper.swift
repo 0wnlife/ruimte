@@ -115,6 +115,16 @@ final class Helper {
             } catch {
                 return Response.failure("\(error)")
             }
+        case "view":
+            guard desktopAvailable else {
+                return Response.success(["state": "locked"])
+            }
+            guard let agent = request.agent.flatMap({ agents[$0] }) else {
+                return Response.success(["state": "none"])
+            }
+            return Response.success(await WindowView.of(agent, chromium: chromium, width: request.width, since: request.since))
+        case "icon":
+            return Response.success(["image": Targets.icon(of: request.app ?? "")?.base64EncodedString() ?? NSNull()] as [String: Any])
         case "quit":
             prepareForTermination()
             Task {

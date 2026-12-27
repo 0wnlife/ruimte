@@ -11627,6 +11627,27 @@
               "kind"
             ]
           },
+          "failure": {
+            "type": "object",
+            "properties": {
+              "at": {
+                "type": "number"
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "error",
+                  "usage",
+                  "overload"
+                ],
+                "x-open-values": true
+              }
+            },
+            "required": [
+              "at",
+              "kind"
+            ]
+          },
           "resumeAt": {
             "type": "number"
           },
@@ -18027,6 +18048,27 @@
                         "kind"
                       ]
                     },
+                    "failure": {
+                      "type": "object",
+                      "properties": {
+                        "at": {
+                          "type": "number"
+                        },
+                        "kind": {
+                          "type": "string",
+                          "enum": [
+                            "error",
+                            "usage",
+                            "overload"
+                          ],
+                          "x-open-values": true
+                        }
+                      },
+                      "required": [
+                        "at",
+                        "kind"
+                      ]
+                    },
                     "resumeAt": {
                       "type": "number"
                     },
@@ -18781,6 +18823,27 @@
                         }
                       },
                       "required": [
+                        "kind"
+                      ]
+                    },
+                    "failure": {
+                      "type": "object",
+                      "properties": {
+                        "at": {
+                          "type": "number"
+                        },
+                        "kind": {
+                          "type": "string",
+                          "enum": [
+                            "error",
+                            "usage",
+                            "overload"
+                          ],
+                          "x-open-values": true
+                        }
+                      },
+                      "required": [
+                        "at",
                         "kind"
                       ]
                     },
@@ -23818,6 +23881,27 @@
           "kind"
         ]
       },
+      "failure": {
+        "type": "object",
+        "properties": {
+          "at": {
+            "type": "number"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "error",
+              "usage",
+              "overload"
+            ],
+            "x-open-values": true
+          }
+        },
+        "required": [
+          "at",
+          "kind"
+        ]
+      },
       "resumeAt": {
         "type": "number"
       },
@@ -24584,6 +24668,27 @@
                   }
                 },
                 "required": [
+                  "kind"
+                ]
+              },
+              "failure": {
+                "type": "object",
+                "properties": {
+                  "at": {
+                    "type": "number"
+                  },
+                  "kind": {
+                    "type": "string",
+                    "enum": [
+                      "error",
+                      "usage",
+                      "overload"
+                    ],
+                    "x-open-values": true
+                  }
+                },
+                "required": [
+                  "at",
                   "kind"
                 ]
               },
@@ -25495,6 +25600,27 @@
           }
         },
         "required": [
+          "kind"
+        ]
+      },
+      "failure": {
+        "type": "object",
+        "properties": {
+          "at": {
+            "type": "number"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "error",
+              "usage",
+              "overload"
+            ],
+            "x-open-values": true
+          }
+        },
+        "required": [
+          "at",
           "kind"
         ]
       },
@@ -26720,6 +26846,27 @@
               }
             },
             "required": [
+              "kind"
+            ]
+          },
+          "failure": {
+            "type": "object",
+            "properties": {
+              "at": {
+                "type": "number"
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "error",
+                  "usage",
+                  "overload"
+                ],
+                "x-open-values": true
+              }
+            },
+            "required": [
+              "at",
               "kind"
             ]
           },
@@ -29654,6 +29801,27 @@
                 }
               },
               "required": [
+                "kind"
+              ]
+            },
+            "failure": {
+              "type": "object",
+              "properties": {
+                "at": {
+                  "type": "number"
+                },
+                "kind": {
+                  "type": "string",
+                  "enum": [
+                    "error",
+                    "usage",
+                    "overload"
+                  ],
+                  "x-open-values": true
+                }
+              },
+              "required": [
+                "at",
                 "kind"
               ]
             },
@@ -34029,7 +34197,8 @@
         "enum": [
           "pause",
           "resume",
-          "stop"
+          "stop",
+          "takeOver"
         ]
       },
       "nodeId": {
@@ -34153,6 +34322,50 @@
         "items": {
           "type": "string"
         }
+      },
+      "waitingFor": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "properties": {
+            "nodeId": {
+              "type": "string"
+            },
+            "bundleId": {
+              "type": "string"
+            },
+            "holder": {
+              "anyOf": [
+                {
+                  "type": "object",
+                  "properties": {
+                    "nodeId": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "nodeId",
+                    "title"
+                  ]
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "required": [
+            "nodeId",
+            "bundleId",
+            "holder"
+          ]
+        }
       }
     },
     "required": [
@@ -34161,6 +34374,116 @@
       "running",
       "accessibility",
       "screenRecording"
+    ]
+  },
+  "request.computer.frame.payload": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+      "nodeId": {
+        "type": "string",
+        "minLength": 1
+      },
+      "width": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 4096
+      },
+      "since": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "nodeId",
+      "width"
+    ]
+  },
+  "request.computer.frame.result": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+      "locked": {
+        "type": "boolean"
+      },
+      "picture": {
+        "anyOf": [
+          {
+            "type": "object",
+            "properties": {
+              "image": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "stamp": {
+                "type": "string"
+              },
+              "width": {
+                "type": "number"
+              },
+              "height": {
+                "type": "number"
+              },
+              "scale": {
+                "type": "number"
+              },
+              "title": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "cursor": {
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "x": {
+                        "type": "number"
+                      },
+                      "y": {
+                        "type": "number"
+                      },
+                      "state": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "x",
+                      "y",
+                      "state"
+                    ]
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "still": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "image",
+              "stamp",
+              "width",
+              "height",
+              "scale",
+              "title",
+              "cursor",
+              "still"
+            ]
+          },
+          {
+            "type": "null"
+          }
+        ]
+      }
+    },
+    "required": [
+      "locked",
+      "picture"
     ]
   },
   "request.computer.grants.payload": {
@@ -34265,6 +34588,35 @@
       "always",
       "terminals",
       "thisTime"
+    ]
+  },
+  "request.computer.icon.payload": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+      "bundleId": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 256
+      }
+    },
+    "required": [
+      "bundleId"
+    ]
+  },
+  "request.computer.icon.result": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+      "image": {
+        "type": [
+          "string",
+          "null"
+        ]
+      }
+    },
+    "required": [
+      "image"
     ]
   },
   "request.computer.requestGrant.payload": {
@@ -34396,6 +34748,50 @@
           "type": "string"
         }
       },
+      "waitingFor": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "properties": {
+            "nodeId": {
+              "type": "string"
+            },
+            "bundleId": {
+              "type": "string"
+            },
+            "holder": {
+              "anyOf": [
+                {
+                  "type": "object",
+                  "properties": {
+                    "nodeId": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "nodeId",
+                    "title"
+                  ]
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "required": [
+            "nodeId",
+            "bundleId",
+            "holder"
+          ]
+        }
+      },
       "prompted": {
         "type": "boolean"
       }
@@ -34524,6 +34920,50 @@
         "type": "array",
         "items": {
           "type": "string"
+        }
+      },
+      "waitingFor": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "properties": {
+            "nodeId": {
+              "type": "string"
+            },
+            "bundleId": {
+              "type": "string"
+            },
+            "holder": {
+              "anyOf": [
+                {
+                  "type": "object",
+                  "properties": {
+                    "nodeId": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "nodeId",
+                    "title"
+                  ]
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "required": [
+            "nodeId",
+            "bundleId",
+            "holder"
+          ]
         }
       }
     },
@@ -34702,6 +35142,50 @@
         "items": {
           "type": "string"
         }
+      },
+      "waitingFor": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "properties": {
+            "nodeId": {
+              "type": "string"
+            },
+            "bundleId": {
+              "type": "string"
+            },
+            "holder": {
+              "anyOf": [
+                {
+                  "type": "object",
+                  "properties": {
+                    "nodeId": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "nodeId",
+                    "title"
+                  ]
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "required": [
+            "nodeId",
+            "bundleId",
+            "holder"
+          ]
+        }
       }
     },
     "required": [
@@ -34847,6 +35331,50 @@
         "type": "array",
         "items": {
           "type": "string"
+        }
+      },
+      "waitingFor": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "properties": {
+            "nodeId": {
+              "type": "string"
+            },
+            "bundleId": {
+              "type": "string"
+            },
+            "holder": {
+              "anyOf": [
+                {
+                  "type": "object",
+                  "properties": {
+                    "nodeId": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "nodeId",
+                    "title"
+                  ]
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "required": [
+            "nodeId",
+            "bundleId",
+            "holder"
+          ]
         }
       }
     },
@@ -77855,6 +78383,9 @@
                 },
                 "fork": {
                   "type": "boolean"
+                },
+                "skills": {
+                  "type": "boolean"
                 }
               },
               "required": [
@@ -78338,6 +78869,9 @@
                   ]
                 },
                 "fork": {
+                  "type": "boolean"
+                },
+                "skills": {
                   "type": "boolean"
                 }
               },
@@ -94092,6 +94626,27 @@
                       "kind"
                     ]
                   },
+                  "failure": {
+                    "type": "object",
+                    "properties": {
+                      "at": {
+                        "type": "number"
+                      },
+                      "kind": {
+                        "type": "string",
+                        "enum": [
+                          "error",
+                          "usage",
+                          "overload"
+                        ],
+                        "x-open-values": true
+                      }
+                    },
+                    "required": [
+                      "at",
+                      "kind"
+                    ]
+                  },
                   "resumeAt": {
                     "type": "number"
                   },
@@ -94846,6 +95401,27 @@
                       }
                     },
                     "required": [
+                      "kind"
+                    ]
+                  },
+                  "failure": {
+                    "type": "object",
+                    "properties": {
+                      "at": {
+                        "type": "number"
+                      },
+                      "kind": {
+                        "type": "string",
+                        "enum": [
+                          "error",
+                          "usage",
+                          "overload"
+                        ],
+                        "x-open-values": true
+                      }
+                    },
+                    "required": [
+                      "at",
                       "kind"
                     ]
                   },
@@ -97494,6 +98070,27 @@
               "kind"
             ]
           },
+          "failure": {
+            "type": "object",
+            "properties": {
+              "at": {
+                "type": "number"
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "error",
+                  "usage",
+                  "overload"
+                ],
+                "x-open-values": true
+              }
+            },
+            "required": [
+              "at",
+              "kind"
+            ]
+          },
           "resumeAt": {
             "type": "number"
           },
@@ -98155,6 +98752,50 @@
         "type": "array",
         "items": {
           "type": "string"
+        }
+      },
+      "waitingFor": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "properties": {
+            "nodeId": {
+              "type": "string"
+            },
+            "bundleId": {
+              "type": "string"
+            },
+            "holder": {
+              "anyOf": [
+                {
+                  "type": "object",
+                  "properties": {
+                    "nodeId": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "nodeId",
+                    "title"
+                  ]
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "required": [
+            "nodeId",
+            "bundleId",
+            "holder"
+          ]
         }
       }
     },
@@ -108862,6 +109503,9 @@
                   ]
                 },
                 "fork": {
+                  "type": "boolean"
+                },
+                "skills": {
                   "type": "boolean"
                 }
               },

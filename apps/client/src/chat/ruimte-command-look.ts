@@ -11,6 +11,8 @@ import type {
 import { unescapeText } from '@ruimte/actions/text-escapes';
 import type { ContextVerb } from '@ruimte/contracts';
 import i18next from 'i18next';
+import { ComputerCard } from '@/chat/ComputerCard';
+import { takesComputerTool } from '@/computer/actions';
 import { useProjectSource, type ProjectSource } from '@/project/project-source';
 import { currentEndpointId } from '@/state/current-endpoint';
 import { memoByIdentity } from '@/state/identity-memo';
@@ -291,7 +293,8 @@ const RUIMTE_TOOL_LOOK: ToolLook = {
     describe: describeTool,
     sentence: (count) => i18next.t('chat:commandLook.usedAny', { count }),
     useNames: useContextNames,
-    sent: sentByNotifyTool
+    sent: sentByNotifyTool,
+    runCard: { takes: takesComputerTool, Card: ComputerCard }
 };
 
 export const RUIMTE_COMMAND_LOOKS: readonly CommandLook[] = [RUIMTE_COMMAND_LOOK];

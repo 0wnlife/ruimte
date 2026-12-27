@@ -4,6 +4,10 @@ import ImageIO
 import UniformTypeIdentifiers
 
 public enum PNG {
+    public static func data(_ image: CGImage) -> Data? {
+        ImageData.encoded(image, as: .png)
+    }
+
     public static func write(_ image: CGImage, to url: URL) throws {
         guard let destination = CGImageDestinationCreateWithURL(url as CFURL, UTType.png.identifier as CFString, 1, nil) else {
             throw AgentError("could not create \(url.path)")
@@ -12,6 +16,26 @@ public enum PNG {
         guard CGImageDestinationFinalize(destination) else {
             throw AgentError("could not write \(url.path)")
         }
+    }
+}
+
+public enum JPEG {
+    /// Enough to read small text in a window, at about a tenth of the bytes of a PNG.
+    public static let quality = 0.7
+
+    public static func data(_ image: CGImage) -> Data? {
+        ImageData.encoded(image, as: .jpeg, options: [kCGImageDestinationLossyCompressionQuality: quality])
+    }
+}
+
+private enum ImageData {
+    static func encoded(_ image: CGImage, as type: UTType, options: [CFString: Any] = [:]) -> Data? {
+        let data = NSMutableData()
+        guard let destination = CGImageDestinationCreateWithData(data, type.identifier as CFString, 1, nil) else {
+            return nil
+        }
+        CGImageDestinationAddImage(destination, image, options as CFDictionary)
+        return CGImageDestinationFinalize(destination) ? data as Data : nil
     }
 }
 

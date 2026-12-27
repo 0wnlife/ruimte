@@ -851,6 +851,7 @@ describe('one agent at a time in an app', () => {
         const call = computer.operate('term-1', 'click', 'TextEdit', { element: 1 }, 60_000);
         await inLine(setup, 1);
         expect(setup.status().waiting).toEqual(['term-1']);
+        expect(setup.status().waitingFor).toMatchObject([{ nodeId: 'term-1', bundleId: TEXT_EDIT.bundleId, holder: { nodeId: 'chat-1' } }]);
         expect(helper.acted).toEqual([]);
         computer.turnEnded('chat-1', 'done');
         await call;
@@ -1153,6 +1154,7 @@ describe("the person's buttons in Ruimte", () => {
         // A second pause is no resume.
         expect((await computer.control('pause')).session).toEqual({ mode: 'paused', nodeId: 'chat-1' });
         expect((await computer.control('resume')).session).toEqual({ mode: 'running', nodeId: 'chat-1' });
+        expect((await computer.control('takeOver', 'chat-1')).session).toEqual({ mode: 'takenOver', nodeId: 'chat-1' });
     });
 
     test('start no helper and change nothing when none runs', async () => {
@@ -1161,5 +1163,67 @@ describe("the person's buttons in Ruimte", () => {
         const before = launches.length;
         expect((await computer.control('stop')).session).toBeNull();
         expect(launches.length).toBe(before);
+    });
+});
+
+describe('the picture of the window an agent works in', () => {
+    const LIVE = { state: 'live' as const, stamp: 'a1', width: 1020, height: 640, scale: 1, still: false };
+    const views = (helper: FakeHelper) => helper.requests.filter((request) => request.command === 'view');
+
+    test('goes to whoever asks while the agent is at work, and says when nothing changed', async () => {
+        const setup = await computerSetup();
+        const { computer, helper } = setup;
+        expect(await computer.frame({ nodeId: 'chat-1', width: 1020 })).toEqual({ locked: false, picture: null });
+        await letIn(setup);
+        helper.view = { ...LIVE, image: 'anBlZw==', title: 'Untitled', cursor: { x: 0.5, y: 0.25, state: 'click' } };
+        expect(await computer.frame({ nodeId: 'chat-1', width: 1020 })).toEqual({
+            locked: false,
+            picture: {
+                stamp: 'a1',
+                width: 1020,
+                height: 640,
+                scale: 1,
+                still: false,
+                image: 'anBlZw==',
+                title: 'Untitled',
+                cursor: { x: 0.5, y: 0.25, state: 'click' }
+            }
+        });
+        helper.view = LIVE;
+        expect((await computer.frame({ nodeId: 'chat-1', width: 1020, since: 'a1' })).picture).toMatchObject({ image: null, cursor: null });
+        expect(views(helper).map(({ agent, width, since }) => ({ agent, width, since }))).toEqual([
+            { agent: 'chat-1', width: 1020, since: undefined },
+            { agent: 'chat-1', width: 1020, since: 'a1' }
+        ]);
+    });
+
+    test('is taken once for two windows that ask at the same moment', async () => {
+        const setup = await computerSetup();
+        await letIn(setup);
+        setup.helper.view = { ...LIVE, image: 'anBlZw==' };
+        const ask = { nodeId: 'chat-1', width: 1020 };
+        const [first, second] = await Promise.all([setup.computer.frame(ask), setup.computer.frame(ask)]);
+        expect(second).toEqual(first);
+        expect(views(setup.helper)).toHaveLength(1);
+    });
+
+    test('says the Mac is locked, after the lock ended the session', async () => {
+        const setup = await computerSetup();
+        await letIn(setup);
+        const { computer, helper } = setup;
+        helper.desktop = { token: 'locked', unavailable: true };
+        helper.sessions.clear();
+        helper.view = { state: 'locked' };
+        await computer.refreshStatus();
+        expect(await computer.frame({ nodeId: 'chat-1', width: 1020 })).toEqual({ locked: true, picture: null });
+    });
+
+    test('captures nothing once computer use is off', async () => {
+        const setup = await computerSetup();
+        await letIn(setup);
+        await setup.computer.setEnabled(false, undefined);
+        expect(await setup.computer.frame({ nodeId: 'chat-1', width: 1020 })).toEqual({ locked: false, picture: null });
+        expect(await setup.computer.icon('com.example.textedit')).toBeNull();
+        expect(views(setup.helper)).toEqual([]);
     });
 });

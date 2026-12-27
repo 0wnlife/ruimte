@@ -4,12 +4,15 @@ import { useComputer } from '@/computer/computer';
 import { accentContrast, THEME_SURFACE } from '@/state/accent-contrast';
 import { isHexColor } from '@/state/palette';
 
+/* The items of the menu bar item; taking over by a button is the card's, which shows the window it brings. */
+export type IndicatorAction = Exclude<ComputerControlAction, 'takeOver'>;
+
 interface IndicatorLook {
     // The color of the project while the agent acts, muted while the person holds it.
     tone: 'project' | 'muted';
     label: string;
     // What a click offers: the items of the menu bar item on the Mac.
-    actions: readonly ComputerControlAction[];
+    actions: readonly IndicatorAction[];
 }
 
 /* How the session of this node's agent stands; null while it operates no app. A machine without `sessions` lets one agent at a time. */

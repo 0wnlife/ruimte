@@ -9,6 +9,8 @@ import {
     type ComputerApproval,
     type ComputerApprovalChoice,
     type ComputerControlAction,
+    type ComputerFrame,
+    type ComputerFramePayload,
     type ComputerGrant,
     type ComputerRequestGrantResult,
     type ComputerRevokeKind,
@@ -27,10 +29,12 @@ import {
     ActionResultSchema,
     AppsResultSchema,
     DoctorResultSchema,
+    IconResultSchema,
     PresenceResultSchema,
     PressResultSchema,
     ReadResultSchema,
     StateResultSchema,
+    ViewResultSchema,
     WaitResultSchema,
     type ActionResult,
     type AppCommand,
@@ -41,6 +45,7 @@ import {
     type ReadResult,
     type RunningApp,
     type StateResult,
+    type ViewResult,
     type WaitResult
 } from './helper-protocol.ts';
 import { answerWithinMs, HelperFailure, helperDirectory, type ComputerHelper } from './helper.ts';
@@ -99,6 +104,18 @@ function runningStatus(doctor: DoctorResult): ComputerUseStatus {
 }
 
 const DOCTOR: HelperRequest = { command: 'doctor', prompt: false };
+
+const NO_FRAME: ComputerFrame = { locked: false, picture: null };
+
+function frameOf(view: ViewResult | null): ComputerFrame {
+    if (view === null || view.state !== 'live') {
+        return { locked: view?.state === 'locked', picture: null };
+    }
+
+    const { state: _state, image, title, cursor, ...picture } = view;
+
+    return { locked: false, picture: { ...picture, image: image ?? null, title: title ?? null, cursor: cursor ?? null } };
+}
 
 /* What reads an app and changes nothing in it, so it neither waits for an agent that acts there nor keeps one out. */
 const READING: ReadonlySet<AppCommand> = new Set(['state', 'read', 'wait']);
@@ -327,6 +344,8 @@ export class ComputerUse {
     // The agents that made a call since computer use was turned on, or that the helper has a session for.
     private readonly sessions = new Map<string, AgentSession>();
     private lastOrder = 0;
+    // The pictures being taken now, so two windows on the same agent cost one capture.
+    private readonly frames = new Map<string, Promise<ComputerFrame>>();
     // A chat can start another turn under the same run while a call still waits for an app or a card.
     private readonly pendingCalls = new Set<{ callerId: string }>();
     private cancelPoll: (() => void) | null = null;
@@ -649,10 +668,47 @@ export class ComputerUse {
             }
         }
 
-        const reply =
-            session === null ? await this.helper.ask({ command: action }, PressResultSchema) : await session.ask({ command: action }, PressResultSchema);
+        const request: HelperRequest = { command: action === 'takeOver' ? 'take-over' : action };
+        const reply = session === null ? await this.helper.ask(request, PressResultSchema) : await session.ask(request, PressResultSchema);
         this.noteSessions(reply);
         return this.setStatus(this.current);
+    }
+
+    /*
+     * How the window looks that this agent works in. A window nobody asks for is never captured. A lock ends the
+     * session, so an agent without one is only looked at while the Mac was last seen locked.
+     */
+    frame(payload: ComputerFramePayload): Promise<ComputerFrame> {
+        const session = this.sessions.get(payload.nodeId);
+
+        if (!this.store.enabled || session === undefined || (session.session?.active !== true && this.desktop?.unavailable !== true)) {
+            return Promise.resolve(NO_FRAME);
+        }
+
+        const key = JSON.stringify([payload.nodeId, payload.width, payload.since]);
+        const asked = this.frames.get(key);
+
+        if (asked !== undefined) {
+            return asked;
+        }
+
+        const { width, since } = payload;
+        const frame = session
+            .ask({ command: 'view', width, ...(since === undefined ? {} : { since }) }, ViewResultSchema)
+            .then(frameOf)
+            .finally(() => this.frames.delete(key));
+        this.frames.set(key, frame);
+
+        return frame;
+    }
+
+    /* The icon of an app, as long as the helper runs. */
+    async icon(bundleId: string): Promise<string | null> {
+        if (!this.store.enabled) {
+            return null;
+        }
+
+        return (await this.helper.ask({ command: 'icon', app: bundleId }, IconResultSchema))?.image ?? null;
     }
 
     /* Writes the pill's words for a helper that is on, and asks it for the grants so agents hear of the tools without a client asking first. */
@@ -1447,8 +1503,13 @@ export class ComputerUse {
         };
         if (waiting.length > 0) {
             next.waiting = waiting;
+            next.waitingFor = this.lanes.line.map(({ holder, ...place }) => ({
+                ...place,
+                holder: holder === null ? null : { nodeId: holder, title: this.sessions.get(holder)?.tag.name ?? null }
+            }));
         } else {
             delete next.waiting;
+            delete next.waitingFor;
         }
         if (JSON.stringify(next) !== JSON.stringify(this.current)) {
             this.current = next;

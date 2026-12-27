@@ -27,6 +27,11 @@ final class CursorWindow: NSObject {
         ProcessInfo.processInfo.systemUptime
     }
 
+    /// Where the cursor stands or is on its way, global and y down; nil while it has no place in the window.
+    var point: CGPoint? {
+        journey?.point(at: now)
+    }
+
     private var isShown: Bool {
         frameLink != nil
     }

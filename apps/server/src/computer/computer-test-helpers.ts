@@ -6,7 +6,7 @@ import type { AgentStatus, ComputerUseStatus } from '@ruimte/contracts';
 import type { Timers } from '../timers.ts';
 import type { SessionEvent } from '../wire.ts';
 import { ComputerUse, type ComputerUseOptions } from './computer-use.ts';
-import type { HelperRequest, HelperSession, HelperSessions, RunningApp, SequenceStepResult, StateResult } from './helper-protocol.ts';
+import type { HelperRequest, HelperSession, HelperSessions, RunningApp, SequenceStepResult, StateResult, ViewResult } from './helper-protocol.ts';
 import { ComputerHelper, HelperUnreachable, type HelperTransport } from './helper.ts';
 import { ComputerUseStore } from './store.ts';
 import type { ProcessRow } from './terminal-apps.ts';
@@ -101,6 +101,8 @@ export class FakeHelper implements HelperTransport {
     readValue = 'hi';
     // Whether a `wait` saw its condition hold before its timeout.
     waitMet = true;
+    // What `view` answers.
+    view: ViewResult = { state: 'none' };
     private lingering: number | null = null;
 
     async send(request: HelperRequest): Promise<unknown> {
@@ -126,7 +128,7 @@ export class FakeHelper implements HelperTransport {
             // A fresh launch reads the grants anew; this one keeps what it had.
             return { ok: true, result: { stopped: true } };
         }
-        if (request.command === 'pause' || request.command === 'resume' || request.command === 'stop') {
+        if (request.command === 'pause' || request.command === 'resume' || request.command === 'stop' || request.command === 'take-over') {
             const { command, agent } = request;
             if (command === 'stop' && agent === undefined) {
                 this.stops++;
@@ -166,6 +168,9 @@ export class FakeHelper implements HelperTransport {
         }
         if (request.command === 'presence') {
             return this.presence(request);
+        }
+        if (request.command === 'view') {
+            return { ok: true, result: this.view };
         }
         this.onAct?.();
         const { agent = FIRST_AGENT } = request;
@@ -276,7 +281,7 @@ export class FakeHelper implements HelperTransport {
     }
 
     /* What the items of the menu bar item do: nothing without a session, and a pause while paused is no resume. */
-    private press(action: 'pause' | 'resume' | 'stop', agent: string): void {
+    private press(action: 'pause' | 'resume' | 'stop' | 'take-over', agent: string): void {
         const { active, mode } = this.sessionOf(agent);
         if (!active) {
             return;
@@ -285,6 +290,8 @@ export class FakeHelper implements HelperTransport {
             this.stop(agent);
         } else if (action === 'pause' && mode === 'running') {
             this.hold('paused', agent);
+        } else if (action === 'take-over') {
+            this.hold('takenOver', agent);
         } else if (action === 'resume' && mode !== 'running') {
             this.hold('running', agent);
         }

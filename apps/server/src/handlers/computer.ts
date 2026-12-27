@@ -32,6 +32,10 @@ function registerRequests(dispatcher: Dispatcher, { computer }: ComputerDeps): v
 
     dispatcher.register('computer.control', (payload) => computer.control(payload.action, payload.nodeId), { count: ['actions.computer'] });
 
+    dispatcher.register('computer.frame', (payload) => computer.frame(payload));
+
+    dispatcher.register('computer.icon', async (payload) => ({ image: await computer.icon(payload.bundleId) }));
+
     dispatcher.register('computer.setLanguage', async (payload) => {
         await computer.setLanguage(payload.language);
         return {};

@@ -8,7 +8,21 @@ import { z } from 'zod';
 
 /* The commands that read or operate one app, which is what a person has to let an agent into. */
 export type AppCommand = 'state' | 'click' | 'scroll' | 'type' | 'key' | 'set-value' | 'open' | 'menu' | 'drag' | 'read' | 'wait';
-type HelperCommand = 'doctor' | 'apps' | 'quit' | 'presence' | 'pause' | 'resume' | 'stop' | 'clear-stop' | 'sequence-step' | 'sequence-state' | AppCommand;
+type HelperCommand =
+    | 'doctor'
+    | 'apps'
+    | 'quit'
+    | 'presence'
+    | 'pause'
+    | 'resume'
+    | 'stop'
+    | 'take-over'
+    | 'clear-stop'
+    | 'view'
+    | 'icon'
+    | 'sequence-step'
+    | 'sequence-state'
+    | AppCommand;
 
 /* How the tree and the picture of a `state` are cut, for `state` itself and every action with `withState`. */
 interface StateOptions {
@@ -72,6 +86,9 @@ export interface HelperRequest extends StateOptions {
     ends?: boolean;
     // For `doctor` with `prompt`: only this grant is asked for, and the pane is left to the caller.
     grant?: 'accessibility' | 'screenRecording';
+    // For `view`: how many pixels wide, and the stamp of the picture the caller has.
+    width?: number;
+    since?: string;
 }
 
 export const HelperReplySchema = z.union([
@@ -101,6 +118,25 @@ export const PresenceResultSchema = z.union([
     z.object({ session: z.literal(true), shown: z.string(), mode: SessionModeSchema }),
     z.object({ session: z.literal(false), shown: z.null() })
 ]);
+
+/* How the window of one agent looks now. Without an `image` it is still the one of `since`. */
+export const ViewResultSchema = z.union([
+    z.object({
+        state: z.literal('live'),
+        stamp: z.string(),
+        width: z.number(),
+        height: z.number(),
+        scale: z.number(),
+        still: z.boolean(),
+        image: z.string().optional(),
+        title: z.string().optional(),
+        cursor: z.object({ x: z.number(), y: z.number(), state: z.string() }).optional()
+    }),
+    z.object({ state: z.enum(['none', 'locked']) })
+]);
+export type ViewResult = z.infer<typeof ViewResultSchema>;
+
+export const IconResultSchema = z.object({ image: z.string().nullable() });
 
 export const DoctorResultSchema = HelperSessionsSchema.extend({
     accessibility: z.object({ granted: z.boolean() }),

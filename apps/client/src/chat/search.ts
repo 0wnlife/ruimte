@@ -158,6 +158,10 @@ export function indexRows(rows: readonly TimelineRow[]): RowIndex {
             for (const tool of row.tools) {
                 byItem.set(tool.id, index);
             }
+        } else if (row.kind === 'work-card') {
+            for (const item of row.items) {
+                byItem.set(item.id, index);
+            }
         } else if (row.kind === 'turn-fold') {
             folds.set(row.turn.id, index);
         } else {

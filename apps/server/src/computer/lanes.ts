@@ -55,6 +55,11 @@ export class AppLanes {
         return [...new Set([...this.lanes.values()].flatMap((lane) => lane.line.map((waiter) => waiter.nodeId)))];
     }
 
+    /* Every place in line, with who has the app it is for. */
+    get line(): { nodeId: string; bundleId: string; holder: string | null }[] {
+        return [...this.lanes].flatMap(([bundleId, lane]) => lane.line.map(({ nodeId }) => ({ nodeId, bundleId, holder: lane.holder })));
+    }
+
     /* Whether this agent could act in the app now, without taking it. */
     free(bundleId: string, nodeId: string): boolean {
         const lane = this.lanes.get(bundleId);

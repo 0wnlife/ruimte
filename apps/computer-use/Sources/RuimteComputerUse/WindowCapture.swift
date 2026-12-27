@@ -11,12 +11,33 @@ enum WindowCapture {
         let windowID: CGWindowID
     }
 
+    /// What a window looks like now, and the global area it shows.
+    struct Picture {
+        let image: CGImage
+        let region: CGRect
+        let title: String?
+        let windowID: CGWindowID
+    }
+
+    static func capture(pid: pid_t, windowID: CGWindowID, windowFrame: CGRect, label: String, maxWidth: CGFloat, directory: URL) async throws -> Shot {
+        let picture = try await picture(pid: pid, windowID: windowID, windowFrame: windowFrame, maxWidth: maxWidth)
+        let path = try writePNG(picture.image, label: label, directory: directory)
+        let result = CaptureResult(
+            path: path,
+            pixelWidth: picture.image.width,
+            pixelHeight: picture.image.height,
+            origin: picture.region.origin,
+            pointSize: picture.region.size
+        )
+        return Shot(result: result, windowID: picture.windowID)
+    }
+
     /// Captures a window by itself, so what covers it never shows and a window behind the person's work is
     /// captured whole; a minimized one gives its last frame. A sheet, an open menu or a popover is a window of
     /// its own and cannot be captured alone: a sheet comes back over its parent shrunk into the sheet's size.
     /// With one of those up, the app's windows are composed on their display instead, which only an app's windows
     /// on screen can be, and which leaves the windows of other apps out all the same. The overlay is in neither.
-    static func capture(pid: pid_t, windowID: CGWindowID, windowFrame: CGRect, label: String, maxWidth: CGFloat, directory: URL) async throws -> Shot {
+    static func picture(pid: pid_t, windowID: CGWindowID, windowFrame: CGRect, maxWidth: CGFloat) async throws -> Picture {
         let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: false)
         let own = content.windows.filter { $0.owningApplication?.processID == pid }
         guard let root = own.first(where: { $0.windowID == windowID && $0.windowLayer == 0 && $0.frame.intersects(windowFrame) }) else {
@@ -36,9 +57,7 @@ enum WindowCapture {
         } else {
             (image, region) = try await captureComposed([root] + extras, content: content, maxWidth: maxWidth)
         }
-        let path = try writePNG(image, label: label, directory: directory)
-        let result = CaptureResult(path: path, pixelWidth: image.width, pixelHeight: image.height, origin: region.origin, pointSize: region.size)
-        return Shot(result: result, windowID: root.windowID)
+        return Picture(image: image, region: region, title: root.title, windowID: root.windowID)
     }
 
     /// The windows as their display shows them, over the area of the first; menus and popovers may hang outside it.

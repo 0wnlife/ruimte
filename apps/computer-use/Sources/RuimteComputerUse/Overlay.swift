@@ -62,6 +62,7 @@ final class Overlay {
     /// The key window of the app the agent last acted in, global and y down: where the person's movement takes over.
     private var operatedFrame: CGRect?
     private var operatedPid: pid_t?
+    private var operatedWindow: AXUIElement?
     /// The app the agent works in behind the person's work, named in the menu; nil while it works in front.
     private var background: String?
     /// The app it acted in last, wherever that is.
@@ -152,6 +153,7 @@ final class Overlay {
     func operating(in window: AXUIElement?, pid: pid_t) {
         operatedFrame = window.flatMap(AX.frame)
         operatedPid = pid
+        operatedWindow = window
         cursor.follow(window.flatMap { WindowCapture.window(of: $0, pid: pid, frame: operatedFrame) })
     }
 
@@ -337,6 +339,29 @@ final class Overlay {
         endSession()
     }
 
+    /// The window the agent works in and where its cursor is, for a picture of it.
+    var scenery: (window: StackedWindow, point: CGPoint?)? {
+        guard control.isActive, let window = cursor.target else {
+            return nil
+        }
+        return (window, cursor.point)
+    }
+
+    /// Hands the window to the person who asked for it in Ruimte, where they may not even see it.
+    private func bringToPerson() {
+        keepFrontUntil = nil
+        guard let operatedPid, let app = NSRunningApplication(processIdentifier: operatedPid) else {
+            return
+        }
+        let window = operatedWindow
+        Task {
+            guard await AX.answers(operatedPid) else {
+                return
+            }
+            try? await Targets.activate(app, window: window)
+        }
+    }
+
     /// What the menu's items do, for a person who presses them in Ruimte instead.
     func press(_ action: SessionAction) {
         if action.applies(to: control) {
@@ -345,6 +370,9 @@ final class Overlay {
                 togglePause()
             case .stop:
                 stop()
+            case .takeOver:
+                takeOver()
+                bringToPerson()
             }
         }
     }
@@ -503,6 +531,7 @@ final class Overlay {
         background = nil
         app = nil
         operatedPid = nil
+        operatedWindow = nil
         activationGrace = 0
         personsApp = nil
         keepFrontUntil = nil
