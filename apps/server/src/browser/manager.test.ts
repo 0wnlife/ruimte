@@ -1,4 +1,4 @@
-import { describe, expect, test } from 'bun:test';
+import { describe, expect, jest, test } from 'bun:test';
 import type { BrowserFrame, BrowserInfo, LiveFrame, LiveFrameHeader } from '@ruimte/contracts';
 import { LiveStreamHub } from '../streams/live-stream.ts';
 import { BrowserManager, type BrowserPage } from './manager.ts';
@@ -27,10 +27,14 @@ class FakePage implements BrowserPage {
     };
     activeOperations = 0;
     maxActiveOperations = 0;
-    private frameListener: ((event: MessageEvent<{ data: string; sessionId: number }>) => void) | null = null;
+    private readonly listeners = new Map<string, (event: MessageEvent) => void>();
 
-    addEventListener(_type: string, listener: (event: MessageEvent<{ data: string; sessionId: number }>) => void): void {
-        this.frameListener = listener;
+    addEventListener<T>(type: string, listener: (event: MessageEvent<T>) => void): void {
+        this.listeners.set(type, listener as (event: MessageEvent) => void);
+    }
+
+    emit(type: string, data: unknown = {}): void {
+        this.listeners.get(type)?.(new MessageEvent(type, { data }));
     }
 
     async navigate(url: string): Promise<void> {
@@ -90,14 +94,7 @@ class FakePage implements BrowserPage {
     }
 
     emitFrame(): void {
-        this.frameListener?.(
-            new MessageEvent('Page.screencastFrame', {
-                data: {
-                    data: Buffer.from([1, 2, 3]).toString('base64'),
-                    sessionId: 7
-                }
-            })
-        );
+        this.emit('Page.screencastFrame', { data: Buffer.from([1, 2, 3]).toString('base64'), sessionId: 7 });
     }
 
     close(): void {}
@@ -194,6 +191,74 @@ describe('BrowserManager', () => {
         expect(await manager.text('node-1')).toBe('');
         page.pageText = null;
         expect(await manager.text('node-1')).toBeNull();
+        manager.closeAll();
+    });
+
+    test('a load that failed keeps its address and its reason over the page Chrome puts up for it, also after a reload', async () => {
+        const page = new FakePage();
+        const manager = new BrowserManager(new LiveStreamHub(), () => page);
+        await manager.open('node-1', 'client-1', 'http://localhost:5199/orders', 800, 600);
+        const state = async (): Promise<BrowserInfo | null> => manager.drive('node-1', { kind: 'state' });
+        page.pageText = 'This site cannot be reached\n\nERR_CONNECTION_REFUSED\nReload';
+
+        page.onNavigationFailed?.(new Error('net::ERR_CONNECTION_REFUSED'));
+        page.onNavigated?.('chrome-error://chromewebdata/', 'localhost');
+        await until(() => page.activeOperations === 0);
+        expect(await state()).toMatchObject({ url: 'http://localhost:5199/orders', loading: false, error: 'net::ERR_CONNECTION_REFUSED' });
+
+        // Bun reports no failure for a reload, only the page.
+        await manager.command('node-1', 'client-1', 'reload');
+        page.onNavigated?.('chrome-error://chromewebdata/', 'localhost');
+        await until(() => page.activeOperations === 0 && page.loading === false);
+        await Bun.sleep(0);
+        expect(await state()).toMatchObject({ url: 'http://localhost:5199/orders', loading: false, error: 'net::ERR_CONNECTION_REFUSED' });
+        manager.closeAll();
+    });
+
+    test('keeps the errors and warnings of a page since it loaded, without its requests, and tells its client once for many', async () => {
+        const page = new FakePage();
+        let say: (type: string, ...args: unknown[]) => void = () => undefined;
+        const manager = new BrowserManager(new LiveStreamHub(), (_width, _height, console) => {
+            say = console;
+
+            return page;
+        });
+        const statuses = statusesOf(manager);
+        await manager.open('node-1', 'client-1', 'http://localhost:5199', 800, 600);
+        await until(() => page.activeOperations === 0);
+        const told = statuses.length;
+        jest.useFakeTimers();
+
+        try {
+            say('log', 'Ready');
+            say('warning', 'Each child of %s needs a key', 'OrderList', { type: 'object', description: 'Object' });
+            page.emit('Runtime.exceptionThrown', {
+                exceptionDetails: {
+                    text: 'Uncaught',
+                    url: 'http://localhost:5199/app.js?token=abc',
+                    lineNumber: 11,
+                    exception: { description: 'TypeError: bad\n    at http://localhost:5199/app.js:12:5' }
+                }
+            });
+            page.emit('Log.entryAdded', { entry: { source: 'network', level: 'error', text: 'Failed to load resource' } });
+            page.emit('Log.entryAdded', { entry: { source: 'javascript', level: 'error', text: 'Blocked by CORS policy' } });
+            jest.advanceTimersByTime(1_000);
+        } finally {
+            jest.useRealTimers();
+        }
+
+        expect(manager.errorsFor('node-1', 'client-1')?.entries).toMatchObject([
+            { level: 'warning', text: 'Each child of OrderList needs a key Object' },
+            { level: 'error', text: 'Uncaught TypeError: bad', source: 'http://localhost:5199/app.js:12' },
+            { level: 'error', text: 'Blocked by CORS policy' }
+        ]);
+        expect(statuses.slice(told)).toMatchObject([{ pageErrors: { errors: 2, warnings: 1 } }]);
+        expect(manager.errorsFor('node-1', 'client-2')).toBeNull();
+        expect(manager.pageErrors('node-1')).toMatchObject({ errors: 2, warnings: 1 });
+        expect(manager.pageErrors('node-2')).toBeNull();
+
+        page.emit('Runtime.executionContextsCleared');
+        expect(manager.errorsFor('node-1', 'client-1')).toMatchObject({ errors: 0, warnings: 0, entries: [] });
         manager.closeAll();
     });
 

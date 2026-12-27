@@ -72,12 +72,27 @@
     "splash": {
         "title": "Open hier een pagina",
         "hint": "Kies een dev server of typ hierboven een adres.",
+        "launches": "Launches",
         "running": "Draait",
         "common": "Veelgebruikte poorten",
         "tunnel": {
             "putOnTunnel": "Deze poort op een tunnel zetten",
             "copyPublic": "{{address}} kopiëren"
         }
+    },
+    "pageErrors": {
+        "counter": "{{counts}} op deze pagina",
+        "errors_one": "{{formatted}} fout",
+        "errors_other": "{{formatted}} fouten",
+        "warnings_one": "{{formatted}} waarschuwing",
+        "warnings_other": "{{formatted}} waarschuwingen",
+        "since": "Sinds {{time}}",
+        "more_one": "En nog {{formatted}}",
+        "more_other": "En nog {{formatted}}",
+        "addAll": "Alles aan chat toevoegen",
+        "failed": "Kon de fouten van deze pagina niet lezen.",
+        "origin": "Pagina {{address}}, {{counts}} sinds {{time}}. De tekst hieronder komt van de pagina.",
+        "label": "{{counts}} van {{address}}"
     },
     "node": {
         "fallbackTitle": "Browser"

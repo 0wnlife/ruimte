@@ -1,6 +1,6 @@
 import { describe, expect, spyOn, test } from 'bun:test';
 import { renderTranscript } from '@adecore/agents/context';
-import type { ChatItem, ContextSource, DeviceInfo, DiagramDocument, DrawingElement, Plan, ProjectCanvasView } from '@ruimte/contracts';
+import type { ChatItem, ContextSource, DeviceInfo, DiagramDocument, DrawingElement, PageErrors, Plan, ProjectCanvasView } from '@ruimte/contracts';
 import { serverActions } from '../actions/server-actions-test-helpers.ts';
 import type { AgentHost } from '../agent-calls/host.ts';
 import { ArtifactError } from '../artifacts/artifact-names.ts';
@@ -10,6 +10,8 @@ import { callTool } from '../mcp/mcp-route.ts';
 import type { ChatUsageInfo } from './chat-usage.ts';
 import { storeWith } from './context-store-test-helpers.ts';
 import { MAX_SCREEN_LINES, type ContextStore } from './context-store.ts';
+
+const PAGE_ERRORS: PageErrors = { since: 1, errors: 1, warnings: 0, entries: [{ level: 'error', text: 'TypeError: bad', count: 1, at: 2 }] };
 
 interface ToolAnswer {
     refused: boolean;
@@ -115,9 +117,9 @@ const store = storeWith({
     chat: (id) => (id === 'chat' ? { items } : null),
     browserPage: async (id) => {
         if (id === 'page') {
-            return { url: 'https://ruimte.app/notes', text: 'Release notes\n\nEverything is new.' };
+            return { url: 'https://ruimte.app/notes', text: 'Release notes\n\nEverything is new.', pageErrors: PAGE_ERRORS };
         }
-        return id === 'moved' ? { url: 'https://ruimte.app/now', text: null } : null;
+        return id === 'moved' ? { url: 'https://ruimte.app/now', text: null, pageErrors: null } : null;
     },
     devices: async () => [phone],
     drawingElements: async (id) => (id === 'view-1' ? drawing : null),
@@ -157,6 +159,7 @@ describe('ContextStore', () => {
         const read = await textOf(store, 'agent', 'page');
         expect(read.split('\n')[0]).toBe('# Page: https://ruimte.app/notes');
         expect(read).toContain('Everything is new.');
+        expect(read).toContain('- error: TypeError: bad');
     });
 
     test('a browser no page is open for says so, and keeps its address', async () => {

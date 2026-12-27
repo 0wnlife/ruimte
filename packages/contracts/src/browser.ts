@@ -1,5 +1,6 @@
 import { EmptySchema } from '@adecore/agent-contracts/protocol';
 import { z } from 'zod';
+import { PageErrorCountsSchema, PageErrorsSchema } from './page-errors.ts';
 
 const BrowserIdSchema = z.string().min(1).max(256);
 const BrowserSizeSchema = z.number().int().min(1).max(4096);
@@ -105,8 +106,13 @@ export const BrowserInfoSchema = z.object({
         .max(BROWSER_FAVICON_MAX_DATA_URL_LENGTH)
         .regex(/^data:image\/[a-z0-9.+-]+;base64,[a-z0-9+/]+=*$/i)
         .nullable()
-        .optional()
+        .optional(),
+    /* Absent from a daemon before `browser.errors`, which lists them. */
+    pageErrors: PageErrorCountsSchema.optional()
 });
+
+/* What a page the machine runs for this client put on its console; null when it runs none. */
+export const BrowserErrorsResultSchema = z.object({ pageErrors: PageErrorsSchema.nullable() });
 
 export const BrowserFrameSchema = z.object({
     browserId: BrowserIdSchema,
@@ -150,7 +156,9 @@ export const BrowserPageStateSchema = z.object({
     canGoBack: z.boolean(),
     canGoForward: z.boolean(),
     /* What the last load failed on, in the browser's own words; null when it arrived. */
-    error: z.string().max(1024).nullable()
+    error: z.string().max(1024).nullable(),
+    /* Absent from a client before `browser.errors`. */
+    pageErrors: PageErrorCountsSchema.optional()
 });
 
 /* A client telling the daemon it has this page open, and where the page stands now. */
@@ -178,6 +186,8 @@ export const BrowserDriveResultPayloadSchema = z.object({
     image: BrowserShotSchema.optional(),
     /* The visible text of the page, which is only ever the answer to a text ask. */
     text: z.string().max(BROWSER_TEXT_MAX_CHARS).optional(),
+    /* What the page put on its console, beside its text. */
+    pageErrors: PageErrorsSchema.optional(),
     /* Why it did not happen; absent when it did. */
     error: z.string().max(1024).optional()
 });
@@ -215,6 +225,7 @@ export const BROWSER_REQUEST_SCHEMAS = {
     'browser.resize': { payload: BrowserResizePayloadSchema, result: EmptySchema },
     'browser.input': { payload: BrowserInputPayloadSchema, result: EmptySchema },
     'browser.devServers': { payload: BrowserDevServersPayloadSchema, result: BrowserDevServersResultSchema },
+    'browser.errors': { payload: BrowserTargetPayloadSchema, result: BrowserErrorsResultSchema },
     'browser.hold': { payload: BrowserHoldPayloadSchema, result: EmptySchema },
     'browser.release': { payload: BrowserTargetPayloadSchema, result: EmptySchema },
     'browser.driveResult': { payload: BrowserDriveResultPayloadSchema, result: EmptySchema }

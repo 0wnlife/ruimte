@@ -1,6 +1,6 @@
 import { MountedRegistry, type MountedEntry } from '@adecore/agents-react';
 import { messageOf } from '@adecore/ui';
-import type { BrowserInfo, BrowserInput, LiveFrameHeader, LiveStreamFrame } from '@ruimte/contracts';
+import type { BrowserInfo, BrowserInput, LiveFrameHeader, LiveStreamFrame, PageErrors } from '@ruimte/contracts';
 import i18next from 'i18next';
 import { eventStreamFields, LatestFrames } from '@/clients/devices/latest-frames';
 import { endpointKey } from '@/state/keys';
@@ -140,6 +140,11 @@ export class BrowserClient {
         });
     }
 
+    /* What the page put on its console since it loaded, null when the machine no longer runs it. Only asked once a status counted some, which a machine without this never does. */
+    async errors(browserId: string): Promise<PageErrors | null> {
+        return (await this.transport.request('browser.errors', { browserId })).pageErrors;
+    }
+
     onFrame(browserId: string, handler: (frame: LiveStreamFrame) => void): () => void {
         return this.frames.listen(browserId, handler);
     }
@@ -165,6 +170,7 @@ export class BrowserClient {
             canGoBack: info.canGoBack,
             canGoForward: info.canGoForward,
             streamError: info.error,
+            pageErrors: info.pageErrors ?? null,
             ...('streamId' in info ? { streamId: info.streamId ?? null } : {}),
             ...('favicon' in info ? { favicon: info.favicon ?? null } : {})
         });

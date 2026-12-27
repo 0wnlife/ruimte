@@ -51,6 +51,18 @@
         "lastLines_other": "last {{formatted}} lines",
         "failed": "Could not read the output of {{name}}"
     },
+    "page": {
+        "start": "Launch",
+        "review": "Review…",
+        "status": "{{address}}, {{status}}",
+        "idle": "{{name}} is not running",
+        "serves": "It serves {{address}}.",
+        "starting": "{{name}} is starting",
+        "stopping": "{{name}} is stopping",
+        "loadsAgain": "The page loads once it answers.",
+        "held": "{{name}} needs approval",
+        "heldHint": "It serves this page, and runs on this machine only after you approve it."
+    },
     "startFailed": "Could not launch {{name}}",
     "stopFailed": "Could not stop {{name}}",
     "panel": {

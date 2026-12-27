@@ -9,6 +9,7 @@ import {
     type AgentKind,
     type BrowserDriveAction,
     type BrowserPageState,
+    type PageErrorCounts,
     type GitRepo,
     type ModelSelection,
     type NodeSizes,
@@ -52,6 +53,8 @@ interface Knobs {
     deleteAnyView: boolean;
     /* Whether any client on this machine has the page open, which is what a driver answers null without. */
     pageOpen: boolean;
+    /* How many errors the page has, absent for a client that does not count them. */
+    pageErrors?: PageErrorCounts;
     breakWrites: boolean;
     terminalPreference: RuntimeMode | undefined;
     delivery: NoticeDelivery;
@@ -654,7 +657,7 @@ const PARTS: readonly HostSource<CanvasFixture>[] = [
             browsers: {
                 drive: async (browserId, action) => {
                     fixture.driven.push({ browserId, action });
-                    return fixture.knobs.pageOpen ? { state: pageStand(browserId) } : null;
+                    return fixture.knobs.pageOpen ? { state: { ...pageStand(browserId), pageErrors: fixture.knobs.pageErrors } } : null;
                 },
                 shot: async (browserId) => (fixture.knobs.pageOpen ? { path: fixture.shotPath, state: pageStand(browserId) } : null)
             }

@@ -23,6 +23,14 @@ describe('browser', () => {
         expect(fx.driven).toEqual([{ browserId: id, action: { kind: 'state' } }]);
     });
 
+    test('state counts the errors of the page and says where they are listed, once a page counts them', async () => {
+        const id = await ownPage();
+        fx.knobs.pageErrors = { since: 1, errors: 0, warnings: 0 };
+        expect((await fx.invoke('browser_state', { id })).lines.at(-1)).toBe('console\terrors 0\twarnings 0');
+        fx.knobs.pageErrors = { since: 1, errors: 3, warnings: 1 };
+        expect((await fx.invoke('browser_state', { id })).lines.at(-1)).toBe(`console\terrors 3\twarnings 1\tcontext_read ${id} lists them`);
+    });
+
     test('go sends the page to an address and answers where it landed', async () => {
         const id = await ownPage();
         const { lines } = await fx.invoke('browser_go', { id, url: 'https://example.com/two' });

@@ -6,18 +6,21 @@ import {
     BROWSER_FAVICON_MAX_BYTES,
     BrowserInfoSchema,
     PAGE_TEXT_EXPRESSION,
+    PageErrorLog,
     agentAddressProblem,
     normalizeUrl,
     type BrowserDriveAction,
     type BrowserInfo,
     type BrowserInput,
     type LiveFrameHeader,
-    type LiveStreamFrame
+    type LiveStreamFrame,
+    type PageErrors
 } from '@ruimte/contracts';
 import { bestEffort } from '../best-effort.ts';
 import { LiveSinks, type LiveEvent, type LiveSink } from '../client-sinks.ts';
 import { FrameFanout, streamKeyOf } from '../streams/frame-fanout.ts';
 import type { LiveFrameSource, LiveStreamHub } from '../streams/live-stream.ts';
+import { browserLine, consoleLine, thrownLine, type BrowserLogEntry, type ThrownException } from './page-console.ts';
 
 interface HistoryEntry {
     id: number;
@@ -47,7 +50,7 @@ export interface BrowserPage {
     readonly loading: boolean;
     onNavigated: ((url: string, title?: string) => void) | null;
     onNavigationFailed: ((error: Error) => void) | null;
-    addEventListener(type: string, listener: (event: MessageEvent<ScreencastFrame>) => void): void;
+    addEventListener<T>(type: string, listener: (event: MessageEvent<T>) => void): void;
     navigate(url: string): Promise<void>;
     resize(width: number, height: number): Promise<void>;
     reload(): Promise<void>;
@@ -57,7 +60,10 @@ export interface BrowserPage {
     close(): void;
 }
 
-type BrowserPageFactory = (width: number, height: number) => BrowserPage;
+/* Bun keeps the console calls of a page to itself and hands them to a callback the page is made with. */
+type PageConsole = (type: string, ...args: unknown[]) => void;
+
+type BrowserPageFactory = (width: number, height: number, console: PageConsole) => BrowserPage;
 
 type BrowserErrorCode = 'bad-address' | 'browser-not-found' | 'browser-unavailable';
 
@@ -75,14 +81,22 @@ function addressOf(input: string): string {
     return value;
 }
 
+/* The page Chrome puts up for a load that failed, after it reported the failure. */
+const FAILURE_PAGE = 'chrome-error:';
+const PAGE_ERRORS_PAUSE_MS = 250;
 const JPEG_QUALITY = 78;
 const LOCATION_EXPRESSION = 'location.href';
 const TITLE_EXPRESSION = 'document.title';
 const USER_AGENT_EXPRESSION = 'navigator.userAgent';
+const FAVICON_ADDRESS_EXPRESSION = `
+(() => {
+    const declared = [...document.querySelectorAll('link[rel~="icon"]')].at(-1)?.href;
+    return declared && declared !== 'data:,' ? declared : new URL('/favicon.ico', location.href).href;
+})()
+`;
 const FAVICON_EXPRESSION = `
 (async () => {
-    const declared = [...document.querySelectorAll('link[rel~="icon"]')].at(-1)?.href;
-    const href = declared && declared !== 'data:,' ? declared : new URL('/favicon.ico', location.href).href;
+    const href = ${FAVICON_ADDRESS_EXPRESSION.trim()};
     const response = await fetch(href, { credentials: 'include' });
     if (!response.ok) return null;
     let type = (response.headers.get('content-type') || '').split(';', 1)[0].trim().toLowerCase();
@@ -133,6 +147,9 @@ class BrowserSession implements LiveFrameSource {
     private watched = false;
     private bootstrapping = false;
     private capturingHighDensityFrame = false;
+    private faviconAddress: string | null = null;
+    private readonly errors = new PageErrorLog(Date.now());
+    private errorsTimer: ReturnType<typeof setTimeout> | null = null;
 
     constructor(id: string, clientId: string, streamId: string, page: BrowserPage, width: number, height: number, changed: (state: BrowserInfo) => void) {
         this.id = id;
@@ -157,6 +174,10 @@ class BrowserSession implements LiveFrameSource {
             if (this.bootstrapping) {
                 return;
             }
+            if (url.startsWith(FAILURE_PAGE)) {
+                void this.readFailure();
+                return;
+            }
             const reportedUrl = url === 'about:blank' && this.state.loading && this.state.url !== 'about:blank' ? this.state.url : url;
             this.update({ url: reportedUrl, title: title ?? page.title ?? '', loading: false, error: null });
             queueMicrotask(() => {
@@ -168,7 +189,19 @@ class BrowserSession implements LiveFrameSource {
                 this.update({ loading: false, error: error.message });
             }
         };
-        page.addEventListener('Page.screencastFrame', (event) => {
+        page.addEventListener<ThrownException>('Runtime.exceptionThrown', (event) => this.logged(thrownLine(event.data)));
+        page.addEventListener<BrowserLogEntry>('Log.entryAdded', (event) => {
+            // The page may refuse the fetch of its own icon, which is Ruimte's request and not a fault of the page.
+            if (this.faviconAddress === null || !event.data.entry?.text?.includes(`'${this.faviconAddress}'`)) {
+                this.logged(browserLine(event.data));
+            }
+        });
+        // The document is gone the moment its contexts are, before the next one runs a script. A step within one document clears nothing.
+        page.addEventListener('Runtime.executionContextsCleared', () => {
+            this.errors.clear(Date.now());
+            this.errorsChanged();
+        });
+        page.addEventListener<ScreencastFrame>('Page.screencastFrame', (event) => {
             const frame = event.data;
             const publish = this.publish;
             if (publish && this.deviceScaleFactor > 1) {
@@ -206,13 +239,38 @@ class BrowserSession implements LiveFrameSource {
                     })
                 );
             }
+            await bestEffort('listen to the console of a page', this.enqueueCdp('Runtime.enable'));
+            await bestEffort('listen to the console of a page', this.enqueueCdp('Log.enable'));
         } finally {
             this.bootstrapping = false;
         }
     }
 
     info(): BrowserInfo {
-        return { ...this.state };
+        return { ...this.state, pageErrors: this.errors.counts() };
+    }
+
+    pageErrors(): PageErrors {
+        return this.errors.read();
+    }
+
+    console(type: string, args: readonly unknown[]): void {
+        this.logged(consoleLine(type, args));
+    }
+
+    private logged(line: ReturnType<typeof consoleLine>): void {
+        if (line !== null) {
+            this.errors.add(line.level, line.text, line.source, Date.now());
+            this.errorsChanged();
+        }
+    }
+
+    /* One status for all that a page logs in a moment, since a page may log in a loop. */
+    private errorsChanged(): void {
+        this.errorsTimer ??= setTimeout(() => {
+            this.errorsTimer = null;
+            this.changed(this.info());
+        }, PAGE_ERRORS_PAUSE_MS);
     }
 
     /* The text of the page as it stands, null when it could not be read. Nothing here navigates, reloads or clicks. */
@@ -385,6 +443,7 @@ class BrowserSession implements LiveFrameSource {
     }
 
     close(): void {
+        clearTimeout(this.errorsTimer ?? undefined);
         this.publish = null;
         this.page.close();
     }
@@ -466,6 +525,16 @@ class BrowserSession implements LiveFrameSource {
         return typeof value === 'string' ? value : (this.page.title ?? '');
     }
 
+    /* Keeps the address that failed and why, which a reload reports only on Chrome's own page. */
+    private async readFailure(): Promise<void> {
+        const text = this.state.error === null ? await this.enqueuePage(() => this.page.evaluate<unknown>(PAGE_TEXT_EXPRESSION)).catch(() => null) : null;
+
+        if (this.state.error === null) {
+            const name = typeof text === 'string' ? /\bERR_[A-Z_]+/.exec(text)?.[0] : undefined;
+            this.update({ loading: false, error: `net::${name ?? 'ERR_FAILED'}` });
+        }
+    }
+
     private async refreshPage(fallbackUrl: string): Promise<void> {
         const [url, title] = await Promise.all([this.currentUrl(fallbackUrl), this.currentTitle()]);
         this.update({ url, title, loading: this.page.loading });
@@ -475,6 +544,8 @@ class BrowserSession implements LiveFrameSource {
 
     private async refreshFavicon(): Promise<void> {
         const url = this.state.url;
+        const address = await this.enqueuePage(() => this.page.evaluate<unknown>(FAVICON_ADDRESS_EXPRESSION)).catch(() => null);
+        this.faviconAddress = typeof address === 'string' ? address : null;
         const favicon = validFavicon(await this.enqueuePage(() => this.page.evaluate(FAVICON_EXPRESSION)).catch(() => null));
         if (this.state.url !== url || this.state.favicon === favicon) {
             return;
@@ -501,12 +572,13 @@ export class BrowserManager {
         const profile = join(home, 'browser');
         return new BrowserManager(
             streams,
-            (width, height) =>
+            (width, height, console) =>
                 new Bun.WebView({
                     backend: { type: 'chrome', url: false },
                     headless: true,
                     width,
                     height,
+                    console,
                     dataStore: { directory: profile }
                 }) as BrowserPage
         );
@@ -531,7 +603,7 @@ export class BrowserManager {
         if (!session) {
             let page: BrowserPage;
             try {
-                page = this.createPage(width, height);
+                page = this.createPage(width, height, (type, ...args) => this.sessions.get(key)?.console(type, args));
             } catch (error) {
                 throw new BrowserError('browser-unavailable', error instanceof Error ? error.message : 'Headless Chrome is not available');
             }
@@ -586,6 +658,16 @@ export class BrowserManager {
             await session.command(action.kind);
         }
         return session.info();
+    }
+
+    /* What the page of this client put on its console since it loaded; null when it has none here. */
+    errorsFor(browserId: string, clientId: string): PageErrors | null {
+        return this.sessions.get(sessionKey(browserId, clientId))?.pageErrors() ?? null;
+    }
+
+    /* The same for an agent, which reads the page `text` reads. */
+    pageErrors(browserId: string): PageErrors | null {
+        return this.sessionOf(browserId)?.pageErrors() ?? null;
     }
 
     /* A png of the page this machine runs under that node; null when it runs none. */

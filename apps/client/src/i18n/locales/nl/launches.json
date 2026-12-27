@@ -51,6 +51,18 @@
         "lastLines_other": "laatste {{formatted}} regels",
         "failed": "Kon de output van {{name}} niet lezen"
     },
+    "page": {
+        "start": "Starten",
+        "review": "Bekijken…",
+        "status": "{{address}}, {{status}}",
+        "idle": "{{name}} draait niet",
+        "serves": "Deze launch hoort bij {{address}}.",
+        "starting": "{{name}} start op",
+        "stopping": "{{name}} stopt",
+        "loadsAgain": "De pagina laadt zodra er antwoord komt.",
+        "held": "{{name}} heeft goedkeuring nodig",
+        "heldHint": "Deze launch hoort bij deze pagina en draait op deze machine pas als je hem goedkeurt."
+    },
     "startFailed": "Kon {{name}} niet starten",
     "stopFailed": "Kon {{name}} niet stoppen",
     "panel": {

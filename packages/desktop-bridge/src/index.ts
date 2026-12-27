@@ -15,6 +15,7 @@ export * from './open-file.ts';
 export * from './machine.ts';
 export * from './browser.ts';
 export * from './machine-ports.ts';
+export * from './closed-port.ts';
 export * from './extensions.ts';
 export * from './bridge.ts';
 export * from './capture-name.ts';

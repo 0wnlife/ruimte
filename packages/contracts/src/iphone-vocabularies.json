@@ -632,6 +632,7 @@
     "request.anthropic.status.result #/properties/settings/properties/contextWindow": ["1m", "200k"],
     "request.archive.list.result #/properties/entries/items/properties/kind": ["directory", "file", "symlink"],
     "request.archive.list.result #/properties/format": ["gzip", "tar", "tar-gzip", "zip"],
+    "request.browser.errors.result #/properties/pageErrors/anyOf/0/properties/entries/items/properties/level": ["error", "warning"],
     "request.artifact.get.result #/properties/versions/items/properties/origin/properties/provenance/properties/maker": ["agent", "person", "routine"],
     "request.artifact.get.result #/properties/versions/items/properties/provenance/properties/maker": ["agent", "person", "routine"],
     "request.artifact.list.result #/properties/artifacts/items/properties/latest/properties/origin/properties/provenance/properties/maker": [

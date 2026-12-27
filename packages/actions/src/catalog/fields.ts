@@ -12,6 +12,7 @@ import {
     ModelSelectionSchema,
     NodeKindSchema,
     NODE_ACCENT_NAMES,
+    PageErrorCountsSchema,
     PROJECT_VIEW_KINDS,
     PlanSchema,
     ROUTINE_LIMITS,
@@ -168,7 +169,16 @@ export const browserOutcome = z.object({
     nodeId,
     // Whether anyone has the page open; nobody watching is an answer and never an error.
     open: z.boolean(),
-    page: z.object({ url: z.string(), title: z.string(), loading: z.boolean(), canGoBack: z.boolean(), canGoForward: z.boolean() }).nullable(),
+    page: z
+        .object({
+            url: z.string(),
+            title: z.string(),
+            loading: z.boolean(),
+            canGoBack: z.boolean(),
+            canGoForward: z.boolean(),
+            pageErrors: PageErrorCountsSchema.optional()
+        })
+        .nullable(),
     error: z.string().nullable()
 });
 

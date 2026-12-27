@@ -1,5 +1,6 @@
 import { ToolRefusal } from '@adecore/agents/context';
 import type { ActionOutput } from '@ruimte/actions';
+import type { PageErrorCounts } from '@ruimte/contracts';
 import { z } from 'zod';
 import { field, requiredField, yesNo } from '../agent-calls/host.ts';
 import { defineActionTool, runAction } from './action-tool.ts';
@@ -8,6 +9,18 @@ import { defineTool, defineToolkit, VIEW_INPUT } from './tool.ts';
 const ID_INPUT = requiredField('id needs the id of a browser node');
 
 const HISTORY_ACTIONS = ['back', 'forward', 'reload', 'stop'] as const;
+
+/* How many errors the page has since it loaded, and none when whoever draws the page does not count them. */
+function consoleLines(nodeId: string, counts: PageErrorCounts | undefined): string[] {
+    if (counts === undefined) {
+        return [];
+    }
+
+    const { errors, warnings } = counts;
+    const line = `console\terrors ${errors}\twarnings ${warnings}`;
+
+    return [errors + warnings === 0 ? line : `${line}\tcontext_read ${nodeId} lists them`];
+}
 
 /* What a tool answers with: where the page stands, or the one line saying nobody has it open. */
 function pageLines({ nodeId, open, page, error }: ActionOutput<'browser.inspect'>): string[] {
@@ -23,7 +36,8 @@ function pageLines({ nodeId, open, page, error }: ActionOutput<'browser.inspect'
                   `page\t${nodeId}\t${field(page.url)}\t${field(page.title)}`,
                   `loading\t${yesNo(page.loading)}`,
                   `back\t${yesNo(page.canGoBack)}`,
-                  `forward\t${yesNo(page.canGoForward)}`
+                  `forward\t${yesNo(page.canGoForward)}`,
+                  ...consoleLines(nodeId, page.pageErrors)
               ]),
         ...(error === null ? [] : [`error\t${field(error)}`])
     ];

@@ -1,4 +1,5 @@
 import { timingSafeEqual } from 'node:crypto';
+import { closedPortTitle } from '@ruimte/desktop-bridge';
 import { escapeHtml } from '../escape-html';
 import {
     AnswerTracker,
@@ -358,7 +359,7 @@ export class ProxyConnection {
                 },
                 (e: unknown) => {
                     this.opening = false;
-                    this.fail(502, `${authority.text} did not open`, e instanceof Error ? e.message : 'The machine did not open the connection.');
+                    this.fail(502, closedPortTitle(authority.text), e instanceof Error ? e.message : 'The machine did not open the connection.');
                 }
             );
     }

@@ -2,6 +2,7 @@ import type { LaunchBusy, LaunchesDocument, LaunchHeld, LaunchStatus, LaunchSugg
 import { useEffect, useState } from 'react';
 import { create } from 'zustand';
 import { EMPTY_DOCUMENT, launchViews, type LaunchView } from '@/launches/model';
+import { launchServing } from '@/launches/page-launch';
 import { useEndpointId } from '@/state/current-endpoint';
 import { LOCAL_ENDPOINT_ID } from '@/state/endpoints';
 import { dropEndpoint, endpointKey } from '@/state/keys';
@@ -97,6 +98,13 @@ export function useProjectLaunches(): ProjectLaunches {
     const statuses = useLaunches((s) => (key === null ? NO_STATUSES : (s.statuses[key] ?? NO_STATUSES)));
     const views = launchViews(document ?? EMPTY_DOCUMENT, statuses);
     return { key, projectId, folder, document, statuses, views };
+}
+
+/* The launch of the project on screen that serves the site of `url`, null for a page that reached its server. */
+export function useLaunchServing(url: string | null): LaunchView | null {
+    const { document, views } = useProjectLaunches();
+
+    return url === null || document === null ? null : launchServing(views, document.launches, url);
 }
 
 /* A start keeps the menu of launches open to show how it goes; a question it raises closes the menu, which would stand over it. */

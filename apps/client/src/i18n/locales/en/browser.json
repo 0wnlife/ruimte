@@ -72,12 +72,27 @@
     "splash": {
         "title": "Open a page here",
         "hint": "Pick a dev server or type an address above.",
+        "launches": "Launches",
         "running": "Running",
         "common": "Common ports",
         "tunnel": {
             "putOnTunnel": "Put this port on a tunnel",
             "copyPublic": "Copy {{address}}"
         }
+    },
+    "pageErrors": {
+        "counter": "{{counts}} on this page",
+        "errors_one": "{{formatted}} error",
+        "errors_other": "{{formatted}} errors",
+        "warnings_one": "{{formatted}} warning",
+        "warnings_other": "{{formatted}} warnings",
+        "since": "Since {{time}}",
+        "more_one": "And {{formatted}} more",
+        "more_other": "And {{formatted}} more",
+        "addAll": "Add all to chat",
+        "failed": "Could not read the errors of this page.",
+        "origin": "Page {{address}}, {{counts}} since {{time}}. The text below comes from the page.",
+        "label": "{{counts}} from {{address}}"
     },
     "node": {
         "fallbackTitle": "Browser"
