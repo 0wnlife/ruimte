@@ -13,6 +13,10 @@ export interface LaunchReading {
     url: string | null;
     port: number | null;
     members: string[];
+    /* The folder a start runs it in; null for a group, whose members each have one. */
+    cwd: string | null;
+    /* The folder it last ran in, a worktree the daemon ran it in included; null for one that has not run since the daemon started. */
+    ranIn: string | null;
     /* Null for one that has not run since the daemon started, and for a group. */
     status: LaunchStatus | null;
 }
@@ -66,7 +70,7 @@ function cardFor(chatId: string | null, owner: string | null | undefined): Agent
  */
 export function agentLaunches(
     store: Pick<LaunchStore, 'resolveAll' | 'read' | 'saveByAgent'>,
-    runner: Pick<LaunchRunner, 'list' | 'sessionOf' | 'start' | 'restart' | 'stop'>,
+    runner: Pick<LaunchRunner, 'list' | 'ranIn' | 'sessionOf' | 'start' | 'restart' | 'stop'>,
     screenOf: (sessionId: string) => Promise<string | null>,
     cards: Pick<LaunchApprovalRequests, 'ownerOf' | 'takeUnheard'>
 ): LaunchHost {
@@ -80,7 +84,7 @@ export function agentLaunches(
                     .map((status) => [status.launchId, status])
             );
             return resolved.map((entry) => {
-                const { launch, url, port } = entry;
+                const { launch, url, port, cwd } = entry;
                 return {
                     launchId: launch.id,
                     name: launch.name,
@@ -89,6 +93,8 @@ export function agentLaunches(
                     url,
                     port: statuses.get(launch.id)?.port ?? port,
                     members: launch.kind === 'group' ? (launch.launches ?? []) : [],
+                    cwd: launch.kind === 'group' ? null : cwd,
+                    ranIn: runner.ranIn(projectId, launch.id),
                     status: launch.kind === 'group' ? null : (statuses.get(launch.id) ?? null)
                 };
             });

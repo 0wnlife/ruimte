@@ -385,11 +385,16 @@ export const languageHead = { path: z.string(), unsaved: z.boolean(), servers: l
 export const DATABASE_QUERY_ROWS = 100;
 export const DATABASE_QUERY_MAX_ROWS = 1000;
 export const launchName = z.string().trim().min(1).describe('The id of a launch, or its name when no other launch of the project carries that name');
+// The worktree the asking agent works in, when a launch does not run in it and so not on its code.
+export const outsideWorktree = z.string().optional();
 export const launchStarted = z.object({
     launchId: z.string(),
     name: z.string(),
     kind: LaunchConfigKindSchema,
     members: z.array(z.string()),
+    // The folder each started launch runs in; absent when nothing started.
+    folders: z.array(z.object({ launchId: z.string(), folder: z.string() })).optional(),
+    outsideWorktree,
     // Nothing started: a card in the asking chat asks a person to approve what is listed, and their answer wakes the chat.
     waiting: z
         .object({

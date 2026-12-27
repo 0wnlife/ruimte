@@ -128,9 +128,9 @@ const HELD_BELOW =
 describe('the launch tools', () => {
     test('lists every launch with its state and whether a person approved it', async () => {
         expect(await call('launch_list')).toEqual([
-            'dev\tDev\tservice\trunning\tyes\t5173\thttp://localhost:5173\t-',
-            'tests\tTests\ttask\texited:1\tno\t-\t-\t-',
-            'stack\tFull stack\tgroup\t-\tno\t-\t-\tdev,tests'
+            'dev\tDev\tservice\trunning\tyes\t5173\thttp://localhost:5173\t-\t-',
+            'tests\tTests\ttask\texited:1\tno\t-\t-\t-\t-',
+            'stack\tFull stack\tgroup\t-\tno\t-\t-\tdev,tests\t-'
         ]);
         launches = [];
         expect(await call('launch_list')).toEqual([
@@ -251,6 +251,73 @@ describe('the launch tools', () => {
     test('refuses on a machine that runs no launches', async () => {
         host = { ...host, launches: undefined } as unknown as AgentHost;
         expect((await call('launch_list'))[0]).toBe('refused\tno-launches\tThis machine runs no launches');
+    });
+});
+
+describe('where a launch runs', () => {
+    const WORKTREE = '/worktrees/p1-fix';
+    const OUTSIDE = (what: string): string => `note\tYou work in the worktree ${WORKTREE}. ${what} outside it, so its result says nothing about your changes`;
+
+    beforeEach(() => {
+        const read = host.projects.read;
+        host = {
+            ...host,
+            projects: {
+                ...host.projects,
+                locate: () => ({ projectId: 'p1', folder: '/tmp/p1', standing: 'node', canvasId: 'main' }),
+                read: async (projectId: string) => {
+                    const content = await read(projectId);
+                    const [main] = content.views as unknown as Array<{ nodes: object[] }>;
+
+                    return { views: [{ ...main, nodes: [...main!.nodes, { id: 'chat-fix', kind: 'chat', cwd: `${WORKTREE}/src` }] }] };
+                }
+            },
+            checkouts: {
+                setOf: async () => null,
+                checkoutOf: async (folder: string) => (folder.startsWith(WORKTREE) ? { root: WORKTREE, main: '/tmp/p1' } : { root: '/tmp/p1', main: '/tmp/p1' })
+            }
+        } as unknown as AgentHost;
+    });
+
+    test('launch_control names the folder of each launch it started', async () => {
+        launches = [
+            reading('dev', { name: 'Dev', ranIn: '/tmp/p1/web' }),
+            reading('tests', { name: 'Tests', kind: 'task', ranIn: '/tmp/p1' }),
+            reading('stack', { name: 'Full stack', kind: 'group', cwd: null, members: ['dev', 'tests'] })
+        ];
+
+        expect(await call('launch_control', { action: 'start', launch: 'stack' })).toEqual([
+            'started\tstack\tFull stack\tdev,tests',
+            'folder\tdev\t/tmp/p1/web',
+            'folder\ttests\t/tmp/p1',
+            'see\tlaunch_list\twhether it came up; launch_read with launch stack for its output'
+        ]);
+    });
+
+    test('an agent in a worktree reads that a launch elsewhere does not run its code', async () => {
+        launches = [reading('dev', { name: 'Dev', ranIn: '/tmp/p1' })];
+
+        expect((await call('launch_control', { action: 'start', launch: 'dev' }, 'chat-fix'))[2]).toBe(OUTSIDE('This launch runs'));
+        expect((await call('launch_list', {}, 'chat-fix')).at(-1)).toBe(OUTSIDE('At least one of these launches runs'));
+        expect(await call('launch_read', { launch: 'dev', tail: 1 }, 'chat-fix')).toEqual([OUTSIDE('This run was'), 'three']);
+
+        startResult = { outcome: 'held', held: [{ launchId: 'dev', command: 'bun dev', cwd: '/tmp/p1' }], requestId: 'card-1', card: 'yours' };
+        expect(await call('launch_control', { action: 'start', launch: 'dev' }, 'chat-fix')).toContain(OUTSIDE('This launch runs'));
+    });
+
+    test('a run in a worktree is named, and the agent of that worktree reads no warning about it', async () => {
+        launches = [
+            reading('dev', {
+                name: 'Dev',
+                cwd: `${WORKTREE}/web`,
+                ranIn: WORKTREE,
+                status: status('dev', { worktree: WORKTREE, state: 'exited', exitCode: 0 })
+            })
+        ];
+
+        expect(await call('launch_list', {}, 'chat-fix')).toEqual([`dev\tDev\tservice\texited:0\tyes\t-\t-\t-\tworktree:${WORKTREE}`]);
+        expect(await call('launch_read', { launch: 'dev', tail: 1 }, 'chat-fix')).toEqual([`worktree\t${WORKTREE}`, 'three']);
+        expect(await call('launch_read', { launch: 'dev', tail: 1 })).toEqual([`worktree\t${WORKTREE}`, 'three']);
     });
 });
 
@@ -420,6 +487,7 @@ describe('the launches an agent reaches', () => {
             {
                 list: () => [],
                 sessionOf: () => null,
+                ranIn: () => null,
                 start: async (_projectId, _launchId, given) => {
                     options.push(given);
 
@@ -462,6 +530,7 @@ describe('the launches an agent reaches', () => {
             },
             {
                 list: () => [status('dev', { port: 5174 }), status('api', { projectId: 'p2' })],
+                ranIn: (_projectId, launchId) => (launchId === 'dev' ? '/tmp/p1' : null),
                 sessionOf: (_projectId, launchId) => (launchId === 'dev' ? 'launch:p1:dev' : null),
                 start: async () => ({ outcome: 'started' }),
                 restart: async () => ({ outcome: 'started' }),

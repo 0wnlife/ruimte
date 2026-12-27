@@ -95,6 +95,7 @@ interface Run {
     url: string | null;
     host: string | null;
     stopped: boolean;
+    cwd: string;
     worktree: string | null;
     exited: Promise<void>;
     markExited: () => void;
@@ -184,6 +185,11 @@ export class LaunchRunner {
     sessionOf(projectId: string, launchId: string): string | null {
         const sessionId = launchSessionIdOf(projectId, launchId);
         return this.runs.has(sessionId) ? sessionId : null;
+    }
+
+    /* The folder a launch last ran in, which an edit since does not move; null when it has not run. */
+    ranIn(projectId: string, launchId: string): string | null {
+        return this.runs.get(launchSessionIdOf(projectId, launchId))?.cwd ?? null;
     }
 
     start(projectId: string, launchId: string, options: LaunchStartOptions): Promise<LaunchStartResult> {
@@ -533,6 +539,7 @@ export class LaunchRunner {
             // A URL holds an IPv6 address in brackets, which no socket takes.
             host: resolved.url === null ? null : (URL.parse(resolved.url)?.hostname.replace(/^\[|\]$/g, '') ?? null),
             stopped: false,
+            cwd: resolved.cwd,
             worktree,
             exited,
             markExited,

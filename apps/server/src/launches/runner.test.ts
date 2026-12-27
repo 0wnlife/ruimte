@@ -487,6 +487,7 @@ describe('a run in a worktree', () => {
         expect(run.outcome).toBe('started');
         expect(ptyOf('run-tests').options.cwd).toBe(join(worktree, 'backend'));
         expect(lastOf('run-tests')).toMatchObject({ state: 'running', worktree });
+        expect(inWorktrees.ranIn('p1', 'run-tests')).toBe(join(worktree, 'backend'));
         ptyOf('run-tests').exit(2);
         expect(run.outcome === 'started' ? await run.ended : null).toMatchObject({ state: 'exited', exitCode: 2, worktree });
     });

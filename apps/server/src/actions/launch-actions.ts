@@ -1,8 +1,11 @@
 import { ToolRefusal } from '@adecore/agents/context';
+import { isWithin } from '@adecore/utils/path';
 import type { ActionActor, ActionHandlers, ActionInput } from '@ruimte/actions';
 import { freeSlug, isSecretReference, type LaunchConfig, type LaunchConfigEntry, type LaunchConfigKind, type LaunchConfigOverlay } from '@ruimte/contracts';
 import { field, orNote } from '../agent-calls/host.ts';
+import { callerWorktree } from '../agent-calls/worktree.ts';
 import { MAX_SCREEN_LINES, lastLines } from '../context/context-store.ts';
+import { realOfNearest } from '../disk/real-path.ts';
 import type { LaunchHost, LaunchReading } from '../launches/agent-host.ts';
 import { unheardNote } from '../launches/approval-requests.ts';
 import { callerNodeKind, hostService, type ServerActionContext } from './context.ts';
@@ -68,6 +71,27 @@ async function askingChat(context: ServerActionContext, actor: ActionActor): Pro
     return (await nodeAgentKind(context, actor)) === 'chat' ? actor.id : null;
 }
 
+/*
+ * The worktree the asking agent works in, when one of these folders is outside it: a launch runs where its folder says,
+ * so an agent in a worktree would else take the result for one about its own code.
+ */
+async function outsideWorktree(
+    { host, origin, place }: ServerActionContext,
+    actor: ActionActor,
+    folders: readonly (string | null)[]
+): Promise<{ outsideWorktree?: string }> {
+    const worktree = actor.kind === 'agent' ? await callerWorktree(host, actor.id, origin ?? place) : null;
+
+    if (worktree === null) {
+        return {};
+    }
+
+    const root = await realOfNearest(worktree);
+    const real = await Promise.all(folders.filter((folder) => folder !== null).map(realOfNearest));
+
+    return real.every((folder) => isWithin(root, folder)) ? {} : { outsideWorktree: worktree };
+}
+
 async function started(context: ServerActionContext, actor: ActionActor, wanted: string, restart: boolean) {
     const host = launchHostOf(context);
     const { projectId } = context.place;
@@ -80,7 +104,13 @@ async function started(context: ServerActionContext, actor: ActionActor, wanted:
         const previous = result.previous === undefined ? {} : { previous: unheardNote(launch.name, result.previous) };
         // A chat hears the person's answer, so its call is done once the card stands, as a merge's or a tunnel's is.
         if (chatId !== null && result.requestId !== undefined) {
-            return { output: { ...own, waiting: { requestId: result.requestId, card: result.card ?? 'yours', held, ...previous } } };
+            const outside = await outsideWorktree(
+                context,
+                actor,
+                held.map(({ cwd }) => cwd)
+            );
+
+            return { output: { ...own, ...outside, waiting: { requestId: result.requestId, card: result.card ?? 'yours', held, ...previous } } };
         }
         const where =
             result.requestId === undefined
@@ -97,7 +127,21 @@ async function started(context: ServerActionContext, actor: ActionActor, wanted:
         const holder = busy.projectId === projectId ? `the launch ${busy.launchId}` : 'a launch of another project';
         throw new ToolRefusal('port-busy', `Port ${busy.port} is taken by ${holder}; nothing started`);
     }
-    return { output: own };
+    // Read after the start, since a launch that ran already goes on where it was.
+    const running = (await host.list(projectId)).filter(({ launchId }) => launchId === launch.launchId || launch.members.includes(launchId));
+    const folders = running.flatMap(({ launchId, ranIn }) => (ranIn === null ? [] : [{ launchId, folder: ranIn }]));
+
+    return {
+        output: {
+            ...own,
+            folders,
+            ...(await outsideWorktree(
+                context,
+                actor,
+                folders.map(({ folder }) => folder)
+            ))
+        }
+    };
 }
 
 type LaunchFields = Omit<ActionInput<'launch.edit'>, 'launch'>;
@@ -197,7 +241,7 @@ export const launchActions: ActionHandlers<ServerActionContext> = {
         const launch = launchFrom(before, overlay, input, readings);
         return save(context, actor, launch, shared, entry);
     },
-    'launch.list': async (_input, { context }) => {
+    'launch.list': async (_input, { context, actor }) => {
         const launches = await launchHostOf(context).list(context.place.projectId);
         return {
             output: {
@@ -210,12 +254,18 @@ export const launchActions: ActionHandlers<ServerActionContext> = {
                     approved: launch.approved,
                     port: launch.port,
                     url: launch.url,
-                    members: launch.members
-                }))
+                    members: launch.members,
+                    worktree: launch.status?.worktree ?? null
+                })),
+                ...(await outsideWorktree(
+                    context,
+                    actor,
+                    launches.map((launch) => launch.cwd)
+                ))
             }
         };
     },
-    'launch.read': async ({ launch: wanted, tail }, { context }) => {
+    'launch.read': async ({ launch: wanted, tail }, { context, actor }) => {
         const host = launchHostOf(context);
         const { projectId } = context.place;
         const launches = await host.list(projectId);
@@ -230,7 +280,15 @@ export const launchActions: ActionHandlers<ServerActionContext> = {
         const text = await host.text(projectId, launch.launchId);
         // The screen cap stays the ceiling, as for a terminal a person linked.
         const shown = text === null ? null : lastLines(text, Math.min(tail ?? MAX_SCREEN_LINES, MAX_SCREEN_LINES));
-        return { output: { launchId: launch.launchId, name: launch.name, text: shown } };
+        return {
+            output: {
+                launchId: launch.launchId,
+                name: launch.name,
+                text: shown,
+                worktree: launch.status?.worktree ?? null,
+                ...(await outsideWorktree(context, actor, [launch.ranIn]))
+            }
+        };
     },
     'launch.start': ({ launch }, { context, actor }) => started(context, actor, launch, false),
     'launch.restart': ({ launch }, { context, actor }) => started(context, actor, launch, true),

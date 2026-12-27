@@ -2,11 +2,11 @@ import { mkdir } from 'node:fs/promises';
 import { join, relative, resolve } from 'node:path';
 import { ToolRefusal } from '@adecore/agents/context';
 import { slugOf, type GitRepo } from '@ruimte/contracts';
-import { realOrNull } from '../disk/real-path.ts';
+import { realOfNearest, realOrNull } from '../disk/real-path.ts';
 import { errorText } from '../error-text.ts';
 import type { WorktreeWant } from '../git/worktree-host.ts';
 import { makesSet } from '../git/worktree-sets.ts';
-import { field, type AgentCall } from './host.ts';
+import { field, type AgentCall, type AgentHost } from './host.ts';
 import { storedCwd } from './project-paths.ts';
 
 export function branchSlug(title: string): string {
@@ -86,6 +86,33 @@ export function refuseSetFields(source: WorktreeSource, fields: { machine: boole
     }
 }
 
+/* The folder a caller works in: the one stored for it, else the project folder. */
+async function callerFolder(host: AgentHost, caller: string, place: { folder: string; projectId: string }): Promise<string> {
+    const content = await host.projects.read(place.projectId).catch(() => null);
+    const stored = storedCwd(content, caller, host.hiddenAgents);
+
+    return stored === undefined ? place.folder : resolve(place.folder, stored);
+}
+
+/* The worktree, or the folder of the worktree set, a caller works in; null for one that works in a main checkout or outside git. */
+export async function callerWorktree(host: AgentHost, caller: string, place: { folder: string; projectId: string }): Promise<string | null> {
+    const cwd = await callerFolder(host, caller, place);
+
+    if (cwd === place.folder) {
+        return null;
+    }
+
+    const set = await host.checkouts.setOf(cwd);
+
+    if (set !== null) {
+        return set.path;
+    }
+
+    const checkout = await host.checkouts.checkoutOf(cwd);
+
+    return checkout === null || (await realOfNearest(checkout.root)) === (await realOfNearest(checkout.main)) ? null : checkout.root;
+}
+
 /*
  * The checkouts the caller works in, by the main checkout of their repository: a child's new branch starts from the one
  * of its repository (Bas, December 15, 2026). The members of the caller's worktree set, else the checkout its folder is
@@ -93,9 +120,7 @@ export function refuseSetFields(source: WorktreeSource, fields: { machine: boole
  */
 async function callerCheckouts(call: AgentCall, place: { folder: string; projectId: string }): Promise<Record<string, string>> {
     const { host } = call;
-    const content = await host.projects.read(place.projectId).catch(() => null);
-    const stored = storedCwd(content, call.caller, host.hiddenAgents);
-    const cwd = stored === undefined ? place.folder : resolve(place.folder, stored);
+    const cwd = await callerFolder(host, call.caller, place);
     const set = await host.checkouts.setOf(cwd);
 
     if (set !== null) {

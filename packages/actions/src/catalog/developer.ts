@@ -56,6 +56,7 @@ import {
     optionalFields,
     launchName,
     launchStarted,
+    outsideWorktree,
     launchFields,
     launchFieldName,
     launchRunFields,
@@ -624,9 +625,12 @@ export const DEVELOPER_ACTIONS = {
                     port: z.number().int().nullable(),
                     url: z.string().nullable(),
                     // The launches a group starts; empty for any other kind.
-                    members: z.array(z.string())
+                    members: z.array(z.string()),
+                    // The worktree its last run was in, when the machine ran it for a chat there; null for a run anywhere else.
+                    worktree: z.string().nullable()
                 })
-            )
+            ),
+            outsideWorktree
         })
     },
     'launch.read': {
@@ -640,7 +644,7 @@ export const DEVELOPER_ACTIONS = {
             tail: z.number().int().min(1).nullable().describe('Only the last this many lines; without it the whole output')
         }),
         // Null when it has not run since the machine started.
-        output: z.object({ launchId: z.string(), name: z.string(), text: z.string().nullable() })
+        output: z.object({ launchId: z.string(), name: z.string(), text: z.string().nullable(), worktree: z.string().nullable(), outsideWorktree })
     },
     'launch.create': {
         title: 'Add a launch',

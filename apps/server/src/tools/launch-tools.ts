@@ -86,6 +86,15 @@ const WHERE_THE_CARD_STANDS = {
     project: "a card on the project's canvas asks the person to approve it as listed"
 } as const;
 
+/* No line for a caller that works in no worktree, or in the one the launch runs in. */
+function outsideLines(worktree: string | undefined, what: string): string[] {
+    return worktree === undefined
+        ? []
+        : [`note\tYou work in the worktree ${field(worktree)}. ${what} outside it, so its result says nothing about your changes`];
+}
+
+const ONE_OF_THESE = 'At least one of these launches runs';
+
 function startedLines(word: string, output: ActionOutput<'launch.start'>): string[] {
     if (output.waiting !== undefined) {
         const { waiting } = output;
@@ -93,6 +102,7 @@ function startedLines(word: string, output: ActionOutput<'launch.start'>): strin
         return [
             `waiting\t${field(output.launchId)}\t${field(output.name)}`,
             ...waiting.held.map((held) => `held\t${field(held.launchId)}\t${field(held.command)}\t${field(held.cwd)}`),
+            ...outsideLines(output.outsideWorktree, output.members.length === 0 ? 'This launch runs' : ONE_OF_THESE),
             ...(waiting.previous === undefined ? [] : [`note\t${field(waiting.previous)}`]),
             `note\tNothing started: ${WHERE_THE_CARD_STANDS[waiting.card]}. Their answer wakes you, and a yes starts it; do not ask again meanwhile. A task you were given settles when your turn ends, so say in its result that this launch waits. A card goes after an hour unanswered or with a restart of this machine, which wakes nobody; launch_control then says how it ended, or asks anew`
         ];
@@ -100,6 +110,8 @@ function startedLines(word: string, output: ActionOutput<'launch.start'>): strin
 
     return [
         `${word}\t${field(output.launchId)}\t${field(output.name)}${output.members.length === 0 ? '' : `\t${output.members.map(field).join(',')}`}`,
+        ...(output.folders ?? []).map(({ launchId, folder }) => `folder\t${field(launchId)}\t${field(folder)}`),
+        ...outsideLines(output.outsideWorktree, output.members.length === 0 ? 'This launch runs' : ONE_OF_THESE),
         `see\tlaunch_list\twhether it came up; launch_read with launch ${field(output.launchId)} for its output`
     ];
 }
@@ -111,9 +123,8 @@ const launchList = defineActionTool('launches', {
     annotations: { readOnly: true },
     input: z.object({}),
     async run(_input, call) {
-        const { launches } = await runAction(call, 'launch.list', {});
-
-        return orNote(
+        const { launches, outsideWorktree } = await runAction(call, 'launch.list', {});
+        const rows = orNote(
             launches.map((launch) =>
                 [
                     field(launch.launchId),
@@ -123,11 +134,14 @@ const launchList = defineActionTool('launches', {
                     launch.approved ? 'yes' : 'no',
                     launch.port === null ? '-' : String(launch.port),
                     launch.url === null ? '-' : field(launch.url),
-                    launch.members.length === 0 ? '-' : launch.members.map(field).join(',')
+                    launch.members.length === 0 ? '-' : launch.members.map(field).join(','),
+                    launch.worktree === null ? '-' : `worktree:${field(launch.worktree)}`
                 ].join('\t')
             ),
             'This project has no launches; a person adds them from the launch chip in the toolbar, and launch_new adds one'
         );
+
+        return [...rows, ...outsideLines(outsideWorktree, ONE_OF_THESE)];
     }
 });
 
@@ -144,7 +158,11 @@ const launchRead = defineActionTool('launches', {
             return [`note\t${field(read.name)} has not run since this machine started`];
         }
 
-        return read.text.split('\n');
+        return [
+            ...(read.worktree === null ? [] : [`worktree\t${field(read.worktree)}`]),
+            ...outsideLines(read.outsideWorktree, 'This run was'),
+            ...read.text.split('\n')
+        ];
     }
 });
 
