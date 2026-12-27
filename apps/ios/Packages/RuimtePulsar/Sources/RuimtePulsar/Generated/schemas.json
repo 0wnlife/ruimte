@@ -73401,16 +73401,6 @@
                 "title": {
                   "type": "string"
                 },
-                "status": {
-                  "type": "string",
-                  "enum": [
-                    "open",
-                    "done",
-                    "failed",
-                    "cancelled"
-                  ],
-                  "x-open-values": true
-                },
                 "openedBy": {
                   "type": "string"
                 }
@@ -73422,8 +73412,7 @@
                 "at",
                 "type",
                 "taskId",
-                "title",
-                "status"
+                "title"
               ]
             },
             {

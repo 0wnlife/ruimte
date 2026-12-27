@@ -3,7 +3,6 @@ import { EmptySchema } from '@adecore/agent-contracts/protocol';
 import { PlanIdSchema, PlanItemIdSchema } from '@adecore/plan/protocol';
 import { z } from 'zod';
 import { ArtifactIdSchema, ArtifactKindSchema } from './artifact.ts';
-import { TaskStatusSchema } from './task.ts';
 
 const PROJECT_SEARCH_MAX_HITS = 500;
 
@@ -46,7 +45,6 @@ export const ProjectSearchHitSchema = z.discriminatedUnion('type', [
         type: z.literal('result'),
         taskId: z.string().min(1),
         title: z.string(),
-        status: TaskStatusSchema,
         openedBy: z.string().optional()
     }),
     FoundTextSchema.extend({

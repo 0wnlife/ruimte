@@ -1727,7 +1727,6 @@
     "request.project.open.result #/properties/local/properties/panels/properties/tabs/items/properties/view/properties/scope": ["base", "commit", "worktree"],
     "request.project.open.result #/properties/summary/properties/nameSource": ["chosen", "folder"],
     "request.project.referables.result #/properties/projects/items/properties/project/properties/nameSource": ["chosen", "folder"],
-    "request.project.search.result #/properties/hits/items/oneOf/1/properties/status": ["cancelled", "done", "failed", "open"],
     "request.project.setIcon.result #/properties/summary/properties/nameSource": ["chosen", "folder"],
     "request.project.setIdentity.result #/properties/summary/properties/nameSource": ["chosen", "folder"],
     "request.project.sidebar.result #/properties/projects/items/properties/drawn/items/properties/kind": [

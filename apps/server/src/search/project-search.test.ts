@@ -154,7 +154,6 @@ test('a person finds what a hidden agent said and, once its chat is cleared, wha
                 type: 'result',
                 taskId: task.id,
                 title: 'Audit money math',
-                status: 'done',
                 openedBy: 'Lead',
                 snippet: 'The refund is rounded twice',
                 matchStart: 4,

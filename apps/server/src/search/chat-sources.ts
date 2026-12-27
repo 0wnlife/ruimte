@@ -138,7 +138,6 @@ export class AgentSource implements SearchSource {
                     type: 'result',
                     taskId: task.id,
                     title: task.title,
-                    status: task.status,
                     ...match,
                     at: task.settledAt ?? result.at,
                     ...(openedBy === null ? {} : { openedBy })

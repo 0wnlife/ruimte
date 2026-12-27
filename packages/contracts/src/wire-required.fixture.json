@@ -2659,7 +2659,7 @@
     "reply project.search #": ["cancelled","failed","hits","truncated"],
     "reply project.search #/properties/failed/items": ["reason","title"],
     "reply project.search #/properties/hits/items/oneOf/0": ["at","chatId","itemId","matchLength","matchStart","snippet","title","type"],
-    "reply project.search #/properties/hits/items/oneOf/1": ["at","matchLength","matchStart","snippet","status","taskId","title","type"],
+    "reply project.search #/properties/hits/items/oneOf/1": ["at","matchLength","matchStart","snippet","taskId","title","type"],
     "reply project.search #/properties/hits/items/oneOf/2": ["at","chatId","chatTitle","finished","matchLength","matchStart","planId","snippet","title","total","type"],
     "reply project.search #/properties/hits/items/oneOf/3": ["artifactId","at","kind","matchLength","matchStart","snippet","title","type","version"],
     "reply project.search #/properties/hits/items/oneOf/4": ["at","chats","cwd","hash","matchLength","matchStart","shortHash","snippet","type"],
