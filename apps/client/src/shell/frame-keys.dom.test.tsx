@@ -4,6 +4,7 @@ import { FRAME_KEYS_METHOD, type FrameChord, type FrameKeyMessage } from '@ruimt
 import { act } from 'react';
 import { useAppShortcuts } from '@/shell/app-shortcuts';
 import { PEEK_DELAY_MS, useUsagePeekShown } from '@/shell/usage-peek';
+import { useWorkspaceShortcuts } from '@/shell/workspace-shortcuts';
 import { useUi } from '@/state/ui';
 import { MOD, mount, type Mounted } from '../../testing/dom';
 
@@ -11,6 +12,7 @@ let page: Mounted;
 
 function Listener() {
     useAppShortcuts();
+    useWorkspaceShortcuts();
 
     return null;
 }

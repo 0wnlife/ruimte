@@ -2,7 +2,6 @@ import { isApplePlatform } from '@adecore/ui';
 import { useEffect } from 'react';
 import { answerWindowKey } from '@/commands/key-dispatch';
 import { runActionShortcut } from '@/extensions/action-shortcuts';
-import { listenToFrameKeys } from '@/shell/frame-keys';
 import { createUsagePeek, useUsagePeekShown } from '@/shell/usage-peek';
 import { isShortcutRecording } from '@/surface/shortcut-overrides';
 
@@ -45,7 +44,6 @@ function useUsagePeek(): void {
 /* Mounted once by the app; a second listener would toggle the palette open and shut again. */
 export function useAppShortcuts(): void {
     useUsagePeek();
-    useEffect(listenToFrameKeys, []);
 
     useEffect(() => {
         const onKeyDown = (e: KeyboardEvent): void => {
