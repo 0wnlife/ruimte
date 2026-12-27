@@ -23,11 +23,26 @@ struct SystemPhotoLibrary: PhotoLibraryAdding {
     /// The file's own bytes, so the library gets the whole picture with its metadata and not the one on screen, which
     /// may be smaller.
     func add(_ data: Data, name: String, video: Bool) async throws {
+        guard video else {
+            return try await create(name: name) { $0.addResource(with: .photo, data: data, options: $1) }
+        }
+        // Photos refuses a video handed over as bytes (PHPhotosError 3300) and takes the same one from a file.
+        let file = FileManager.default.temporaryDirectory
+            .appending(path: UUID().uuidString)
+            .appendingPathExtension((name as NSString).pathExtension)
+        defer { try? FileManager.default.removeItem(at: file) }
+        try data.write(to: file)
+        try await create(name: name) { $0.addResource(with: .video, fileURL: file, options: $1) }
+    }
+
+    private func create(
+        name: String, resource: @escaping @Sendable (PHAssetCreationRequest, PHAssetResourceCreationOptions) -> Void
+    ) async throws {
         // Photos runs the block on a queue of its own, so it must not inherit an actor.
         try await PHPhotoLibrary.shared().performChanges { @Sendable in
             let options = PHAssetResourceCreationOptions()
             options.originalFilename = name
-            PHAssetCreationRequest.forAsset().addResource(with: video ? .video : .photo, data: data, options: options)
+            resource(PHAssetCreationRequest.forAsset(), options)
         }
     }
 }
