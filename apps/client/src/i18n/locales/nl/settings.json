@@ -1719,6 +1719,14 @@
             "reveal": "Toon in Finder",
             "failed": "Kon {{name}} niet in Finder tonen."
         },
+        "agentScreen": {
+            "label": "Apart scherm voor agents",
+            "description": "Apps die een agent opent, komen op een scherm dat je niet ziet. Zo werken ze door als je van Space wisselt. Je volgt ze in de chat.",
+            "problem": {
+                "sharedSpaces": "Zet eerst \"Beeldschermen hebben aparte Spaces\" aan in Systeeminstellingen > Bureaublad en Dock.",
+                "unsupported": "Niet beschikbaar op deze versie van macOS."
+            }
+        },
         "restartNote": "Schermopname werkt zodra je terugkomt in dit venster.",
         "checkAgain": "Opnieuw controleren",
         "remote": "Sta deze toe op {{machine}} zelf, in Systeeminstellingen > Privacy en beveiliging.",

@@ -542,8 +542,8 @@ export class ProjectStore {
 
     /* Every project in the registry, without opening or resolving anything: what a folder is called
        and which project it is, for whoever has a path in hand and wants the name that goes with it. */
-    async known(): Promise<{ projectId: string; name: string; folder: string }[]> {
-        return (await this.registry.load()).map((entry) => ({ projectId: entry.projectId, name: entry.name, folder: entry.folder }));
+    async known(): Promise<{ projectId: string; name: string; color: string; folder: string }[]> {
+        return (await this.registry.load()).map((entry) => ({ projectId: entry.projectId, name: entry.name, color: entry.color, folder: entry.folder }));
     }
 
     /* The folders of the projects open on this machine, held by a client right now or not. */

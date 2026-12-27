@@ -1719,6 +1719,14 @@
             "reveal": "Show in Finder",
             "failed": "Couldn't show {{name}} in Finder."
         },
+        "agentScreen": {
+            "label": "Separate screen for agents",
+            "description": "Apps an agent opens go to a screen you don't see, so they keep working when you switch Spaces. Follow them in the chat.",
+            "problem": {
+                "sharedSpaces": "Turn on \"Displays have separate Spaces\" in System Settings > Desktop & Dock first.",
+                "unsupported": "Not available on this version of macOS."
+            }
+        },
         "restartNote": "Screen Recording takes effect when you return to this window.",
         "checkAgain": "Check again",
         "remote": "Allow these on {{machine}} itself, in System Settings > Privacy & Security.",
