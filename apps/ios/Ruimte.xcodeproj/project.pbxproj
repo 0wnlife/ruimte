@@ -632,7 +632,6 @@
 		E3820FBF2AD7BC80D9BD1FA4 /* MachineClientsTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 69AA8A9A2B77412E734C49ED /* MachineClientsTests.swift */; };
 		E3B2209E8C323DD37E222A2A /* GalaxyInteractionTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4A1A005FED404D8D8E44E2B4 /* GalaxyInteractionTests.swift */; };
 		E4C8A78A7AD394B9D8651FDF /* ChatCommandLook.swift in Sources */ = {isa = PBXBuildFile; fileRef = EC04A88D6FB84BCC63E1E9B2 /* ChatCommandLook.swift */; };
-		E5972E4E7761258D536C7BD1 /* UiMapView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3FE434E0D7C1A062E4DBBF38 /* UiMapView.swift */; };
 		E5B0DC92911A82CA608CC4BA /* ruimte-marimba-fall.wav in Resources */ = {isa = PBXBuildFile; fileRef = 42F939FEE66FB9DF88606E40 /* ruimte-marimba-fall.wav */; };
 		E6039ACD31599754F29A3344 /* CrashDedupe.swift in Sources */ = {isa = PBXBuildFile; fileRef = CACF6864F366FA067D344CAA /* CrashDedupe.swift */; };
 		E644D4EBAFDE8CAF654917A2 /* ruimte-kalimba-low-chime.wav in Resources */ = {isa = PBXBuildFile; fileRef = 4FF414ED7CDA4A7DA09FF41E /* ruimte-kalimba-low-chime.wav */; };
@@ -952,7 +951,6 @@
 		3ED33003C0C23858B150959D /* AppUsage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppUsage.swift; sourceTree = "<group>"; };
 		3F440FD68F13DEC8AC9A6EDE /* WatchRelayTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WatchRelayTests.swift; sourceTree = "<group>"; };
 		3FD4EE4617DC25B0EF2DECEB /* ShareModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ShareModel.swift; sourceTree = "<group>"; };
-		3FE434E0D7C1A062E4DBBF38 /* UiMapView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UiMapView.swift; sourceTree = "<group>"; };
 		4105DA5DA1335746AF2CD167 /* tone.opus */ = {isa = PBXFileReference; path = tone.opus; sourceTree = "<group>"; };
 		41B934F07901920AB55218FD /* PadWindowTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PadWindowTests.swift; sourceTree = "<group>"; };
 		4232F6505C8CA0659CD80724 /* BrowserLoopback.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BrowserLoopback.swift; sourceTree = "<group>"; };
@@ -1962,7 +1960,6 @@
 				3573D906C3AEB8F033DE0471 /* UiInputViews.swift */,
 				EA21DADED80358A1C140DB15 /* UiKeyCaps.swift */,
 				7ECF99ABEA88BF10A0185D58 /* UiLinks.swift */,
-				3FE434E0D7C1A062E4DBBF38 /* UiMapView.swift */,
 				D9EB0F07BCDBE646AEF4E746 /* UiMeterViews.swift */,
 				0A65D1E7C296DCCB744F751A /* UiModelView.swift */,
 				0CF6049A14F238E6B4903DCA /* UiModelWebView.swift */,
@@ -3438,7 +3435,6 @@
 				12D0242E00D0D496AF350508 /* UiInputViews.swift in Sources */,
 				36A35627B1A497EC32EF19BE /* UiKeyCaps.swift in Sources */,
 				EA1087F152F154A576654E20 /* UiLinks.swift in Sources */,
-				E5972E4E7761258D536C7BD1 /* UiMapView.swift in Sources */,
 				A7792C077B3ECF8E43033AE0 /* UiMeterViews.swift in Sources */,
 				958923BFED0F4C7EFBB7231A /* UiModelView.swift in Sources */,
 				D604EFA55DDBBDC26B9F4D32 /* UiModelWebView.swift in Sources */,

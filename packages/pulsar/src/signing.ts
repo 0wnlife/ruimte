@@ -24,11 +24,6 @@ export const SIGNING_PURPOSES = {
     // The HKDF salt of a push's key, not a message.
     pushEncryption: 'pulsar-push-encryption-v1',
     lanDoor: 'pulsar-lan-door-v1',
-    mapsTicketMac: 'pulsar-maps-ticket-mac-v1',
-    // What the maps secret derives its subject key and its path key under, and the first line of a path's mark: keys, not signed messages.
-    mapsTicketSubject: 'pulsar-maps-ticket-subject-v1',
-    mapsPathKey: 'pulsar-maps-path-key-v1',
-    mapsPath: 'pulsar-maps-path-v1',
     peerAccessRequest: 'pulsar-peer-access-request-v1',
     peerStatement: 'pulsar-peer-statement-v1',
     // The extension store's own key signs `index.json` whole.
@@ -244,14 +239,6 @@ export function pushRoutingMessage(push: PushRouting): string {
  */
 export function lanDoorMessage(nonce: string, machineId: string, publicKey: string): string {
     return signedBytes(SIGNING_PURPOSES.lanDoor, [nonce, machineId, publicKey]);
-}
-
-/*
- * What the maps service's HMAC covers: who the ticket is for and when it ends. The subject is a digest
- * of the account, so the service can count a ticket's requests without ever learning whose it is.
- */
-export function mapsTicketBytes(subject: string, expiresAt: number): string {
-    return signedBytes(SIGNING_PURPOSES.mapsTicketMac, [subject, expiresAt]);
 }
 
 /*

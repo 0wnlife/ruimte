@@ -320,7 +320,6 @@ struct UiNodeView: View {
         case "Switch": UiSwitchView(node: node, context: context)
         case "Slider": UiSliderView(node: node, context: context)
         case "Segmented": UiSegmentedView(node: node, context: context)
-        case "Map": UiMapView(node: node, context: context)
         case "TextField": UiTextFieldView(node: node, context: context)
         case "NumberField": UiNumberFieldView(node: node, context: context)
         case "Radio": UiRadioView(node: node, context: context)

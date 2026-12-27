@@ -14,7 +14,6 @@ import {
     localSecretChannelMessage,
     machineProofMessage,
     machineRegistrationMessage,
-    mapsTicketBytes,
     peerAccessRequestMessage,
     peerStatementMessage,
     pushMessage,
@@ -34,7 +33,7 @@ const routing = { machineId: 'machine-1', handle: key, id: otherKey, issuedAt: 0
 const alert: PushEnvelope = { ...routing, pushType: 'alert', ephemeralKey: key, nonce: 'n'.repeat(16), ciphertext: 'c'.repeat(22), signature: 's'.repeat(86) };
 
 // Purposes that key a derivation or salt a key instead of opening a signed message.
-type DerivationPurpose = 'pushEncryption' | 'mapsTicketSubject' | 'mapsPathKey' | 'mapsPath';
+type DerivationPurpose = 'pushEncryption';
 
 // Purposes nothing signs under any more, whose prefixes no other may take.
 type RetiredPurpose = 'daemonChallenge' | 'clientAuth';
@@ -53,7 +52,6 @@ function everyPurpose(): Record<Exclude<keyof typeof SIGNING_PURPOSES, Derivatio
         deviceLinkStart: deviceLinkStartMessage('machine-1', key, 'machine', 0),
         push: pushMessage(alert),
         lanDoor: lanDoorMessage(nonce, 'machine-1', key),
-        mapsTicketMac: mapsTicketBytes(key, 3_600_000),
         peerAccessRequest: peerAccessRequestMessage('machine-1', key, 'machine-2', nonce),
         peerStatement: peerStatementMessage('machine-1', key, 'account-1', otherKey, 'machine-2', key, nonce, 0, 600_000),
         pushRouting: pushRoutingMessage(alert),

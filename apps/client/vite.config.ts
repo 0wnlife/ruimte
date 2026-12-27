@@ -236,8 +236,6 @@ export default defineConfig(({ command, mode }) => ({
         dedupe: [
             'react',
             'react-dom',
-            // The chat map and the worker URL supplied by the client must come from the same MapLibre build.
-            'maplibre-gl',
             'i18next',
             'react-i18next',
             'zod',

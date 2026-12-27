@@ -12,7 +12,6 @@ import { allowedOrigin, corsHeaders, failure, json, withHeaders } from './http.t
 import { completeIdentityLink, getAccount, listProviders, startIdentityLink, unlinkIdentity } from './identities.ts';
 import { endSession, exchangeLoginCode, finishLogin, refreshSession, startLogin } from './login.ts';
 import { deleteMachine, listMachines, registerMachine } from './machines.ts';
-import { issueMapsTicket } from './maps-ticket.ts';
 import { countRequest, routeOf } from './metrics.ts';
 import { completeNativeApple, startNativeApple } from './native-apple.ts';
 import { issuePeerStatement } from './peer-statements.ts';
@@ -52,7 +51,6 @@ const ROUTES: Readonly<Record<string, Readonly<Record<string, Handler>>>> = {
     '/v1/machines': { GET: listMachines, POST: registerMachine },
     '/v1/statements': { POST: issueStatement },
     [PEER_STATEMENTS_PATH]: { POST: issuePeerStatement },
-    '/v1/maps/ticket': { POST: issueMapsTicket },
     '/v1/session': { POST: exchangeLoginCode, DELETE: endSession },
     '/v1/session/refresh': { POST: refreshSession }
 };

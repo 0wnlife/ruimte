@@ -5216,46 +5216,6 @@
         }
       }
     },
-    "%lld more places not shown" : {
-      "localizations" : {
-        "en" : {
-          "variations" : {
-            "plural" : {
-              "one" : {
-                "stringUnit" : {
-                  "state" : "translated",
-                  "value" : "%lld more place not shown"
-                }
-              },
-              "other" : {
-                "stringUnit" : {
-                  "state" : "translated",
-                  "value" : "%lld more places not shown"
-                }
-              }
-            }
-          }
-        },
-        "nl" : {
-          "variations" : {
-            "plural" : {
-              "one" : {
-                "stringUnit" : {
-                  "state" : "translated",
-                  "value" : "%lld plek meer niet getoond"
-                }
-              },
-              "other" : {
-                "stringUnit" : {
-                  "state" : "translated",
-                  "value" : "%lld plekken meer niet getoond"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
     "%lld versions" : {
       "localizations" : {
         "en" : {
@@ -6033,56 +5993,6 @@
         }
       }
     },
-    "Map of %lld places" : {
-      "localizations" : {
-        "en" : {
-          "variations" : {
-            "plural" : {
-              "one" : {
-                "stringUnit" : {
-                  "state" : "translated",
-                  "value" : "Map of %lld place"
-                }
-              },
-              "other" : {
-                "stringUnit" : {
-                  "state" : "translated",
-                  "value" : "Map of %lld places"
-                }
-              }
-            }
-          }
-        },
-        "nl" : {
-          "variations" : {
-            "plural" : {
-              "one" : {
-                "stringUnit" : {
-                  "state" : "translated",
-                  "value" : "Kaart met %lld plek"
-                }
-              },
-              "other" : {
-                "stringUnit" : {
-                  "state" : "translated",
-                  "value" : "Kaart met %lld plekken"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "Map tiles" : {
-      "localizations" : {
-        "nl" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Kaarttegels"
-          }
-        }
-      }
-    },
     "Mention file" : {
       "localizations" : {
         "nl" : {
@@ -6129,36 +6039,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Staat niet meer in Output."
-          }
-        }
-      }
-    },
-    "No map tiles offline. The places stay listed." : {
-      "localizations" : {
-        "nl" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Geen kaarttegels offline. De plekken blijven in de lijst."
-          }
-        }
-      }
-    },
-    "Map tiles are off." : {
-      "localizations" : {
-        "nl" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Kaarttegels staan uit."
-          }
-        }
-      }
-    },
-    "Draws maps in chats with Apple Maps, which sees the area you look at. Off, maps show only their places." : {
-      "localizations" : {
-        "nl" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Tekent kaarten in chats met Apple Kaarten, dat het gebied ziet waar je naar kijkt. Uit tonen kaarten alleen hun plekken."
           }
         }
       }
@@ -6256,16 +6136,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Niet in dit project"
-          }
-        }
-      }
-    },
-    "Not on the map" : {
-      "localizations" : {
-        "nl" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Niet op de kaart"
           }
         }
       }

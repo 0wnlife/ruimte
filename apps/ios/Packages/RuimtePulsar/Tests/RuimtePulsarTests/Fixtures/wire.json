@@ -677,12 +677,6 @@
     {
       "seed": "nWGxne_9WmC6hEr0kuwsxERJxWl7MmkZcDusAxyuf2A",
       "publicKey": "11qYAYKxCrfVS_7TyWQHOg7hcvPapiMlrwIaaPcHURo",
-      "message": "pulsar-maps-ticket-mac-v1\n[\"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\",1789488000123]",
-      "signature": "r5Cz9ZE51hxY3N667D7mrloG5eDy6q_-gu373Mbf_xbCHp17ko37hGNTYFKPfCh-HJe9_39GXugUN8ZKaXxaAw"
-    },
-    {
-      "seed": "nWGxne_9WmC6hEr0kuwsxERJxWl7MmkZcDusAxyuf2A",
-      "publicKey": "11qYAYKxCrfVS_7TyWQHOg7hcvPapiMlrwIaaPcHURo",
       "message": "pulsar-peer-access-request-v1\n[\"machine-1\",\"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\",\"machine-2\",\"nnnnnnnnnnnnnnnnnnnnnnnn\"]",
       "signature": "Bu5HKG3kJzNTZcxJBhzwCrc9mnjEtaieH9g3_7_41CYHKEEbISrHOPt-H5p9u4bOJ95YuUmYA81VScOrkd2qDA"
     },
@@ -865,14 +859,6 @@
       "expected": "pulsar-lan-door-v1\n[\"nnnnnnnnnnnnnnnnnnnnnnnn\",\"machine-1\",\"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\"]"
     },
     {
-      "kind": "mapsTicketMac",
-      "args": [
-        "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
-        1789488000123
-      ],
-      "expected": "pulsar-maps-ticket-mac-v1\n[\"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\",1789488000123]"
-    },
-    {
       "kind": "peerAccessRequest",
       "args": [
         "machine-1",
@@ -955,10 +941,6 @@
     "pushRouting": "pulsar-push-routing-v1",
     "pushEncryption": "pulsar-push-encryption-v1",
     "lanDoor": "pulsar-lan-door-v1",
-    "mapsTicketMac": "pulsar-maps-ticket-mac-v1",
-    "mapsTicketSubject": "pulsar-maps-ticket-subject-v1",
-    "mapsPathKey": "pulsar-maps-path-key-v1",
-    "mapsPath": "pulsar-maps-path-v1",
     "peerAccessRequest": "pulsar-peer-access-request-v1",
     "peerStatement": "pulsar-peer-statement-v1",
     "extensionStore": "ruimte-extension-store-v1",

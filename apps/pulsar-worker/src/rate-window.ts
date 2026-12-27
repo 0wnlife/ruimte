@@ -27,9 +27,6 @@ export const LIMITS = {
     devicePollIp: 60,
     deviceCodeAccount: 20,
     deviceCodeIp: 30,
-    // A ticket lasts an hour and a client asks again a few minutes before it ends, so only a script meets these.
-    mapsTicketAccount: 10,
-    mapsTicketIp: 30,
     // A machine pushes per turn and a Live Activity per update; a session registers its device on every launch.
     pushRegisterSession: 20,
     pushDeviceSession: 60,

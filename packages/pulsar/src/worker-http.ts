@@ -1,6 +1,6 @@
 /*
- * What the two Workers (the address book and the maps service) answer with, so a response, a status
- * and a header are spelled once. A Worker brings its own error vocabulary and the methods it allows.
+ * What a Worker such as the address book answers with, so a response, a status and a header are spelled
+ * once. A Worker brings its own error vocabulary and the methods it allows.
  */
 
 /*

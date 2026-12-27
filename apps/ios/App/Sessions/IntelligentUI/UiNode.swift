@@ -15,8 +15,6 @@ struct UiNode: Identifiable, Equatable {
     let fallback: String
     /// The interpreter's code for a node it could not evaluate, which then draws its fallback.
     let error: String?
-    /// How many children past the parent's limit the interpreter left out, such as the places of a Map past fifty.
-    let omitted: Int
 
     init?(_ value: JSONValue) {
         guard let id = value["id"]?.stringValue, let type = value["type"]?.stringValue else { return nil }
@@ -29,7 +27,6 @@ struct UiNode: Identifiable, Equatable {
         complete = value["complete"]?.boolValue == true
         fallback = value["fallback"]?.stringValue ?? ""
         error = value["error"]?.stringValue
-        omitted = value["omitted"]?.numberValue.map { max(0, Int($0)) } ?? 0
     }
 
     static func list(_ values: [JSONValue]) -> [UiNode] { values.compactMap(UiNode.init) }

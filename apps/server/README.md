@@ -477,10 +477,6 @@ The chat lifecycle and backends live in `@adecore/agents/chat`; `src/chat/chat-m
 - A hidden agent's chat is pruned at daemon start once its tasks settled over 30 days ago, no view holds it and no agent it opened lives (`src/wiring/prune-hidden-chats.ts`). Its worktree stays.
 - `chat.imageTarget` and `chat.saveImage` copy a generated image into the project, never into `.git`, `.ruimte` or machine state, refuse a symlink target and overwrite only with `replace` against the revision read.
 
-## Maps
-
-The daemon looks up no addresses, holds no map ticket and never contacts the map service (`apps/maps-worker`); the client takes tiles. A `Place` is drawn from `lat` and `lon`, and `ui_catalog` with the group `places` tells agents to give both.
-
 ## Language servers
 
 `src/language` runs the editor's language servers as their one LSP client (`@adecore/lsp`), owning every document's text so all clients share what a server sees. The wire is `packages/contracts/src/language.ts`; `src/language/CLAUDE.md` has the merging, save, message, show-document, workspace-problem and trace rules.

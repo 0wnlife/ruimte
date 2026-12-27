@@ -1499,9 +1499,6 @@
         "sending": {
             "title": "Versturen"
         },
-        "maps": {
-            "title": "Kaarten"
-        },
         "agents": {
             "title": "Wat agents mogen tonen"
         },
@@ -1523,10 +1520,6 @@
         "readingWidth": {
             "label": "Leesbreedte",
             "description": "De breedte van de berichten in een chatweergave. Een chat op een canvas vult zijn node."
-        },
-        "mapTiles": {
-            "label": "Kaarttegels",
-            "description": "Laadt kaarttegels in chats van de kaartdienst van Ruimte. Als dit uit staat, tonen kaarten alleen een omtrek en hun plekken."
         },
         "sendKey": {
             "label": "Versturen met",

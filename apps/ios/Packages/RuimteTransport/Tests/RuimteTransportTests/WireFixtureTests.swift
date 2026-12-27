@@ -24,7 +24,7 @@ final class WireFixtureTests: XCTestCase {
     /// What the machines and the address book build but this app never signs. A kind in neither list fails the test, so
     /// a signature the TypeScript side gains reaches a decision here rather than a skip.
     private static let builtOnlyByMachines: Set<String> = [
-        "machineRegistration", "accessStatement", "accessStatementV2", "deviceLinkStart", "mapsTicketMac",
+        "machineRegistration", "accessStatement", "accessStatementV2", "deviceLinkStart",
         "peerAccessRequest", "peerStatement", "extensionStore", "localChannel", "machineProof",
     ]
 

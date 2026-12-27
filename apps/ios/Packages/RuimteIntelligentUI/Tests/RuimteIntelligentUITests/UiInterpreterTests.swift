@@ -131,23 +131,6 @@ struct UiInterpreterTests {
         }
     }
 
-    @Test func pickingAPlaceSetsTheMapsValueToOneOfItsPlaces() async throws {
-        let interpreter = UiInterpreter()
-        let block = try parityBlock("map")
-        let initial = try await interpreter.evaluate(block: block)
-        let nodeID = try #require(initial["nodes"]?.arrayValue?.first?["id"])
-        #expect(initial["values"]?["$picked"] == .string("dom"))
-        let picked = try await interpreter.evaluate(
-            block: block,
-            change: setting(nodeID, to: .string("ams")))
-        #expect(picked["values"]?["$picked"] == .string("ams"))
-        await #expect(throws: UiInterpreterError.self) {
-            try await interpreter.evaluate(
-                block: block,
-                change: setting(nodeID, to: .string("not-a-place")))
-        }
-    }
-
     @Test func agentTextStaysDataAndOversizedInputIsRefused() async throws {
         let interpreter = UiInterpreter()
         let block = try parityBlock("local input")

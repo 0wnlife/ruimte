@@ -13,7 +13,6 @@ struct MobileSettings: View {
     @AppStorage(Settings.terminalFontSize) private var fontSize
     @AppStorage(Settings.diffLayout) private var diffLayout
     @AppStorage(Settings.chatStreaming) private var streaming
-    @AppStorage(UiMapSetting.key) private var mapTiles = true
     @AppStorage(ChatToolCallsSetting.key) private var hidesToolCalls = false
 
     var body: some View {
@@ -68,20 +67,6 @@ struct MobileSettings: View {
                     }
                 }
                 .accessibilityIdentifier("settings.filesAndGit")
-                Toggle(isOn: $mapTiles) {
-                    Label {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text("Map tiles")
-                            Text(
-                                "Draws maps in chats with Apple Maps, which sees the area you look at. Off, maps show only their places."
-                            )
-                            .font(.caption).foregroundStyle(MobileStyle.muted)
-                        }
-                    } icon: {
-                        Image(lucide: "map")
-                    }
-                }
-                .accessibilityIdentifier("settings.mapTiles")
                 // The setting hides; the row asks whether to show, so on means more, as on the desktop.
                 Toggle(isOn: Binding(get: { !hidesToolCalls }, set: { hidesToolCalls = !$0 })) {
                     Label {

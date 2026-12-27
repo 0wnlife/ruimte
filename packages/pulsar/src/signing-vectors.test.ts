@@ -13,16 +13,12 @@ import {
     localSecretChannelMessage,
     machineProofMessage,
     machineRegistrationMessage,
-    mapsTicketBytes,
-    mapsTicketSubject,
     peerAccessRequestMessage,
     peerStatementMessage,
     pushMessage,
     pushRoutingMessage,
     sessionKeyMessage,
     sessionRefreshMessage,
-    signMapsPath,
-    signMapsTicket,
     signalMessage,
     type PushEnvelope
 } from './index.ts';
@@ -35,7 +31,6 @@ const key = 'A'.repeat(43);
 const otherKey = 'B'.repeat(43);
 const nonce = 'n'.repeat(22);
 const binding = '[["sha-256 AA"],["sha-256 BB"]]';
-const mapsSecret = 'M'.repeat(43);
 
 const statement = { machineId: 'machine-1', clientPublicKey: key, nonce, issuedAt: 0, expiresAt: 120_000, signature: 's'.repeat(86) };
 const peer = {
@@ -154,7 +149,6 @@ const VECTORS: [string, () => string, string][] = [
         () => lanDoorMessage(nonce, 'machine-1', key),
         'pulsar-lan-door-v1\n["nnnnnnnnnnnnnnnnnnnnnn","machine-1","AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"]'
     ],
-    ['mapsTicketBytes', () => mapsTicketBytes(key, 3_600_000), 'pulsar-maps-ticket-mac-v1\n["AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",3600000]'],
     [
         'peerAccessRequest',
         () => peerAccessRequestMessage('machine-1', key, 'machine-2', nonce),
@@ -187,14 +181,5 @@ const VECTORS: [string, () => string, string][] = [
 describe('signed bytes vectors', () => {
     test.each(VECTORS)('%s', (_name, actual, expected) => {
         expect(actual()).toBe(expected);
-    });
-
-    test('the maps secret derives these keys and marks', async () => {
-        const subject = await mapsTicketSubject(mapsSecret, 'account-1');
-        expect(subject).toBe('HctpWB6hdvb_ovhSATho5g16UsbhwiG-CBvMcvfZ4Oc');
-        expect(await signMapsPath(mapsSecret, '/style/main.json')).toBe('lqLcB0sNrYZ2CwbxmWyuBYsHf97crCMHI8JVygkFVak');
-        expect((await signMapsTicket(mapsSecret, subject, 3_600_000)).ticket).toBe(
-            'HctpWB6hdvb_ovhSATho5g16UsbhwiG-CBvMcvfZ4Oc.3600000.sqLnP-oLUbCBu_BIXqG1C4tYqC5zzxf3rXax6PFx4KA'
-        );
     });
 });

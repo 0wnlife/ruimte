@@ -13,7 +13,6 @@ test.each([
     ['accentFollowsProject', false],
     ['agentsShowViews', false],
     ['sidebarSubagents', false],
-    ['chatMapTiles', true],
     ['voiceConfirmDestructiveActions', true],
     ['keepAwakeOnBattery', false],
     ['onboardingSeen', false],

@@ -965,7 +965,6 @@ const signatureFixtures = [
     },
     { kind: 'deviceLinkStart', args: ['machine-1', key, 'Mac', 1000], expected: signing.deviceLinkStartMessage('machine-1', key, 'Mac', 1000) },
     { kind: 'lanDoor', args: [nonce, 'machine-1', key], expected: signing.lanDoorMessage(nonce, 'machine-1', key) },
-    { kind: 'mapsTicketMac', args: [key, 1789488000123], expected: signing.mapsTicketBytes(key, 1789488000123) },
     {
         kind: 'peerAccessRequest',
         args: ['machine-1', key, 'machine-2', nonce],

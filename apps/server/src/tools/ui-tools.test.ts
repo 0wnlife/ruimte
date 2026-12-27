@@ -23,15 +23,6 @@ test('every group prints a rule and at least one component with a description', 
     }
 });
 
-test('the places group tells agents to give lat and lon since Ruimte looks up no addresses', async () => {
-    const lines = await catalog('places');
-    expect(lines.find((line) => line.startsWith('rules\t'))).toBe(
-        'rules\tGive lat and lon in decimal degrees for every Place. Never a tile or map URL. The host chooses the map.'
-    );
-    expect(lines).toContain('component\tPlace\tlat?: number, lon?: number, detail?, value?: scalar\tOne place by lat and lon. Children are the name.');
-    expect(lines.join('\n')).not.toContain('address');
-});
-
 test('the content group says how to attach a file of your own, and no other group does', async () => {
     expect((await catalog('content')).find((line) => line.startsWith('rules\t'))).toContain('attach it with chat_attach and its path');
     expect((await catalog('data')).find((line) => line.startsWith('rules\t'))).not.toContain('chat_attach');

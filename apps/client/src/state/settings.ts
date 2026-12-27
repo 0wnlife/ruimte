@@ -287,8 +287,6 @@ export interface Settings {
     /* Whether a view an agent asks for takes the place of the one you work in. Off, the request waits
        in the banner: moving someone's eyes is the one thing an agent asks rather than does. */
     agentsShowViews: boolean;
-    /* Whether the maps in chats load their tiles through Ruimte's map service. On to start with; off, a map is the outline of the world and the list of its places. */
-    chatMapTiles: boolean;
     /* About the computer this window runs on, so it sits with the client. Off to start with: a laptop
        that never sleeps is not something to arrange behind someone. */
     keepAwake: KeepAwakeMode;
@@ -427,7 +425,6 @@ const DEFAULT_SETTINGS: Settings = {
     updatesAutoDownload: true,
     updatesTrack: null,
     agentsShowViews: false,
-    chatMapTiles: true,
     keepAwake: 'off',
     keepAwakeOnBattery: false,
     keepAwakeDisplay: false,
@@ -549,7 +546,6 @@ export function settingsFrom(stored: Partial<Settings>): Settings {
         // Nothing moves a person's eyes unless that person said so, so only a stored `true` turns it on.
         agentsShowViews: stored.agentsShowViews === true,
         // On unless a person turned it off, so a client that stored nothing yet draws maps.
-        chatMapTiles: stored.chatMapTiles !== false,
         keepAwake: keepAwakeFrom(stored.keepAwake, (stored as Partial<Settings> & { agentsKeepAwake?: unknown }).agentsKeepAwake),
         keepAwakeOnBattery: stored.keepAwakeOnBattery === true,
         keepAwakeDisplay: stored.keepAwakeDisplay === true,

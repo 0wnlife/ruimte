@@ -10,7 +10,6 @@ export const CHAT_SETTINGS_ROWS: readonly SettingsSearchRow[] = [
     row('chats.showToolCalls'),
     row('chats.sendKey'),
     row('chats.steerByDefault'),
-    row('chats.mapTiles'),
     { id: 'agents.visualReplies', label: 'settings:agents.visualReplies.label', description: 'settings:agents.visualReplies.description' },
     {
         id: 'agents.promptSuggestions',

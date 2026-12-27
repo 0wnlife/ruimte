@@ -13,10 +13,6 @@
         "chip",
         "plain"
     ],
-    "event.chat.event #/properties/event/oneOf/0/properties/item/oneOf/1/properties/uiQueries/properties/blocks/additionalProperties/properties/places/additionalProperties/properties/state": [
-        "found",
-        "missing"
-    ],
     "event.chat.event #/properties/event/oneOf/0/properties/item/oneOf/1/properties/uiQueries/properties/blocks/additionalProperties/properties/readings/additionalProperties/properties/state": [
         "failed",
         "fresh",
@@ -52,10 +48,6 @@
         "chip",
         "plain"
     ],
-    "event.chat.event #/properties/event/oneOf/1/properties/uiQueries/properties/blocks/additionalProperties/properties/places/additionalProperties/properties/state": [
-        "found",
-        "missing"
-    ],
     "event.chat.event #/properties/event/oneOf/1/properties/uiQueries/properties/blocks/additionalProperties/properties/readings/additionalProperties/properties/state": [
         "failed",
         "fresh",
@@ -88,10 +80,6 @@
     "event.chat.event #/properties/event/oneOf/3/properties/items/items/oneOf/1/properties/uiQueries/properties/blocks/additionalProperties/properties/links/additionalProperties/properties/state": [
         "chip",
         "plain"
-    ],
-    "event.chat.event #/properties/event/oneOf/3/properties/items/items/oneOf/1/properties/uiQueries/properties/blocks/additionalProperties/properties/places/additionalProperties/properties/state": [
-        "found",
-        "missing"
     ],
     "event.chat.event #/properties/event/oneOf/3/properties/items/items/oneOf/1/properties/uiQueries/properties/blocks/additionalProperties/properties/readings/additionalProperties/properties/state": [
         "failed",
@@ -652,10 +640,6 @@
         "chip",
         "plain"
     ],
-    "request.chat.attach.result #/properties/events/items/oneOf/0/properties/item/oneOf/1/properties/uiQueries/properties/blocks/additionalProperties/properties/places/additionalProperties/properties/state": [
-        "found",
-        "missing"
-    ],
     "request.chat.attach.result #/properties/events/items/oneOf/0/properties/item/oneOf/1/properties/uiQueries/properties/blocks/additionalProperties/properties/readings/additionalProperties/properties/state": [
         "failed",
         "fresh",
@@ -701,10 +685,6 @@
         "chip",
         "plain"
     ],
-    "request.chat.attach.result #/properties/events/items/oneOf/1/properties/uiQueries/properties/blocks/additionalProperties/properties/places/additionalProperties/properties/state": [
-        "found",
-        "missing"
-    ],
     "request.chat.attach.result #/properties/events/items/oneOf/1/properties/uiQueries/properties/blocks/additionalProperties/properties/readings/additionalProperties/properties/state": [
         "failed",
         "fresh",
@@ -737,10 +717,6 @@
     "request.chat.attach.result #/properties/events/items/oneOf/3/properties/items/items/oneOf/1/properties/uiQueries/properties/blocks/additionalProperties/properties/links/additionalProperties/properties/state": [
         "chip",
         "plain"
-    ],
-    "request.chat.attach.result #/properties/events/items/oneOf/3/properties/items/items/oneOf/1/properties/uiQueries/properties/blocks/additionalProperties/properties/places/additionalProperties/properties/state": [
-        "found",
-        "missing"
     ],
     "request.chat.attach.result #/properties/events/items/oneOf/3/properties/items/items/oneOf/1/properties/uiQueries/properties/blocks/additionalProperties/properties/readings/additionalProperties/properties/state": [
         "failed",
@@ -804,10 +780,6 @@
         "chip",
         "plain"
     ],
-    "request.chat.attach.result #/properties/items/items/oneOf/1/properties/uiQueries/properties/blocks/additionalProperties/properties/places/additionalProperties/properties/state": [
-        "found",
-        "missing"
-    ],
     "request.chat.attach.result #/properties/items/items/oneOf/1/properties/uiQueries/properties/blocks/additionalProperties/properties/readings/additionalProperties/properties/state": [
         "failed",
         "fresh",
@@ -831,10 +803,6 @@
     "request.chat.attach.result #/properties/outline/items/oneOf/1/properties/uiQueries/properties/blocks/additionalProperties/properties/links/additionalProperties/properties/state": [
         "chip",
         "plain"
-    ],
-    "request.chat.attach.result #/properties/outline/items/oneOf/1/properties/uiQueries/properties/blocks/additionalProperties/properties/places/additionalProperties/properties/state": [
-        "found",
-        "missing"
     ],
     "request.chat.attach.result #/properties/outline/items/oneOf/1/properties/uiQueries/properties/blocks/additionalProperties/properties/readings/additionalProperties/properties/state": [
         "failed",
@@ -870,10 +838,6 @@
     "request.chat.attach.result #/properties/pending/items/oneOf/1/properties/uiQueries/properties/blocks/additionalProperties/properties/links/additionalProperties/properties/state": [
         "chip",
         "plain"
-    ],
-    "request.chat.attach.result #/properties/pending/items/oneOf/1/properties/uiQueries/properties/blocks/additionalProperties/properties/places/additionalProperties/properties/state": [
-        "found",
-        "missing"
     ],
     "request.chat.attach.result #/properties/pending/items/oneOf/1/properties/uiQueries/properties/blocks/additionalProperties/properties/readings/additionalProperties/properties/state": [
         "failed",
@@ -950,10 +914,6 @@
         "chip",
         "plain"
     ],
-    "request.chat.history.result #/properties/items/items/oneOf/1/properties/uiQueries/properties/blocks/additionalProperties/properties/places/additionalProperties/properties/state": [
-        "found",
-        "missing"
-    ],
     "request.chat.history.result #/properties/items/items/oneOf/1/properties/uiQueries/properties/blocks/additionalProperties/properties/readings/additionalProperties/properties/state": [
         "failed",
         "fresh",
@@ -1004,10 +964,6 @@
     "request.chat.subagent.result #/properties/items/items/oneOf/1/properties/uiQueries/properties/blocks/additionalProperties/properties/links/additionalProperties/properties/state": [
         "chip",
         "plain"
-    ],
-    "request.chat.subagent.result #/properties/items/items/oneOf/1/properties/uiQueries/properties/blocks/additionalProperties/properties/places/additionalProperties/properties/state": [
-        "found",
-        "missing"
     ],
     "request.chat.subagent.result #/properties/items/items/oneOf/1/properties/uiQueries/properties/blocks/additionalProperties/properties/readings/additionalProperties/properties/state": [
         "failed",
@@ -1444,10 +1400,6 @@
     "request.extension.chatDocument.result #/properties/items/items/oneOf/1/properties/uiQueries/properties/blocks/additionalProperties/properties/links/additionalProperties/properties/state": [
         "chip",
         "plain"
-    ],
-    "request.extension.chatDocument.result #/properties/items/items/oneOf/1/properties/uiQueries/properties/blocks/additionalProperties/properties/places/additionalProperties/properties/state": [
-        "found",
-        "missing"
     ],
     "request.extension.chatDocument.result #/properties/items/items/oneOf/1/properties/uiQueries/properties/blocks/additionalProperties/properties/readings/additionalProperties/properties/state": [
         "failed",

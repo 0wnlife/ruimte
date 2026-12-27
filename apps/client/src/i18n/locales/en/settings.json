@@ -1499,9 +1499,6 @@
         "sending": {
             "title": "Sending"
         },
-        "maps": {
-            "title": "Maps"
-        },
         "agents": {
             "title": "What agents may show"
         },
@@ -1523,10 +1520,6 @@
         "readingWidth": {
             "label": "Reading width",
             "description": "The width of the messages in a chat view. A chat on a canvas fills its node."
-        },
-        "mapTiles": {
-            "label": "Map tiles",
-            "description": "Loads map tiles in chats from Ruimte's map service. When off, maps show only an outline and their places."
         },
         "sendKey": {
             "label": "Send with",

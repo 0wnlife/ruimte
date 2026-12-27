@@ -47,7 +47,6 @@ import {
     type DeviceLinkStartResult,
     type UserCodePayload
 } from './device-link.ts';
-import { MapsTicketSchema, type MapsTicket } from './maps.ts';
 
 /* `network` is no answer at all; `bad-answer` is an answer this client cannot read. */
 export type AddressBookFailure = AddressBookErrorCode | 'network' | 'bad-answer';
@@ -165,11 +164,6 @@ export class AddressBookClient {
 
     completeDeviceLink(payload: DeviceLinkCompletePayload): Promise<DeviceLinkCompleteResult> {
         return this.call({ method: 'POST', path: '/v1/device/complete', body: payload, schema: DeviceLinkCompleteResultSchema });
-    }
-
-    /* A ticket for the maps service, good for an hour, for the account this session belongs to. */
-    mapsTicket(accessToken: string): Promise<MapsTicket> {
-        return this.call({ method: 'POST', path: '/v1/maps/ticket', token: accessToken, body: {}, schema: MapsTicketSchema });
     }
 
     async cancelDeviceLink(payload: DeviceCodePayload): Promise<void> {

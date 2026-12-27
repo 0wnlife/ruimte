@@ -17,7 +17,6 @@ import { openForkDialog } from '@/chat/open-fork';
 import { RUIMTE_COMMAND_LOOKS, RUIMTE_TOOL_LOOKS } from '@/chat/ruimte-command-look';
 import { readBackgroundOutput, readToolOutput } from '@/chat/tool-output';
 import { gitStatusConcernsChat } from '@/chat/ui-refresh';
-import { useMapSource } from '@/chat/use-map-source';
 import { visualHostFor } from '@/chat/visuals';
 import { codeHighlighter } from '@/code-highlighter';
 import { CODE_THEMES } from '@/code-themes';
@@ -178,8 +177,6 @@ export const CHAT_HOST: ChatHostLayer = {
     renderToolActions,
     renderToolResult,
     useExpandingCommands,
-    // Named here, in the app's own source, so Vite serves the worker while it pre-bundles the chat package.
-    maps: { useSource: useMapSource, workerUrl: new URL('maplibre-gl/dist/maplibre-gl-worker.mjs', import.meta.url).href },
     notify: (toast) => void useToasts.getState().show(toast),
     actions: PERSON_CHAT_ACTIONS,
     intelligentUi: {
