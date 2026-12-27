@@ -45,7 +45,7 @@ function QueueGroup({ label, count, children }: { label: string; count: number; 
 }
 
 /* A terminal, or a chat of an older machine, whose status is all that says it failed. */
-const STATUS_ERROR: NodeStop = { state: 'failed', kind: 'error' };
+const STATUS_ERROR: NodeStop = { state: 'failed', kind: 'error', at: 0 };
 
 function SilentMark() {
     const { t } = useTranslation('shell');

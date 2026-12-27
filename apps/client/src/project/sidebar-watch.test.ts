@@ -127,7 +127,7 @@ describe('background sidebar updates', () => {
                   : { projects: [] };
         const watcher = watch(transport);
         await settleAll();
-        expect(watcher.getSnapshot().stops).toEqual({ 'chat:failed': { state: 'failed', kind: 'error' } });
+        expect(watcher.getSnapshot().stops).toEqual({ 'chat:failed': { state: 'failed', kind: 'error', at: 1 } });
 
         let told = 0;
         watcher.subscribe(() => told++);

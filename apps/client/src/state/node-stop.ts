@@ -9,7 +9,9 @@ type StopInfo = Parameters<typeof chatStateOf>[0];
  * What the last turn of a chat stopped on, which its status leaves out: such a chat reads idle like one that finished.
  * It holds until the next turn opens, whoever looked at it meanwhile.
  */
-export type NodeStop = { state: 'failed'; kind: string } | ({ state: 'paused'; limit: NonNullable<StopInfo['limit']> } & Pick<StopInfo, 'resumeAt'>);
+export type NodeStop =
+    | { state: 'failed'; kind: string; at: number }
+    | ({ state: 'paused'; limit: NonNullable<StopInfo['limit']> } & Pick<StopInfo, 'resumeAt'>);
 
 export function chatStop(info: StopInfo | undefined): NodeStop | null {
     if (info === undefined) {
@@ -23,7 +25,7 @@ export function chatStop(info: StopInfo | undefined): NodeStop | null {
     }
 
     // A machine from before `failure` leaves it out, and its chats keep reading as they did.
-    return state === 'failed' && info.failure !== undefined ? { state, kind: info.failure.kind } : null;
+    return state === 'failed' && info.failure !== undefined ? { state, kind: info.failure.kind, at: info.failure.at } : null;
 }
 
 export function nodeStop(node: StatusOf, chats: ChatStatuses, endpointId: string): NodeStop | null {
@@ -47,7 +49,7 @@ export function stopCause(stop: NodeStop | null): 'usage' | 'overload' | 'error'
 
 export function sameStop(one: NodeStop | null, other: NodeStop | null): boolean {
     if (one?.state === 'failed') {
-        return other?.state === 'failed' && one.kind === other.kind;
+        return other?.state === 'failed' && one.kind === other.kind && one.at === other.at;
     }
 
     if (one?.state === 'paused') {
