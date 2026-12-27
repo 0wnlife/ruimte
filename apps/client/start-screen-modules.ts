@@ -558,5 +558,6 @@ export const START_SCREEN_MODULES: readonly string[] = [
     'workspace/steer-messages.ts',
     'workspace/watch.ts',
     'workspace/window.ts',
-    'worktrees/command-table.ts'
+    'worktrees/command-table.ts',
+    'worktrees/settings-section.ts'
 ];
