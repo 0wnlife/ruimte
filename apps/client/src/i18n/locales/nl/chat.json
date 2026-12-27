@@ -116,6 +116,16 @@
             "node-on-other-machine": "Die staat op een andere machine"
         }
     },
+    "drafts": {
+        "two": "Twee concepten voor deze chat",
+        "typedOn": "Getypt op {{device}}, {{ago}}.",
+        "typedElsewhere": "Getypt op een ander apparaat, {{ago}}.",
+        "filesStay_one": "{{count}} bestand blijft daar.",
+        "filesStay_other": "{{count}} bestanden blijven daar.",
+        "keepBoth": "Beide houden",
+        "keepMine": "Deze houden",
+        "useTheirs": "De andere nemen"
+    },
     "providerCommand": {
         "description": "Druk op Enter om uit te voeren.",
         "ended": "De terminal is gestopt.",

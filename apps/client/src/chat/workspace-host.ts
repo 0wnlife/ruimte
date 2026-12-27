@@ -8,6 +8,7 @@ import { BackgroundCanvasToggle } from '@/chat/background/BackgroundCanvasToggle
 import { ChatModelView } from '@/chat/ChatModelView';
 import { useComposerStatus } from '@/chat/composer-status';
 import { ComposerDictation } from '@/chat/ComposerDictation';
+import { ComposerHeader } from '@/chat/ComposerHeader';
 import { useSkillsOf } from '@/chat/host-skills';
 import { openNewChatAfterSend } from '@/chat/new-chat-after-send';
 import { prepareCodeBlockAction } from '@/chat/prepare-code-block';
@@ -19,7 +20,6 @@ import { useTimelineFind } from '@/chat/use-chat-find';
 import { useNodeComputerApprovals } from '@/computer/computer';
 import { useContextSources } from '@/context/sources';
 import { useDesignTaskRow } from '@/design/design-task-row';
-import { DesignComposerHeader } from '@/design/DesignChats';
 import { DictationTextarea } from '@/dictation/DictationTextarea';
 import { dictationPreview, dictationRange } from '@/dictation/editor';
 import { saveToOutputActions } from '@/output/save';
@@ -60,7 +60,7 @@ export const WORKSPACE_CHAT_HOST: ChatHostLayer = {
     ReadImage,
     MarkdownImage,
     ModelView: ChatModelView,
-    ComposerHeaderSlot: DesignComposerHeader,
+    ComposerHeaderSlot: ComposerHeader,
     BackgroundCommandSlot: BackgroundCanvasToggle,
     SubagentSlot: AgentTreePill,
     useComposerStatus,

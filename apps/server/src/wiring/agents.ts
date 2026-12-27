@@ -416,7 +416,10 @@ export async function wireAgents({ runtime, identity, stores, providers, compute
                 return place !== null && later.projects().store.holdsFolder(clientId, place.folder);
             },
             contextSources: (chatId) => context.list(chatId),
-            reference: (chatId, id) => index().referenceBeside(chatId, id) ?? (identity.reachOpenProjects ? index().referenceElsewhere(chatId, id) : null),
+            reference: (chatId, id) =>
+                later.artifacts().reference(chatId, id) ??
+                index().referenceBeside(chatId, id) ??
+                (identity.reachOpenProjects ? index().referenceElsewhere(chatId, id) : null),
             standalone: (chatId) => standsOffCanvas(index().locate(chatId)),
             inlineChat: (chatId) => index().isHiddenChat(chatId),
             design: (chatId) => index().designOf(chatId),

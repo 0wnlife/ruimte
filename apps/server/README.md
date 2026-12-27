@@ -167,6 +167,7 @@ $RUIMTE_HOME/
   accounts/<id>/                   0700, the config folder of an account the daemon made (a shadow home for Codex)
   accounts/antigravity/            0700, the GEMINI_HOME of the default Antigravity account, apart from agy's keyring like every other
   snoozes.json                     the nodes a person put aside, with when each snooze ends
+  chat-drafts.json                 per chat, what a person typed and did not send, without its files, for their other devices
   launch-before-start.json         per project, the task a person chose to run in a new worktree before its first chat starts, and the worktrees it ran in
   launch-after-settle.json         per project, the task a person chose to run after a worktree chat settles, and the last turn each chat ran it for
   worktree-files.json              per project, the ignored files a person chose for every new worktree, and whether agents of other machines get them too
