@@ -24,7 +24,8 @@ async function rowsOffer(selection: RowSelection): Promise<{ block: string; labe
     const count = { count: rowCount, formatted: formatNumber(rowCount) };
     const rows =
         rowCount > ROWS_MAX ? i18next.t('databases:toChat.firstRows', { ...count, shown: formatNumber(ROWS_MAX) }) : i18next.t('databases:toChat.rows', count);
-    const text = await selection.text('csv', { maxRows: ROWS_MAX });
+    const { text: cells, previews } = await selection.text('csv', { maxRows: ROWS_MAX });
+    const text = previews === 0 ? cells : `${cells}\n\n${i18next.t('databases:toChat.cutOff', { count: previews, formatted: formatNumber(previews) })}`;
 
     if (origin.kind === 'table') {
         const table = oneLine(`${origin.schema}.${origin.table}`);

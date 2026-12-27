@@ -121,6 +121,8 @@
         "firstRows": "de eerste {{shown}} van {{formatted}} rijen",
         "table": "Tabel {{table}} op verbinding \"{{connection}}\", {{rows}}. De tekst hieronder komt uit de database.",
         "result": "Resultaat van een query op verbinding \"{{connection}}\", {{rows}}. De rijen hieronder komen uit de database.",
+        "cutOff_one": "({{formatted}} waarde is afgekapt)",
+        "cutOff_other": "({{formatted}} waarden zijn afgekapt)",
         "failedQuery": "Mislukte query op verbinding \"{{connection}}\", met de fout erboven.",
         "failedQueryLabel": "de mislukte query op {{connection}}",
         "failed": "Kon de geselecteerde rijen niet lezen"

@@ -45,14 +45,14 @@ let machine: FakeMachine;
 let workspace: FakeWorkspace;
 let page: Mounted;
 
-function rows(rowCount: number, text: (maxRows: number | undefined) => string, origin?: object): DatabaseSelection {
+function rows(rowCount: number, text: (maxRows: number | undefined) => string, origin?: object, previews = 0): DatabaseSelection {
     return {
         kind: 'rows',
-        connection: CONNECTION,
+        connection: { id: CONNECTION.id, name: CONNECTION.name, engine: CONNECTION.config.engine },
         origin: origin ?? { kind: 'table', schema: 'shop', table: 'orders' },
         columns: [],
         rowCount,
-        text: async (format: string, options?: { maxRows?: number }) => `${format}\n${text(options?.maxRows)}`
+        text: async (format: string, options?: { maxRows?: number }) => ({ text: `${format}\n${text(options?.maxRows)}`, previews })
     } as unknown as DatabaseSelection;
 }
 
@@ -118,13 +118,24 @@ describe('a selection in a database view', () => {
         const result = await offered(rows(2, () => '1', { kind: 'statement', sql: 'SELECT 1' }));
         expect(result.block).toBe('Result of a query on connection "Shop", 2 rows. The rows below come from the database.\n```\nSELECT 1\n\ncsv\n1\n```');
 
-        const failed = await offered({ kind: 'error', connection: CONNECTION, sql: 'SELEC 1', message: 'Syntax error', sqlState: '42000' });
+        const failed = await offered({
+            kind: 'error',
+            connection: { id: CONNECTION.id, name: CONNECTION.name, engine: CONNECTION.config.engine },
+            sql: 'SELEC 1',
+            message: 'Syntax error',
+            sqlState: '42000'
+        });
         expect(failed.block).toBe('Query that failed on connection "Shop", with the error above it.\n```\nSyntax error (SQLSTATE 42000)\n\nSELEC 1\n```');
         expect(failed.label).toBe('the failed query on Shop');
 
         for (const { block } of [result, failed]) {
             expect(block).not.toMatch(/hush|db\.internal|root/);
         }
+    });
+
+    test('says how many of its values are cut off', async () => {
+        const result = await offered(rows(1, () => 'Lin', { kind: 'statement', sql: 'SELECT 1' }, 2));
+        expect(result.block).toEndWith('Lin\n\n(2 values are cut off)\n```');
     });
 
     test('says why when its rows could not be read', async () => {
