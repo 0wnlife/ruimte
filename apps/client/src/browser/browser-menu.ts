@@ -1,6 +1,23 @@
 import { selectionLabel, webSearchUrl } from '@ruimte/desktop-bridge';
 import i18next from 'i18next';
-import { ArrowLeft, ArrowRight, Camera, Code, Copy, Download, ExternalLink, Globe, Image, Link, RotateCw, Scan, Search, Type, Video } from 'lucide-react';
+import {
+    ArrowLeft,
+    ArrowRight,
+    Camera,
+    Code,
+    Copy,
+    Download,
+    ExternalLink,
+    Globe,
+    Image,
+    Link,
+    MessageSquarePlus,
+    RotateCw,
+    Scan,
+    Search,
+    Type,
+    Video
+} from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
 import type { PageCaptureKind } from '@/browser/page-capture';
 import type { BrowserContextParams } from '@/desktop/bridge';
@@ -25,6 +42,7 @@ export type BrowserMenuAction =
     | { kind: 'copy-text'; text: string }
     | { kind: 'open-external'; url: string }
     | { kind: 'copy-selection' }
+    | { kind: 'add-to-chat'; text: string }
     | { kind: 'select-all' }
     | { kind: 'copy-image' }
     | { kind: 'save-image'; url: string }
@@ -101,6 +119,12 @@ export function buildBrowserMenu(input: BrowserMenuInput): BrowserMenuItem[][] {
     if (input.selectionText !== '') {
         groups.push([
             { id: 'copy', label: i18next.t('common:action.copy'), icon: Copy, disabled: !input.editFlags.canCopy, action: { kind: 'copy-selection' } },
+            {
+                id: 'add-to-chat',
+                label: i18next.t('chat:selection.title'),
+                icon: MessageSquarePlus,
+                action: { kind: 'add-to-chat', text: input.selectionText }
+            },
             ...(external
                 ? [
                       {
