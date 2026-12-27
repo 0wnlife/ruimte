@@ -165,6 +165,7 @@ export class WorktreeSets {
 
         const record: WorktreeSetRecord = { folder, branch, ...origin, members, skipped, madeAt: Date.now() };
         await this.worktrees.sets.put(path, record);
+        await this.worktrees.givePort(origin.projectId, path);
         this.worktrees.announce(folder);
 
         return { path, branch, ...origin, members, skipped, ...(uncopied.length === 0 ? {} : { uncopied }) };
@@ -329,6 +330,7 @@ export class WorktreeSets {
         await rmdir(container).catch(() => undefined);
         await rmdir(dirname(container)).catch(() => undefined);
         await this.worktrees.sets.delete(folder, path);
+        this.worktrees.wasRemoved(path);
         this.worktrees.announce(folder);
     }
 }

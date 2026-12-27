@@ -40,7 +40,9 @@ export type WorktreeSize = z.infer<typeof WorktreeSizeSchema>;
 export const WorktreeSchema = BareWorktreeSchema.extend({
     // Both only with `inspect` on the list, and never for one whose folder is gone.
     tests: WorktreeTestsSchema.optional(),
-    size: WorktreeSizeSchema.optional()
+    size: WorktreeSizeSchema.optional(),
+    // The port its launches get. Absent until the machine chose one, and from a machine before the ports.
+    port: z.number().int().optional()
 });
 export type Worktree = z.infer<typeof WorktreeSchema>;
 
@@ -50,7 +52,9 @@ export const WorktreeAddPayloadSchema = z.object({
     branch: z.string().min(1),
     projectId: z.string().optional(),
     // A new branch starts here: a branch, tag or commit. Without it, at HEAD.
-    base: z.string().min(1).optional()
+    base: z.string().min(1).optional(),
+    // The port a person typed for a new worktree; refused with `port-taken` while something has it. Without it the machine chooses one.
+    port: z.number().int().min(1).max(65_535).optional()
 });
 
 /* An ignored file the project gives every new worktree that did not arrive in one, relative to the project folder. */
@@ -643,6 +647,42 @@ export const WorktreeFilesSavePayloadSchema = WorktreeFilesChoiceSchema.extend({
 export const WorktreeFilesCopyPayloadSchema = z.object({ projectId: z.string().min(1), path: z.string().min(1) });
 export const WorktreeFilesCopyResultSchema = z.object({ uncopied: z.array(UncopiedFileSchema) });
 
+/* Whether each worktree of a project gets a port of its own on this machine, and the variable its launches read it from. */
+export const WorktreePortSettingsSchema = z.object({
+    on: z.boolean(),
+    variable: z
+        .string()
+        .max(64)
+        .regex(/^[A-Za-z_][A-Za-z0-9_]*$/)
+});
+export type WorktreePortSettings = z.infer<typeof WorktreePortSettingsSchema>;
+
+export const DEFAULT_WORKTREE_PORTS: WorktreePortSettings = { on: true, variable: 'PORT' };
+
+export const WorktreePortPayloadSchema = z.object({
+    projectId: z.string().min(1),
+    // Asks whether a new worktree can have this port.
+    port: z.number().int().min(1).max(65_535).optional()
+});
+
+export const WorktreePortTakenSchema = z.object({
+    // `ruimte`: Ruimte listens on it itself. `other`: a program answers on it now.
+    by: z.enum(['launch', 'worktree', 'ruimte', 'other']),
+    // The launch that names it.
+    name: z.string().optional()
+});
+export type WorktreePortTaken = z.infer<typeof WorktreePortTakenSchema>;
+
+export const WorktreePortResultSchema = WorktreePortSettingsSchema.extend({
+    // The port asked for when it is free, else the next free one.
+    port: z.number().int(),
+    // Who has the port asked for; absent when it is free.
+    taken: WorktreePortTakenSchema.optional()
+});
+export type WorktreePortResult = z.infer<typeof WorktreePortResultSchema>;
+
+export const WorktreePortSavePayloadSchema = WorktreePortSettingsSchema.extend({ projectId: z.string().min(1) });
+
 export const GitCapabilitiesResultSchema = z.object({
     // Always false since pull requests left Ruimte; kept because a client from before validates it.
     gh: z.boolean(),
@@ -1049,6 +1089,8 @@ export const GIT_REQUEST_SCHEMAS = {
     'git.worktreeFiles': { payload: WorktreeFilesPayloadSchema, result: WorktreeFilesResultSchema },
     'git.worktreeFilesSave': { payload: WorktreeFilesSavePayloadSchema, result: EmptySchema },
     'git.worktreeFilesCopy': { payload: WorktreeFilesCopyPayloadSchema, result: WorktreeFilesCopyResultSchema },
+    'git.worktreePort': { payload: WorktreePortPayloadSchema, result: WorktreePortResultSchema },
+    'git.worktreePortSave': { payload: WorktreePortSavePayloadSchema, result: EmptySchema },
     'git.conflicts': { payload: GitCwdPayloadSchema, result: GitConflictsResultSchema },
     'git.conflict': { payload: GitConflictPayloadSchema, result: GitConflictResultSchema },
     'git.resolve': { payload: GitResolvePayloadSchema, result: GitResolveResultSchema },

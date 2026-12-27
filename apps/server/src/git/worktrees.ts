@@ -168,6 +168,9 @@ export async function stopOrRefuse(
     return live.length;
 }
 
+/* Chooses the port of a new worktree: the one a person typed when it is still free. */
+type ChoosePort = (projectId: string, path: string, wanted?: number) => Promise<number | null>;
+
 /* What the worktrees need to know of work that came from another machine, which a folder cut from it carries along. */
 interface ForeignWork {
     /* The local branches whose work another machine sent. */
@@ -197,6 +200,7 @@ export class Worktrees {
     private readonly sinks = new ClientSinks();
     private readonly removed = new Set<(path: string) => void>();
     private copyFiles: (worktree: NewWorktree) => Promise<UncopiedFile[]> = async () => [];
+    private choosePort: ChoosePort = async () => null;
     // One removal at a time per repository, so two clients never inspect the same worktree against each other's half-done work.
     private readonly locks = new KeyedSerializer();
     // One per repository, since a register only makes the writes of its own instance wait for each other.
@@ -240,6 +244,26 @@ export class Worktrees {
     /* Says what puts the ignored files a person chose into every worktree made from here on. */
     provideFiles(copy: (worktree: NewWorktree) => Promise<UncopiedFile[]>): void {
         this.copyFiles = copy;
+    }
+
+    /* Says what chooses the port of every worktree made from here on. */
+    providePorts(choose: ChoosePort): void {
+        this.choosePort = choose;
+    }
+
+    /* The port of a worktree or worktree set just made. It stands without one when none could be chosen; a launch there asks again. */
+    async givePort(projectId: string | undefined, path: string, wanted?: number): Promise<number | null> {
+        if (projectId === undefined) {
+            return null;
+        }
+
+        try {
+            return await this.choosePort(projectId, path, wanted);
+        } catch (e) {
+            console.warn(`Choosing a port for ${path} failed:`, errorText(e));
+
+            return null;
+        }
     }
 
     /* The repositories of a project folder as the git panel lists them; empty when it holds none. */
@@ -498,14 +522,21 @@ export class Worktrees {
             ...(origin.projectId === undefined ? {} : { projectId: origin.projectId }),
             foreign: foreign || origin.untrusted === true || options.beforeAdd !== undefined
         });
+        // The members of a set share the port of the set's folder.
+        const port = options.path === undefined ? await this.givePort(origin.projectId, path, options.port) : null;
         this.announce(main);
 
         return {
-            worktree: { path, branch, ...(record ? recordFields(record) : {}) },
+            worktree: { path, branch, ...(record ? recordFields(record) : {}), ...(port === null ? {} : { port }) },
             created: true,
             ...(skipped.length === 0 ? {} : { skipped }),
             ...(uncopied.length === 0 ? {} : { uncopied })
         };
+    }
+
+    /* Tells whoever keeps something about a worktree, or the folder of a set, that it is gone. */
+    wasRemoved(path: string): void {
+        this.removed.forEach((listener) => listener(path));
     }
 
     /* Tries the ignored files of a worktree this daemon made again; the ones that arrived before stay as they are. */
@@ -731,7 +762,7 @@ export class Worktrees {
             await this.registerOf(main).delete(key);
         }
         await rm(join(this.checkpointsRoot, checkpointIndexFile(entry?.path ?? resolve(path))), { force: true });
-        this.removed.forEach((listener) => listener(entry?.path ?? resolve(path)));
+        this.wasRemoved(entry?.path ?? resolve(path));
         this.announce(main);
         return result;
     }
@@ -933,6 +964,8 @@ interface MakeOptions {
     beforeAdd?: (path: string, branch: string) => Promise<void>;
     /* Where the checkout goes instead of `<worktree folder>/<repo key>/<branch>`, for a member of a worktree set. */
     path?: string;
+    /* The port a person typed for it. */
+    port?: number;
 }
 
 function folderStays(label: string, path: string, reason = ''): GitError {

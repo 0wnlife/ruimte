@@ -53493,6 +53493,11 @@
       "base": {
         "type": "string",
         "minLength": 1
+      },
+      "port": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 65535
       }
     },
     "required": [
@@ -53666,6 +53671,11 @@
               "added",
               "deleted"
             ]
+          },
+          "port": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
           }
         },
         "required": [
@@ -53896,6 +53906,11 @@
                 "added",
                 "deleted"
               ]
+            },
+            "port": {
+              "type": "integer",
+              "minimum": -9007199254740991,
+              "maximum": 9007199254740991
             }
           },
           "required": [
@@ -54205,6 +54220,96 @@
     ]
   },
   "request.git.worktreeFilesSave.result": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {}
+  },
+  "request.git.worktreePort.payload": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+      "projectId": {
+        "type": "string",
+        "minLength": 1
+      },
+      "port": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 65535
+      }
+    },
+    "required": [
+      "projectId"
+    ]
+  },
+  "request.git.worktreePort.result": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+      "on": {
+        "type": "boolean"
+      },
+      "variable": {
+        "type": "string",
+        "maxLength": 64,
+        "pattern": "^[A-Za-z_][A-Za-z0-9_]*$"
+      },
+      "port": {
+        "type": "integer",
+        "minimum": -9007199254740991,
+        "maximum": 9007199254740991
+      },
+      "taken": {
+        "type": "object",
+        "properties": {
+          "by": {
+            "type": "string",
+            "enum": [
+              "launch",
+              "worktree",
+              "ruimte",
+              "other"
+            ]
+          },
+          "name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "by"
+        ]
+      }
+    },
+    "required": [
+      "on",
+      "variable",
+      "port"
+    ]
+  },
+  "request.git.worktreePortSave.payload": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+      "on": {
+        "type": "boolean"
+      },
+      "variable": {
+        "type": "string",
+        "maxLength": 64,
+        "pattern": "^[A-Za-z_][A-Za-z0-9_]*$"
+      },
+      "projectId": {
+        "type": "string",
+        "minLength": 1
+      }
+    },
+    "required": [
+      "on",
+      "variable",
+      "projectId"
+    ]
+  },
+  "request.git.worktreePortSave.result": {
     "$schema": "https://json-schema.org/draft/2020-12/schema",
     "type": "object",
     "properties": {}

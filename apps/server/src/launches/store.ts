@@ -14,6 +14,7 @@ import {
     launchCwdOf,
     launchGap,
     launchPortOf,
+    launchUrlOf,
     readLaunchEntries,
     type LaunchConfig,
     type LaunchConfigEntry,
@@ -29,6 +30,7 @@ import { ClientSinks } from '../client-sinks.ts';
 import { toPosix } from '../disk/posix-path.ts';
 import { errorText } from '../error-text.ts';
 import { cachedRepos } from '../git/repo-cache.ts';
+import type { WorktreePort } from '../git/worktree-ports.ts';
 import { PairedWriteRaced, PairedWriteStuck, recoverPaired, writePaired, type PairedFile } from '../projects/paired-write.ts';
 import {
     PROJECT_FILE,
@@ -222,6 +224,20 @@ function worktreesDigestIn(resolved: ResolvedLaunch): string {
         throw new LaunchError('cwd-outside-project', `${resolved.launch.name} runs outside the project folder, so it has no place in a worktree`);
     }
     return digest;
+}
+
+/* The address of a launch in the environment it runs with, and the port a service waits on. */
+function addressOf(launch: LaunchConfig, env: Readonly<Record<string, string>>): Pick<ResolvedLaunch, 'url' | 'port'> {
+    const url = launchUrlOf(launch.url, env);
+
+    return { url, port: launch.kind === 'service' ? launchPortOf(url ?? undefined) : null };
+}
+
+/* A launch as it runs in a worktree that has a port of its own: the port wins over the same variable of the launch. */
+export function withWorktreePort(resolved: ResolvedLaunch, { port, variable }: WorktreePort): ResolvedLaunch {
+    const env = { ...resolved.env, [variable]: String(port) };
+
+    return { ...resolved, env, ...addressOf(resolved.launch, env) };
 }
 
 /* Everything that decides what runs, approved as one, so a change to any of it asks again. */
@@ -677,8 +693,7 @@ export class LaunchStore {
                 cwd,
                 command,
                 env,
-                url: launch.url?.trim() ? launch.url.trim() : null,
-                port: launch.kind === 'service' ? launchPortOf(launch.url) : null
+                ...addressOf(launch, env)
             };
             return { ...resolved, approved: launch.kind !== 'group' && this.approvals.has(state.folder, approvalKeyOf(launch.id), digestOf(resolved)) };
         });

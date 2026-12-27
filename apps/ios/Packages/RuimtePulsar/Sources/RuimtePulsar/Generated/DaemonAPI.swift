@@ -239,6 +239,8 @@ public enum WireRequest: String, CaseIterable, Sendable {
     case `gitWorktreeFiles` = "git.worktreeFiles"
     case `gitWorktreeFilesCopy` = "git.worktreeFilesCopy"
     case `gitWorktreeFilesSave` = "git.worktreeFilesSave"
+    case `gitWorktreePort` = "git.worktreePort"
+    case `gitWorktreePortSave` = "git.worktreePortSave"
     case `gitWorktreeSetRemove` = "git.worktreeSetRemove"
     case `gitWorktreeSets` = "git.worktreeSets"
     case `hostChange` = "host.change"

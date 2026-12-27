@@ -631,6 +631,7 @@ exports[`every reply and event field keeps its vocabulary 1`] = `
   "reply git.watch #/properties/status/properties/operation = ["cherry-pick", "merge", "rebase", "revert"]",
   "reply git.worktree-add #/properties/worktree/properties/tests/properties/pending/properties/state = ["approval", "running", "waiting"]",
   "reply git.worktree-list #/properties/worktrees/items/properties/tests/properties/pending/properties/state = ["approval", "running", "waiting"]",
+  "reply git.worktreePort #/properties/taken/properties/by = ["launch", "other", "ruimte", "worktree"]",
   "reply git.worktreeSets #/properties/sets/items/properties/members/items/properties/tests/properties/pending/properties/state = ["approval", "running", "waiting"]",
   "reply host.change #/properties/change/properties/checks/items/properties/state = ["failure", "neutral", "pending", "skipped", "success"]",
   "reply host.change #/properties/change/properties/state = ["closed", "merged", "open"]",

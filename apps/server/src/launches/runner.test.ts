@@ -491,6 +491,25 @@ describe('a run in a worktree', () => {
         ptyOf('run-tests').exit(2);
         expect(run.outcome === 'started' ? await run.ended : null).toMatchObject({ state: 'exited', exitCode: 2, worktree });
     });
+
+    test('gets the port of its worktree in its environment and its address, and a run in the project folder does not', async () => {
+        const withPorts = runnerWith({
+            checkCwd: (inside, cwd) => checkCwd(inside, cwd, () => Promise.resolve([worktree])),
+            worktreePort: async () => ({ port: 4310, variable: 'PORT' })
+        });
+        const web = { ...dev, env: { PORT: '5173' }, url: 'http://localhost:${PORT}/app' };
+        await store.save('p1', 0, [web]);
+
+        await withPorts.start('p1', 'dev', { actor: 'person' });
+        expect(ptyOf('dev').options.env.PORT).toBe('5173');
+        expect(withPorts.list()).toMatchObject([{ port: 5173, url: 'http://localhost:5173/app' }]);
+        ptyOf('dev').exit(0);
+
+        await withPorts.startIn({ ...(await store.resolve('p1', 'dev')), cwd: worktree }, worktree);
+        expect(ptyOf('dev').options.env.PORT).toBe('4310');
+        expect(withPorts.list()).toMatchObject([{ port: 4310, url: 'http://localhost:4310/app', worktree }]);
+        withPorts.close();
+    });
 });
 
 describe('a held start', () => {

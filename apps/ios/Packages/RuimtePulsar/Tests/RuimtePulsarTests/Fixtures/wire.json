@@ -318,6 +318,8 @@
     "git.worktreeFiles",
     "git.worktreeFilesCopy",
     "git.worktreeFilesSave",
+    "git.worktreePort",
+    "git.worktreePortSave",
     "git.worktreeSetRemove",
     "git.worktreeSets",
     "host.change",

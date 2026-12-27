@@ -5,11 +5,12 @@ import type { LaunchConfigKind, LaunchStartResult, LaunchState, LaunchStatus } f
 import { bestEffort } from '../best-effort.ts';
 import { ClientSinks } from '../client-sinks.ts';
 import { errorText } from '../error-text.ts';
+import type { WorktreePort } from '../git/worktree-ports.ts';
 import { countUsage } from '../stats/usage-stats.ts';
 import { realTimers } from '../timers.ts';
 import type { SessionSink } from '../wire.ts';
 import { partsOf, sameParts, type LaunchHolds, type LaunchPart } from './approval-requests.ts';
-import { LaunchError, launchHeldOf, startedMembersOf, type LaunchStore, type ResolvedLaunch } from './store.ts';
+import { LaunchError, launchHeldOf, startedMembersOf, withWorktreePort, type LaunchStore, type ResolvedLaunch } from './store.ts';
 
 export const STOP_GRACE_MS = 5_000;
 // How often a service that has not answered yet is asked again.
@@ -53,7 +54,7 @@ function connects(host: string, port: number): Promise<boolean> {
     });
 }
 
-async function tcpProbe(host: string, port: number): Promise<boolean> {
+export async function tcpProbe(host: string, port: number): Promise<boolean> {
     const hosts = ['localhost', '0.0.0.0', '::', '127.0.0.1', '::1'].includes(host) ? LOOPBACKS : [host];
     const answers = await Promise.all(hosts.map((candidate) => connects(candidate, port)));
     return answers.includes(true);
@@ -126,6 +127,7 @@ export class LaunchRunner {
     private readonly clock: LaunchClock;
     private readonly probe: LaunchProbe;
     private readonly resolveEnv: LaunchEnvResolver;
+    private readonly worktreePort: (projectId: string, worktree: string) => Promise<WorktreePort | null>;
     private readonly holds: LaunchHolds | null;
     private readonly sinks = new ClientSinks();
     private readonly runs = new Map<string, Run>();
@@ -146,6 +148,8 @@ export class LaunchRunner {
         clock?: LaunchClock;
         probe?: LaunchProbe;
         resolveEnv?: LaunchEnvResolver;
+        /* The port a run in a worktree gets; null when the project gives its worktrees none. */
+        worktreePort?: (projectId: string, worktree: string) => Promise<WorktreePort | null>;
         /* The cards that ask a person about a held start; absent in a test that only reads the outcome. */
         holds?: LaunchHolds;
     }) {
@@ -155,6 +159,7 @@ export class LaunchRunner {
         this.clock = options.clock ?? realClock;
         this.probe = options.probe ?? tcpProbe;
         this.resolveEnv = options.resolveEnv ?? ((_projectId, _launchId, env) => Promise.resolve({ ...env }));
+        this.worktreePort = options.worktreePort ?? (() => Promise.resolve(null));
         this.holds = options.holds ?? null;
         this.stopExit = this.sessions.observeExit((sessionId, exitCode) => this.exited(sessionId, exitCode));
     }
@@ -209,7 +214,7 @@ export class LaunchRunner {
                 return { outcome: 'running' };
             }
 
-            const run = await this.spawn(resolved, worktree);
+            const run = await this.spawn(await this.inPlace(resolved, worktree), worktree);
 
             return { outcome: 'started', ended: run.exited.then(() => statusOf(run)) };
         });
@@ -517,6 +522,13 @@ export class LaunchRunner {
         }
 
         return { launch, members: startedMembersOf(launch, await this.store.resolveAll(projectId)) };
+    }
+
+    /* A launch as it runs in a worktree: with the port of that worktree. */
+    private async inPlace(resolved: ResolvedLaunch, worktree: string): Promise<ResolvedLaunch> {
+        const port = await this.worktreePort(resolved.projectId, worktree);
+
+        return port === null ? resolved : withWorktreePort(resolved, port);
     }
 
     private async spawn(resolved: ResolvedLaunch, worktree: string | null = null): Promise<Run> {

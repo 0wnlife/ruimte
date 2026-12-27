@@ -38,6 +38,7 @@ export function gitDepsWith(overrides: Partial<GitDeps> = {}): GitDeps {
         bundles: {} as never,
         checkpoints: {} as never,
         ignoredCopies: {} as never,
+        ports: { describeAll: (worktrees) => [...worktrees] } as GitDeps['ports'],
         workingAgents: async () => [],
         folderOf: async () => null,
         untrusted: () => false,

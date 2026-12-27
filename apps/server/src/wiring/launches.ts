@@ -34,6 +34,8 @@ export interface LaunchesBundle {
     beforeStart: BeforeStartLaunches;
     /* How the launch after a worktree chat went, per worktree. */
     worktreeTests: WorktreeTestStore;
+    /* The ports a project's launches name and those of every launch that runs, each with the launch's name. */
+    namedPorts(projectId: string): Promise<{ port: number; name: string }[]>;
 }
 
 interface LaunchesInput {
@@ -76,7 +78,8 @@ export function wireLaunches({ home, stores, agents, work, projects, later }: La
         holds: approvals,
         sessions: managerSessions(sessions, foregroundGroup),
         checkCwd: (folder, cwd) => checkCwd(folder, cwd, (inside) => later.git().checkouts.paths(inside)),
-        resolveEnv: (projectId, launchId, env) => secretStore.resolveEnv(projectId, launchId, env)
+        resolveEnv: (projectId, launchId, env) => secretStore.resolveEnv(projectId, launchId, env),
+        worktreePort: (projectId, worktree) => later.git().ports.portFor(projectId, worktree)
     });
     const agentHost = agentLaunches(store, runner, (sessionId) => sessions.get(sessionId)?.plainText() ?? Promise.resolve(null), approvals);
     // A chat closed for good (`chats.kill`) leaves no exit to observe, and a card it stood under must not wait on it.
@@ -153,5 +156,16 @@ export function wireLaunches({ home, stores, agents, work, projects, later }: La
     agents.outboxLink.worker.handle('run-before-start', (entry) => beforeStart.handle(entry));
     stores.lifecycle.on('closed', (nodeId) => beforeStart.ended(nodeId));
 
-    return { store, runner, approvals, secretStore, agentHost, afterSettle, beforeStart, worktreeTests };
+    const namedPorts = async (projectId: string) => {
+        // A project that is gone names no port, and the ones that run still count.
+        const own = (await store.resolveAll(projectId).catch(() => [])).map(({ port, launch }) => ({ port, name: launch.name }));
+        const live = runner
+            .list()
+            .filter((status) => status.state !== 'exited')
+            .map(({ port, sessionId, launchId }) => ({ port, name: runner.labelOf(sessionId) ?? launchId }));
+
+        return [...own, ...live].filter((entry): entry is { port: number; name: string } => entry.port !== null);
+    };
+
+    return { store, runner, approvals, secretStore, agentHost, afterSettle, beforeStart, worktreeTests, namedPorts };
 }

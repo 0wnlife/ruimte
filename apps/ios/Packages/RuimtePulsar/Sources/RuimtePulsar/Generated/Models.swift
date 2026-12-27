@@ -10763,8 +10763,9 @@ public struct Worktree: Codable, Sendable, Equatable {
     public let `work`: WorktreeWork?
     public let `tests`: WorktreeTests?
     public let `size`: WorktreeSize?
+    public let `port`: Int64?
 
-    public init(`path`: String, `branch`: String, `from`: WorktreeFrom? = nil, `projectId`: String? = nil, `nodeId`: String? = nil, `madeAt`: Double? = nil, `missing`: Bool? = nil, `locked`: Bool? = nil, `work`: WorktreeWork? = nil, `tests`: WorktreeTests? = nil, `size`: WorktreeSize? = nil) {
+    public init(`path`: String, `branch`: String, `from`: WorktreeFrom? = nil, `projectId`: String? = nil, `nodeId`: String? = nil, `madeAt`: Double? = nil, `missing`: Bool? = nil, `locked`: Bool? = nil, `work`: WorktreeWork? = nil, `tests`: WorktreeTests? = nil, `size`: WorktreeSize? = nil, `port`: Int64? = nil) {
         self.`path` = `path`
         self.`branch` = `branch`
         self.`from` = `from`
@@ -10776,6 +10777,7 @@ public struct Worktree: Codable, Sendable, Equatable {
         self.`work` = `work`
         self.`tests` = `tests`
         self.`size` = `size`
+        self.`port` = `port`
     }
 
     public init(from decoder: Decoder) throws {
@@ -10791,6 +10793,7 @@ public struct Worktree: Codable, Sendable, Equatable {
         `work` = try container.decodeIfPresent(WorktreeWork.self, forKey: .`work`)
         `tests` = try container.decodeIfPresent(WorktreeTests.self, forKey: .`tests`)
         `size` = try container.decodeIfPresent(WorktreeSize.self, forKey: .`size`)
+        `port` = try container.decodeIfPresent(Int64.self, forKey: .`port`)
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -10806,6 +10809,7 @@ public struct Worktree: Codable, Sendable, Equatable {
         try container.encodeIfPresent(`work`, forKey: .`work`)
         try container.encodeIfPresent(`tests`, forKey: .`tests`)
         try container.encodeIfPresent(`size`, forKey: .`size`)
+        try container.encodeIfPresent(`port`, forKey: .`port`)
     }
 
     private enum CodingKeys: String, CodingKey {
@@ -10820,6 +10824,7 @@ public struct Worktree: Codable, Sendable, Equatable {
         case `work` = "work"
         case `tests` = "tests"
         case `size` = "size"
+        case `port` = "port"
     }
 }
 

@@ -74,6 +74,28 @@ beforeEach(async () => {
 });
 
 describe('Worktrees', () => {
+    test('chooses the port of a new worktree before anyone hears of it, and tells who keeps it that the worktree went', async () => {
+        const asked: unknown[] = [];
+        const heard: string[] = [];
+        worktrees.providePorts(async (...ask) => {
+            asked.push(ask);
+            heard.push('port');
+
+            return 4310;
+        });
+        worktrees.onRemoved((path) => heard.push(path));
+        worktrees.subscribe('c1', () => heard.push('announced'));
+
+        const { worktree } = await worktrees.add(repo, 'ports', { madeBy: 'client', projectId: 'p1' }, { port: 4310 });
+
+        expect(worktree.port).toBe(4310);
+        expect(asked).toEqual([['p1', worktree.path, 4310]]);
+        expect(heard).toEqual(['port', 'announced']);
+
+        await worktrees.remove(repo, worktree.path, { force: true });
+        expect(heard).toContain(worktree.path);
+    });
+
     test('adds a worktree for a new branch under the app data dir, lists it, answers the same one again, removes it', async () => {
         const added = await worktrees.add(repo, 'feature/x');
         expect(added.created).toBe(true);

@@ -29,6 +29,7 @@ import { discardPaths, stagePaths, unstagePaths } from '../git/stage.ts';
 import type { GitStatusWatcher } from '../git/status-watcher.ts';
 import { mergeBaseWith } from '../git/status.ts';
 import type { WorktreeMerge } from '../git/worktree-merge.ts';
+import type { WorktreePorts } from '../git/worktree-ports.ts';
 import type { WorktreeSets } from '../git/worktree-sets.ts';
 import type { WorktreeTestStore } from '../git/worktree-tests.ts';
 import type { Worktrees } from '../git/worktrees.ts';
@@ -51,6 +52,7 @@ export interface GitDeps {
     /* The agents in a turn on the files of these checkouts. */
     workingAgents(checkouts: readonly string[]): Promise<GitWorkingAgent[]>;
     ignoredCopies: Pick<IgnoredCopies, 'read' | 'save'>;
+    ports: Pick<WorktreePorts, 'offer' | 'requireFree' | 'save' | 'describeAll'>;
     folderOf(projectId: string): Promise<string | null>;
     /* Whether a checkout lies in a folder made from another machine's work. */
     untrusted(path: string): boolean;
@@ -117,6 +119,7 @@ function registerRequests(dispatcher: Dispatcher, deps: GitDeps): void {
         bundles,
         checkpoints,
         ignoredCopies,
+        ports,
         folderOf,
         untrusted,
         untrustFolder,
@@ -141,13 +144,18 @@ function registerRequests(dispatcher: Dispatcher, deps: GitDeps): void {
     };
 
     dispatcher.register('git.worktree-add', async (payload) => {
-        await refuse(payload.repo);
+        const { repo, branch, projectId, base, port } = payload;
+        await refuse(repo);
+
+        if (projectId !== undefined && port !== undefined) {
+            await ports.requireFree(projectId, port);
+        }
 
         return await worktrees.add(
-            payload.repo,
-            payload.branch,
-            { madeBy: 'client', ...(payload.projectId === undefined ? {} : { projectId: payload.projectId }) },
-            payload.base === undefined ? {} : { base: payload.base }
+            repo,
+            branch,
+            { madeBy: 'client', ...(projectId === undefined ? {} : { projectId }) },
+            { ...(base === undefined ? {} : { base }), ...(port === undefined ? {} : { port }) }
         );
     });
 
@@ -159,7 +167,7 @@ function registerRequests(dispatcher: Dispatcher, deps: GitDeps): void {
             ...(payload.paths === undefined ? {} : { paths: payload.paths })
         });
 
-        return { worktrees: payload.inspect === true ? await tests.describeAll(listed) : listed };
+        return { worktrees: ports.describeAll(payload.inspect === true ? await tests.describeAll(listed) : listed) };
     });
 
     dispatcher.register('git.worktree-remove', async (payload) => {
@@ -397,6 +405,14 @@ function registerRequests(dispatcher: Dispatcher, deps: GitDeps): void {
         await refuse(payload.path);
 
         return { uncopied: await worktrees.copyFilesAgain(payload.path, payload.projectId) };
+    });
+
+    dispatcher.register('git.worktreePort', ({ projectId, port }) => ports.offer(projectId, port));
+
+    dispatcher.register('git.worktreePortSave', ({ projectId, ...settings }) => {
+        ports.save(projectId, settings);
+
+        return {};
     });
 
     dispatcher.register('git.cancel', (payload) => {

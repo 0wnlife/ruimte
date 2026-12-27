@@ -17,6 +17,7 @@ import { readStatusAt } from '../git/status.ts';
 import { agentsWorkingIn, worktreeAgents } from '../git/worktree-agents.ts';
 import { checkoutHost, type CheckoutHost } from '../git/worktree-host.ts';
 import { WorktreeMerge } from '../git/worktree-merge.ts';
+import { WorktreePorts } from '../git/worktree-ports.ts';
 import { WorktreeSets } from '../git/worktree-sets.ts';
 import type { WorktreeTestStore } from '../git/worktree-tests.ts';
 import type { Worktrees } from '../git/worktrees.ts';
@@ -41,6 +42,8 @@ export interface GitBundle {
     sets: WorktreeSets;
     /* The ignored files a person chose for every new worktree of a project. */
     ignoredCopies: IgnoredCopies;
+    /* The port each worktree has for its launches. */
+    ports: WorktreePorts;
     /* The checkouts outside each project a person handed its agents. */
     addedFolders: AddedFolders;
     /* How the launch after a worktree chat went, per worktree. */
@@ -64,9 +67,10 @@ export function wireGit(
     machineHome: MachineHome,
     agents: AgentsBundle,
     work: AgentWorkBundle,
-    { worktreeTests: tests }: Pick<LaunchesBundle, 'worktreeTests'>,
+    { worktreeTests: tests, namedPorts }: Pick<LaunchesBundle, 'worktreeTests' | 'namedPorts'>,
     peers: PeerLinks,
     folderOf: (projectId: string) => string | null,
+    ownPorts: () => readonly number[],
     seams: Pick<DaemonSeams, 'clock' | 'git'>
 ): GitBundle {
     const watches = new SharedWatch();
@@ -103,6 +107,14 @@ export function wireGit(
         machineHome
     });
     worktrees.provideFiles((worktree) => ignoredCopies.copyInto(worktree));
+    const ports = new WorktreePorts({
+        path: join(home, 'worktree-ports.json'),
+        denied: ownPorts,
+        launchPorts: namedPorts,
+        answers: seams.git.portAnswers
+    });
+    worktrees.providePorts(async (projectId, path, wanted) => (await ports.portFor(projectId, path, wanted))?.port ?? null);
+    worktrees.onRemoved((path) => ports.forget(path));
     worktrees.onRemoved((path) => tests.forget(path));
     tests.onChange((path) => {
         worktrees
@@ -136,6 +148,7 @@ export function wireGit(
         worktrees,
         sets,
         ignoredCopies,
+        ports,
         addedFolders,
         tests,
         merges,

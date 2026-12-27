@@ -194,6 +194,7 @@ export function testSeams(choices: TestSeamChoices, overrides: Partial<DaemonSea
             worktrees: ({ home: gitHome, agents, now, checkoutRoot, foreign }) => new NoWorktrees(gitHome, agents, now, checkoutRoot, foreign),
             checkpoints: (gitHome: string, machineHome: MachineHome) => new NoCheckpoints(gitHome, machineHome),
             repositoryOf: async () => null,
+            portAnswers: async () => false,
             // Reads as a machine without gh, so no test reaches GitHub.
             gh: async () => ({ code: 128, stdout: '', stderr: 'gh could not be started' })
         },
