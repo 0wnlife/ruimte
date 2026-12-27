@@ -288,6 +288,8 @@ final class ChatPresentation {
     @ObservationIgnored var earlierPageWaits = false
     /// The timeline entries on screen, answered by the timeline while it is there.
     @ObservationIgnored var visibleEntryIDs: () -> [String] = { [] }
+    /// The Output of the chat's project, for the `#` of the composer and the chips of a message.
+    var projectOutput: ProjectOutput?
     private(set) var scrollRequest = 0
     /// The row a jump landed on, which lights up once.
     private(set) var flash: ChatRowFlash?

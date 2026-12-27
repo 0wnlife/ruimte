@@ -400,7 +400,7 @@ struct ChatContextPicker: View {
     private var prompt: String {
         switch kind {
         case "@": String(localized: "Search files")
-        case "#": String(localized: "Search views and nodes")
+        case "#": String(localized: "Search views, nodes and Output")
         case "$": String(localized: "Search skills")
         default: String(localized: "Search commands")
         }
@@ -439,7 +439,9 @@ struct ChatSuggestionRows: View {
             let files = model.suggestions.filter { $0.section == nil }
             let shown =
                 sectioned
-                ? model.suggestions : model.suggestions.filter { $0.section != nil } + Array(files.prefix(limit))
+                ? model.suggestions
+                : model.suggestions.filter { $0.section != nil }
+                    + Array(files.filter { !$0.isOutput }.prefix(limit)) + Array(files.filter(\.isOutput).prefix(limit))
             let referables = shown.compactMap(\.referable)
             ForEach(Array(shown.enumerated()), id: \.element.id) { index, suggestion in
                 if let section = suggestion.referable?.section {
@@ -465,9 +467,7 @@ struct ChatSuggestionRows: View {
                 } else if let group = suggestion.referable?.group,
                     index == 0 || shown[index - 1].referable?.group != group
                 {
-                    heading(
-                        group == .canvas ? String(localized: "On this canvas") : String(localized: "Views"),
-                        first: index == 0)
+                    heading(ChatReferables.heading(group), first: index == 0)
                 }
                 Button {
                     choose(suggestion)

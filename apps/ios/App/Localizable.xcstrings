@@ -3501,22 +3501,6 @@
         }
       }
     },
-    "Search views and nodes" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Search views and nodes"
-          }
-        },
-        "nl" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Views en nodes zoeken"
-          }
-        }
-      }
-    },
     "Secret, kept on this machine" : {
       "localizations" : {
         "nl" : {
@@ -7618,16 +7602,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Weergave of node"
-          }
-        }
-      }
-    },
-    "Views and nodes" : {
-      "localizations" : {
-        "nl" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Weergaven en nodes"
           }
         }
       }
@@ -33714,6 +33688,26 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Hier gestopt"
+          }
+        }
+      }
+    },
+    "Search views, nodes and Output" : {
+      "localizations" : {
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Weergaven, nodes en Output zoeken"
+          }
+        }
+      }
+    },
+    "Views, nodes and Output" : {
+      "localizations" : {
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Weergaven, nodes en Output"
           }
         }
       }

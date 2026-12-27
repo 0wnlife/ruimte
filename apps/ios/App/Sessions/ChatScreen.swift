@@ -376,12 +376,18 @@ struct ChatScreen: View {
         if let workspace {
             let chatID = model.chatID
             let session = machineSession
+            let output =
+                model.presentation.projectOutput ?? ProjectOutput(client: model.client, projectID: workspace.projectID)
+            model.presentation.projectOutput = output
+            output.start(gated: true)
             model.referenceSource = ChatReferenceSource(
-                items: { [weak workspace, weak chat] in
+                items: { [weak workspace, weak chat, weak session, weak output] in
                     guard let workspace else { return [] }
                     return ChatReferables.withReached(
                         ChatReferables.project(
-                            views: workspace.storedViews, chatID: chatID, place: workspace.artworkSource.place),
+                            views: workspace.storedViews, chatID: chatID, place: workspace.artworkSource.place)
+                            + (session?.icons.outputReferences == true
+                                ? ChatReferables.output(output?.items ?? []) : []),
                         ownID: workspace.projectID, ownName: workspace.summary?.name ?? "",
                         reached: chat?.reachedProjects ?? [])
                 },

@@ -288,6 +288,7 @@ final class ChatModel {
         attachment = client.acquireAttachment(.chat, id: chatID)
         output.start()
         live.start()
+        presentation.projectOutput?.start(gated: true)
     }
 
     func stop() {
@@ -297,6 +298,7 @@ final class ChatModel {
         uiModels.imageSave.stop()
         output.stop()
         live.stop()
+        presentation.projectOutput?.stop()
         loading = false
         isAttached = false
         let held = attachment
@@ -966,7 +968,7 @@ struct ChatSuggestion: Identifiable {
     static func heading(_ kind: String) -> String {
         switch kind {
         case "@": String(localized: "Files")
-        case "#": String(localized: "Views and nodes")
+        case "#": String(localized: "Views, nodes and Output")
         case "$": String(localized: "Skills")
         default: String(localized: "Commands")
         }
@@ -977,6 +979,7 @@ struct ChatSuggestion: Identifiable {
     var icon: String {
         if let referable { return referable.mark }
         return kind == "@" ? "file-text" : kind == "$" ? "zap" : "square-slash"
+    var isOutput: Bool { referable?.group == .output }
     }
     static let terminalOnly: Set<String> = [
         "bug", "color", "config", "doctor", "exit", "heapdump", "help", "hooks", "ide", "install-github-app",
