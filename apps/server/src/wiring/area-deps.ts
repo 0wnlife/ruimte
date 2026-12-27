@@ -8,6 +8,7 @@ import { ExternalChatSessions, ownSessionSources } from '../chat/external.ts';
 import { chatForkDeps, forkChat, readForkInfo, readHandoff } from '../chat/fork.ts';
 import { ChatImageFiles } from '../chat/image-files.ts';
 import { chatsLocatedIn, chatsOfViews, ProjectChatSearch } from '../chat/project-search.ts';
+import { storedHiddenChats } from '../chat/stored-hidden-chats.ts';
 import { readServedFile } from '../fs/read.ts';
 import { worktreeListsOnce, type WriteBoundary } from '../fs/write.ts';
 import type { ArchiveDeps } from '../handlers/archive.ts';
@@ -136,6 +137,7 @@ export function chatDeps(input: AreaInput): ChatDeps {
         },
         moves: chatMover,
         machineOf: (nodeId) => store.machineOfNode(nodeId),
+        storedHidden: () => storedHiddenChats({ chats, hiddenAgents: store.hiddenAgents }),
         starting: (chatId) => stores.lineage.peerOf(chatId) !== null && stores.outbox.owes('start-agent', chatId)
     };
 }
