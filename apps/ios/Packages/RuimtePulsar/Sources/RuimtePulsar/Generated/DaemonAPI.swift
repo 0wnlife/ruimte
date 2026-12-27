@@ -464,6 +464,7 @@ public enum WireEvent: String, CaseIterable, Sendable {
     case `computerStatus` = "computer.status"
     case `consentChanged` = "consent.changed"
     case `databaseAgentAccessChanged` = "database.agentAccess.changed"
+    case `databaseChanged` = "database.changed"
     case `databaseConnectionsChanged` = "database.connections.changed"
     case `deviceChanged` = "device.changed"
     case `deviceFrame` = "device.frame"

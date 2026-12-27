@@ -539,6 +539,7 @@
     "computer.status",
     "consent.changed",
     "database.agentAccess.changed",
+    "database.changed",
     "database.connections.changed",
     "device.changed",
     "device.frame",

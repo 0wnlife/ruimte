@@ -214,6 +214,7 @@
     "event computer.status #/properties/session/anyOf/0": ["mode","nodeId"],
     "event consent.changed #": [],
     "event database.agentAccess.changed #": ["access","projectId"],
+    "event database.changed #": ["connectionId","own","projectId","statement","structure"],
     "event database.connections.changed #": ["connections","projectId","rev"],
     "event database.connections.changed #/properties/connections/items": ["config","id","name","shared"],
     "event database.connections.changed #/properties/connections/items/properties/config/oneOf/0": ["engine","path"],

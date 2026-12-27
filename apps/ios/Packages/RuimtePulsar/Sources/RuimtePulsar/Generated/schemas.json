@@ -97901,6 +97901,45 @@
       "projectId"
     ]
   },
+  "event.database.changed": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+      "projectId": {
+        "type": "string",
+        "minLength": 1
+      },
+      "connectionId": {
+        "type": "string",
+        "minLength": 1
+      },
+      "structure": {
+        "type": "boolean"
+      },
+      "schema": {
+        "type": "string"
+      },
+      "table": {
+        "type": "string"
+      },
+      "agent": {
+        "type": "string"
+      },
+      "own": {
+        "type": "boolean"
+      },
+      "statement": {
+        "type": "boolean"
+      }
+    },
+    "required": [
+      "projectId",
+      "connectionId",
+      "structure",
+      "own",
+      "statement"
+    ]
+  },
   "event.database.connections.changed": {
     "$schema": "https://json-schema.org/draft/2020-12/schema",
     "type": "object",

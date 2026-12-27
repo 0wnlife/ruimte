@@ -169,7 +169,13 @@ export function daemonAreas(input: AreaInput, later: AreaLater): Area[] {
         launchesArea({ store: launches.store, runner: launches.runner, approvals: launches.approvals, beforeStart: launches.beforeStart }),
         databaseConnectionsLifecycle(databases.connections),
         templateArea({ store: templates.store }),
-        databaseArea({ service: databases.service, connections: databases.connections, agents: databases.agents, sql: databases.sqlAnalysis }),
+        databaseArea({
+            service: databases.service,
+            connections: databases.connections,
+            agents: databases.agents,
+            changes: databases.changes,
+            sql: databases.sqlAnalysis
+        }),
         languageArea({ host: language.host }),
         editorAssistArea({ model: language.editorAssist }),
         provenanceArea({ provenance: language.provenance, origins: language.origins, machineHome: machine.machineHome }),
