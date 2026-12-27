@@ -695,7 +695,7 @@
             "title": "Nieuwe nodes",
             "description": "De grootte waarmee een nieuwe node begint, ook als een agent hem toevoegt. Of klik met rechts op een node en kies Als standaardgrootte instellen.",
             "searchLabel": "Standaardgrootte van nodes",
-            "unknown": "{{machine}} heeft nog niet geantwoord. Open een van zijn projecten om de groottes te zien.",
+            "unknown": "{{machine}} heeft nog niet geantwoord.",
             "builtIn": "Ingebouwd",
             "custom": "Eigen grootte, ingebouwd {{builtIn}}",
             "width": "Breedte",
@@ -1272,32 +1272,27 @@
         "deleteAnyView": {
             "label": "Agents mogen elke weergave of node verwijderen",
             "rowLabel": "Agents op {{machine}} mogen elke weergave of node verwijderen",
-            "description": "Als dit uit staat, verwijdert een agent alleen de weergaven en nodes die hij zelf maakte.",
-            "notConnected": "{{machine}} is niet verbonden. Pas dit aan in de details onder Account, of open een van zijn projecten."
+            "description": "Als dit uit staat, verwijdert een agent alleen de weergaven en nodes die hij zelf maakte."
         },
         "reachOpenProjects": {
             "label": "Agents mogen alle open projecten bereiken",
             "rowLabel": "Agents op {{machine}} mogen alle open projecten bereiken",
-            "description": "Agents in het ene project kunnen je andere open projecten lezen en daar agents starten. In hun eigen project kunnen ze elke chat doorzoeken en lezen. Ze kunnen ook een project uit Recent openen, er een naar voren halen en je vragen er een te sluiten. Een nieuw project maken ze pas als jij dat bevestigt.",
-            "notConnected": "{{machine}} is niet verbonden. Pas dit aan in de details onder Account, of open een van zijn projecten."
+            "description": "Agents in het ene project kunnen je andere open projecten lezen en daar agents starten. In hun eigen project kunnen ze elke chat doorzoeken en lezen. Ze kunnen ook een project uit Recent openen, er een naar voren halen en je vragen er een te sluiten. Een nieuw project maken ze pas als jij dat bevestigt."
         },
         "resumeAtReset": {
             "label": "Doorgaan na een verbruikslimiet",
             "rowLabel": "Chats op {{machine}} gaan door na een verbruikslimiet",
-            "description": "Een chat die op een verbruikslimiet stopte, gaat verder zodra die reset. Een turn die mislukte op een overbelast model, probeert het later opnieuw.",
-            "notConnected": "{{machine}} is niet verbonden. Open een van zijn projecten om dit aan te passen."
+            "description": "Een chat die op een verbruikslimiet stopte, gaat verder zodra die reset. Een turn die mislukte op een overbelast model, probeert het later opnieuw."
         },
         "visualReplies": {
             "label": "Visuele antwoorden",
             "rowLabel": "Agents op {{machine}} mogen visuele antwoorden tonen",
-            "description": "Een grafiek, tabel of mockup boven een antwoord. Als dit uit staat, antwoorden agents in tekst.",
-            "notConnected": "{{machine}} is niet verbonden. Open een van zijn projecten om dit aan te passen."
+            "description": "Een grafiek, tabel of mockup boven een antwoord. Als dit uit staat, antwoorden agents in tekst."
         },
         "promptSuggestions": {
             "label": "Volgende prompt voorstellen",
             "rowLabel": "Chats op {{machine}} stellen je volgende prompt voor",
-            "description": "Toont na een antwoord wat je hierna kunt sturen. Kost een klein deel van je plan.",
-            "notConnected": "{{machine}} is niet verbonden. Open een van zijn projecten om dit aan te passen."
+            "description": "Toont na een antwoord wat je hierna kunt sturen. Kost een klein deel van je plan."
         },
         "textModel": {
             "title": "Korte teksten",
@@ -1767,6 +1762,7 @@
         "saveFailed": "De machine kon de wijziging niet opslaan"
     },
     "machine": {
+        "connecting": "Verbinden…",
         "notAnswering": "Geeft geen antwoord. Pas dit aan zodra de machine terug is.",
         "toast": {
             "saveFailed": "{{machine}} kon de wijziging niet opslaan",

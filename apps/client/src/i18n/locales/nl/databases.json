@@ -12,6 +12,7 @@
         "failed": "Kon deze tab niet tonen",
         "discard": {
             "title": "Wijzigingen in {{table}} weggooien?",
+            "newTable": "Deze nieuwe tabel weggooien?",
             "description": "Je hebt deze wijzigingen nooit ingediend.",
             "confirm": "Weggooien en sluiten"
         }

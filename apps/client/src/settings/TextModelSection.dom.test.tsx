@@ -5,6 +5,7 @@ import { usePickedMachineState } from '@/machines/picked-machine';
 import { useEndpoints } from '@/state/endpoints';
 import { useServers } from '@/state/server';
 import { useUi } from '@/state/ui';
+import { pool } from '@/transport';
 import { dropMachine, machineFor } from '@/workspace/connections';
 import { startServerInfo } from '@/workspace/server-info';
 import { clickOn, mount, until, type Mounted } from '../../testing/dom';
@@ -141,6 +142,18 @@ describe('Settings > Agents > Text model', () => {
         await until(() => choice === null);
         expect(there.requests('endpoint.setIdentity').at(-1)?.textModel).toBeNull();
         expect(mode('Automatic')?.getAttribute('aria-checked')).toBe('true');
+    });
+
+    test('a picked machine this window has no link to is connected and takes a choice', async () => {
+        await start();
+        await act(async () => useUi.getState().setSettings({ open: false }));
+        await act(async () => pool.drop(REMOTE));
+        await act(async () => useUi.getState().setSettings({ open: true, section: 'agents' }));
+        await until(() => mode('Choose')?.hasAttribute('disabled') === false);
+
+        expect(document.body.textContent).not.toContain('Not answering');
+        await clickOn(mode('Choose'));
+        await until(() => choice?.provider === 'codex');
     });
 
     test('a choice made on another client shows without a write from this one', async () => {

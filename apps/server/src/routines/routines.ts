@@ -63,6 +63,17 @@ export interface CommandResult {
     output: Uint8Array;
 }
 
+export interface RoutineLaunches {
+    /* Whether a start waits on nobody; a group counts once every launch it starts is approved. */
+    approved(projectId: string, launchId: string): Promise<boolean>;
+
+    /*
+     * Starts a launch as an agent would. `ended` resolves once everything it started has ended, with the text of the
+     * terminals; for a service that is once it stops, so its routine stays busy until then.
+     */
+    run(projectId: string, launchId: string): Promise<{ outcome: 'started'; ended: Promise<CommandResult> } | { outcome: 'held' | 'busy' }>;
+}
+
 interface RoutineDeps {
     store: Pick<RoutineStore, 'read' | 'fresh' | 'toRun' | 'put' | 'setLocal' | 'remove'>;
     runs: RoutineRunStore;
@@ -88,11 +99,7 @@ interface RoutineDeps {
     /* The accounts the project prefers and turns off, as its private file has them. */
     accountsOf(projectId: string): ProjectAccounts | undefined;
     commands: { run(cwd: string, command: string, capBytes: number): Promise<CommandResult> };
-    launches: {
-        approved(projectId: string, launchId: string): Promise<boolean>;
-        /* Starts a task as an agent would and resolves once it ended, with the text of its terminal. */
-        run(projectId: string, launchId: string): Promise<{ outcome: 'started'; ended: Promise<CommandResult> } | { outcome: 'held' | 'busy' }>;
-    };
+    launches: RoutineLaunches;
     output: {
         latest(projectId: string, key: string): { artifactId: string; versionId: string; number: number } | null;
         /* The versions of a project's artifact under this key, by the run that made them. */
@@ -413,6 +420,14 @@ export class Routines {
         }
         const now = this.deps.now();
         const run = await this.begin(project, document.folder, stored, { runId: freshId('run'), kind: 'manual', due: now });
+
+        // What the run starts may refuse although the routine itself could run.
+        if (run.state === 'skipped') {
+            this.deps.onChanged(projectId);
+
+            return { outcome: run.skipped === 'overlap' ? 'busy' : 'held' };
+        }
+
         return { outcome: 'started', runId: run.runId };
     }
 
