@@ -3,6 +3,7 @@ import { isApplePlatform } from '@adecore/ui';
 import i18next from 'i18next';
 import { createElement, useMemo } from 'react';
 import { answerComputerAsPerson } from '@/action-port/person-actions';
+import { AgentTreePill } from '@/chat/AgentTreePill';
 import { BackgroundCanvasToggle } from '@/chat/background/BackgroundCanvasToggle';
 import { ChatModelView } from '@/chat/ChatModelView';
 import { useComposerStatus } from '@/chat/composer-status';
@@ -61,6 +62,7 @@ export const WORKSPACE_CHAT_HOST: ChatHostLayer = {
     ModelView: ChatModelView,
     ComposerHeaderSlot: DesignComposerHeader,
     BackgroundCommandSlot: BackgroundCanvasToggle,
+    SubagentSlot: AgentTreePill,
     useComposerStatus,
     useHidesToolCalls: useDesignHidesToolCalls,
     renderShellCodeBlock: prepareCodeBlockAction,
