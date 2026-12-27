@@ -645,9 +645,8 @@ test('a machine card that ends says how many agents failed in its own round', as
         activityNodes: () => [...statuses].map(([nodeId, agent]) => ({ nodeId, target: 'chat' as const, title: nodeId, status: agent }))
     });
     const report = (chatId: string, agent: AgentStatus, over: Partial<ChatInfo> = {}) => {
-        const { event, payload } = chatInfo(agent, over);
         statuses.set(chatId, agent);
-        target.consume({ event, payload: { ...payload, chatId } });
+        target.consume(chatInfo(agent, { ...over, chatId }));
     };
     const ended = async () => {
         await target.settled();
