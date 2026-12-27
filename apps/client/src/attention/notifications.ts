@@ -83,7 +83,7 @@ function soundOf(event: SoundEvent, { project }: AnnouncedNode): SoundChoice | n
 }
 
 /* What a turn that stopped is announced as. The daemon tells a phone the same three apart (`push/service.ts`). */
-function stopEvent(status: string | undefined, usageLimited: boolean): SoundEvent | null {
+function stopEvent({ usageLimited, failed }: AnnouncedNode, status: string | undefined): SoundEvent | null {
     if (status !== 'idle' && status !== 'error') {
         return null;
     }
@@ -92,7 +92,7 @@ function stopEvent(status: string | undefined, usageLimited: boolean): SoundEven
         return 'limit';
     }
 
-    return status === 'error' ? 'error' : 'finished';
+    return failed || status === 'error' ? 'error' : 'finished';
 }
 
 /* A machine that keeps the snoozes may end one by its own clock a little before this one gets there. */
@@ -216,7 +216,7 @@ export function startAgentNotifications(now: () => number = Date.now): () => voi
                 stopped.delete(key);
             }
 
-            const event = before === 'running' ? stopEvent(status, node.usageLimited) : null;
+            const event = before === 'running' ? stopEvent(node, status) : null;
 
             if (event !== null && settings.notifyEvents[event] && mayNotify() && !visible) {
                 const sound = soundOf(event, node);
