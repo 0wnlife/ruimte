@@ -240,6 +240,7 @@ export async function wireDaemon({ runtime, launcher, seams, shutdown }: WireInp
             sqlAnalysis: databases.sqlAnalysis,
             agents,
             providers,
+            lineage: stores.lineage,
             seams,
             git
         })

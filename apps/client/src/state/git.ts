@@ -4,6 +4,9 @@ import { create } from 'zustand';
 /* What the panel lists: the changes of the checkout it is on, or the worktrees of the project. */
 export type GitListMode = 'changes' | 'worktrees';
 
+/* How the changes are grouped: by what git says of them and their folders, or by the chat that wrote them. */
+export type GitChangesOrder = 'folders' | 'chats';
+
 export const DEFAULT_SCOPE: GitDiffScope = 'worktree';
 
 // What the commit log takes at the bottom of the panel until a drag gives the project its own.
@@ -43,6 +46,8 @@ interface GitStore {
     logRepos: Record<string, string>;
     /* In memory, like the draft. */
     listMode: GitListMode;
+    /* In memory, like the draft. */
+    changesOrder: GitChangesOrder;
     /* The groups of the worktree list a person folded. In memory, like the draft. */
     foldedWorktreeGroups: string[];
     setScope(scope: GitDiffScope): void;
@@ -59,6 +64,7 @@ interface GitStore {
     toggleDir(path: string): void;
     setLogRepo(key: string, cwd: string | null): void;
     setListMode(mode: GitListMode): void;
+    setChangesOrder(order: GitChangesOrder): void;
     toggleWorktreeGroup(group: string): void;
 }
 
@@ -79,6 +85,7 @@ export const useGit = create<GitStore>((set, get) => ({
     amends: {},
     logRepos: {},
     listMode: 'changes',
+    changesOrder: 'folders',
     foldedWorktreeGroups: [],
     setScope(scope) {
         set({ scope });
@@ -134,6 +141,9 @@ export const useGit = create<GitStore>((set, get) => ({
     },
     setListMode(mode) {
         set({ listMode: mode });
+    },
+    setChangesOrder(order) {
+        set({ changesOrder: order });
     },
     toggleWorktreeGroup(group) {
         const folded = get().foldedWorktreeGroups;

@@ -38,6 +38,26 @@ When a chat or a terminal agent is in a turn in a checkout, switching branches, 
 
 Changes are grouped as code, tests, mocks and generated files. Click a file to see its diff.
 
+### Which chat changed a file
+
+A changed file carries the mark of each chat that wrote in it. Point at the mark for the chat's name and how many of its changes you still have to review. A check means you reviewed them all. A dashed ring means the chat possibly changed the file, for example with a shell command. A file without a mark is your own work, or Ruimte does not know who changed it. Files in a worktree carry no marks.
+
+Right-click a file for more:
+
+- **Stage everything from this chat** stages the files only that chat wrote in. A file that another chat changed too stays out, because staging takes the whole file.
+- **Stage 2 files it possibly changed** stages the files with a dashed ring.
+- **Open** and the name of the chat brings you to it.
+
+With work of two or more chats in the list, **Chats** groups the files by chat and **Folders** puts them back. Under the message you read whose files are staged. If a staged file also holds work of another chat, Ruimte says so, and you can still commit.
+
+### From a commit back to its chat
+
+In the commit log under the message, a commit carries the mark of the chat it came from. Open the commit to read the chat's name, its turn and the prompt of that turn. **Open chat at turn 12** brings you to the message that started it. You can also right-click the commit in the log and open the chat from there.
+
+Ruimte notes the chat when you commit in the Git panel, when a worktree is merged and when an agent commits by itself. If it cannot be sure, the commit says **Possibly from**, and it can name more than one chat. For a merged worktree it also says which chat opened the agent and which branch the work was on.
+
+A chat you deleted keeps its name there. A commit without a mark is a person's, or was made before Ruimte kept track. The commit itself holds nothing about the chat, so other people and other machines do not see it.
+
 ## Comment on a diff
 
 In the diff of a file, a commit or a worktree you can write comments on the lines and hand them to an agent as one message.

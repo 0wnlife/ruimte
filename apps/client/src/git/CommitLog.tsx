@@ -1,9 +1,12 @@
 import { Button, copyText, Icon, ListRow, Menu, messageOf, Pill, PanelEmpty, ScrollArea, SectionLabel, Tooltip, ContextMenu, useNow } from '@adecore/ui';
 import { formatAgo, formatClock, formatElapsedShort, isSameDay } from '@adecore/ui/format';
+import type { ProvenanceCommit } from '@ruimte/contracts';
 import { ChevronDown, Cloud, Copy, GitCommitHorizontal } from 'lucide-react';
 import { memo, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { perform } from '@/action-port/perform';
+import { CommitChatMarks, CommitChatMenuItems } from '@/editor-ai/CommitChats';
+import { useCommitChats } from '@/editor-ai/use-commit-chats';
 import { githubPicture, groupCommits, mergeLogs, shownRefs, type LoadedLog, type LogRow } from '@/git/commit-log';
 import { useEndpointId } from '@/state/current-endpoint';
 import { useGit } from '@/state/git';
@@ -61,6 +64,7 @@ export function CommitLog({ sources, filterKey, reading, onOpen }: CommitLogProp
     const transport = useTransport();
     const shown = held !== null && held.asked === asked ? held : null;
     const accounts = useAuthorAccounts(read);
+    const chats = useCommitChats((shown?.logs ?? []).map((log) => ({ cwd: log.cwd, hashes: log.commits.map((commit) => commit.hash) })));
 
     useEffect(() => {
         let alive = true;
@@ -156,6 +160,7 @@ export function CommitLog({ sources, filterKey, reading, onOpen }: CommitLogProp
                             key={rowKeyOf(commit)}
                             commit={commit}
                             picture={githubPicture(commit.authorEmail, accounts)}
+                            origin={chats.get(commit.hash)}
                             selected={commit.hash === reading}
                             now={now}
                             onOpen={open}
@@ -212,6 +217,8 @@ interface CommitRowProps {
     commit: LogRow;
     /* The author's GitHub picture, null where the address names no account GitHub told of. */
     picture: string | null;
+    /* The chats it came from, where the machine knows any. */
+    origin: ProvenanceCommit | undefined;
     selected: boolean;
     now: number;
     onOpen(cwd: string, commit: LogRow): void;
@@ -226,6 +233,7 @@ function sameRow(before: CommitRowProps, after: CommitRowProps): boolean {
         before.commit.refs.join('\u0000') === after.commit.refs.join('\u0000') &&
         (before.commit.remoteRefs ?? []).join('\u0000') === (after.commit.remoteRefs ?? []).join('\u0000') &&
         before.picture === after.picture &&
+        before.origin === after.origin &&
         before.selected === after.selected &&
         before.now === after.now &&
         before.onOpen === after.onOpen
@@ -233,7 +241,7 @@ function sameRow(before: CommitRowProps, after: CommitRowProps): boolean {
 }
 
 // Kept by hand: a row of a long list.
-const CommitRow = memo(function CommitRow({ commit, picture, selected, now, onOpen }: CommitRowProps) {
+const CommitRow = memo(function CommitRow({ commit, picture, origin, selected, now, onOpen }: CommitRowProps) {
     const { t } = useTranslation('panels');
     const refs = shownRefs(commit);
     const elapsedMs = Math.max(0, (now - commit.at) * 1000);
@@ -276,6 +284,7 @@ const CommitRow = memo(function CommitRow({ commit, picture, selected, now, onOp
                         </span>
                     </Tooltip>
                 )}
+                {origin !== undefined && <CommitChatMarks commit={origin} />}
                 {/* Under a date the age says that date again; the time of day says what it does not. */}
                 <span className="ml-auto shrink-0 text-text-faint tabular-nums">
                     {isSameDay(commit.at * 1000, now * 1000) ? age : formatClock(commit.at * 1000)}
@@ -285,6 +294,7 @@ const CommitRow = memo(function CommitRow({ commit, picture, selected, now, onOp
                 <ContextMenu.Item onClick={() => onOpen(commit.cwd, commit)}>
                     <Icon icon={GitCommitHorizontal} size={14} /> {t('git.log.open')}
                 </ContextMenu.Item>
+                {origin !== undefined && <CommitChatMenuItems commit={origin} />}
                 <ContextMenu.Separator />
                 <ContextMenu.Item onClick={() => copyText(commit.hash)}>
                     <Icon icon={Copy} size={14} /> {t('file.tab.copyCommit')}

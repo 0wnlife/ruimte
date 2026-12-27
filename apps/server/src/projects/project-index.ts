@@ -180,6 +180,10 @@ export class ProjectIndex {
         return null;
     }
 
+    projectIds(): string[] {
+        return [...this.projects.keys()];
+    }
+
     folders(): string[] {
         return [...this.projects.values()].map((project) => project.folder);
     }

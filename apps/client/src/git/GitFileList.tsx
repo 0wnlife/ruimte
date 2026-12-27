@@ -1,4 +1,5 @@
 import { ContextMenu, FileTree, Icon, PanelEmpty, useFileTree, type FoldKeyOf } from '@adecore/ui';
+import { formatNumber } from '@adecore/ui/format';
 import type { FileTreeVisibleRow } from '@pierre/trees';
 import { absoluteOf } from '@ruimte/contracts';
 import type { GitFile, GitStatus } from '@ruimte/contracts';
@@ -13,6 +14,7 @@ import {
     Folder,
     FolderGit2,
     GitBranch,
+    MessageSquare,
     Minus,
     Plus,
     Trash2
@@ -27,7 +29,6 @@ import {
     byCheckout,
     checkOfItems,
     compareGitRows,
-    entriesOf,
     entryParts,
     fileId,
     foldedBranches,
@@ -37,12 +38,17 @@ import {
     repoParts,
     shownFile,
     toggleItems,
+    treeSources,
     type GitEntry,
     type GitItem,
+    type GitTreeGroup,
     type GitTreeLayout,
     type GitTreeNode
 } from '@/files/git-tree';
 import { GitTreeMarks } from '@/files/GitTreeMarks';
+import { chatsOf, filesOfChat, type ChatsByFile } from '@/git/changed-chats';
+import { ChatMarks, type ChatsById } from '@/git/ChatMarks';
+import { focusChat } from '@/plan/plan-actions';
 import { useFiles } from '@/state/files';
 import { useGit } from '@/state/git';
 import { useProject } from '@/state/project';
@@ -83,6 +89,11 @@ function workOf(items: readonly GitItem[], fileOf: (entry: GitEntry) => GitFile)
 
 interface ListProps {
     checkouts: readonly GitCheckout[];
+    /* The groups at the top of the list, by state or by chat. */
+    groups: readonly GitTreeGroup[];
+    /* Which chats wrote in the changed files, and what they are called. */
+    chats: ChatsByFile;
+    chatsById: ChatsById;
     collapsed: string[];
     /* The change the preview has open and the checkout it belongs to, so the list marks the row. */
     reading: { cwd: string; path: string } | null;
@@ -105,24 +116,12 @@ interface ListProps {
 
 /*
  * The changed files as one tree (`buildGitTree`): conflicts, then tracked changes, then what git has
- * never seen. Every row has a box that stages or unstages all of it, and opens its diff in the preview.
+ * never seen, or a group per chat that wrote them. Every row has a box that stages or unstages all of it, and opens its diff in the preview.
  */
-export function GitFileList({ checkouts, reposTruncated, ...props }: ListProps) {
+export function GitFileList({ checkouts, groups, reposTruncated, ...props }: ListProps) {
     const { t } = useTranslation('panels');
     // Kept by hand: an effect of `GitTree` depends on it.
-    const layout = useMemo(
-        () =>
-            buildGitTree(
-                checkouts.map((checkout) => ({
-                    path: checkout.path,
-                    label: checkout.label,
-                    entries: entriesOf(checkout.status?.files ?? []),
-                    clean: checkout.status?.repo === true && checkout.status.files.length === 0
-                })),
-                (group) => t(`git.group.${group}`)
-            ),
-        [checkouts, t]
-    );
+    const layout = useMemo(() => buildGitTree(treeSources(checkouts), groups), [checkouts, groups]);
     const statuses = new Map(checkouts.map((checkout) => [checkout.path, checkout.status]));
     const outside = new Set(checkouts.filter((checkout) => checkout.outside === true).map((checkout) => checkout.path));
 
@@ -152,7 +151,7 @@ export function GitFileList({ checkouts, reposTruncated, ...props }: ListProps) 
     );
 }
 
-interface TreeProps extends Omit<ListProps, 'checkouts' | 'reposTruncated'> {
+interface TreeProps extends Omit<ListProps, 'checkouts' | 'groups' | 'reposTruncated'> {
     layout: GitTreeLayout;
     statuses: ReadonlyMap<string, GitStatus | null>;
     /* The repositories outside the project folder, which name their whole path, since their folder's name says nothing of where they are. */
@@ -163,6 +162,8 @@ function GitTree({
     layout,
     statuses,
     outside,
+    chats,
+    chatsById,
     collapsed,
     reading,
     busy,
@@ -203,7 +204,11 @@ function GitTree({
             return null;
         }
         if (node.kind === 'file') {
-            return <GitTreeMarks parts={entryParts(node.item.entry)} />;
+            return (
+                <GitTreeMarks parts={entryParts(node.item.entry)}>
+                    <ChatMarks chats={chatsOf(chats, node.item)} byId={chatsById} reachable={item.isFocused} />
+                </GitTreeMarks>
+            );
         }
         if (node.kind === 'folder') {
             return <GitTreeMarks parts={[{ text: String(node.items.length), kind: 'count' }]} />;
@@ -376,6 +381,19 @@ function GitTree({
             );
         }
     };
+    // Only a file and the group of one chat name whose they are; a folder may hold the work of anyone.
+    const groupChat = single?.kind === 'group' ? single.chatId : undefined;
+    const menuChats = single?.kind === 'file' ? chatsOf(chats, single.item).map((chat) => chat.chatId) : groupChat === undefined ? [] : [groupChat];
+    const chatItems = menuChats.length > 0 && (
+        <ChatMenuItems
+            chatIds={menuChats}
+            items={[...layout.nodes.values()].flatMap((node) => (node.kind === 'file' ? [node.item] : []))}
+            chats={chats}
+            chatsById={chatsById}
+            busy={busy}
+            onStage={stageAll}
+        />
+    );
     const copyTargets = menuItems.map((item) => ({
         absolute: absoluteOf(item.cwd, item.entry.path),
         relative: item.entry.path,
@@ -479,6 +497,12 @@ function GitTree({
                         )}
                         {stageItems}
                         {(single.group === 'conflicts' || toStage.length > 0 || toUnstage.length > 0) && <ContextMenu.Separator />}
+                        {chatItems && (
+                            <>
+                                {chatItems}
+                                <ContextMenu.Separator />
+                            </>
+                        )}
                         <FileActionItems path={absoluteOf(single.cwd, single.path)} on="list" gone={isGone(single.item.entry)} />
                         {single.group !== 'conflicts' && <ContextMenu.Separator />}
                         {/* A conflict is resolved by staging it or by a merge tool; discarding one side of it
@@ -523,9 +547,64 @@ function GitTree({
                         <RowPathItems absolute={single.cwd} relative={single.label} folder={folder} platform={platform} />
                     </>
                 )}
-                {single?.kind === 'group' && stageItems}
+                {single?.kind === 'group' && (chatItems || stageItems)}
             </ContextMenu.Popup>
         </ContextMenu.Root>
+    );
+}
+
+interface ChatMenuItemsProps {
+    chatIds: readonly string[];
+    /* Every file of the list, which is what "everything from this chat" is taken from. */
+    items: readonly GitItem[];
+    chats: ChatsByFile;
+    chatsById: ChatsById;
+    busy: boolean;
+    onStage(items: readonly GitItem[], staged: boolean): void;
+}
+
+/*
+ * What a row offers for the chats behind it: staging everything of a chat, and going to it. Files that also hold
+ * another chat's work are never taken along, and the ones a chat only possibly wrote are a choice of their own.
+ */
+function ChatMenuItems({ chatIds, items, chats, chatsById, busy, onStage }: ChatMenuItemsProps) {
+    const { t } = useTranslation('panels');
+    const [only, ...others] = chatIds;
+    const own = others.length > 0 ? { certain: [], possible: [] } : filesOfChat(items, chats, only!);
+    const toStage = own.certain.filter((item) => item.entry.worktree !== null);
+    const guesses = own.possible.filter((item) => item.entry.worktree !== null);
+
+    return (
+        <>
+            {toStage.length > 0 && (
+                <ContextMenu.Item disabled={busy} onClick={() => onStage(toStage, true)}>
+                    <Icon icon={Plus} size={14} /> {t('git.chats.stageAll')}
+                    <span className="ml-auto pl-4 text-text-muted">{formatNumber(toStage.length)}</span>
+                </ContextMenu.Item>
+            )}
+            {toStage.length === 0 && own.certain.length > 0 && (
+                <ContextMenu.Item disabled={busy} onClick={() => onStage(own.certain, false)}>
+                    <Icon icon={Minus} size={14} /> {t('git.chats.unstageAll')}
+                    <span className="ml-auto pl-4 text-text-muted">{formatNumber(own.certain.length)}</span>
+                </ContextMenu.Item>
+            )}
+            {guesses.length > 0 && (
+                <ContextMenu.Item disabled={busy} onClick={() => onStage(guesses, true)}>
+                    <Icon icon={Plus} size={14} /> {t('git.chats.stagePossible', { count: guesses.length })}
+                </ContextMenu.Item>
+            )}
+            {chatIds.map((chatId) => {
+                const chat = chatsById.get(chatId);
+
+                return (
+                    chat !== undefined && (
+                        <ContextMenu.Item key={chatId} onClick={() => focusChat(chatId)}>
+                            <Icon icon={MessageSquare} size={14} /> {t('git.chats.open', { chat: chat.title })}
+                        </ContextMenu.Item>
+                    )
+                );
+            })}
+        </>
     );
 }
 

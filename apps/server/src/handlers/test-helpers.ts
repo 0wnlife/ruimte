@@ -31,6 +31,7 @@ export function gitDepsWith(overrides: Partial<GitDeps> = {}): GitDeps {
         sets: {} as never,
         tests: { describeAll: async (worktrees) => [...worktrees] },
         merges: {} as never,
+        origins: { draft: async () => null, committed: async () => undefined, resumed: async () => false },
         statuses: {} as never,
         providers: {} as never,
         textModels: { choice: () => null, prepare: async () => null },

@@ -745,6 +745,7 @@ exports[`every reply and event field keeps its vocabulary 1`] = `
   "reply project.sidebar #/properties/projects/items/properties/views/anyOf/0/items/properties/self/anyOf/0/properties/status = ["error", "exited", "idle", "needs-you", "running"]",
   "reply project.sidebar #/properties/projects/items/properties/views/anyOf/0/items/properties/self/anyOf/0/properties/titleSource = ["auto", "user"]",
   "reply project.sidebar #/properties/projects/items/properties/views/anyOf/0/items/properties/titleSource = ["auto", "user"]",
+  "reply provenance.files #/properties/files/items/properties/chats/items/properties/via = ["checkpoint", "tool"]",
   "reply provenance.read #/properties/runs/items/properties/review = ["kept", "pending", "undone"]",
   "reply provenance.read #/properties/runs/items/properties/via = ["checkpoint", "tool"]",
   "reply provider.detect #/properties/providers/items/properties/capabilities/properties/compaction = ["native", "none", "prompt"]",

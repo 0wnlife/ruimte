@@ -17,7 +17,7 @@ import {
 import type { GitCapabilitiesResult } from '@ruimte/contracts';
 import clsx from 'clsx';
 import { ArrowUp, FolderGit2, LoaderCircle, Sparkles } from 'lucide-react';
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { perform } from '@/action-port/perform';
 import { cancelGitRunAction } from '@/action-port/person-actions';
@@ -37,6 +37,8 @@ interface CommitBoxProps {
     named: boolean;
     capabilities: GitCapabilitiesResult | null;
     busy: boolean;
+    /* What there is to say of the staged files, under the message. */
+    note: ReactNode;
     onCommit(
         message: { subject: string; body: string },
         options: { targets: readonly CommitCandidate[]; stageAll: boolean; push: boolean; amend: boolean }
@@ -51,7 +53,7 @@ function joinMessage(subject: string, body: string): string {
  * The message, committed to every repository with something staged (one commit each, same words). With
  * nothing staged and a single repository changed, the button says it stages everything first.
  */
-export function CommitBox({ messageKey, checkouts, named, capabilities, busy, onCommit }: CommitBoxProps) {
+export function CommitBox({ messageKey, checkouts, named, capabilities, busy, note, onCommit }: CommitBoxProps) {
     const { t } = useTranslation('panels');
     const transport = useTransport();
     const providers = useProviders((state) => state.providers);
@@ -257,6 +259,7 @@ export function CommitBox({ messageKey, checkouts, named, capabilities, busy, on
                     </SplitButton>
                 </div>
             </div>
+            {note}
             {offered !== null && offered.key === messageKey && offered.source === source && (
                 <div className="flex flex-col gap-2 rounded-lg border border-border bg-clip-padding p-2">
                     <p className="text-xs text-text-muted">{t('git.commit.suggestionReady')}</p>

@@ -1,6 +1,6 @@
 import { dirname, resolve } from 'node:path';
 import { CodedError } from '@adecore/agents';
-import { ANSWER_TIMEOUT_MS, type AgentKind, type GitActionKind, type GitActionPhase, type GitWorkingAgent } from '@ruimte/contracts';
+import { ANSWER_TIMEOUT_MS, type AgentKind, type GitActionKind, type GitActionPhase, type GitActionResult, type GitWorkingAgent } from '@ruimte/contracts';
 import type { Area } from '../area.ts';
 import { bestEffort } from '../best-effort.ts';
 import type { MachineHome } from '../disk/machine-home.ts';
@@ -33,6 +33,7 @@ import type { WorktreeSets } from '../git/worktree-sets.ts';
 import type { WorktreeTestStore } from '../git/worktree-tests.ts';
 import type { Worktrees } from '../git/worktrees.ts';
 import type { OneShotPlace } from '../peer/worker/one-shot-place.ts';
+import type { CommitOrigins } from '../provenance/commit-origins.ts';
 import type { ProviderRegistry } from '../providers/registry.ts';
 import type { ShortTextModels } from '../short-text/model.ts';
 import { withinLimit } from '../timers.ts';
@@ -43,6 +44,8 @@ export interface GitDeps {
     sets: WorktreeSets;
     tests: Pick<WorktreeTestStore, 'describeAll'>;
     merges: WorktreeMerge;
+    /* Notes which chat a commit came from. */
+    origins: Pick<CommitOrigins, 'draft' | 'committed' | 'resumed'>;
     statuses: GitStatusWatcher;
     providers: ProviderRegistry;
     machineHome: Pick<MachineHome, 'refuse' | 'refuseHolding' | 'stateWithin'>;
@@ -111,6 +114,7 @@ function registerRequests(dispatcher: Dispatcher, deps: GitDeps): void {
         sets,
         tests,
         merges,
+        origins,
         statuses,
         providers,
         machineHome,
@@ -346,7 +350,19 @@ function registerRequests(dispatcher: Dispatcher, deps: GitDeps): void {
         'git.action',
         async (payload, client) => {
             await refuse(payload.cwd);
-            return await actions.run(payload, progressTo(client, payload.cwd, payload.actionId));
+            const run = (): Promise<GitActionResult> => actions.run(payload, progressTo(client, payload.cwd, payload.actionId));
+
+            if (payload.kind !== 'commit' && payload.kind !== 'commit-push') {
+                return await run();
+            }
+
+            const draft = await origins.draft(payload.cwd, payload.stageAll === true);
+
+            try {
+                return await run();
+            } finally {
+                await origins.committed(draft, payload.amend === true);
+            }
         },
         { count: (payload) => GIT_ACTION_COUNTERS[payload.kind] ?? [] }
     );
@@ -426,7 +442,13 @@ function registerRequests(dispatcher: Dispatcher, deps: GitDeps): void {
 
     dispatcher.register('git.operation', async (payload, client) => {
         await refuse(payload.cwd);
-        return await runOperation(payload.cwd, payload.action, payload.actionId, progressTo(client, payload.cwd, payload.actionId));
+        const result = await runOperation(payload.cwd, payload.action, payload.actionId, progressTo(client, payload.cwd, payload.actionId));
+
+        if (payload.action === 'continue') {
+            await origins.resumed(payload.cwd);
+        }
+
+        return result;
     });
 
     /* An agent CLI behind a cancellable action: `git.cancel` with its id kills what it spawned. */

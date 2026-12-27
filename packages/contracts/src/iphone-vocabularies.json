@@ -1776,6 +1776,7 @@
         "user"
     ],
     "request.project.sidebar.result #/properties/projects/items/properties/views/anyOf/0/items/properties/titleSource": ["auto", "user"],
+    "request.provenance.files.result #/properties/files/items/properties/chats/items/properties/via": ["checkpoint", "tool"],
     "request.provenance.read.result #/properties/runs/items/properties/review": ["kept", "pending", "undone"],
     "request.provenance.read.result #/properties/runs/items/properties/via": ["checkpoint", "tool"],
     "request.provider.detect.result #/properties/providers/items/properties/capabilities/properties/compaction": ["native", "none", "prompt"],
