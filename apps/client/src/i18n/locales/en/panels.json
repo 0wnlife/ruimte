@@ -1126,7 +1126,7 @@
                 },
                 "squash": {
                     "label": "Squash",
-                    "line": "One commit on the target with the message below."
+                    "line": "All the work becomes one commit on the target."
                 }
             },
             "title": "Merge {{what}}",

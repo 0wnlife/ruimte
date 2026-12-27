@@ -1126,7 +1126,7 @@
                 },
                 "squash": {
                     "label": "Squash",
-                    "line": "Eén commit op de target branch, met het bericht hieronder."
+                    "line": "Al het werk wordt één commit op de target branch."
                 }
             },
             "title": "{{what}} mergen",
