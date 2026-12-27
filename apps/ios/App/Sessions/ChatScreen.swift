@@ -129,6 +129,7 @@ struct ChatScreen: View {
         .modifier(
             ChatForkTitle(subtitle: forkSubtitle, plain: subtitle) { Section(forkLine ?? "") { forkBackItems } }
         )
+        .modifier(ChatStateToolbar(model: model, alerts: machineSession?.alerts))
         .navigationBarTitleDisplayMode(.inline)
         .accessibilityAction(.escape) { composerFocused = false }
         .toolbar {
@@ -834,6 +835,45 @@ private struct ChatComposerRow<Composer: View, Stop: View>: View {
             // The composer's own morph runs this long, so the width settles with the height.
             withAnimation(reduceMotion ? nil : .smooth(duration: 0.35)) { stopShown = next }
         }
+    }
+}
+
+/// Puts the mark in the bar, before the chat's menu.
+private struct ChatStateToolbar: ViewModifier {
+    let model: ChatModel
+    let alerts: ProcessAlertStore?
+
+    func body(content: Content) -> some View {
+        let mark = model.info.flatMap { ChatStateMark($0, silent: alerts?.silentSince[model.chatID] != nil) }
+        content.toolbar {
+            if let mark {
+                ToolbarItem(id: "chat.state", placement: .topBarTrailing) { mark }
+                    .sharedBackgroundVisibility(.hidden)
+            }
+        }
+    }
+}
+
+/// How the chat stands, with the mark its rows wear in the lists.
+struct ChatStateMark: View {
+    let tone: MobileTone
+    let stop: NodeStop?
+
+    /// Nil for a chat at rest, which wears no mark.
+    init?(_ info: ChatInfo, silent: Bool) {
+        stop = NodeStop(info)
+        switch AgentStatus(rawValue: info.status) {
+        case .needsYou: tone = .waiting
+        case .running: tone = silent ? .silent : .working
+        case .error where stop == nil: tone = .failed
+        default:
+            guard let stop else { return nil }
+            tone = stop.hasFailed ? .failed : .paused
+        }
+    }
+
+    var body: some View {
+        MobileStateMark(tone: tone, label: stop?.label(now: .now))
     }
 }
 
