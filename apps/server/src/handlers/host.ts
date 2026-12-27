@@ -8,7 +8,7 @@ import { withinLimit } from '../timers.ts';
 interface HostAreaDeps {
     changes: Pick<ShownChanges, 'branches' | 'change' | 'checkLog'>;
     machineHome: Pick<MachineHome, 'refuse'>;
-    folderOf(projectId: string): Promise<string | null>;
+    folderOf(projectId: string): string | null;
 }
 
 /* A read of two steps may outlast the client, which then says a request was dropped instead of what is slow. */
@@ -19,7 +19,7 @@ function inTime<T>(work: Promise<T>): Promise<T> {
 /* The change of a branch, its checks and the log of one, for a person who looks at it. Nothing here writes to the host. */
 export function hostArea({ changes, machineHome, folderOf }: HostAreaDeps): Area {
     const projectFolder = async (projectId: string): Promise<string> => {
-        const folder = await folderOf(projectId);
+        const folder = folderOf(projectId);
 
         if (folder === null) {
             throw new HostError('folder-missing', 'This project is not open on this machine.');

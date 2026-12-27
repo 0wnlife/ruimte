@@ -53,7 +53,7 @@ beforeEach(() => {
                 }
             }
         },
-        folderOf: async (projectId) => (projectId === 'app' ? FOLDER : projectId === 'home' ? SECRET : null)
+        folderOf: (projectId) => (projectId === 'app' ? FOLDER : projectId === 'home' ? SECRET : null)
     }).handlers!(dispatcher);
 });
 
