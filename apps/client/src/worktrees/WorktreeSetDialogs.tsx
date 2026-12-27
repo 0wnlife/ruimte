@@ -10,6 +10,7 @@ import { useEndpointId } from '@/state/current-endpoint';
 import { useSessions } from '@/state/sessions';
 import { useSettings } from '@/state/settings';
 import { useToasts } from '@/state/toasts';
+import { WorktreeTestsLine } from '@/surface/WorktreeTests';
 import { TransportError, type Transport } from '@/transport-api/transport';
 import { useTransport } from '@/workspace/context';
 import { nodeNames, nodesInWorktree, worktreeSessionsOf } from '@/worktree-rules/worktree-rows';
@@ -17,7 +18,7 @@ import { memberWorktree, setAsWorktree, setWorkSentence } from '@/worktree-rules
 import { worktreeSetMergeDialog, worktreeSetRemovalDialog, type WorktreeSetRequest } from '@/worktrees/dialogs';
 import { mergeWithToasts, showRemoveFailure } from '@/worktrees/merge-toasts';
 import { defaultSubject, hasLooseWork, mergeContents, type MergeRun } from '@/worktrees/worktree-merge';
-import { CommitFirstRow, MergeStrategyField, StoppingNote, WorkedByLine } from '@/worktrees/WorktreeDialogParts';
+import { CommitFirstRow, MergeConfirm, MergeStrategyField, StoppingNote, WorkedByLine } from '@/worktrees/WorktreeDialogParts';
 
 type Reading = { request: WorktreeSetRequest; set: WorktreeSet | null; error: string | null };
 
@@ -28,7 +29,7 @@ async function readSet(transport: Transport, request: WorktreeSetRequest): Promi
     return answer.sets.find((set) => set.path === request.path) ?? null;
 }
 
-/* Reads the set again whenever the request or `attempt` changes, and keeps only the answer to the request on screen. */
+/* Reads the set again whenever the request, `attempt` or a worktree changes, and keeps only the answer to the request on screen. */
 function useSetReading(request: WorktreeSetRequest | null, attempt = 0): Reading | null {
     const transport = useTransport();
     const [reading, setReading] = useState<Reading | null>(null);
@@ -38,22 +39,32 @@ function useSetReading(request: WorktreeSetRequest | null, attempt = 0): Reading
             return;
         }
 
-        let cancelled = false;
+        // Goes up with every ask and at the end, so only the answer to the last one lands.
+        let asked = 0;
 
-        readSet(transport, request)
-            .then((set) => {
-                if (!cancelled) {
-                    setReading({ request, set, error: null });
-                }
-            })
-            .catch((error: unknown) => {
-                if (!cancelled) {
-                    setReading({ request, set: null, error: messageOf(error) });
-                }
-            });
+        const read = (): void => {
+            const ask = ++asked;
+
+            readSet(transport, request)
+                .then((set) => {
+                    if (ask === asked) {
+                        setReading({ request, set, error: null });
+                    }
+                })
+                .catch((error: unknown) => {
+                    if (ask === asked) {
+                        setReading({ request, set: null, error: messageOf(error) });
+                    }
+                });
+        };
+
+        read();
+        // The tests in a worktree may end while a person reads the question.
+        const offChanged = transport.on('git.worktrees', read);
 
         return () => {
-            cancelled = true;
+            asked++;
+            offChanged();
         };
     }, [transport, request, attempt]);
 
@@ -161,6 +172,7 @@ export function MergeWorktreeSetDialog() {
                                                 <span className="min-w-0 grow truncate text-text">{member.label}</span>
                                                 <span className="shrink-0 text-xs text-text-muted">{mergeContents([memberWorktree(set, member)])}</span>
                                             </label>
+                                            {member.tests !== undefined && <WorktreeTestsLine tests={member.tests} detailed className="pb-1 pl-6" />}
                                         </li>
                                     );
                                 })}
@@ -172,9 +184,7 @@ export function MergeWorktreeSetDialog() {
                 )}
                 <Dialog.Footer>
                     <Button onClick={close}>{t('common:action.cancel')}</Button>
-                    <Button variant="primary" disabled={blocked} onClick={confirm}>
-                        {working.length > 0 ? t('merge.stopAndMerge') : t('merge.merge')}
-                    </Button>
+                    <MergeConfirm worktrees={worktrees} stops={working.length > 0} disabled={blocked} onClick={confirm} />
                 </Dialog.Footer>
             </Dialog.Popup>
         </Dialog.Root>

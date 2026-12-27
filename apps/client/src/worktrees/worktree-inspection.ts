@@ -18,7 +18,7 @@ async function inspectWorktrees(transport: Transport, { folder, paths }: Worktre
     return paths.map((path) => answer.worktrees.find((entry) => entry.path === path)).filter((entry) => entry !== undefined);
 }
 
-/* The worktrees of `request`, counted again for every new request and `attempt`; null until the answer to this one is in. */
+/* The worktrees of `request`, counted again for every new request and `attempt` and whenever the machine says one changed; null until the answer to this one is in. */
 export function useWorktreeReading(request: WorktreesRequest | null, attempt = 0): Reading | null {
     const transport = useTransport();
     const [reading, setReading] = useState<Reading | null>(null);
@@ -28,22 +28,32 @@ export function useWorktreeReading(request: WorktreesRequest | null, attempt = 0
             return;
         }
 
-        let cancelled = false;
+        // Goes up with every ask and at the end, so only the answer to the last one lands.
+        let asked = 0;
 
-        inspectWorktrees(transport, request)
-            .then((worktrees) => {
-                if (!cancelled) {
-                    setReading({ request, attempt, worktrees, error: null });
-                }
-            })
-            .catch((error: unknown) => {
-                if (!cancelled) {
-                    setReading({ request, attempt, worktrees: [], error: { message: error instanceof Error ? error.message : null } });
-                }
-            });
+        const read = (): void => {
+            const ask = ++asked;
+
+            inspectWorktrees(transport, request)
+                .then((worktrees) => {
+                    if (ask === asked) {
+                        setReading({ request, attempt, worktrees, error: null });
+                    }
+                })
+                .catch((error: unknown) => {
+                    if (ask === asked) {
+                        setReading({ request, attempt, worktrees: [], error: { message: error instanceof Error ? error.message : null } });
+                    }
+                });
+        };
+
+        read();
+        // The tests in a worktree may end while a person reads the question.
+        const offChanged = transport.on('git.worktrees', read);
 
         return () => {
-            cancelled = true;
+            asked++;
+            offChanged();
         };
     }, [transport, request, attempt]);
 

@@ -1,5 +1,6 @@
 import { useChats, type ChatStatuses } from '@adecore/agents-react/state';
 import { Switch, Button, Dialog, Field, Input } from '@adecore/ui';
+import type { Worktree } from '@ruimte/contracts';
 import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { agentsEndedWith } from '@/agents/end-children';
@@ -7,17 +8,18 @@ import { useProjectNodes, worktreeLists, type WorktreeNode } from '@/controllers
 import { chatOfWorktree } from '@/language/chat-chooser';
 import { nodeWorking } from '@/state/agent-work';
 import { useEndpointId } from '@/state/current-endpoint';
+import { useFiles } from '@/state/files';
 import { endpointKey } from '@/state/keys';
 import { useSessions } from '@/state/sessions';
 import { useSettings } from '@/state/settings';
 import { useTransport } from '@/workspace/context';
-import { nodeNames, nodesInWorktree, worktreeSessionsOf } from '@/worktree-rules/worktree-rows';
+import { nodeNames, nodesInWorktree, worktreeDiffTab, worktreeSessionsOf } from '@/worktree-rules/worktree-rows';
 import type { WorktreeMergeRequest } from '@/worktrees/dialogs';
 import { worktreeMergeDialog } from '@/worktrees/dialogs';
 import { mergeWithToasts } from '@/worktrees/merge-toasts';
 import { useWorktreeReading } from '@/worktrees/worktree-inspection';
 import { defaultSubject, hasLooseWork, mergeContents, mergeTitle, type MergeRun } from '@/worktrees/worktree-merge';
-import { CommitFirstRow, MergeStrategyField, WorkedByLine } from '@/worktrees/WorktreeDialogParts';
+import { CommitFirstRow, MergeConfirm, MergeStrategyField, MergeSummary, WorkedByLine } from '@/worktrees/WorktreeDialogParts';
 
 /*
  * The one question before worktrees are merged, one or a group's at once. It counts the work again when
@@ -29,6 +31,7 @@ export function MergeWorktreeDialog() {
     const endpointId = useEndpointId();
     const transport = useTransport();
     const strategy = useSettings((s) => s.worktreeMergeStrategy);
+    const tabLimit = useSettings((s) => s.filesTabLimit);
     // Per chat of a design, so the one working in a worktree is the one stopped.
     const nodes = worktreeSessionsOf(useProjectNodes());
     const sessions = useSessions((s) => s.byKey);
@@ -91,6 +94,12 @@ export function MergeWorktreeDialog() {
         worktreeMergeDialog.set(null);
     };
 
+    const view = (worktree: Worktree): void => {
+        const tab = worktreeDiffTab(worktree);
+        close();
+        useFiles.getState().open(tab.path, tabLimit, tab.view);
+    };
+
     const confirm = (): void => {
         if (request === null || blocked) {
             return;
@@ -128,19 +137,30 @@ export function MergeWorktreeDialog() {
         <Dialog.Root open={request !== null} onOpenChange={(next) => !next && close()}>
             <Dialog.Popup size="sm">
                 <Dialog.Title>{worktrees.length > 0 ? mergeTitle(worktrees) : t('merge.title')}</Dialog.Title>
-                <Dialog.Text className="mt-1">
-                    {shown === null ? t('removeWorktree.counting') : (failure ?? t('merge.holds', { contents: mergeContents(worktrees) }))}
-                </Dialog.Text>
+                {/* A machine that measured the work says it line by line below. */}
+                {(shown === null || failure !== null || !worktrees.every((worktree) => (worktree.size?.files ?? 0) > 0)) && (
+                    <Dialog.Text className="mt-1">
+                        {shown === null ? t('removeWorktree.counting') : (failure ?? t('merge.holds', { contents: mergeContents(worktrees) }))}
+                    </Dialog.Text>
+                )}
+                {failure === null &&
+                    worktrees.map((worktree) => (
+                        <MergeSummary
+                            key={worktree.path}
+                            worktree={worktree}
+                            {...(single === undefined ? { name: worktree.branch } : { onView: () => view(worktree) })}
+                        />
+                    ))}
                 {failure === null && <WorkedByLine stops={agentLine} chat={chat} onOpen={close} />}
                 {shown !== null && failure === null && (
                     <>
                         {loose && <CommitFirstRow checked={draft.commitFirst} onChange={(commitFirst) => setDraft({ ...draft, commitFirst })} />}
+                        <MergeStrategyField />
                         {single !== undefined && ((loose && draft.commitFirst) || strategy === 'squash') && (
                             <Field label={t('merge.commitMessage')} className="mt-3">
                                 <Input mono spellCheck={false} value={subject} onChange={(event) => setDraft({ ...draft, subject: event.target.value })} />
                             </Field>
                         )}
-                        <MergeStrategyField />
                         <label className="mt-4 flex items-center justify-between gap-3">
                             <span className="text-sm text-text">{t('merge.removeAfterwards', { count: worktrees.length })}</span>
                             <Switch
@@ -153,9 +173,7 @@ export function MergeWorktreeDialog() {
                 )}
                 <Dialog.Footer>
                     <Button onClick={close}>{t('common:action.cancel')}</Button>
-                    <Button variant="primary" disabled={blocked} onClick={confirm}>
-                        {stopAgent ? t('merge.stopAndMerge') : t('merge.merge')}
-                    </Button>
+                    <MergeConfirm worktrees={worktrees} stops={stopAgent} disabled={blocked} onClick={confirm} />
                 </Dialog.Footer>
             </Dialog.Popup>
         </Dialog.Root>

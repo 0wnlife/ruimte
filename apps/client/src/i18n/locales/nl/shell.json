@@ -706,7 +706,9 @@
         "setOrder": "Ruimte merget ze een voor een, van boven naar beneden. Een conflict stopt de rest.",
         "mergingIn": "{{branch}} mergen in {{repo}}",
         "mergingFailedIn": "Kon {{branch}} niet mergen in {{repo}}",
-        "notMerged": "Niet gemerged: {{repos}}."
+        "notMerged": "Niet gemerged: {{repos}}.",
+        "mergeAnyway": "Toch mergen",
+        "stopAndMergeAnyway": "Stoppen en toch mergen"
     },
     "chats": {
         "name": "Chats",

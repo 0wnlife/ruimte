@@ -706,7 +706,9 @@
         "setOrder": "Ruimte merges them one at a time, top to bottom. A conflict stops the ones after it.",
         "mergingIn": "Merging {{branch}} in {{repo}}",
         "mergingFailedIn": "Could not merge {{branch}} in {{repo}}",
-        "notMerged": "Not merged: {{repos}}."
+        "notMerged": "Not merged: {{repos}}.",
+        "mergeAnyway": "Merge anyway",
+        "stopAndMergeAnyway": "Stop and merge anyway"
     },
     "chats": {
         "name": "Chats",

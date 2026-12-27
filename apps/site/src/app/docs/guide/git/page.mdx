@@ -106,7 +106,7 @@ When you picked a task to run [after a worktree chat](/docs/guide/launches#run-a
 
 **View** opens everything the worktree changed and shows it in the panel, with whose work it is and how the tests went at the top. **Changes** and **Worktrees** switch between its files and the list. To go back to the project's own files, pick the project in the branch menu.
 
-**Merge…** can commit what is still uncommitted first, and remove the worktree and its branch afterwards. If an agent still works in it, the dialog names the agent and **Stop and merge** stops it first. A conflict waits for you to resolve, and **Add to draft** puts it in the draft of the chat that did the work.
+**Merge…** asks first and says how much the worktree changed and how the tests in it went. If they failed the button reads **Merge anyway**. If they are still running, or files changed since, it says so too. It can commit what is still uncommitted first, and remove the worktree and its branch afterwards. If an agent still works in it, the dialog names the agent and **Stop and merge** stops it first. A conflict waits for you to resolve, and **Add to draft** puts it in the draft of the chat that did the work.
 
 A worktree of a repository with submodules gets the submodules you have checked out, copied from your own checkout without going online. Merging moves the submodule's commit in the target branch, while your own submodule checkout stays where it was until you update it. When both branches moved a submodule, the conflict offers the commit of either side.
 
