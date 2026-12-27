@@ -12,6 +12,8 @@ struct GitBranchSheet: View {
     /// The worktree Git looks at, nil for the project folder.
     let root: String?
     var workspace: MobileWorkspace?
+    /// Opens a view of the project and closes this sheet; nil where nothing can.
+    var openView: ((String) -> Void)?
     let switchRoot: (String?) -> Void
     @State private var actions: GitBranchActions
     @State private var query = ""
@@ -22,7 +24,8 @@ struct GitBranchSheet: View {
 
     init(
         client: any MachineRequesting, repositories: GitRepositories, folder: String, worktrees: GitWorktreesState,
-        root: String?, workspace: MobileWorkspace?, switchRoot: @escaping (String?) -> Void
+        root: String?, workspace: MobileWorkspace?, openView: ((String) -> Void)? = nil,
+        switchRoot: @escaping (String?) -> Void
     ) {
         self.client = client
         self.repositories = repositories
@@ -30,6 +33,7 @@ struct GitBranchSheet: View {
         self.worktrees = worktrees
         self.root = root
         self.workspace = workspace
+        self.openView = openView
         self.switchRoot = switchRoot
         _actions = State(
             initialValue: GitBranchActions(
@@ -133,7 +137,9 @@ struct GitBranchSheet: View {
             }
             .navigationDestination(isPresented: $allBranches) { GitBranchesPage(client: client, actions: actions) }
             .navigationDestination(isPresented: $mergeWorktrees) {
-                GitWorktreesPage(client: client, repositories: repositories, repo: actions.path, workspace: workspace)
+                GitWorktreesPage(
+                    client: client, repositories: repositories, repo: actions.path, workspace: workspace,
+                    openView: openView)
             }
         }
         .task(id: actions.path) { await actions.load(client: client) }
