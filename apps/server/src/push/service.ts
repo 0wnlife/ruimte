@@ -245,6 +245,8 @@ export class PushService {
     private readonly clock: Clock;
     private machineActivityQueue = Promise.resolve();
     private machineStartedAt = 0;
+    /* The nodes that worked or waited since the machine's activity started, so an older failure does not count in it. */
+    private readonly activityRound = new Set<string>();
     private readonly machineActivityStates = new Map<string, MachineActivityState>();
     private cancelActivityRefresh: (() => void) | null = null;
     /* When the newest alert each device was due for a node was issued, so an older one tried again does not replace it on the phone. */
@@ -868,13 +870,21 @@ export class PushService {
         const active = runningCount + attentionCount > 0;
         if (active && !this.machineStartedAt) {
             this.machineStartedAt = this.now();
+            this.activityRound.clear();
         }
+        for (const node of nodes) {
+            if (node.status === 'running' || node.status === 'needs-you') {
+                this.activityRound.add(node.nodeId);
+            }
+        }
+        const failedCount = active ? 0 : [...this.activityRound].filter((nodeId) => this.stoppedWithError(nodeId)).length;
         const activity: PushActivityContent = {
             title: clipText(this.options.machineName?.() ?? 'Ruimte', TITLE_MAX),
             phase: attentionCount ? 'needs-you' : runningCount ? 'running' : 'done',
             startedAt: this.machineStartedAt || this.now(),
             runningCount,
             attentionCount,
+            ...(failedCount ? { failedCount } : {}),
             agents
         };
         if (!active) {
@@ -885,6 +895,11 @@ export class PushService {
             .then(() => this.deliverMachineActivity(activity))
             .catch((error: unknown) => this.options.onError?.(error));
         this.track(this.machineActivityQueue);
+    }
+
+    private stoppedWithError(nodeId: string): boolean {
+        const node = this.nodes.get(nodeId);
+        return node?.cutOff === 'error' || (node?.status === 'error' && node.cutOff === null);
     }
 
     private async deliverMachineActivity(activity: PushActivityContent): Promise<void> {

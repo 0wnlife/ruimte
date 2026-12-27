@@ -1354,6 +1354,8 @@ struct ChatEntryView: View {
                 if let card = entry.output {
                     ChatOutputCardView(card: card, presentation: presentation, client: client)
                 }
+            case .todos:
+                if let list = entry.todos { ChatTodosRow(list: list, presentation: presentation) }
             case .tools:
                 DisclosureGroup(
                     isExpanded: Binding(

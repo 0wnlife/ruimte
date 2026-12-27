@@ -638,6 +638,41 @@ test('machine cards prioritize attention, bound the rows and sign session destin
     expect(verifySignature(machine.publicKey, pushMessage(push), push.signature)).toBe(false);
 });
 
+test('a machine card that ends says how many agents failed in its own round', async () => {
+    await auth.setPush(sessionId, { ...subscription, activities: true, activityScope: 'machine' });
+    const statuses = new Map<string, AgentStatus>();
+    const target = openPush({
+        activityNodes: () => [...statuses].map(([nodeId, agent]) => ({ nodeId, target: 'chat' as const, title: nodeId, status: agent }))
+    });
+    const report = (chatId: string, agent: AgentStatus, over: Partial<ChatInfo> = {}) => {
+        statuses.set(chatId, agent);
+        target.consume(chatInfo(agent, { ...over, chatId }));
+    };
+    const ended = async () => {
+        await target.settled();
+        return pushes.filter((push) => push.pushType === 'liveactivity').at(-1)!;
+    };
+
+    report('fails', 'running');
+    report('works', 'running');
+    report('fails', 'idle', { failure: { at: NOW, kind: 'error' } });
+    expect((await ended()).activity.failedCount).toBeUndefined();
+    report('works', 'idle');
+    const failed = await ended();
+    expect(failed.activity).toMatchObject({ phase: 'done', failedCount: 1 });
+    expect(verifySignature(machine.publicKey, pushMessage(failed), failed.signature)).toBe(true);
+
+    report('works', 'running');
+    report('works', 'idle');
+    const finished = await ended();
+    expect(finished.activity.phase).toBe('done');
+    expect(finished.activity.failedCount).toBeUndefined();
+
+    report('works', 'running');
+    report('works', 'idle', { failure: { at: NOW, kind: 'overload' }, limit: { kind: 'overload' } });
+    expect((await ended()).activity.failedCount).toBeUndefined();
+});
+
 test('killing the last terminal ends its machine round before another terminal starts', async () => {
     await auth.setPush(sessionId, { ...subscription, activities: true, activityScope: 'machine' });
     const harness = await makeHarness();

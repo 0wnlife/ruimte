@@ -14,6 +14,9 @@ struct ScheduledDestination: View {
             RoutineDetailPage(runtime: runtime, model: model, target: target, open: open)
         case .run(let target):
             RoutineRunPage(runtime: runtime, target: target)
+                .modifier(
+                    SeesRoutineFailure(
+                        machineID: target.machineID, entry: model.entry(run: target), chatID: target.chatID))
         }
     }
 }
@@ -45,6 +48,7 @@ struct RoutineDetailPage: View {
         ScrollViewReader { scroll in
             page(scroll)
         }
+        .modifier(SeesRoutineFailure(machineID: target.machineID, entry: entry))
         .onChange(of: entry?.digest, initial: true) { _, digest in
             if read == nil { read = digest }
         }

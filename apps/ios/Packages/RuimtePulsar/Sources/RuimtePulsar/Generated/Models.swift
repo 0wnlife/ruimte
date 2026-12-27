@@ -3057,14 +3057,16 @@ public struct PushActivityContent: Codable, Sendable, Equatable {
     public let `startedAt`: Int64
     public let `runningCount`: Int64?
     public let `attentionCount`: Int64?
+    public let `failedCount`: Int64?
     public let `agents`: [PushActivityAgent]?
 
-    public init(`title`: String, `phase`: PushActivityContentPhase, `startedAt`: Int64, `runningCount`: Int64? = nil, `attentionCount`: Int64? = nil, `agents`: [PushActivityAgent]? = nil) {
+    public init(`title`: String, `phase`: PushActivityContentPhase, `startedAt`: Int64, `runningCount`: Int64? = nil, `attentionCount`: Int64? = nil, `failedCount`: Int64? = nil, `agents`: [PushActivityAgent]? = nil) {
         self.`title` = `title`
         self.`phase` = `phase`
         self.`startedAt` = `startedAt`
         self.`runningCount` = `runningCount`
         self.`attentionCount` = `attentionCount`
+        self.`failedCount` = `failedCount`
         self.`agents` = `agents`
     }
 
@@ -3076,6 +3078,7 @@ public struct PushActivityContent: Codable, Sendable, Equatable {
         `startedAt` = try container.decode(Int64.self, forKey: .`startedAt`)
         `runningCount` = try container.decodeIfPresent(Int64.self, forKey: .`runningCount`)
         `attentionCount` = try container.decodeIfPresent(Int64.self, forKey: .`attentionCount`)
+        `failedCount` = try container.decodeIfPresent(Int64.self, forKey: .`failedCount`)
         `agents` = try container.decodeIfPresent([PushActivityAgent].self, forKey: .`agents`)
     }
 
@@ -3086,6 +3089,7 @@ public struct PushActivityContent: Codable, Sendable, Equatable {
         try container.encode(`startedAt`, forKey: .`startedAt`)
         try container.encodeIfPresent(`runningCount`, forKey: .`runningCount`)
         try container.encodeIfPresent(`attentionCount`, forKey: .`attentionCount`)
+        try container.encodeIfPresent(`failedCount`, forKey: .`failedCount`)
         try container.encodeIfPresent(`agents`, forKey: .`agents`)
     }
 
@@ -3095,6 +3099,7 @@ public struct PushActivityContent: Codable, Sendable, Equatable {
         case `startedAt` = "startedAt"
         case `runningCount` = "runningCount"
         case `attentionCount` = "attentionCount"
+        case `failedCount` = "failedCount"
         case `agents` = "agents"
     }
 }

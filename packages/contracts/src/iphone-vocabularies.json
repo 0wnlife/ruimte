@@ -2105,5 +2105,16 @@
     "request.credential.update.result #/properties/credential/properties/grant/properties/tier": ["machine", "read", "work"],
     "request.consent.list.result #/properties/requests/items/properties/defaults/properties/tier": ["machine", "read", "work"],
     "request.consent.answer.result #/properties/credential/anyOf/0/properties/kind": ["bearer", "oauth"],
-    "request.consent.answer.result #/properties/credential/anyOf/0/properties/grant/properties/tier": ["machine", "read", "work"]
+    "request.consent.answer.result #/properties/credential/anyOf/0/properties/grant/properties/tier": ["machine", "read", "work"],
+    "request.chat.attach.result #/properties/info/properties/failure/properties/kind": ["error", "overload", "usage"],
+    "request.chat.attach.result #/properties/events/items/oneOf/2/properties/info/properties/failure/properties/kind": ["error", "overload", "usage"],
+    "request.chat.attach.result #/properties/events/items/oneOf/3/properties/info/properties/failure/properties/kind": ["error", "overload", "usage"],
+    "request.chat.configure.result #/properties/failure/properties/kind": ["error", "overload", "usage"],
+    "request.chat.continueOn.result #/properties/fork/properties/info/properties/failure/properties/kind": ["error", "overload", "usage"],
+    "request.chat.create.result #/properties/failure/properties/kind": ["error", "overload", "usage"],
+    "request.chat.fork.result #/properties/info/properties/failure/properties/kind": ["error", "overload", "usage"],
+    "request.chat.list.result #/properties/chats/items/properties/failure/properties/kind": ["error", "overload", "usage"],
+    "event.chat.event #/properties/event/oneOf/2/properties/info/properties/failure/properties/kind": ["error", "overload", "usage"],
+    "event.chat.event #/properties/event/oneOf/3/properties/info/properties/failure/properties/kind": ["error", "overload", "usage"],
+    "event.chat.status #/properties/info/properties/failure/properties/kind": ["error", "overload", "usage"]
 }
