@@ -3,7 +3,7 @@ import { isRecentProject, type AgentStatus, type ProjectSidebarView, type WaitAs
 import { sidebarMachineSnapshot } from '@/project/sidebar-projects';
 import { currentEndpointId } from '@/state/current-endpoint';
 import { endpointKey, endpointOfNode } from '@/state/keys';
-import { nodeStop, stoppedOnError, stoppedOnUsage } from '@/state/node-stop';
+import { nodeStop, stopCause } from '@/state/node-stop';
 import { useProject } from '@/state/project';
 import { useProjectList } from '@/state/project-list';
 import { nodeStatus, nodeWaitAsk, useSessions } from '@/state/sessions';
@@ -31,10 +31,9 @@ export interface AnnouncedNode {
     here: boolean;
 
     status: AgentStatus | undefined;
-    usageLimited: boolean;
 
-    /* Whether its last turn ended on an error, which an idle chat says beside its status. */
-    failed: boolean;
+    /* What cut its last turn off, which an idle chat says beside its status. */
+    stop: ReturnType<typeof stopCause>;
     ask: WaitAsk | null;
 
     /* Whether `status` and `ask` come from one row. If not, an `ask` that is gone may only be ahead of the status. */
@@ -58,7 +57,6 @@ function shownNodes(): AnnouncedNode[] {
     return projectNodes().map((node) => {
         const machine = endpointOfNode(node, endpointId);
         const key = endpointKey(machine, node.id);
-        const stop = nodeStop(node, chats, endpointId);
         const known = sessions[key] !== undefined || chats[key] !== undefined;
         // A project switch drops the rows of the machine until it lists them again, and a wait goes on meanwhile.
         const waits = !known && sidebarMachineSnapshot(machine)?.statuses[`${node.kind === 'terminal' ? 'terminal' : 'chat'}:${node.id}`] === 'needs-you';
@@ -71,8 +69,7 @@ function shownNodes(): AnnouncedNode[] {
             viewId: null,
             here: true,
             status: waits ? 'needs-you' : nodeStatus(node, sessions, chats, endpointId),
-            usageLimited: stoppedOnUsage(stop),
-            failed: stoppedOnError(stop),
+            stop: stopCause(nodeStop(node, chats, endpointId)),
             ask: nodeWaitAsk(node, sessions, chats, endpointId),
             asksWithStatus: known,
             waitingSince: waitDetailsOf(node, sessions, chats, since, endpointId).since,
@@ -114,8 +111,7 @@ function backgroundNodes(): AnnouncedNode[] {
                 here: false,
                 // A shell at its prompt reads running too, and an agent that starts in it ended no turn.
                 status: status === 'running' && snapshot.turns[row] === undefined ? undefined : status,
-                usageLimited: stoppedOnUsage(snapshot.stops[row] ?? null),
-                failed: stoppedOnError(snapshot.stops[row] ?? null),
+                stop: stopCause(snapshot.stops[row] ?? null),
                 ask: nodeWaitAsk({ id, kind }, sessions, chats, endpointId),
                 asksWithStatus: false,
                 waitingSince: snapshot.waitingSince[row] ?? Infinity,

@@ -133,8 +133,23 @@ interface NodeState {
     /* The limit the chat's latest state reports, so a chat that waits on a limit alert can be checked against it. */
     limit: ChatLimit | null;
 
-    /* Whether the last turn ended on an error, which an idle chat says beside its status. An overload is none here. */
-    failed: boolean;
+    /* What cut the last turn off, which an idle chat says beside its status. A usage limit has an alert of its own. */
+    cutOff: CutOff | null;
+}
+
+type CutOff = 'error' | 'overload';
+
+const TURN_BODIES = {
+    error: 'The agent stopped with an error.',
+    overload: 'The agent stopped because the model is overloaded.'
+} as const satisfies Record<CutOff, string>;
+
+function cutOffOf({ failure, limit }: Pick<ChatInfo, 'failure' | 'limit'>): CutOff | null {
+    if (failure?.kind === 'overload' || limit?.kind === 'overload') {
+        return 'overload';
+    }
+
+    return failure?.kind === 'error' ? 'error' : null;
 }
 
 const TITLE_MAX = 160;
@@ -377,7 +392,7 @@ export class PushService {
                 this.status('chat', chatId, info.status, info.suggestedTitle ?? 'Agent', chatWaitAsk(info.requests), {
                     askedAt: info.requests?.[0]?.createdAt ?? 0,
                     limit,
-                    failed: info.failure?.kind === 'error',
+                    cutOff: cutOffOf(info),
                     monitor: holdsMonitor(info)
                 });
             } else if (chat.type === 'item' && chat.item.kind === 'turn' && chat.item.state === 'running') {
@@ -447,10 +462,10 @@ export class PushService {
         status: AgentStatus,
         title: string,
         ask: WaitAsk | null,
-        { askedAt, limit, failed, monitor }: { askedAt: number; limit: ChatLimit | null; failed: boolean; monitor: boolean } = {
+        { askedAt, limit, cutOff, monitor }: { askedAt: number; limit: ChatLimit | null; cutOff: CutOff | null; monitor: boolean } = {
             askedAt: 0,
             limit: null,
-            failed: false,
+            cutOff: null,
             monitor: false
         }
     ): void {
@@ -459,7 +474,7 @@ export class PushService {
         const previous = this.nodes.get(nodeId);
         const turnStarts = status === 'running' && previous?.status !== 'running' && previous?.status !== 'needs-you';
         const startedAt = turnStarts ? this.now() : (previous?.startedAt ?? this.now());
-        this.nodes.set(nodeId, { target, status, title, startedAt, ask, askedAt, limit, failed });
+        this.nodes.set(nodeId, { target, status, title, startedAt, ask, askedAt, limit, cutOff });
         this.noteMonitor(nodeId, status, turnStarts, monitor);
         this.synchronizeActivities();
         if (status === previous?.status) {
@@ -486,21 +501,22 @@ export class PushService {
                 this.awaitMonitorEnd(target, nodeId);
             }
         } else if (stopped) {
-            this.turnEnded(this.finishedTurn(target, nodeId, title, failed || status === 'error'));
+            this.turnEnded(this.finishedTurn(target, nodeId, title, cutOff ?? (status === 'error' ? 'error' : null)));
         } else if (ended) {
             this.stampFinished(nodeId);
         }
     }
 
-    private finishedTurn(target: PushAlertContent['target'], nodeId: string, title: string, failed: boolean): PushAlertContent {
+    private finishedTurn(target: PushAlertContent['target'], nodeId: string, title: string, cutOff: CutOff | null): PushAlertContent {
         return {
             kind: 'turn',
             target,
             nodeId,
             title: clipText(title, TITLE_MAX),
-            body: failed ? 'The agent stopped with an error.' : 'The agent finished its turn.',
+            body: cutOff === null ? 'The agent finished its turn.' : TURN_BODIES[cutOff],
             expiresAt: this.now() + PUSH_MAX_AGE_MS,
-            event: failed ? 'error' : 'finished'
+            // An overload passes by itself, so it says why the turn stopped without sounding as an error.
+            event: cutOff === 'error' ? 'error' : 'finished'
         };
     }
 
@@ -533,7 +549,7 @@ export class PushService {
                 const node = this.nodes.get(nodeId);
 
                 if (node?.status === 'idle' && !this.snoozed(nodeId)) {
-                    this.turnEnded(this.finishedTurn(target, nodeId, node.title, node.failed));
+                    this.turnEnded(this.finishedTurn(target, nodeId, node.title, node.cutOff));
                 }
             }, MONITOR_GRACE_MS)
         );

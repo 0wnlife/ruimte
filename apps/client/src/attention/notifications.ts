@@ -83,16 +83,17 @@ function soundOf(event: SoundEvent, { project }: AnnouncedNode): SoundChoice | n
 }
 
 /* What a turn that stopped is announced as. The daemon tells a phone the same three apart (`push/service.ts`). */
-function stopEvent({ usageLimited, failed }: AnnouncedNode, status: string | undefined): SoundEvent | null {
+function stopEvent({ stop }: AnnouncedNode, status: string | undefined): SoundEvent | null {
     if (status !== 'idle' && status !== 'error') {
         return null;
     }
 
-    if (usageLimited) {
+    if (stop === 'usage') {
         return 'limit';
     }
 
-    return failed || status === 'error' ? 'error' : 'finished';
+    // An overload passes by itself, so only its text differs from a finished turn.
+    return stop === 'error' || (stop === null && status === 'error') ? 'error' : 'finished';
 }
 
 /* A machine that keeps the snoozes may end one by its own clock a little before this one gets there. */
@@ -227,7 +228,7 @@ export function startAgentNotifications(now: () => number = Date.now): () => voi
                     `${event}-${key}-${node.turn}`,
                     () => previous.get(key) === status,
                     () => {
-                        stopped.set(key, notifyOfNode(node, i18next.t(`shell:notifications.${event}`)));
+                        stopped.set(key, notifyOfNode(node, i18next.t(`shell:notifications.${node.stop === 'overload' ? 'overload' : event}`)));
 
                         if (sound !== null) {
                             playSound(sound);

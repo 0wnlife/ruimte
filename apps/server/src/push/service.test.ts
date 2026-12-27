@@ -1303,13 +1303,13 @@ describe('a chat stopped on a usage limit', () => {
         expect(alerts().map((alert) => alert.event)).toEqual(['limit', 'limit']);
     });
 
-    test('an overload keeps the finished-turn push', async () => {
+    test('an overload keeps the finished-turn push, which says that the model is overloaded', async () => {
         stop('chat', { kind: 'overload' });
         await limited.settled();
-        expect(alerts()).toMatchObject([{ kind: 'turn', body: 'The agent stopped with an error.' }]);
+        expect(alerts()).toMatchObject([{ kind: 'turn', event: 'finished', body: 'The agent stopped because the model is overloaded.' }]);
     });
 
-    test('an idle chat whose turn failed pushes an error, one stopped on an overload a finished turn, and one on a usage limit only its limit', async () => {
+    test('an idle chat whose turn failed pushes an error, one stopped on an overload says so without one, and one on a usage limit only its limit', async () => {
         const end = (chatId: string, ended: Partial<ChatInfo>): void => {
             limited.consume(chatInfo('running', { chatId }));
             limited.consume(chatInfo('idle', { chatId, ...ended }));
@@ -1328,6 +1328,7 @@ describe('a chat stopped on a usage limit', () => {
             ['stopped', 'finished']
         ]);
         expect(alerts()[0]).toMatchObject({ kind: 'turn', body: 'The agent stopped with an error.' });
+        expect(alerts()[1]).toMatchObject({ kind: 'turn', body: 'The agent stopped because the model is overloaded.' });
     });
 
     test('a snoozed chat raises nothing', async () => {

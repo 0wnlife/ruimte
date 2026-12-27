@@ -137,6 +137,7 @@
         "finished": "Finished",
         "limit": "Stopped on a usage limit",
         "error": "Stopped with an error",
+        "overload": "Stopped, the model is overloaded",
         "needsYou": "Needs you",
         "asks": {
             "command": "Wants to run: {{detail}}",

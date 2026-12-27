@@ -137,6 +137,7 @@
         "finished": "Klaar",
         "limit": "Gestopt op een verbruikslimiet",
         "error": "Gestopt met een fout",
+        "overload": "Gestopt, het model is overbelast",
         "needsYou": "Wacht op jou",
         "asks": {
             "command": "Wil uitvoeren: {{detail}}",

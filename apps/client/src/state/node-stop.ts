@@ -34,13 +34,15 @@ export function nodeStop(node: StatusOf, chats: ChatStatuses, endpointId: string
     return chatStop(chats[endpointKey(endpointOfNode(node, endpointId), node.id)]?.info);
 }
 
-/* A usage limit is announced as one, and an overload as a finished turn, as the machine tells a phone (`push/service.ts`). */
-export function stoppedOnUsage(stop: NodeStop | null): boolean {
-    return stop?.state === 'paused' && stop.limit.kind === 'usage';
-}
+/* What a stop is announced as, the same three the machine tells a phone apart (`push/service.ts`). */
+export function stopCause(stop: NodeStop | null): 'usage' | 'overload' | 'error' | null {
+    if (stop === null) {
+        return null;
+    }
 
-export function stoppedOnError(stop: NodeStop | null): boolean {
-    return stop?.state === 'failed' && stop.kind !== 'overload';
+    const kind = stop.state === 'paused' ? stop.limit.kind : stop.kind;
+
+    return kind === 'usage' || kind === 'overload' ? kind : 'error';
 }
 
 export function sameStop(one: NodeStop | null, other: NodeStop | null): boolean {
