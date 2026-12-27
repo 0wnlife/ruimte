@@ -225,7 +225,7 @@ Rules of the relay (`WatchDesk`):
 - It reads the request again before a decision and refuses one that changed, was answered or is older than 20 seconds. The watch echoes the `revision` it showed.
 - Every write has an id. `WatchLedger` keeps its outcome for an hour, also over a restart, so a repeat does nothing twice.
 - Only a command or change the watch holds whole can be allowed. Anything else can be denied, or shown on the iPhone.
-- It answers chats alone. A terminal only says that it needs you.
+- It answers chats alone. A terminal only says that it needs you, and a card (merge, secret, launch, tunnel or project) only what it asks, in the line the widget and the push use (`WaitingAsk.line`). Both are answered elsewhere.
 - `chat` reads the last question and the last answer of one chat when its page opens, and marks the chat as seen. `WatchProse` keeps the prose and leaves out code, tables and pictures. The watch never stores it.
 
 An answer without an outcome is never sent again: the watch reads first and asks what became of it. An answer given out of reach is not queued. Double Tap opens and sends, and never allows.
