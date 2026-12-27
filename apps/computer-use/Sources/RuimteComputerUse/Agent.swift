@@ -376,7 +376,7 @@ final class Agent {
         let generation = overlay.spaceGeneration
         let root = AX.rootWindow(of: keyWindow)
         let rootFrame = AX.frame(root) ?? .zero
-        let windowTarget = WindowCapture.window(pid: pid, frame: rootFrame)
+        let windowTarget = WindowCapture.window(of: root, pid: pid, frame: rootFrame)
         let earlier = snapshots[pid]
         let sameWindow = earlier.flatMap { CFEqual($0.window, root) ? $0 : nil }
         // Never retire handles into a different window, where an identical label could redirect an action.
@@ -475,7 +475,7 @@ final class Agent {
         }
         try checkSession(request)
         if let shot {
-            let current = WindowCapture.window(pid: pid, frame: AX.frame(root) ?? .zero)
+            let current = WindowCapture.window(of: root, pid: pid, frame: AX.frame(root))
             guard current?.id == shot.windowID, current?.onScreen == true, current?.frame == windowTarget?.frame else {
                 throw AgentError("the original window changed while taking its screenshot. Read a fresh state")
             }
@@ -647,29 +647,28 @@ final class Agent {
         }
     }
 
-    func keyWindowFrame(_ app: NSRunningApplication) -> CGRect? {
-        AX.keyWindow(of: AXUIElementCreateApplication(app.processIdentifier)).flatMap(AX.frame)
+    func keyWindow(_ app: NSRunningApplication) -> AXUIElement? {
+        AX.keyWindow(of: AXUIElementCreateApplication(app.processIdentifier))
     }
 
     /// An element or pixel belongs to the window we inspected, even if another window is now key.
-    func actionWindowFrame(_ app: NSRunningApplication, _ request: Request) -> CGRect? {
+    func actionWindow(_ app: NSRunningApplication, _ request: Request) -> AXUIElement? {
         if request.command != "menu", request.element != nil || request.x != nil || request.command == "drag" {
-            return snapshots[app.processIdentifier].flatMap { AX.frame($0.window) }
+            return snapshots[app.processIdentifier]?.window
         }
-        return keyWindowFrame(app)
+        return keyWindow(app)
     }
 
-    /// Starts or keeps the session for a call on the app: `point` picks the screen, and the person's hand in
-    /// `window` takes over. Behind the person's work, which is unless the call asked for the front, the menu names the app.
-    func begin(_ app: NSRunningApplication, _ request: Request, near point: CGPoint?, window: CGRect?) {
-        overlay.begin(near: point, background: request.front == true ? nil : Targets.name(app))
+    /// Starts or keeps the session for a call on the app: the person's hand in `window`
+    /// takes over. Behind the person's work, which is unless the call asked for the front, the menu names the app.
+    func begin(_ app: NSRunningApplication, _ request: Request, window: AXUIElement?) {
+        overlay.begin(background: request.front == true ? nil : Targets.name(app))
         overlay.operating(in: window, pid: app.processIdentifier)
     }
 
     /// A `state` shows as looking.
     private func look(_ app: NSRunningApplication, _ request: Request) async throws -> [String: Any] {
-        let frame = keyWindowFrame(app)
-        begin(app, request, near: frame?.center, window: frame)
+        begin(app, request, window: keyWindow(app))
         defer {
             overlay.finishAction()
         }
@@ -680,7 +679,7 @@ final class Agent {
     /// Wraps one action in the overlay: the cursor glides to the target first and shows the action there.
     func act(_ app: NSRunningApplication, _ request: Request, at point: CGPoint?, as action: ActionLook, reportPoint: Bool = true, _ body: () async throws -> [String: Any]) async throws -> [String: Any] {
         try checkStopped()
-        begin(app, request, near: point, window: actionWindowFrame(app, request))
+        begin(app, request, window: actionWindow(app, request))
         if request.front != true {
             overlay.keepPersonInFront(for: 3)
         }

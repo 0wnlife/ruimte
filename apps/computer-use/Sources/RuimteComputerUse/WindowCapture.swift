@@ -1,3 +1,4 @@
+import ApplicationServices
 import ComputerUseCore
 import CoreGraphics
 import Foundation
@@ -88,27 +89,38 @@ enum WindowCapture {
     static func stack(includingOtherSpaces: Bool) -> [StackedWindow] {
         let scope: CGWindowListOption = includingOtherSpaces ? .optionAll : .optionOnScreenOnly
         let list = CGWindowListCopyWindowInfo([scope, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? []
-        return list.compactMap { entry in
-            guard let id = entry[kCGWindowNumber as String] as? Int,
-                  let pid = entry[kCGWindowOwnerPID as String] as? Int,
-                  let bounds = entry[kCGWindowBounds as String] as? NSDictionary,
-                  let frame = CGRect(dictionaryRepresentation: bounds) else {
-                return nil
-            }
-            return StackedWindow(
-                id: CGWindowID(id),
-                pid: pid_t(pid),
-                layer: entry[kCGWindowLayer as String] as? Int ?? 0,
-                frame: frame,
-                alpha: entry[kCGWindowAlpha as String] as? Double ?? 1,
-                onScreen: !includingOtherSpaces || entry[kCGWindowIsOnscreen as String] as? Bool == true
-            )
-        }
+        return list.compactMap(stackedWindow)
     }
 
-    /// The app's window an AX frame belongs to, on any Space.
-    static func window(pid: pid_t, frame: CGRect) -> StackedWindow? {
-        WindowStack.cursorTarget(pid: pid, frame: frame, in: stack(includingOtherSpaces: true))
+    private static func stackedWindow(_ entry: [String: Any]) -> StackedWindow? {
+        guard let id = entry[kCGWindowNumber as String] as? Int,
+              let pid = entry[kCGWindowOwnerPID as String] as? Int,
+              let bounds = entry[kCGWindowBounds as String] as? NSDictionary,
+              let frame = CGRect(dictionaryRepresentation: bounds) else {
+            return nil
+        }
+        return StackedWindow(
+            id: CGWindowID(id),
+            pid: pid_t(pid),
+            layer: entry[kCGWindowLayer as String] as? Int ?? 0,
+            frame: frame,
+            alpha: entry[kCGWindowAlpha as String] as? Double ?? 1,
+            onScreen: entry[kCGWindowIsOnscreen as String] as? Bool == true
+        )
+    }
+
+    /// One normal window by its number, on any Space. Cheap enough to ask every frame, and it answers while the app hangs.
+    static func window(id: CGWindowID, pid: pid_t) -> StackedWindow? {
+        let list = CGWindowListCopyWindowInfo([.optionIncludingWindow], id) as? [[String: Any]] ?? []
+        return list.compactMap(stackedWindow).first { $0.id == id && $0.pid == pid && $0.layer == 0 && $0.alpha > 0 }
+    }
+
+    /// The window server's window of an accessibility window, on any Space: by its number, else by its frame.
+    static func window(of element: AXUIElement, pid: pid_t, frame: CGRect?) -> StackedWindow? {
+        if let number = PrivateAPI.windowNumber(of: element) {
+            return window(id: number, pid: pid)
+        }
+        return frame.flatMap { WindowStack.cursorTarget(pid: pid, frame: $0, in: stack(includingOtherSpaces: true)) }
     }
 
     private static func writePNG(_ image: CGImage, label: String, directory: URL) throws -> String {

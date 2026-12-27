@@ -518,7 +518,7 @@ extension Agent {
             let configuration = NSWorkspace.OpenConfiguration()
             configuration.activates = !behind
             let name = url.deletingPathExtension().lastPathComponent
-            overlay.begin(near: nil, background: behind ? name : nil)
+            overlay.begin(background: behind ? name : nil)
             defer {
                 overlay.finishAction()
             }

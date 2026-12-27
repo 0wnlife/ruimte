@@ -216,7 +216,7 @@ Set `RUIMTE_COMPUTER_TIMINGS=1` on the dev daemon to print one local line per co
 
 ### The phantom cursor
 
-During a session the helper draws its own click-through cursor immediately above the operated window. macOS layers covering windows above the cursor. The cursor is clipped to the target and hidden when the window is off the active Space or its frame matches several windows of the app. The helper's screenshots exclude the cursor. The helper restores the pointer after a mouse event only while the original app still has focus and the session is valid. A session ends on a stop, on `done`, or two minutes after the last command, unless it waits on the person or the person holds it.
+During a session the helper draws its own click-through cursor immediately above the operated window. macOS layers covering windows above the cursor. It is a small window of its own (`CursorWindow.swift`): it may stick out past the edges of the operated window, moves along when that window moves, and stays above its sheets. It hides while the window is not on a visible Space. The window is recognized by its number (`_AXUIElementGetWindow`, private); without that function by its frame, and then the cursor also hides when several windows of the app share that frame. The helper's screenshots exclude the cursor. The helper restores the pointer after a mouse event only while the original app still has focus and the session is valid. A session ends on a stop, on `done`, or two minutes after the last command, unless it waits on the person or the person holds it.
 
 ### Pause, take over, stop
 

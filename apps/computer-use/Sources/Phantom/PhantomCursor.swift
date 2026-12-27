@@ -15,6 +15,8 @@ public struct PhantomScene {
 /// `layer` has no size: its origin is the hotspot, so its position is the point the cursor points at.
 @MainActor
 public final class PhantomCursor {
+    /// How far anything it draws may lie from the hotspot, in every state and at every moment.
+    public static let reach: CGFloat = 56
     public let layer = CALayer()
     public private(set) var state: PhantomState?
     private let rings = Layers.cursorBox()

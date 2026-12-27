@@ -45,7 +45,7 @@ extension Agent {
            AX.role(previous.window) == kAXWindowRole, AX.pid(previous.window) == pid,
            AX.attribute(previous.window, kAXMinimizedAttribute) as? Bool == false,
            let frame = AX.frame(previous.window),
-           let target = WindowCapture.window(pid: pid, frame: frame),
+           let target = WindowCapture.window(of: previous.window, pid: pid, frame: frame),
            !target.onScreen, target.id == previous.windowNumber {
             return previous.window
         }
@@ -115,7 +115,7 @@ extension Agent {
         guard snapshot.map({ CFEqual($0.window, root) }) ?? true,
               AX.attribute(root, kAXMinimizedAttribute) as? Bool != true,
               let frame = AX.frame(root),
-              let target = WindowCapture.window(pid: pid, frame: frame),
+              let target = WindowCapture.window(of: root, pid: pid, frame: frame),
               snapshot?.windowNumber.map({ $0 == target.id }) ?? true else {
             throw AgentError("the original window cannot be identified. Read a fresh state")
         }

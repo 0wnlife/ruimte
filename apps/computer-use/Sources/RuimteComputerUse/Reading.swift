@@ -13,8 +13,7 @@ extension Agent {
         guard let info = ElementInfo.read(element) else {
             throw AgentError("element \(index) is gone; run `cu state` again")
         }
-        let window = actionWindowFrame(app, request)
-        begin(app, request, near: info.frame?.center, window: window)
+        begin(app, request, window: actionWindow(app, request))
         defer {
             overlay.finishAction()
         }
@@ -46,8 +45,7 @@ extension Agent {
             watched = try snapshot(for: app).element(index)
         }
         let watchedWindow = snapshots[app.processIdentifier]?.window
-        let window = actionWindowFrame(app, request)
-        begin(app, request, near: window?.center, window: window)
+        begin(app, request, window: actionWindow(app, request))
         defer {
             overlay.finishAction()
         }
