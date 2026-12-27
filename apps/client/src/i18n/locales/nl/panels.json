@@ -1237,6 +1237,8 @@
             "merge": "Mergen…",
             "remove": "Verwijderen…",
             "showAgent": "Agent tonen",
+            "port": "Poort {{port}}",
+            "openPort": "Openen",
             "newChat": "Nieuwe chat in worktree…",
             "mergeAll": "Worktrees mergen…",
             "empty": {

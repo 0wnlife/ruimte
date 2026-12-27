@@ -3,6 +3,8 @@ import { useChats } from '@adecore/agents-react/state';
 import type { ChatInfo, Worktree } from '@ruimte/contracts';
 import { act } from 'react';
 import { worktreeLists } from '@/controllers/worktrees';
+import { useLaunches } from '@/launches/state';
+import { useDocument } from '@/state/document';
 import { useEndpoints } from '@/state/endpoints';
 import { useFiles } from '@/state/files';
 import { useGit } from '@/state/git';
@@ -11,7 +13,7 @@ import { useUi } from '@/state/ui';
 import { conflictsDialog, newWorktreeChatDialog, worktreeMergeDialog, worktreeRemovalDialog } from '@/worktrees/dialogs';
 import { chatInfoOf } from '../../testing/chat-info';
 import { clickOn, mount, until, type Mounted } from '../../testing/dom';
-import { buttonWithText } from '../../testing/dom-helpers';
+import { buttonWithText, installDesktop, removeDesktop } from '../../testing/dom-helpers';
 import { FakeMachine } from '../../testing/fake-machine';
 import { openFakeWorkspace, type FakeWorkspace } from '../../testing/fake-workspace';
 import { gitStatus } from '../../testing/project-fixtures';
@@ -51,10 +53,14 @@ let machine: FakeMachine;
 let workspace: FakeWorkspace;
 let page: Mounted;
 
-async function open(worktrees: Worktree[]): Promise<void> {
+async function open(worktrees: Worktree[], options: { thisMachine?: boolean } = {}): Promise<void> {
+    if (options.thisMachine === true) {
+        installDesktop();
+    }
+
     machine.answer('git.worktree-list', () => ({ worktrees }));
     const views = Object.entries(CHATS).map(([id, { title }]) => ({ kind: 'chat', id, name: title, node: { provider: 'claude', cwd: `/trees/${id}` } }));
-    workspace = await openFakeWorkspace(machine, { views } as never, { activeViewId: 'totals', views: {} });
+    workspace = await openFakeWorkspace(machine, { views } as never, { activeViewId: 'totals', views: {} }, {}, options);
     page = mount();
     await page.renderApp();
     await act(async () => {
@@ -93,9 +99,11 @@ afterEach(async () => {
         worktreeRemovalDialog.set(null);
         conflictsDialog.set(null);
         newWorktreeChatDialog.set(false);
+        useLaunches.setState(useLaunches.getInitialState(), true);
     });
     await page.unmount();
     workspace.close();
+    removeDesktop();
     setSystemTime();
 });
 
@@ -163,6 +171,62 @@ test('View goes into the worktree and opens its changes, and the head there says
 
     await clickOn(buttonWithText(`Worktrees ${TREES.length}`));
     await until(() => group('Finished') !== null);
+});
+
+function openedPages(): unknown[] {
+    return useDocument.getState().views.flatMap((view) => (view.kind === 'browser' ? [view.url] : []));
+}
+
+test('Open in the head of a worktree shows what answers on its port', async () => {
+    await open([tree('totals', { port: 4310 })], { thisMachine: true });
+    await until(() => group('Finished') !== null);
+    await clickOn(buttonWithText('View', group('Finished')!));
+    await until(() => group('Worktree')?.textContent?.includes('Port 4310') === true);
+
+    await clickOn(buttonWithText('Open', group('Worktree')!));
+    await until(() => openedPages().length === 1);
+
+    expect(openedPages()).toEqual(['http://localhost:4310']);
+});
+
+test('Open in the head of a worktree takes the address of the launch that runs there', async () => {
+    const web = { id: 'web', name: 'Web', kind: 'service' as const, command: 'bun run dev', url: 'http://localhost:$PORT/shop', shared: false };
+    await open([tree('totals', { port: 4310 })], { thisMachine: true });
+    await until(() => group('Finished') !== null);
+    await clickOn(buttonWithText('View', group('Finished')!));
+    await until(() => group('Worktree')?.textContent?.includes('Port 4310') === true);
+
+    const endpointId = useEndpoints.getState().activeId;
+    await act(async () => {
+        useLaunches.getState().setDocument(endpointId, 'project-atlas', { rev: 1, launches: [web], approved: [], worktrees: ['web'] });
+        useLaunches.getState().setWorktreeStatus(endpointId, {
+            projectId: 'project-atlas',
+            launchId: 'web',
+            sessionId: 'launch-web',
+            kind: 'service',
+            state: 'running',
+            url: 'http://localhost:4310/shop',
+            port: 4310,
+            startedAt: NOW,
+            endedAt: null,
+            exitCode: null,
+            stopped: false,
+            worktree: '/trees/totals'
+        });
+    });
+    await clickOn(buttonWithText('Open', group('Worktree')!));
+    await until(() => openedPages().length === 1);
+
+    expect(openedPages()).toEqual(['http://localhost:4310/shop']);
+});
+
+test('the port of a worktree on another machine has no Open', async () => {
+    await open([tree('totals', { port: 4310 })]);
+    await until(() => group('Finished') !== null);
+    await clickOn(buttonWithText('View', group('Finished')!));
+    await until(() => group('Worktree')?.textContent?.includes('Port 4310') === true);
+
+    expect(buttonWithText('Open', group('Worktree')!)).toBeNull();
 });
 
 test('a merge that stopped halfway asks to be resolved instead of merged', async () => {

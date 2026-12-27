@@ -158,7 +158,7 @@ export const cases: WriteCases = {
         actors: ['person', 'voice'],
         input: { branch: 'agent/tests' },
         refused: { 'a blank branch': { branch: ' ' } },
-        restricted: { base: { value: 'main', actors: ['person'] } }
+        restricted: { base: { value: 'main', actors: ['person'] }, port: { value: 4310, actors: ['person'] } }
     },
     'worktree.merge': {
         actors: ['person', 'voice', 'agent'],

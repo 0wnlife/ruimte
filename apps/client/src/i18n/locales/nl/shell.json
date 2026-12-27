@@ -571,6 +571,11 @@
             "choose": "Kiezen…",
             "chosen_one": "{{count}} bestand: {{files}}",
             "chosen_other": "{{count}} bestanden: {{files}}",
+            "port": "Eigen poort voor elke worktree",
+            "portNote": "Launches kunnen naast elkaar draaien.",
+            "portVariable": "Variabele voor de poort",
+            "portVariableNote": "Een launch leest hier de poort uit, ook in zijn adres.",
+            "portVariableInvalid": "Gebruik letters, cijfers en underscores, en begin niet met een cijfer.",
             "peers": "Kopiëren voor agents van andere machines",
             "peersNote": "Staat dit uit, dan blijven je sleutels uit hun worktrees.",
             "unsupported": "Werk Ruimte op deze machine bij om genegeerde bestanden naar worktrees te kopiëren."
@@ -1608,6 +1613,20 @@
             "notHeld": "Opslaan als werkt alleen voor de laatste screenshot of opname. Je kunt deze kopiëren uit de map waarin hij is opgeslagen.",
             "fileGone": "Het bestand staat niet meer waar Ruimte het opsloeg."
         }
+    },
+    "worktreePort": {
+        "label": "Poort",
+        "line": "Poort {{port}}",
+        "free": "Nu vrij",
+        "hint": "Nu vrij. Launches in deze worktree gebruiken hem.",
+        "checking": "Poort controleren…",
+        "change": "Poort wijzigen",
+        "invalid": "Gebruik een getal van 1 tot en met 65535.",
+        "takenByLaunch": "De launch {{name}} gebruikt deze poort. {{free}} is vrij.",
+        "takenByWorktree": "Een andere worktree heeft deze poort. {{free}} is vrij.",
+        "takenByRuimte": "Ruimte gebruikt deze poort zelf. {{free}} is vrij.",
+        "takenByOther": "Een ander programma gebruikt deze poort. {{free}} is vrij.",
+        "failed": "Kon de poort van de worktrees niet wijzigen"
     },
     "worktreeFiles": {
         "label": "Genegeerde bestanden kopiëren",

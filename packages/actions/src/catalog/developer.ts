@@ -524,7 +524,8 @@ export const DEVELOPER_ACTIONS = {
         actors: PERSON_AND_VOICE,
         input: z.object({
             branch: z.string().trim().min(1).describe('The branch of the worktree; made when it does not exist'),
-            base: forActors(PERSON, z.string().trim().min(1)).describe('The branch, tag or commit a new branch starts at instead of HEAD')
+            base: forActors(PERSON, z.string().trim().min(1)).describe('The branch, tag or commit a new branch starts at instead of HEAD'),
+            port: forActors(PERSON, z.number().int().min(1).max(65_535)).describe('The port of a new worktree instead of one the machine chooses')
         }),
         // False when the branch already had a worktree and that one was answered.
         output: z.object({ worktree: WorktreeSchema, created: z.boolean(), uncopied: uncopied.optional() })

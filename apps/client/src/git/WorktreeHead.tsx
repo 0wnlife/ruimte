@@ -3,6 +3,7 @@ import { LocateFixed } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import type { WorktreeEntry } from '@/git/worktree-entries';
 import { MergeButton, WorktreeMark, WorktreeStatus, type WorktreeActions } from '@/git/WorktreeList';
+import { WorktreePortLine } from '@/git/WorktreePortLine';
 import { useAgentChats } from '@/language/chat-chooser';
 import { focusChat } from '@/plan/plan-actions';
 import { LineCounts, WorktreeTestsLine } from '@/surface/WorktreeTests';
@@ -59,6 +60,7 @@ export function WorktreeHead({ entry, repo, tooltip, following, disabled, action
                         </div>
                     )}
                     {one.tests !== undefined && <WorktreeTestsLine tests={one.tests} detailed />}
+                    {one.port !== undefined && one.missing !== true && <WorktreePortLine path={one.path} port={one.port} />}
                 </div>
             ))}
             <div className="flex flex-wrap items-center gap-1">

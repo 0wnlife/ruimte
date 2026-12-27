@@ -16,7 +16,7 @@ import { chosenLaunch, EMPTY_DOCUMENT, launchViews, worktreeRunKey, type LaunchV
 import { useLaunches, type LaunchOwner } from '@/launches/state';
 import { shownViewIdsIn } from '@/layout/split';
 import { revealNode } from '@/project/views';
-import { useDocument } from '@/state/document';
+import { hasActiveCanvas, useDocument } from '@/state/document';
 import { endpointKey } from '@/state/keys';
 import { launchApprovalPromptId } from '@/state/launch-approvals';
 import { defaultProjectStore } from '@/state/project';
@@ -343,12 +343,14 @@ function revealShowing(shows: (item: { kind: string; url?: unknown; device?: Dev
     return false;
 }
 
-/* The page at a launch's address: the browser node that already shows it, else a new one on the canvas on screen. */
+/* The page at a launch's address: the browser that already shows it, else a new one on the canvas on screen, or as a view where there is none. */
 export function openLaunchAddress(url: string): void {
     const origin = originOf(url);
-    if (!revealShowing((item) => item.kind === 'browser' && typeof item.url === 'string' && originOf(item.url) === origin)) {
-        void createNodeAction('browser', { url });
+    if (revealShowing((item) => item.kind === 'browser' && typeof item.url === 'string' && originOf(item.url) === origin)) {
+        return;
     }
+
+    void (hasActiveCanvas(useDocument.getState()) ? createNodeAction('browser', { url }) : createViewAction('browser', { url }));
 }
 
 /* The device a launch runs on: the node or view that already shows it, else a new device view. */

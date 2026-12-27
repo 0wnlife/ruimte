@@ -1,8 +1,12 @@
-import { Button, FormError, Switch, useAsyncAction } from '@adecore/ui';
+import { Button, FormError, Input, Switch, useAsyncAction } from '@adecore/ui';
 import { SettingsRow, SettingsSection } from '@adecore/ui/settings';
+import { WorktreePortSettingsSchema, type WorktreePortSettings } from '@ruimte/contracts';
+import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useProjectSettingsSubject } from '@/project/project-settings-subject';
+import { submitOnEnter } from '@/surface/submit-on-enter';
 import { presentFiles, useWorktreeFiles } from '@/worktrees/use-worktree-files';
+import { useWorktreePort, type WorktreePort } from '@/worktrees/use-worktree-port';
 import { WorktreeFilesPicker } from '@/worktrees/WorktreeFilesPicker';
 
 /* What a new worktree of the project starts with on its machine. */
@@ -10,6 +14,7 @@ export function ProjectWorktreesPane() {
     const { t } = useTranslation(['shell', 'common']);
     const { project, endpointId } = useProjectSettingsSubject();
     const files = useWorktreeFiles(endpointId, project.projectId);
+    const port = useWorktreePort(endpointId, project.projectId);
     const { busy, failure, run } = useAsyncAction(t('worktreeFiles.failed'));
 
     if (files === null) {
@@ -62,6 +67,7 @@ export function ProjectWorktreesPane() {
                     </div>
                 </div>
             )}
+            {port !== null && port.result !== null && <PortRows port={port} settings={port.result} />}
             <SettingsRow
                 searchId="worktrees.peers"
                 label={t('projectSettings.worktrees.peers')}
@@ -76,5 +82,58 @@ export function ProjectWorktreesPane() {
                 }
             />
         </SettingsSection>
+    );
+}
+
+/* Whether each worktree gets a port of its own, and the variable its launches read it from. */
+function PortRows({ port, settings }: { port: WorktreePort; settings: WorktreePortSettings }) {
+    const { t } = useTranslation('shell');
+    const { busy, failure, run } = useAsyncAction(t('worktreePort.failed'));
+    const [draft, setDraft] = useState<string | null>(null);
+    const variable = (draft ?? settings.variable).trim();
+    const valid = WorktreePortSettingsSchema.shape.variable.safeParse(variable).success;
+
+    const keep = (): void => {
+        if (valid && !busy && variable !== settings.variable) {
+            void run(() => port.save({ on: settings.on, variable }));
+        }
+    };
+
+    return (
+        <>
+            {failure !== null && <FormError className="break-words">{failure}</FormError>}
+            <SettingsRow
+                searchId="worktrees.port"
+                label={t('projectSettings.worktrees.port')}
+                description={t('projectSettings.worktrees.portNote')}
+                control={
+                    <Switch
+                        checked={settings.on}
+                        disabled={busy}
+                        label={t('projectSettings.worktrees.port')}
+                        onCheckedChange={(on) => void run(() => port.save({ on, variable: settings.variable }))}
+                    />
+                }
+            />
+            <SettingsRow
+                searchId="worktrees.portVariable"
+                label={t('projectSettings.worktrees.portVariable')}
+                description={t(valid ? 'projectSettings.worktrees.portVariableNote' : 'projectSettings.worktrees.portVariableInvalid')}
+                control={
+                    <Input
+                        mono
+                        className="w-32"
+                        aria-label={t('projectSettings.worktrees.portVariable')}
+                        aria-invalid={!valid}
+                        value={draft ?? settings.variable}
+                        disabled={busy || !settings.on}
+                        spellCheck={false}
+                        onChange={(e) => setDraft(e.target.value)}
+                        onBlur={keep}
+                        onKeyDown={submitOnEnter(keep)}
+                    />
+                }
+            />
+        </>
     );
 }
