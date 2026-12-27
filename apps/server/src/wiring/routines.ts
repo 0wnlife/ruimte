@@ -173,7 +173,7 @@ export async function wireRoutines({ home, machineId, stores, agents, projects, 
                     text: prompt,
                     label: routine.title,
                     taskIds: [],
-                    brief: continuedBrief(brief, routine.picked, (id) => project.index.referenceBeside(chatId, id)),
+                    brief: continuedBrief(brief, routine.picked, (id) => artifacts.reference(chatId, id) ?? project.index.referenceBeside(chatId, id)),
                     ...(mentions ? { mentions } : {}),
                     ...(skills ? { skills } : {})
                 });

@@ -8504,6 +8504,7 @@ public struct EndpointInfo: Codable, Sendable, Equatable {
     public let `resumeAtReset`: Bool?
     public let `visualReplies`: Bool?
     public let `promptSuggestions`: Bool?
+    public let `shareClaudeMemory`: Bool?
     public let `textModel`: Presence<EndpointInfoTextModel>
     public let `keepAwake`: KeepAwakeMode?
     public let `keepAwakeOnBattery`: Bool?
@@ -8535,8 +8536,9 @@ public struct EndpointInfo: Codable, Sendable, Equatable {
     public let `gitBashMissing`: Bool?
     public let `features`: [String]?
     public let `viewReferences`: Bool?
+    public let `outputReferences`: Bool?
 
-    public init(`id`: String, `label`: String, `nameSource`: EndpointNameSource? = nil, `icon`: Presence<MachineIcon> = .missing, `agentsDeleteAnyView`: Bool? = nil, `reachOpenProjects`: Bool? = nil, `steerMessages`: Bool? = nil, `streamingAllowed`: Bool? = nil, `devicesOpenLocalServers`: Bool? = nil, `resumeAtReset`: Bool? = nil, `visualReplies`: Bool? = nil, `promptSuggestions`: Bool? = nil, `textModel`: Presence<EndpointInfoTextModel> = .missing, `keepAwake`: KeepAwakeMode? = nil, `keepAwakeOnBattery`: Bool? = nil, `keepAwakeDisplay`: Bool? = nil, `keepAwakeLidClosed`: Bool? = nil, `broker`: EndpointBroker? = nil, `lanDoor`: Bool? = nil, `worktreeRoot`: Presence<String> = .missing, `terminalShell`: EndpointTerminalShell? = nil, `nodeSizes`: [String: EndpointNodeSize]? = nil, `usageStats`: Bool? = nil, `startFolder`: String? = nil, `keepAwakeAvailable`: Bool? = nil, `keepAwakeLidAvailable`: Bool? = nil, `keepAwakeLidRule`: Bool? = nil, `update`: EndpointUpdate? = nil, `platform`: String, `version`: String, `protocol`: Int64? = nil, `reachability`: EndpointInfoReachability, `authenticated`: Bool, `publicKey`: String? = nil, `brokerUrl`: Presence<String> = .missing, `brokerFixed`: Bool? = nil, `lan`: Presence<LanDoor> = .missing, `lanDoorFixed`: Bool? = nil, `accountId`: Presence<String> = .missing, `agentIntegrations`: EndpointAgentIntegrations? = nil, `gitBashMissing`: Bool? = nil, `features`: [String]? = nil, `viewReferences`: Bool? = nil) {
+    public init(`id`: String, `label`: String, `nameSource`: EndpointNameSource? = nil, `icon`: Presence<MachineIcon> = .missing, `agentsDeleteAnyView`: Bool? = nil, `reachOpenProjects`: Bool? = nil, `steerMessages`: Bool? = nil, `streamingAllowed`: Bool? = nil, `devicesOpenLocalServers`: Bool? = nil, `resumeAtReset`: Bool? = nil, `visualReplies`: Bool? = nil, `promptSuggestions`: Bool? = nil, `shareClaudeMemory`: Bool? = nil, `textModel`: Presence<EndpointInfoTextModel> = .missing, `keepAwake`: KeepAwakeMode? = nil, `keepAwakeOnBattery`: Bool? = nil, `keepAwakeDisplay`: Bool? = nil, `keepAwakeLidClosed`: Bool? = nil, `broker`: EndpointBroker? = nil, `lanDoor`: Bool? = nil, `worktreeRoot`: Presence<String> = .missing, `terminalShell`: EndpointTerminalShell? = nil, `nodeSizes`: [String: EndpointNodeSize]? = nil, `usageStats`: Bool? = nil, `startFolder`: String? = nil, `keepAwakeAvailable`: Bool? = nil, `keepAwakeLidAvailable`: Bool? = nil, `keepAwakeLidRule`: Bool? = nil, `update`: EndpointUpdate? = nil, `platform`: String, `version`: String, `protocol`: Int64? = nil, `reachability`: EndpointInfoReachability, `authenticated`: Bool, `publicKey`: String? = nil, `brokerUrl`: Presence<String> = .missing, `brokerFixed`: Bool? = nil, `lan`: Presence<LanDoor> = .missing, `lanDoorFixed`: Bool? = nil, `accountId`: Presence<String> = .missing, `agentIntegrations`: EndpointAgentIntegrations? = nil, `gitBashMissing`: Bool? = nil, `features`: [String]? = nil, `viewReferences`: Bool? = nil, `outputReferences`: Bool? = nil) {
         self.`id` = `id`
         self.`label` = `label`
         self.`nameSource` = `nameSource`
@@ -8549,6 +8551,7 @@ public struct EndpointInfo: Codable, Sendable, Equatable {
         self.`resumeAtReset` = `resumeAtReset`
         self.`visualReplies` = `visualReplies`
         self.`promptSuggestions` = `promptSuggestions`
+        self.`shareClaudeMemory` = `shareClaudeMemory`
         self.`textModel` = `textModel`
         self.`keepAwake` = `keepAwake`
         self.`keepAwakeOnBattery` = `keepAwakeOnBattery`
@@ -8580,6 +8583,7 @@ public struct EndpointInfo: Codable, Sendable, Equatable {
         self.`gitBashMissing` = `gitBashMissing`
         self.`features` = `features`
         self.`viewReferences` = `viewReferences`
+        self.`outputReferences` = `outputReferences`
     }
 
     public init(from decoder: Decoder) throws {
@@ -8596,6 +8600,7 @@ public struct EndpointInfo: Codable, Sendable, Equatable {
         `resumeAtReset` = try container.decodeIfPresent(Bool.self, forKey: .`resumeAtReset`)
         `visualReplies` = try container.decodeIfPresent(Bool.self, forKey: .`visualReplies`)
         `promptSuggestions` = try container.decodeIfPresent(Bool.self, forKey: .`promptSuggestions`)
+        `shareClaudeMemory` = try container.decodeIfPresent(Bool.self, forKey: .`shareClaudeMemory`)
         `textModel` = try container.contains(.`textModel`) ? (container.decodeNil(forKey: .`textModel`) ? .null : .value(container.decode(EndpointInfoTextModel.self, forKey: .`textModel`))) : .missing
         `keepAwake` = try container.decodeIfPresent(KeepAwakeMode.self, forKey: .`keepAwake`)
         `keepAwakeOnBattery` = try container.decodeIfPresent(Bool.self, forKey: .`keepAwakeOnBattery`)
@@ -8627,6 +8632,7 @@ public struct EndpointInfo: Codable, Sendable, Equatable {
         `gitBashMissing` = try container.decodeIfPresent(Bool.self, forKey: .`gitBashMissing`)
         `features` = try container.decodeIfPresent([String].self, forKey: .`features`)
         `viewReferences` = try container.decodeIfPresent(Bool.self, forKey: .`viewReferences`)
+        `outputReferences` = try container.decodeIfPresent(Bool.self, forKey: .`outputReferences`)
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -8647,6 +8653,7 @@ public struct EndpointInfo: Codable, Sendable, Equatable {
         try container.encodeIfPresent(`resumeAtReset`, forKey: .`resumeAtReset`)
         try container.encodeIfPresent(`visualReplies`, forKey: .`visualReplies`)
         try container.encodeIfPresent(`promptSuggestions`, forKey: .`promptSuggestions`)
+        try container.encodeIfPresent(`shareClaudeMemory`, forKey: .`shareClaudeMemory`)
         switch `textModel` {
         case .missing: break
         case .null: try container.encodeNil(forKey: .`textModel`)
@@ -8698,6 +8705,7 @@ public struct EndpointInfo: Codable, Sendable, Equatable {
         try container.encodeIfPresent(`gitBashMissing`, forKey: .`gitBashMissing`)
         try container.encodeIfPresent(`features`, forKey: .`features`)
         try container.encodeIfPresent(`viewReferences`, forKey: .`viewReferences`)
+        try container.encodeIfPresent(`outputReferences`, forKey: .`outputReferences`)
     }
 
     private enum CodingKeys: String, CodingKey {
@@ -8713,6 +8721,7 @@ public struct EndpointInfo: Codable, Sendable, Equatable {
         case `resumeAtReset` = "resumeAtReset"
         case `visualReplies` = "visualReplies"
         case `promptSuggestions` = "promptSuggestions"
+        case `shareClaudeMemory` = "shareClaudeMemory"
         case `textModel` = "textModel"
         case `keepAwake` = "keepAwake"
         case `keepAwakeOnBattery` = "keepAwakeOnBattery"
@@ -8744,6 +8753,7 @@ public struct EndpointInfo: Codable, Sendable, Equatable {
         case `gitBashMissing` = "gitBashMissing"
         case `features` = "features"
         case `viewReferences` = "viewReferences"
+        case `outputReferences` = "outputReferences"
     }
 }
 
@@ -9231,6 +9241,7 @@ public struct EndpointChangedEvent: Codable, Sendable, Equatable {
     public let `resumeAtReset`: Bool?
     public let `visualReplies`: Bool?
     public let `promptSuggestions`: Bool?
+    public let `shareClaudeMemory`: Bool?
     public let `textModel`: Presence<EndpointChangedEventTextModel>
     public let `keepAwake`: KeepAwakeMode?
     public let `keepAwakeOnBattery`: Bool?
@@ -9248,7 +9259,7 @@ public struct EndpointChangedEvent: Codable, Sendable, Equatable {
     public let `lanDoorFixed`: Bool?
     public let `agentIntegrations`: EndpointAgentIntegrations?
 
-    public init(`id`: String, `label`: String, `nameSource`: EndpointNameSource, `icon`: MachineIcon?, `agentsDeleteAnyView`: Bool? = nil, `reachOpenProjects`: Bool? = nil, `steerMessages`: Bool? = nil, `streamingAllowed`: Bool? = nil, `devicesOpenLocalServers`: Bool? = nil, `resumeAtReset`: Bool? = nil, `visualReplies`: Bool? = nil, `promptSuggestions`: Bool? = nil, `textModel`: Presence<EndpointChangedEventTextModel> = .missing, `keepAwake`: KeepAwakeMode? = nil, `keepAwakeOnBattery`: Bool? = nil, `keepAwakeDisplay`: Bool? = nil, `keepAwakeLidClosed`: Bool? = nil, `broker`: EndpointBroker? = nil, `lanDoor`: Bool? = nil, `nodeSizes`: [String: EndpointNodeSize]? = nil, `usageStats`: Bool? = nil, `startFolder`: String? = nil, `keepAwakeLidRule`: Bool? = nil, `brokerUrl`: Presence<String> = .missing, `brokerFixed`: Bool? = nil, `lan`: Presence<LanDoor> = .missing, `lanDoorFixed`: Bool? = nil, `agentIntegrations`: EndpointAgentIntegrations? = nil) {
+    public init(`id`: String, `label`: String, `nameSource`: EndpointNameSource, `icon`: MachineIcon?, `agentsDeleteAnyView`: Bool? = nil, `reachOpenProjects`: Bool? = nil, `steerMessages`: Bool? = nil, `streamingAllowed`: Bool? = nil, `devicesOpenLocalServers`: Bool? = nil, `resumeAtReset`: Bool? = nil, `visualReplies`: Bool? = nil, `promptSuggestions`: Bool? = nil, `shareClaudeMemory`: Bool? = nil, `textModel`: Presence<EndpointChangedEventTextModel> = .missing, `keepAwake`: KeepAwakeMode? = nil, `keepAwakeOnBattery`: Bool? = nil, `keepAwakeDisplay`: Bool? = nil, `keepAwakeLidClosed`: Bool? = nil, `broker`: EndpointBroker? = nil, `lanDoor`: Bool? = nil, `nodeSizes`: [String: EndpointNodeSize]? = nil, `usageStats`: Bool? = nil, `startFolder`: String? = nil, `keepAwakeLidRule`: Bool? = nil, `brokerUrl`: Presence<String> = .missing, `brokerFixed`: Bool? = nil, `lan`: Presence<LanDoor> = .missing, `lanDoorFixed`: Bool? = nil, `agentIntegrations`: EndpointAgentIntegrations? = nil) {
         self.`id` = `id`
         self.`label` = `label`
         self.`nameSource` = `nameSource`
@@ -9261,6 +9272,7 @@ public struct EndpointChangedEvent: Codable, Sendable, Equatable {
         self.`resumeAtReset` = `resumeAtReset`
         self.`visualReplies` = `visualReplies`
         self.`promptSuggestions` = `promptSuggestions`
+        self.`shareClaudeMemory` = `shareClaudeMemory`
         self.`textModel` = `textModel`
         self.`keepAwake` = `keepAwake`
         self.`keepAwakeOnBattery` = `keepAwakeOnBattery`
@@ -9293,6 +9305,7 @@ public struct EndpointChangedEvent: Codable, Sendable, Equatable {
         `resumeAtReset` = try container.decodeIfPresent(Bool.self, forKey: .`resumeAtReset`)
         `visualReplies` = try container.decodeIfPresent(Bool.self, forKey: .`visualReplies`)
         `promptSuggestions` = try container.decodeIfPresent(Bool.self, forKey: .`promptSuggestions`)
+        `shareClaudeMemory` = try container.decodeIfPresent(Bool.self, forKey: .`shareClaudeMemory`)
         `textModel` = try container.contains(.`textModel`) ? (container.decodeNil(forKey: .`textModel`) ? .null : .value(container.decode(EndpointChangedEventTextModel.self, forKey: .`textModel`))) : .missing
         `keepAwake` = try container.decodeIfPresent(KeepAwakeMode.self, forKey: .`keepAwake`)
         `keepAwakeOnBattery` = try container.decodeIfPresent(Bool.self, forKey: .`keepAwakeOnBattery`)
@@ -9325,6 +9338,7 @@ public struct EndpointChangedEvent: Codable, Sendable, Equatable {
         try container.encodeIfPresent(`resumeAtReset`, forKey: .`resumeAtReset`)
         try container.encodeIfPresent(`visualReplies`, forKey: .`visualReplies`)
         try container.encodeIfPresent(`promptSuggestions`, forKey: .`promptSuggestions`)
+        try container.encodeIfPresent(`shareClaudeMemory`, forKey: .`shareClaudeMemory`)
         switch `textModel` {
         case .missing: break
         case .null: try container.encodeNil(forKey: .`textModel`)
@@ -9368,6 +9382,7 @@ public struct EndpointChangedEvent: Codable, Sendable, Equatable {
         case `resumeAtReset` = "resumeAtReset"
         case `visualReplies` = "visualReplies"
         case `promptSuggestions` = "promptSuggestions"
+        case `shareClaudeMemory` = "shareClaudeMemory"
         case `textModel` = "textModel"
         case `keepAwake` = "keepAwake"
         case `keepAwakeOnBattery` = "keepAwakeOnBattery"

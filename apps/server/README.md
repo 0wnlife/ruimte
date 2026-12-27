@@ -122,6 +122,7 @@ A bare `ruimte` at a terminal prints its address and the commands; under the ser
 | `reachOpenProjects`                                   | Lets an agent's `project` field read the other projects open on this machine, message their terminals and chats, and start agents there, and lets it search and read the other chats of its own project. Off by default.                                                                         |
 | `resumeAtReset`                                       | Resumes a chat that stopped on a limit, on a clock. Off by default; a chat's own switch can say no.                                                                                                                                                                                              |
 | `visualReplies`                                       | Lets an agent in a chat show a page above its reply. On by default; written only as `false`.                                                                                                                                                                                                     |
+| `shareClaudeMemory`                                   | Points every Claude chat and launched Claude terminal of a project at the memory folder of the default account (`providers/claude-memory.ts`). Off by default; no tool changes it.                                                                                                                |
 | `textModel`                                           | The CLI, model and account that write short texts: new chat titles, commit messages and conflict proposals. Picked and checked like the editor model (`editor-assist/selection.ts`); a null model is that CLI's cheapest. An explicit pick never falls back to another CLI. Absent is Automatic. |
 | `streamingAllowed`                                    | Browser pages and device screens stream to clients. On by default.                                                                                                                                                                                                                               |
 | `devicesOpenLocalServers`                             | The person's own devices open any loopback port of this machine but Ruimte's own (see "Local servers for the person's devices"). On by default; written only as `false`. Local secret only.                                                                                                      |
@@ -167,6 +168,7 @@ $RUIMTE_HOME/
   accounts/<id>/                   0700, the config folder of an account the daemon made (a shadow home for Codex)
   accounts/antigravity/            0700, the GEMINI_HOME of the default Antigravity account, apart from agy's keyring like every other
   snoozes.json                     the nodes a person put aside, with when each snooze ends
+  chat-drafts.json                 per chat, what a person typed and did not send, without its files, for their other devices
   launch-before-start.json         per project, the task a person chose to run in a new worktree before its first chat starts, and the worktrees it ran in
   launch-after-settle.json         per project, the task a person chose to run after a worktree chat settles, and the last turn each chat ran it for
   worktree-files.json              per project, the ignored files a person chose for every new worktree, and whether agents of other machines get them too
@@ -187,6 +189,7 @@ $RUIMTE_HOME/
   peer-worktrees/                  folders made from another machine's work, recorded as untrusted (src/peer/CLAUDE.md)
   oneshot/                         the empty folder a one-shot CLI run in an untrusted folder works in
   hidden-agents/<id>.json          agents a chat view started outside the canvas, with their placement and a design agent's folder
+  agent-sessions/<chatId>.json     the CLI sessions of a chat and who opened it, so `agent.usage` finds what an agent used after its chat was cleaned up
   skills/                          the skills Ruimte ships, a `ruimte-<name>/` folder each, compared and rewritten at every start
     .ruimte-skills.json            the folders the daemon wrote; it changes or removes no other folder there
   sessions/                        0700
