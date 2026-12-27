@@ -196,6 +196,7 @@ export function wireOutbox(deps: OutboxWiringDeps): OutboxWiring {
         entries: () => outbox.list(),
         remove: (id) => outbox.remove(id),
         titleFor: (nodeId) => projects.index.titleFor(nodeId),
+        isChat: (nodeId) => projects.index.agentSource(nodeId)?.kind === 'chat',
         madeBy: (nodeId) => lineage.madeBy(nodeId),
         enqueue,
         alert: (target, nodeId, title, body) => deps.alert(target, nodeId, title, body),

@@ -1,7 +1,10 @@
 import { expect, test } from 'bun:test';
 import { wakePrompt } from '@adecore/agents/coordination';
 import type { ChatQuestionItem, Task } from '@ruimte/contracts';
-import { TASK_WORDS } from './words.ts';
+import { taskWords } from './words.ts';
+
+const CHATS = new Set(['chat-a', 'chat-c']);
+const TASK_WORDS = taskWords((childId) => CHATS.has(childId));
 
 function task(id: string, overrides: Partial<Task> = {}): Task {
     return {
@@ -38,7 +41,16 @@ test("a child's question is answered with agent_answer and its fields", () => {
     );
 });
 
-test('a wake ends with how to give a settled node more work in the same chat', () => {
+test('a wake says how to give a settled chat more work', () => {
     const prompt = wakePrompt([task('a')], TASK_WORDS);
-    expect(prompt).toEndWith('\n\ntask_new on one of these nodes gives it more work in the same chat, with what it already knows.');
+    expect(prompt).toEndWith('task_list with id a reads its result. task_new on this node gives it more work in the same chat, with what it already knows.');
+});
+
+test('a wake offers no task_new for a terminal or for an agent on another machine', () => {
+    expect(wakePrompt([task('shell')], TASK_WORDS)).not.toContain('task_new');
+    expect(wakePrompt([task('a', { machine: 'machine-b' })], TASK_WORDS)).not.toContain('task_new');
+
+    const mixed = wakePrompt([task('shell'), task('c')], TASK_WORDS);
+    expect(mixed).toContain('task_list with id shell reads its result.\n\n');
+    expect(mixed).toContain('task_list with id c reads its result. task_new on this node');
 });

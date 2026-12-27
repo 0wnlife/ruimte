@@ -5,7 +5,7 @@ import type { ChatManager } from '../chat/chat-manager.ts';
 import type { OutboxEntry, OutboxWork } from '../outbox/outbox.ts';
 import { parkedNote } from './parked-note.ts';
 import { terminalTasks, type TerminalTasks } from './terminal-tasks.ts';
-import { TASK_WORDS } from './words.ts';
+import { taskWords } from './words.ts';
 
 interface TaskWiringDeps {
     tasks: TaskStore;
@@ -17,6 +17,8 @@ interface TaskWiringDeps {
     entries(): readonly OutboxEntry[];
     remove(id: string): Promise<void>;
     titleFor(nodeId: string): string | null;
+    /* Whether an agent of a project is a chat and no terminal, also while its chat is not in memory. */
+    isChat(nodeId: string): boolean;
     madeBy(nodeId: string): string | null;
     /* `notBefore` is when the work is due; now without it. */
     enqueue(projectId: string, target: string, work: OutboxWork, notBefore?: number): Promise<void>;
@@ -61,7 +63,7 @@ export function wireTasks(deps: TaskWiringDeps): TaskWiring {
         // Deferred, so a row is never written into a parent from inside the broadcast of the child that settled it.
         changed: (task: Task) => queueMicrotask(() => deps.chats.core.syncTaskRow(task)),
         retryAt: deps.retryAt,
-        words: TASK_WORDS,
+        words: taskWords(deps.isChat),
         now: deps.now
     });
 
