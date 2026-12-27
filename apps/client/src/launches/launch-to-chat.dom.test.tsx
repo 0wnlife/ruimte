@@ -126,6 +126,18 @@ describe('a launch that failed', () => {
         expect(useChatChooser.getState().request?.offer.block).toBe('Launch "Web app", 2 lines\n```\nready\nlistening on 5210\n```');
     });
 
+    test.each(['', '\r\n  \r\n'])('says so when it wrote nothing, without an empty block', async (screen) => {
+        machine.answer('session.attach', () => ({ screen, cols: 80, rows: 24, exited: true }));
+        await report(FAILED);
+        await until(() => buttonWithText('Add to chat') !== null);
+        await clickOn(buttonWithText('Add to chat'));
+        await until(() => useChatChooser.getState().request !== null);
+
+        const { offer } = useChatChooser.getState().request!;
+        expect(offer.block).toBe('Launch "Web app", exit code 1 after 4 min, no output');
+        expect(offer.label).toBe('the exit code of Web app (no output)');
+    });
+
     test('says why when its output cannot be read', async () => {
         machine.answer('session.attach', () => {
             throw new TransportError('session-not-found', 'The session is gone');

@@ -13,8 +13,10 @@ import { sessionClientFor } from '@/workspace/connections';
 
 const FAILED_LINES = 80;
 
-/* A launch is no node, so a new chat works where it ran. `lines` says how much of the output `text` is. */
-function launchOffer(name: string, status: LaunchStatus, folder: string, text: string, lines: string): SelectionOffer {
+/* A launch is no node, so a new chat works where it ran. `linesOfText` says how much of the output `text` is. */
+function launchOffer(name: string, status: LaunchStatus, folder: string, text: string, linesOfText: string): SelectionOffer {
+    const silent = text.trim() === '';
+    const lines = silent ? i18next.t('launches:toChat.noOutput') : linesOfText;
     const origin =
         status.state === 'exited'
             ? i18next.t('launches:toChat.ended', {
@@ -26,8 +28,8 @@ function launchOffer(name: string, status: LaunchStatus, folder: string, text: s
             : i18next.t('launches:toChat.origin', { name, lines });
 
     return {
-        block: outsideBlock(origin, text, 'end'),
-        label: i18next.t('chat:selection.linesOf', { lines, name }),
+        block: silent ? origin : outsideBlock(origin, text, 'end'),
+        label: silent ? i18next.t('launches:toChat.silent', { name }) : i18next.t('chat:selection.linesOf', { lines, name }),
         source: { folder: status.worktree ?? folder }
     };
 }
