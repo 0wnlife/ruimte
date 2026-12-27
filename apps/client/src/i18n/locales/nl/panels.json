@@ -803,6 +803,19 @@
             "noFolder": "Er is geen project geopend.",
             "statusFailed": "Kon de status niet lezen."
         },
+        "origin": {
+            "deleted": "Deze chat is verwijderd.",
+            "elsewhere": "Deze chat staat niet in dit project.",
+            "from": "Van",
+            "fromChat": "Van {{chat}}",
+            "mergedFrom": "Gemerged vanuit {{branch}}.",
+            "notCertain": "Het is niet zeker dat deze chat schreef wat in de commit staat.",
+            "openedBy": "Geopend door {{chat}}.",
+            "possiblyFrom": "Mogelijk van",
+            "possiblyFromChat": "Mogelijk van {{chat}}",
+            "possiblyFromOne": "Mogelijk van een van deze",
+            "untitled": "Chat zonder titel"
+        },
         "phase": {
             "branch": "Branch wisselen",
             "commit": "Committen",

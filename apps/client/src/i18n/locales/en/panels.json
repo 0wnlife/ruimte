@@ -803,6 +803,19 @@
             "noFolder": "No project is open.",
             "statusFailed": "Could not read the status."
         },
+        "origin": {
+            "deleted": "This chat was deleted.",
+            "elsewhere": "This chat is not in this project.",
+            "from": "From",
+            "fromChat": "From {{chat}}",
+            "mergedFrom": "Merged from {{branch}}.",
+            "notCertain": "It is not certain that this chat wrote what is in the commit.",
+            "openedBy": "Opened by {{chat}}.",
+            "possiblyFrom": "Possibly from",
+            "possiblyFromChat": "Possibly from {{chat}}",
+            "possiblyFromOne": "Possibly from one of these",
+            "untitled": "Untitled chat"
+        },
         "phase": {
             "branch": "Switching branch",
             "commit": "Committing",

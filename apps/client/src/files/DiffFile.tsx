@@ -10,6 +10,7 @@ import { useEffect, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { perform } from '@/action-port/perform';
 import { useGitSignal } from '@/controllers/git-watch';
+import { CommitChats } from '@/editor-ai/CommitChats';
 import { ExtensionDiffViewer } from '@/extensions/ExtensionDiffViewer';
 import { pickedFile } from '@/files/commit-tree';
 import { CommitFileTree } from '@/files/CommitFileTree';
@@ -345,6 +346,7 @@ function CommitDiff({ tabKey, cwd, commit, base }: { tabKey: string; cwd: string
                                             <p className="mt-1 text-xs text-text-faint">
                                                 {meta === undefined ? commit : `${meta.author} · ${formatAge(meta.at * 1000, now)} · ${meta.shortHash}`}
                                             </p>
+                                            {meta !== undefined && <CommitChats cwd={cwd} hash={meta.hash} />}
                                         </>
                                     )}
                                 </div>

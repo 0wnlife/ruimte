@@ -4,7 +4,7 @@ import type { ProvenanceFileChat } from '@ruimte/contracts';
 import { Check, TriangleAlert } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { colorOfChat } from '@/editor-ai/agent-runs';
-import { ChatMark } from '@/editor-ai/ChatMark';
+import { ChatOriginMark } from '@/editor-ai/ChatMark';
 import type { ChatsSummary, StagedNote } from '@/git/changed-chats';
 import type { ChooserChat } from '@/language/chat-chooser';
 import { basenameOf } from '@/paths/file-path';
@@ -32,8 +32,6 @@ export function ChatMarks({ chats, byId, reachable }: ChatMarksProps) {
     const nameOf = useChatName(byId);
 
     return chats.map((chat) => {
-        const color = colorOfChat(chat.chatId);
-        const mark = <ChatMark provider={byId.get(chat.chatId)?.provider ?? chat.provider} color={color} size={chat.via === 'tool' ? 14 : 10} />;
         const who = t(chat.via === 'tool' ? 'git.chats.by' : 'git.chats.byPossibly', { chat: nameOf(chat.chatId) });
         const review =
             chat.pending === 0 ? t('git.chats.reviewed') : t('git.chats.changesToReview', { count: chat.pending, formatted: formatNumber(chat.pending) });
@@ -41,13 +39,11 @@ export function ChatMarks({ chats, byId, reachable }: ChatMarksProps) {
         return (
             <Tooltip key={chat.chatId} label={`${who}, ${review}`} name>
                 <span role="img" tabIndex={reachable ? 0 : -1} className="flex shrink-0 items-center gap-0.5 rounded-sm">
-                    {chat.via === 'tool' ? (
-                        mark
-                    ) : (
-                        <span className="grid size-4 place-items-center rounded-full border border-dashed" style={{ borderColor: `var(${color})` }}>
-                            {mark}
-                        </span>
-                    )}
+                    <ChatOriginMark
+                        provider={byId.get(chat.chatId)?.provider ?? chat.provider}
+                        color={colorOfChat(chat.chatId)}
+                        certain={chat.via === 'tool'}
+                    />
                     {chat.pending === 0 && <Icon icon={Check} size={12} className="text-text-muted" />}
                 </span>
             </Tooltip>
