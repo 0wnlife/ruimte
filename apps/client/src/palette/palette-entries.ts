@@ -49,6 +49,8 @@ export interface PaletteModeView<Row extends PaletteRow = PaletteRow> {
     back?(): void;
     leading?: ReactNode;
     trailing?: ReactNode;
+    /* A row of its own between the field and the list. */
+    filters?: ReactNode;
     empty?: ReactNode;
     status?: ReactNode;
     footer?: ReactNode;

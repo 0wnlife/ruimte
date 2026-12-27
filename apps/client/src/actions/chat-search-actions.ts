@@ -22,7 +22,7 @@ export function chatSearchActions(overrides: Partial<ChatSearchMachine> = {}): A
         const transport = connectedTo(machine.transport());
         const projectId = machine.projectId();
         if (projectId === null) {
-            throw new ActionRefusal('no-project', 'Open a project to search its chats.');
+            throw new ActionRefusal('no-project', 'Open a project to search it.');
         }
         return { transport, projectId };
     };
@@ -31,6 +31,10 @@ export function chatSearchActions(overrides: Partial<ChatSearchMachine> = {}): A
         'chat.search': async ({ query, searchId }) => {
             const { transport, projectId } = reach();
             return { output: await refusing(transport.request('chat.search', { projectId, query, searchId })) };
+        },
+        'project.search': async ({ query, kind, searchId }) => {
+            const { transport, projectId } = reach();
+            return { output: await refusing(transport.request('project.search', { projectId, query, kind, searchId })) };
         },
         'chat.external': async () => {
             const { transport, projectId } = reach();

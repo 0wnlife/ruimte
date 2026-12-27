@@ -12,7 +12,9 @@ import {
     ChatExternalResultSchema,
     ChatQueuedMessageSchema,
     ChatSearchResultSchema,
-    ChatSubagentStatusSchema
+    ChatSubagentStatusSchema,
+    ProjectSearchKindSchema,
+    ProjectSearchResultSchema
 } from '@ruimte/contracts';
 import { z } from 'zod';
 import {
@@ -63,6 +65,20 @@ export const SESSIONS_ACTIONS = {
             searchId: z.string().min(1).max(64).describe('Names the search, so a newer one can cancel it')
         }),
         output: ChatSearchResultSchema
+    },
+    'project.search': {
+        title: 'Search one kind of work of the project',
+        description:
+            'Finds a word in the chats, the work of agents, the plans, the Output or the commits of the project, one of them per call, newest first. Read only.',
+        effect: 'read',
+        domain: 'sessions',
+        actors: PERSON,
+        input: z.object({
+            query: z.string().min(1).max(256).describe('The text to find'),
+            kind: ProjectSearchKindSchema.describe('What to search'),
+            searchId: z.string().min(1).max(64).describe('Names the search, the same for every kind of it, so a newer one can cancel it')
+        }),
+        output: ProjectSearchResultSchema
     },
     'chat.external': {
         title: 'List CLI sessions started outside the app',
