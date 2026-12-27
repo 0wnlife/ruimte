@@ -11,8 +11,8 @@ import {
     type RequestType
 } from '@ruimte/contracts';
 import { act } from 'react';
-import { useChatChooser } from '@/chat-offer/chat-chooser';
 import { visibleRect } from '@/canvas-model/math';
+import { useChatChooser } from '@/chat-offer/chat-chooser';
 import { liveCanvas } from '@/state/canvas';
 import { currentEndpointId } from '@/state/current-endpoint';
 import { artifactTabKey, useFiles } from '@/state/files';
