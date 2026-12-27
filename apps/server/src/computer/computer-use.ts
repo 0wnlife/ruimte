@@ -767,7 +767,7 @@ export class ComputerUse {
         }
         const caller = await this.describe(callerId);
         const ask = { callerId, run, app, command, caller };
-        session.tag = { name: caller.nodeTitle, color: caller.color };
+        session.tag = { name: caller.nodeTitle ?? (caller.surface === 'chat' ? 'Chat' : 'Terminal'), color: caller.color };
         const acts = !READING.has(command);
         this.checkDesktop(generation);
 

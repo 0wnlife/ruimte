@@ -42,7 +42,8 @@ private let inkTable: [(color: String, ink: String)] = [
 }
 
 @Test func aSecondAgentWithTheSameNameIsNumbered() {
-    #expect(AgentTag.distinct(["Mail", "Notes", "Mail", "Mail"]) == ["Mail", "Notes", "Mail 2", "Mail 3"])
+    let tags = ["Mail", nil, "Mail", "Mail", nil].map { AgentTag(name: $0) }
+    #expect(AgentTag.names(of: tags, unnamed: "Agent") == ["Mail", "Agent", "Mail 2", "Mail 3", "Agent 2"])
 }
 
 @Test func aRequestWithoutNameOrColorKeepsTheTag() {

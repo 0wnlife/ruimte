@@ -18,20 +18,47 @@ struct ReachTests {
                 let image = try #require(PhantomSnapshot.render(size: CGSize(width: half * 2, height: half * 2), scale: 1) { stage in
                     stage.addSublayer(PhantomSnapshot.cursor(state, at: CGPoint(x: half, y: half), options: options))
                 })
-                #expect(farthest(in: image, from: half) <= PhantomCursor.reach, "\(state) at \(step)")
+                let far = farthest(in: image, from: half)
+                #expect(max(far.width, far.height) <= PhantomCursor.reach, "\(state) at \(step)")
             }
         }
     }
 
-    /// The largest horizontal or vertical distance of any painted pixel from the middle.
-    private func farthest(in image: CGImage, from middle: CGFloat) -> CGFloat {
+    @MainActor
+    @Test(arguments: [false, true], [false, true])
+    func theLongestNameStaysInTheRoomOnEverySide(left: Bool, above: Bool) throws {
+        let half: CGFloat = 250
+        let image = try #require(PhantomSnapshot.render(size: CGSize(width: half * 2, height: half * 2), scale: 1) { stage in
+            let cursor = PhantomCursor()
+            cursor.wear("A name that is a good deal longer than the label has room for", color: .standard)
+            cursor.label.place(NameLabel.Placement(left: left, above: above))
+            cursor.layer.position = CGPoint(x: half, y: half)
+            stage.addSublayer(cursor.layer)
+            #expect(cursor.label.width == OverlayStyle.Label.maxWidth)
+        })
+        let far = farthest(in: image, from: half)
+        #expect(far.width <= PhantomCursor.room.width)
+        #expect(far.height <= PhantomCursor.room.height)
+    }
+
+    @Test func theNameTurnsAtTheEdgesOfTheScreen() {
+        let screen = CGRect(x: -1000, y: 0, width: 1000, height: 800)
+        #expect(NameLabel.Placement.of(width: 90, at: CGPoint(x: -500, y: 400), in: screen) == NameLabel.Placement())
+        #expect(NameLabel.Placement.of(width: 90, at: CGPoint(x: -50, y: 400), in: screen) == NameLabel.Placement(left: true))
+        #expect(NameLabel.Placement.of(width: 90, at: CGPoint(x: -500, y: 780), in: screen) == NameLabel.Placement(above: true))
+        #expect(NameLabel.Placement.of(width: 90, at: CGPoint(x: -5, y: 795), in: screen) == NameLabel.Placement(left: true, above: true))
+    }
+
+    /// The largest horizontal and vertical distance of any painted pixel from the middle.
+    private func farthest(in image: CGImage, from middle: CGFloat) -> CGSize {
         guard let data = image.dataProvider?.data, let bytes = CFDataGetBytePtr(data) else {
-            return .infinity
+            return CGSize(width: CGFloat.infinity, height: .infinity)
         }
-        var result: CGFloat = 0
+        var result = CGSize.zero
         for y in 0..<image.height {
             for x in 0..<image.width where bytes[y * image.bytesPerRow + x * 4 + 3] > 0 {
-                result = max(result, abs(CGFloat(x) + 0.5 - middle) + 0.5, abs(CGFloat(y) + 0.5 - middle) + 0.5)
+                result.width = max(result.width, abs(CGFloat(x) + 0.5 - middle) + 0.5)
+                result.height = max(result.height, abs(CGFloat(y) + 0.5 - middle) + 0.5)
             }
         }
         return result

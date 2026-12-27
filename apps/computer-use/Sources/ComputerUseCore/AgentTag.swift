@@ -10,10 +10,11 @@ public struct AgentTag: Equatable, Sendable {
         self.color = color
     }
 
-    /// The names as they show side by side: a second agent with a name another already has gets a number behind it.
-    public static func distinct(_ names: [String]) -> [String] {
+    /// The names of several agents side by side: a second one with a name another already has gets a number behind it.
+    public static func names(of tags: [AgentTag], unnamed: String) -> [String] {
         var seen: [String: Int] = [:]
-        return names.map { name in
+        return tags.map { tag in
+            let name = tag.name ?? unnamed
             let count = (seen[name] ?? 0) + 1
             seen[name] = count
             return count == 1 ? name : "\(name) \(count)"

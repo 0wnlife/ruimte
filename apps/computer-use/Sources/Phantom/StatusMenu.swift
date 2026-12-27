@@ -129,7 +129,7 @@ public final class StatusMenu: NSObject, NSMenuDelegate {
             addControls(of: first, to: menu, keys: keys)
             return
         }
-        for (content, name) in zip(contents, AgentTag.distinct(contents.map { $0.tag.name ?? config.agent })) {
+        for (content, name) in zip(contents, AgentTag.names(of: contents.map(\.tag), unnamed: config.agent)) {
             let row = NSMenuItem(title: name, action: nil, keyEquivalent: "")
             row.subtitle = Self.line(of: content)
             row.image = MenuBarLook.projectDot(content.tag.color)

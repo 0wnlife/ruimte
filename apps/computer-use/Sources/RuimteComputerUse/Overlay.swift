@@ -104,6 +104,11 @@ final class Overlay {
         config = fresh
     }
 
+    /// The name at the cursor, in the color of the project.
+    func wear(_ name: String?) {
+        cursor.wear(name, color: tag.color)
+    }
+
     var refusal: AgentError? {
         control.refusal
     }

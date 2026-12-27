@@ -237,7 +237,7 @@ In an AppKit trial on December 18, 2026, the sample app's counter advanced throu
 
 ### The look
 
-`Sources/Phantom` holds the look (`OverlayStyle.swift`, `PhantomForms.swift`, `PhantomLook.swift`, `Motion.swift`), after 8a and 9a of the design. The cursor is graphite with a white rim on every ground, and color appears only in its signs. Every form is an outline of 160 points, so any two morph point by point. The cursor travels on an arc that bows up the screen, and a longer way takes longer (`PhantomTravel`); under Reduce Motion it jumps. `cu render` draws it offscreen without a grant or screen:
+`Sources/Phantom` holds the look (`OverlayStyle.swift`, `PhantomForms.swift`, `PhantomLook.swift`, `Motion.swift`), after 8a and 9a of the design. The cursor is graphite with a white rim on every ground, and color appears only in its signs. Every form is an outline of 160 points, so any two morph point by point. The cursor travels on an arc that bows up the screen, and a longer way takes longer (`PhantomTravel`); under Reduce Motion it jumps. With two or more agents at work each cursor wears the name of its chat below it, on the color of the project (`NameLabel`); the words on it are white or nearly black, by the rule of the client's `accent-contrast.ts`. Near an edge of the screen the label turns to the other side. `cu render` draws it offscreen without a grant or screen:
 
 ```sh
 cu render sheet --theme both --scale all --out /tmp/phantom   # the forms and every state

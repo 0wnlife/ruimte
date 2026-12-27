@@ -91,6 +91,15 @@ final class CursorWindow: NSObject {
         cursor.show(state, scene: scene, motion: motion, animated: animated && isShown)
     }
 
+    func wear(_ name: String?, color: ProjectColor) {
+        cursor.wear(name, color: color)
+        if isShown {
+            // A label made just now is not at the scale of the screen yet.
+            Layers.setScale(stage, window.backingScaleFactor)
+            place()
+        }
+    }
+
     func replayClick(scene: PhantomScene, motion: MotionHost) {
         cursor.replayClick(scene: scene, motion: motion)
     }
@@ -145,13 +154,27 @@ final class CursorWindow: NSObject {
             return
         }
         let center = Geometry.cocoa(fromGlobal: point)
-        let origin = CGPoint(x: center.x - PhantomCursor.reach, y: center.y - PhantomCursor.reach)
+        let room = PhantomCursor.room
+        let origin = CGPoint(x: center.x - room.width, y: center.y - room.height)
         if window.frame.origin != origin {
             window.setFrameOrigin(origin)
         }
         if stage.contentsScale != window.backingScaleFactor {
             Layers.setScale(stage, window.backingScaleFactor)
         }
+        placeLabel(at: point)
+    }
+
+    private func placeLabel(at point: CGPoint) {
+        guard let frame = Geometry.screen(containingGlobal: point)?.frame else {
+            return
+        }
+        let corner = Geometry.global(fromCocoa: CGPoint(x: frame.minX, y: frame.maxY))
+        let next = NameLabel.Placement.of(width: cursor.label.width, at: point, in: CGRect(origin: corner, size: frame.size))
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        cursor.label.place(next)
+        CATransaction.commit()
     }
 
     private func hide() {
@@ -161,8 +184,8 @@ final class CursorWindow: NSObject {
     }
 
     private func makeWindow() -> NSWindow {
-        let reach = PhantomCursor.reach
-        let frame = CGRect(x: 0, y: 0, width: reach * 2, height: reach * 2)
+        let room = PhantomCursor.room
+        let frame = CGRect(x: 0, y: 0, width: room.width * 2, height: room.height * 2)
         let window = NSWindow(contentRect: frame, styleMask: .borderless, backing: .buffered, defer: false)
         window.isOpaque = false
         window.backgroundColor = .clear
@@ -180,7 +203,7 @@ final class CursorWindow: NSObject {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         stage.frame = frame
-        cursor.layer.position = CGPoint(x: reach, y: reach)
+        cursor.layer.position = CGPoint(x: room.width, y: room.height)
         root.layer?.addSublayer(stage)
         CATransaction.commit()
         return window

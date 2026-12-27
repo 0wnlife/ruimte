@@ -62,6 +62,10 @@ final class SessionBar {
             menu.hide()
             return
         }
+        // With one agent there is nobody to tell it from.
+        for (session, name) in zip(sessions, AgentTag.names(of: sessions.map(\.content.tag), unnamed: config.agent)) {
+            session.overlay.wear(sessions.count > 1 ? name : nil)
+        }
         let keys = hotkeys.registered
         menu.show(sessions.map(\.content), keys: StatusMenu.Keys(pause: keys.contains(.togglePause), stop: keys.contains(.stop)), config: config)
     }
