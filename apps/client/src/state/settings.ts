@@ -17,7 +17,7 @@ import {
     type WorktreeMergeStrategy
 } from '@ruimte/contracts';
 import type { UpdateTrack } from '@ruimte/desktop-bridge';
-import { DEFAULT_STUN_SERVER } from '@ruimte/pulsar';
+import { DEFAULT_STUN_SERVER, FORMER_STUN_SERVER } from '@ruimte/pulsar';
 import { bundledThemesInfo } from 'shiki/themes';
 import { z } from 'zod';
 import { create } from 'zustand';
@@ -488,6 +488,11 @@ function measuresFrom(
     };
 }
 
+/* Every save writes all settings, so a stored former default is nobody's choice and follows the new one. */
+function stunServersFrom(stored: unknown): string {
+    return typeof stored === 'string' && stored !== FORMER_STUN_SERVER ? stored : DEFAULT_SETTINGS.directStunServers;
+}
+
 function settingsOf(state: Settings): Settings {
     return Object.fromEntries(Object.keys(DEFAULT_SETTINGS).map((key) => [key, state[key as keyof Settings]])) as unknown as Settings;
 }
@@ -581,7 +586,7 @@ export function settingsFrom(stored: Partial<Settings>): Settings {
         captureLastKind: stored.captureLastKind === 'screenshot' ? 'screenshot' : 'video',
         worktreeMergeStrategy:
             WORKTREE_MERGE_STRATEGIES.find((strategy) => strategy === stored.worktreeMergeStrategy) ?? DEFAULT_SETTINGS.worktreeMergeStrategy,
-        directStunServers: typeof stored.directStunServers === 'string' ? stored.directStunServers : DEFAULT_SETTINGS.directStunServers,
+        directStunServers: stunServersFrom(stored.directStunServers),
         language: languageFrom(stored.language),
         formatRegion: formatRegionFrom(stored.formatRegion),
         onboardingSeen: stored.onboardingSeen === true,

@@ -303,8 +303,9 @@ describe('the code font size', () => {
 });
 
 describe('the STUN servers of a direct connection', () => {
-    test('start on the coturn Ruimte runs, and leave the value under the old key behind', () => {
-        expect(iceServersFrom(DEFAULT_STUN_SERVER)).toEqual([{ urls: ['stun:turn.ruimte.app:3478'] }]);
+    test('start on the default, also when the default before it is stored, and leave the value under the old key behind', () => {
+        expect(iceServersFrom(settingsFrom({}).directStunServers)).toEqual([{ urls: ['stun:stun.cloudflare.com:3478'] }]);
+        expect(settingsFrom({ directStunServers: 'stun:turn.ruimte.app:3478' }).directStunServers).toBe(DEFAULT_STUN_SERVER);
         const stored = { directStunServer: 'stun:stun.example.com:19302' } as Partial<Parameters<typeof settingsFrom>[0]>;
         expect(settingsFrom(stored).directStunServers).toBe(DEFAULT_STUN_SERVER);
     });

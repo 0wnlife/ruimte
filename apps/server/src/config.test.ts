@@ -20,8 +20,8 @@ describe('forgetInheritedSession', () => {
 });
 
 describe('parseServerArgs', () => {
-    test('asks the coturn Ruimte runs for STUN unless --stun or --no-stun says otherwise', () => {
-        expect(parseServerArgs([], {}).stun).toEqual(['stun:turn.ruimte.app:3478']);
+    test('asks the default server for STUN unless --stun or --no-stun says otherwise', () => {
+        expect(parseServerArgs([], {}).stun).toEqual(['stun:stun.cloudflare.com:3478']);
         expect(parseServerArgs(['--stun', 'stun:a.example.com:3478'], {}).stun).toEqual(['stun:a.example.com:3478']);
         expect(parseServerArgs(['--no-stun'], {}).stun).toEqual([]);
     });

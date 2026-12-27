@@ -412,7 +412,7 @@ final class AppRuntime {
                     signaling: MachineSignaling(
                         machineID: machine.id, machineKey: machine.publicKey, signer: key, lan: lan, brokerURL: broker,
                         sockets: sockets),
-                    iceServers: [.object(["urls": .string("stun:turn.ruimte.app:3478")])], relayOnly: relayOnly,
+                    iceServers: [.object(["urls": .string("stun:stun.cloudflare.com:3478")])], relayOnly: relayOnly,
                     onCellular: connections.usesCellular, access: access, events: authenticatedEvents,
                     lanFailed: { lanDoors.skip(machineID: machine.id) })
             })
