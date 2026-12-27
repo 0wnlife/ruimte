@@ -158,6 +158,10 @@ See [Launches in a worktree](/docs/guide/launches#launches-in-a-worktree) for th
 
 ## Issues and pull requests
 
+When the branch of a repository or a worktree has a pull request on GitHub, the Git panel shows its number, whether it is a draft, open, merged or closed, and how its checks went. Click it for the checks by name and the open review comments, or choose **Open pull request** to go to GitHub in your browser.
+
+Next to a check that failed, **Add to chat** puts the end of its log in the draft of a chat. It does the same for a review comment, with its file and line. You read the draft and send it yourself.
+
 When a repository of the project has its `origin` on GitHub, agents can read its issues, its pull requests and the logs of failing checks. They read through the GitHub CLI (`gh`) on the machine, signed in as you, so they see what you see. Ruimte runs `gh` and never reads its token. If `gh` is not installed or not signed in, the agent says so. Run `gh auth login` on the machine to fix it.
 
 | An agent can | How it names what it reads |

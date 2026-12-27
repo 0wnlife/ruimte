@@ -27,21 +27,28 @@ function reloadPagesAt(endpointId: string, origin: string): void {
  */
 export function startPageReload(): () => void {
     return useLaunches.subscribe((state, before) => {
-        for (const [key, statuses] of Object.entries(state.statuses)) {
-            const previous = before.statuses[key];
+        reloadStarted(state.statuses, before.statuses);
+        reloadStarted(state.worktreeRuns, before.worktreeRuns);
+    });
+}
 
-            if (statuses === previous) {
-                continue;
-            }
+type Runs = ReturnType<typeof useLaunches.getState>['statuses'];
 
-            for (const status of Object.values(statuses)) {
-                const last = previous?.[status.launchId];
-                const origin = status.state === 'running' && status.url !== null ? originOf(status.url) : null;
+function reloadStarted(now: Runs, before: Runs): void {
+    for (const [key, runs] of Object.entries(now)) {
+        const previous = before[key];
 
-                if (origin !== null && (last?.state !== 'running' || last.startedAt !== status.startedAt)) {
-                    reloadPagesAt(splitKey(key).endpointId, origin);
-                }
+        if (runs === previous) {
+            continue;
+        }
+
+        for (const [run, status] of Object.entries(runs)) {
+            const last = previous?.[run];
+            const origin = status.state === 'running' && status.url !== null ? originOf(status.url) : null;
+
+            if (origin !== null && (last?.state !== 'running' || last.startedAt !== status.startedAt)) {
+                reloadPagesAt(splitKey(key).endpointId, origin);
             }
         }
-    });
+    }
 }

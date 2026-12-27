@@ -17,7 +17,15 @@ import { useTranslation } from 'react-i18next';
 import { useShallow } from 'zustand/react/shallow';
 import { ignoreRefusal, perform } from '@/action-port/perform';
 import { useChatsById } from '@/chat-offer/chat-chooser';
-import { assumeStaged, useGitCheckouts, useProjectRepos, visibleRepos, withoutNestedCheckouts, type GitCheckoutRef } from '@/controllers/git-repos';
+import {
+    assumeStaged,
+    useGitCheckouts,
+    useProjectRepos,
+    visibleRepos,
+    withoutNestedCheckouts,
+    type GitCheckout,
+    type GitCheckoutRef
+} from '@/controllers/git-repos';
 import { useProjectNodes, useWorktrees, useWorktreeSets, worktreeLists } from '@/controllers/worktrees';
 import { SlotRow } from '@/extensions/SlotSurfaces';
 import { fullRefName, showBranchCompare } from '@/files/branch-compare';
@@ -31,10 +39,12 @@ import { CommitLog, type LogSource } from '@/git/CommitLog';
 import { startDiffDrag, type DraggedDiff } from '@/git/diff-drag';
 import { GitChoice, GitDiverged, WorkingAgentsNote, type Choice } from '@/git/GitDialogs';
 import { GitFileList, type GitWork } from '@/git/GitFileList';
+import { PullRequestButton, PullRequestsUnreachable } from '@/git/PullRequest';
 import { PushMenu } from '@/git/PushMenu';
+import { useBranchChanges, type ShownCheckout } from '@/git/use-branch-changes';
 import { useChangedChats } from '@/git/use-changed-chats';
 import { useGitActions, type ActionOutcome, type ManyJob } from '@/git/use-git-actions';
-import { useWorktreeEntries } from '@/git/worktree-entries';
+import { useWorktreeEntries, type WorktreeEntry } from '@/git/worktree-entries';
 import { WorktreeHead } from '@/git/WorktreeHead';
 import { WorktreeList, type WorktreeActions } from '@/git/WorktreeList';
 import { basenameOf } from '@/paths/file-path';
@@ -57,7 +67,7 @@ import { useTransportStatus } from '@/transport/status';
 import { useTransport } from '@/workspace/context';
 import { popStashStep, pushButton, pushable, pushEntries, type CommitCandidate } from '@/worktree-rules/git-actions';
 import { worktreeBase, worktreeDiffTab } from '@/worktree-rules/worktree-rows';
-import { withoutSetMembers } from '@/worktree-rules/worktree-sets';
+import { memberWorktree, withoutSetMembers } from '@/worktree-rules/worktree-sets';
 import { conflictsDialog, worktreeMergeDialog, worktreeRemovalDialog, worktreeSetMergeDialog, worktreeSetRemovalDialog } from '@/worktrees/dialogs';
 import { useWorktreeInspection } from '@/worktrees/use-worktree-inspection';
 import { WorktreeInspectDialog } from '@/worktrees/WorktreeMenu';
@@ -94,6 +104,18 @@ function groupsOfKeys(keys: readonly string[]): BoundGroup[] {
 
 function filesOf(work: readonly GitWork[]): GitFile[] {
     return work.flatMap((step) => step.files);
+}
+
+function shownCheckout({ path, status }: GitCheckout): ShownCheckout {
+    return { cwd: path, branch: status?.branch ?? null };
+}
+
+/* Every checkout the worktrees hold, one for each repository of a set; a folder that is gone has none. */
+function checkoutsOf(entries: readonly WorktreeEntry[]): ShownCheckout[] {
+    return entries
+        .flatMap(({ worktree, set }) => (set === null ? [worktree] : set.members.map((member) => memberWorktree(set, member))))
+        .filter((one) => one.missing !== true)
+        .map((one) => ({ cwd: one.path, branch: one.branch }));
 }
 
 /*
@@ -543,6 +565,12 @@ export function GitPanel() {
             .finally(() => setBusy(false));
     };
 
+    const inside = worktree === null ? null : (entries.find((entry) => entry.worktree.path === worktree.cwd) ?? null);
+    /* A folder without a repository has nothing to make a worktree of. */
+    const offersWorktrees = repos.length + entries.length > 0;
+    const showsWorktrees = offersWorktrees && listMode === 'worktrees';
+    const pullRequests = useBranchChanges(showsWorktrees ? checkoutsOf(entries) : inside !== null ? checkoutsOf([inside]) : checkouts.map(shownCheckout));
+
     if (folder === null) {
         return <PanelEmpty icon={Folder}>{t('git.panel.noFolder')}</PanelEmpty>;
     }
@@ -554,16 +582,13 @@ export function GitPanel() {
     const several = targets.filter((entry) => entry.kind !== 'worktree').length > 1;
     /* The repository the worktrees were made from: the one the project folder itself is. */
     const folderRepo = repos.find((repo) => repo.path === folder)?.label ?? basenameOf(folder);
-    const inside = worktree === null ? null : (entries.find((entry) => entry.worktree.path === worktree.cwd) ?? null);
-    /* A folder without a repository has nothing to make a worktree of. */
-    const offersWorktrees = repos.length + entries.length > 0;
-    const showsWorktrees = offersWorktrees && listMode === 'worktrees';
     const mergeable = several ? [] : withoutSetMembers(worktrees, sets).filter((entry) => entry.missing !== true);
 
     const refreshAll = (): void => {
         void refresh();
         reloadRepos();
         worktreeLists.reload(endpointId, folder);
+        pullRequests.ask(false);
     };
 
     const worktreeActions: WorktreeActions = {
@@ -715,11 +740,13 @@ export function GitPanel() {
                     />
                 </div>
             )}
+            <PullRequestsUnreachable reason={pullRequests.unreachable} onRetry={() => pullRequests.ask(true)} />
             {showsWorktrees ? (
                 <WorktreeList
                     entries={entries}
                     repo={several ? folderRepo : null}
                     disabled={busy || !connected}
+                    pullRequests={pullRequests}
                     actions={worktreeActions}
                     {...(mergeable.length > 1 ? { onMergeAll: () => worktreeMergeDialog.set({ folder, paths: mergeable.map((entry) => entry.path) }) } : {})}
                 />
@@ -732,9 +759,24 @@ export function GitPanel() {
                             tooltip={followedNode === null ? inside.worktree.path : t('git.follow.label', { node: followedNode.title || followedNode.kind })}
                             following={followedNode !== null}
                             disabled={busy || !connected}
+                            pullRequests={pullRequests}
                             actions={worktreeActions}
                         />
                     )}
+                    {/* The head of a worktree has it already. */}
+                    {inside === null &&
+                        checkouts.map((checkout) => {
+                            const change = pullRequests.of(shownCheckout(checkout));
+
+                            return change === null ? null : (
+                                <div key={checkout.path} className="flex shrink-0 items-center gap-2 border-b border-border px-3 py-1.5 text-xs">
+                                    {named && <span className="shrink-0 text-text-muted">{checkout.label}</span>}
+                                    <div className="flex min-w-0 grow">
+                                        <PullRequestButton change={change} cwd={checkout.path} detailed />
+                                    </div>
+                                </div>
+                            );
+                        })}
                     {failures.map((checkout) => (
                         <FormError key={checkout.path} className="border-b border-border px-3 py-2">
                             {named ? `${checkout.label}: ${checkout.failure}` : checkout.failure}

@@ -194,6 +194,15 @@ describe('the launch tools', () => {
         expect(calls).toEqual(['start tests for chat-1']);
     });
 
+    test('names the port the run gets in the worktree of the agent, on a card of its chat and in a refusal', async () => {
+        const held = [{ launchId: 'tests', command: 'bun test', cwd: '/trees/fix', env: { PORT: '5199' }, worktreePort: { port: 4310, variable: 'PORT' } }];
+        startResult = { outcome: 'held', held, requestId: 'card-1', card: 'yours' };
+        expect(await call('launch_control', { action: 'start', launch: 'tests' })).toContain('held\ttests\tbun test\t/trees/fix\tPORT=4310');
+
+        startResult = { outcome: 'held', held };
+        expect(await call('launch_control', { action: 'start', launch: 'tests' })).toContain('held\ttests\tbun test\t/trees/fix\tPORT=4310');
+    });
+
     test('a chat that joins a card under another chat hears where it stands, and how its own last card ended', async () => {
         startResult = {
             outcome: 'held',

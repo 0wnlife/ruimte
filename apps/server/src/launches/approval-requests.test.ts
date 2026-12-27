@@ -42,7 +42,7 @@ function held(launchId: string, chatId: string | null, overrides: Partial<HeldSt
     const launch = launches.get(launchId)!;
     const members = launch.launch.kind === 'group' ? (launch.launch.launches ?? []).map((id) => launches.get(id)!) : [launch];
 
-    return { projectId: launch.projectId, launchId, name: launch.launch.name, restart: false, chatId, place: null, members, ...overrides };
+    return { projectId: launch.projectId, launchId, name: launch.launch.name, restart: false, chatId, place: null, port: null, members, ...overrides };
 }
 
 /* The launches as they stand in the project folder, or in a worktree of it. */
@@ -132,6 +132,16 @@ describe('a card for a start in a worktree', () => {
         ]);
         expect(await cards.approve(fix)).toMatchObject({ accepted: true });
         expect(starts.map(({ launchId, options }) => [launchId, options.place])).toEqual([['dev', FIX]]);
+    });
+
+    test('shows the port of its worktree, and the new one when the start comes again after that moved', () => {
+        const ask = (port: number): string | null => cards.held({ ...heldIn(FIX, 'dev', 'chat-1'), port: { port, variable: 'PORT' } });
+        const first = ask(4310);
+        expect(cards.list()[0]?.held).toMatchObject([{ worktreePort: { port: 4310, variable: 'PORT' } }]);
+
+        expect(ask(4311)).toBe(first);
+        expect(cards.list()).toHaveLength(1);
+        expect(cards.list()[0]?.held).toMatchObject([{ worktreePort: { port: 4311, variable: 'PORT' } }]);
     });
 
     test('goes and wakes its chat once the launch is approved for the worktrees elsewhere', async () => {

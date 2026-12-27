@@ -1,4 +1,5 @@
 import { describe, expect, test } from 'bun:test';
+import { join } from 'node:path';
 import { isWithin } from '@adecore/utils/path';
 import type { GitRepo, WorktreeSet } from '@ruimte/contracts';
 import { counterpartOf, worktreePlaceOf, type PlaceCheckouts } from './worktree-place.ts';
@@ -27,15 +28,15 @@ describe('a worktree beside its project', () => {
         const place = (await worktreePlaceOf(checkouts, '/repo/apps/web', '/wt/fix/apps/web'))!;
 
         expect(place.path).toBe('/wt/fix');
-        expect(await counterpartOf(place, '/repo/apps/web/data/app.db')).toBe('/wt/fix/apps/web/data/app.db');
+        expect(await counterpartOf(place, '/repo/apps/web/data/app.db')).toBe(join('/wt/fix/apps/web/data/app.db'));
         expect(await counterpartOf(place, '/elsewhere/app.db')).toBeNull();
     });
 
     test('finds a path of a repository in a worktree set, and one beside it', async () => {
         const place = (await worktreePlaceOf(checkouts, '/work', '/sets/fix/api'))!;
 
-        expect(await counterpartOf(place, '/work/api/app.db')).toBe('/sets/fix/api/app.db');
-        expect(await counterpartOf(place, '/work/notes.db')).toBe('/sets/fix/notes.db');
+        expect(await counterpartOf(place, '/work/api/app.db')).toBe(join('/sets/fix/api/app.db'));
+        expect(await counterpartOf(place, '/work/notes.db')).toBe(join('/sets/fix/notes.db'));
     });
 
     test('is nothing in a main checkout, outside git or for another repository', async () => {

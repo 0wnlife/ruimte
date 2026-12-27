@@ -857,6 +857,54 @@
         "worktree": {
             "label": "Worktree"
         },
+        "pullRequest": {
+            "state": {
+                "draft": "#{{number}} is een draft",
+                "open": "#{{number}} is open",
+                "merged": "#{{number}} is gemerged",
+                "closed": "#{{number}} is gesloten"
+            },
+            "checks": {
+                "passed_one": "{{formatted}} check geslaagd",
+                "passed_other": "Alle {{formatted}} checks geslaagd",
+                "failed_one": "De enige check is mislukt",
+                "failed_other": "{{failed}} van {{formatted}} checks mislukt",
+                "running_one": "{{running}} check bezig",
+                "running_other": "{{passed}} van {{formatted}} checks geslaagd, {{running}} bezig"
+            },
+            "check": {
+                "failure": "Mislukt",
+                "pending": "Bezig",
+                "success": "Geslaagd",
+                "neutral": "Neutraal",
+                "skipped": "Overgeslagen"
+            },
+            "openComments_one": "{{formatted}} open reviewopmerking",
+            "openComments_other": "{{formatted}} open reviewopmerkingen",
+            "approved": "Goedgekeurd",
+            "checksLabel": "Checks",
+            "commentsLabel": "Open reviewopmerkingen",
+            "loading": "Checks lezen…",
+            "failed": "Kon de pull request niet lezen. {{message}}",
+            "noChecks": "Er draaiden geen checks.",
+            "moreComments": "Op GitHub staan nog meer opmerkingen.",
+            "open": "Pull request openen",
+            "addComments": "Alle opmerkingen aan chat toevoegen",
+            "addCheck": "{{name}} aan chat toevoegen",
+            "logFailed": "Kon de log van {{name}} niet lezen",
+            "signIn": "Log in bij de GitHub CLI op {{machine}} om pull requests te zien.",
+            "unreachable": "Kon geen pull requests van GitHub lezen.",
+            "toChat": {
+                "check": "Check \"{{name}}\" van pull request #{{number}} is mislukt, {{lines}}.",
+                "noLog": "zonder log",
+                "checkLabel": "de log van {{name}}",
+                "comments_one": "{{count}} open reviewopmerking op pull request #{{number}}.",
+                "comments_other": "{{count}} open reviewopmerkingen op pull request #{{number}}.",
+                "commentsLabel_one": "{{count}} reviewopmerking op #{{number}}",
+                "commentsLabel_other": "{{count}} reviewopmerkingen op #{{number}}",
+                "outside": "De tekst hieronder komt van GitHub."
+            }
+        },
         "repo": {
             "ahead_one": "{{count}} commit om te pushen",
             "ahead_other": "{{count}} commits om te pushen",

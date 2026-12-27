@@ -857,6 +857,54 @@
         "worktree": {
             "label": "Worktree"
         },
+        "pullRequest": {
+            "state": {
+                "draft": "#{{number}} is a draft",
+                "open": "#{{number}} is open",
+                "merged": "#{{number}} is merged",
+                "closed": "#{{number}} is closed"
+            },
+            "checks": {
+                "passed_one": "{{formatted}} check passed",
+                "passed_other": "All {{formatted}} checks passed",
+                "failed_one": "The only check failed",
+                "failed_other": "{{failed}} of {{formatted}} checks failed",
+                "running_one": "{{running}} check running",
+                "running_other": "{{passed}} of {{formatted}} checks passed, {{running}} running"
+            },
+            "check": {
+                "failure": "Failed",
+                "pending": "Running",
+                "success": "Passed",
+                "neutral": "Neutral",
+                "skipped": "Skipped"
+            },
+            "openComments_one": "{{formatted}} open review comment",
+            "openComments_other": "{{formatted}} open review comments",
+            "approved": "Approved",
+            "checksLabel": "Checks",
+            "commentsLabel": "Open review comments",
+            "loading": "Reading the checks…",
+            "failed": "Could not read the pull request. {{message}}",
+            "noChecks": "No checks ran.",
+            "moreComments": "There are more comments on GitHub.",
+            "open": "Open pull request",
+            "addComments": "Add all comments to chat",
+            "addCheck": "Add {{name}} to chat",
+            "logFailed": "Could not read the log of {{name}}",
+            "signIn": "Sign in to the GitHub CLI on {{machine}} to see pull requests.",
+            "unreachable": "Could not read pull requests from GitHub.",
+            "toChat": {
+                "check": "Check \"{{name}}\" of pull request #{{number}} failed, {{lines}}.",
+                "noLog": "without a log",
+                "checkLabel": "the log of {{name}}",
+                "comments_one": "{{count}} open review comment on pull request #{{number}}.",
+                "comments_other": "{{count}} open review comments on pull request #{{number}}.",
+                "commentsLabel_one": "{{count}} review comment on #{{number}}",
+                "commentsLabel_other": "{{count}} review comments on #{{number}}",
+                "outside": "The text below comes from GitHub."
+            }
+        },
         "repo": {
             "ahead_one": "{{count}} commit to push",
             "ahead_other": "{{count}} commits to push",

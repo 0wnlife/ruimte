@@ -1,4 +1,4 @@
-import type { LaunchConfigEntry } from '@ruimte/contracts';
+import { launchAddressOf, type LaunchConfigEntry } from '@ruimte/contracts';
 import type { LaunchView } from '@/launches/model';
 
 export function originOf(url: string): string | null {
@@ -9,10 +9,11 @@ export function originOf(url: string): string | null {
 
 /* The launches that serve a page, in the order of the menu. */
 export function launchesWithAddress(views: ReadonlyMap<string, LaunchView>, launches: readonly LaunchConfigEntry[]): { view: LaunchView; url: string }[] {
-    return launches.flatMap(({ id, url }) => {
-        const view = views.get(id);
+    return launches.flatMap((launch) => {
+        const view = views.get(launch.id);
+        const url = launchAddressOf(launch);
 
-        return view !== undefined && url !== undefined && originOf(url) !== null ? [{ view, url: url.trim() }] : [];
+        return view !== undefined && url !== null && originOf(url) !== null ? [{ view, url }] : [];
     });
 }
 

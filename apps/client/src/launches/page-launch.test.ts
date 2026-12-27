@@ -19,6 +19,16 @@ test('only a launch with a web address serves a page', () => {
     expect(launchesWithAddress(views(), LAUNCHES).map(({ view }) => view.launch.id)).toEqual(['web', 'spare']);
 });
 
+test('an address that names a variable is the one the launch runs at, with the private environment first', () => {
+    const web = { ...launch('web', 'http://localhost:$PORT'), env: { PORT: '5199' } };
+    const own = { ...web, id: 'own', overlay: { env: { PORT: '6000' } } };
+    const launches = [web, own, launch('unset', 'http://localhost:$PORT')];
+    const found = launchViews({ rev: 1, launches, approved: [] }, {});
+
+    expect(launchesWithAddress(found, launches).map(({ url }) => url)).toEqual(['http://localhost:5199', 'http://localhost:6000']);
+    expect(launchServing(found, launches, 'http://localhost:6000/orders')?.launch.id).toBe('own');
+});
+
 test('a page belongs to a launch by its origin, and to the one that runs when two share it', () => {
     const at = (url: string, running?: string[]) => launchServing(views(running), LAUNCHES, url)?.launch.id;
 

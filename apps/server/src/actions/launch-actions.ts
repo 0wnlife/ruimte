@@ -1,7 +1,15 @@
 import { ToolRefusal } from '@adecore/agents/context';
 import { isWithin } from '@adecore/utils/path';
 import type { ActionActor, ActionHandlers, ActionInput } from '@ruimte/actions';
-import { freeSlug, isSecretReference, type LaunchConfig, type LaunchConfigEntry, type LaunchConfigKind, type LaunchConfigOverlay } from '@ruimte/contracts';
+import {
+    freeSlug,
+    isSecretReference,
+    type LaunchConfig,
+    type LaunchConfigEntry,
+    type LaunchConfigKind,
+    type LaunchConfigOverlay,
+    type LaunchHeld
+} from '@ruimte/contracts';
 import { field, orNote } from '../agent-calls/host.ts';
 import { callerWorktree } from '../agent-calls/worktree.ts';
 import { MAX_SCREEN_LINES, lastLines } from '../context/context-store.ts';
@@ -102,6 +110,13 @@ async function outsideWorktree(
     return real.every((folder) => isWithin(root, folder)) ? {} : { outsideWorktree: worktree };
 }
 
+/* A launch that waits on a person as an agent reads it, with the port of its worktree where the run gets one. */
+export function heldLine({ launchId, command, cwd, worktreePort }: Pick<LaunchHeld, 'launchId' | 'command' | 'cwd' | 'worktreePort'>): string {
+    const port = worktreePort === undefined ? '' : `\t${field(worktreePort.variable)}=${worktreePort.port}`;
+
+    return `held\t${field(launchId)}\t${field(command)}\t${field(cwd)}${port}`;
+}
+
 async function started(context: ServerActionContext, actor: ActionActor, wanted: string, restart: boolean) {
     const host = launchHostOf(context);
     const { projectId } = context.place;
@@ -111,7 +126,12 @@ async function started(context: ServerActionContext, actor: ActionActor, wanted:
     const result = await host.start(projectId, launch.launchId, restart, chatId, place);
     const own = { launchId: launch.launchId, name: launch.name, kind: launch.kind, members: launch.members };
     if (result.outcome === 'held') {
-        const held = (result.held ?? []).map(({ launchId, command, cwd }) => ({ launchId, command, cwd }));
+        const held = (result.held ?? []).map(({ launchId, command, cwd, worktreePort }) => ({
+            launchId,
+            command,
+            cwd,
+            ...(worktreePort === undefined ? {} : { worktreePort })
+        }));
         const previous = result.previous === undefined ? {} : { previous: unheardNote(launch.name, result.previous) };
         // A chat hears the person's answer, so its call is done once the card stands, as a merge's or a tunnel's is.
         if (chatId !== null && result.requestId !== undefined) {
@@ -130,7 +150,7 @@ async function started(context: ServerActionContext, actor: ActionActor, wanted:
         throw new ToolRefusal(
             'launch-held',
             `${launch.name} runs ${place === null ? '' : 'in your worktree '}only once a person approves it on this machine as it stands now; ${where}`,
-            held.map((entry) => `held\t${field(entry.launchId)}\t${field(entry.command)}\t${field(entry.cwd)}`)
+            held.map(heldLine)
         );
     }
     if (result.outcome === 'busy' && result.busy) {

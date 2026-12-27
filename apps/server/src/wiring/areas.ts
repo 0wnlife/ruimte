@@ -24,6 +24,7 @@ import { editorAssistArea } from '../handlers/editor-assist.ts';
 import { extensionsArea } from '../handlers/extensions.ts';
 import { fsArea } from '../handlers/fs.ts';
 import { gitArea } from '../handlers/git.ts';
+import { hostArea } from '../handlers/host.ts';
 import { languageArea } from '../handlers/language.ts';
 import { launchesArea } from '../handlers/launches.ts';
 import { mergeProposalsArea } from '../handlers/merge-proposals.ts';
@@ -136,6 +137,7 @@ export function daemonAreas(input: AreaInput, later: AreaLater): Area[] {
         skillArea({ skills: () => agents.skills.list() }),
         activityArea({ activity: work.activity }),
         gitArea(gitDeps(input)),
+        hostArea({ changes: input.git.shownChanges, machineHome: machine.machineHome, folderOf: (projectId) => store.index.folderOf(projectId) }),
         mergeProposalsArea({ proposals: input.git.mergeProposals }),
         agentWorkLifecycle(work, stores.outbox),
         agentsLifecycle(agents),

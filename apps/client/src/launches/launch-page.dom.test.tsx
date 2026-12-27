@@ -164,3 +164,11 @@ test('a launch that failed says so with its exit code, and one at another addres
     expect(everything()).toContain('The server refused the connection');
     expect(buttonNamed('Show output')).toBeNull();
 });
+
+test('a page of a worktree loads again once the launch runs there', async () => {
+    await open('http://localhost:4310');
+    await refuse('http://localhost:4310');
+    await act(async () => machine.emit('launch.worktreeStatus', { ...RUNNING, url: 'http://localhost:4310', port: 4310, worktree: '/worktrees/checkout' }));
+
+    expect(reloads).toBe(1);
+});

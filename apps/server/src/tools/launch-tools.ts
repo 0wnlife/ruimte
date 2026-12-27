@@ -1,5 +1,6 @@
 import type { ActionOutput } from '@ruimte/actions';
 import { z } from 'zod';
+import { heldLine } from '../actions/launch-actions.ts';
 import { field, orNote, requiredField } from '../agent-calls/host.ts';
 import { defineActionTool, runAction } from './action-tool.ts';
 import { TAIL_INPUT, defineTool, defineToolkit } from './tool.ts';
@@ -113,7 +114,7 @@ function startedLines(word: string, output: ActionOutput<'launch.start'>): strin
 
         return [
             `waiting\t${field(output.launchId)}\t${field(output.name)}`,
-            ...waiting.held.map((held) => `held\t${field(held.launchId)}\t${field(held.command)}\t${field(held.cwd)}`),
+            ...waiting.held.map(heldLine),
             ...outsideLines(output.outsideWorktree, output.members.length === 0 ? 'This launch runs' : ONE_OF_THESE),
             ...(waiting.previous === undefined ? [] : [`note\t${field(waiting.previous)}`]),
             `note\tNothing started: ${WHERE_THE_CARD_STANDS[waiting.card]}. Their answer wakes you, and a yes starts it; do not ask again meanwhile. A task you were given settles when your turn ends, so say in its result that this launch waits. A card goes after an hour unanswered or with a restart of this machine, which wakes nobody; launch_control then says how it ended, or asks anew`

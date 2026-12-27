@@ -95,7 +95,7 @@ describe('a launch that failed', () => {
         await until(() => useChatChooser.getState().request !== null);
 
         expectLastLines();
-        expect(useChatChooser.getState().request?.offer.source.folder).toBe('/worktrees/checkout');
+        expect(useChatChooser.getState().request?.offer.source).toEqual({ folder: '/worktrees/checkout' });
         expect(machine.requests('session.attach')).toEqual([{ sessionId: 'launch-web-checkout', follow: true }]);
     });
 

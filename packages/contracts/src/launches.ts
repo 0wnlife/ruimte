@@ -184,7 +184,9 @@ export const LaunchHeldSchema = z.object({
     // The variables it would run with, which the approval covers as well; absent when it sets none.
     env: LaunchConfigEnvSchema.optional(),
     // The launch's name; absent from a daemon before the approval cards.
-    name: z.string().optional()
+    name: z.string().optional(),
+    // The port the worktree gives the run, over `env` where that sets the same variable. Only shown: the approval does not cover it.
+    worktreePort: z.object({ port: z.number().int(), variable: z.string() }).optional()
 });
 export type LaunchHeld = z.infer<typeof LaunchHeldSchema>;
 

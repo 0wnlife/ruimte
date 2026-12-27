@@ -323,6 +323,7 @@
     "git.worktreePortSave",
     "git.worktreeSetRemove",
     "git.worktreeSets",
+    "host.branches",
     "host.change",
     "host.changes",
     "host.checkLog",
