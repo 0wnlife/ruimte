@@ -13,7 +13,7 @@ export const metadata = { title: 'Needs you' };
 
 - **Node and tab headers.** A terminal or chat that waits reads **Needs you**.
 - **The sidebar.** **Needs you**, above the views, lists what waits, oldest first. To include your other open projects, turn on Settings, General, Needs you across projects.
-- **The dock.** Under a canvas, the dock counts what waits and what works.
+- **The dock.** Under a canvas, the dock counts what waits, what works, and what failed or finished while you were away.
 - **The canvas.** Questions and approvals of the canvas's agents stack above the dock. Step through them, fold them, or click a title to go to its node.
 
 Answer a chat's request right in its card. For a terminal agent, the card has **Go to terminal**, since you answer in the terminal.
@@ -23,8 +23,23 @@ Answer a chat's request right in its card. For a terminal agent, the card has **
 | Shortcut | Action |
 | --- | --- |
 | <Shortcut keys="Mod+Alt+P" /> | Go to the next node that needs you, in any view, oldest first |
-| <Shortcut keys="Mod+Alt+Shift+P" /> | Open the attention queue: what waits, and turns that finished while you were away |
+| <Shortcut keys="Mod+Alt+Shift+P" /> | Open the attention queue |
 | <Shortcut keys="Mod+Shift+P" /> | Move the keyboard to the questions and approvals on the canvas |
+
+## The attention queue
+
+The queue lists the agents of the project under these headings:
+
+| Heading | What stands there |
+| --- | --- |
+| Needs you | An agent with a question or an approval |
+| Failed | An agent whose last turn ended on an error. It stays until its next turn |
+| Silent | A process that gives no sign of life |
+| Paused | An agent that stopped on a limit, with the time it goes on when Ruimte knows it |
+| Working | An agent in the middle of a turn |
+| Finished | A turn that ended while you were away |
+
+The sidebar and the header of a chat mark a failed or paused chat too. A turn you stop yourself does not count as failed.
 
 ## Snooze an agent
 

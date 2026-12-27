@@ -10,6 +10,7 @@ import { waitsThroughChild } from '@/state/delegation';
 import { useDocument } from '@/state/document';
 import { nodesInSight, seenNodes } from '@/state/in-sight';
 import { endpointKey, endpointOfNode, splitKey } from '@/state/keys';
+import { nodeStop } from '@/state/node-stop';
 import { awaitsRead, keepsTurns, seePushNotifications, subscribePushAttention, unreadOnMachines } from '@/state/push-attention';
 import { nodeStatus, useSessions, type SessionsByKey, type StatusOf } from '@/state/sessions';
 import { snoozeOf, useSnoozes, type Snoozes } from '@/state/snooze';
@@ -68,6 +69,10 @@ interface AttentionGroups {
     snoozed: string[];
     /* Nodes with an agent in the middle of a turn. Never a shell somebody left attached. */
     working: string[];
+    /* Nodes whose last turn ended on an error, seen or not. One that left work running stands under `working` too. */
+    failed: string[];
+    /* Nodes that stand still on a limit, seen or not, and under `working` too when they left work running. */
+    paused: string[];
     finished: string[];
 }
 
@@ -80,13 +85,13 @@ export function groupAttention(
     snoozes: Snoozes,
     tasks: Readonly<Record<string, TasksById>> = {}
 ): AttentionGroups {
-    const groups: AttentionGroups = { needsYou: [], snoozed: [], working: [], finished: [] };
+    const groups: AttentionGroups = { needsYou: [], snoozed: [], working: [], failed: [], paused: [], finished: [] };
     const counted = new Set(nodes.map((node) => node.id));
     for (const node of nodes) {
         const machine = endpointOfNode(node, endpointId);
         // A hidden child agent stands in no view, so its parent waits on the person in its place.
-        const waits =
-            nodeStatus(node, sessions, chats, endpointId) === 'needs-you' || waitsThroughChild(node.id, tasks[machine], sessions, chats, machine, counted);
+        const status = nodeStatus(node, sessions, chats, endpointId);
+        const waits = status === 'needs-you' || waitsThroughChild(node.id, tasks[machine], sessions, chats, machine, counted);
         if (waits) {
             if (snoozeOf(snoozes, machine, node.id) !== null) {
                 groups.snoozed.push(node.id);
@@ -95,11 +100,20 @@ export function groupAttention(
             }
             continue;
         }
-        if (nodeWorking(node, sessions, chats, endpointId)) {
+        const stop = nodeStop(node, chats, endpointId);
+        const working = nodeWorking(node, sessions, chats, endpointId);
+        const ended = !working && isUnseen(unseen, machine, node.id);
+
+        if (working) {
             groups.working.push(node.id);
-            continue;
         }
-        if (isUnseen(unseen, machine, node.id)) {
+
+        // A terminal, and a chat of an older machine, says no more than its status, so its error counts until somebody looked.
+        if (stop?.state === 'failed' || (stop === null && ended && status === 'error')) {
+            groups.failed.push(node.id);
+        } else if (stop?.state === 'paused') {
+            groups.paused.push(node.id);
+        } else if (ended) {
             groups.finished.push(node.id);
         }
     }

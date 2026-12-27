@@ -396,6 +396,7 @@ export const START_SCREEN_MODULES: readonly string[] = [
     'state/node-activity.ts',
     'state/node-endpoint.ts',
     'state/node-size.ts',
+    'state/node-stop.ts',
     'state/other-windows.ts',
     'state/palette-presets.ts',
     'state/palette.ts',

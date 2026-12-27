@@ -1,17 +1,20 @@
 import { ChatScopeContext } from '@adecore/agents-react';
 import { useChats } from '@adecore/agents-react/state';
-import { Button, Dialog, Icon, IconButton, Pill, ScrollArea } from '@adecore/ui';
+import { Button, Dialog, Icon, IconButton, Pill, ScrollArea, Tooltip } from '@adecore/ui';
 import { formatNumber, useFormatLocale } from '@adecore/ui/format';
 import { isHiddenChatView } from '@ruimte/contracts';
-import { Check, CircleAlert, X } from 'lucide-react';
+import { Check, TriangleAlert, X } from 'lucide-react';
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { useTranslation } from 'react-i18next';
 import { WaitingPrompt } from '@/attention/NeedsYouCard';
 import { revealNode } from '@/project/views';
+import { nodeWork } from '@/state/agent-work';
 import { groupAttention, useAttention } from '@/state/attention';
 import { useEndpointId } from '@/state/current-endpoint';
 import { useDocument } from '@/state/document';
 import { endpointKey, endpointOfNode } from '@/state/keys';
+import { nodeStop, type NodeStop } from '@/state/node-stop';
+import { useProcessWarnings } from '@/state/processes';
 import { useProject } from '@/state/project';
 import { nodeProvider, nodeStatus, useSessions } from '@/state/sessions';
 import { useSnoozes } from '@/state/snooze';
@@ -22,9 +25,12 @@ import { bringPromptToFront } from '@/surface/canvas/prompt-stack';
 import type { SidebarNode } from '@/surface/sidebar-rows';
 import { useMediaQuery } from '@/surface/useMediaQuery';
 import { chatScopeOf } from '@/workspace/chat-scope';
+import { BackgroundMark } from './BackgroundMark';
 import { useCardWaits } from './card-waits';
 import { closeAttentionQueue, useAttentionQueue } from './queue';
+import { StopMark } from './StopMark';
 import { WaitLabel } from './WaitLabel';
+import { WorkingMark } from './WorkingMark';
 
 function QueueGroup({ label, count, children }: { label: string; count: number; children: ReactNode }) {
     return (
@@ -35,6 +41,21 @@ function QueueGroup({ label, count, children }: { label: string; count: number; 
             </p>
             {children}
         </>
+    );
+}
+
+/* A terminal, or a chat of an older machine, whose status is all that says it failed. */
+const STATUS_ERROR: NodeStop = { state: 'failed', kind: 'error' };
+
+function SilentMark() {
+    const { t } = useTranslation('shell');
+
+    return (
+        <Tooltip label={t('attention.silentTurn')}>
+            <span role="img" aria-label={t('attention.silentTurn')} className="inline-flex shrink-0 text-status-needs-you">
+                <Icon icon={TriangleAlert} size={12} />
+            </span>
+        </Tooltip>
     );
 }
 
@@ -58,6 +79,7 @@ function QueueBody({
     const tasks = useTasks((state) => state.byEndpoint);
     const since = useWaitingSince((state) => state.byKey);
     const cardWaits = useCardWaits();
+    const warnings = useProcessWarnings((state) => state.byEndpoint);
     const [selected, setSelected] = useState<string | null>(null);
     const [answered, setAnswered] = useState<string | null>(null);
     const views = useDocument((state) => state.views);
@@ -71,16 +93,24 @@ function QueueBody({
 
     const groups = groupAttention(nodes, sessions, chats, endpointId, unseen, snoozes, tasks);
     const waiting = new Set(groups.needsYou);
-    const finished = new Set(groups.finished);
     const details = new Map(nodes.map((node) => [node.id, waitDetailsOf(node, sessions, chats, since, endpointId, cardWaits)]));
     const asks = nodes.filter((node) => waiting.has(node.id)).sort((before, next) => compareWaits(details.get(before.id), details.get(next.id)));
-    const completed = nodes
-        .filter((node) => finished.has(node.id))
-        .sort(
-            (before, next) =>
-                Number(nodeStatus(next, sessions, chats, endpointId) === 'error') - Number(nodeStatus(before, sessions, chats, endpointId) === 'error')
-        );
-    const entries = [...asks, ...completed];
+    const isSilent = (node: ProjectNodeRef): boolean =>
+        (warnings[endpointOfNode(node, endpointId)] ?? []).some((alert) => alert.kind === 'silent' && alert.nodeId === node.id);
+    const among = (ids: readonly string[]): ProjectNodeRef[] => nodes.filter((node) => ids.includes(node.id));
+    const stopped = new Set([...groups.failed, ...groups.paused]);
+    const working = among(groups.working).filter((node) => !stopped.has(node.id));
+    // The most urgent first, and every node in one group only.
+    const sections = [
+        { key: 'waiting', nodes: asks },
+        { key: 'failed', nodes: among(groups.failed) },
+        { key: 'silent', nodes: working.filter(isSilent) },
+        { key: 'paused', nodes: among(groups.paused) },
+        { key: 'working', nodes: working.filter((node) => !isSilent(node)) },
+        { key: 'finished', nodes: among(groups.finished) }
+    ] as const;
+    const left = asks.length + groups.failed.length + groups.finished.length;
+    const entries = sections.flatMap((section) => section.nodes);
     const active = entries.find((node) => node.id === selected) ?? entries[0] ?? null;
     const machine = active === null ? endpointId : endpointOfNode(active, endpointId);
     const hidden = active !== null && views.some((view) => view.id === active.id && isHiddenChatView(view));
@@ -123,9 +153,31 @@ function QueueBody({
         }
     };
 
-    const row = (node: ProjectNodeRef, waits: boolean) => {
-        const failed = nodeStatus(node, sessions, chats, endpointId) === 'error';
+    const markOf = (node: ProjectNodeRef, section: (typeof sections)[number]['key']): ReactNode => {
+        switch (section) {
+            case 'waiting':
+                return <WaitLabel detail={details.get(node.id)} />;
+            case 'failed':
+            case 'paused':
+                return <StopMark stop={nodeStop(node, chats, endpointId) ?? STATUS_ERROR} />;
+            case 'silent':
+                return <SilentMark />;
+            case 'working': {
+                const work = nodeWork(node, sessions, chats, endpointId, tasks[endpointOfNode(node, endpointId)]);
+                const chat = { chatId: node.kind === 'terminal' ? undefined : node.id, endpointId: endpointOfNode(node, endpointId) };
 
+                return work === 'background' ? <BackgroundMark {...chat} /> : <WorkingMark plain delegating={work === 'delegating'} {...chat} />;
+            }
+            case 'finished':
+                return (
+                    <Pill size="sm" tone="muted" icon={<Icon icon={Check} size={12} />}>
+                        <span className="sr-only">{t('attention.finished')}</span>
+                    </Pill>
+                );
+        }
+    };
+
+    const row = (node: ProjectNodeRef, section: (typeof sections)[number]['key']) => {
         return (
             <Button
                 key={node.id}
@@ -149,13 +201,7 @@ function QueueBody({
                 }}
             >
                 <span className="line-clamp-2 min-w-0 grow break-words">{node.title}</span>
-                {waits ? (
-                    <WaitLabel detail={details.get(node.id)} />
-                ) : (
-                    <Pill size="sm" tone={failed ? 'error' : 'muted'} icon={<Icon icon={failed ? CircleAlert : Check} size={12} />}>
-                        <span className="sr-only">{t(failed ? 'attention.error' : 'attention.finished')}</span>
-                    </Pill>
-                )}
+                {markOf(node, section)}
             </Button>
         );
     };
@@ -172,20 +218,19 @@ function QueueBody({
     return (
         <>
             <Dialog.Description className="px-5 pb-4">
-                {t('attention.projectLeft', { project: projectName, count: formatNumber(entries.length) })}
+                {left === 0
+                    ? t('attention.project', { project: projectName })
+                    : t('attention.projectLeft', { project: projectName, count: formatNumber(left) })}
             </Dialog.Description>
             <div className="grid min-h-0 grow border-t border-border md:h-[28rem] md:grid-cols-[18rem_minmax(0,1fr)]">
                 <ScrollArea className={`max-h-60 border-border md:max-h-none md:border-r ${selected === null ? '' : 'hidden md:flex'}`} viewportClassName="p-2">
-                    {asks.length > 0 && (
-                        <QueueGroup label={t('attention.waiting')} count={asks.length}>
-                            {asks.map((node) => row(node, true))}
-                        </QueueGroup>
-                    )}
-                    {completed.length > 0 && (
-                        <QueueGroup label={t('attention.finishedUnseen')} count={completed.length}>
-                            {completed.map((node) => row(node, false))}
-                        </QueueGroup>
-                    )}
+                    {sections
+                        .filter((section) => section.nodes.length > 0)
+                        .map((section) => (
+                            <QueueGroup key={section.key} label={t(`attention.${section.key}`)} count={section.nodes.length}>
+                                {section.nodes.map((node) => row(node, section.key))}
+                            </QueueGroup>
+                        ))}
                     {answered !== null && (
                         <p role="status" className="px-3 py-2 text-xs text-text-muted">
                             {t('attention.answered', { title: answered })}
