@@ -7,6 +7,8 @@ import { ChevronDown, ChevronRight, CircleCheck, CircleX, FolderX, GitFork, Lock
 import { useTranslation } from 'react-i18next';
 import { WaitLabel } from '@/attention/WaitLabel';
 import { WorkingMark } from '@/attention/WorkingMark';
+import { PullRequestButton } from '@/git/PullRequest';
+import type { BranchChanges } from '@/git/use-branch-changes';
 import { WORKTREE_GROUPS, type WorktreeEntry } from '@/git/worktree-entries';
 import { focusChat } from '@/plan/plan-actions';
 import { useGit } from '@/state/git';
@@ -37,13 +39,14 @@ interface WorktreeListProps {
     repo: string | null;
     /* While something runs or the machine is out of reach: the list stays to be read, and nothing on it can be asked. */
     disabled: boolean;
+    pullRequests: BranchChanges;
     actions: WorktreeActions;
     /* Absent where there is nothing to merge in one go. */
     onMergeAll?: () => void;
 }
 
 /* Every worktree of the project, what waits on a person first. */
-export function WorktreeList({ entries, repo, disabled, actions, onMergeAll }: WorktreeListProps) {
+export function WorktreeList({ entries, repo, disabled, pullRequests, actions, onMergeAll }: WorktreeListProps) {
     const { t } = useTranslation('panels');
     const folded = useGit((state) => state.foldedWorktreeGroups);
 
@@ -92,6 +95,7 @@ export function WorktreeList({ entries, repo, disabled, actions, onMergeAll }: W
                                         repo={repo}
                                         compact={group === 'working' && entries.length >= BUSY_FROM}
                                         disabled={disabled}
+                                        pullRequests={pullRequests}
                                         actions={actions}
                                     />
                                 ))}
@@ -117,10 +121,11 @@ interface WorktreeRowProps {
     /* One line: the title, the size and the status. */
     compact: boolean;
     disabled: boolean;
+    pullRequests: BranchChanges;
     actions: WorktreeActions;
 }
 
-function WorktreeRow({ entry, repo, compact, disabled, actions }: WorktreeRowProps) {
+function WorktreeRow({ entry, repo, compact, disabled, pullRequests, actions }: WorktreeRowProps) {
     const { t } = useTranslation('panels');
     const { worktree, set, title, agent } = entry;
     const missing = worktree.missing === true;
@@ -143,6 +148,7 @@ function WorktreeRow({ entry, repo, compact, disabled, actions }: WorktreeRowPro
                         {title}
                     </button>
                     {worktree.locked === true && <Icon icon={Lock} size={12} className="shrink-0 text-text-muted" />}
+                    {compact && set === null && <WorktreePullRequest worktree={worktree} pullRequests={pullRequests} />}
                     {compact && <WorktreeSizeMark worktree={worktree} />}
                     <WorktreeStatus entry={entry} />
                 </div>
@@ -153,6 +159,7 @@ function WorktreeRow({ entry, repo, compact, disabled, actions }: WorktreeRowPro
                             <span className={clsx('min-w-0 grow truncate', agent !== null && 'font-mono')}>
                                 {agent === null ? t('worktree.list.noAgentHere') : worktree.branch}
                             </span>
+                            {set === null && <WorktreePullRequest worktree={worktree} pullRequests={pullRequests} />}
                             {set === null ? <WorktreeSizeMark worktree={worktree} /> : <span>{t('git.branchMenu.chipRepos', { count: members.length })}</span>}
                         </div>
                         {set !== null &&
@@ -165,6 +172,7 @@ function WorktreeRow({ entry, repo, compact, disabled, actions }: WorktreeRowPro
                                         <span className="min-w-0 grow">
                                             {one.missing === true ? t('worktree.menu.folderMissing') : one.tests && <WorktreeTestsLine tests={one.tests} />}
                                         </span>
+                                        <WorktreePullRequest worktree={one} pullRequests={pullRequests} />
                                         <WorktreeSizeMark worktree={one} />
                                     </div>
                                 );
@@ -185,6 +193,13 @@ function WorktreeRow({ entry, repo, compact, disabled, actions }: WorktreeRowPro
             <RowActions entry={entry} disabled={disabled} actions={actions} />
         </div>
     );
+}
+
+/* Stands on the line of the branch and not on the last one, which the actions of the row cover. */
+function WorktreePullRequest({ worktree, pullRequests }: { worktree: Worktree; pullRequests: BranchChanges }) {
+    const change = pullRequests.of({ cwd: worktree.path, branch: worktree.branch });
+
+    return change === null ? null : <PullRequestButton change={change} cwd={worktree.path} />;
 }
 
 /* The CLI of the agent, or that no agent works here. */

@@ -2,6 +2,8 @@ import { Button, Icon, Tooltip } from '@adecore/ui';
 import { LocateFixed } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { useAgentChats } from '@/chat-offer/chat-chooser';
+import { PullRequestButton } from '@/git/PullRequest';
+import type { BranchChanges } from '@/git/use-branch-changes';
 import type { WorktreeEntry } from '@/git/worktree-entries';
 import { MergeButton, WorktreeMark, WorktreeStatus, type WorktreeActions } from '@/git/WorktreeList';
 import { WorktreePortLine } from '@/git/WorktreePortLine';
@@ -19,15 +21,17 @@ interface WorktreeHeadProps {
     /* True while the selection put the panel here, which the head marks. */
     following: boolean;
     disabled: boolean;
+    pullRequests: BranchChanges;
     actions: WorktreeActions;
 }
 
 /* The top of the panel inside a worktree: whose work it is, how much there is, how the tests went and what can be done with it. */
-export function WorktreeHead({ entry, repo, tooltip, following, disabled, actions }: WorktreeHeadProps) {
+export function WorktreeHead({ entry, repo, tooltip, following, disabled, pullRequests, actions }: WorktreeHeadProps) {
     const { t } = useTranslation(['panels', 'canvas']);
     const { worktree, set, agent, title } = entry;
     const opener = useAgentChats().find((candidate) => candidate.id === agent?.id)?.opener ?? null;
-    const parts = set === null ? [{ label: null, one: worktree }] : set.members.map((member) => ({ label: member.label, one: memberWorktree(set, member) }));
+    const members = set === null ? [{ label: null, one: worktree }] : set.members.map((member) => ({ label: member.label, one: memberWorktree(set, member) }));
+    const parts = members.map((part) => ({ ...part, change: pullRequests.of({ cwd: part.one.path, branch: part.one.branch }) }));
 
     return (
         <section aria-label={t('git.worktree.label')} className="flex shrink-0 flex-col gap-1.5 border-b border-border px-3 py-2 text-xs text-text-muted">
@@ -50,7 +54,7 @@ export function WorktreeHead({ entry, repo, tooltip, following, disabled, action
                     </Button>
                 </div>
             )}
-            {parts.map(({ label, one }) => (
+            {parts.map(({ label, one, change }) => (
                 <div key={one.path} className="flex min-w-0 flex-col gap-1">
                     {(label !== null || one.size !== undefined) && (
                         <div className="flex min-w-0 items-center gap-2">
@@ -60,6 +64,7 @@ export function WorktreeHead({ entry, repo, tooltip, following, disabled, action
                         </div>
                     )}
                     {one.tests !== undefined && <WorktreeTestsLine tests={one.tests} detailed />}
+                    {change !== null && <PullRequestButton change={change} cwd={one.path} detailed />}
                     {one.port !== undefined && one.missing !== true && <WorktreePortLine path={one.path} port={one.port} />}
                 </div>
             ))}
