@@ -23,6 +23,7 @@ import type { WorktreeTestStore } from '../git/worktree-tests.ts';
 import type { Worktrees } from '../git/worktrees.ts';
 import { GitHubProvider } from '../hosts/providers/github/github-provider.ts';
 import { HostRegistry } from '../hosts/registry.ts';
+import { ShownChanges } from '../hosts/shown-changes.ts';
 import { AddedFolders } from '../projects/added-folders.ts';
 import type { PeerLinks } from '../projects/peer-links.ts';
 import type { AgentWorkBundle } from './agent-work.ts';
@@ -59,6 +60,8 @@ export interface GitBundle {
     checkpoints: Checkpoints;
     /* The code hosts the checkouts' remotes are on, read through the person's own CLIs. */
     hosts: HostRegistry;
+    /* The changes on them a person looks at. */
+    shownChanges: ShownChanges;
 }
 
 export function wireGit(
@@ -158,6 +161,7 @@ export function wireGit(
         workingIn: (checkouts) => agentsWorkingIn(everyone, checkouts),
         bundles,
         checkpoints: agents.checkpoints,
-        hosts
+        hosts,
+        shownChanges: new ShownChanges(hosts, () => seams.clock.now())
     };
 }

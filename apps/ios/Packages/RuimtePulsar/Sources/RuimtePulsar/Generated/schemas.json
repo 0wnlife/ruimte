@@ -54816,6 +54816,148 @@
       "sets"
     ]
   },
+  "request.host.branches.payload": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+      "cwds": {
+        "minItems": 1,
+        "maxItems": 200,
+        "type": "array",
+        "items": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "retry": {
+        "type": "boolean"
+      }
+    },
+    "required": [
+      "cwds"
+    ]
+  },
+  "request.host.branches.result": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+      "branches": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "properties": {
+            "cwd": {
+              "type": "string"
+            },
+            "change": {
+              "type": "object",
+              "properties": {
+                "ref": {
+                  "type": "string",
+                  "minLength": 3,
+                  "maxLength": 512
+                },
+                "number": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991
+                },
+                "title": {
+                  "type": "string",
+                  "maxLength": 1024
+                },
+                "state": {
+                  "type": "string",
+                  "x-open-enum": [
+                    "open",
+                    "closed",
+                    "merged"
+                  ]
+                },
+                "draft": {
+                  "type": "boolean"
+                },
+                "url": {
+                  "type": "string",
+                  "maxLength": 2048
+                },
+                "review": {
+                  "type": "string",
+                  "maxLength": 64
+                },
+                "checks": {
+                  "type": "object",
+                  "properties": {
+                    "pending": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 9007199254740991
+                    },
+                    "success": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 9007199254740991
+                    },
+                    "failure": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 9007199254740991
+                    },
+                    "neutral": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 9007199254740991
+                    },
+                    "skipped": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 9007199254740991
+                    }
+                  },
+                  "required": [
+                    "pending",
+                    "success",
+                    "failure",
+                    "neutral",
+                    "skipped"
+                  ]
+                },
+                "openThreads": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991
+                }
+              },
+              "required": [
+                "ref",
+                "number",
+                "title",
+                "state",
+                "draft",
+                "url",
+                "checks",
+                "openThreads"
+              ]
+            }
+          },
+          "required": [
+            "cwd"
+          ]
+        }
+      },
+      "unreachable": {
+        "type": "string",
+        "x-open-enum": [
+          "gh-missing",
+          "gh-unauthenticated",
+          "gh-failed"
+        ]
+      }
+    },
+    "required": [
+      "branches"
+    ]
+  },
   "request.host.change.payload": {
     "$schema": "https://json-schema.org/draft/2020-12/schema",
     "type": "object",
@@ -55244,6 +55386,11 @@
         "maxLength": 512
       },
       "check": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 512
+      },
+      "workflow": {
         "type": "string",
         "minLength": 1,
         "maxLength": 512

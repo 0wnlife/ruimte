@@ -1,6 +1,7 @@
 import { isRecord } from '@adecore/utils/record';
 import {
     HOST_LIMITS,
+    type HostBranchChange,
     type HostChange,
     type HostChangeSummary,
     type HostCheck,
@@ -240,6 +241,36 @@ export function changeOf(value: unknown, locator: string, threads: HostThread[],
     };
 }
 
+/* One aliased part of what a query asked of a repository. */
+export function repositoryField(value: unknown, key: string): Json {
+    return object(object(object(object(value).data).repository)[key]);
+}
+
+/* A pull request of a query that counts its checks by state instead of naming them. */
+export function branchChangeOf(view: Json, locator: string): HostBranchChange {
+    const checks = { pending: 0, success: 0, failure: 0, neutral: 0, skipped: 0 };
+    const rollup = object(object(object(list(object(view.commits).nodes)[0]).commit).statusCheckRollup);
+    const contexts = object(rollup.contexts);
+    const review = text(view.reviewDecision).toLowerCase();
+    const number = count(view.number);
+
+    for (const entry of [...list(contexts.checkRunCountsByState), ...list(contexts.statusContextCountsByState)].map(object)) {
+        checks[checkState('', text(entry.state))] += count(entry.count);
+    }
+
+    return {
+        ref: githubRef(locator, number),
+        number,
+        title: capped(view.title, HOST_LIMITS.title),
+        state: stateOf(text(view.state), false),
+        draft: view.isDraft === true,
+        url: text(view.url),
+        ...(review === '' ? {} : { review }),
+        checks,
+        openThreads: list(object(view.reviewThreads).nodes).filter((thread) => object(thread).isResolved !== true).length
+    };
+}
+
 /* The unresolved review threads of one page of `reviewThreads`, and the cursor of the next page while there is one. */
 export function threadPageOf(value: unknown): { threads: HostThread[]; next: string | null } {
     const threads = object(object(object(object(object(value).data).repository).pullRequest).reviewThreads);
@@ -261,7 +292,7 @@ export function threadPageOf(value: unknown): { threads: HostThread[]; next: str
 }
 
 /* A change `gh pr list --head` found for a branch, with the commit its head is at. */
-interface BranchChange {
+export interface BranchChange {
     number: number;
     open: boolean;
     head: string;
