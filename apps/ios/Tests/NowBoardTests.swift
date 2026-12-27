@@ -386,6 +386,14 @@ final class NowBoardTests: XCTestCase {
             ]).decoded(as: SecretRequest.self))
     }
 
+    private func launch(_ id: String, at createdAt: Double) throws -> LaunchApproval {
+        try JSONValue.object([
+            "requestId": .string(id), "projectId": .string("app"), "launchId": .string("dev"),
+            "name": .string("Dev server"), "held": .array([]), "restart": .bool(false), "changed": .bool(false),
+            "createdAt": .number(createdAt), "expiresAt": .number(createdAt + 600),
+        ]).decoded(as: LaunchApproval.self)
+    }
+
     func testTheOldestOfARequestAndACardIsShownAndTheOtherWaitsBehindIt() throws {
         let request = try question("r", at: 5)
         let projects = [
@@ -421,6 +429,27 @@ final class NowBoardTests: XCTestCase {
         let own = try secret("own", chat: "lead", at: 2)
         XCTAssertEqual(shown(["hidden": [child]])?.cards, [child])
         XCTAssertEqual(shown(["hidden": [child], "lead": [own]])?.cards, [own])
+    }
+
+    func testALaunchWithoutAChatWaitsAsAnEntryOfItsOwn() throws {
+        let board = try NowBoard.build([
+            NowMachineInput(
+                machineID: "mac", machineName: "MacBook Pro",
+                projects: [project("app", name: "Recept Maker", opened: 1, views: [view("a", kind: "chat")])],
+                attention: NowAttention(statuses: ["a": .needsYou]),
+                launches: [launch("later", at: 7), launch("first", at: 3)])
+        ])
+        XCTAssertEqual(board.needsYou.map(\.target.itemID), ["a", "launch:first", "launch:later"])
+        let entry = try XCTUnwrap(board.needsYou.first { $0.target.isLaunch })
+        XCTAssertEqual(entry.title, "Dev server")
+        XCTAssertEqual(entry.projectName, "Recept Maker")
+        let first = try launch("first", at: 3)
+        XCTAssertEqual(entry.cards, [.proposal(.launch(first))])
+        XCTAssertFalse(entry.canSnooze, "the machine has no node to snooze")
+        XCTAssertTrue(
+            ProjectOverview.moving(.init(machineID: "mac", projectID: "app"), board: board).allSatisfy {
+                !$0.target.isLaunch
+            }, "it is no view of its project")
     }
 
     func testTheWidgetsGetWhatNeedsYouWithWhatEachWaitsOnAndHowManyWork() throws {

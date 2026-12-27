@@ -49,8 +49,7 @@ struct NowCard: View {
             title: entry.title, subtitle: Self.subtitle(entry), account: now.account(of: entry),
             time: entry.waitingSince.map { MobileTime.since(Date(timeIntervalSince1970: $0 / 1000)) },
             highlighted: highlighted,
-            openHint: entry.kind == "chat"
-                ? String(localized: "Opens the chat") : String(localized: "Opens the terminal"),
+            openHint: openHint,
             open: open
         ) {
             if let task = now.task(for: entry.target) { TaskMark(task: task) }
@@ -75,6 +74,14 @@ struct NowCard: View {
                         ? String(localized: "Waiting for your answer")
                         : String(localized: "Waiting for you in the terminal"))
             }
+        }
+    }
+
+    private var openHint: String {
+        switch entry.kind {
+        case "chat": String(localized: "Opens the chat")
+        case "launch": String(localized: "Opens the launches")
+        default: String(localized: "Opens the terminal")
         }
     }
 

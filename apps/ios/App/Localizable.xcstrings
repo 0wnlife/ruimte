@@ -21156,6 +21156,16 @@
         }
       }
     },
+    "Opens the launches" : {
+      "localizations" : {
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Opent de launches"
+          }
+        }
+      }
+    },
     "Opens the terminal" : {
       "localizations" : {
         "nl" : {

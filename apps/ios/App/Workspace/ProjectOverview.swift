@@ -114,7 +114,7 @@ enum ProjectOverview {
     /// finished, the latest first, as the design orders them: what started working now above what waits since a while.
     static func moving(_ id: UnifiedProjectRow.ID, board: NowBoard) -> [ProjectViewEntry] {
         (board.needsYou + board.working + board.finished).filter {
-            $0.target.machineID == id.machineID && $0.target.projectID == id.projectID
+            $0.target.machineID == id.machineID && $0.target.projectID == id.projectID && !$0.target.isLaunch
         }
         .sorted { (moment($0) ?? .distantFuture) > (moment($1) ?? .distantFuture) }
     }

@@ -151,8 +151,9 @@ struct NotificationDestination: Identifiable, Hashable {
     let nodeID: String
     let target: String
 
-    /// A notification about the machine itself, or one without a node, opens on Now rather than in a project.
-    var opensMachine: Bool { target == "machine" || nodeID.isEmpty }
+    /// A notification about the machine itself, or one without a node to open, opens on Now rather than in a project. A
+    /// launch card is no node, and a widget or the Watch may still name one that is answered.
+    var opensMachine: Bool { target == "machine" || nodeID.isEmpty || ProjectViewTarget.namesLaunch(nodeID) }
 
     /// Where the node is answered: its own place in a project, or for an agent another agent opened outside every
     /// view, the first chat above it a project shows, whose composer holds its requests. Nil when none is found.

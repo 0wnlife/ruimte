@@ -78,7 +78,8 @@ final class NowModel {
                         attention.statuses[$0] == .needsYou || attention.waits[$0] != nil
                     },
                     activity: attention.activity, agents: attention.agents, finishedAt: attention.finishedAt),
-                snoozes: feed.session.snoozes.standing, denyReason: feed.denyReason)
+                snoozes: feed.session.snoozes.standing, denyReason: feed.denyReason,
+                launches: feed.session.proposals.launchCards)
         }
     }
 

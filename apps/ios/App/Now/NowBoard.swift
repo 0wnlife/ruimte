@@ -12,6 +12,20 @@ struct ProjectViewTarget: Hashable, Identifiable {
     var id: String { "\(machineID):\(projectID):\(itemID)" }
 }
 
+extension ProjectViewTarget {
+    private static let launchPrefix = "launch:"
+
+    /// Stands for a launch card of the project in the place of a node, and leads to the project's Launches.
+    init(launch card: LaunchApproval, machineID: String) {
+        let id = Self.launchPrefix + card.requestId
+        self.init(machineID: machineID, projectID: card.projectId, viewID: id, itemID: id)
+    }
+
+    static func namesLaunch(_ itemID: String) -> Bool { itemID.hasPrefix(launchPrefix) }
+
+    var isLaunch: Bool { Self.namesLaunch(itemID) }
+}
+
 /// What a view's page draws while its project opens: its row for the title and the bar, and the project's name.
 struct ProjectViewPreview {
     let item: ProjectItem
@@ -52,6 +66,8 @@ struct NowMachineInput {
     var snoozes: [String: Date] = [:]
     /// The CLIs whose denial carries a message to the agent (`denyReason` in `provider.list`).
     var denyReason: Set<String> = []
+    /// The launch cards that stand under no chat.
+    var launches: [LaunchApproval] = []
 }
 
 /// A view or node of an open project, with what Now and Search show of it.
@@ -98,8 +114,9 @@ struct ProjectViewEntry: Identifiable, Hashable {
 
     var works: Bool { status == .running || delegating }
 
-    /// What works can be put aside before it asks, and a snooze that stands can always be ended.
-    var canSnooze: Bool { snoozedUntil != nil || works || waits(besides: []) }
+    /// What works can be put aside before it asks, and a snooze that stands can always be ended. The machine snoozes a
+    /// node, which a launch card has none of.
+    var canSnooze: Bool { !target.isLaunch && (snoozedUntil != nil || works || waits(besides: [])) }
 
     /// The chat a request on its card is answered in.
     var requestChatID: String { asking ?? target.itemID }
@@ -168,10 +185,26 @@ struct NowBoard: Equatable {
                 if entry.finishedAt != nil { board.recentlyFinished.append(entry) }
             }
         }
+        board.needsYou += launches(machines)
         board.recentlyFinished = Array(
             board.recentlyFinished.sorted { ($0.finishedAt ?? 0) > ($1.finishedAt ?? 0) }.prefix(recentLimit))
         board.snoozed.sort { ($0.snoozedUntil ?? .distantPast) < ($1.snoozedUntil ?? .distantPast) }
         return board
+    }
+
+    /// The launches that wait for approval under no chat, each an entry of its own.
+    private static func launches(_ machines: [NowMachineInput]) -> [ProjectViewEntry] {
+        machines.flatMap { machine in
+            machine.launches.map { card in
+                let project = machine.projects.first { $0.summary.projectId == card.projectId }
+                return ProjectViewEntry(
+                    target: ProjectViewTarget(launch: card, machineID: machine.machineID),
+                    machineName: machine.machineName, projectName: project.map { Self.projectName($0.summary) } ?? "",
+                    title: VisibleText.of(card.name), kind: "launch", iconName: "rocket", status: .needsYou,
+                    cards: [.proposal(.launch(card))])
+            }
+        }
+        .sorted { ($0.waitingSince ?? 0) < ($1.waitingSince ?? 0) }
     }
 
     /// What waits by its own status, as the `machineID:itemID` that `waitsOnChild` compares with.

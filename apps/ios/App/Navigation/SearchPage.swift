@@ -109,7 +109,7 @@ struct SearchPage: View {
 
     private func suggestions(_ commands: [PaletteCommand]) -> [PaletteItemGroup] {
         let board = now.board
-        let waiting = board.needsYou.prefix(3).map { entry in
+        let waiting = board.needsYou.filter { !$0.target.isLaunch }.prefix(3).map { entry in
             PaletteItem.view(entry, detail: String(localized: "\(entry.projectName) · needs you"), tone: .waiting)
         }
         let working = board.working.prefix(3).map { entry in

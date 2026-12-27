@@ -237,7 +237,11 @@ struct PadPaletteNavigator: PaletteNavigator {
     func show(view target: ProjectViewTarget) {
         guard let workspace = workspace(target.machineID, target.projectID) else { return }
         close()
-        router.openProject(workspace, view: target.itemID)
+        if target.isLaunch {
+            router.openForSheet(workspace).pendingSheet = .launches
+        } else {
+            router.openProject(workspace, view: target.itemID)
+        }
     }
 
     func show(file: ProjectFileTarget) {

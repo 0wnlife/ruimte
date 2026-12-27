@@ -72,7 +72,9 @@ struct InboxSections: View {
         } else {
             ForEach(waiting) { entry in
                 card(entry).padding(Self.cardPadding).pageListLoose()
-                    .swipeActions(edge: .trailing, allowsFullSwipe: true) { snoozeSwipe(entry) }
+                    .swipeActions(edge: .trailing, allowsFullSwipe: true) {
+                        if entry.canSnooze { snoozeSwipe(entry) }
+                    }
             }
         }
     }
@@ -203,7 +205,7 @@ struct InboxSections: View {
     }
 
     @ViewBuilder private func menu(_ entry: ProjectViewEntry) -> some View {
-        OpenInNewWindowButton(place: ScenePlace(entry.target))
+        if !entry.target.isLaunch { OpenInNewWindowButton(place: ScenePlace(entry.target)) }
         NowEntryMenu(now: now, entry: entry) {
             open(entry.target)
         } openProject: {

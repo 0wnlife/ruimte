@@ -29,10 +29,10 @@ struct PhoneHome: View {
                 stack(.inbox) {
                     InboxPage(
                         runtime: runtime, now: now, scheduled: scheduled,
-                        open: { router.show($0, from: .inbox) },
+                        open: { open($0, from: .inbox) },
                         openProject: { target in
                             guard let workspace = workspace(for: target) else { return }
-                            router.openProject(workspace, view: target.viewID)
+                            router.openProject(workspace, view: target.isLaunch ? nil : target.viewID)
                         },
                         addMachine: addMachine
                     )
@@ -49,7 +49,7 @@ struct PhoneHome: View {
                         openProject: { workspace, sheet in
                             router.openProject(workspace).pendingSheet = sheet
                         },
-                        openView: { router.show($0, from: .projects) }
+                        openView: { open($0, from: .projects) }
                     )
                 }
             } label: {
@@ -100,7 +100,7 @@ struct PhoneHome: View {
             NowNewChatSheet(runtime: runtime, now: now) { router.show($0, from: .inbox) }
         }
         .sheet(isPresented: $router.needsYou) {
-            NeedsYouSheet(now: now, focus: router.needsYouFocus) { router.show($0, from: router.tab) }
+            NeedsYouSheet(now: now, focus: router.needsYouFocus) { open($0, from: router.tab) }
         }
         .mobileSheet(isPresented: $openingProject) {
             OpenProjectSheet(runtime: runtime, projects: projects) { router.openProject($0) }
@@ -216,6 +216,15 @@ struct PhoneHome: View {
         case .scheduled(let route):
             ScheduledDestination(runtime: runtime, model: scheduled, route: route, open: { router.show($0) })
         }
+    }
+
+    private func open(_ target: ProjectViewTarget, from tab: PhoneTab) {
+        guard target.isLaunch else {
+            router.show(target, from: tab)
+            return
+        }
+        guard let workspace = workspace(for: target) else { return }
+        router.openProject(workspace).pendingSheet = .launches
     }
 
     private func workspace(for target: ProjectViewTarget) -> MobileWorkspace? {
