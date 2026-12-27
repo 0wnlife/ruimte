@@ -254,6 +254,8 @@ describe('BrowserManager', () => {
         ]);
         expect(statuses.slice(told)).toMatchObject([{ pageErrors: { errors: 2, warnings: 1 } }]);
         expect(manager.errorsFor('node-1', 'client-2')).toBeNull();
+        expect(manager.pageErrors('node-1')).toMatchObject({ errors: 2, warnings: 1 });
+        expect(manager.pageErrors('node-2')).toBeNull();
 
         page.emit('Runtime.executionContextsCleared');
         expect(manager.errorsFor('node-1', 'client-1')).toMatchObject({ errors: 0, warnings: 0, entries: [] });

@@ -143,7 +143,7 @@ export class ContextStore {
                 if (page === null) {
                     return asReading(renderPage(source.text ?? '', null, tail));
                 }
-                return asReading(renderPage(page.url || (source.text ?? ''), page.text, tail, true));
+                return asReading(renderPage(page.url || (source.text ?? ''), page.text, tail, true, page.pageErrors));
             }
             // Looked up now rather than when the line was drawn: what a machine has changes while nobody touches the canvas.
             case 'device': {

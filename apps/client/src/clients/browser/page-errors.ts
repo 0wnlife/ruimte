@@ -58,6 +58,11 @@ export function notePageMessage(key: string, { level, message, line, sourceId }:
     }
 }
 
+/* What a page said up to now. The store runs a moment behind, and an agent asks right after a reload. */
+export function readPageErrors(key: string): PageErrors | undefined {
+    return logs.get(key)?.read();
+}
+
 export function forgetPageErrors(key: string): void {
     clearTimeout(timers.get(key));
     timers.delete(key);

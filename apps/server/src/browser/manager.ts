@@ -665,6 +665,11 @@ export class BrowserManager {
         return this.sessions.get(sessionKey(browserId, clientId))?.pageErrors() ?? null;
     }
 
+    /* The same for an agent, which reads the page `text` reads. */
+    pageErrors(browserId: string): PageErrors | null {
+        return this.sessionOf(browserId)?.pageErrors() ?? null;
+    }
+
     /* A png of the page this machine runs under that node; null when it runs none. */
     async capture(browserId: string): Promise<Uint8Array | null> {
         return (await this.sessionOf(browserId)?.capture()) ?? null;
