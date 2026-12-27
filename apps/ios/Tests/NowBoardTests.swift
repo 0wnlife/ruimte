@@ -469,23 +469,62 @@ final class NowBoardTests: XCTestCase {
                 views: [
                     view("a", kind: "chat", name: "Refactor"), view("b", kind: "chat", name: "Old"),
                     view("c", kind: "terminal", name: "Shell"), view("d", kind: "chat", name: "Busy"),
+                    view("e", kind: "chat", name: "Checkout"),
                 ])
         ]
-        let board = NowBoard.build([
+        let board = try NowBoard.build([
             NowMachineInput(
                 machineID: "mac", machineName: "MacBook Pro", projects: projects,
                 attention: NowAttention(
-                    statuses: ["a": .needsYou, "b": .needsYou, "c": .needsYou, "d": .running],
-                    requests: ["a": [edit]]))
+                    statuses: ["a": .needsYou, "b": .needsYou, "c": .needsYou, "d": .running, "e": .needsYou],
+                    requests: ["a": [edit]],
+                    cards: ["e": [secret("s", chat: "e", at: 1), secret("t", chat: "e", at: 2)]]),
+                launches: [launch("l", at: 1)])
         ])
         let snapshot = NeedsYouWidgetRecorder.snapshot(board, at: Date(timeIntervalSince1970: 1))
         XCTAssertEqual(
-            snapshot.items.map(\.detail), ["Edit pool.ts", "Waiting for your answer", "Waiting in the terminal"])
-        XCTAssertEqual(snapshot.items.map(\.target), ["chat", "chat", "terminal"])
+            snapshot.items.map(\.detail),
+            [
+                "Wants to edit a file", "Waiting for your answer", "Waiting in the terminal",
+                "Asks for a secret, and 1 more", "Wants to start a launch",
+            ])
+        XCTAssertEqual(snapshot.items.map(\.target), ["chat", "chat", "terminal", "chat", "chat"])
         XCTAssertEqual(snapshot.working, 1)
         XCTAssertEqual(snapshot.workingProjects, 1)
         XCTAssertEqual(snapshot.items[0].url?.absoluteString, "ruimte://node?machine=mac&node=a&target=chat")
         XCTAssertTrue(snapshot.says(NeedsYouWidgetRecorder.snapshot(board, at: Date(timeIntervalSince1970: 2))))
+    }
+
+    func testACardSaysItsKindInTheWordsOfThePushAndNothingItHolds() throws {
+        func merge(hooks: [String]) throws -> WaitingAsk {
+            let proposal = try JSONValue.object([
+                "proposalId": .string("m"), "chatId": .string("chat"), "branch": .string("ruimte/secret-branch"),
+                "into": .string("main"),
+                "strategy": .string("merge"), "target": .string("/Users/person/repo"),
+                "hooks": .array(
+                    hooks.map { .object(["name": .string($0), "events": .array([.string($0)])]) }),
+                "stale": .bool(false),
+                "createdAt": .number(1), "expiresAt": .number(601),
+            ]).decoded(as: MergeProposal.self)
+            return try .card(.proposal(XCTUnwrap(ChatProposal(merge: proposal))))
+        }
+        func tunnel(_ action: String) throws -> WaitingAsk {
+            let proposal = try JSONValue.object([
+                "proposalId": .string("t"), "chatId": .string("chat"), "action": .string(action),
+                "kind": .string("dev"), "hostname": .string("app.example.com"), "port": .number(5173),
+                "reason": .string("Try"), "stale": .bool(false), "createdAt": .number(1), "expiresAt": .number(601),
+            ]).decoded(as: TunnelProposal.self)
+            return try .card(.proposal(XCTUnwrap(ChatProposal(tunnel: proposal))))
+        }
+        // The lines of `apps/server/src/push/wait-text.ts`.
+        XCTAssertEqual(try merge(hooks: []).line, "Wants to merge a branch")
+        XCTAssertEqual(try merge(hooks: ["pre-merge-commit"]).line, "Wants to merge, runs 1 hook")
+        XCTAssertEqual(try merge(hooks: ["pre-merge-commit", "post-merge"]).line, "Wants to merge, runs 2 hooks")
+        XCTAssertEqual(try tunnel("add").line, "Wants to open a public address")
+        XCTAssertEqual(try tunnel("off").line, "Wants to change a tunnel")
+        XCTAssertEqual(try WaitingAsk.card(secret("s", chat: "chat", at: 1)).line, "Asks for a secret")
+        XCTAssertEqual(
+            try WaitingAsk.card(.proposal(.launch(launch("l", at: 1)))).line, "Wants to start a launch")
     }
 
     func testTheNeedsYouWidgetKeepsWhatWasKnownOfAMachineThatDidNotAnswerYet() {

@@ -30,7 +30,8 @@ enum WatchState {
                 finished.sorted { ($0.since ?? .distantPast) > ($1.since ?? .distantPast) }.prefix(finishedLimit)))
     }
 
-    /// A page per request of a chat. A terminal and a card only the iPhone shows are a page without an answer.
+    /// A page per thing an entry waits on. A terminal and a card are a page without an answer, a card with the line that
+    /// says what it asks.
     static func requests(_ entry: ProjectViewEntry) -> [WatchRequest] {
         func page(_ kind: WatchRequest.Kind, _ request: NowRequest? = nil) -> WatchRequest {
             WatchRequest(
@@ -40,9 +41,19 @@ enum WatchState {
                 provider: entry.agent?.provider,
                 waitingSince: request.flatMap { $0.createdAt > 0 ? date($0.createdAt) : nil })
         }
-        guard entry.kind == "chat" else { return [page(entry.kind == "terminal" ? .terminal : .phone)] }
-        guard !entry.requests.isEmpty else { return [page(.phone)] }
-        return entry.requests.map { request in
+        guard entry.kind != "terminal" else { return [page(.terminal)] }
+        let asks = entry.asks
+        guard !asks.isEmpty else { return [page(.phone)] }
+        return asks.map { ask in
+            let request: NowRequest
+            switch ask {
+            case .card(let card):
+                return WatchRequest(
+                    kind: .phone, machineID: entry.target.machineID, nodeID: entry.target.itemID, cardID: card.id,
+                    title: entry.title, project: entry.projectName, provider: entry.agent?.provider,
+                    waitingSince: card.createdAt > 0 ? date(card.createdAt) : nil, line: ask.line)
+            case .request(let asked): request = asked
+            }
             switch request.kind {
             case .approval(let approval):
                 var shown = page(.approval, request)

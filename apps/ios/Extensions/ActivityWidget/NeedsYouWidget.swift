@@ -42,7 +42,7 @@ struct NeedsYouEntry: TimelineEntry {
                 items: [
                     NeedsYouWidgetItem(
                         machineID: "sample", projectID: "recipes", nodeID: "a", target: "chat",
-                        title: "Refactor reconnect loop", projectName: "Recept Maker", detail: "Edit pool.ts"),
+                        title: "Refactor reconnect loop", projectName: "Recept Maker", detail: "Wants to edit a file"),
                     NeedsYouWidgetItem(
                         machineID: "sample", projectID: "portfolio", nodeID: "b", target: "chat",
                         title: "Case study draft", projectName: "Portfolio", detail: "Asks a question"),

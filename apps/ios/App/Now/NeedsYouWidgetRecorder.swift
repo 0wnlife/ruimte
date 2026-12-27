@@ -39,7 +39,8 @@ enum NeedsYouWidgetRecorder {
     }
 
     private static func detail(_ entry: ProjectViewEntry) -> String {
-        guard entry.kind == "chat" else { return String(localized: "Waiting in the terminal") }
-        return entry.requests.first?.summary ?? String(localized: "Waiting for your answer")
+        entry.askLine
+            ?? (entry.kind == "terminal"
+                ? String(localized: "Waiting in the terminal") : String(localized: "Waiting for your answer"))
     }
 }

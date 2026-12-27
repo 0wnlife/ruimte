@@ -226,10 +226,10 @@ import UIKit
             items: [
                 NeedsYouWidgetItem(
                     machineID: "mac", projectID: "ruimte", nodeID: "release-notes", target: "chat",
-                    title: "Release notes", projectName: "Ruimte", detail: "bun run check"),
+                    title: "Release notes", projectName: "Ruimte", detail: "Wants to run a command"),
                 NeedsYouWidgetItem(
                     machineID: "mini", projectID: "observatory", nodeID: "retention-job", target: "chat",
-                    title: "Retention job", projectName: "Observatory", detail: "30 or 90 days?"),
+                    title: "Retention job", projectName: "Observatory", detail: "Asks a question"),
             ], working: 3, workingProjects: 3)
         let entry = NeedsYouEntry(date: .now, snapshot: snapshot)
         let widget = { (content: AnyView, width: CGFloat) in

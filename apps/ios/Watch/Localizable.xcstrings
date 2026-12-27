@@ -201,6 +201,16 @@
         }
       }
     },
+    "Answer it on your iPhone." : {
+      "localizations" : {
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Beantwoord het op je iPhone."
+          }
+        }
+      }
+    },
     "Answer them one by one in the chat." : {
       "localizations" : {
         "nl" : {

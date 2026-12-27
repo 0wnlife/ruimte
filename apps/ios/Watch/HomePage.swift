@@ -99,6 +99,7 @@ private struct WaitingPage: View {
         }
         switch request.kind {
         case .terminal: return "Answer it on \(model.machineName(request.machineID) ?? request.project)."
+        case .phone where request.line != nil: return "Answer it on your iPhone."
         case .phone where request.questions != nil: return "Answer them one by one in the chat."
         default: return nil
         }
@@ -327,7 +328,8 @@ extension WatchRequest {
         case .question: question?.text ?? String(localized: "Asks a question")
         case .terminal: String(localized: "Needs you in the terminal")
         case .phone, .unknown:
-            questions.map { String(localized: "\($0) questions") } ?? String(localized: "Needs you on your iPhone")
+            line ?? questions.map { String(localized: "\($0) questions") }
+                ?? String(localized: "Needs you on your iPhone")
         }
     }
 
@@ -336,7 +338,7 @@ extension WatchRequest {
         case .approval: approval.map(\.act) ?? String(localized: "Needs you")
         case .question: String(localized: "Asks a question")
         case .terminal: String(localized: "In the terminal")
-        case .phone, .unknown: String(localized: "On your iPhone")
+        case .phone, .unknown: line ?? String(localized: "On your iPhone")
         }
     }
 }
