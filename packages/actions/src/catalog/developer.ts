@@ -69,6 +69,7 @@ import {
     routineSchedule,
     routineRunFields,
     routineNamed,
+    uncopied,
     worktreeBranch,
     worktreeRepo,
     repository,
@@ -525,7 +526,7 @@ export const DEVELOPER_ACTIONS = {
             base: forActors(PERSON, z.string().trim().min(1)).describe('The branch, tag or commit a new branch starts at instead of HEAD')
         }),
         // False when the branch already had a worktree and that one was answered.
-        output: z.object({ worktree: WorktreeSchema, created: z.boolean() })
+        output: z.object({ worktree: WorktreeSchema, created: z.boolean(), uncopied: uncopied.optional() })
     },
     'worktree.merge': {
         title: 'Merge a worktree',

@@ -696,6 +696,38 @@ describe('worktree', () => {
         expect(fx.worktreeFroms).toEqual([fx.folder, own, undefined, undefined]);
     });
 
+    test('the worktree of an agent that works for another machine is asked for as untrusted', async () => {
+        fx.knobs.branches = ['main'];
+        fx.knobs.repos = [{ path: fx.folder, label: 'repo', kind: 'root' }];
+
+        await fx.invoke('agent_start', { cli: 'claude', worktree: true });
+        fx.knobs.fromPeer = true;
+        await fx.invoke('agent_start', { cli: 'claude', worktree: true });
+        fx.knobs.repos = [
+            { path: join(fx.folder, 'api'), label: 'api', kind: 'nested' },
+            { path: join(fx.folder, 'web'), label: 'web', kind: 'nested' }
+        ];
+        await fx.invoke('agent_start', { cli: 'claude', worktree: true });
+
+        expect(fx.worktreeUntrusted).toEqual([false, true, true]);
+    });
+
+    test('a start reads which ignored files of the project did not arrive in its worktree', async () => {
+        fx.knobs.branches = ['main'];
+        fx.knobs.repos = [{ path: fx.folder, label: 'repo', kind: 'root' }];
+        fx.knobs.uncopied = [{ path: '.env', message: 'permission denied' }];
+
+        const alone = await fx.invoke('agent_start', { cli: 'claude', worktree: true });
+        const team = await fx.invoke('agent_team', {
+            label: 'Parser',
+            roles: JSON.stringify([{ title: 'Lexer', prompt: 'go', provider: 'claude' }]),
+            worktree: true
+        });
+
+        expect(alone.lines).toContain('not-copied\t.env\tpermission denied');
+        expect(team.lines).toContain('not-copied\t.env\tpermission denied\tLexer');
+    });
+
     test("a child of a chat view starts from the branch of that chat's worktree", async () => {
         const own = join(fx.root, 'parent-worktree');
         await mkdir(own, { recursive: true });

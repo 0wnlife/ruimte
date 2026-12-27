@@ -1,4 +1,4 @@
-import { Button, Checkbox, Dialog, ErrorBoundary, FieldHint, FormError, Input, Meter, ScrollArea, Segmented, Select, Skeleton, messageOf } from '@adecore/ui';
+import { Button, Dialog, ErrorBoundary, FieldHint, FormError, Input, Meter, ScrollArea, Segmented, Select, Skeleton, messageOf } from '@adecore/ui';
 import { formatBytes } from '@adecore/ui/format';
 import type { GitIgnoredFilesResult } from '@ruimte/contracts';
 import { useEffect, useState } from 'react';
@@ -11,19 +11,11 @@ import { iconOfEntry } from '@/machines/machine-icon';
 import { nameOf } from '@/machines/machine-list';
 import { MachineGlyph } from '@/machines/MachineGlyph';
 import { useOtherMachines } from '@/machines/use-other-machines';
-import {
-    copyCandidates,
-    copyIgnoredFiles,
-    protocolOf,
-    remoteUrlAs,
-    repositoryName,
-    type CopyCandidate,
-    type CopyOutcome,
-    type RemoteProtocol
-} from '@/project/add-to-machine';
+import { copyCandidates, copyIgnoredFiles, protocolOf, remoteUrlAs, repositoryName, type CopyOutcome, type RemoteProtocol } from '@/project/add-to-machine';
 import { joinFolder } from '@/project/move-chat-form';
 import { endpointById } from '@/state/endpoints';
 import { useProject } from '@/state/project';
+import { IgnoredFileList } from '@/surface/IgnoredFileList';
 import type { Transport } from '@/transport-api/transport';
 import { fireAndForget, orNull } from '@/transport-api/transport';
 import { machineAnswers, useMachineAnswers } from '@/transport/features';
@@ -267,12 +259,12 @@ function AddToMachineForm({ request, onDone, onWorking }: AddToMachineProps) {
         }
     };
 
-    const toggle = (file: CopyCandidate, on: boolean): void => {
+    const toggle = (path: string, on: boolean): void => {
         const next = new Set(picked);
         if (on) {
-            next.add(file.path);
+            next.add(path);
         } else {
-            next.delete(file.path);
+            next.delete(path);
         }
         setChecked(next);
     };
@@ -281,7 +273,22 @@ function AddToMachineForm({ request, onDone, onWorking }: AddToMachineProps) {
         return (
             <>
                 <Dialog.Text className="mt-1">{t('addToMachine.files.intro', { machine })}</Dialog.Text>
-                <FileList candidates={candidates} picked={picked} truncated={source.state === 'ready' && source.listed.truncated} onToggle={toggle} />
+                {candidates.length === 0 ? (
+                    <p className="mt-3 text-sm text-text-muted">{t('addToMachine.files.none')}</p>
+                ) : (
+                    <div className="mt-3">
+                        <IgnoredFileList
+                            files={candidates.map((file) => ({
+                                path: file.path,
+                                note: file.skip === null ? formatBytes(file.size) : t(`addToMachine.skip.${file.skip}`),
+                                disabled: file.skip !== null
+                            }))}
+                            picked={picked}
+                            truncated={source.state === 'ready' && source.listed.truncated}
+                            onToggle={toggle}
+                        />
+                    </div>
+                )}
                 <Dialog.Footer>
                     <Button onClick={() => setStep({ step: 'done', clone: step.clone, outcomes: [] })}>{t('addToMachine.files.skip')}</Button>
                     <Button variant="primary" disabled={picked.size === 0} onClick={() => void copy(step.clone)}>
@@ -442,46 +449,6 @@ function SourceField({
             </div>
             <FieldHint className="truncate font-mono">{url}</FieldHint>
         </div>
-    );
-}
-
-function FileList({
-    candidates,
-    picked,
-    truncated,
-    onToggle
-}: {
-    candidates: CopyCandidate[];
-    picked: Set<string>;
-    truncated: boolean;
-    onToggle(file: CopyCandidate, on: boolean): void;
-}) {
-    const { t } = useTranslation('shell');
-    if (candidates.length === 0) {
-        return <p className="mt-3 text-sm text-text-muted">{t('addToMachine.files.none')}</p>;
-    }
-    return (
-        <>
-            <ScrollArea render={<ul />} className="mt-3 max-h-64 overflow-hidden rounded-md border border-border" aria-label={t('addToMachine.files.label')}>
-                {candidates.map((file) => (
-                    <li key={file.path}>
-                        <label className="flex items-center gap-2 px-2 py-1 text-sm">
-                            <Checkbox
-                                checked={picked.has(file.path)}
-                                disabled={file.skip !== null}
-                                label={file.path}
-                                onCheckedChange={(on) => onToggle(file, on)}
-                            />
-                            <span className="min-w-0 flex-1 truncate font-mono">{file.path}</span>
-                            <span className="shrink-0 text-xs text-text-muted">
-                                {file.skip === null ? formatBytes(file.size) : t(`addToMachine.skip.${file.skip}`)}
-                            </span>
-                        </label>
-                    </li>
-                ))}
-            </ScrollArea>
-            {truncated && <FieldHint className="mt-1">{t('addToMachine.files.truncated')}</FieldHint>}
-        </>
     );
 }
 

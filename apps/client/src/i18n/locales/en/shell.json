@@ -563,6 +563,17 @@
             "failed": "Could not change the repositories of this project",
             "unread": "Could not read the repositories of this project",
             "unsupported": "Update Ruimte on this machine to add repositories."
+        },
+        "worktrees": {
+            "label": "Worktrees",
+            "description": "What a new worktree of this project starts with on this machine.",
+            "files": "Ignored files to copy",
+            "choose": "Choose…",
+            "chosen_one": "{{count}} file: {{files}}",
+            "chosen_other": "{{count}} files: {{files}}",
+            "peers": "Copy for agents of other machines",
+            "peersNote": "When off, your keys stay out of their worktrees.",
+            "unsupported": "Update Ruimte on this machine to copy ignored files to worktrees."
         }
     },
     "linkMachine": {
@@ -1597,5 +1608,24 @@
             "notHeld": "Save as only works for the last screenshot or recording. You can copy this one from the folder it was saved in.",
             "fileGone": "The file is no longer where Ruimte saved it."
         }
+    },
+    "worktreeFiles": {
+        "label": "Copy ignored files",
+        "everyWorktree": "Every new worktree of {{project}} gets these, also one an agent opens.",
+        "copies_one": "Copies {{count}} ignored file",
+        "copies_other": "Copies {{count}} ignored files",
+        "copiesNone": "Copies no ignored files",
+        "change": "Change",
+        "none": "This project has no ignored files to copy.",
+        "gone": "Not there anymore",
+        "reused": "Its files stay as they are. Nothing is copied over them.",
+        "unread": "Could not read the ignored files of this project",
+        "failed": "Could not change the ignored files of this project",
+        "missed_one": "Could not copy {{path}}. The worktree is ready, but this file is missing. The chat has not started.",
+        "missed_other": "Could not copy {{count}} files. The worktree is ready, but these files are missing. The chat has not started.",
+        "startWithout_one": "Start without it",
+        "startWithout_other": "Start without them",
+        "toast_one": "{{count}} ignored file is missing in the new worktree",
+        "toast_other": "{{count}} ignored files are missing in the new worktree"
     }
 }

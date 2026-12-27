@@ -28,6 +28,7 @@ import { bestEffort } from '../../best-effort.ts';
 import { describeError, errorText } from '../../error-text.ts';
 import { BundleStore, fetchBundle, makeBundle } from '../../git/bundles.ts';
 import type { CheckpointService } from '../../git/checkpoints.ts';
+import { uncopiedSentence } from '../../git/ignored-copies.ts';
 import { git } from '../../git/run.ts';
 import type { Worktrees } from '../../git/worktrees.ts';
 import { peerOpener } from '../../opener.ts';
@@ -167,6 +168,7 @@ export class PeerTasks {
 
         let cwd = folder;
         let branch: string | null = null;
+        let missed = '';
         const known = deps.links.taskRecord(machineId, nodeId);
         if (known !== null) {
             // An earlier try of this very start made the folder already, and its bundle was used up by it.
@@ -194,6 +196,7 @@ export class PeerTasks {
             );
             cwd = made.path ?? folder;
             branch = made.branch;
+            missed = uncopiedSentence(made.uncopied);
             await deps.links.recordTask(machineId, nodeId, { projectId, cwd, worktree: made.path !== undefined });
         }
         await checkCwd(folder, cwd, deps.worktreePaths).catch((e: unknown) => {
@@ -232,7 +235,7 @@ export class PeerTasks {
         );
         try {
             const first = taskFirstPrompt(payload.prompt, true);
-            await deps.prompts.put(projectId, nodeId, first.prompt, { brief: first.brief });
+            await deps.prompts.put(projectId, nodeId, first.prompt, { brief: `${first.brief ?? ''}${missed}` });
             await deps.enqueue(projectId, nodeId, {
                 kind: 'start-agent',
                 payload: {

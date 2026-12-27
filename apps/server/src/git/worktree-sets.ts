@@ -2,7 +2,7 @@ import { mkdir, readdir, realpath, rm, rmdir } from 'node:fs/promises';
 import { basename, dirname, join, relative } from 'node:path';
 import { hasErrorCode, isNotFound } from '@adecore/utils/errors';
 import { isWithin } from '@adecore/utils/path';
-import type { GitRepo, WorktreeSet } from '@ruimte/contracts';
+import type { GitRepo, UncopiedFile, WorktreeSet } from '@ruimte/contracts';
 import { errorText } from '../error-text.ts';
 import { folderKey } from './checkpoints.ts';
 import { MAX_REPOS } from './repos.ts';
@@ -12,7 +12,14 @@ import type { WorktreeSetMember, WorktreeSetRecord } from './worktree-set-regist
 import { freeBranch, hasWork, safeName, stopOrRefuse, workSentence, type Worktrees } from './worktrees.ts';
 
 /* What a set is asked for: a branch named after a title or the branch given, and per repository the checkout a new branch starts from. */
-export type WorktreeSetWant = ({ fresh: string } | { branch: string }) & { from?: Readonly<Record<string, string>> };
+export type WorktreeSetWant = ({ fresh: string } | { branch: string }) & {
+    from?: Readonly<Record<string, string>>;
+    /* Whether the agent that asks works for another machine. */
+    untrusted?: boolean;
+};
+
+/* A set just made, with the ignored files of the project that did not arrive in it. */
+export type MadeWorktreeSet = WorktreeSet & { uncopied?: UncopiedFile[] };
 
 /* A repository that joins a set, with the main checkout its register is kept under. */
 interface Joining {
@@ -97,7 +104,7 @@ export class WorktreeSets {
      * Makes a set on a branch free in every member. A member that cannot be made takes back the ones made before it,
      * and the set's folder goes with them.
      */
-    async add(folder: string, want: WorktreeSetWant, origin: { projectId?: string }): Promise<WorktreeSet> {
+    async add(folder: string, want: WorktreeSetWant, origin: { projectId?: string }): Promise<MadeWorktreeSet> {
         const { joining, skipped } = await this.joining(folder);
 
         if (joining.length === 0) {
@@ -128,6 +135,7 @@ export class WorktreeSets {
         const ordered = root === undefined ? joining : [root, ...joining.filter((member) => member !== root)];
         const members: WorktreeSetMember[] = [];
         const outsideNames = new Set<string>();
+        const uncopied: UncopiedFile[] = [];
 
         try {
             if (root === undefined) {
@@ -136,13 +144,19 @@ export class WorktreeSets {
 
             for (const member of ordered) {
                 const target = member === root ? top : targetOf(member.repo, folder, real, top, path, outsideNames);
-                const made = await this.worktrees.add(want.from?.[member.main] ?? member.repo.path, branch, { madeBy: 'verb', ...origin }, { path: target });
+                const made = await this.worktrees.add(
+                    want.from?.[member.main] ?? member.repo.path,
+                    branch,
+                    { madeBy: 'verb', ...origin, ...(want.untrusted === true ? { untrusted: true } : {}) },
+                    { path: target }
+                );
 
                 if (!made.created) {
                     throw new GitError('worktree-taken', `${branch} already has a worktree in ${member.repo.label}, at ${made.worktree.path}.`);
                 }
 
                 members.push({ main: member.main, label: member.repo.label, path: made.worktree.path });
+                uncopied.push(...(made.uncopied ?? []));
             }
         } catch (e) {
             await this.takeBack(members, container);
@@ -153,7 +167,7 @@ export class WorktreeSets {
         await this.worktrees.sets.put(path, record);
         this.worktrees.announce(folder);
 
-        return { path, branch, ...origin, members, skipped };
+        return { path, branch, ...origin, members, skipped, ...(uncopied.length === 0 ? {} : { uncopied }) };
     }
 
     /* Every local branch of every member and every set of the folder, so a fresh name is free in all of them. */

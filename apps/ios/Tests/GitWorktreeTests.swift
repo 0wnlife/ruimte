@@ -190,6 +190,25 @@ final class GitWorktreeTests: XCTestCase {
         XCTAssertNotNil(state.problem)
     }
 
+    @MainActor func testANewWorktreeNamesTheIgnoredFilesItMisses() async {
+        let machine = ScriptedMachine([
+            .gitWorktreeList: { _ in WorktreeWire.list() },
+            .gitWorktreeAdd: { _ in
+                .object([
+                    "worktree": .object(["path": .string("/wt/lexer"), "branch": .string("lexer")]),
+                    "created": .bool(true),
+                    "uncopied": .array([
+                        .object(["path": .string(".env"), "message": .string("permission denied")]),
+                        .object(["path": .string("dev.json"), "message": .string("permission denied")]),
+                    ]),
+                ])
+            },
+        ])
+        let state = GitWorktreesState(repo: "/repo")
+        await state.add(client: machine, branch: "lexer")
+        XCTAssertEqual(state.note, "Made a worktree for lexer.\nCould not copy .env and dev.json to the worktree.")
+    }
+
     @MainActor func testAMergeThatConflictsWaitsInTheCheckoutItRanIn() async {
         let state = GitWorktreesState(repo: "/repo")
         await state.merge(

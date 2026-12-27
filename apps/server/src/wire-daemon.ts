@@ -113,7 +113,20 @@ export async function wireDaemon({ runtime, launcher, seams, shutdown }: WireInp
     const routines = provide('routines', await wireRoutines({ home, machineId: identity.id, stores, agents, projects, launches, artifacts }));
     // Before the socket answers, so an agent whose project nobody opened since the restart still reads its links.
     await projects.store.warmIndex();
-    const git = provide('git', wireGit(home, identity, machine.machineHome, agents, work, launches, projects.store.peers, seams));
+    const git = provide(
+        'git',
+        wireGit(
+            home,
+            identity,
+            machine.machineHome,
+            agents,
+            work,
+            launches,
+            projects.store.peers,
+            (projectId) => projects.store.index.folderOf(projectId),
+            seams
+        )
+    );
     const devices = provide('devices', wireDevices(runtime, computer, stores.lifecycle, machine.machineHome, seams));
     const usage = provide('usage', wireUsage(config, providers, agents, projects.store, seams));
     const processes = provide(

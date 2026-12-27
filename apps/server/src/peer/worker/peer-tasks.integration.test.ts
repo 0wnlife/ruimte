@@ -184,18 +184,18 @@ test('the files of the other machine land in a worktree, and what the agent does
 test('a worktree cut from the branch of another machine is untrusted too, and one cut from the project is not', async () => {
     const bundle = await sendFromA();
     const started = await startFromA(bundle);
-    const fromBranch = await worktreesB.addFresh(repoB, 'second', { madeBy: 'verb' }, { base: started.branch! });
+    const { worktree: fromBranch } = await worktreesB.addFresh(repoB, 'second', { madeBy: 'verb' }, { base: started.branch! });
     const tip = (await gitIn(repoB, ['rev-parse', started.branch!])).trim();
-    const fromCommit = await worktreesB.addFresh(repoB, 'third', { madeBy: 'verb' }, { base: tip });
+    const { worktree: fromCommit } = await worktreesB.addFresh(repoB, 'third', { madeBy: 'verb' }, { base: tip });
     const existing = await worktreesB.add(repoB, started.branch!, { madeBy: 'verb' });
-    const plain = await worktreesB.addFresh(repoB, 'plain', { madeBy: 'verb' }, { base: 'HEAD' });
+    const { worktree: plain } = await worktreesB.addFresh(repoB, 'plain', { madeBy: 'verb' }, { base: 'HEAD' });
     const folders = links.worktreeFolders();
     expect(folders).toContain(fromBranch.path);
     expect(folders).toContain(fromCommit.path);
     expect(folders).not.toContain(plain.path);
     expect(existing.created).toBe(false);
     // A branch cut from that one is cut from foreign work as well.
-    const chained = await worktreesB.addFresh(repoB, 'fourth', { madeBy: 'verb' }, { base: 'second' });
+    const { worktree: chained } = await worktreesB.addFresh(repoB, 'fourth', { madeBy: 'verb' }, { base: 'second' });
     expect(links.worktreeFolders()).toContain(chained.path);
 });
 

@@ -169,6 +169,7 @@ $RUIMTE_HOME/
   snoozes.json                     the nodes a person put aside, with when each snooze ends
   launch-before-start.json         per project, the task a person chose to run in a new worktree before its first chat starts, and the worktrees it ran in
   launch-after-settle.json         per project, the task a person chose to run after a worktree chat settles, and the last turn each chat ran it for
+  worktree-files.json              per project, the ignored files a person chose for every new worktree, and whether agents of other machines get them too
   worktree-tests.json              per worktree, how that task last ended there and on which files, until the worktree is removed
   push-attention.json              the alerts pushed in the last 30 days, which clients mark nodes from
   api-mcp.json                     optional, written by a person: MCP servers for API chat providers
@@ -653,6 +654,8 @@ On the machine whose person works elsewhere, `remote.link`, `remote.list` and `r
 A worktree the daemon makes lives under `$RUIMTE_HOME/worktrees/<repo>-<hash>/<branch>`. `worktreeRoot` (local secret only; refused for the disk root, the home folder and the data folder) moves new ones elsewhere. `worktrees.json` (`src/git/worktree-register.ts`) records the branch, origin, project, node, maker and whether the daemon made the branch; git stays the truth about which exist.
 
 A new worktree gets every submodule the checkout it comes from initialized, cloned from that checkout's own submodule with only the local file protocol allowed, so nothing is fetched over the network (`src/git/worktree-submodules.ts`). Each submodule then pushes where the original pushes and is on the worktree's branch; `git.worktree-add` answers the ones it left empty in `skipped`. A checkout git or a hook of the repository fails is taken back with the branch made for it, and the error carries what git said. The files are written by up to six workers unless git's own `checkout.workers` is set. A merge commits inside dirty submodules first, fetches each changed pointer's commit into the target's submodule under `refs/ruimte/worktrees/<branch>` and moves only the pointer.
+
+A new worktree then gets the ignored files a person chose for the project (`git.worktreeFiles`, `git.worktreeFilesSave`, `src/git/ignored-copies.ts`), before anything hears of it. `git.worktree-add` and `git.fetchBundle` answer the ones that did not arrive in `uncopied`, with why, and `git.worktreeFilesCopy` tries them again. `src/git/CLAUDE.md` has the rules.
 
 An agent's `worktree` with `cwd` makes a worktree of the project repository `cwd` is in, and the agent starts at the same path inside it. Without `cwd`, in a project folder that holds more than one repository or is none itself, it makes a worktree set (`src/git/worktree-sets.ts`): `<worktree folder>/<project key>/<branch>/<project folder name>/`, with the worktree of the folder's own repository there and each other repository's below it at its path, all on one branch. Sets are kept in `worktrees/sets/<project key>.json`. `git.worktreeSets` lists a folder's sets with the work, tests and size of each member, and `git.worktreeSetRemove` removes one, the deepest member first. A child's new branch starts from the checkout its parent works in, unless `base` names another start.
 

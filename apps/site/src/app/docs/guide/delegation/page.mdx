@@ -52,6 +52,8 @@ An agent can open a child in a worktree: a separate checkout on a new branch. Th
 
 In a project folder with several repositories, the child gets one folder with a worktree of each repository, all on the same branch, laid out as in your project folder. When the agent names a folder inside one repository, it gets a worktree of that repository only and starts in the same folder there. Submodules you have checked out come along in every worktree.
 
+The worktree also gets the [ignored files you chose for the project](/docs/guide/git#ignored-files-in-a-new-worktree). If one could not be copied, the parent hears which.
+
 The worktree and its branch stay until you remove them. See [Worktrees](/docs/guide/git#worktrees).
 
 ## Let a chat arrange a canvas

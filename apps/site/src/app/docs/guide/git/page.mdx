@@ -114,6 +114,14 @@ An agent can merge the worktree of an agent it started. A merge runs the reposit
 
 **Remove worktree…** deletes the checkout, and its branch when Ruimte made it. If an agent still works there, Ruimte stops it first. Nothing removes a worktree by itself.
 
+### Ignored files in a new worktree
+
+A new worktree lacks the files git ignores, such as `.env`. **New chat in worktree** lists them, with the `.env` files checked. Pick the ones a worktree needs and click **Start**. From then on every new worktree of the project on this machine gets them, also one an agent opens.
+
+The next time the dialog says which files it copies, and **Change** opens the list again. You can also choose them in **Project settings…** under **Worktrees**.
+
+Ruimte copies the files from your project folder and never overwrites a file in the worktree. If a file could not be copied, the chat waits. Click **Try again** or **Start without it**.
+
 New worktrees go in Ruimte's data folder, or in a folder you choose under Settings, Files and Git, Worktree folder.
 
 To install dependencies in a new worktree before the first chat in it starts, see [Launches](/docs/guide/launches#run-a-task-before-a-worktree-chat). To run a task, such as the tests, each time a chat in a worktree finishes, see [Launches](/docs/guide/launches#run-a-task-after-a-worktree-chat).

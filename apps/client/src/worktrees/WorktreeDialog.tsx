@@ -2,6 +2,7 @@ import { PromptDialog } from '@adecore/ui';
 import { GitBranch } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { perform } from '@/action-port/perform';
+import { toastUncopied } from '@/controllers/uncopied-toast';
 import { focusedCanvas, useCanvas } from '@/state/canvas';
 import { useProject } from '@/state/project';
 import { worktreeBindDialog } from '@/worktrees/dialogs';
@@ -21,6 +22,7 @@ export function WorktreeDialog() {
         }
         const result = await perform('worktree.create', { branch });
         focusedCanvas().getState().setGroupWorktree(groupId, result.worktree);
+        toastUncopied(result.uncopied);
         close(null);
     };
 

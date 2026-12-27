@@ -21,6 +21,7 @@ import {
     type RuntimeMode,
     type StandaloneNode,
     type Worktree,
+    type UncopiedFile,
     type WorktreeSet
 } from '@ruimte/contracts';
 import type { AgentStart, AgentHost, NoticeDelivery } from '../agent-calls/host.ts';
@@ -64,6 +65,10 @@ interface Knobs {
     providers: Partial<Record<AgentKind, ChatProvider>>;
     modes: Record<string, RuntimeMode>;
     worktrees: string[];
+    /* What a new worktree says it missed of the ignored files of the project. */
+    uncopied: UncopiedFile[];
+    /* Whether the caller works for another machine. */
+    fromPeer: boolean;
     /* The repositories of the project folder, as the git panel lists them. */
     repos: GitRepo[];
     /* The checkouts a folder can be in, the deepest first: its top, and the main checkout of its repository. */
@@ -176,6 +181,8 @@ class CanvasFixture {
         providers: {},
         modes: {},
         worktrees: [],
+        uncopied: [],
+        fromPeer: false,
         repos: [],
         checkouts: [],
         sets: [],
@@ -194,6 +201,7 @@ class CanvasFixture {
     readonly removedWorktrees: string[] = [];
     /* Each add, remove and claim of a worktree, with the repository it was asked of. */
     readonly worktreeCalls: string[] = [];
+    readonly worktreeUntrusted: boolean[] = [];
     /* The checkout each new branch was asked to start from, undefined for the folder it was made of. */
     readonly worktreeFroms: Array<string | undefined> = [];
     /* When a person's snooze on a node ends, by node. */
@@ -510,7 +518,7 @@ const PARTS: readonly HostSource<CanvasFixture>[] = [
             hiddenAgents: fixture.store.hiddenAgents,
             startClaims: fixture.startClaims,
             snoozes: { until: (nodeId) => fixture.snoozed[nodeId] ?? null },
-            untrusted: { node: () => false, inFolder: () => false, fromPeer: () => false },
+            untrusted: { node: () => fixture.knobs.fromPeer, inFolder: () => false, fromPeer: () => false },
             projects: {
                 locate: (id) => fixture.store.locate(id),
                 read: (id) => fixture.store.read(id),
@@ -538,8 +546,9 @@ const PARTS: readonly HostSource<CanvasFixture>[] = [
                     const made = { path: join(fixture.worktree, branch), branch };
                     fixture.madeWorktrees.push(made);
                     fixture.worktreeFroms.push(want.from);
+                    fixture.worktreeUntrusted.push(want.untrusted === true);
                     fixture.worktreeCalls.push(`add\t${repo}\t${made.path}`);
-                    return { worktree: made, created: true };
+                    return { worktree: made, created: true, uncopied: fixture.knobs.uncopied };
                 },
                 remove: async (repo, path) => {
                     fixture.removedWorktrees.push(path);
@@ -554,6 +563,7 @@ const PARTS: readonly HostSource<CanvasFixture>[] = [
                     const path = join(fixture.worktree, 'sets', branch, 'repo');
                     fixture.madeWorktrees.push({ path, branch });
                     fixture.worktreeFroms.push(want.from === undefined ? undefined : JSON.stringify(want.from));
+                    fixture.worktreeUntrusted.push(want.untrusted === true);
                     fixture.worktreeCalls.push(`addSet\t${folder}\t${path}`);
                     return { path, branch, members: [], skipped: [] };
                 },

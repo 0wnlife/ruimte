@@ -147,8 +147,10 @@ enum GitWorktreeBinding {
             let outcome = await workspace.edit {
                 GitWorktreeBinding.bind($0, viewID: group.viewID, groupID: group.id, worktree: bound)
             }
-            problem = outcome.isKept ? nil : workspace.problem
-            return outcome.isKept
+            // Bound either way; the sheet stays open to say which files are missing.
+            let missed = GitWorktreeText.missed(result)
+            problem = outcome.isKept ? missed : workspace.problem
+            return outcome.isKept && missed == nil
         } catch {
             problem = error.localizedDescription
             return false

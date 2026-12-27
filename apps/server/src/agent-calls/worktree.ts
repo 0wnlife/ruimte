@@ -1,7 +1,7 @@
 import { mkdir } from 'node:fs/promises';
 import { join, relative, resolve } from 'node:path';
 import { ToolRefusal } from '@adecore/agents/context';
-import { slugOf, type GitRepo } from '@ruimte/contracts';
+import { slugOf, type GitRepo, type UncopiedFile } from '@ruimte/contracts';
 import { realOfNearest, realOrNull } from '../disk/real-path.ts';
 import { errorText } from '../error-text.ts';
 import type { WorktreeWant } from '../git/worktree-host.ts';
@@ -155,6 +155,8 @@ export interface StartWorktree {
     path: string;
     branch: string;
     cwd: string;
+    /* The ignored files of the project that did not arrive in it. */
+    uncopied: UncopiedFile[];
     claim(nodeId: string): Promise<void>;
 }
 
@@ -204,7 +206,11 @@ async function makeOne(
 ): Promise<StartWorktree> {
     const { checkouts } = call.host;
     const from = want.base === undefined ? await callerCheckoutOf(call, parent, source.repo) : undefined;
-    const { worktree, created } = await checkouts.add(source.repo, from === undefined ? want : { ...want, from }, projectId);
+    const {
+        worktree,
+        created,
+        uncopied = []
+    } = await checkouts.add(source.repo, { ...want, ...(from === undefined ? {} : { from }), untrusted: call.host.untrusted.node(call.caller) }, projectId);
 
     if (created) {
         undos.push(() => checkouts.remove(source.repo, worktree.path));
@@ -217,7 +223,7 @@ async function makeOne(
         await mkdir(cwd, { recursive: true });
     }
 
-    return { path: worktree.path, branch: worktree.branch, cwd, claim: (nodeId) => checkouts.claim(source.repo, worktree.path, nodeId) };
+    return { path: worktree.path, branch: worktree.branch, cwd, uncopied, claim: (nodeId) => checkouts.claim(source.repo, worktree.path, nodeId) };
 }
 
 async function makeSet(
@@ -230,8 +236,8 @@ async function makeSet(
 ): Promise<StartWorktree> {
     const { checkouts } = call.host;
     const named = 'branch' in want ? { branch: want.branch } : { fresh: want.fresh };
-    const set = await checkouts.addSet(folder, { ...named, from: parent }, projectId);
+    const set = await checkouts.addSet(folder, { ...named, from: parent, untrusted: call.host.untrusted.node(call.caller) }, projectId);
     undos.push(() => checkouts.removeSet(folder, set.path));
 
-    return { path: set.path, branch: set.branch, cwd: set.path, claim: (nodeId) => checkouts.claimSet(folder, set.path, nodeId) };
+    return { path: set.path, branch: set.branch, cwd: set.path, uncopied: set.uncopied ?? [], claim: (nodeId) => checkouts.claimSet(folder, set.path, nodeId) };
 }

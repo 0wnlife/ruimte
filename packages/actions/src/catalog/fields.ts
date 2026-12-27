@@ -19,6 +19,7 @@ import {
     RoutineScheduleSchema,
     RuntimeModeSchema,
     SECRET_VARIABLE_PATTERN,
+    UncopiedFileSchema,
     UNKNOWN_KIND
 } from '@ruimte/contracts';
 import { z } from 'zod';
@@ -317,6 +318,8 @@ export const agentNodeKind = z.enum(['chat', 'terminal']);
 export const agentReads = z.array(nodeId).nullable().describe('Nodes the new agent can read from its first turn: a line is drawn from each of them into it');
 // A dry run draws nothing, so its lines have no id yet.
 export const drawnLine = z.object({ edgeId: z.string().nullable(), from: nodeId, to: nodeId });
+// The ignored files of the project that did not arrive in the worktree of the start; absent when all did.
+export const uncopied = z.array(UncopiedFileSchema);
 export const canvasLine = z.object({ edgeId: z.string(), from: nodeId, to: nodeId, label: z.string().nullable() });
 export const worktreeBranch = z.string().min(1).describe('The branch of the worktree');
 export const worktreeRepo = agentField(z.string().min(1)).describe(

@@ -1,3 +1,4 @@
+import { join } from 'node:path';
 import { bestEffort } from '../best-effort.ts';
 import type { MachineHome } from '../disk/machine-home.ts';
 import { SharedWatch } from '../disk/shared-watch.ts';
@@ -7,6 +8,7 @@ import { forgetSearchCache } from '../fs/search.ts';
 import { FolderWatcher } from '../fs/watch.ts';
 import { BundleStore } from '../git/bundles.ts';
 import { Checkpoints } from '../git/checkpoints.ts';
+import { IgnoredCopies } from '../git/ignored-copies.ts';
 import { MergeProposals } from '../git/merge-proposals.ts';
 import { forgetRepos, provideAddedFolders } from '../git/repo-cache.ts';
 import { readGit } from '../git/run.ts';
@@ -37,6 +39,8 @@ export interface GitBundle {
     worktrees: Worktrees;
     /* The worktree sets that branch every repository of a project folder at once. */
     sets: WorktreeSets;
+    /* The ignored files a person chose for every new worktree of a project. */
+    ignoredCopies: IgnoredCopies;
     /* The checkouts outside each project a person handed its agents. */
     addedFolders: AddedFolders;
     /* How the launch after a worktree chat went, per worktree. */
@@ -62,6 +66,7 @@ export function wireGit(
     work: AgentWorkBundle,
     { worktreeTests: tests }: Pick<LaunchesBundle, 'worktreeTests'>,
     peers: PeerLinks,
+    folderOf: (projectId: string) => string | null,
     seams: Pick<DaemonSeams, 'clock' | 'git'>
 ): GitBundle {
     const watches = new SharedWatch();
@@ -90,6 +95,14 @@ export function wireGit(
             untrust: (path, branch) => peers.untrustFolder(path, branch)
         }
     });
+    const ignoredCopies = new IgnoredCopies({
+        path: join(home, 'worktree-files.json'),
+        folderOf,
+        repos: (folder) => worktrees.repos(folder),
+        checkoutOf: (folder) => worktrees.checkoutOf(folder),
+        machineHome
+    });
+    worktrees.provideFiles((worktree) => ignoredCopies.copyInto(worktree));
     worktrees.onRemoved((path) => tests.forget(path));
     tests.onChange((path) => {
         worktrees
@@ -122,6 +135,7 @@ export function wireGit(
         statuses,
         worktrees,
         sets,
+        ignoredCopies,
         addedFolders,
         tests,
         merges,

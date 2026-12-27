@@ -10,6 +10,7 @@ import {
     agentField,
     CLIENT_ACTORS,
     drawnLine,
+    uncopied,
     OperationStatusSchema,
     OPERATION_ACTIONS,
     agentNodeKind,
@@ -237,7 +238,8 @@ export const AGENTS_ACTIONS = {
             // Null without a task, and in a dry run, which gives none.
             taskId: z.string().nullable(),
             // The folder of a design agent, relative to the project folder; absent for any other start.
-            design: z.string().optional()
+            design: z.string().optional(),
+            uncopied: uncopied.optional()
         })
     },
     'team.start': {
@@ -306,7 +308,8 @@ export const AGENTS_ACTIONS = {
                     title: z.string(),
                     provider: AgentKindSchema,
                     edge: drawnLine.nullable(),
-                    taskId: z.string().nullable()
+                    taskId: z.string().nullable(),
+                    uncopied: uncopied.optional()
                 })
             ),
             reads: z.array(drawnLine)

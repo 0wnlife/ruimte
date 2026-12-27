@@ -1,5 +1,6 @@
 import { messageOf } from '@adecore/ui';
 import { IGNORED_COPY_MAX_BYTES, type FsReadContent, type GitIgnoredFilesResult } from '@ruimte/contracts';
+import { isEnvFile } from '@/paths/file-path';
 
 export type RemoteProtocol = 'ssh' | 'https';
 
@@ -107,11 +108,6 @@ export interface CopyCandidate {
     mode: number;
     skip: CopySkip | null;
     checked: boolean;
-}
-
-/* `.env`, `.env.local`, `app/.env.production`: what a project almost always needs to run and never commits. */
-function isEnvFile(path: string): boolean {
-    return /^\.env/.test(path.split('/').at(-1) ?? '');
 }
 
 // What a file is copied with when its machine did not say: only its owner reads it.

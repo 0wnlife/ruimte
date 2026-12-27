@@ -5,6 +5,7 @@ import { bestEffort } from '../../best-effort.ts';
 import { errorText } from '../../error-text.ts';
 import { BundleStore, bundleIdFor, fetchBundle, makeBundle } from '../../git/bundles.ts';
 import type { CheckpointService } from '../../git/checkpoints.ts';
+import { uncopiedSentence } from '../../git/ignored-copies.ts';
 import type { Worktrees } from '../../git/worktrees.ts';
 import type { OutboxStore, OutboxWork, StartRemoteAgentEntry, StopRemoteAgentEntry, TakeRemoteResultEntry } from '../../outbox/outbox.ts';
 import { MAX_REFUSAL_LENGTH, resultText } from '../result-text.ts';
@@ -430,7 +431,7 @@ export class RemoteTasks {
         if (taken.path !== undefined) {
             await bestEffort('worktrees.claim', worktrees.claim(folder, taken.path, entry.target));
         }
-        return `The work came back as the branch ${taken.branch}${taken.path === undefined ? '' : ` in the worktree ${taken.path}`}; worktree_merge ${taken.branch} brings it into your branch.`;
+        return `The work came back as the branch ${taken.branch}${taken.path === undefined ? '' : ` in the worktree ${taken.path}`}; worktree_merge ${taken.branch} brings it into your branch.${uncopiedSentence(taken.uncopied)}`;
     }
 
     /*

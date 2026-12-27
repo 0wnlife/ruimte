@@ -11,6 +11,7 @@ import { openChatWith } from '@/action-port/chat-opening';
 import { deleteNodesAction } from '@/action-port/person-actions';
 import { linkToPeerOrMark } from '@/clients/project/peer-linker';
 import { remoteMirrorsOf } from '@/clients/project/remote-mirror';
+import { toastUncopied } from '@/controllers/uncopied-toast';
 import type { RemoteNodeRequest } from '@/machine-ui/dialogs';
 import { addToMachineDialog, remoteNodeDialog } from '@/machine-ui/dialogs';
 import { RemoteFolderPicker } from '@/machine-ui/RemoteFolderPicker';
@@ -250,6 +251,7 @@ function RemoteNodeForm({
                         machine: self?.label ?? selfId,
                         onSize: setSending
                     });
+                    toastUncopied(sent.uncopied);
                     return sent.path === undefined ? null : await sameFolderIn(there, sent.path, folder, checkout?.root ?? folder);
                 }
                 if (startFrom === 'origin' && branch !== null) {
@@ -259,23 +261,25 @@ function RemoteNodeForm({
                         kind: checkout?.upstream === true ? 'push' : 'publish'
                     });
                     await there.request('git.action', { cwd: candidate.folder, actionId: crypto.randomUUID(), kind: 'fetch' });
-                    const { worktree } = await there.request('git.worktree-add', {
+                    const { worktree, uncopied } = await there.request('git.worktree-add', {
                         repo: candidate.folder,
                         branch: `ruimte/${branch.replace(/^ruimte\//, '')}`,
                         projectId: candidate.projectId,
                         base: `origin/${branch}`
                     });
+                    toastUncopied(uncopied);
                     return worktree.path;
                 }
                 if (!ownWorktree || start === null) {
                     return null;
                 }
-                const { worktree } = await there.request('git.worktree-add', {
+                const { worktree, uncopied } = await there.request('git.worktree-add', {
                     repo: candidate.folder,
                     branch: start.branch.trim(),
                     projectId: candidate.projectId,
                     ...(start.reuses ? {} : { base: start.base.trim() })
                 });
+                toastUncopied(uncopied);
                 return worktree.path;
             };
             const linked = checkouts.links.some((known) => known.machineId === request.machineId && known.remoteProjectId === candidate.projectId);

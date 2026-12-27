@@ -29,6 +29,7 @@ import {
     type ProjectContent,
     type ProjectEdge,
     type ProjectNode,
+    type UncopiedFile,
     type Worktree
 } from '@ruimte/contracts';
 import { withDesignChat } from '../agent-calls/design-chats.ts';
@@ -39,6 +40,7 @@ import { MAX_CANVAS_NODES } from '../canvas/nodes.ts';
 import { containersOf, groupMembers, placeFree, placeInGroup } from '../canvas/placement.ts';
 import { errorText } from '../error-text.ts';
 import type { Checkpoints } from '../git/checkpoints.ts';
+import { uncopiedSentence } from '../git/ignored-copies.ts';
 import { git } from '../git/run.ts';
 import type { WorktreeWant } from '../git/worktree-host.ts';
 import { freeBranch, type Worktrees } from '../git/worktrees.ts';
@@ -110,7 +112,9 @@ export interface ChatForkDeps {
         want: WorktreeWant;
         projectId: string;
         nodeId: string;
-    }): Promise<{ worktree: Worktree; cwd: string; undo(): Promise<void> }>;
+        /* The chat that is forked. */
+        from: string;
+    }): Promise<{ worktree: Worktree; cwd: string; uncopied?: UncopiedFile[]; undo(): Promise<void> }>;
     treeExists(cwd: string, tree: string): Promise<boolean>;
     takeTree(cwd: string): Promise<string | null>;
     restoreTree(cwd: string, tree: string): Promise<void>;
@@ -183,7 +187,7 @@ interface Cut {
 }
 
 /* Where the fork's files come from (the original's folder, or a worktree of its own that starts after the turn or from HEAD). */
-type ForkFiles = { kind: 'shared'; repository: boolean } | { kind: 'worktree'; path: string; branch: string; afterTurn: boolean };
+type ForkFiles = { kind: 'shared'; repository: boolean } | { kind: 'worktree'; path: string; branch: string; afterTurn: boolean; uncopied?: UncopiedFile[] };
 
 function cutPlace(cut: Cut): string {
     return cut.last ? `its last turn (turn ${cut.number})` : `turn ${cut.number} of ${cut.total}`;
@@ -192,9 +196,9 @@ function cutPlace(cut: Cut): string {
 /* Where the files of a fork stand, as the person reads it under the copied history. */
 function filesLine(cut: Cut, files: ForkFiles): string {
     if (files.kind === 'worktree') {
-        return files.afterTurn
-            ? `The files start from the state after that turn, in worktree ${files.branch}.`
-            : `The files start from HEAD, in worktree ${files.branch}.`;
+        const start = files.afterTurn ? 'the state after that turn' : 'HEAD';
+
+        return `The files start from ${start}, in worktree ${files.branch}.${uncopiedSentence(files.uncopied)}`;
     }
     return cut.last ? 'Both work in the same folder from here.' : 'The files stay as they are now, which may be newer than that turn.';
 }
@@ -202,9 +206,11 @@ function filesLine(cut: Cut, files: ForkFiles): string {
 /* Where the agent of a fork works, as it hears it in front of its first prompt. */
 function folderLine(cut: Cut, files: ForkFiles): string {
     if (files.kind === 'worktree') {
-        return files.afterTurn
+        const place = files.afterTurn
             ? `You work in a git worktree at ${files.path} on branch ${files.branch}, with the files as they were after that turn.`
             : `You work in a git worktree at ${files.path} on branch ${files.branch}, from the current HEAD, so work the original left uncommitted is not there; check before you assume.`;
+
+        return `${place}${uncopiedSentence(files.uncopied)}`;
     }
     return cut.last
         ? 'You work in the same folder as the original, which may go on working there, so check the files before you assume.'
@@ -356,14 +362,25 @@ async function forkFolder(
         throw new ChatError('branch-exists', `The branch ${named} exists already; name another one`);
     }
     const want = named === undefined ? { fresh: branchSlug(fork.title) } : { branch: named };
-    const made = await deps.addWorktree({ cwd, want, projectId: fork.projectId, nodeId: fork.id }).catch((error: unknown) => {
+    const made = await deps.addWorktree({ cwd, want, projectId: fork.projectId, nodeId: fork.id, from: payload.chatId }).catch((error: unknown) => {
         throw new ChatError('worktree-failed', `The worktree for ${named ?? branchSlug(fork.title)} could not be made: ${errorText(error)}`);
     });
     undo.push(() => made.undo());
     if (tree !== null) {
         await undo.guard(() => deps.restoreTree(made.worktree.path, tree), cliRefusal);
     }
-    return { files: { kind: 'worktree', path: made.cwd, branch: made.worktree.branch, afterTurn: tree !== null }, cwd: made.cwd, worktree: made.worktree };
+
+    return {
+        files: {
+            kind: 'worktree',
+            path: made.cwd,
+            branch: made.worktree.branch,
+            afterTurn: tree !== null,
+            ...(made.uncopied === undefined ? {} : { uncopied: made.uncopied })
+        },
+        cwd: made.cwd,
+        worktree: made.worktree
+    };
 }
 
 /*
@@ -834,6 +851,7 @@ export function chatForkDeps(wiring: {
     chats: ChatManager;
     host: {
         starts: Pick<AgentHost['starts'], 'installedAgents' | 'provider'>;
+        untrusted: Pick<AgentHost['untrusted'], 'node'>;
         projects: Pick<ProjectHost, 'locate' | 'read' | 'mutate'>;
         machine: Pick<MachineHost, 'nodeSize'>;
     };
@@ -889,7 +907,7 @@ export function chatForkDeps(wiring: {
             return sessions === undefined ? null : sessions.fork(wiring.chats.core.threadProcess(source), { sessionId: source.agentSessionId ?? '', cwd });
         },
         branchesOf: (folder) => worktrees.branches(folder).catch(() => null),
-        addWorktree: async ({ cwd, want, projectId, nodeId }) => {
+        addWorktree: async ({ cwd, want, projectId, nodeId, from }) => {
             if ((await worktrees.sets.holding(cwd)) !== null) {
                 throw new ChatError(
                     'worktree-several-repos',
@@ -898,11 +916,12 @@ export function chatForkDeps(wiring: {
             }
             // A chat in a subfolder of the repository goes on in the same subfolder of the worktree.
             const prefix = ((await git(['rev-parse', '--show-prefix'], cwd)) ?? '').trim();
-            const origin = { madeBy: 'fork' as const, projectId, nodeId };
-            const worktree = 'branch' in want ? (await worktrees.add(cwd, want.branch, origin)).worktree : await worktrees.addFresh(cwd, want.fresh, origin);
+            const origin = { madeBy: 'fork' as const, projectId, nodeId, untrusted: wiring.host.untrusted.node(from) };
+            const { worktree, uncopied } = 'branch' in want ? await worktrees.add(cwd, want.branch, origin) : await worktrees.addFresh(cwd, want.fresh, origin);
             return {
                 worktree,
                 cwd: prefix === '' ? worktree.path : join(worktree.path, prefix).replace(/\/$/, ''),
+                ...(uncopied === undefined ? {} : { uncopied }),
                 // Made a moment ago by this fork, and only taken back because the fork itself was refused.
                 undo: async () => {
                     await worktrees.remove(cwd, worktree.path, { force: true });

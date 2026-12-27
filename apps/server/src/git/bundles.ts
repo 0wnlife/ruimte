@@ -404,7 +404,7 @@ async function takeIn(
             const before = (await verifyRev(remoteRef, top)) ?? '';
             await gitOrThrow([...NO_HOOKS, 'update-ref', remoteRef, commit, before], top);
         }
-        const made = await worktrees.addFresh(
+        const { worktree, uncopied } = await worktrees.addFresh(
             top,
             `ruimte/${name}`,
             { madeBy: 'client', projectId: payload.projectId },
@@ -414,7 +414,7 @@ async function takeIn(
                 ...(beforeWorktree === undefined ? {} : { beforeAdd: beforeWorktree })
             }
         );
-        return { path: made.path, branch: made.branch, commit };
+        return { path: worktree.path, branch: worktree.branch, commit, ...(uncopied === undefined ? {} : { uncopied }) };
     } finally {
         // The worktree and the remote ref hold the commit now, or the take-in failed; either way the staging ref is done.
         await runGit([...NO_HOOKS, 'update-ref', '-d', kept], top);

@@ -16,6 +16,7 @@ import { compareBranches, compareCommits, readSnapshot } from '../git/compare.ts
 import { abortOperation, readConflict, readConflicts, resolveConflict, runOperation } from '../git/conflict.ts';
 import { diffCheckout, diffCommit, diffFile } from '../git/diff.ts';
 import { IdentityReader } from '../git/identity.ts';
+import type { IgnoredCopies } from '../git/ignored-copies.ts';
 import { listIgnoredFiles } from '../git/ignored.ts';
 import { readLog } from '../git/log.ts';
 import { suggestMessage } from '../git/message.ts';
@@ -49,6 +50,7 @@ export interface GitDeps {
     checkpoints: Pick<CheckpointService, 'take' | 'head'>;
     /* The agents in a turn on the files of these checkouts. */
     workingAgents(checkouts: readonly string[]): Promise<GitWorkingAgent[]>;
+    ignoredCopies: Pick<IgnoredCopies, 'read' | 'save'>;
     folderOf(projectId: string): Promise<string | null>;
     /* Whether a checkout lies in a folder made from another machine's work. */
     untrusted(path: string): boolean;
@@ -114,6 +116,7 @@ function registerRequests(dispatcher: Dispatcher, deps: GitDeps): void {
         machineHome,
         bundles,
         checkpoints,
+        ignoredCopies,
         folderOf,
         untrusted,
         untrustFolder,
@@ -380,6 +383,20 @@ function registerRequests(dispatcher: Dispatcher, deps: GitDeps): void {
     dispatcher.register('git.ignoredFiles', async (payload) => {
         await refuse(payload.cwd);
         return listIgnoredFiles(payload.cwd);
+    });
+
+    dispatcher.register('git.worktreeFiles', (payload) => ignoredCopies.read(payload.projectId));
+
+    dispatcher.register('git.worktreeFilesSave', ({ projectId, ...choice }) => {
+        ignoredCopies.save(projectId, choice);
+
+        return {};
+    });
+
+    dispatcher.register('git.worktreeFilesCopy', async (payload) => {
+        await refuse(payload.path);
+
+        return { uncopied: await worktrees.copyFilesAgain(payload.path, payload.projectId) };
     });
 
     dispatcher.register('git.cancel', (payload) => {

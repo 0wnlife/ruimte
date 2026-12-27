@@ -1,13 +1,13 @@
 import { basename } from 'node:path';
 import { isWithin } from '@adecore/utils/path';
-import type { GitDiffResult, GitRepo, Worktree, WorktreeMergePayload, WorktreeMergeResult, WorktreeSet } from '@ruimte/contracts';
+import type { GitDiffResult, GitRepo, UncopiedFile, Worktree, WorktreeMergePayload, WorktreeMergeResult, WorktreeSet } from '@ruimte/contracts';
 import { realOrNull } from '../disk/real-path.ts';
 import { diffCheckout } from './diff.ts';
 import type { MergeProposalAnswer, MergeProposalAsk, MergeProposals } from './merge-proposals.ts';
 import { GitError } from './run.ts';
 import { mergeBaseWith } from './status.ts';
 import type { PlannedHooks, WorktreeMerge } from './worktree-merge.ts';
-import type { WorktreeSets, WorktreeSetWant } from './worktree-sets.ts';
+import type { MadeWorktreeSet, WorktreeSets, WorktreeSetWant } from './worktree-sets.ts';
 import type { WorktreeTestStore } from './worktree-tests.ts';
 import type { Worktrees } from './worktrees.ts';
 
@@ -16,8 +16,16 @@ let merges = 0;
 /*
  * A worktree a tool asks for: a new branch named after a title, or the branch it was given. Without `base` a new
  * branch starts at HEAD of `from`, a checkout of the same repository, else of the folder the worktree is made of.
+ * `untrusted` says the agent that asks works for another machine.
  */
-export type WorktreeWant = ({ fresh: string } | { branch: string }) & { base?: string; from?: string };
+export type WorktreeWant = ({ fresh: string } | { branch: string }) & { base?: string; from?: string; untrusted?: boolean };
+
+interface WantedWorktree {
+    worktree: Worktree;
+    created: boolean;
+    /* The ignored files of the project that did not arrive in it. */
+    uncopied?: UncopiedFile[];
+}
 
 /* The repositories of a project folder, as far as a node that starts in it goes. */
 export interface CheckoutHost {
@@ -34,13 +42,13 @@ export interface CheckoutHost {
      * is always a new one, on the first free branch after that name; `branch` takes that branch and
      * may answer a worktree it already has, unless that one was made for another node.
      */
-    add(folder: string, want: WorktreeWant, projectId: string): Promise<{ worktree: Worktree; created: boolean }>;
+    add(folder: string, want: WorktreeWant, projectId: string): Promise<WantedWorktree>;
     /* Writes the node a worktree was made for into the register, once the node exists. */
     claim(folder: string, path: string, nodeId: string): Promise<void>;
     /* Takes back a worktree this call made, when the write it was made for is refused. */
     remove(folder: string, path: string): Promise<unknown>;
     /* A worktree set over every repository of a project folder, on a new branch, or the one given when it is free everywhere. */
-    addSet(folder: string, want: WorktreeSetWant, projectId: string): Promise<WorktreeSet>;
+    addSet(folder: string, want: WorktreeSetWant, projectId: string): Promise<MadeWorktreeSet>;
     claimSet(folder: string, path: string, nodeId: string): Promise<void>;
     /* Takes back a set this call made, whatever it holds. */
     removeSet(folder: string, path: string): Promise<unknown>;
@@ -201,11 +209,11 @@ async function madeWorktreePaths(worktrees: Worktrees, folder: string): Promise<
     return kept.filter((path) => path !== null);
 }
 
-async function addWanted(worktrees: Worktrees, folder: string, want: WorktreeWant, projectId: string): Promise<{ worktree: Worktree; created: boolean }> {
+async function addWanted(worktrees: Worktrees, folder: string, want: WorktreeWant, projectId: string): Promise<WantedWorktree> {
     const options = want.base === undefined ? {} : { base: want.base };
     // A new branch starts at HEAD of the checkout it is made from, so the parent's checkout gives it the parent's branch.
     const from = want.from ?? folder;
-    return 'branch' in want
-        ? await worktrees.add(from, want.branch, { madeBy: 'verb', projectId }, options)
-        : { worktree: await worktrees.addFresh(from, want.fresh, { madeBy: 'verb', projectId }, options), created: true };
+    const origin = { madeBy: 'verb' as const, projectId, ...(want.untrusted === true ? { untrusted: true } : {}) };
+
+    return 'branch' in want ? await worktrees.add(from, want.branch, origin, options) : await worktrees.addFresh(from, want.fresh, origin, options);
 }

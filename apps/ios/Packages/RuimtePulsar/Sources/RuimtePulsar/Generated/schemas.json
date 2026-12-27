@@ -52111,6 +52111,24 @@
       },
       "commit": {
         "type": "string"
+      },
+      "uncopied": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "properties": {
+            "path": {
+              "type": "string"
+            },
+            "message": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "path",
+            "message"
+          ]
+        }
       }
     },
     "required": [
@@ -53663,6 +53681,24 @@
         "items": {
           "type": "string"
         }
+      },
+      "uncopied": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "properties": {
+            "path": {
+              "type": "string"
+            },
+            "message": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "path",
+            "message"
+          ]
+        }
       }
     },
     "required": [
@@ -54018,6 +54054,160 @@
         "type": "string"
       }
     }
+  },
+  "request.git.worktreeFiles.payload": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+      "projectId": {
+        "type": "string",
+        "minLength": 1
+      }
+    },
+    "required": [
+      "projectId"
+    ]
+  },
+  "request.git.worktreeFiles.result": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+      "choice": {
+        "anyOf": [
+          {
+            "type": "object",
+            "properties": {
+              "files": {
+                "maxItems": 2000,
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 4096
+                }
+              },
+              "peers": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "files",
+              "peers"
+            ]
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "files": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "properties": {
+            "path": {
+              "type": "string"
+            },
+            "size": {
+              "type": "number"
+            },
+            "link": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "path",
+            "size",
+            "link"
+          ]
+        }
+      },
+      "truncated": {
+        "type": "boolean"
+      }
+    },
+    "required": [
+      "choice",
+      "files",
+      "truncated"
+    ]
+  },
+  "request.git.worktreeFilesCopy.payload": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+      "projectId": {
+        "type": "string",
+        "minLength": 1
+      },
+      "path": {
+        "type": "string",
+        "minLength": 1
+      }
+    },
+    "required": [
+      "projectId",
+      "path"
+    ]
+  },
+  "request.git.worktreeFilesCopy.result": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+      "uncopied": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "properties": {
+            "path": {
+              "type": "string"
+            },
+            "message": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "path",
+            "message"
+          ]
+        }
+      }
+    },
+    "required": [
+      "uncopied"
+    ]
+  },
+  "request.git.worktreeFilesSave.payload": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+      "files": {
+        "maxItems": 2000,
+        "type": "array",
+        "items": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4096
+        }
+      },
+      "peers": {
+        "type": "boolean"
+      },
+      "projectId": {
+        "type": "string",
+        "minLength": 1
+      }
+    },
+    "required": [
+      "files",
+      "peers",
+      "projectId"
+    ]
+  },
+  "request.git.worktreeFilesSave.result": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {}
   },
   "request.git.worktreeSetRemove.payload": {
     "$schema": "https://json-schema.org/draft/2020-12/schema",

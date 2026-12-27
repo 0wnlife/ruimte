@@ -2,7 +2,7 @@ import { branchRefusal, defaultProvider, readChatPreferences, startingSelection,
 import type { AccountEntry } from '@adecore/agents-react/providers';
 import { useProviders } from '@adecore/agents-react/state';
 import { messageOf } from '@adecore/ui';
-import type { AgentKind, GitRefsResult, ModelSelection, ProjectAccounts, Worktree } from '@ruimte/contracts';
+import type { AgentKind, GitRefsResult, ModelSelection, ProjectAccounts, UncopiedFile, Worktree } from '@ruimte/contracts';
 import { useEffect, useState } from 'react';
 import { perform } from '@/action-port/perform';
 import { useProjectRepos } from '@/controllers/git-repos';
@@ -19,13 +19,16 @@ export function reusableBranches(worktrees: readonly Pick<Worktree, 'branch' | '
     return new Set(worktrees.filter((worktree) => worktree.missing !== true && worktree.branch !== '(detached)').map((worktree) => worktree.branch));
 }
 
-/* Makes the worktree a start describes: its branch from the base, or a reused branch as it stands. */
-export async function createStartWorktree(start: WorktreeStart): Promise<Worktree> {
-    const { worktree } = await perform('worktree.create', {
+/*
+ * Makes the worktree a start describes: its branch from the base, or a reused branch as it stands. Answers the ignored
+ * files of the project that did not arrive in a new one too.
+ */
+export async function createStartWorktree(start: WorktreeStart): Promise<{ worktree: Worktree; uncopied: UncopiedFile[] }> {
+    const { worktree, uncopied = [] } = await perform('worktree.create', {
         branch: start.branch.trim(),
         ...(start.reuses ? {} : { base: start.base.trim() })
     });
-    return worktree;
+    return { worktree, uncopied };
 }
 
 /* The accounts of the CLI a start may run on; `picked` is null until a person picks one, which leaves it to the project and their order. */

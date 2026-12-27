@@ -691,7 +691,8 @@ const startAgentNow: StartHandler = async (input, call) => {
                 edge: edge ? { edgeId: edge.id, from: edge.from, to: edge.to } : null,
                 reads: readLines,
                 taskId: null,
-                ...(designFolder === undefined ? {} : { design: designFolder })
+                ...(designFolder === undefined ? {} : { design: designFolder }),
+                ...(made === undefined || made.uncopied.length === 0 ? {} : { uncopied: made.uncopied })
             };
 
             const chatView = loose ? looseChatView(node, caller.caller) : null;
@@ -1013,13 +1014,15 @@ async function startTeam(...[input, call]: Parameters<TeamHandler>): Promise<Awa
                     edges.push(readEdge);
                     output.reads.push({ edgeId: readEdge.id, from: source.id, to: id });
                 }
+                const missed = worktrees?.made[index]?.uncopied ?? [];
                 output.agents.push({
                     nodeId: id,
                     kind: chat ? 'chat' : 'terminal',
                     title: role.title,
                     provider: role.provider,
                     edge: edge ? { edgeId: edge.id, from: edge.from, to: edge.to } : null,
-                    taskId: null
+                    taskId: null,
+                    ...(missed.length === 0 ? {} : { uncopied: missed })
                 });
             }
 

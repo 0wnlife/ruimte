@@ -203,6 +203,17 @@
         }
       }
     },
+    "Could not copy %@ to the worktree." : {
+      "comment" : "%@ is one or more file names",
+      "localizations" : {
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kon %@ niet naar de worktree kopiëren."
+          }
+        }
+      }
+    },
     "Could not end this terminal" : {
       "localizations" : {
         "nl" : {

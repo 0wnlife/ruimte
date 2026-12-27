@@ -777,6 +777,27 @@ describe('forkChat', () => {
         expect(undone).toEqual(['transcript', 'worktree']);
     });
 
+    test('a fork says which ignored files of the project did not arrive in its worktree, to the person and to the agent', async () => {
+        const { deps, asked } = stub({ info: info('claude'), items: [turn('turn-1', { lastUuid: 'u-1' })] });
+        await forkChat(
+            {
+                ...deps,
+                branchesOf: async () => ['main'],
+                addWorktree: async () => ({
+                    worktree: { path: '/worktrees/lexer', branch: 'lexer' },
+                    cwd: '/worktrees/lexer',
+                    uncopied: [{ path: '.env', message: 'permission denied' }],
+                    undo: async () => undefined
+                })
+            },
+            { chatId: 'chat-lead', turnId: 'turn-1', worktree: {} }
+        );
+
+        const missed = 'These ignored files of the project could not be copied into it: .env (permission denied).';
+        expect(asked.written[0]!.preambles[0]).toContain(missed);
+        expect(asked.written[0]!.items.at(-1)).toMatchObject({ kind: 'note', text: expect.stringContaining(missed) });
+    });
+
     test('a worktree is refused outside a repository and for a branch that exists, before anything is made', async () => {
         const { deps, asked } = stub({ info: info('claude'), items: [turn('turn-1', { lastUuid: 'u-1' })] });
         await expect(forkChat(deps, { chatId: 'chat-lead', turnId: 'turn-1', worktree: {} })).rejects.toMatchObject({ code: 'not-a-repository' });
@@ -840,6 +861,7 @@ describe('forking a Codex chat', () => {
         const canvas = inMemoryCanvas({ ...leadProject(), views: [{ ...leadView, nodes: [{ ...leadView.nodes[0]!, provider: 'codex' as const }] }] });
         const host: Parameters<typeof chatForkDeps>[0]['host'] = {
             starts: { installedAgents: async () => ['claude', 'codex'], provider: (kind) => forkProviders.get(kind) },
+            untrusted: { node: () => false },
             machine: { nodeSize: (kind) => NODE_SIZE[kind] },
             projects: {
                 locate: () => ({ projectId: 'p1', folder: home, standing: 'node', canvasId: 'main' }),

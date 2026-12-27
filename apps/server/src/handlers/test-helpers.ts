@@ -37,6 +37,7 @@ export function gitDepsWith(overrides: Partial<GitDeps> = {}): GitDeps {
         machineHome: HOME_WITHOUT_STATE,
         bundles: {} as never,
         checkpoints: {} as never,
+        ignoredCopies: {} as never,
         workingAgents: async () => [],
         folderOf: async () => null,
         untrusted: () => false,

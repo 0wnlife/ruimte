@@ -11045,11 +11045,13 @@ public struct WorktreeAddResult: Codable, Sendable, Equatable {
     public let `worktree`: Worktree
     public let `created`: Bool
     public let `skipped`: [String]?
+    public let `uncopied`: [WorktreeAddResultUncopiedItem]?
 
-    public init(`worktree`: Worktree, `created`: Bool, `skipped`: [String]? = nil) {
+    public init(`worktree`: Worktree, `created`: Bool, `skipped`: [String]? = nil, `uncopied`: [WorktreeAddResultUncopiedItem]? = nil) {
         self.`worktree` = `worktree`
         self.`created` = `created`
         self.`skipped` = `skipped`
+        self.`uncopied` = `uncopied`
     }
 
     public init(from decoder: Decoder) throws {
@@ -11057,6 +11059,7 @@ public struct WorktreeAddResult: Codable, Sendable, Equatable {
         `worktree` = try container.decode(Worktree.self, forKey: .`worktree`)
         `created` = try container.decode(Bool.self, forKey: .`created`)
         `skipped` = try container.decodeIfPresent([String].self, forKey: .`skipped`)
+        `uncopied` = try container.decodeIfPresent([WorktreeAddResultUncopiedItem].self, forKey: .`uncopied`)
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -11064,12 +11067,41 @@ public struct WorktreeAddResult: Codable, Sendable, Equatable {
         try container.encode(`worktree`, forKey: .`worktree`)
         try container.encode(`created`, forKey: .`created`)
         try container.encodeIfPresent(`skipped`, forKey: .`skipped`)
+        try container.encodeIfPresent(`uncopied`, forKey: .`uncopied`)
     }
 
     private enum CodingKeys: String, CodingKey {
         case `worktree` = "worktree"
         case `created` = "created"
         case `skipped` = "skipped"
+        case `uncopied` = "uncopied"
+    }
+}
+
+public struct WorktreeAddResultUncopiedItem: Codable, Sendable, Equatable {
+    public let `path`: String
+    public let `message`: String
+
+    public init(`path`: String, `message`: String) {
+        self.`path` = `path`
+        self.`message` = `message`
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        `path` = try container.decode(String.self, forKey: .`path`)
+        `message` = try container.decode(String.self, forKey: .`message`)
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(`path`, forKey: .`path`)
+        try container.encode(`message`, forKey: .`message`)
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case `path` = "path"
+        case `message` = "message"
     }
 }
 

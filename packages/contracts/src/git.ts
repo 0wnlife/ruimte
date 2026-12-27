@@ -53,13 +53,18 @@ export const WorktreeAddPayloadSchema = z.object({
     base: z.string().min(1).optional()
 });
 
+/* An ignored file the project gives every new worktree that did not arrive in one, relative to the project folder. */
+export const UncopiedFileSchema = z.object({ path: z.string(), message: z.string() });
+export type UncopiedFile = z.infer<typeof UncopiedFileSchema>;
+
 export const WorktreeAddResultSchema = z.object({
     worktree: WorktreeSchema,
     // False when the branch already had a worktree and that one was answered.
     created: z.boolean(),
     // The submodules left empty, relative to the worktree: ones the checkout it came from never initialized or could not hand over.
     // One that is there but could not be put on the worktree's branch, or given a push address of its own, is named too.
-    skipped: z.array(z.string()).optional()
+    skipped: z.array(z.string()).optional(),
+    uncopied: z.array(UncopiedFileSchema).optional()
 });
 
 export const WorktreeListPayloadSchema = z.object({
@@ -612,6 +617,32 @@ export const GitIgnoredFilesResultSchema = z.object({
 });
 export type GitIgnoredFilesResult = z.infer<typeof GitIgnoredFilesResultSchema>;
 
+/* The ignored files a person chose for every new worktree of a project on this machine. */
+export const WorktreeFilesChoiceSchema = z.object({
+    // Relative to the project folder.
+    files: z.array(z.string().min(1).max(4096)).max(2_000),
+    // Whether a worktree for an agent of another machine gets them too.
+    peers: z.boolean()
+});
+export type WorktreeFilesChoice = z.infer<typeof WorktreeFilesChoiceSchema>;
+
+export const WorktreeFilesPayloadSchema = z.object({ projectId: z.string().min(1) });
+
+export const WorktreeFilesResultSchema = z.object({
+    // Null until a person chose; an empty choice is one too.
+    choice: WorktreeFilesChoiceSchema.nullable(),
+    // Relative to the project folder. A link is listed and never copied.
+    files: z.array(z.object({ path: z.string(), size: z.number(), link: z.boolean() })),
+    truncated: z.boolean()
+});
+export type WorktreeFilesResult = z.infer<typeof WorktreeFilesResultSchema>;
+
+export const WorktreeFilesSavePayloadSchema = WorktreeFilesChoiceSchema.extend({ projectId: z.string().min(1) });
+
+// Tries the files of a worktree that missed some again.
+export const WorktreeFilesCopyPayloadSchema = z.object({ projectId: z.string().min(1), path: z.string().min(1) });
+export const WorktreeFilesCopyResultSchema = z.object({ uncopied: z.array(UncopiedFileSchema) });
+
 export const GitCapabilitiesResultSchema = z.object({
     // Always false since pull requests left Ruimte; kept because a client from before validates it.
     gh: z.boolean(),
@@ -889,7 +920,8 @@ export type GitFetchBundlePayload = z.infer<typeof GitFetchBundlePayloadSchema>;
 export const GitFetchBundleResultSchema = z.object({
     path: z.string().optional(),
     branch: z.string(),
-    commit: z.string()
+    commit: z.string(),
+    uncopied: z.array(UncopiedFileSchema).optional()
 });
 export type GitFetchBundleResult = z.infer<typeof GitFetchBundleResultSchema>;
 
@@ -1014,6 +1046,9 @@ export const GIT_REQUEST_SCHEMAS = {
     'git.cancel': { payload: GitCancelPayloadSchema, result: EmptySchema },
     'git.clone': { payload: GitClonePayloadSchema, result: GitCloneResultSchema },
     'git.ignoredFiles': { payload: GitCwdPayloadSchema, result: GitIgnoredFilesResultSchema },
+    'git.worktreeFiles': { payload: WorktreeFilesPayloadSchema, result: WorktreeFilesResultSchema },
+    'git.worktreeFilesSave': { payload: WorktreeFilesSavePayloadSchema, result: EmptySchema },
+    'git.worktreeFilesCopy': { payload: WorktreeFilesCopyPayloadSchema, result: WorktreeFilesCopyResultSchema },
     'git.conflicts': { payload: GitCwdPayloadSchema, result: GitConflictsResultSchema },
     'git.conflict': { payload: GitConflictPayloadSchema, result: GitConflictResultSchema },
     'git.resolve': { payload: GitResolvePayloadSchema, result: GitResolveResultSchema },

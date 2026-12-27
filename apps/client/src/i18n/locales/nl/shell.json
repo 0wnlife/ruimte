@@ -563,6 +563,17 @@
             "failed": "Kon de repositories van dit project niet wijzigen",
             "unread": "Kon de repositories van dit project niet lezen",
             "unsupported": "Werk Ruimte op deze machine bij om repositories toe te voegen."
+        },
+        "worktrees": {
+            "label": "Worktrees",
+            "description": "Waarmee een nieuwe worktree van dit project begint op deze machine.",
+            "files": "Genegeerde bestanden om te kopiëren",
+            "choose": "Kiezen…",
+            "chosen_one": "{{count}} bestand: {{files}}",
+            "chosen_other": "{{count}} bestanden: {{files}}",
+            "peers": "Kopiëren voor agents van andere machines",
+            "peersNote": "Staat dit uit, dan blijven je sleutels uit hun worktrees.",
+            "unsupported": "Werk Ruimte op deze machine bij om genegeerde bestanden naar worktrees te kopiëren."
         }
     },
     "linkMachine": {
@@ -1597,5 +1608,24 @@
             "notHeld": "Opslaan als werkt alleen voor de laatste screenshot of opname. Je kunt deze kopiëren uit de map waarin hij is opgeslagen.",
             "fileGone": "Het bestand staat niet meer waar Ruimte het opsloeg."
         }
+    },
+    "worktreeFiles": {
+        "label": "Genegeerde bestanden kopiëren",
+        "everyWorktree": "Elke nieuwe worktree van {{project}} krijgt deze, ook een die een agent opent.",
+        "copies_one": "Kopieert {{count}} genegeerd bestand",
+        "copies_other": "Kopieert {{count}} genegeerde bestanden",
+        "copiesNone": "Kopieert geen genegeerde bestanden",
+        "change": "Wijzigen",
+        "none": "Dit project heeft geen genegeerde bestanden om te kopiëren.",
+        "gone": "Bestaat niet meer",
+        "reused": "De bestanden daarin blijven zoals ze zijn. Er wordt niets overheen gekopieerd.",
+        "unread": "Kon de genegeerde bestanden van dit project niet lezen",
+        "failed": "Kon de genegeerde bestanden van dit project niet wijzigen",
+        "missed_one": "Kon {{path}} niet kopiëren. De worktree staat klaar, maar dit bestand ontbreekt. De chat is niet gestart.",
+        "missed_other": "Kon {{count}} bestanden niet kopiëren. De worktree staat klaar, maar deze bestanden ontbreken. De chat is niet gestart.",
+        "startWithout_one": "Zonder dit bestand starten",
+        "startWithout_other": "Zonder deze bestanden starten",
+        "toast_one": "Er ontbreekt {{count}} genegeerd bestand in de nieuwe worktree",
+        "toast_other": "Er ontbreken {{count}} genegeerde bestanden in de nieuwe worktree"
     }
 }

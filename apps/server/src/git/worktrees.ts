@@ -4,7 +4,7 @@ import { basename, dirname, join, resolve } from 'node:path';
 import { KeyedSerializer } from '@adecore/utils/async';
 import { fileExists } from '@adecore/utils/fs';
 import { isWithin } from '@adecore/utils/path';
-import type { GitRepo, GitReposResult, Worktree, WorktreeWork } from '@ruimte/contracts';
+import type { GitRepo, GitReposResult, UncopiedFile, Worktree, WorktreeWork } from '@ruimte/contracts';
 import { homeFolder } from '@ruimte/service/home';
 import { ClientSinks } from '../client-sinks.ts';
 import { errorText } from '../error-text.ts';
@@ -12,6 +12,7 @@ import type { SessionSink } from '../wire.ts';
 import { trustGitFolder } from './bare-repository.ts';
 import { checkpointIndexFile, folderKey } from './checkpoints.ts';
 import { existingGitPaths } from './conflict.ts';
+import type { NewWorktree } from './ignored-copies.ts';
 import { localBranch, parseWorktreeList, withOperationBranches, type Listed } from './refs.ts';
 import { cachedRepos } from './repo-cache.ts';
 import { GitError, READ_ONLY_GIT, git, gitOrThrow as run, runGit, toplevel, verifyRev } from './run.ts';
@@ -42,6 +43,19 @@ interface WorktreeOrigin {
     projectId?: string;
     nodeId?: string;
     madeBy: 'verb' | 'client' | 'fork';
+    /* Whether an agent asked for it that works for another machine. */
+    untrusted?: boolean;
+}
+
+/* The worktree of a branch, and what a new one lacks. */
+interface AddedWorktree {
+    worktree: Worktree;
+    /* False when the branch already had one and that one was answered. */
+    created: boolean;
+    /* The submodules left empty. */
+    skipped?: string[];
+    /* The ignored files the project gives every new worktree that did not arrive. */
+    uncopied?: UncopiedFile[];
 }
 
 interface RemoveOptions {
@@ -182,6 +196,7 @@ export class Worktrees {
     readonly sets: WorktreeSetRegister;
     private readonly sinks = new ClientSinks();
     private readonly removed = new Set<(path: string) => void>();
+    private copyFiles: (worktree: NewWorktree) => Promise<UncopiedFile[]> = async () => [];
     // One removal at a time per repository, so two clients never inspect the same worktree against each other's half-done work.
     private readonly locks = new KeyedSerializer();
     // One per repository, since a register only makes the writes of its own instance wait for each other.
@@ -220,6 +235,11 @@ export class Worktrees {
     /* Hears the path of every worktree this daemon removed, for what is kept about it elsewhere. */
     onRemoved(listener: (path: string) => void): void {
         this.removed.add(listener);
+    }
+
+    /* Says what puts the ignored files a person chose into every worktree made from here on. */
+    provideFiles(copy: (worktree: NewWorktree) => Promise<UncopiedFile[]>): void {
+        this.copyFiles = copy;
     }
 
     /* The repositories of a project folder as the git panel lists them; empty when it holds none. */
@@ -380,20 +400,13 @@ export class Worktrees {
      * branch, and the commit the new branch shares with it. An agent never lands in a worktree the
      * register gives to another node; a person may open any.
      */
-    async add(
-        repo: string,
-        branch: string,
-        origin: WorktreeOrigin = { madeBy: 'client' },
-        options: MakeOptions = {}
-    ): Promise<{ worktree: Worktree; created: boolean; skipped?: string[] }> {
+    async add(repo: string, branch: string, origin: WorktreeOrigin = { madeBy: 'client' }, options: MakeOptions = {}): Promise<AddedWorktree> {
         const { main } = await this.read(repo);
         return await this.locks.run(main, async () => {
             const { entries } = await this.read(repo);
             const existing = entries.find((entry) => entry.path !== main && entry.branch === branch);
             if (existing === undefined) {
-                const { worktree, skipped } = await this.make(repo, main, entries, branch, origin, options);
-
-                return { worktree, created: true, ...(skipped.length === 0 ? {} : { skipped }) };
+                return await this.make(repo, main, entries, branch, origin, options);
             }
             const record = (await this.registerOf(main).read()).get(existing.path);
             if (origin.madeBy !== 'client' && record?.nodeId !== undefined && record.nodeId !== origin.nodeId) {
@@ -407,12 +420,12 @@ export class Worktrees {
      * A worktree on a new branch named `name`, or name-2, name-3 when that is taken. The name is picked
      * and the worktree made under the repository lock, so two agents started at once never share one.
      */
-    async addFresh(repo: string, name: string, origin: WorktreeOrigin, options: MakeOptions = {}): Promise<Worktree> {
+    async addFresh(repo: string, name: string, origin: WorktreeOrigin, options: MakeOptions = {}): Promise<AddedWorktree> {
         const { main } = await this.read(repo);
         return await this.locks.run(main, async () => {
             const { entries } = await this.read(repo);
             const taken = new Set([...(await this.branches(main)), ...entries.map((entry) => basename(entry.path))]);
-            return (await this.make(repo, main, entries, freeBranch(name, taken), origin, options)).worktree;
+            return await this.make(repo, main, entries, freeBranch(name, taken), origin, options);
         });
     }
 
@@ -423,7 +436,7 @@ export class Worktrees {
         branch: string,
         origin: WorktreeOrigin,
         options: MakeOptions
-    ): Promise<{ worktree: Worktree; skipped: string[] }> {
+    ): Promise<AddedWorktree> {
         await this.refuseOtherCapitals(main, branch);
 
         const register = this.registerOf(main);
@@ -440,12 +453,11 @@ export class Worktrees {
         const hooks = options.hooksOff === true ? ['-c', 'core.hooksPath=/dev/null'] : [];
         // Before the folder exists: a branch cut from work another machine sent holds those files.
         const cutFromCheckout = based === null && !branchExists;
+        const foreign = cutFromCheckout
+            ? await this.checkoutIsForeign(repo, main, fromBranch, head)
+            : await this.startsFromForeignWork(main, branchExists ? branch : null, based?.commit ?? null);
 
-        if (
-            cutFromCheckout
-                ? await this.checkoutIsForeign(repo, main, fromBranch, head)
-                : await this.startsFromForeignWork(main, branchExists ? branch : null, based?.commit ?? null)
-        ) {
+        if (foreign) {
             await this.foreign!.untrust(path, branch);
         }
         await options.beforeAdd?.(path, branch);
@@ -478,8 +490,35 @@ export class Worktrees {
             await register.put(path, record);
         }
         const skipped = await initSubmodules(await toplevel(repo), path, branch);
+        // Before anyone hears of the worktree, so a chat or a task never starts in one that still waits for its files.
+        const uncopied = await this.copyFiles({
+            path,
+            main,
+            repo,
+            ...(origin.projectId === undefined ? {} : { projectId: origin.projectId }),
+            foreign: foreign || origin.untrusted === true || options.beforeAdd !== undefined
+        });
         this.announce(main);
-        return { worktree: { path, branch, ...(record ? recordFields(record) : {}) }, skipped };
+
+        return {
+            worktree: { path, branch, ...(record ? recordFields(record) : {}) },
+            created: true,
+            ...(skipped.length === 0 ? {} : { skipped }),
+            ...(uncopied.length === 0 ? {} : { uncopied })
+        };
+    }
+
+    /* Tries the ignored files of a worktree this daemon made again; the ones that arrived before stay as they are. */
+    async copyFilesAgain(path: string, projectId: string): Promise<UncopiedFile[]> {
+        const { root, main } = await this.checkoutOf(path);
+
+        if (!(await this.registerOf(main).read()).has(root)) {
+            throw new GitError('worktree-not-found', `${path} is no worktree Ruimte made.`);
+        }
+
+        const foreign = this.foreign?.folders().some((folder) => isWithin(folder, root)) ?? false;
+
+        return await this.locks.run(main, () => this.copyFiles({ path: root, main, repo: main, projectId, foreign }));
     }
 
     /*

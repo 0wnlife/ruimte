@@ -96,6 +96,14 @@ struct GitWorktreeRemoval: Identifiable, Equatable {
 }
 
 enum GitWorktreeText {
+    /// The ignored files of the project that did not arrive in a new worktree, by name; nil when all did.
+    static func missed(_ result: WorktreeAddResult) -> String? {
+        guard let files = result.uncopied, !files.isEmpty else { return nil }
+        return String(
+            localized: "Could not copy \(join(files.map(\.path))) to the worktree.",
+            comment: "%@ is one or more file names")
+    }
+
     static func join(_ parts: [String]) -> String {
         guard parts.count > 1 else { return parts.first ?? "" }
         let rest = parts.dropLast().joined(separator: ", ")
@@ -323,6 +331,9 @@ enum GitWorktreeText {
                 !result.created
                 ? String(localized: "\(name) already had a worktree.")
                 : String(localized: "Made a worktree for \(name).")
+            if let missed = GitWorktreeText.missed(result) {
+                note = [note, missed].compactMap { $0 }.joined(separator: "\n")
+            }
         } catch {
             problem = error.localizedDescription
         }

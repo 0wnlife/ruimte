@@ -166,7 +166,7 @@ describe('Worktrees', () => {
     });
 
     test('two fresh worktrees asked for at once under one name get a branch and a folder each', async () => {
-        const [first, second] = await Promise.all([
+        const [{ worktree: first }, { worktree: second }] = await Promise.all([
             worktrees.addFresh(repo, 'claude', { madeBy: 'verb', nodeId: 'chat-a' }),
             worktrees.addFresh(repo, 'claude', { madeBy: 'verb', nodeId: 'chat-b' })
         ]);
@@ -199,7 +199,7 @@ describe('Worktrees', () => {
     test('the worktrees of agents are those made for a node; one a person made, or one with no node yet, is not', async () => {
         const agent = await worktrees.add(repo, 'agent-work', { madeBy: 'verb' });
         await worktrees.claim(repo, agent.worktree.path, 'chat-a');
-        const forked = await worktrees.addFresh(repo, 'forked', { madeBy: 'fork', nodeId: 'chat-b' });
+        const { worktree: forked } = await worktrees.addFresh(repo, 'forked', { madeBy: 'fork', nodeId: 'chat-b' });
         const person = await worktrees.add(repo, 'by-hand', { madeBy: 'client', projectId: 'project-1' });
         await worktrees.claim(repo, person.worktree.path, 'chat-c');
         await worktrees.add(repo, 'unclaimed', { madeBy: 'verb' });
@@ -246,24 +246,24 @@ describe('Worktrees', () => {
         await gitIn(sent.path, ['add', '.']);
         await gitIn(sent.path, ['commit', '-q', '-m', 'sent']);
 
-        const own = await guarded.addFresh(repo, 'own', { madeBy: 'verb' });
-        const fresh = await guarded.addFresh(sent.path, 'child', { madeBy: 'verb' });
+        const { worktree: own } = await guarded.addFresh(repo, 'own', { madeBy: 'verb' });
+        const { worktree: fresh } = await guarded.addFresh(sent.path, 'child', { madeBy: 'verb' });
         const named = await guarded.add(sent.path, 'fork', { madeBy: 'fork', nodeId: 'chat-a' });
         await gitIn(sent.path, ['checkout', '-q', '-b', 'elsewhere']);
         await gitIn(sent.path, ['commit', '-q', '--allow-empty', '-m', 'on a branch nobody wrote down']);
-        const switched = await guarded.addFresh(sent.path, 'late', { madeBy: 'verb' });
+        const { worktree: switched } = await guarded.addFresh(sent.path, 'late', { madeBy: 'verb' });
         expect([...recorded.keys()]).toEqual([sent.path, fresh.path, named.worktree.path, switched.path]);
 
         // The person took the work in, so their own branch stands on the very commit the foreign one ends at.
         await git(['merge', '-q', '--ff-only', 'ruimte/sent']);
         await gitIn(own.path, ['merge', '-q', '--ff-only', 'main']);
-        const later = await guarded.addFresh(repo, 'later', { madeBy: 'verb' });
-        const nested = await guarded.addFresh(own.path, 'nested', { madeBy: 'verb' });
+        const { worktree: later } = await guarded.addFresh(repo, 'later', { madeBy: 'verb' });
+        const { worktree: nested } = await guarded.addFresh(own.path, 'nested', { madeBy: 'verb' });
         expect(recorded.has(later.path)).toBe(false);
         expect(recorded.has(nested.path)).toBe(false);
 
         await git(['checkout', '-q', '--detach']);
-        const detached = await guarded.addFresh(repo, 'detached', { madeBy: 'verb' });
+        const { worktree: detached } = await guarded.addFresh(repo, 'detached', { madeBy: 'verb' });
         expect(recorded.has(detached.path)).toBe(true);
     });
 
