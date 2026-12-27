@@ -146,7 +146,8 @@ export const ComputerFrameSchema = z.object({
 });
 export type ComputerFrame = z.infer<typeof ComputerFrameSchema>;
 
-export const ComputerIconPayloadSchema = z.object({ bundleId: z.string().min(1).max(256) });
+/* An app by its bundle id, or by the name it shows when nothing said more. */
+export const ComputerIconPayloadSchema = z.object({ app: z.string().min(1).max(256) });
 
 export const ComputerIconResultSchema = z.object({
     // A PNG as base64; null when the app is not installed or no helper runs.

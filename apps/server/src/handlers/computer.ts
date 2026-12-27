@@ -36,7 +36,7 @@ function registerRequests(dispatcher: Dispatcher, { computer }: ComputerDeps): v
 
     dispatcher.register('computer.frame', (payload) => computer.frame(payload));
 
-    dispatcher.register('computer.icon', async (payload) => ({ image: await computer.icon(payload.bundleId) }));
+    dispatcher.register('computer.icon', async (payload) => ({ image: await computer.icon(payload.app) }));
 
     dispatcher.register('computer.setLanguage', async (payload) => {
         await computer.setLanguage(payload.language);

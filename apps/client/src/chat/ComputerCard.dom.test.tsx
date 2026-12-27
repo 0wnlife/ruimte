@@ -144,7 +144,7 @@ describe('the card of what an agent does in the apps of a Mac', () => {
             { nodeId: chatId, width: 1280 },
             { nodeId: chatId, width: 1280, since: 'a1' }
         ]);
-        expect(machine.requests('computer.icon')).toEqual([{ bundleId: MAIL.bundleId }]);
+        expect(machine.requests('computer.icon')).toEqual([{ app: MAIL.bundleId }]);
     });
 
     test('thinks between two calls, and marks the app it moved to', async () => {

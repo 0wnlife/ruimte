@@ -34732,14 +34732,14 @@
     "$schema": "https://json-schema.org/draft/2020-12/schema",
     "type": "object",
     "properties": {
-      "bundleId": {
+      "app": {
         "type": "string",
         "minLength": 1,
         "maxLength": 256
       }
     },
     "required": [
-      "bundleId"
+      "app"
     ]
   },
   "request.computer.icon.result": {

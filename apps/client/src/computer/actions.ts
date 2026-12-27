@@ -84,11 +84,38 @@ function shownKeys(keys: unknown): string | null {
     return combos.length === 0 || combos.some((combo) => [...combo].length === 1) ? null : combos.join(', ');
 }
 
-/* Reads the calls in order, since a later one may name an app or an element only by the number an earlier one gave it. */
+function linesOf(call: Call): string[][] {
+    return (call.output ?? '').split('\n').map((line) => line.split('\t'));
+}
+
+/* The app a call says it worked in. */
+function answeredName(lines: readonly string[][]): string | null {
+    const name = lines.find(([word]) => word === 'done')?.[2] ?? lines.find(([word]) => word === 'app')?.[1];
+
+    return name === undefined || name === '' || name === '-' ? null : name;
+}
+
+/* Reads the calls in order, since a later one may name an element only by the number an earlier one gave it. */
 class RunReader {
     private readonly apps = new Map<string, ComputerApp>();
+    /* What the agent calls an app, by the name the Mac answered with: "Calculator" is "Rekenmachine" on a Dutch one. */
+    private readonly names = new Map<string, string>();
     private readonly labels = new Map<string, Map<string, string>>();
     private readonly typed: string[] = [];
+
+    constructor(calls: readonly Call[]) {
+        // Over the whole run first, so an app does not change its name between a call and its answer.
+        for (const call of calls) {
+            const lines = linesOf(call);
+            this.learnApps(lines);
+            const asked = textOf(call.input.app);
+            const answered = call.tool === 'computer_apps' ? null : answeredName(lines);
+
+            if (asked !== null && answered !== null) {
+                this.names.set(asked.toLowerCase(), answered);
+            }
+        }
+    }
 
     read(call: Call): ComputerAction {
         for (const text of [call.input.text, call.input.value]) {
@@ -97,8 +124,7 @@ class RunReader {
             }
         }
 
-        const lines = (call.output ?? '').split('\n').map((line) => line.split('\t'));
-        this.learnApps(lines);
+        const lines = linesOf(call);
         const verb = verbOf(call);
         const app = verb === 'apps' ? null : this.appOf(call, lines);
         const object = this.objectOf(call, verb, app, lines);
@@ -122,8 +148,8 @@ class RunReader {
     }
 
     private appOf({ input }: Call, lines: readonly string[][]): ComputerApp | null {
-        const done = lines.find(([word]) => word === 'done')?.[2];
-        const name = done === undefined || done === '' || done === '-' ? textOf(input.app) : done;
+        const asked = textOf(input.app);
+        const name = answeredName(lines) ?? (asked === null ? null : (this.names.get(asked.toLowerCase()) ?? asked));
 
         return name === null ? null : (this.apps.get(name.toLowerCase()) ?? { name, bundleId: null });
     }
@@ -194,9 +220,10 @@ function outcomeOf(call: Call, lines: readonly string[][]): Pick<ComputerAction,
 
 /* What the agent did, in the words a person would use; its thoughts are not among them. */
 export function computerActions(steps: readonly ToolRunStep[]): ComputerAction[] {
-    const reader = new RunReader();
+    const calls = steps.filter((step) => step.kind === 'call');
+    const reader = new RunReader(calls);
 
-    return steps.flatMap((step) => (step.kind === 'call' ? [reader.read(step)] : []));
+    return calls.map((call) => reader.read(call));
 }
 
 /* The apps of a run by name, in the order the agent came to them. */

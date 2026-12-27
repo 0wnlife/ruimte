@@ -729,12 +729,12 @@ export class ComputerUse {
     }
 
     /* The icon of an app, as long as the helper runs. */
-    async icon(bundleId: string): Promise<string | null> {
+    async icon(app: string): Promise<string | null> {
         if (!this.store.enabled) {
             return null;
         }
 
-        return (await this.helper.ask({ command: 'icon', app: bundleId }, IconResultSchema))?.image ?? null;
+        return (await this.helper.ask({ command: 'icon', app }, IconResultSchema))?.image ?? null;
     }
 
     /* Writes the pill's words for a helper that is on, and asks it for the grants so agents hear of the tools without a client asking first. */

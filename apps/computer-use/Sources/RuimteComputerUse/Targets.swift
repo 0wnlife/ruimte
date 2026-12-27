@@ -80,9 +80,9 @@ enum Targets {
         return entry
     }
 
-    /// The icon of an installed app as a PNG of `iconPixels`; nil when no app has that bundle id.
-    static func icon(of bundleIdentifier: String) -> Data? {
-        guard let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleIdentifier) else {
+    /// The icon of an app by bundle id or name as a PNG of `iconPixels`; nil when there is no such app.
+    static func icon(of query: String) -> Data? {
+        guard !query.isEmpty, let url = (try? running(query))?.bundleURL ?? applicationURL(for: query) ?? localizedURL(for: query) else {
             return nil
         }
         var box = CGRect(x: 0, y: 0, width: iconPixels, height: iconPixels)
@@ -184,17 +184,26 @@ enum Targets {
             return url
         }
         let wanted = bareName(query)
-        let manager = FileManager.default
-        let bundles = applicationFolders.flatMap { folder in
-            ((try? manager.contentsOfDirectory(atPath: folder)) ?? [])
-                .filter { $0.lowercased().hasSuffix(".app") }
-                .map { URL(fileURLWithPath: folder).appendingPathComponent($0) }
-        }
+        let bundles = installedBundles()
         if let match = bundles.first(where: { $0.deletingPathExtension().lastPathComponent.lowercased() == wanted }) {
             return match
         }
         return bundles.first { url in
             (Bundle(url: url)?.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String)?.lowercased() == wanted
+        }
+    }
+
+    /// An installed app by the name Finder shows in the person's language, which its bundle does not hold.
+    private static func localizedURL(for query: String) -> URL? {
+        let wanted = bareName(query)
+        return installedBundles().first { bareName(FileManager.default.displayName(atPath: $0.path)) == wanted }
+    }
+
+    private static func installedBundles() -> [URL] {
+        applicationFolders.flatMap { folder in
+            ((try? FileManager.default.contentsOfDirectory(atPath: folder)) ?? [])
+                .filter { $0.lowercased().hasSuffix(".app") }
+                .map { URL(fileURLWithPath: folder).appendingPathComponent($0) }
         }
     }
 }

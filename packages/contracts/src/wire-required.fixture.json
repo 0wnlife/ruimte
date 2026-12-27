@@ -655,7 +655,7 @@
     "payload computer.control #": ["action"],
     "payload computer.frame #": ["nodeId","width"],
     "payload computer.grants #": [],
-    "payload computer.icon #": ["bundleId"],
+    "payload computer.icon #": ["app"],
     "payload computer.requestGrant #": ["grant"],
     "payload computer.restart #": [],
     "payload computer.revoke #": ["bundleId","kind"],

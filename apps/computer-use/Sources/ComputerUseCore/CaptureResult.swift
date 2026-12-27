@@ -23,8 +23,28 @@ public enum JPEG {
     /// Enough to read small text in a window, at about a tenth of the bytes of a PNG.
     public static let quality = 0.7
 
-    public static func data(_ image: CGImage) -> Data? {
-        ImageData.encoded(image, as: .jpeg, options: [kCGImageDestinationLossyCompressionQuality: quality])
+    /// Past the see-through corner of a window with the roundest corners macOS draws, in points.
+    public static let cornerReach = 12.0
+
+    /// JPEG has no transparency and turns the round corners of a window white, so its own pixels from
+    /// `cornerReach` pixels further in go under them.
+    public static func data(_ image: CGImage, cornerReach: Double = 0) -> Data? {
+        ImageData.encoded(filled(image, reach: cornerReach) ?? image, as: .jpeg, options: [kCGImageDestinationLossyCompressionQuality: quality])
+    }
+
+    private static func filled(_ image: CGImage, reach: Double) -> CGImage? {
+        guard reach > 0, let space = CGColorSpace(name: CGColorSpace.sRGB) else {
+            return nil
+        }
+        let context = CGContext(
+            data: nil, width: image.width, height: image.height, bitsPerComponent: 8, bytesPerRow: 0,
+            space: image.colorSpace?.model == .rgb ? image.colorSpace ?? space : space,
+            bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue
+        )
+        let whole = CGRect(x: 0, y: 0, width: image.width, height: image.height)
+        context?.draw(image, in: whole.insetBy(dx: -reach, dy: -reach))
+        context?.draw(image, in: whole)
+        return context?.makeImage()
     }
 }
 

@@ -18,7 +18,7 @@ enum WindowView {
                   windowFrame: window.frame,
                   maxWidth: min(max(CGFloat(width ?? 1020), widths.lowerBound), widths.upperBound)
               ),
-              let data = await encoded(picture.image) else {
+              let data = await encoded(picture.image, scale: Double(picture.image.width) / Double(max(1, picture.region.width))) else {
             return ["state": "none"]
         }
         // After the capture, so the cursor stands where the picture has it.
@@ -53,7 +53,7 @@ enum WindowView {
     }
 
     @concurrent
-    private static func encoded(_ image: CGImage) async -> Data? {
-        JPEG.data(image)
+    private static func encoded(_ image: CGImage, scale: Double) async -> Data? {
+        JPEG.data(image, cornerReach: JPEG.cornerReach * scale)
     }
 }

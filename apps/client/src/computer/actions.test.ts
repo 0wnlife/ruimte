@@ -36,6 +36,15 @@ describe('what an agent did in the apps of a Mac', () => {
         expect(appsOf(computerActions(steps))).toEqual([{ name: 'Mail', bundleId: 'com.apple.mail' }]);
     });
 
+    test('keeps one name for an app the agent calls by another, also while a call runs', () => {
+        const steps = [
+            call('computer_open', { app: 'Rekenmachine' }, 'done\topen\tRekenmachine'),
+            call('computer_state', { app: 'Calculator' }, 'app\tRekenmachine\tcom.apple.calculator\t91'),
+            call('computer_act', { action: 'click', app: 'Calculator', element: 1 }, null, 'running')
+        ];
+        expect(appsOf(computerActions(steps))).toEqual([{ name: 'Rekenmachine', bundleId: 'com.apple.calculator' }]);
+    });
+
     test('never holds what was typed, whether the app names a field after it, the call failed or the keys spell it', () => {
         const secret = 'hunter2 is the word';
         const steps = [
