@@ -11,8 +11,8 @@ import {
     designNodeChats
 } from '@ruimte/contracts';
 import { create } from 'zustand';
+import type { SelectionOffer } from '@/chat-offer/selection-to-chat';
 import { useChatDrawers } from '@/extensions/drawn-chats';
-import type { SelectionOffer } from '@/language/selection-to-chat';
 import { viewIdsIn } from '@/layout/split';
 import { isInFolder } from '@/paths/file-path';
 import { useProjectSource } from '@/project/project-source';

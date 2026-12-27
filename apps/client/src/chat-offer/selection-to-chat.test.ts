@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import { EMPTY_DRAFT, readDraft, writeDraft } from '@adecore/agents-react/chat';
 import { providerSinkFor } from '@adecore/agents-react/state';
 import type { ProviderInfo } from '@ruimte/contracts';
-import { useChatChooser } from '@/language/chat-chooser';
+import { useChatChooser } from '@/chat-offer/chat-chooser';
 import { focusedCanvas } from '@/state/canvas';
 import { currentEndpointId } from '@/state/current-endpoint';
 import { useDocument } from '@/state/document';

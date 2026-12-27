@@ -1,7 +1,7 @@
 import { Button, CloseButton, Dialog, ErrorBoundary } from '@adecore/ui';
 import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { useAgentChats } from '@/language/chat-chooser';
+import { useAgentChats } from '@/chat-offer/chat-chooser';
 import { HiddenChat } from '@/nodes/HiddenChat';
 import { focusChat } from '@/plan/plan-actions';
 import { agentChatDialog } from '@/surface/agent-chat-dialog';

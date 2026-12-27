@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import { EMPTY_DRAFT, readDraft, writeDraft } from '@adecore/agents-react/chat';
 import { keyOf as eventOf } from '@adecore/editor-react/testing';
 import { FakeEditorEngine } from '@adecore/editor/fake';
-import { useChatChooser } from '@/language/chat-chooser';
+import { useChatChooser } from '@/chat-offer/chat-chooser';
 import { useDocument } from '@/state/document';
 import { useProject } from '@/state/project';
 import { keyOf } from '@/surface/shortcut-overrides';

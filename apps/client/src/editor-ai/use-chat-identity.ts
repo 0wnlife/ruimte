@@ -1,6 +1,6 @@
 import { useProviders } from '@adecore/agents-react/state';
 import type { AgentKind, ProviderInfo } from '@ruimte/contracts';
-import { useAnyChat } from '@/language/chat-chooser';
+import { useAnyChat } from '@/chat-offer/chat-chooser';
 
 interface ChatIdentity {
     /* False once the chat is gone from the project, which leaves the card without a way to open it. */

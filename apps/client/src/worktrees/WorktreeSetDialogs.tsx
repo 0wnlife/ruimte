@@ -3,8 +3,8 @@ import { Button, Checkbox, Dialog, Field, PromptDialog, messageOf } from '@adeco
 import type { WorktreeSet } from '@ruimte/contracts';
 import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
+import { chatOfWorktree } from '@/chat-offer/chat-chooser';
 import { useProjectNodes, worktreeLists } from '@/controllers/worktrees';
-import { chatOfWorktree } from '@/language/chat-chooser';
 import { nodeWorking } from '@/state/agent-work';
 import { useEndpointId } from '@/state/current-endpoint';
 import { useSessions } from '@/state/sessions';

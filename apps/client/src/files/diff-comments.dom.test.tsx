@@ -3,7 +3,7 @@ import { EMPTY_DRAFT, readDraft, writeDraft } from '@adecore/agents-react/chat';
 import { useChats } from '@adecore/agents-react/state';
 import type { Worktree } from '@ruimte/contracts';
 import { act } from 'react';
-import { useChatChooser } from '@/language/chat-chooser';
+import { useChatChooser } from '@/chat-offer/chat-chooser';
 import { useEndpoints } from '@/state/endpoints';
 import { useFiles, type FileTabView } from '@/state/files';
 import { useGit } from '@/state/git';
