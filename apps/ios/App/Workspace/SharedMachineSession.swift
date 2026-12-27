@@ -38,6 +38,7 @@ final class SharedMachineSession {
     }
     private weak var runtime: AppRuntime?
     @ObservationIgnored lazy var attention = AttentionStore(client: rpc)
+    @ObservationIgnored lazy var alerts = ProcessAlertStore(client: rpc)
     @ObservationIgnored lazy var tasks = TaskStore(client: rpc)
     @ObservationIgnored lazy var plans = PlanStore(client: rpc)
     @ObservationIgnored lazy var proposals = ProposalStore(client: rpc)
@@ -117,6 +118,7 @@ final class SharedMachineSession {
             await self.runtime?.notifications.retainUnread(machineID: self.machine.id, nodeIDs: nodeIDs)
         }
         attention.start()
+        alerts.start()
         snoozes.start()
         tasks.start()
         plans.start()
@@ -157,6 +159,7 @@ final class SharedMachineSession {
     private func stopServices() {
         clearChats()
         attention.stop()
+        alerts.stop()
         snoozes.stop()
         tasks.stop()
         plans.stop()

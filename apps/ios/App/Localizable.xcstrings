@@ -28693,7 +28693,7 @@
         "nl" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Bezig"
+            "value" : "Aan het werk"
           }
         }
       }
@@ -33641,6 +33641,79 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Kiest deze regel voor een opmerking"
+          }
+        }
+      }
+    },
+    "The last turn ended with an error" : {
+      "localizations" : {
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "De laatste turn eindigde met een fout"
+          }
+        }
+      }
+    },
+    "Working, but nothing heard for a while" : {
+      "localizations" : {
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Aan het werk, maar al een tijd stil"
+          }
+        }
+      }
+    },
+    "Silent" : {
+      "comment" : "The agents that work without a word for a while",
+      "localizations" : {
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Stil"
+          }
+        }
+      }
+    },
+    "To-do" : {
+      "comment" : "The to-do list an agent keeps for itself",
+      "localizations" : {
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Te doen"
+          }
+        }
+      }
+    },
+    "%lld more" : {
+      "comment" : "Later steps folded into one line",
+      "localizations" : {
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nog %lld"
+          }
+        }
+      }
+    },
+    "To do" : {
+      "localizations" : {
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Te doen"
+          }
+        }
+      }
+    },
+    "Stopped here" : {
+      "localizations" : {
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Hier gestopt"
           }
         }
       }
