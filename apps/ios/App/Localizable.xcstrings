@@ -3527,6 +3527,26 @@
         }
       }
     },
+    "the port of this worktree" : {
+      "localizations" : {
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "de poort van deze worktree"
+          }
+        }
+      }
+    },
+    "the port of this worktree, instead of %@" : {
+      "localizations" : {
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "de poort van deze worktree, in plaats van %@"
+          }
+        }
+      }
+    },
     "See what your machines run, answer what needs you and pick up any chat on the go." : {
       "localizations" : {
         "en" : {

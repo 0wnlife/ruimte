@@ -513,8 +513,8 @@ struct LaunchHeldCommands: View {
                 VStack(alignment: .leading, spacing: 3) {
                     Text(verbatim: VisibleText.of(entry.cwd)).foregroundStyle(MobileStyle.muted)
                     Text(verbatim: "$ \(VisibleText.of(entry.command))")
-                    ForEach((entry.env ?? [:]).sorted { $0.key < $1.key }, id: \.key) { variable in
-                        Text(verbatim: "\(VisibleText.of(variable.key))=\(Self.value(variable.value))")
+                    ForEach(entry.shownVariables, id: \.name) { variable in
+                        Text(variable.line)
                     }
                 }
                 .font(.footnote.monospaced())
@@ -525,10 +525,17 @@ struct LaunchHeldCommands: View {
             }
         }
     }
+}
 
-    private static func value(_ value: String) -> String {
-        value == LaunchHeld.secretReference
-            ? String(localized: "Secret, kept on this machine") : VisibleText.of(value)
+extension LaunchHeldVariable {
+    var line: AttributedString {
+        var line = AttributedString("\(VisibleText.of(name))=\(value)")
+        if let note {
+            var added = AttributedString(" \(note)")
+            added.foregroundColor = MobileStyle.muted
+            line += added
+        }
+        return line
     }
 }
 
