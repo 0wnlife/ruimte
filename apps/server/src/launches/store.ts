@@ -265,14 +265,18 @@ export function startsApproved(launch: ResolvedLaunch, all: readonly ResolvedLau
     return started.length > 0 && started.every((member) => member.approved);
 }
 
-/* What a launch waiting on approval would run, as a person reads it before saying yes. */
-export function launchHeldOf(resolved: ResolvedLaunch): LaunchHeld {
+/*
+ * What a launch waiting on approval would run, as a person reads it before saying yes. The port of its worktree stands
+ * beside the environment, since the approval counts in every worktree and each has a port of its own.
+ */
+export function launchHeldOf(resolved: ResolvedLaunch, port: WorktreePort | null): LaunchHeld {
     return {
         launchId: resolved.launch.id,
         command: resolved.command,
         cwd: resolved.cwd,
         ...(Object.keys(resolved.env).length > 0 ? { env: resolved.env } : {}),
-        name: resolved.launch.name
+        name: resolved.launch.name,
+        ...(port === null || resolved.worktree === undefined ? {} : { worktreePort: { port: port.port, variable: port.variable } })
     };
 }
 

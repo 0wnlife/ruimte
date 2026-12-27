@@ -416,7 +416,15 @@ export const launchStarted = z.object({
             requestId: z.string(),
             // Where the card stands: under the asking chat, under another chat that asked first, or on the project's canvases.
             card: z.enum(['yours', 'another-chat', 'project']),
-            held: z.array(z.object({ launchId: z.string(), command: z.string(), cwd: z.string() })),
+            held: z.array(
+                z.object({
+                    launchId: z.string(),
+                    command: z.string(),
+                    cwd: z.string(),
+                    // What the run in the asking agent's worktree gets there, whatever the launch itself sets.
+                    worktreePort: z.object({ port: z.number(), variable: z.string() }).optional()
+                })
+            ),
             // How the chat's last card for the launch ended, when that woke nobody.
             previous: z.string().optional()
         })

@@ -58106,6 +58106,23 @@
                   },
                   "name": {
                     "type": "string"
+                  },
+                  "worktreePort": {
+                    "type": "object",
+                    "properties": {
+                      "port": {
+                        "type": "integer",
+                        "minimum": -9007199254740991,
+                        "maximum": 9007199254740991
+                      },
+                      "variable": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "port",
+                      "variable"
+                    ]
                   }
                 },
                 "required": [
@@ -58206,6 +58223,23 @@
                 },
                 "name": {
                   "type": "string"
+                },
+                "worktreePort": {
+                  "type": "object",
+                  "properties": {
+                    "port": {
+                      "type": "integer",
+                      "minimum": -9007199254740991,
+                      "maximum": 9007199254740991
+                    },
+                    "variable": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "port",
+                    "variable"
+                  ]
                 }
               },
               "required": [
@@ -58593,6 +58627,23 @@
             },
             "name": {
               "type": "string"
+            },
+            "worktreePort": {
+              "type": "object",
+              "properties": {
+                "port": {
+                  "type": "integer",
+                  "minimum": -9007199254740991,
+                  "maximum": 9007199254740991
+                },
+                "variable": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "port",
+                "variable"
+              ]
             }
           },
           "required": [
@@ -58693,6 +58744,23 @@
             },
             "name": {
               "type": "string"
+            },
+            "worktreePort": {
+              "type": "object",
+              "properties": {
+                "port": {
+                  "type": "integer",
+                  "minimum": -9007199254740991,
+                  "maximum": 9007199254740991
+                },
+                "variable": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "port",
+                "variable"
+              ]
             }
           },
           "required": [
@@ -100879,6 +100947,23 @@
                   },
                   "name": {
                     "type": "string"
+                  },
+                  "worktreePort": {
+                    "type": "object",
+                    "properties": {
+                      "port": {
+                        "type": "integer",
+                        "minimum": -9007199254740991,
+                        "maximum": 9007199254740991
+                      },
+                      "variable": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "port",
+                      "variable"
+                    ]
                   }
                 },
                 "required": [

@@ -183,6 +183,8 @@
         "inWorktree": "in {{name}}",
         "failed": "Could not choose what runs after a worktree chat finishes"
     },
+    "worktreePort": "the port of this worktree",
+    "worktreePortInstead": "the port of this worktree, instead of {{value}}",
     "worktrees": {
         "running": "In worktrees",
         "run": "{{name}} in {{worktree}}",
