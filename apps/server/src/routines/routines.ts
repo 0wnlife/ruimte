@@ -152,7 +152,7 @@ const LIVE: ReadonlySet<RoutineRunState> = new Set(['starting', 'running', 'need
 const RESTARTED = 'The machine restarted during the run';
 
 /* The state of an agent run as its chat says it now; idle before the run's turn ended is still the start. */
-function chatState(info: ChatInfo, run: Pick<RoutineRun, 'state' | 'turnsBefore'>): { state: RoutineRunState; limitUntil?: number; error?: string } {
+function chatState(info: ChatInfo, run: Pick<RoutineRun, 'at' | 'state' | 'turnsBefore'>): { state: RoutineRunState; limitUntil?: number; error?: string } {
     const activity = chatActivity(info);
     if (activity === 'waiting') {
         return { state: 'needs-you' };
@@ -165,7 +165,9 @@ function chatState(info: ChatInfo, run: Pick<RoutineRun, 'state' | 'turnsBefore'
             ? { state: 'failed', error: info.limit.kind === 'usage' ? 'Stopped on a usage limit' : 'The provider was overloaded' }
             : { state: 'limit', limitUntil: info.resumeAt };
     }
-    if (info.status === 'error' || info.status === 'exited') {
+    // A run that continues its chat may still find the failure of the run before it, until its own turn opens.
+    const failed = info.failure !== undefined && info.failure.at >= run.at;
+    if (failed || info.status === 'error' || info.status === 'exited') {
         return { state: 'failed', error: 'The agent stopped with an error' };
     }
     if (info.usage.turns <= (run.turnsBefore ?? 0)) {
