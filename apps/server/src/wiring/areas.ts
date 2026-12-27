@@ -19,6 +19,7 @@ import { designArea } from '../handlers/design.ts';
 import { deviceArea } from '../handlers/device.ts';
 import { diagramArea } from '../handlers/diagram.ts';
 import { directArea } from '../handlers/direct.ts';
+import { draftArea } from '../handlers/draft.ts';
 import { drawingArea } from '../handlers/drawing.ts';
 import { editorAssistArea } from '../handlers/editor-assist.ts';
 import { extensionsArea } from '../handlers/extensions.ts';
@@ -68,6 +69,7 @@ import {
     chatImageDeps,
     chatSearchDeps,
     designDeps,
+    deviceNames,
     fsDeps,
     gitDeps,
     peerLinksDeps,
@@ -134,6 +136,7 @@ export function daemonAreas(input: AreaInput, later: AreaLater): Area[] {
         agentServersArea(),
         agentRegistryArea({ agents: providers.registryAgents, versions: providers.versions }),
         snoozeArea({ snoozes: work.snoozes, locate: (nodeId) => store.index.locate(nodeId) }),
+        draftArea({ drafts: work.drafts, deviceOf: deviceNames(input) }),
         skillArea({ skills: () => agents.skills.list() }),
         activityArea({ activity: work.activity }),
         gitArea(gitDeps(input)),

@@ -369,6 +369,7 @@ export const START_SCREEN_MODULES: readonly string[] = [
     'state/document-tabs-slice.ts',
     'state/document-views-slice.ts',
     'state/document.ts',
+    'state/draft-sync.ts',
     'state/drawing.ts',
     'state/drawn-chat-shows.ts',
     'state/edge-lines.ts',

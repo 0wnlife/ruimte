@@ -21,6 +21,7 @@ import { DESIGN_REQUEST_SCHEMAS } from './design.ts';
 import { DEVICE_REQUEST_SCHEMAS, DEVICE_EVENT_SCHEMAS } from './device.ts';
 import { DIAGRAM_HOST_REQUEST_SCHEMAS, DIAGRAM_HOST_EVENT_SCHEMAS } from './diagram-host.ts';
 import { DIRECT_REQUEST_SCHEMAS, DIRECT_EVENT_SCHEMAS } from './direct.ts';
+import { DRAFT_REQUEST_SCHEMAS, DRAFT_EVENT_SCHEMAS } from './draft.ts';
 import { DRAWING_HOST_REQUEST_SCHEMAS, DRAWING_HOST_EVENT_SCHEMAS } from './drawing-host.ts';
 import { EDITOR_ASSIST_REQUEST_SCHEMAS, EDITOR_ASSIST_EVENT_SCHEMAS } from './editor-assist.ts';
 import { EXTENSION_EVENT_SCHEMAS, EXTENSION_REQUEST_SCHEMAS } from './extension.ts';
@@ -103,6 +104,7 @@ export * from './change-split.ts';
 export * from './context-sources.ts';
 export * from './database.ts';
 export * from './diagram-host.ts';
+export * from './draft.ts';
 export * from './drawing-host.ts';
 export * from '@adecore/agent-contracts/envelope';
 export * from './fs.ts';
@@ -227,6 +229,7 @@ export const REQUEST_SCHEMAS = {
     ...AGENT_REGISTRY_REQUEST_SCHEMAS,
     ...PROJECT_SIDEBAR_REQUEST_SCHEMAS,
     ...PROJECT_REQUEST_SCHEMAS,
+    ...DRAFT_REQUEST_SCHEMAS,
     ...DRAWING_HOST_REQUEST_SCHEMAS,
     ...RENDER_REQUEST_SCHEMAS,
     ...DIAGRAM_HOST_REQUEST_SCHEMAS,
@@ -286,6 +289,7 @@ export const EVENT_SCHEMAS = {
     ...AGENT_SERVER_EVENT_SCHEMAS,
     ...PROJECT_SIDEBAR_EVENT_SCHEMAS,
     ...PROJECT_EVENT_SCHEMAS,
+    ...DRAFT_EVENT_SCHEMAS,
     ...DRAWING_HOST_EVENT_SCHEMAS,
     ...DIAGRAM_HOST_EVENT_SCHEMAS,
     ...LANGUAGE_EVENT_SCHEMAS,

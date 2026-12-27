@@ -8,6 +8,7 @@ import { chatsLinkedTo } from '@/context/sources';
 import { focusChat } from '@/plan/plan-actions';
 import { canvasForNode, showFileOnCanvas, showView } from '@/project/views';
 import { canvasOfNode } from '@/state/canvas';
+import { noteDraftChange } from '@/state/draft-sync';
 import { chatWrittenTo, hiddenAgents } from '@/state/hidden-agents';
 import { defaultNodeSize } from '@/state/node-size';
 import { useProject } from '@/state/project';
@@ -86,6 +87,7 @@ function sendReference(chatId: string, block: string, { id, name }: NonNullable<
     const { target, text } = addressed(chatId, `${block} `);
 
     setDraft(target, joinDrafts(readDraft(target), { ...EMPTY_DRAFT, text, references: [id], referenceNames: { [id]: name } }).draft);
+    noteDraftChange(target);
     focusChat(target);
 }
 

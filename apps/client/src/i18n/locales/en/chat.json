@@ -116,6 +116,16 @@
             "node-on-other-machine": "That is on another machine"
         }
     },
+    "drafts": {
+        "two": "Two drafts for this chat",
+        "typedOn": "Typed on {{device}}, {{ago}}.",
+        "typedElsewhere": "Typed on another device, {{ago}}.",
+        "filesStay_one": "{{count}} file stays there.",
+        "filesStay_other": "{{count}} files stay there.",
+        "keepBoth": "Keep both",
+        "keepMine": "Keep this one",
+        "useTheirs": "Use the other"
+    },
     "providerCommand": {
         "description": "Press Enter to run.",
         "ended": "The terminal ended.",
