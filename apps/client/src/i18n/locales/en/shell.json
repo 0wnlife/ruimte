@@ -1452,7 +1452,9 @@
             "origin": "A branch on origin",
             "filesHint": "Includes uncommitted work. Your checkout stays as is.",
             "headHint": "The last commit of {{branch}}, without your changes.",
-            "originHint": "Pushes {{branch}} to origin from here, then fetches it on {{machine}}."
+            "originHint": "Pushes {{branch}} to origin from here, then fetches it on {{machine}}.",
+            "sends": "Sends {{folder}}.",
+            "leftBehind": "The chat works in {{folder}}, which cannot be sent. The new chat starts from the files on {{machine}}."
         },
         "sending": "Sending {{size}}…",
         "handoffIntro": "A new chat on {{machine}} starts from a transcript of {{title}} and works in a checkout there. Ruimte sends nothing until you write the next message."

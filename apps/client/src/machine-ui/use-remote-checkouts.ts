@@ -4,7 +4,7 @@ import { useEffect, useState } from 'react';
 import { rankCandidates, type RemoteCandidate } from '@/project/remote-candidates';
 import { endpointById } from '@/state/endpoints';
 import type { Transport } from '@/transport-api/transport';
-import { fireAndForget, orNull } from '@/transport-api/transport';
+import { orNull } from '@/transport-api/transport';
 import { machineAnswers } from '@/transport/features';
 import { pool, transportFor } from '@/transport/index';
 import { ensureMachine } from '@/workspace/reach';
@@ -132,31 +132,81 @@ export function useRemoteDevices(machineId: string, enabled: boolean): { devices
     return { devices, failed, retry };
 }
 
-/* What this project's checkout holds, for the "Start from" choices: the branch, how many files changed and whether the branch has an upstream. */
+/* What a checkout here holds, for the "Start from" choices: the branch, how many files changed and whether the branch has an upstream. */
 export interface CheckoutState {
+    /* The root of the checkout, which is all of what goes along. */
+    root: string;
     branch: string | null;
     changed: number;
     upstream: boolean;
 }
 
-export function useCheckoutState(here: Transport | null, folder: string | null, enabled: boolean): CheckoutState | null {
-    const [state, setState] = useState<CheckoutState | null>(null);
+/* Whether two checkouts are of one repository, as a worktree and the checkout it was made from are. */
+async function sameRepository(here: Transport, root: string, projectFolder: string): Promise<boolean> {
+    const project = await here.request('git.status', { cwd: projectFolder });
+
+    if (!project.repo) {
+        return false;
+    }
+
+    const projectRoot = project.root ?? projectFolder;
+
+    if (projectRoot === root) {
+        return true;
+    }
+
+    const { identities } = await here.request('git.identity', { paths: [root, projectRoot] });
+    const [own, ours] = identities.map((identity) => ('error' in identity ? [] : identity.rootCommits));
+
+    return own?.some((commit) => ours?.includes(commit)) ?? false;
+}
+
+/* Null for a folder that is gone, holds no repository of its own (a worktree set) or is a checkout of another repository than the project. */
+async function readCheckout(here: Transport, folder: string, projectFolder: string): Promise<CheckoutState | null> {
+    const status = await here.request('git.status', { cwd: folder });
+
+    if (!status.repo) {
+        return null;
+    }
+
+    const root = status.root ?? folder;
+
+    if (folder !== projectFolder && !(await sameRepository(here, root, projectFolder))) {
+        return null;
+    }
+
+    return { root, branch: status.branch, changed: status.files.length, upstream: status.upstream !== null };
+}
+
+/* The checkout `folder` lies in, as this machine can send it; `reading` until it answered. */
+export function useCheckoutState(
+    here: Transport | null,
+    folder: string | null,
+    projectFolder: string | null,
+    enabled: boolean
+): { checkout: CheckoutState | null; reading: boolean } {
+    const [read, setRead] = useState<{ folder: string; checkout: CheckoutState | null } | null>(null);
+    const asked = enabled && here !== null && projectFolder !== null ? folder : null;
+
     useEffect(() => {
-        if (!enabled || here === null || folder === null) {
+        if (asked === null || here === null || projectFolder === null) {
             return;
         }
+
         let current = true;
-        void fireAndForget(
-            'git.status',
-            here.request('git.status', { cwd: folder }).then((status) => {
-                if (current) {
-                    setState(status.repo ? { branch: status.branch, changed: status.files.length, upstream: status.upstream !== null } : null);
-                }
-            })
-        );
+
+        void orNull('git.status', readCheckout(here, asked, projectFolder)).then((checkout) => {
+            if (current) {
+                setRead({ folder: asked, checkout });
+            }
+        });
+
         return () => {
             current = false;
         };
-    }, [here, folder, enabled]);
-    return state;
+    }, [here, asked, projectFolder]);
+
+    const answered = asked !== null && read?.folder === asked;
+
+    return { checkout: answered ? read.checkout : null, reading: asked !== null && !answered };
 }

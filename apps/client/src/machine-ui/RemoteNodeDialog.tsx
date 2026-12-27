@@ -2,7 +2,7 @@ import { defaultProvider, EMPTY_DRAFT, readChatPreferences, writeDraft } from '@
 import { useProviders } from '@adecore/agents-react/state';
 import { Button, Dialog, ErrorBoundary, FieldHint, FormError, Icon, Select, Skeleton, Switch, messageOf, useNow } from '@adecore/ui';
 import { formatBytes } from '@adecore/ui/format';
-import { deviceReferenceOf, type DeviceInfo } from '@ruimte/contracts';
+import { absoluteOf, deviceReferenceOf, isPathBelow, relativeTo, type DeviceInfo } from '@ruimte/contracts';
 import type { TFunction } from 'i18next';
 import { Server } from 'lucide-react';
 import { useState } from 'react';
@@ -31,7 +31,7 @@ import { endpointById, endpointIdOfMachine, useEndpointIdOfMachine, useEndpoints
 import { useProject } from '@/state/project';
 import { nodesOfView } from '@/state/view-nodes';
 import { describeLastSeen } from '@/surface/connection-info';
-import { fireAndForget, orNull } from '@/transport-api/transport';
+import { fireAndForget, orNull, type Transport } from '@/transport-api/transport';
 import { machineAnswers, useMachineAnswers } from '@/transport/features';
 import { transportFor } from '@/transport/index';
 import { useLastSeenAt } from '@/transport/status';
@@ -145,20 +145,25 @@ function RemoteNodeForm({
     const clonesThere = useMachineAnswers(machineEndpointId, 'git.clone');
     const listsHere = useMachineAnswers(hereId, 'git.ignoredFiles');
     const canClone = clonesThere && listsHere;
-    const checkout = useCheckoutState(here, project?.folder ?? null, !request.relink && kind !== 'device' && bundlesHere && bundlesThere);
+    // A fork takes the folder its original works in, which may be a worktree; any other node takes the project folder.
+    const folder = request.handoff?.folder ?? project?.folder ?? null;
+    const ownFolder = folder !== null && folder !== project?.folder;
+    const { checkout, reading } = useCheckoutState(here, folder, project?.folder ?? null, !request.relink && kind !== 'device' && bundlesHere && bundlesThere);
     const options = startOptions(
         checkout,
         bundlesHere && bundlesThere && kind !== 'device',
         checkouts.state === 'ready' ? checkouts.here?.remoteUrl !== undefined : false,
         candidate?.remoteUrl != null
     );
-    const startFrom: StartFrom = startChoice !== null && options.includes(startChoice) ? startChoice : options.includes('files') ? 'files' : 'machine';
+    const startFrom: StartFrom = startChoice !== null && options.includes(startChoice) ? startChoice : defaultStart(options, ownFolder);
+    const leftBehind = ownFolder && !reading && !options.includes('files') && !options.includes('head');
     const ownWorktree = startFrom === 'machine' && inWorktree;
     const start = useWorktreeStart(ownWorktree && scoped && candidate !== null ? candidate.folder : null);
     // The first device until a person picks one.
     const device = devices?.find((entry) => deviceKey === null || deviceKeyOf(entry) === deviceKey) ?? null;
     const needsDevice = kind === 'device' && !request.relink;
-    const ready = candidate !== null && !busy && (!ownWorktree || (start !== null && start.ready)) && (!needsDevice || device !== null);
+    const ready =
+        candidate !== null && !busy && !(ownFolder && reading) && (!ownWorktree || (start !== null && start.ready)) && (!needsDevice || device !== null);
 
     const open = async (folder: string): Promise<void> => {
         setOpening(true);
@@ -193,7 +198,7 @@ function RemoteNodeForm({
     };
 
     const submit = async (): Promise<void> => {
-        if (!ready || candidate === null || checkouts.state !== 'ready' || project === null || workspace === null) {
+        if (!ready || candidate === null || checkouts.state !== 'ready' || project === null || folder === null || workspace === null) {
             return;
         }
         const there = transportFor(machineEndpointId)!;
@@ -234,7 +239,7 @@ function RemoteNodeForm({
                         from: workspace.connection.transport,
                         to: there,
                         bundle: {
-                            path: project.folder,
+                            path: folder,
                             from: startFrom,
                             haves: candidate.heads,
                             name: `Handoff of ${branch ?? 'HEAD'} from ${self?.label ?? selfId}`
@@ -245,18 +250,18 @@ function RemoteNodeForm({
                         machine: self?.label ?? selfId,
                         onSize: setSending
                     });
-                    return sent.path ?? null;
+                    return sent.path === undefined ? null : await sameFolderIn(there, sent.path, folder, checkout?.root ?? folder);
                 }
                 if (startFrom === 'origin' && branch !== null) {
                     await workspace.connection.transport.request('git.action', {
-                        cwd: project.folder,
+                        cwd: folder,
                         actionId: crypto.randomUUID(),
                         kind: checkout?.upstream === true ? 'push' : 'publish'
                     });
                     await there.request('git.action', { cwd: candidate.folder, actionId: crypto.randomUUID(), kind: 'fetch' });
                     const { worktree } = await there.request('git.worktree-add', {
                         repo: candidate.folder,
-                        branch: `ruimte/${branch}`,
+                        branch: `ruimte/${branch.replace(/^ruimte\//, '')}`,
                         projectId: candidate.projectId,
                         base: `origin/${branch}`
                     });
@@ -427,6 +432,10 @@ function RemoteNodeForm({
                     {(startFrom === 'files' || startFrom === 'head' || startFrom === 'origin') && (
                         <FieldHint className="mt-1">{t(`remoteNode.start.${startFrom}Hint`, { machine, branch: checkout?.branch ?? '' })}</FieldHint>
                     )}
+                    {request.handoff !== undefined && checkout !== null && (startFrom === 'files' || startFrom === 'head') && (
+                        <FieldHint className="mt-1 break-all">{t('remoteNode.start.sends', { folder: checkout.root })}</FieldHint>
+                    )}
+                    {leftBehind && <FieldHint className="mt-1 break-words">{t('remoteNode.start.leftBehind', { folder, machine })}</FieldHint>}
                     {kind !== 'device' && startFrom === 'machine' && (
                         <>
                             <div className="mt-3 flex items-center justify-between gap-3">
@@ -468,6 +477,26 @@ function startOptions(checkout: CheckoutState | null, bundles: boolean, remoteHe
         'machine',
         ...(checkout.branch !== null && remoteHere && remoteThere ? (['origin'] as const) : [])
     ];
+}
+
+/* A chat that works in a folder of its own takes that work along, committed or not; anything else only what is not committed. */
+function defaultStart(options: readonly StartFrom[], ownFolder: boolean): StartFrom {
+    if (options.includes('files')) {
+        return 'files';
+    }
+
+    return ownFolder && options.includes('head') ? 'head' : 'machine';
+}
+
+/* The folder in the worktree there that matches `folder` in the checkout `root` here, or the worktree itself where what was sent lacks it. */
+async function sameFolderIn(there: Transport, worktree: string, folder: string, root: string): Promise<string> {
+    if (!isPathBelow(root, folder)) {
+        return worktree;
+    }
+
+    const path = absoluteOf(worktree, relativeTo(root, folder));
+
+    return (await orNull('fs.list', there.request('fs.list', { path }))) === null ? worktree : path;
 }
 
 function startLabel(t: TFunction<['shell', 'common']>, value: StartFrom, machine: string, checkout: CheckoutState | null): string {

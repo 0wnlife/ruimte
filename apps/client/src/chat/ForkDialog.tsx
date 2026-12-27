@@ -182,6 +182,7 @@ function ForkForm({ chatId, turnId, source, onDone }: { chatId: string; turnId: 
                     turnId,
                     title: title.trim(),
                     ...(info === null ? {} : { provider: info.provider }),
+                    ...(elsewhere || info === null ? {} : { folder: info.workdir ?? info.cwd }),
                     ...(elsewhere && source !== undefined ? { source } : {})
                 }
             });

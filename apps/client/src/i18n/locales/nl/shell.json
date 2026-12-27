@@ -1452,7 +1452,9 @@
             "origin": "Een branch op origin",
             "filesHint": "Met niet-gecommit werk. Je checkout blijft zoals hij is.",
             "headHint": "De laatste commit van {{branch}}, zonder je wijzigingen.",
-            "originHint": "Pusht {{branch}} vanaf hier naar origin en haalt hem daarna op bij {{machine}}."
+            "originHint": "Pusht {{branch}} vanaf hier naar origin en haalt hem daarna op bij {{machine}}.",
+            "sends": "Verstuurt {{folder}}.",
+            "leftBehind": "De chat werkt in {{folder}}. Die map kan niet mee. De nieuwe chat begint met de bestanden op {{machine}}."
         },
         "sending": "{{size}} versturen…",
         "handoffIntro": "Een nieuwe chat op {{machine}} begint met een transcript van {{title}} en werkt daar in een checkout. Ruimte verstuurt niets voordat je het volgende bericht schrijft."
