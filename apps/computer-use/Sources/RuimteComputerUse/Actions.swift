@@ -623,10 +623,15 @@ extension Agent {
         var window: AXUIElement?
         for _ in 0..<50 {
             window = AX.keyWindow(of: appElement)
-            if window != nil {
+            // An app may make its window well before it shows it, and until then the window server has none.
+            if let window, WindowCapture.window(of: AX.rootWindow(of: window), pid: app.processIdentifier, frame: AX.frame(window)) != nil {
                 break
             }
             try await Task.sleep(for: .milliseconds(100))
+        }
+        if launched, let window {
+            // So a card shows the window right away, and not only after the first state.
+            overlay.operating(in: AX.rootWindow(of: window), pid: app.processIdentifier)
         }
         var result: [String: Any] = ["app": Targets.descriptor(app), "launched": launched]
         var notes: [String] = []
@@ -637,6 +642,10 @@ extension Agent {
         }
         if behind, launched, request.agentScreen == true {
             do {
+                await helper.windows.watch(app.processIdentifier)
+                if let window {
+                    helper.windows.keep(AX.rootWindow(of: window), of: app.processIdentifier)
+                }
                 try await helper.screen.follow(app.processIdentifier, for: id)
             } catch let error as AgentError {
                 notes.append("the window stayed on the person's screen: \(error.message)")

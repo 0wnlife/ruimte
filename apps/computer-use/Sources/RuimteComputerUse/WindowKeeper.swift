@@ -93,14 +93,24 @@ final class WindowKeeper {
             .filter { AX.role($0) == kAXWindowRole && AX.attribute($0, kAXMinimizedAttribute) as? Bool == false }
     }
 
+    /// Keeps a window somebody was handed, which on a hidden Space is the only way to learn of it.
+    func keep(_ window: AXUIElement, of pid: pid_t) {
+        guard watched[pid] != nil, AX.role(window) == kAXWindowRole, let number = PrivateAPI.windowNumber(of: window),
+              watched[pid]?.windows.updateValue(window, forKey: number) == nil else {
+            return
+        }
+        onAppear?(pid)
+    }
+
     func element(_ number: CGWindowID, of pid: pid_t) -> AXUIElement? {
         watched[pid]?.windows[number]
     }
 
-    /// The windows and dialogs of an app that show somewhere now, by number.
-    func shown(of pid: pid_t) -> [(CGWindowID, AXUIElement)] {
+    /// The windows and dialogs of an app by number, on whatever Space they opened.
+    func open(of pid: pid_t) -> [(CGWindowID, AXUIElement)] {
         (watched[pid]?.windows ?? [:]).sorted { $0.key < $1.key }.filter { number, element in
-            WindowCapture.window(id: number, pid: pid)?.onScreen == true && AX.role(element) == kAXWindowRole
+            WindowCapture.window(id: number, pid: pid) != nil && AX.role(element) == kAXWindowRole
+                && AX.attribute(element, kAXMinimizedAttribute) as? Bool == false
         }.map { ($0.key, $0.value) }
     }
 
@@ -168,7 +178,10 @@ final class WindowKeeper {
                 return
             }
             let keeper = Unmanaged<WindowKeeper>.fromOpaque(context).takeUnretainedValue()
+            let held = HeldElement(element: window)
             MainActor.assumeIsolated {
+                // Named here also when it opened on a hidden Space, where the list of the app leaves it out.
+                keeper.keep(held.element, of: pid)
                 _ = Task {
                     await keeper.read(pid, searching: false)
                 }

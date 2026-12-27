@@ -134,6 +134,15 @@ final class CursorWindow: NSObject {
         return candidates.first { Geometry.screen(containingGlobal: $0) == screen } ?? CGPoint(x: end.x + 120, y: end.y + 90)
     }
 
+    /// The window where it is now, also while the cursor hides and does not keep up with it by itself.
+    func currentTarget() -> StackedWindow? {
+        guard let live = liveTarget() else {
+            return nil
+        }
+        keepUp(with: live)
+        return live
+    }
+
     private func liveTarget() -> StackedWindow? {
         target.flatMap { WindowCapture.window(id: $0.id, pid: $0.pid) }
     }

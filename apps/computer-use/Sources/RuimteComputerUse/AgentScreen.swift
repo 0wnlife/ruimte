@@ -43,6 +43,8 @@ final class AgentScreen {
     private var guests: [CGWindowID: Guest] = [:]
     /// The apps an agent started, whose later windows follow the first.
     private var started: [pid_t: String] = [:]
+    /// The started apps with a new window on its way to being shown.
+    private var awaited: Set<pid_t> = []
     /// What an earlier run left on disk and could not put back yet.
     private var owed: [MovedWindow]
     private var observers: [NSObjectProtocol] = []
@@ -98,20 +100,28 @@ final class AgentScreen {
 
     /// The app has a window the keeper had not seen.
     func windowAppeared(in pid: pid_t) {
-        guard started[pid] != nil else {
+        guard started[pid] != nil, awaited.insert(pid).inserted else {
             return
         }
         Task {
-            do {
-                try await take(windowsOf: pid)
-            } catch {
-                NSLog("Ruimte Computer Use: a new window stayed off the agents' screen: \(error)")
+            defer {
+                awaited.remove(pid)
+            }
+            // The app may name a window before it shows it, and only one that shows can move.
+            for _ in 0..<10 where started[pid] != nil {
+                do {
+                    try await take(windowsOf: pid)
+                } catch {
+                    NSLog("Ruimte Computer Use: a new window stayed off the agents' screen: \(error)")
+                    return
+                }
+                try? await Task.sleep(for: .milliseconds(200))
             }
         }
     }
 
     private func take(windowsOf pid: pid_t) async throws {
-        for (number, element) in windows.shown(of: pid) where guests[number] == nil {
+        for (number, element) in windows.open(of: pid) where guests[number] == nil {
             guard let agent = started[pid] else {
                 return
             }

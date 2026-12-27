@@ -350,7 +350,7 @@ final class Overlay {
 
     /// The window the agent works in and where its cursor is, for a picture of it.
     var scenery: (window: StackedWindow, point: CGPoint?)? {
-        guard control.isActive, let window = cursor.target else {
+        guard control.isActive, let window = cursor.currentTarget() else {
             return nil
         }
         return (window, cursor.point)
@@ -358,7 +358,7 @@ final class Overlay {
 
     /// The element and the number of the window the agent works in.
     var operated: (element: AXUIElement, window: StackedWindow)? {
-        guard control.isActive, let operatedWindow, let target = cursor.target else {
+        guard control.isActive, let operatedWindow, let target = cursor.currentTarget() else {
             return nil
         }
         return (operatedWindow, target)
