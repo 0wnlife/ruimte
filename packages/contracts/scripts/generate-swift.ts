@@ -797,6 +797,11 @@ const typedRoots: [name: string, source: string, path: (string | number)[], keep
     ['SecretRequests', 'event.secret.requests', [], ['requests']],
     ['SecretRequest', 'event.secret.requests', ['properties', 'requests', 'items']],
     ['SecretField', 'event.secret.requests', ['properties', 'requests', 'items', 'properties', 'fields', 'items']],
+    // The cards are read one by one, so a card of a newer machine this app cannot read stays out alone.
+    ['ComputerApprovals', 'event.computer.approvals', [], ['approvals']],
+    ['ComputerApproval', 'event.computer.approvals', ['properties', 'approvals', 'items']],
+    ['ComputerUseStatus', 'event.computer.status', []],
+    ['ComputerFrame', 'request.computer.frame.result', []],
     // The views are read one by one, so a view this app cannot read does not blank the list.
     ['StoredDocument', 'request.project.open.result', ['properties', 'document'], ['views']],
     ['StoredView', 'request.project.open.result', ['properties', 'document', 'properties', 'views', 'items']],

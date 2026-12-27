@@ -207,6 +207,7 @@ extension AdecorePortTests {
         case .liveThought: "liveThought"
         case .output: "output"
         case .todos: "todos"
+        case .computer: "computer"
         }
     }
 

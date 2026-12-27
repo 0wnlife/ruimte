@@ -59,7 +59,7 @@ struct ChatAgentSources {
 struct ChatTimelineEntry: Identifiable, Equatable {
     enum Kind: Equatable {
         case message, tools, activity, turnFold, turnStart, selectionSwitch, changedFiles, subagent, forks, visual,
-            liveThought, output, todos
+            liveThought, output, todos, computer
     }
     let id: String
     let kind: Kind
@@ -161,7 +161,7 @@ extension ChatTimelineEntry {
     @MainActor var isWorkLine: Bool {
         switch kind {
         case .tools, .turnFold, .turnStart, .subagent, .liveThought, .activity, .forks: return true
-        case .selectionSwitch, .changedFiles, .visual, .output, .todos: return false
+        case .selectionSwitch, .changedFiles, .visual, .output, .todos, .computer: return false
         case .message:
             switch items.first?.item {
             case .approval?, .question?, .note?, .secret?: return true
@@ -290,6 +290,10 @@ final class ChatPresentation {
     var outputRequest: ChatOutputOpen?
     /// The Output of the chat's project, for the `#` of the composer and the chips of a message.
     var projectOutput: ProjectOutput?
+    /// Which agents operate the apps of the chat's machine, for the card of a run of Computer Use.
+    @ObservationIgnored weak var computer: ComputerStore?
+    /// The last run of Computer Use in the thread, the only one that can still be at work, by the id of its row.
+    private(set) var latestComputerRun: String?
     /// A design agent's card asked to open its design; the screen pushes it.
     var designRequest: ChatDesignOpen?
     @ObservationIgnored let visualPages = ChatVisualPages()
@@ -631,6 +635,7 @@ final class ChatPresentation {
                     guard let tool = $0.item.toolItem else { return false }
                     return $0.item.parentToolUseID == nil && ChatSubagents.handbackReport($0.item) == nil
                         && !UiGeneratedImage.isGeneration(tool) && ChatTodoList.todos(of: tool) == nil
+                        && (hidesToolCalls || !ChatComputerRun.takes(tool))
                 }
                 var fold = ChatTimelineEntry(id: "fold-\(turnID)", kind: .turnFold, items: [turn] + notes + tools)
                 fold.expandable = expandable
@@ -659,6 +664,8 @@ final class ChatPresentation {
         let groups = ChatOutputCards.groups(visibleSaved, itemTimes: itemTimes)
         let cards = groups.map(ChatOutputCard.init(saved:))
         rows = ChatVisuals.placed(rows, visuals: visuals, cards: cards, heldFrom: heldFrom)
+        let latestRun = rows.last { $0.kind == .computer }?.id
+        if latestRun != latestComputerRun { latestComputerRun = latestRun }
         guard rows != entries else { return }
         entries = rows
         revision += 1
@@ -703,7 +710,7 @@ final class ChatPresentation {
         guard let call else { return rows }
         if let shown = rows.firstIndex(where: { $0.id == items[at].id }), shown < call,
             !rows[(shown + 1)..<call].contains(where: {
-                $0.kind == .tools || image($0).map { $0.state != .running } == true
+                $0.kind == .tools || $0.kind == .computer || image($0).map { $0.state != .running } == true
             })
         {
             return rows
@@ -769,11 +776,11 @@ final class ChatPresentation {
         return Set(stays.map(\.id))
     }
 
-    /// Images, sub-agents and the to-do list stay a turn's visible result, and a workflow may still run after its turn ended. A
+    /// Images, sub-agents, the to-do list and a run of Computer Use stay a turn's visible result, and a workflow may still run after its turn ended. A
     /// compaction is never folded away, so a turn that only compacted shows its divider and no fold. Nor is a note that
     /// names tool servers the turn went without, since the answer above it may be wrong for that reason.
     private static func stands(_ row: ChatTimelineEntry) -> Bool {
-        if row.kind == .todos { return true }
+        if row.kind == .todos || row.kind == .computer { return true }
         return switch row.items.first?.item {
         case .compaction? where row.kind == .message: true
         case .tool(let tool)? where row.kind == .message:
@@ -808,12 +815,29 @@ final class ChatPresentation {
     {
         var rows: [ChatTimelineEntry] = []
         var calls: [ChatItemState] = []
+        var computer: [ChatItemState] = []
+        // A thought is held until the next call of the run says it lies between two, and stands under the run until then.
+        var thoughts: [ChatItemState] = []
         func flush() {
+            if let first = computer.first {
+                rows.append(ChatTimelineEntry(id: "computer-\(first.id)", kind: .computer, items: computer))
+                rows += thoughts.map { ChatTimelineEntry(id: $0.id, kind: .message, items: [$0]) }
+            }
+            computer = []
+            thoughts = []
             if let first = calls.first {
                 rows.append(ChatTimelineEntry(id: Self.groupID(first.id), kind: .tools, items: calls))
             }
             calls = []
         }
+        // Without tool lines there is no card either.
+        let operated = Set(
+            items.compactMap { record -> String? in
+                guard !hidesToolCalls, record.item.parentToolUseID == nil, let tool = record.item.toolItem,
+                    ChatComputerRun.takes(tool)
+                else { return nil }
+                return tool.toolUseId
+            })
         for item in items where item.item.parentToolUseID == nil {
             if let tool = item.item.toolItem, ChatTodoList.todos(of: tool) != nil {
                 if let todos, item.id == todos.id {
@@ -822,6 +846,23 @@ final class ChatPresentation {
                 }
                 continue
             }
+            if let tool = item.item.toolItem, operated.contains(tool.toolUseId) {
+                if computer.isEmpty { flush() }
+                computer += thoughts + [item]
+                thoughts = []
+                continue
+            }
+            if !computer.isEmpty, case .thinking = item.item {
+                thoughts.append(item)
+                continue
+            }
+            // An answered request to run one of its calls says nothing the card does not.
+            if case .approval(let approval) = item.item, let toolUseID = approval.toolUseId,
+                operated.contains(toolUseID)
+            {
+                continue
+            }
+            if !computer.isEmpty { flush() }
             // A subagent's `SubagentHandback` call reads as the report it carries rather than as a tool call.
             if case .tool(let tool) = item.item, tool.workflow == nil, ChatSubagents.handbackReport(item.item) == nil,
                 !UiGeneratedImage.isGeneration(tool), RuimteCommandLook.sent(of: tool) == nil

@@ -33840,6 +33840,1136 @@
           }
         }
       }
+    },
+    "\"Allow this time\" lasts until the agent's turn ends. \"Always allow\" lets every agent on this machine use %@." : {
+      "localizations" : {
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "\"Deze keer toestaan\" geldt tot de turn van de agent klaar is. Met \"Altijd toestaan\" mag elke agent op deze machine %@ gebruiken."
+          }
+        }
+      }
+    },
+    "%@ has %@. This chat goes on once the app is free." : {
+      "localizations" : {
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ heeft %@. Deze chat gaat verder zodra de app vrij is."
+          }
+        }
+      }
+    },
+    "%@ in %@ wants to see and operate %@ on this machine." : {
+      "localizations" : {
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ in %@ wil %@ op deze machine zien en bedienen."
+          }
+        }
+      }
+    },
+    "%@ wants to see and operate %@ on this machine." : {
+      "localizations" : {
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ wil %@ op deze machine zien en bedienen."
+          }
+        }
+      }
+    },
+    "Agent screen" : {
+      "localizations" : {
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Agentscherm"
+          }
+        }
+      }
+    },
+    "Allow this time" : {
+      "localizations" : {
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Deze keer toestaan"
+          }
+        }
+      }
+    },
+    "An agent" : {
+      "localizations" : {
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Een agent"
+          }
+        }
+      }
+    },
+    "An agent can't use a terminal app" : {
+      "localizations" : {
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Een agent kan geen terminal-app gebruiken"
+          }
+        }
+      }
+    },
+    "An app" : {
+      "localizations" : {
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Een app"
+          }
+        }
+      }
+    },
+    "Another agent had the app" : {
+      "localizations" : {
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Een andere agent had de app"
+          }
+        }
+      }
+    },
+    "Another chat has %@. This chat goes on once the app is free." : {
+      "localizations" : {
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Een andere chat heeft %@. Deze chat gaat verder zodra de app vrij is."
+          }
+        }
+      }
+    },
+    "Choosing %@" : {
+      "localizations" : {
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kiest %@"
+          }
+        }
+      }
+    },
+    "Chose %@" : {
+      "localizations" : {
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Koos %@"
+          }
+        }
+      }
+    },
+    "Clicked" : {
+      "localizations" : {
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Klikte"
+          }
+        }
+      }
+    },
+    "Clicked %@" : {
+      "localizations" : {
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Klikte op %@"
+          }
+        }
+      }
+    },
+    "Clicking" : {
+      "localizations" : {
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Klikt"
+          }
+        }
+      }
+    },
+    "Clicking %@" : {
+      "localizations" : {
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Klikt op %@"
+          }
+        }
+      }
+    },
+    "Could not change the session" : {
+      "localizations" : {
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kon de sessie niet aanpassen"
+          }
+        }
+      }
+    },
+    "Couldn't choose %@" : {
+      "localizations" : {
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kon %@ niet kiezen"
+          }
+        }
+      }
+    },
+    "Couldn't click" : {
+      "localizations" : {
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kon niet klikken"
+          }
+        }
+      }
+    },
+    "Couldn't click %@" : {
+      "localizations" : {
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kon niet op %@ klikken"
+          }
+        }
+      }
+    },
+    "Couldn't drag" : {
+      "localizations" : {
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kon niet slepen"
+          }
+        }
+      }
+    },
+    "Couldn't drag %@" : {
+      "localizations" : {
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kon %@ niet slepen"
+          }
+        }
+      }
+    },
+    "Couldn't fill in %@" : {
+      "localizations" : {
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kon %@ niet invullen"
+          }
+        }
+      }
+    },
+    "Couldn't fill in a field" : {
+      "localizations" : {
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kon een veld niet invullen"
+          }
+        }
+      }
+    },
+    "Couldn't fill in the form" : {
+      "localizations" : {
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kon het formulier niet invullen"
+          }
+        }
+      }
+    },
+    "Couldn't list the apps" : {
+      "localizations" : {
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kon de apps niet bekijken"
+          }
+        }
+      }
+    },
+    "Couldn't open %@" : {
+      "localizations" : {
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kon %@ niet openen"
+          }
+        }
+      }
+    },
+    "Couldn't open the app" : {
+      "localizations" : {
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kon de app niet openen"
+          }
+        }
+      }
+    },
+    "Couldn't press %@" : {
+      "localizations" : {
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kon niet op %@ drukken"
+          }
+        }
+      }
+    },
+    "Couldn't press keys" : {
+      "localizations" : {
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kon niet op toetsen drukken"
+          }
+        }
+      }
+    },
+    "Couldn't read %@" : {
+      "localizations" : {
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kon %@ niet lezen"
+          }
+        }
+      }
+    },
+    "Couldn't read an element" : {
+      "localizations" : {
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kon een onderdeel niet lezen"
+          }
+        }
+      }
+    },
+    "Couldn't read the window" : {
+      "localizations" : {
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kon het venster niet lezen"
+          }
+        }
+      }
+    },
+    "Couldn't scroll" : {
+      "localizations" : {
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kon niet scrollen"
+          }
+        }
+      }
+    },
+    "Couldn't type" : {
+      "localizations" : {
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kon niet typen"
+          }
+        }
+      }
+    },
+    "Couldn't type in %@" : {
+      "localizations" : {
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kon niet in %@ typen"
+          }
+        }
+      }
+    },
+    "Couldn't use the menus" : {
+      "localizations" : {
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kon de menu's niet gebruiken"
+          }
+        }
+      }
+    },
+    "Dragged" : {
+      "localizations" : {
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sleepte"
+          }
+        }
+      }
+    },
+    "Dragged %@" : {
+      "localizations" : {
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sleepte %@"
+          }
+        }
+      }
+    },
+    "Dragging" : {
+      "localizations" : {
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sleept"
+          }
+        }
+      }
+    },
+    "Dragging %@" : {
+      "localizations" : {
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sleept %@"
+          }
+        }
+      }
+    },
+    "Filled in %@" : {
+      "localizations" : {
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Vulde %@ in"
+          }
+        }
+      }
+    },
+    "Filled in a field" : {
+      "localizations" : {
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Vulde een veld in"
+          }
+        }
+      }
+    },
+    "Filled in a form" : {
+      "localizations" : {
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Vulde een formulier in"
+          }
+        }
+      }
+    },
+    "Filling in %@" : {
+      "localizations" : {
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Vult %@ in"
+          }
+        }
+      }
+    },
+    "Filling in a field" : {
+      "localizations" : {
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Vult een veld in"
+          }
+        }
+      }
+    },
+    "Filling in a form" : {
+      "localizations" : {
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Vult een formulier in"
+          }
+        }
+      }
+    },
+    "In Ruimte an agent can do anything you can, at your own risk." : {
+      "localizations" : {
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "In Ruimte kan een agent alles wat jij kunt, op eigen risico."
+          }
+        }
+      }
+    },
+    "It did not work" : {
+      "localizations" : {
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Het lukte niet"
+          }
+        }
+      }
+    },
+    "It took too long" : {
+      "localizations" : {
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Het duurde te lang"
+          }
+        }
+      }
+    },
+    "Let an agent use %@?" : {
+      "localizations" : {
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mag een agent %@ gebruiken?"
+          }
+        }
+      }
+    },
+    "Listed the apps" : {
+      "localizations" : {
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bekeek de apps"
+          }
+        }
+      }
+    },
+    "Listing the apps" : {
+      "localizations" : {
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bekijkt de apps"
+          }
+        }
+      }
+    },
+    "Opened %@" : {
+      "localizations" : {
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Opende %@"
+          }
+        }
+      }
+    },
+    "Opened an app" : {
+      "localizations" : {
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Opende een app"
+          }
+        }
+      }
+    },
+    "Opening %@" : {
+      "localizations" : {
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Opent %@"
+          }
+        }
+      }
+    },
+    "Opening an app" : {
+      "localizations" : {
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Opent een app"
+          }
+        }
+      }
+    },
+    "Pressed %@" : {
+      "localizations" : {
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Drukte op %@"
+          }
+        }
+      }
+    },
+    "Pressed keys" : {
+      "localizations" : {
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Drukte op toetsen"
+          }
+        }
+      }
+    },
+    "Pressing %@" : {
+      "localizations" : {
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Drukt op %@"
+          }
+        }
+      }
+    },
+    "Pressing keys" : {
+      "localizations" : {
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Drukt op toetsen"
+          }
+        }
+      }
+    },
+    "Read %@" : {
+      "localizations" : {
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Las %@"
+          }
+        }
+      }
+    },
+    "Read an element" : {
+      "localizations" : {
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Las een onderdeel"
+          }
+        }
+      }
+    },
+    "Read the menus" : {
+      "localizations" : {
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Las de menu's"
+          }
+        }
+      }
+    },
+    "Read the window" : {
+      "localizations" : {
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Las het venster"
+          }
+        }
+      }
+    },
+    "Reading %@" : {
+      "localizations" : {
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Leest %@"
+          }
+        }
+      }
+    },
+    "Reading an element" : {
+      "localizations" : {
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Leest een onderdeel"
+          }
+        }
+      }
+    },
+    "Reading the menus" : {
+      "localizations" : {
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Leest de menu's"
+          }
+        }
+      }
+    },
+    "Reading the window" : {
+      "localizations" : {
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Leest het venster"
+          }
+        }
+      }
+    },
+    "Scrolled" : {
+      "localizations" : {
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Scrolde"
+          }
+        }
+      }
+    },
+    "Scrolling" : {
+      "localizations" : {
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Scrolt"
+          }
+        }
+      }
+    },
+    "Show fewer" : {
+      "localizations" : {
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Minder tonen"
+          }
+        }
+      }
+    },
+    "Show larger" : {
+      "localizations" : {
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Groter tonen"
+          }
+        }
+      }
+    },
+    "Switched to %@" : {
+      "localizations" : {
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ging naar %@"
+          }
+        }
+      }
+    },
+    "The Mac is locked" : {
+      "localizations" : {
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "De Mac is vergrendeld"
+          }
+        }
+      }
+    },
+    "The Mac is locked, so the agent can't use its apps." : {
+      "localizations" : {
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "De Mac is vergrendeld, dus de agent kan de apps niet gebruiken."
+          }
+        }
+      }
+    },
+    "The Mac was locked" : {
+      "localizations" : {
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "De Mac was vergrendeld"
+          }
+        }
+      }
+    },
+    "The Mac was locked in between" : {
+      "localizations" : {
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "De Mac was tussendoor vergrendeld"
+          }
+        }
+      }
+    },
+    "The agent's window" : {
+      "localizations" : {
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Het venster van de agent"
+          }
+        }
+      }
+    },
+    "The agent's window is closed" : {
+      "localizations" : {
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Het venster van de agent is dicht"
+          }
+        }
+      }
+    },
+    "The app did not take it" : {
+      "localizations" : {
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "De app nam het niet aan"
+          }
+        }
+      }
+    },
+    "The app was not open" : {
+      "localizations" : {
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "De app was niet open"
+          }
+        }
+      }
+    },
+    "The picture stands still" : {
+      "localizations" : {
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Het beeld staat stil"
+          }
+        }
+      }
+    },
+    "The window had changed" : {
+      "localizations" : {
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Het venster was veranderd"
+          }
+        }
+      }
+    },
+    "Thinking" : {
+      "localizations" : {
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Denkt na"
+          }
+        }
+      }
+    },
+    "This only works with the app in front" : {
+      "localizations" : {
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dit werkt alleen met de app op de voorgrond"
+          }
+        }
+      }
+    },
+    "Typed in %@" : {
+      "localizations" : {
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Typte in %@"
+          }
+        }
+      }
+    },
+    "Typed text" : {
+      "localizations" : {
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Typte tekst"
+          }
+        }
+      }
+    },
+    "Typing" : {
+      "localizations" : {
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Typt"
+          }
+        }
+      }
+    },
+    "Typing in %@" : {
+      "localizations" : {
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Typt in %@"
+          }
+        }
+      }
+    },
+    "Used %@" : {
+      "localizations" : {
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Gebruikte %@"
+          }
+        }
+      }
+    },
+    "Used %@ and %@" : {
+      "localizations" : {
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Gebruikte %@ en %@"
+          }
+        }
+      }
+    },
+    "Used %@ and %lld other apps" : {
+      "localizations" : {
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Gebruikte %@ en %lld andere apps"
+          }
+        }
+      }
+    },
+    "Used Computer Use" : {
+      "localizations" : {
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Gebruikte Computer Use"
+          }
+        }
+      }
+    },
+    "Waited for the app" : {
+      "localizations" : {
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Wachtte op de app"
+          }
+        }
+      }
+    },
+    "Waiting for the app" : {
+      "localizations" : {
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Wacht op de app"
+          }
+        }
+      }
+    },
+    "Waiting, another agent is using %@" : {
+      "localizations" : {
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Wacht, een andere agent gebruikt %@"
+          }
+        }
+      }
+    },
+    "Wants to use an app" : {
+      "localizations" : {
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Wil een app gebruiken"
+          }
+        }
+      }
+    },
+    "You did not allow this app" : {
+      "localizations" : {
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Je liet deze app niet toe"
+          }
+        }
+      }
+    },
+    "You had control" : {
+      "localizations" : {
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Jij had de controle"
+          }
+        }
+      }
+    },
+    "You had paused the agent" : {
+      "localizations" : {
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Je had de agent gepauzeerd"
+          }
+        }
+      }
+    },
+    "You have control on the Mac" : {
+      "localizations" : {
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Jij hebt de controle op de Mac"
+          }
+        }
+      }
+    },
+    "You stopped the agent" : {
+      "localizations" : {
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Je stopte de agent"
+          }
+        }
+      }
+    },
+    "Your permission was needed" : {
+      "localizations" : {
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Je toestemming was nodig"
+          }
+        }
+      }
+    },
+    "%lld actions" : {
+      "localizations" : {
+        "en" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld action"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld actions"
+                }
+              }
+            }
+          }
+        },
+        "nl" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld actie"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld acties"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "%lld earlier actions" : {
+      "localizations" : {
+        "en" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld earlier action"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld earlier actions"
+                }
+              }
+            }
+          }
+        },
+        "nl" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld eerdere actie"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld eerdere acties"
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "version" : "1.0"

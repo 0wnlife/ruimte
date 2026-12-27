@@ -10518,7 +10518,7 @@ public struct LaunchBusy: Codable, Sendable, Equatable {
     }
 }
 
-public struct LaunchApprovals: Codable, Sendable, Equatable {
+public struct ComputerApprovals: Codable, Sendable, Equatable {
     public let `approvals`: JSONValue
 
     public init(`approvals`: JSONValue) {
@@ -10539,6 +10539,8 @@ public struct LaunchApprovals: Codable, Sendable, Equatable {
         case `approvals` = "approvals"
     }
 }
+
+public typealias LaunchApprovals = ComputerApprovals
 
 public struct LaunchApproval: Codable, Sendable, Equatable {
     public let `requestId`: String
@@ -19179,6 +19181,486 @@ public struct SecretField: Codable, Sendable, Equatable {
         case `label` = "label"
         case `placeholder` = "placeholder"
         case `masked` = "masked"
+    }
+}
+
+public struct ComputerApproval: Codable, Sendable, Equatable {
+    public let `requestId`: String
+    public let `nodeId`: String
+    public let `surface`: ComputerApprovalSurface
+    public let `nodeTitle`: String?
+    public let `projectId`: String?
+    public let `projectName`: String?
+    public let `app`: ComputerApprovalApp
+    public let `command`: String
+    public let `createdAt`: Double
+    public let `expiresAt`: Double
+
+    public init(`requestId`: String, `nodeId`: String, `surface`: ComputerApprovalSurface, `nodeTitle`: String?, `projectId`: String?, `projectName`: String?, `app`: ComputerApprovalApp, `command`: String, `createdAt`: Double, `expiresAt`: Double) {
+        self.`requestId` = `requestId`
+        self.`nodeId` = `nodeId`
+        self.`surface` = `surface`
+        self.`nodeTitle` = `nodeTitle`
+        self.`projectId` = `projectId`
+        self.`projectName` = `projectName`
+        self.`app` = `app`
+        self.`command` = `command`
+        self.`createdAt` = `createdAt`
+        self.`expiresAt` = `expiresAt`
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        `requestId` = try container.decode(String.self, forKey: .`requestId`)
+        `nodeId` = try container.decode(String.self, forKey: .`nodeId`)
+        `surface` = try container.decode(ComputerApprovalSurface.self, forKey: .`surface`)
+        `nodeTitle` = try container.decode(String?.self, forKey: .`nodeTitle`)
+        `projectId` = try container.decode(String?.self, forKey: .`projectId`)
+        `projectName` = try container.decode(String?.self, forKey: .`projectName`)
+        `app` = try container.decode(ComputerApprovalApp.self, forKey: .`app`)
+        `command` = try container.decode(String.self, forKey: .`command`)
+        `createdAt` = try container.decode(Double.self, forKey: .`createdAt`)
+        `expiresAt` = try container.decode(Double.self, forKey: .`expiresAt`)
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(`requestId`, forKey: .`requestId`)
+        try container.encode(`nodeId`, forKey: .`nodeId`)
+        try container.encode(`surface`, forKey: .`surface`)
+        try container.encode(`nodeTitle`, forKey: .`nodeTitle`)
+        try container.encode(`projectId`, forKey: .`projectId`)
+        try container.encode(`projectName`, forKey: .`projectName`)
+        try container.encode(`app`, forKey: .`app`)
+        try container.encode(`command`, forKey: .`command`)
+        try container.encode(`createdAt`, forKey: .`createdAt`)
+        try container.encode(`expiresAt`, forKey: .`expiresAt`)
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case `requestId` = "requestId"
+        case `nodeId` = "nodeId"
+        case `surface` = "surface"
+        case `nodeTitle` = "nodeTitle"
+        case `projectId` = "projectId"
+        case `projectName` = "projectName"
+        case `app` = "app"
+        case `command` = "command"
+        case `createdAt` = "createdAt"
+        case `expiresAt` = "expiresAt"
+    }
+}
+
+public enum ComputerApprovalSurface: String, CaseIterable, Codable, Sendable, Equatable {
+    case `chat` = "chat"
+    case `terminal` = "terminal"
+}
+
+public struct ComputerApprovalApp: Codable, Sendable, Equatable {
+    public let `name`: String
+    public let `bundleId`: String
+
+    public init(`name`: String, `bundleId`: String) {
+        self.`name` = `name`
+        self.`bundleId` = `bundleId`
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        `name` = try container.decode(String.self, forKey: .`name`)
+        `bundleId` = try container.decode(String.self, forKey: .`bundleId`)
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(`name`, forKey: .`name`)
+        try container.encode(`bundleId`, forKey: .`bundleId`)
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case `name` = "name"
+        case `bundleId` = "bundleId"
+    }
+}
+
+public struct ComputerUseStatus: Codable, Sendable, Equatable {
+    public let `enabled`: Bool
+    public let `present`: Bool
+    public let `running`: Bool
+    public let `accessibility`: Bool?
+    public let `screenRecording`: Bool?
+    public let `problem`: String?
+    public let `session`: Presence<ComputerUseStatusSession>
+    public let `sessions`: [ComputerUseStatusSessionsItem]?
+    public let `waiting`: [String]?
+    public let `waitingFor`: [ComputerUseStatusWaitingForItem]?
+    public let `agentScreen`: ComputerUseStatusAgentScreen?
+
+    public init(`enabled`: Bool, `present`: Bool, `running`: Bool, `accessibility`: Bool?, `screenRecording`: Bool?, `problem`: String? = nil, `session`: Presence<ComputerUseStatusSession> = .missing, `sessions`: [ComputerUseStatusSessionsItem]? = nil, `waiting`: [String]? = nil, `waitingFor`: [ComputerUseStatusWaitingForItem]? = nil, `agentScreen`: ComputerUseStatusAgentScreen? = nil) {
+        self.`enabled` = `enabled`
+        self.`present` = `present`
+        self.`running` = `running`
+        self.`accessibility` = `accessibility`
+        self.`screenRecording` = `screenRecording`
+        self.`problem` = `problem`
+        self.`session` = `session`
+        self.`sessions` = `sessions`
+        self.`waiting` = `waiting`
+        self.`waitingFor` = `waitingFor`
+        self.`agentScreen` = `agentScreen`
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        `enabled` = try container.decode(Bool.self, forKey: .`enabled`)
+        `present` = try container.decode(Bool.self, forKey: .`present`)
+        `running` = try container.decode(Bool.self, forKey: .`running`)
+        `accessibility` = try container.decode(Bool?.self, forKey: .`accessibility`)
+        `screenRecording` = try container.decode(Bool?.self, forKey: .`screenRecording`)
+        `problem` = try container.decodeIfPresent(String.self, forKey: .`problem`)
+        `session` = try container.contains(.`session`) ? (container.decodeNil(forKey: .`session`) ? .null : .value(container.decode(ComputerUseStatusSession.self, forKey: .`session`))) : .missing
+        `sessions` = try container.decodeIfPresent([ComputerUseStatusSessionsItem].self, forKey: .`sessions`)
+        `waiting` = try container.decodeIfPresent([String].self, forKey: .`waiting`)
+        `waitingFor` = try container.decodeIfPresent([ComputerUseStatusWaitingForItem].self, forKey: .`waitingFor`)
+        `agentScreen` = try container.decodeIfPresent(ComputerUseStatusAgentScreen.self, forKey: .`agentScreen`)
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(`enabled`, forKey: .`enabled`)
+        try container.encode(`present`, forKey: .`present`)
+        try container.encode(`running`, forKey: .`running`)
+        try container.encode(`accessibility`, forKey: .`accessibility`)
+        try container.encode(`screenRecording`, forKey: .`screenRecording`)
+        try container.encodeIfPresent(`problem`, forKey: .`problem`)
+        switch `session` {
+        case .missing: break
+        case .null: try container.encodeNil(forKey: .`session`)
+        case .value(let value): try container.encode(value, forKey: .`session`)
+        }
+        try container.encodeIfPresent(`sessions`, forKey: .`sessions`)
+        try container.encodeIfPresent(`waiting`, forKey: .`waiting`)
+        try container.encodeIfPresent(`waitingFor`, forKey: .`waitingFor`)
+        try container.encodeIfPresent(`agentScreen`, forKey: .`agentScreen`)
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case `enabled` = "enabled"
+        case `present` = "present"
+        case `running` = "running"
+        case `accessibility` = "accessibility"
+        case `screenRecording` = "screenRecording"
+        case `problem` = "problem"
+        case `session` = "session"
+        case `sessions` = "sessions"
+        case `waiting` = "waiting"
+        case `waitingFor` = "waitingFor"
+        case `agentScreen` = "agentScreen"
+    }
+}
+
+public struct ComputerUseStatusSession: Codable, Sendable, Equatable {
+    public let `mode`: ComputerUseStatusSessionMode
+    public let `nodeId`: String?
+
+    public init(`mode`: ComputerUseStatusSessionMode, `nodeId`: String?) {
+        self.`mode` = `mode`
+        self.`nodeId` = `nodeId`
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        `mode` = try container.decode(ComputerUseStatusSessionMode.self, forKey: .`mode`)
+        `nodeId` = try container.decode(String?.self, forKey: .`nodeId`)
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(`mode`, forKey: .`mode`)
+        try container.encode(`nodeId`, forKey: .`nodeId`)
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case `mode` = "mode"
+        case `nodeId` = "nodeId"
+    }
+}
+
+public enum ComputerUseStatusSessionMode: String, CaseIterable, Codable, Sendable, Equatable {
+    case `running` = "running"
+    case `paused` = "paused"
+    case `takenOver` = "takenOver"
+}
+
+public struct ComputerUseStatusSessionsItem: Codable, Sendable, Equatable {
+    public let `nodeId`: String?
+    public let `mode`: ComputerUseStatusSessionsItemMode
+    public let `app`: ComputerUseStatusSessionsItemApp?
+
+    public init(`nodeId`: String?, `mode`: ComputerUseStatusSessionsItemMode, `app`: ComputerUseStatusSessionsItemApp?) {
+        self.`nodeId` = `nodeId`
+        self.`mode` = `mode`
+        self.`app` = `app`
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        `nodeId` = try container.decode(String?.self, forKey: .`nodeId`)
+        `mode` = try container.decode(ComputerUseStatusSessionsItemMode.self, forKey: .`mode`)
+        `app` = try container.decode(ComputerUseStatusSessionsItemApp?.self, forKey: .`app`)
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(`nodeId`, forKey: .`nodeId`)
+        try container.encode(`mode`, forKey: .`mode`)
+        try container.encode(`app`, forKey: .`app`)
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case `nodeId` = "nodeId"
+        case `mode` = "mode"
+        case `app` = "app"
+    }
+}
+
+public enum ComputerUseStatusSessionsItemMode: String, CaseIterable, Codable, Sendable, Equatable {
+    case `running` = "running"
+    case `paused` = "paused"
+    case `takenOver` = "takenOver"
+}
+
+public struct ComputerUseStatusSessionsItemApp: Codable, Sendable, Equatable {
+    public let `name`: String
+    public let `bundleId`: String
+
+    public init(`name`: String, `bundleId`: String) {
+        self.`name` = `name`
+        self.`bundleId` = `bundleId`
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        `name` = try container.decode(String.self, forKey: .`name`)
+        `bundleId` = try container.decode(String.self, forKey: .`bundleId`)
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(`name`, forKey: .`name`)
+        try container.encode(`bundleId`, forKey: .`bundleId`)
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case `name` = "name"
+        case `bundleId` = "bundleId"
+    }
+}
+
+public struct ComputerUseStatusWaitingForItem: Codable, Sendable, Equatable {
+    public let `nodeId`: String
+    public let `bundleId`: String
+    public let `holder`: ComputerUseStatusWaitingForItemHolder?
+
+    public init(`nodeId`: String, `bundleId`: String, `holder`: ComputerUseStatusWaitingForItemHolder?) {
+        self.`nodeId` = `nodeId`
+        self.`bundleId` = `bundleId`
+        self.`holder` = `holder`
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        `nodeId` = try container.decode(String.self, forKey: .`nodeId`)
+        `bundleId` = try container.decode(String.self, forKey: .`bundleId`)
+        `holder` = try container.decode(ComputerUseStatusWaitingForItemHolder?.self, forKey: .`holder`)
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(`nodeId`, forKey: .`nodeId`)
+        try container.encode(`bundleId`, forKey: .`bundleId`)
+        try container.encode(`holder`, forKey: .`holder`)
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case `nodeId` = "nodeId"
+        case `bundleId` = "bundleId"
+        case `holder` = "holder"
+    }
+}
+
+public struct ComputerUseStatusWaitingForItemHolder: Codable, Sendable, Equatable {
+    public let `nodeId`: String
+    public let `title`: String?
+
+    public init(`nodeId`: String, `title`: String?) {
+        self.`nodeId` = `nodeId`
+        self.`title` = `title`
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        `nodeId` = try container.decode(String.self, forKey: .`nodeId`)
+        `title` = try container.decode(String?.self, forKey: .`title`)
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(`nodeId`, forKey: .`nodeId`)
+        try container.encode(`title`, forKey: .`title`)
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case `nodeId` = "nodeId"
+        case `title` = "title"
+    }
+}
+
+public struct ComputerUseStatusAgentScreen: Codable, Sendable, Equatable {
+    public let `enabled`: Bool
+    public let `problem`: String?
+
+    public init(`enabled`: Bool, `problem`: String?) {
+        self.`enabled` = `enabled`
+        self.`problem` = `problem`
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        `enabled` = try container.decode(Bool.self, forKey: .`enabled`)
+        `problem` = try container.decode(String?.self, forKey: .`problem`)
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(`enabled`, forKey: .`enabled`)
+        try container.encode(`problem`, forKey: .`problem`)
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case `enabled` = "enabled"
+        case `problem` = "problem"
+    }
+}
+
+public struct ComputerFrame: Codable, Sendable, Equatable {
+    public let `locked`: Bool
+    public let `picture`: ComputerFramePicture?
+
+    public init(`locked`: Bool, `picture`: ComputerFramePicture?) {
+        self.`locked` = `locked`
+        self.`picture` = `picture`
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        `locked` = try container.decode(Bool.self, forKey: .`locked`)
+        `picture` = try container.decode(ComputerFramePicture?.self, forKey: .`picture`)
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(`locked`, forKey: .`locked`)
+        try container.encode(`picture`, forKey: .`picture`)
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case `locked` = "locked"
+        case `picture` = "picture"
+    }
+}
+
+public struct ComputerFramePicture: Codable, Sendable, Equatable {
+    public let `image`: String?
+    public let `stamp`: String
+    public let `width`: Double
+    public let `height`: Double
+    public let `scale`: Double
+    public let `title`: String?
+    public let `cursor`: ComputerFramePictureCursor?
+    public let `still`: Bool
+    public let `agentScreen`: Bool?
+
+    public init(`image`: String?, `stamp`: String, `width`: Double, `height`: Double, `scale`: Double, `title`: String?, `cursor`: ComputerFramePictureCursor?, `still`: Bool, `agentScreen`: Bool? = nil) {
+        self.`image` = `image`
+        self.`stamp` = `stamp`
+        self.`width` = `width`
+        self.`height` = `height`
+        self.`scale` = `scale`
+        self.`title` = `title`
+        self.`cursor` = `cursor`
+        self.`still` = `still`
+        self.`agentScreen` = `agentScreen`
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        `image` = try container.decode(String?.self, forKey: .`image`)
+        `stamp` = try container.decode(String.self, forKey: .`stamp`)
+        `width` = try container.decode(Double.self, forKey: .`width`)
+        `height` = try container.decode(Double.self, forKey: .`height`)
+        `scale` = try container.decode(Double.self, forKey: .`scale`)
+        `title` = try container.decode(String?.self, forKey: .`title`)
+        `cursor` = try container.decode(ComputerFramePictureCursor?.self, forKey: .`cursor`)
+        `still` = try container.decode(Bool.self, forKey: .`still`)
+        `agentScreen` = try container.decodeIfPresent(Bool.self, forKey: .`agentScreen`)
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(`image`, forKey: .`image`)
+        try container.encode(`stamp`, forKey: .`stamp`)
+        try container.encode(`width`, forKey: .`width`)
+        try container.encode(`height`, forKey: .`height`)
+        try container.encode(`scale`, forKey: .`scale`)
+        try container.encode(`title`, forKey: .`title`)
+        try container.encode(`cursor`, forKey: .`cursor`)
+        try container.encode(`still`, forKey: .`still`)
+        try container.encodeIfPresent(`agentScreen`, forKey: .`agentScreen`)
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case `image` = "image"
+        case `stamp` = "stamp"
+        case `width` = "width"
+        case `height` = "height"
+        case `scale` = "scale"
+        case `title` = "title"
+        case `cursor` = "cursor"
+        case `still` = "still"
+        case `agentScreen` = "agentScreen"
+    }
+}
+
+public struct ComputerFramePictureCursor: Codable, Sendable, Equatable {
+    public let `x`: Double
+    public let `y`: Double
+    public let `state`: String
+
+    public init(`x`: Double, `y`: Double, `state`: String) {
+        self.`x` = `x`
+        self.`y` = `y`
+        self.`state` = `state`
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        `x` = try container.decode(Double.self, forKey: .`x`)
+        `y` = try container.decode(Double.self, forKey: .`y`)
+        `state` = try container.decode(String.self, forKey: .`state`)
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(`x`, forKey: .`x`)
+        try container.encode(`y`, forKey: .`y`)
+        try container.encode(`state`, forKey: .`state`)
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case `x` = "x"
+        case `y` = "y"
+        case `state` = "state"
     }
 }
 

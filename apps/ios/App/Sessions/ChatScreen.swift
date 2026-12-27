@@ -370,6 +370,7 @@ struct ChatScreen: View {
             chat?.providers.first { $0.kind == provider }?.models ?? []
         }
         model.presentation.agentSources?.workspace = workspace
+        model.presentation.computer = machineSession?.computer
         model.presentation.chatModels = { [weak chat] in chat?.models ?? [] }
         let skillSession = machineSession
         model.ruimteSkills = { [weak skillSession] in skillSession?.skills.skills ?? [] }
