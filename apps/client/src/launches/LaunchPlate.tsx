@@ -1,5 +1,6 @@
 import { Button, EmptyState } from '@adecore/ui';
 import { formatDuration } from '@adecore/ui/format';
+import { launchAddressOf } from '@ruimte/contracts';
 import { CircleAlert, CircleX, Unplug } from 'lucide-react';
 import type { ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -86,7 +87,7 @@ export function LaunchPlate({ view, children }: { view: LaunchView; children?: R
     return plate(
         Unplug,
         t('page.idle', { name }),
-        t('page.serves', { address: shortAddress(launch.url ?? '') }),
+        t('page.serves', { address: shortAddress(launchAddressOf(launch) ?? '') }),
         <Button variant="primary" size="sm" onClick={start}>
             {t('start', { name })}
         </Button>

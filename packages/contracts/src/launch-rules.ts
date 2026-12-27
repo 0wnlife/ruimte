@@ -46,6 +46,11 @@ export function launchUrlOf(url: string | undefined, env: Readonly<Record<string
     });
 }
 
+/* The address a launch has in the project folder, where the private overlay goes over its own environment. */
+export function launchAddressOf(launch: Pick<LaunchConfigEntry, 'url' | 'env' | 'overlay'>): string | null {
+    return launchUrlOf(launch.url, { ...launch.env, ...launch.overlay?.env });
+}
+
 /* What a launch lacks before it can start anything: the launches of a group, or the command of the rest. */
 export function launchGap(launch: Pick<LaunchConfigEntry, 'kind' | 'command' | 'launches'>): 'members' | 'command' | null {
     if (launch.kind === 'group') {
