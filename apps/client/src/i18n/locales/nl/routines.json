@@ -178,6 +178,8 @@
         "remove": "Verwijderen",
         "runHeld": "Keur deze routine goed voordat hij kan draaien.",
         "runBusy": "De vorige run is nog niet klaar.",
+        "launchHeld": "Keur eerst de launch van deze routine goed.",
+        "launchBusy": "De vorige run is nog niet klaar, of een andere launch gebruikt de poort.",
         "failed": "De machine kon dit niet doen."
     },
     "remove": {
@@ -238,6 +240,8 @@
         "save": "Opslaan",
         "failed": "Kon de routine niet opslaan.",
         "changedMeanwhile": "De routines zijn intussen veranderd. Probeer het opnieuw.",
+        "changedElsewhere": "De routines zijn elders gewijzigd. Opslaan vervangt elke wijziging aan deze routine.",
+        "saveAnyway": "Toch opslaan",
         "outputAgent": "Resultaten gaan naar Output, niet in het project.",
         "outputPrinted": "Wat hij print, gaat naar Output."
     },

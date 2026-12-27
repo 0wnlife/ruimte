@@ -178,6 +178,8 @@
         "remove": "Remove",
         "runHeld": "Approve this routine before it can run.",
         "runBusy": "The previous run has not finished yet.",
+        "launchHeld": "Approve the launch of this routine first.",
+        "launchBusy": "The previous run has not finished yet, or another launch uses its port.",
         "failed": "The machine could not do this."
     },
     "remove": {
@@ -238,6 +240,8 @@
         "save": "Save",
         "failed": "Could not save the routine.",
         "changedMeanwhile": "The routines changed in the meantime. Try again.",
+        "changedElsewhere": "The routines changed elsewhere. Saving replaces any change to this one.",
+        "saveAnyway": "Save anyway",
         "outputAgent": "Results go to Output, not into the project.",
         "outputPrinted": "What it prints goes to Output."
     },

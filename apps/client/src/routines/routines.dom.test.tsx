@@ -143,6 +143,25 @@ describe('Routines', () => {
         expect(useRoutinesStage.getState()).toMatchObject({ routine: { projectId: 'project-atlas', routineId: 'morning' }, runId: 'mon' });
     });
 
+    test('Run now of an approved routine whose launch did not start says what holds the launch', async () => {
+        routines = [
+            { ...MORNING, routine: { id: 'morning', kind: 'launch', title: 'Dev', launchId: 'dev', schedule: MORNING.routine.schedule, outputKey: 'dev' } }
+        ];
+        await act(async () => machine.emit('routine.changed', { projectId: 'project-atlas' }));
+        await openStage();
+        const runNow = async (outcome: 'held' | 'busy'): Promise<void> => {
+            machine.answer('routine.runNow', () => ({ outcome }));
+            await clickOn(document.body.querySelector('[data-routine="morning"] button[data-look="done"]'));
+            await until(() => buttonWithText('Run now', document.querySelector('[aria-label="Run of Dev"]') ?? document.createElement('div')) !== null);
+            await clickOn(buttonWithText('Run now', document.querySelector('[aria-label="Run of Dev"]')!));
+        };
+
+        await runNow('held');
+        await until(() => everything().includes('Approve the launch of this routine first.'));
+        await runNow('busy');
+        await until(() => everything().includes('The previous run has not finished yet, or another launch uses its port.'));
+    });
+
     test('a paused routine draws the rest of the week as one band, and Resume picks it up again', async () => {
         const pausedRun = (day: number): RoutineRun => ({ ...routineRun(`bundle-${day}`, day, { state: 'skipped', skipped: 'paused' }), routineId: 'bundle' });
         routines = [
