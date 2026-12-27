@@ -137,6 +137,14 @@ struct ChatQuoteJump: Equatable {
 
 /// A message that opens with the blockquote it was sent with, apart from what the person wrote under it.
 enum ChatQuote {
+    /// The message as it goes out: the quote as a blockquote, a blank line, then what was typed. Mirrors the shared
+    /// composer's `withQuote`.
+    static func with(_ quote: String, text: String) -> String {
+        guard !quote.isEmpty else { return text }
+        let block = quote.components(separatedBy: "\n").map { $0.isEmpty ? ">" : "> " + $0 }.joined(separator: "\n")
+        return text.isEmpty ? block : block + "\n\n" + text
+    }
+
     static func split(_ text: String) -> (quote: String, rest: String)? {
         let lines = text.components(separatedBy: "\n")
         let end = lines.firstIndex { $0 != ">" && !$0.hasPrefix("> ") } ?? lines.count
@@ -280,6 +288,8 @@ final class ChatPresentation {
     private(set) var saved: [ChatSavedVersion] = []
     /// A card asked to open an item of Output; the screen pushes it.
     var outputRequest: ChatOutputOpen?
+    /// The Output of the chat's project, for the `#` of the composer and the chips of a message.
+    var projectOutput: ProjectOutput?
     /// A design agent's card asked to open its design; the screen pushes it.
     var designRequest: ChatDesignOpen?
     @ObservationIgnored let visualPages = ChatVisualPages()
@@ -288,8 +298,6 @@ final class ChatPresentation {
     @ObservationIgnored var earlierPageWaits = false
     /// The timeline entries on screen, answered by the timeline while it is there.
     @ObservationIgnored var visibleEntryIDs: () -> [String] = { [] }
-    /// The Output of the chat's project, for the `#` of the composer and the chips of a message.
-    var projectOutput: ProjectOutput?
     private(set) var scrollRequest = 0
     /// The row a jump landed on, which lights up once.
     private(set) var flash: ChatRowFlash?

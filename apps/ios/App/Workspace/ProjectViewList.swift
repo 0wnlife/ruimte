@@ -208,7 +208,8 @@ final class ProjectListState {
     func readDrafts(machineID: String, chatIDs: [String]) {
         drafts = Set(
             chatIDs.filter { id in
-                (try? ChatDraftFiles(machineID: machineID, chatID: id).read())?.holdsMessage == true
+                let saved = try? ChatDraftFiles(machineID: machineID, chatID: id).read()
+                return DraftSync.of(machineID)?.holdsDraft(id, saved: saved) ?? (saved?.holdsMessage == true)
             })
     }
 }

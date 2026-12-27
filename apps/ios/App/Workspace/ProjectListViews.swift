@@ -47,9 +47,14 @@ struct PhoneProjectList: View {
         .contentMargins(.top, header == nil ? 0 : nil, for: .scrollContent)
         .contentMargins(.bottom, 24, for: .scrollContent)
         .accessibilityIdentifier("workspace.views")
-        .task(id: ProjectListLogic.chatIDs(views)) {
+        .task(id: DraftMarks(chats: ProjectListLogic.chatIDs(views), elsewhere: workspace.session.drafts.holding)) {
             state.readDrafts(machineID: workspace.session.machine.id, chatIDs: ProjectListLogic.chatIDs(views))
         }
+    }
+
+    private struct DraftMarks: Equatable {
+        let chats: [String]
+        let elsewhere: Set<String>
     }
 
     private var markSources: ProjectMarkSources {

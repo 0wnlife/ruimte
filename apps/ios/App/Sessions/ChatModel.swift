@@ -188,6 +188,7 @@ final class ChatModel {
             })
         self.machineID = machineID
         composition = ChatComposition(machineID: machineID, chatID: chatID, root: draftRoot)
+        composition.referenceName = { [weak self] id in self?.referables.first { $0.id == id }?.name }
         if composition.deliveryUncertain { sendProblem = Self.uncertainSendMessage }
         presentation.forkable = true
         presentation.machine = client
@@ -287,8 +288,8 @@ final class ChatModel {
         guard !live.isStarted else { return }
         attachment = client.acquireAttachment(.chat, id: chatID)
         output.start()
-        live.start()
         presentation.projectOutput?.start(gated: true)
+        live.start()
     }
 
     func stop() {
@@ -297,8 +298,8 @@ final class ChatModel {
         attachTask?.cancel()
         uiModels.imageSave.stop()
         output.stop()
-        live.stop()
         presentation.projectOutput?.stop()
+        live.stop()
         loading = false
         isAttached = false
         let held = attachment
@@ -616,6 +617,10 @@ final class ChatModel {
             "attachments": .array(payloads),
         ]
         if !references.isEmpty { values["references"] = .array(references.map(JSONValue.string)) }
+        if let quote = snapshot.quote {
+            values["text"] = .string(ChatQuote.with(quote, text: wire.text))
+            if let source = snapshot.quoteSource { values["quoteSource"] = .object(["itemId": .string(source)]) }
+        }
         return values
     }
 
@@ -974,12 +979,12 @@ struct ChatSuggestion: Identifiable {
         }
     }
     var id: String { kind + value }
+    var isOutput: Bool { referable?.group == .output }
     /// The image a view it offers wears over `icon`.
     var artwork: ViewArtworkReference? { referable?.artwork }
     var icon: String {
         if let referable { return referable.mark }
         return kind == "@" ? "file-text" : kind == "$" ? "zap" : "square-slash"
-    var isOutput: Bool { referable?.group == .output }
     }
     static let terminalOnly: Set<String> = [
         "bug", "color", "config", "doctor", "exit", "heapdump", "help", "hooks", "ide", "install-github-app",

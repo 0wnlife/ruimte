@@ -12641,6 +12641,154 @@ public struct ArtifactChangedEvent: Codable, Sendable, Equatable {
     }
 }
 
+public struct DraftListResult: Codable, Sendable, Equatable {
+    public let `drafts`: [StoredDraft]
+
+    public init(`drafts`: [StoredDraft]) {
+        self.`drafts` = `drafts`
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        `drafts` = try container.decode([StoredDraft].self, forKey: .`drafts`)
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(`drafts`, forKey: .`drafts`)
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case `drafts` = "drafts"
+    }
+}
+
+public struct StoredDraft: Codable, Sendable, Equatable {
+    public let `chatId`: String
+    public let `rev`: Int64
+    public let `draft`: DraftContent?
+    public let `device`: String?
+    public let `files`: Int64?
+
+    public init(`chatId`: String, `rev`: Int64, `draft`: DraftContent?, `device`: String? = nil, `files`: Int64? = nil) {
+        self.`chatId` = `chatId`
+        self.`rev` = `rev`
+        self.`draft` = `draft`
+        self.`device` = `device`
+        self.`files` = `files`
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        `chatId` = try container.decode(String.self, forKey: .`chatId`)
+        `rev` = try container.decode(Int64.self, forKey: .`rev`)
+        `draft` = try container.decode(DraftContent?.self, forKey: .`draft`)
+        `device` = try container.decodeIfPresent(String.self, forKey: .`device`)
+        `files` = try container.decodeIfPresent(Int64.self, forKey: .`files`)
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(`chatId`, forKey: .`chatId`)
+        try container.encode(`rev`, forKey: .`rev`)
+        try container.encode(`draft`, forKey: .`draft`)
+        try container.encodeIfPresent(`device`, forKey: .`device`)
+        try container.encodeIfPresent(`files`, forKey: .`files`)
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case `chatId` = "chatId"
+        case `rev` = "rev"
+        case `draft` = "draft"
+        case `device` = "device"
+        case `files` = "files"
+    }
+}
+
+public struct DraftContent: Codable, Sendable, Equatable {
+    public let `text`: String
+    public let `quote`: String?
+    public let `quoteSource`: String?
+    public let `mentions`: [String]?
+    public let `skills`: [String]?
+    public let `chats`: [String]?
+    public let `references`: [String]?
+    public let `referenceNames`: [String: String]?
+
+    public init(`text`: String, `quote`: String? = nil, `quoteSource`: String? = nil, `mentions`: [String]? = nil, `skills`: [String]? = nil, `chats`: [String]? = nil, `references`: [String]? = nil, `referenceNames`: [String: String]? = nil) {
+        self.`text` = `text`
+        self.`quote` = `quote`
+        self.`quoteSource` = `quoteSource`
+        self.`mentions` = `mentions`
+        self.`skills` = `skills`
+        self.`chats` = `chats`
+        self.`references` = `references`
+        self.`referenceNames` = `referenceNames`
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        `text` = try container.decode(String.self, forKey: .`text`)
+        `quote` = try container.decodeIfPresent(String.self, forKey: .`quote`)
+        `quoteSource` = try container.decodeIfPresent(String.self, forKey: .`quoteSource`)
+        `mentions` = try container.decodeIfPresent([String].self, forKey: .`mentions`)
+        `skills` = try container.decodeIfPresent([String].self, forKey: .`skills`)
+        `chats` = try container.decodeIfPresent([String].self, forKey: .`chats`)
+        `references` = try container.decodeIfPresent([String].self, forKey: .`references`)
+        `referenceNames` = try container.decodeIfPresent([String: String].self, forKey: .`referenceNames`)
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(`text`, forKey: .`text`)
+        try container.encodeIfPresent(`quote`, forKey: .`quote`)
+        try container.encodeIfPresent(`quoteSource`, forKey: .`quoteSource`)
+        try container.encodeIfPresent(`mentions`, forKey: .`mentions`)
+        try container.encodeIfPresent(`skills`, forKey: .`skills`)
+        try container.encodeIfPresent(`chats`, forKey: .`chats`)
+        try container.encodeIfPresent(`references`, forKey: .`references`)
+        try container.encodeIfPresent(`referenceNames`, forKey: .`referenceNames`)
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case `text` = "text"
+        case `quote` = "quote"
+        case `quoteSource` = "quoteSource"
+        case `mentions` = "mentions"
+        case `skills` = "skills"
+        case `chats` = "chats"
+        case `references` = "references"
+        case `referenceNames` = "referenceNames"
+    }
+}
+
+public struct DraftSetResult: Codable, Sendable, Equatable {
+    public let `saved`: Bool
+    public let `current`: StoredDraft
+
+    public init(`saved`: Bool, `current`: StoredDraft) {
+        self.`saved` = `saved`
+        self.`current` = `current`
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        `saved` = try container.decode(Bool.self, forKey: .`saved`)
+        `current` = try container.decode(StoredDraft.self, forKey: .`current`)
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(`saved`, forKey: .`saved`)
+        try container.encode(`current`, forKey: .`current`)
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case `saved` = "saved"
+        case `current` = "current"
+    }
+}
+
 public struct PlanListResult: Codable, Sendable, Equatable {
     public let `plans`: [PlanChangedEvent]
 

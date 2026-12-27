@@ -33712,6 +33712,125 @@
         }
       }
     },
+    "Two drafts for this chat" : {
+      "localizations" : {
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Twee concepten voor deze chat"
+          }
+        }
+      }
+    },
+    "Typed on %@, %@." : {
+      "comment" : "A device's name, then how long ago",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Typed on %1$@, %2$@."
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Getypt op %1$@, %2$@."
+          }
+        }
+      }
+    },
+    "Typed on another device, %@." : {
+      "comment" : "How long ago",
+      "localizations" : {
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Getypt op een ander apparaat, %@."
+          }
+        }
+      }
+    },
+    "%lld files stay there." : {
+      "comment" : "Files attached on the other device",
+      "localizations" : {
+        "en" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld file stays there."
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld files stay there."
+                }
+              }
+            }
+          }
+        },
+        "nl" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld bestand blijft daar."
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld bestanden blijven daar."
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "Keep both" : {
+      "localizations" : {
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Beide houden"
+          }
+        }
+      }
+    },
+    "Keep this one" : {
+      "localizations" : {
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Deze houden"
+          }
+        }
+      }
+    },
+    "Use the other" : {
+      "localizations" : {
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "De andere nemen"
+          }
+        }
+      }
+    },
+    "Remove quote" : {
+      "localizations" : {
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Citaat verwijderen"
+          }
+        }
+      }
+    },
     "Your packs" : {
       "localizations" : {
         "nl" : {
