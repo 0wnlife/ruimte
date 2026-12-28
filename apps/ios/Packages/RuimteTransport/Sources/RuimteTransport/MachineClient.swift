@@ -11,6 +11,8 @@ import os
     /// can then read its state again instead of waiting on an event that never arrives.
     func subscribeRejected(_ event: WireEvent, handler: @escaping @MainActor @Sendable (JSONValue) -> Void)
         -> () -> Void
+    /// Every binary frame of a live stream, in the order the machine sent them.
+    func subscribeLiveFrames(_ handler: @escaping @MainActor @Sendable (LiveFrame) -> Void) -> () -> Void
     func acquireSubscription(start: WireRequest, stop: WireRequest, payload: JSONValue, stopPayload: JSONValue)
         -> MachineSubscription
     func acquireAttachment(_ area: AttachmentArea, id: String) -> MachineAttachment
@@ -129,6 +131,7 @@ public enum AttachmentArea: String, Sendable {
     public func subscribeRejected(_ event: WireEvent, handler: @escaping @MainActor @Sendable (JSONValue) -> Void)
         -> () -> Void
     { {} }
+    public func subscribeLiveFrames(_ handler: @escaping @MainActor @Sendable (LiveFrame) -> Void) -> () -> Void { {} }
     public func readBytes(_ payload: JSONValue) async throws -> BytesPiece {
         try BytesPiece(json: try WireRequest.bytesRead.validateResult(try await request(.bytesRead, payload: payload)))
     }
@@ -200,6 +203,7 @@ public enum MachineClientError: Error, LocalizedError, Sendable, Equatable {
     private var attachments: [String: Set<UUID>] = [:]
     private var subscribers: [WireEvent: [UUID: @MainActor @Sendable (JSONValue) -> Void]] = [:]
     private var rejectedSubscribers: [WireEvent: [UUID: @MainActor @Sendable (JSONValue) -> Void]] = [:]
+    private var liveSubscribers: [UUID: @MainActor @Sendable (LiveFrame) -> Void] = [:]
     private var observers: [UUID: @MainActor @Sendable (Bool) -> Void] = [:]
     private var incoming: Task<Void, Never>?
     private var connectionGeneration = 0
@@ -274,6 +278,7 @@ public enum MachineClientError: Error, LocalizedError, Sendable, Equatable {
         disconnected()
         subscribers.removeAll()
         rejectedSubscribers.removeAll()
+        liveSubscribers.removeAll()
         attachments.removeAll()
         remoteSubscriptions.removeAll()
         observers.removeAll()
@@ -419,6 +424,12 @@ public enum MachineClientError: Error, LocalizedError, Sendable, Equatable {
         }
     }
 
+    public func subscribeLiveFrames(_ handler: @escaping @MainActor @Sendable (LiveFrame) -> Void) -> () -> Void {
+        let id = UUID()
+        liveSubscribers[id] = handler
+        return { [weak self] in self?.liveSubscribers.removeValue(forKey: id) }
+    }
+
     public func observeConnection(_ handler: @escaping @MainActor @Sendable (Bool) -> Void) -> () -> Void {
         let id = UUID()
         observers[id] = handler
@@ -453,8 +464,11 @@ public enum MachineClientError: Error, LocalizedError, Sendable, Equatable {
                 }
                 await self?.receive(decoded, generation: generation)
             case .binary(let data):
-                guard let reply = BytesReply(data) else { return }
-                await self?.receive(reply, generation: generation)
+                if let live = LiveFrame(data) {
+                    await self?.receive(live, generation: generation)
+                } else if let reply = BytesReply(data) {
+                    await self?.receive(reply, generation: generation)
+                }
             }
         }
         incoming = task
@@ -478,6 +492,11 @@ public enum MachineClientError: Error, LocalizedError, Sendable, Equatable {
         measure(request)
         binaryBodies[reply.id] = reply.data
         finish(reply.id, result: .success(reply.header))
+    }
+
+    private func receive(_ frame: LiveFrame, generation: Int) {
+        guard generation == connectionGeneration else { return }
+        for handler in Array(liveSubscribers.values) { handler(frame) }
     }
 
     private func receive(_ frame: JSONValue, generation: Int) {

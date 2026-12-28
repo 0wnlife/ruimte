@@ -87,13 +87,17 @@ final class ComputerStore {
 @MainActor @Observable
 final class ComputerWindow {
     struct Shot: Equatable {
-        let image: UIImage
+        /// Nil while the window plays as video, which `screen` draws.
+        let image: UIImage?
         let picture: ComputerFramePicture
     }
 
     /// Stays while the Mac is locked, as the last picture from before.
     private(set) var shot: Shot?
     private(set) var locked = false
+    @ObservationIgnored let screen = ComputerVideoScreen()
+    /// What the machine told of a window whose video has not drawn yet; until then the picture before it stays.
+    @ObservationIgnored private var awaitingVideo: ComputerFramePicture?
     @ObservationIgnored private let client: any MachineRequesting
     @ObservationIgnored private let nodeID: String
     @ObservationIgnored private let pause: (Duration) async throws -> Void
@@ -112,10 +116,25 @@ final class ComputerWindow {
         self.pause = pause
     }
 
-    /// Follows the window at `width` pixels until the task is cancelled.
+    /// Why a watch is over: it ended and may be asked for again, no agent is at work there now, or video does not work.
+    private enum WatchEnd { case ended, idle, unavailable }
+
+    /// Follows the window at `width` pixels until the task is cancelled: as live video where the machine films, else
+    /// as pictures.
     func follow(width: Int) async {
+        var films = client.machineAnswers(.computerWatch)
         var since: String?
         while !Task.isCancelled {
+            if films {
+                switch await watch(width: width) {
+                case .ended:
+                    do { try await pause(Self.quiet) } catch { return }
+                    continue
+                case .idle: break
+                case .unavailable: films = false
+                }
+                if Task.isCancelled { return }
+            }
             var payload: [String: JSONValue] = ["nodeId": .string(nodeID), "width": .number(Double(width))]
             if let since { payload["since"] = .string(since) }
             let frame = try? await client.request(.computerFrame, payload: .object(payload))
@@ -123,8 +142,82 @@ final class ComputerWindow {
             if Task.isCancelled { return }
             since = frame?.picture?.stamp
             if let frame, await !show(frame) { since = nil }
-            do { try await pause(since == nil ? Self.quiet : Self.pace) } catch { return }
+            do { try await pause(since == nil || films ? Self.quiet : Self.pace) } catch { return }
         }
+    }
+
+    /// One watch, until nobody looks or it ends.
+    private func watch(width: Int) async -> WatchEnd {
+        let watchID = UUID().uuidString
+        let (ends, over) = AsyncStream<WatchEnd>.makeStream()
+        var painted = false
+        let video = ComputerVideoDecoder { [weak self] picture in
+            guard let self else { return }
+            screen.show(picture)
+            painted = true
+            if let known = awaitingVideo {
+                awaitingVideo = nil
+                showVideo(known)
+            }
+        } failed: {
+            // Video that played before is worth another try; one that never drew leaves the pictures.
+            over.yield(painted ? .ended : .unavailable)
+        }
+        let stops = [
+            client.subscribeLiveFrames { frame in
+                guard frame.event == "computer.video", frame.payload["watchId"]?.stringValue == watchID,
+                    let sequence = frame.payload["sequence"]?.numberValue
+                else { return }
+                video.push(frame.data, sequence: Int(sequence), keyFrame: frame.payload["keyFrame"]?.boolValue == true)
+            },
+            client.subscribe(.computerView) { [weak self] view in
+                guard let self, view["watchId"]?.stringValue == watchID else { return }
+                if view["ended"]?.boolValue == true { over.yield(.ended) } else { receive(view, painted: painted) }
+            },
+            // The machine drops the watches of a link that closed.
+            client.observeConnection { if !$0 { over.yield(.ended) } },
+        ]
+        defer {
+            for stop in stops { stop() }
+            video.close()
+            awaitingVideo = nil
+            Task { [client] in
+                _ = try? await client.request(.computerUnwatch, payload: .object(["watchId": .string(watchID)]))
+            }
+        }
+        do {
+            _ = try await client.request(
+                .computerWatch,
+                payload: .object([
+                    "watchId": .string(watchID), "nodeId": .string(nodeID), "width": .number(Double(width)),
+                ]))
+        } catch MachineClientError.server(let code, _) {
+            return code == "computer-not-at-work" ? .idle : .unavailable
+        } catch {
+            return .ended
+        }
+        for await end in ends { return end }
+        return .ended
+    }
+
+    /// What the machine says of the window beside its video. It says it as `computer.frame` does, without a picture.
+    private func receive(_ view: JSONValue, painted: Bool) {
+        let isLocked = view["locked"]?.boolValue == true
+        if locked != isLocked { locked = isLocked }
+        guard case .object(var fields)? = view["picture"] else {
+            awaitingVideo = nil
+            if !isLocked { shot = nil }
+            return
+        }
+        fields["image"] = .null
+        fields["stamp"] = .string("")
+        guard let picture = try? JSONValue.object(fields).decoded(as: ComputerFramePicture.self) else { return }
+        if painted { showVideo(picture) } else { awaitingVideo = picture }
+    }
+
+    private func showVideo(_ picture: ComputerFramePicture) {
+        let next = Shot(image: nil, picture: picture)
+        if shot != next { shot = next }
     }
 
     /// Whether the picture of `frame` shows now; one that did not change keeps the bytes of the one before it.

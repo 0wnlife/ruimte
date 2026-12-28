@@ -241,6 +241,123 @@ final class ChatComputerRunTests: XCTestCase {
     }
 }
 
+/// A machine that films, and hands its frames to whoever listens.
+@MainActor private final class FilmingMachine: MachineEvents, MachineRequesting, MachineFeatures {
+    let asked = NativeArrival()
+    let left = NativeArrival()
+    private(set) var watchID: String?
+    private(set) var requests: [WireRequest] = []
+    private var refusal: String?
+    private var viewers: [UUID: @MainActor @Sendable (LiveFrame) -> Void] = [:]
+
+    init(refusal: String? = nil) { self.refusal = refusal }
+
+    func answers(_ type: WireRequest) -> Bool { true }
+
+    func request(_ type: WireRequest, payload: JSONValue) async throws -> JSONValue {
+        requests.append(type)
+        if type == .computerWatch {
+            if let refusal { throw MachineClientError.server(code: refusal, message: refusal) }
+            watchID = payload["watchId"]?.stringValue
+            asked.record()
+        }
+        if type == .computerUnwatch { left.record() }
+        return type == .computerFrame ? .object(["locked": .bool(false), "picture": .null]) : .object([:])
+    }
+
+    func subscribeLiveFrames(_ handler: @escaping @MainActor @Sendable (LiveFrame) -> Void) -> () -> Void {
+        let id = UUID()
+        viewers[id] = handler
+        return { [weak self] in self?.viewers[id] = nil }
+    }
+
+    func film(_ data: Data, sequence: Int, keyFrame: Bool) {
+        let head: JSONValue = .object([
+            "watchId": .string(watchID ?? ""), "sequence": .number(Double(sequence)), "keyFrame": .bool(keyFrame),
+        ])
+        for viewer in viewers.values { viewer(LiveFrame(event: "computer.video", payload: head, data: data)) }
+    }
+
+    func view(_ title: String) {
+        emit(
+            .computerView,
+            .object([
+                "watchId": .string(watchID ?? ""), "locked": .bool(false),
+                "picture": .object([
+                    "width": .number(64), "height": .number(48), "scale": .number(1), "title": .string(title),
+                    "cursor": .null, "still": .bool(false),
+                ]),
+            ]))
+    }
+}
+
+@MainActor final class ComputerVideoTests: XCTestCase {
+    // Two access units of a red 64 by 48 video, as x264 writes H.264 High.
+    private static let keyFrame = Data(
+        base64Encoded:
+            "AAAAAWdkAAqssgj2AiAAAAMAIAAAB4HiRMkAAAABaOvDyyLAAAABZYiEC//+21vzLJYKKrDJscLmrr9cOrL2vgZCbdHRDgubgQ=="
+    )!
+    private static let nextFrame = Data(base64Encoded: "AAAAAUGaOxCv/jpS")!
+
+    func testAStreamDecodesFromItsKeyFrameOn() throws {
+        let stream = H264Stream()
+        defer { stream.close() }
+        XCTAssertNil(stream.decode(Self.nextFrame), "nothing to refer to yet")
+        let picture = try XCTUnwrap(stream.decode(Self.keyFrame))
+        XCTAssertEqual(CVPixelBufferGetWidth(picture.buffer), 64)
+        XCTAssertEqual(CVPixelBufferGetHeight(picture.buffer), 48)
+        XCTAssertNotNil(stream.decode(Self.nextFrame))
+    }
+
+    func testAGapWaitsForTheNextKeyFrame() {
+        var gate = ComputerVideoGate()
+        XCTAssertFalse(gate.accepts(sequence: 0, keyFrame: false))
+        XCTAssertTrue(gate.accepts(sequence: 1, keyFrame: true))
+        XCTAssertTrue(gate.accepts(sequence: 2, keyFrame: false))
+        XCTAssertFalse(gate.accepts(sequence: 4, keyFrame: false))
+        XCTAssertFalse(gate.accepts(sequence: 5, keyFrame: false))
+        XCTAssertTrue(gate.accepts(sequence: 6, keyFrame: true))
+    }
+
+    func testAWindowPlaysOnceItsVideoDrewAndLetsTheMachineGoAfterwards() async {
+        let machine = FilmingMachine()
+        let window = ComputerWindow(client: machine, nodeID: "chat") { _ in throw CancellationError() }
+        let following = Task { await window.follow(width: 1_280) }
+        await machine.asked.wait(for: 1)
+
+        machine.view("Inbox")
+        XCTAssertNil(window.shot, "a title without a picture shows an empty window")
+        let drawn = expectation(description: "The video draws")
+        withObservationTracking {
+            _ = window.shot
+        } onChange: {
+            drawn.fulfill()
+        }
+        machine.film(Self.keyFrame, sequence: 0, keyFrame: true)
+        await fulfillment(of: [drawn], timeout: 5)
+        XCTAssertEqual(window.shot?.picture.title, "Inbox")
+        XCTAssertNil(window.shot?.image)
+        XCTAssertNotNil(window.screen.latest)
+
+        machine.view("Draft")
+        XCTAssertEqual(window.shot?.picture.title, "Draft")
+        machine.setConnected(false)
+        await following.value
+        await machine.left.wait(for: 1)
+        XCTAssertEqual(window.shot?.picture.title, "Draft", "the last picture stays while the link comes back")
+        XCTAssertEqual(machine.listeners, 0)
+    }
+
+    func testAMachineWithoutVideoNowGivesPictures() async {
+        for refusal in ["computer-not-at-work", "computer-old-helper"] {
+            let machine = FilmingMachine(refusal: refusal)
+            let window = ComputerWindow(client: machine, nodeID: "chat") { _ in throw CancellationError() }
+            await window.follow(width: 1_280)
+            XCTAssertTrue(machine.requests.contains(.computerFrame), refusal)
+        }
+    }
+}
+
 final class ComputerCardStateTests: XCTestCase {
     private let mail = ComputerApp(name: "Mail", bundleID: "com.apple.mail")
 

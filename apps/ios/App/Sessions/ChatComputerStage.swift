@@ -40,7 +40,7 @@ struct ComputerStage: View {
         GeometryReader { geometry in
             if let shot = window?.shot {
                 let box = ComputerStageLayout.box(in: geometry.size, of: shot.picture, closeUp: closeUp)
-                Image(uiImage: shot.image).resizable().interpolation(.high)
+                picture(shot)
                     .overlay(alignment: .topLeading) {
                         if let cursor = shot.picture.cursor, window?.locked != true {
                             ComputerCursor(thinking: cursor.state == "think")
@@ -75,6 +75,16 @@ struct ComputerStage: View {
                     .background(MobileStyle.panel, in: .rect(cornerRadius: 6))
                     .padding(8)
             }
+        }
+    }
+}
+
+extension ComputerStage {
+    @ViewBuilder fileprivate func picture(_ shot: ComputerWindow.Shot) -> some View {
+        if let image = shot.image {
+            Image(uiImage: image).resizable().interpolation(.high)
+        } else if let screen = window?.screen {
+            ComputerVideo(screen: screen)
         }
     }
 }
@@ -118,8 +128,14 @@ struct ComputerWindowPage: View {
         NavigationStack {
             Group {
                 if let shot = window?.shot {
-                    FileImageView(
-                        image: shot.image, name: shot.picture.title ?? String(localized: "The agent's window"))
+                    let name = shot.picture.title ?? String(localized: "The agent's window")
+                    if let image = shot.image {
+                        FileImageView(image: image, name: name)
+                    } else if let window {
+                        ComputerVideoZoom(
+                            screen: window.screen, name: name,
+                            size: CGSize(width: shot.picture.width, height: shot.picture.height))
+                    }
                 } else {
                     ContentUnavailableView {
                         Label(String(localized: "The agent's window is closed"), lucideIcon: "app-window")

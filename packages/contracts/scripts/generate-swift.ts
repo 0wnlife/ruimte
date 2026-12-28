@@ -17,6 +17,7 @@ import { BYTES_CHUNK_MAX, BYTES_READ_MAX_BYTES, BYTES_REPLY_KIND, BYTES_REPLY_MA
 import * as liveness from '../src/direct-liveness.ts';
 import * as direct from '../src/direct.ts';
 import { REQUEST_SCHEMAS, EVENT_SCHEMAS } from '../src/index.ts';
+import { LIVE_FRAME_KIND, LIVE_FRAME_MAX_BYTES } from '../src/live-frame.ts';
 import { NODE_ACCENT_COLORS, NODE_ACCENT_NAMES } from '../src/node-accents.ts';
 import { CameraSchema, CanvasNodeSchema, NodeKindSchema, PROJECT_VIEW_KINDS, ProjectViewSchema } from '../src/project.ts';
 import { PROTOCOL_VERSION } from '../src/protocol.ts';
@@ -360,6 +361,8 @@ const INT_CONSTANTS = new Set([
     'directPieceChars',
     'bytesReplyKind',
     'bytesReplyMaxBytes',
+    'liveFrameKind',
+    'liveFrameMaxBytes',
     'chatModelMaxBytes',
     'chatRequestsPerChat',
     'chatAttachmentsMaxCount',
@@ -378,6 +381,8 @@ const constants = {
     chatAttachmentsMaxBytes: chat.CHAT_ATTACHMENTS_MAX_BYTES,
     bytesReplyKind: BYTES_REPLY_KIND,
     bytesReplyMaxBytes: BYTES_REPLY_MAX_BYTES,
+    liveFrameKind: LIVE_FRAME_KIND,
+    liveFrameMaxBytes: LIVE_FRAME_MAX_BYTES,
     directChannelLabel: direct.DIRECT_CHANNEL_LABEL,
     directBulkChannelLabel: direct.DIRECT_BULK_CHANNEL_LABEL,
     directBulk: direct.DIRECT_BULK,

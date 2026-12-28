@@ -14,6 +14,8 @@ public enum WireConstants {
     public static let chatAttachmentsMaxBytes: Int = 10485760
     public static let bytesReplyKind: Int = 1
     public static let bytesReplyMaxBytes: Int = 278528
+    public static let liveFrameKind: Int = 2
+    public static let liveFrameMaxBytes: Int = 8404992
     public static let directChannelLabel: String = "ruimte"
     public static let directBulkChannelLabel: String = "ruimte-bulk"
     public static let directBulk: String = "bulk"
