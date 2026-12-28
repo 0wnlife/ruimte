@@ -7,7 +7,6 @@ import { closesFromRail, panelLabel, usePanelEntries } from '@/shell/panels';
 import { useShownPanel, useUi } from '@/state/ui';
 import { usePanelGap } from '@/surface/panel-layout';
 import { PanelHeaderProvider } from '@/surface/PanelHeaderSlot';
-import { PanelTitle } from '@/surface/PanelTitle';
 import { useKeyOf } from '@/surface/shortcut-overrides';
 import { useInstantWidth } from '@/surface/useInstantWidth';
 import { MIN_CANVAS_WIDTH, useWindowWidth } from '@/surface/useWindowWidth';
@@ -54,7 +53,7 @@ export function Panel() {
             <PanelHeader variant="title-bar" className={clsx('app-drag', planOpen && gap === 0 && 'after:hidden')}>
                 <div ref={setLeadingHeaderSlot} className="contents" />
                 <div ref={setTitleSignal} className="panel-title-signal hidden" />
-                <PanelTitle>{label}</PanelTitle>
+                <span className="panel-title shrink-0 text-xs font-medium text-text">{label}</span>
                 {/* The panel's own controls, between its name and the close button. */}
                 <SlotRow place="panelHeader" context={{ panel: panel.kind }} />
                 <div ref={setHeaderSlot} className="peer flex grow shrink-0 items-center gap-2" />

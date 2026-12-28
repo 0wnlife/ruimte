@@ -1,10 +1,10 @@
-import { IconButton, type IconButtonProps } from '@adecore/ui';
+import { IconButton } from '@adecore/ui';
 import { PanelLeft, PanelLeftClose } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { useUi } from '@/state/ui';
 import { useKeyOf } from '@/surface/shortcut-overrides';
 
-export function SidebarToggle({ size }: { size?: IconButtonProps['size'] }) {
+export function SidebarToggle() {
     const { t } = useTranslation('shell');
     const open = useUi((s) => s.sidebarOpen);
     const label = open ? t('sidebar.hide') : t('sidebar.show');
@@ -12,7 +12,6 @@ export function SidebarToggle({ size }: { size?: IconButtonProps['size'] }) {
     return (
         <IconButton
             icon={open ? PanelLeftClose : PanelLeft}
-            size={size}
             label={label}
             kbd={key}
             className="shrink-0"

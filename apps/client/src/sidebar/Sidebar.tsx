@@ -1,4 +1,4 @@
-import { Icon, Menu, PanelHeader, ScrollArea, SectionLabel, SlidingColumn } from '@adecore/ui';
+import { Icon, Menu, ScrollArea, SectionLabel, SlidingColumn } from '@adecore/ui';
 import clsx from 'clsx';
 import { ArrowDown, ArrowUp, Plus } from 'lucide-react';
 import { Fragment, useEffect, useRef, useState, type ReactNode } from 'react';
@@ -29,8 +29,6 @@ import {
     UnknownViewRow,
     ViewRow
 } from '@/sidebar/SidebarListRows';
-import { SidebarToggle } from '@/sidebar/SidebarToggle';
-import { SortMenu } from '@/sidebar/SortMenu';
 import { useEndpointId } from '@/state/current-endpoint';
 import { useDocument } from '@/state/document';
 import { isDatabaseTab, isPromotableTab, useFiles } from '@/state/files';
@@ -43,7 +41,6 @@ import { carriesFiles, carriesPaths, dropEffectFor, droppedPaths } from '@/surfa
 import { finderPaths } from '@/surface/canvas/finder-drop';
 import { dragStartOrigin } from '@/surface/drag-chip';
 import { usePanelGap } from '@/surface/panel-layout';
-import { PanelTitle } from '@/surface/PanelTitle';
 import {
     buildCombinedSidebar,
     buildSidebar,
@@ -111,8 +108,6 @@ function sidebarRowOrder(sections: readonly SidebarSection[], separators: Separa
 export function Sidebar() {
     const gap = usePanelGap();
     const width = useSidebarWidth();
-    const open = useUi((s) => s.sidebarOpen);
-    const instant = useInstantWidth();
     const { t } = useTranslation('shell');
     const combined = useSettings((s) => s.sidebarScope === 'all-open');
     const everywhere = useSettings((s) => s.needsYouAllProjects);
@@ -122,7 +117,9 @@ export function Sidebar() {
     const currentProject = useProject((s) => s.current);
     const endpointId = useEndpointId();
     const projectMenu = useProjectMenu();
+    const open = useUi((s) => s.sidebarOpen);
     const expanded = useUi(useShallow((s) => s.sidebarExpanded));
+    const instant = useInstantWidth();
     const listRef = useRef<HTMLDivElement>(null);
     const listHadFocus = useRef(false);
     const [rovingId, setRovingId] = useState<string | null>(null);
@@ -377,17 +374,10 @@ export function Sidebar() {
                     onPointerLeave={() => setHeldPositions(null)}
                 >
                     <HeldRoutines endpointIds={[endpointId, ...groups.map((group) => group.endpointId)]} />
-                    <PanelHeader variant="pane">
-                        <PanelTitle>{t('sidebar.views')}</PanelTitle>
-                        <span className="grow" />
-                        <SortMenu />
-                        <SidebarToggle size="sm" />
-                    </PanelHeader>
-
                     <ScrollArea
                         viewportRef={listRef}
-                        className="grow"
-                        viewportClassName="px-2 pt-2"
+                        className="mt-2 grow"
+                        viewportClassName="px-2"
                         onFocusCapture={(event) => {
                             listHadFocus.current = true;
                             const row = (event.target as HTMLElement).closest<HTMLElement>('[data-sidebar-row]');

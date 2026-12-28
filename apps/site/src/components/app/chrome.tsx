@@ -1,7 +1,6 @@
 'use client';
 
 import {
-    ArrowDownUp,
     ChartNoAxesColumn,
     ChevronDown,
     CircleCheck,
@@ -73,19 +72,10 @@ function Row({ row }: { readonly row: SidebarRow }) {
     );
 }
 
-/**
- * A panel's header (`shell/PanelFrame.tsx`). At the right it is as high as the title bar, with a short line at its
- * left and one under it from the title on; in the sidebar (`pane`) it is the bar of a column.
- */
-export function PanelBar({ title, pane = false, children }: { readonly title?: string; readonly pane?: boolean; readonly children?: ReactNode }) {
+/** A panel's header (`shell/Panel.tsx`): as high as the title bar, with a short line at its left and one under it from the title on. */
+export function PanelBar({ title, children }: { readonly title?: string; readonly children?: ReactNode }) {
     return (
-        <header
-            className={
-                pane
-                    ? 'flex h-10 shrink-0 items-center gap-2 border-b border-border pr-1.5 pl-4'
-                    : "relative flex h-[47px] shrink-0 items-center gap-2 pr-[9px] pl-4 before:absolute before:inset-x-4 before:bottom-0 before:h-px before:bg-border before:content-[''] after:absolute after:top-3.5 after:left-0 after:h-5 after:w-px after:bg-border after:content-['']"
-            }
-        >
+        <header className="relative flex h-[47px] shrink-0 items-center gap-2 pr-[9px] pl-4 before:absolute before:inset-x-4 before:bottom-0 before:h-px before:bg-border before:content-[''] after:absolute after:top-3.5 after:left-0 after:h-5 after:w-px after:bg-border after:content-['']">
             {title !== undefined && <span className="shrink-0 text-[13px] font-medium text-text">{title}</span>}
             {children}
         </header>
@@ -93,8 +83,8 @@ export function PanelBar({ title, pane = false, children }: { readonly title?: s
 }
 
 /**
- * `sidebar/Sidebar.tsx`: what waits on you, then the views, under a header with their order. An extension's
- * cards stand at its foot (`SidebarCards.tsx`), and its `sidebarFooter` slot opens the footer.
+ * `sidebar/Sidebar.tsx`: what waits on you, then the views. An extension's cards
+ * stand at its foot (`SidebarCards.tsx`), and its `sidebarFooter` slot opens the footer.
  */
 export function Sidebar({
     waiting,
@@ -109,11 +99,6 @@ export function Sidebar({
 }) {
     return (
         <aside className="flex h-full w-[248px] shrink-0 flex-col border-r border-border">
-            <PanelBar title="Views" pane>
-                <span className="grow" />
-                <IconButton icon={ArrowDownUp} size="sm" />
-                <IconButton icon={PanelLeftClose} size="sm" />
-            </PanelBar>
             <div className="mt-2 min-h-0 grow overflow-hidden px-2">
                 <AnimatePresence initial={false}>
                     {waiting.length > 0 && (
@@ -162,7 +147,7 @@ export function Sidebar({
 }
 
 /**
- * `shell/TopRow.tsx`: Ruimte and the project, and beside them the title of the view when it is the only one on screen.
+ * `shell/TopRow.tsx`: Ruimte, the sidebar toggle and the project, and beside them the title of the view when it is the only one on screen.
  * `trailing` is what the view's bar adds before its close button, such as the `viewToolbar` slot.
  */
 export function TopRow({ view, trailing }: { readonly view?: { readonly icon: SidebarRow['icon']; readonly name: string }; readonly trailing?: ReactNode }) {
@@ -170,11 +155,12 @@ export function TopRow({ view, trailing }: { readonly view?: { readonly icon: Si
         <div className="app-edge relative flex h-[47px] shrink-0 items-center gap-2 pr-2.5 pl-[86px] text-[13px] text-text-muted">
             <TrafficLights className="absolute top-[18px] left-[17px]" />
             {/* As wide as the sidebar, so the view's title starts where the work does. */}
-            <span className="flex min-w-[158px] shrink-0 items-center gap-3.5">
+            <span className="flex min-w-[158px] shrink-0 items-center gap-2">
                 <span className="inline-flex h-6 items-center gap-1.75 font-brand text-[14px] font-semibold text-(--wordmark)">
                     <AppIcon size={18} className="rounded-[4px]" />
                     Ruimte
                 </span>
+                <IconButton icon={PanelLeftClose} />
                 <span className="flex items-center gap-2">
                     <ProjectGlyph letter="A" color="#f54900" />
                     <span className="text-[14px] font-medium text-text">acme-web</span>

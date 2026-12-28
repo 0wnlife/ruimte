@@ -64,7 +64,7 @@ afterEach(async () => {
 
 /* The rail toggles both panels, so neither has a close button: the open one is the one whose title shows. */
 function panelTitle(): string | null {
-    return document.querySelector('[data-surface="panel"] .panel-title')?.textContent ?? null;
+    return document.querySelector('.panel-title')?.textContent ?? null;
 }
 
 describe('undo in the Voice log', () => {

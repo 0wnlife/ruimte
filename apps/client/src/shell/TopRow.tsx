@@ -9,7 +9,6 @@ import { useDiagram } from '@/state/diagram';
 import { useDrawing } from '@/state/drawing';
 import { useProject } from '@/state/project';
 import { useSettings } from '@/state/settings';
-import { useUi } from '@/state/ui';
 import { IS_STATION } from '@/station';
 import { Brand } from '@/ui/Brand';
 
@@ -33,7 +32,6 @@ export function TopRow() {
     const dirty = projectDirty || drawingDirty || diagramDirty;
     const switching = useProject((s) => s.switching);
     const tabs = useSettings((s) => s.projectNavigation === 'tabs');
-    const sidebarOpen = useUi((s) => s.sidebarOpen);
     const inset = useWindowControlsInset();
     const paddingLeft = inset === undefined ? BRAND_PADDING_PX : inset + 8;
     const brand = IS_STATION || hasLogoMenu() ? <StationMenu /> : <Brand className="pointer-events-none shrink-0" />;
@@ -49,7 +47,7 @@ export function TopRow() {
             {tabs ? (
                 <>
                     {brand}
-                    {!sidebarOpen && <SidebarToggle />}
+                    <SidebarToggle />
                     <ErrorBoundary label={t('projectTabs.failed')} className="flex min-w-0 grow">
                         <LazyBoundary fallback={<div className="grow" />}>
                             <ProjectTabs dirty={dirty} />
@@ -60,7 +58,7 @@ export function TopRow() {
                 // No narrower than the sidebar at its own width, so what follows a short name starts where the work does.
                 <div className="flex shrink-0 items-center gap-1.5" style={{ minWidth: SIDEBAR_WIDTH_PX - HALF_GAP_PX - paddingLeft }}>
                     {brand}
-                    {!sidebarOpen && <SidebarToggle />}
+                    <SidebarToggle />
                     <ProjectMenu />
                     {dirty && <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-text-faint" />}
                 </div>
