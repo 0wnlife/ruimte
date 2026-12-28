@@ -10,7 +10,7 @@ import { AccentRow, PaletteRow } from '@/settings/panes/ColorRows';
 import { FontSection } from '@/settings/panes/FontSection';
 import { useContributions } from '@/state/extension-registry';
 import { useExtensionTheme } from '@/state/extension-theme';
-import { PANEL_LAYOUTS, useSettings } from '@/state/settings';
+import { PANEL_LAYOUTS, PROJECT_GLOWS, useSettings } from '@/state/settings';
 import { useTheme, type Theme } from '@/state/theme';
 import { SettingSwitchRow } from '@/surface/SettingSwitchRow';
 
@@ -115,6 +115,7 @@ export function AppearancePane() {
     const { t } = useTranslation('settings');
     const extensionTheme = useExtensionTheme((state) => state.key);
     const panelLayout = useSettings((s) => s.panelLayout);
+    const projectGlow = useSettings((s) => s.projectGlow);
     const update = useSettings((s) => s.update);
 
     return (
@@ -154,7 +155,20 @@ export function AppearancePane() {
                         />
                     }
                 />
-                <SettingSwitchRow id="appearance.projectGlow" setting="projectGlow" />
+                <SettingsRow
+                    searchId="appearance.projectGlow"
+                    label={t('appearance.projectGlow.label')}
+                    description={t('appearance.projectGlow.description')}
+                    control={
+                        <Select
+                            value={projectGlow}
+                            label={t('appearance.projectGlow.label')}
+                            align="end"
+                            items={PROJECT_GLOWS.map((value) => ({ value, label: t(`appearance.projectGlow.${value}`) }))}
+                            onValueChange={(value) => update({ projectGlow: value })}
+                        />
+                    }
+                />
                 <SettingSwitchRow id="appearance.scrollBounce" setting="scrollBounce" />
             </SettingsSection>
             <FontSection />

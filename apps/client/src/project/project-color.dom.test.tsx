@@ -35,7 +35,7 @@ async function open(summary: Partial<ProjectSummary> = {}): Promise<void> {
 beforeEach(() => {
     machine = new FakeMachine();
     machine.answer('project.save', ({ baseRev }) => ({ rev: baseRev + 1 }) as never);
-    useSettings.setState({ projectGlow: true });
+    useSettings.setState({ projectGlow: 'normal' });
     page = mount();
 });
 
@@ -59,7 +59,7 @@ describe('the color of a project', () => {
     });
 
     test('a project without one glows in the accent', async () => {
-        await open({ color: undefined });
+        await open({ color: '' });
         expect(glowColor()).toBe('var(--accent)');
     });
 
@@ -68,9 +68,18 @@ describe('the color of a project', () => {
         expect(glow()?.dataset.off).toBe('true');
     });
 
+    test('a subtle glow is half as strong', async () => {
+        const strength = () => glow()?.style.getPropertyValue('--workspace-glow-strength');
+
+        await open();
+        expect(strength()).toBe('0.5');
+        await act(async () => useSettings.setState({ projectGlow: 'subtle' }));
+        expect(strength()).toBe('0.25');
+    });
+
     test('without the setting the glow is off', async () => {
         await open();
-        await act(async () => useSettings.setState({ projectGlow: false }));
+        await act(async () => useSettings.setState({ projectGlow: 'off' }));
         await until(() => glow()?.dataset.off === 'true');
         expect(glowColor()).toBe('');
     });

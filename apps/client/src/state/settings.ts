@@ -81,6 +81,10 @@ const DEFAULT_SMART_KEYS: EditorSmartKeys = {
 
 export const PANEL_LAYOUTS = ['standard', 'roomy'] as const;
 
+export const PROJECT_GLOWS = ['off', 'subtle', 'normal'] as const;
+
+type ProjectGlow = (typeof PROJECT_GLOWS)[number];
+
 export const FOLD_OUTLINES: readonly EditorFoldOutline[] = ['off', 'hover', 'always'];
 
 export const TRAILING_WHITESPACE_MODES = ['off', 'modified', 'all'] as const;
@@ -144,6 +148,11 @@ function chatStreamingFrom(stored: unknown): ChatStreamingMode {
     return CHAT_STREAMING_MODES.find((mode) => mode === stored) ?? 'words';
 }
 
+/* It used to be a switch, so a client that turned the glow off keeps it off. */
+function projectGlowFrom(stored: unknown): ProjectGlow {
+    return stored === false ? 'off' : (PROJECT_GLOWS.find((glow) => glow === stored) ?? DEFAULT_SETTINGS.projectGlow);
+}
+
 /* A stored mode, or the switch before it under `agentsKeepAwake`, whose on was while an agent works. */
 function keepAwakeFrom(stored: unknown, legacy: unknown): KeepAwakeMode {
     const mode = KeepAwakeModeSchema.options.find((entry) => entry === stored);
@@ -199,7 +208,7 @@ export interface Settings {
     /* The tint of the grounds, surfaces and text on both sides; the default keeps the theme's own grays. */
     palette: PalettePreset;
     /* The glow behind the project in the title bar, in the color of the project. */
-    projectGlow: boolean;
+    projectGlow: ProjectGlow;
     scrollBounce: boolean;
     interfaceFont: InterfaceFontId;
     font: MonoFontId;
@@ -376,7 +385,7 @@ const DEFAULT_SETTINGS: Settings = {
     accent: 'blue',
     accentFollowsProject: false,
     palette: 'default',
-    projectGlow: true,
+    projectGlow: 'normal',
     scrollBounce: true,
     interfaceFont: 'system',
     font: 'system',
@@ -541,7 +550,7 @@ export function settingsFrom(stored: Partial<Settings>): Settings {
         // A window changes color only when a person said so, so only a stored `true` turns it on.
         accentFollowsProject: stored.accentFollowsProject === true,
         palette: palettePresetFrom(stored.palette),
-        projectGlow: stored.projectGlow !== false,
+        projectGlow: projectGlowFrom(stored.projectGlow),
         scrollBounce: stored.scrollBounce !== false,
         // Nothing moves a person's eyes unless that person said so, so only a stored `true` turns it on.
         agentsShowViews: stored.agentsShowViews === true,

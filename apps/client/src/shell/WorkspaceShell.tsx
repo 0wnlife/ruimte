@@ -88,9 +88,9 @@ export function WorkspaceShell({ workspace }: { workspace: Workspace }) {
     }, [projectColor]);
     useEffect(() => () => setProjectAccent(null), []);
     const scratch = useProject((state) => isScratchProject(state.current));
-    const showsGlow = useSettings((state) => state.projectGlow) && !scratch;
-    // A project without a color glows in the accent.
-    const glow = showsGlow ? (projectColor ?? 'var(--accent)') : null;
+    const projectGlow = useSettings((state) => state.projectGlow);
+    // A project without a color, which a project file may also hold as an empty one, glows in the accent.
+    const glow = projectGlow === 'off' || scratch ? null : projectColor || 'var(--accent)';
 
     return (
         <ChatHostProvider host={WORKSPACE_CHAT_HOST}>
@@ -135,6 +135,7 @@ export function WorkspaceShell({ workspace }: { workspace: Workspace }) {
                                   }
                         }
                         glow={glow}
+                        glowStrength={projectGlow === 'subtle' ? 0.25 : 0.5}
                         sidePanelWidth="auto"
                         sidePanelOpen={planOpen || panelOpen}
                         sidePanel={

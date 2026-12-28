@@ -36,6 +36,7 @@ test('a recording runs at 60 frames a second until a person picks 24 or 30, and 
 test.each([
     ['projectNavigation', 'switcher', 'tabs', 'native'],
     ['panelLayout', 'standard', 'roomy', 'wide'],
+    ['projectGlow', 'normal', 'subtle', 'loud'],
     ['terminalLinkDestination', 'external', 'ruimte', 'browser'],
     ['worktreeMergeStrategy', 'squash', 'rebase', 'octopus'],
     ['codeFoldOutline', 'hover', 'always', 'sometimes'],
@@ -57,6 +58,13 @@ test.each([
 test('the terminal resolves to the editor font while it follows and to its own font otherwise', () => {
     expect(terminalFontOf({ font: 'jetbrains', terminalFont: 'editor' })).toBe('jetbrains');
     expect(terminalFontOf({ font: 'jetbrains', terminalFont: 'menlo' })).toBe('menlo');
+});
+
+test('the glow reads the switch it used to be', () => {
+    const legacy = (value: boolean) => settingsFrom({ projectGlow: value } as unknown as Partial<Settings>).projectGlow;
+
+    expect(legacy(false)).toBe('off');
+    expect(legacy(true)).toBe('normal');
 });
 
 describe('an update', () => {
