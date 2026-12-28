@@ -711,9 +711,9 @@
     extension NativeWebRTCLink: RTCPeerConnectionDelegate, RTCDataChannelDelegate {
         nonisolated public func dataChannelDidChangeState(_ dataChannel: RTCDataChannel) {
             Task { @MainActor [weak self] in
-                if dataChannel.readyState == .closed {
-                    self?.fail(String(localized: "The direct connection closed.", bundle: .module))
-                }
+                // A machine that already sent a file over the first channel refuses the second one, and goes on there.
+                guard let self, dataChannel === self.channel, dataChannel.readyState == .closed else { return }
+                self.fail(String(localized: "The direct connection closed.", bundle: .module))
             }
         }
         nonisolated public func dataChannel(_ dataChannel: RTCDataChannel, didReceiveMessageWith buffer: RTCDataBuffer)
