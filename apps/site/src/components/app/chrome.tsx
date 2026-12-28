@@ -98,7 +98,7 @@ export function Sidebar({
     readonly footer?: ReactNode;
 }) {
     return (
-        <aside className="flex h-full w-[248px] shrink-0 flex-col border-r border-border">
+        <aside className="app-edge flex h-full w-[248px] shrink-0 flex-col">
             <div className="mt-2 min-h-0 grow overflow-hidden px-2">
                 <AnimatePresence initial={false}>
                     {waiting.length > 0 && (
@@ -154,18 +154,20 @@ export function TopRow({ view, trailing }: { readonly view?: { readonly icon: Si
     return (
         <div className="app-edge relative flex h-[47px] shrink-0 items-center gap-2 pr-2.5 pl-[86px] text-[13px] text-text-muted">
             <TrafficLights className="absolute top-[18px] left-[17px]" />
-            {/* As wide as the sidebar, so the view's title starts where the work does. */}
-            <span className="flex min-w-[158px] shrink-0 items-center gap-2">
+            {/* As wide as the sidebar, so the line before the project stands in line with the edge of the work. */}
+            <span className="flex w-[162px] shrink-0 items-center gap-2">
                 <span className="inline-flex h-6 items-center gap-1.75 font-brand text-[14px] font-semibold text-(--wordmark)">
                     <AppIcon size={18} className="rounded-[4px]" />
                     Ruimte
                 </span>
                 <IconButton icon={PanelLeftClose} />
-                <span className="flex items-center gap-2">
-                    <ProjectGlyph letter="A" color="#f54900" />
-                    <span className="text-[14px] font-medium text-text">acme-web</span>
-                    <ChevronDown size={14} strokeWidth={1.75} />
-                </span>
+                <span className="grow" />
+                <Separator />
+            </span>
+            <span className="flex shrink-0 items-center gap-2 pl-1.5">
+                <ProjectGlyph letter="A" color="#f54900" />
+                <span className="text-[14px] font-medium text-text">acme-web</span>
+                <ChevronDown size={14} strokeWidth={1.75} />
             </span>
             {view && (
                 <>
@@ -348,8 +350,8 @@ export function WindowBar() {
 }
 
 /**
- * The desktop window around it all: the title bar and the rail on the ground of the window, with the glow of the
- * project behind them, and the sidebar and the work on one sheet between them.
+ * The desktop window around it all: the title bar, the sidebar and the rail on the ground of the window, with the
+ * glow of the project behind them, and the work on a sheet between them.
  */
 export function AppWindow({
     sidebar,
@@ -371,9 +373,9 @@ export function AppWindow({
             <div className="flex min-w-0 grow flex-col">
                 {toolbar}
                 <div className="flex min-h-0 grow">
-                    {/* `.ade-workspace-sheet`: rounded at the top right, its hairline and its shadow over the ground. */}
-                    <div className="relative z-1 flex min-w-0 grow overflow-hidden rounded-tr-[12px] bg-surface shadow-[0_0_0_1px_var(--app-edge),var(--sheet-shadow)]">
-                        {sidebar}
+                    {sidebar}
+                    {/* `.ade-workspace-sheet`: rounded at the top, its hairline and its shadow over the ground. */}
+                    <div className="relative z-1 flex min-w-0 grow overflow-hidden rounded-t-[12px] bg-surface shadow-[0_0_0_1px_var(--app-edge),var(--sheet-shadow)]">
                         <main className="relative min-w-0 grow overflow-hidden">{children}</main>
                     </div>
                 </div>

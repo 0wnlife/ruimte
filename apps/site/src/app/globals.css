@@ -137,7 +137,7 @@
         radial-gradient(circle 360px at 182px 23px, black, transparent);
 }
 
-/* The title bar and the rails lie on the glow, so what they draw is a layer of it. */
+/* The title bar, the sidebar and the rails lie on the glow, so what they draw is a layer of it. */
 .app-edge {
     --border: var(--app-edge);
     --surface-active: color-mix(in srgb, var(--text) 13%, transparent);
