@@ -40,7 +40,6 @@ import { useUi } from '@/state/ui';
 import { carriesFiles, carriesPaths, dropEffectFor, droppedPaths } from '@/surface/canvas/drop';
 import { finderPaths } from '@/surface/canvas/finder-drop';
 import { dragStartOrigin } from '@/surface/drag-chip';
-import { usePanelGap } from '@/surface/panel-layout';
 import {
     buildCombinedSidebar,
     buildSidebar,
@@ -106,7 +105,6 @@ function sidebarRowOrder(sections: readonly SidebarSection[], separators: Separa
 }
 
 export function Sidebar() {
-    const gap = usePanelGap();
     const width = useSidebarWidth();
     const { t } = useTranslation('shell');
     const combined = useSettings((s) => s.sidebarScope === 'all-open');
@@ -361,7 +359,8 @@ export function Sidebar() {
                 }}
                 side="left"
                 open={open}
-                gap={gap}
+                // The line beside it is the edge of the sheet.
+                edge={false}
                 width={width}
                 bounds={SIDEBAR_BOUNDS}
                 instant={instant}

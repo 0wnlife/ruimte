@@ -4,7 +4,7 @@ import { MIN_CANVAS_WIDTH, useWindowWidth } from '@/surface/useWindowWidth';
 
 /* How wide the list is when it is open, until a person drags it. The inner column keeps its width while the
    wrapper animates to zero, so nothing reflows on the way out. */
-export const SIDEBAR_WIDTH_PX = 248;
+const SIDEBAR_WIDTH_PX = 248;
 
 function maxWidth(windowWidth: number): number {
     return Math.max(200, Math.min(480, windowWidth - MIN_CANVAS_WIDTH));

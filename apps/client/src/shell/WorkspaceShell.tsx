@@ -100,6 +100,7 @@ export function WorkspaceShell({ workspace }: { workspace: Workspace }) {
                         className="workspace"
                         layout={layout}
                         sidebarWidth="auto"
+                        sidebarPlacement="outside"
                         sidebarOpen={sidebarOpen}
                         sidebar={
                             !aux && (
