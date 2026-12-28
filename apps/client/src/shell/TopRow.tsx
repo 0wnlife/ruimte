@@ -68,7 +68,7 @@ export function TopRow() {
             ) : (
                 <>
                     {lead}
-                    <div className="flex min-w-0 shrink-8 items-center gap-1.5">
+                    <div className="flex min-w-16 shrink-8 items-center gap-1.5">
                         <ProjectMenu />
                         {dirty && <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-text-faint" />}
                     </div>

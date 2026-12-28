@@ -5,7 +5,6 @@ import { useTranslation } from 'react-i18next';
 import { SlotRow } from '@/extensions/SlotSurfaces';
 import { closesFromRail, panelLabel, usePanelEntries } from '@/shell/panels';
 import { useShownPanel, useUi } from '@/state/ui';
-import { usePanelGap } from '@/surface/panel-layout';
 import { PanelHeaderProvider } from '@/surface/PanelHeaderSlot';
 import { useKeyOf } from '@/surface/shortcut-overrides';
 import { useInstantWidth } from '@/surface/useInstantWidth';
@@ -15,7 +14,6 @@ const DEFAULT_WIDTH = 540;
 
 /* Keep the inner column at its stored width while the outer split animates, avoiding content reflow. */
 export function Panel() {
-    const gap = usePanelGap();
     const { t } = useTranslation('shell');
     const panel = useShownPanel();
     const togglePanelKey = useKeyOf('panel-toggle');
@@ -41,7 +39,6 @@ export function Panel() {
             // SlidingColumn draws the element, so a theme's hook is set on it from here.
             ref={(element) => element?.setAttribute('data-surface', 'panel')}
             open={open}
-            gap={gap}
             // Beside the sheet its edge is the sheet's; beside an open plan it draws its own line.
             edge={planOpen}
             width={width}
@@ -50,7 +47,7 @@ export function Panel() {
             onWidthChange={(next) => useUi.getState().setPanelWidth(next)}
         >
             {/* The column's own line stands there already beside an open plan. */}
-            <PanelHeader variant="title-bar" className={clsx('app-drag', planOpen && gap === 0 && 'after:hidden')}>
+            <PanelHeader variant="title-bar" className={clsx('app-drag', planOpen && 'after:hidden')}>
                 <div ref={setLeadingHeaderSlot} className="contents" />
                 <div ref={setTitleSignal} className="panel-title-signal hidden" />
                 <span className="panel-title shrink-0 text-xs font-medium text-text">{label}</span>

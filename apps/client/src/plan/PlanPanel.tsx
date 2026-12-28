@@ -25,7 +25,6 @@ import { endpointKey, useEndpointOfNode } from '@/state/keys';
 import { useMachineOfNodeId } from '@/state/node-endpoint';
 import { useUi } from '@/state/ui';
 import { useViewNodes } from '@/state/view-nodes';
-import { usePanelGap } from '@/surface/panel-layout';
 import { useInstantWidth } from '@/surface/useInstantWidth';
 import { MIN_CANVAS_WIDTH, useWindowWidth } from '@/surface/useWindowWidth';
 import { NodeMachineScope } from '@/workspace/node-machine';
@@ -42,7 +41,6 @@ function hasLockedStep(plan: Plan): boolean {
  * its contents mounted until the slide ends. `plan/panel-rules.ts` decides whether it is open.
  */
 export function PlanPanel() {
-    const gap = usePanelGap();
     const { t } = useTranslation('shell');
     const anchor = useUi((s) => s.planAnchor);
     const open = useUi((s) => s.planOpen);
@@ -63,9 +61,7 @@ export function PlanPanel() {
         max: (): number => {
             const column = ref.current;
             const grid = column?.closest('.ade-workspace')?.querySelector('.ade-workspace-center');
-            return grid instanceof HTMLElement && column
-                ? grid.clientWidth + column.clientWidth - gap - MIN_CANVAS_WIDTH
-                : window.innerWidth - MIN_CANVAS_WIDTH;
+            return grid instanceof HTMLElement && column ? grid.clientWidth + column.clientWidth - MIN_CANVAS_WIDTH : window.innerWidth - MIN_CANVAS_WIDTH;
         }
     };
     const width = drawnPlanWidth(stored, useWindowWidth());
@@ -74,7 +70,6 @@ export function PlanPanel() {
     return (
         <SlidingColumn
             open={open}
-            gap={gap}
             edge={false}
             width={width}
             bounds={bounds}
