@@ -4711,6 +4711,14 @@
           "type": "string",
           "maxLength": 64
         }
+      },
+      "abilities": {
+        "maxItems": 16,
+        "type": "array",
+        "items": {
+          "type": "string",
+          "maxLength": 64
+        }
       }
     },
     "required": [

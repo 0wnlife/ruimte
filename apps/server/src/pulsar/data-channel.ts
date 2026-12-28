@@ -85,6 +85,8 @@ export interface DirectChannel extends ClientChannel {
     deflate(mode?: DirectCompression): void;
     /* Accepts stateless deflated inbound frames without deflating outbound frames (for older peers offering only `deflate-raw`). */
     acceptDeflated(): void;
+    /* Sends binary frames over a second channel from then on, so a lost packet of a file or a picture holds no text up. Too late once one went over this channel, since a stream's frames would overtake each other. */
+    carryBinaryOver(bulk: RawDataChannel): boolean;
     readonly compression: DirectCompression | null;
 }
 
@@ -308,8 +310,17 @@ export function directChannel(
     let preparing = false;
     let pendingBytes = 0;
     let laneBytes = 0;
+    let bulk: RawDataChannel | null = null;
+    let sentBinary = false;
 
-    const bufferedAmount = (): number => raw.bufferedAmount + laneBytes + pendingBytes;
+    // Both channels share one connection, so what waits in either is ahead of the next piece.
+    const held = (): number => raw.bufferedAmount + (bulk?.bufferedAmount ?? 0);
+    const bufferedAmount = (): number => held() + laneBytes + pendingBytes;
+
+    const sendBinaryPiece = (piece: Uint8Array): void => {
+        sentBinary = true;
+        (bulk ?? raw).send(piece);
+    };
 
     raw.bufferedAmountLowThreshold = BINARY_LANE_BYTES;
 
@@ -342,6 +353,9 @@ export function directChannel(
         if (raw.readyState !== 'closed') {
             raw.close();
         }
+        if (bulk !== null && bulk.readyState !== 'closed') {
+            bulk.close();
+        }
         finish();
     };
 
@@ -358,11 +372,11 @@ export function directChannel(
                 laneBytes -= bytes;
                 raw.send(piece);
             }
-            while (!closed && textLane.length === 0 && !preparing && pendingText.length === 0 && raw.bufferedAmount <= BINARY_LANE_BYTES) {
+            while (!closed && textLane.length === 0 && !preparing && pendingText.length === 0 && held() <= BINARY_LANE_BYTES) {
                 if (leaving.length === 0 && lane.length > 0) {
                     const piece = lane.shift()!;
                     laneBytes -= piece.byteLength;
-                    raw.send(piece);
+                    sendBinaryPiece(piece);
                     continue;
                 }
 
@@ -381,7 +395,7 @@ export function directChannel(
                 }
 
                 yieldingBytes -= piece.byteLength;
-                raw.send(piece);
+                sendBinaryPiece(piece);
             }
         } catch (e) {
             refused(e);
@@ -580,7 +594,7 @@ export function directChannel(
             finish();
         }
     });
-    raw.onBufferedAmountLow(() => {
+    const onLow = (): void => {
         if (closed) {
             return;
         }
@@ -589,7 +603,9 @@ export function directChannel(
         pump(false);
         drained();
         pump();
-    });
+    };
+
+    raw.onBufferedAmountLow(onLow);
     raw.onMessage((data) => {
         if (closed) {
             return;
@@ -759,6 +775,24 @@ export function directChannel(
         },
         acceptDeflated() {
             acceptsDeflated = true;
+        },
+        carryBinaryOver(channel) {
+            if (closed || bulk !== null || sentBinary || channel.readyState !== 'open') {
+                return false;
+            }
+
+            bulk = channel;
+            // Half each, so while the two together hold too much, one of them still has to report that it drained.
+            raw.bufferedAmountLowThreshold = BINARY_LANE_BYTES / 2;
+            channel.bufferedAmountLowThreshold = BINARY_LANE_BYTES / 2;
+            channel.onBufferedAmountLow(onLow);
+            channel.onState((state) => {
+                if (state === 'closed') {
+                    close();
+                }
+            });
+
+            return true;
         },
         bufferedAmount,
         // A DataChannel has no close code or reason on the wire; the peer only sees the channel end.

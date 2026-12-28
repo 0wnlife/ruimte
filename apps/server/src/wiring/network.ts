@@ -81,7 +81,8 @@ export function wireNetwork(
         publicKey: identity.publicKey,
         isPaired: async (publicKey) => (await auth.sessionForPublicKey(publicKey)) !== null,
         admitStatement: (publicKey, statementAccess) => statements.admit(publicKey, statementAccess),
-        receive: (envelope, reply) => peers.receive(envelope, reply)
+        receive: (envelope, reply) => peers.receive(envelope, reply),
+        isOpen: (connectionId) => peers.isOpen(connectionId)
     });
     // The switch follows the machine's setting, so a client that changes it needs no restart here.
     const brokerSwitch = new BrokerSwitch({

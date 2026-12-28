@@ -40,7 +40,8 @@ function fakeChannel(): {
         deflate: (mode: DirectCompression = DIRECT_COMPRESSION) => {
             compression = mode;
         },
-        acceptDeflated: () => undefined
+        acceptDeflated: () => undefined,
+        carryBinaryOver: () => false
     };
     return {
         channel,

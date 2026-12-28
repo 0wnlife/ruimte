@@ -264,6 +264,43 @@ describe('a direct connection', () => {
         }
     }, 20_000);
 
+    test('a client that offers new routes keeps the connection it has, and one with another fingerprint changes nothing', async () => {
+        let peer: RTCPeerConnection | null = null;
+        const answers: string[] = [];
+        const client = new DirectClient({
+            credential: { kind: 'secret', secret: LOCAL_SECRET, daemonId: DAEMON_ID },
+            timeoutMs: 10_000,
+            createPeer: (configuration) => (peer = new RTCPeerConnection(configuration)),
+            signal: (envelope) => peers.receive(envelope, (reply) => client.receiveSignal(reply))
+        });
+        clients.push(client);
+        await client.open();
+        const { connectionId } = client;
+        expect(peers.isOpen(connectionId)).toBe(true);
+        const count = opened.length;
+
+        await peer!.setLocalDescription(await peer!.createOffer({ iceRestart: true }));
+        const sdp = peer!.localDescription!.sdp;
+        const answered = Promise.withResolvers<string>();
+        const reply = ({ signal }: SignalEnvelope): void => {
+            if (signal.kind === 'answer') {
+                answers.push(signal.sdp);
+                answered.resolve(signal.sdp);
+            }
+        };
+        const swapped = sdp.replace(/(a=fingerprint:\S+ )\S\S/g, '$100');
+        expect(swapped).not.toBe(sdp);
+        peers.receive({ connectionId, signal: { kind: 'offer', sdp: swapped } }, reply);
+        peers.receive({ connectionId, signal: { kind: 'offer', sdp } }, reply);
+        await peer!.setRemoteDescription({ type: 'answer', sdp: await answered.promise });
+
+        const tag = `Direct connection ${connectionId.slice(0, 8)} took another route`;
+        await waitFor(() => logged.some((line) => line.startsWith(tag)), 'the other route');
+        expect(answers).toHaveLength(1);
+        await expect(client.request('endpoint.info', {})).resolves.toEqual({ reachability: 'lan', authenticated: false });
+        expect(opened).toHaveLength(count);
+    }, 20_000);
+
     test('the local secret passes without ever crossing the channel', async () => {
         proofFrames.length = 0;
         const client = connect({ kind: 'secret', secret: LOCAL_SECRET, daemonId: DAEMON_ID });

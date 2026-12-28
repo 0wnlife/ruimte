@@ -15,6 +15,9 @@ public enum WireConstants {
     public static let bytesReplyKind: Int = 1
     public static let bytesReplyMaxBytes: Int = 278528
     public static let directChannelLabel: String = "ruimte"
+    public static let directBulkChannelLabel: String = "ruimte-bulk"
+    public static let directBulk: String = "bulk"
+    public static let directRestart: String = "restart"
     public static let directPieceChars: Int = 16000
     public static let directCompression: String = "deflate-raw"
     public static let directPingIdleMs: Double = 2000
@@ -2470,13 +2473,15 @@ public struct DirectChallengeFrame: Codable, Sendable, Equatable {
     public let `challenge`: String
     public let `daemon`: DirectChallengeFrameDaemon
     public let `compression`: [String]?
+    public let `abilities`: [String]?
 
-    public init(`type`: String = "direct.challenge", `protocol`: Int64? = nil, `challenge`: String, `daemon`: DirectChallengeFrameDaemon, `compression`: [String]? = nil) {
+    public init(`type`: String = "direct.challenge", `protocol`: Int64? = nil, `challenge`: String, `daemon`: DirectChallengeFrameDaemon, `compression`: [String]? = nil, `abilities`: [String]? = nil) {
         self.`type` = `type`
         self.`protocol` = `protocol`
         self.`challenge` = `challenge`
         self.`daemon` = `daemon`
         self.`compression` = `compression`
+        self.`abilities` = `abilities`
     }
 
     public init(from decoder: Decoder) throws {
@@ -2487,6 +2492,7 @@ public struct DirectChallengeFrame: Codable, Sendable, Equatable {
         `challenge` = try container.decode(String.self, forKey: .`challenge`)
         `daemon` = try container.decode(DirectChallengeFrameDaemon.self, forKey: .`daemon`)
         `compression` = try container.decodeIfPresent([String].self, forKey: .`compression`)
+        `abilities` = try container.decodeIfPresent([String].self, forKey: .`abilities`)
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -2496,6 +2502,7 @@ public struct DirectChallengeFrame: Codable, Sendable, Equatable {
         try container.encode(`challenge`, forKey: .`challenge`)
         try container.encode(`daemon`, forKey: .`daemon`)
         try container.encodeIfPresent(`compression`, forKey: .`compression`)
+        try container.encodeIfPresent(`abilities`, forKey: .`abilities`)
     }
 
     private enum CodingKeys: String, CodingKey {
@@ -2504,6 +2511,7 @@ public struct DirectChallengeFrame: Codable, Sendable, Equatable {
         case `challenge` = "challenge"
         case `daemon` = "daemon"
         case `compression` = "compression"
+        case `abilities` = "abilities"
     }
 }
 

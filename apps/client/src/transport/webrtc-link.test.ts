@@ -3,6 +3,8 @@ import { constants as zlibConstants, createDeflateRaw, inflateRawSync } from 'no
 import {
     channelBinding,
     DeflatedFrameAssembler,
+    DIRECT_ABILITIES,
+    DIRECT_BULK_CHANNEL_LABEL,
     DIRECT_COMPRESSION,
     DIRECT_DEFLATE_MAX_BYTES,
     DIRECT_STREAM_COMPRESSION,
@@ -21,10 +23,11 @@ import { turnOver } from '../../testing/settle';
 import { CandidateTurns } from './ice';
 import type { LinkEvents } from './link-transport';
 import type { Signal, SignalingEvents } from './signaling';
-import { inflateFrame, StreamInflater, webRtcLink, type WebRtcLinkOptions } from './webrtc-link';
+import { inflateFrame, REROUTE_LIMIT_MS, StreamInflater, webRtcLink, type WebRtcLinkOptions } from './webrtc-link';
 
 const OFFER = 'v=0\r\na=fingerprint:sha-256 AA:AA\r\n';
 const ANSWER = 'v=0\r\na=fingerprint:sha-256 BB:BB\r\n';
+const OTHER_ROUTES = `${OFFER}a=candidate:1 1 udp 1 192.0.2.1 9 typ host\r\n`;
 
 class FakeChannel {
     readonly sent: Array<string | Uint8Array> = [];
@@ -96,12 +99,22 @@ class FakePeer {
         ]);
     }
 
-    createDataChannel(): FakeChannel {
-        return this.channel;
+    readonly bulk = new FakeChannel();
+    readonly labels: string[] = [];
+    readonly configurations: RTCConfiguration[] = [];
+
+    createDataChannel(label: string): FakeChannel {
+        this.labels.push(label);
+
+        return label === DIRECT_BULK_CHANNEL_LABEL ? this.bulk : this.channel;
     }
 
-    async createOffer(): Promise<{ type: string; sdp: string }> {
-        return { type: 'offer', sdp: OFFER };
+    setConfiguration(configuration: RTCConfiguration): void {
+        this.configurations.push(configuration);
+    }
+
+    async createOffer(options?: RTCOfferOptions): Promise<{ type: string; sdp: string }> {
+        return { type: 'offer', sdp: options?.iceRestart === true ? OTHER_ROUTES : OFFER };
     }
 
     async setLocalDescription(description: { sdp: string }): Promise<void> {
@@ -243,6 +256,106 @@ function pathThrough(localType: string): Array<Record<string, unknown>> {
         { id: 'R01', type: 'remote-candidate', candidateType: 'srflx' }
     ];
 }
+
+describe('an open link and its route', () => {
+    /* An open link over signals the test answers itself, to a machine with the given abilities. */
+    async function opened(abilities: readonly string[] = DIRECT_ABILITIES) {
+        const routes: Array<{ events: SignalingEvents; sent: Signal[]; closed: boolean }> = [];
+        const network = new EventTarget();
+        const context = setup({
+            network,
+            pingIdleMs: 3_600_000,
+            createSocket: () => {
+                throw new Error('No socket should be opened');
+            },
+            signaling: () => (_connectionId, events) => {
+                const route = { events, sent: [] as Signal[], closed: false };
+                routes.push(route);
+                return {
+                    send: (signal) => route.sent.push(signal),
+                    close: () => {
+                        route.closed = true;
+                    }
+                };
+            }
+        });
+        await turnOver();
+        routes[0]!.events.ready();
+        await settled();
+        routes[0]!.events.signal({ kind: 'answer', sdp: ANSWER });
+        await turnOver();
+        context.peer.channel.deliver({ ...CHALLENGE, abilities });
+        await turnOver();
+        context.peer.channel.deliver({ type: 'direct.accepted', ticket: null, expiresIn: null });
+        await turnOver();
+        expect(context.log.opened).toBe(1);
+
+        return { ...context, routes, network };
+    }
+
+    test('another network makes it offer its routes again, with new relay credentials, and nothing on it closes', async () => {
+        const { peer, routes, network, log } = await opened();
+        network.dispatchEvent(new Event('online'));
+        expect(routes).toHaveLength(2);
+        routes[1]!.events.ready([{ urls: ['turn:turn.example.com'], username: 'later', credential: 'x' }]);
+        await settled();
+        expect(peer.configurations[0]!.iceServers).toMatchObject([{ username: 'later' }]);
+        expect(routes[1]!.sent).toEqual([{ kind: 'offer', sdp: OTHER_ROUTES }]);
+
+        peer.moveIce('checking');
+        routes[1]!.events.signal({ kind: 'answer', sdp: ANSWER });
+        await turnOver();
+        expect(routes[1]!.closed).toBe(false);
+        peer.moveIce('connected');
+        expect(routes[1]!.closed).toBe(true);
+        await sleep(REROUTE_LIMIT_MS + 10);
+        expect(log.closes).toEqual([]);
+        expect(log.opened).toBe(1);
+    });
+
+    test('a lost route is looked for again every second while there is no network, and the link ends when none comes', async () => {
+        const { peer, routes, log } = await opened();
+        peer.moveIce('disconnected');
+        routes[1]!.events.fail('No network');
+        expect(routes).toHaveLength(2);
+        await sleep(1_000);
+        expect(routes).toHaveLength(3);
+        routes[2]!.events.ready();
+        await sleep(REROUTE_LIMIT_MS - 1_010);
+        expect(log.closes).toEqual([]);
+        await sleep(20);
+        expect(log.closes).toEqual(['The machine stopped answering']);
+        expect(routes[2]!.sent.at(-1)).toEqual({ kind: 'close', reason: 'done' });
+    });
+
+    test('an answer from another DTLS session ends the link', async () => {
+        const { peer, routes, log } = await opened();
+        peer.moveIce('disconnected');
+        routes[1]!.events.ready();
+        await settled();
+        routes[1]!.events.signal({ kind: 'answer', sdp: ANSWER.replace('BB:BB', 'CC:CC') });
+        await turnOver();
+        expect(log.closes).toHaveLength(1);
+        expect(peer.remoteDescription?.sdp).toBe(ANSWER);
+    });
+
+    test('a machine that names no abilities gets one channel, and a failed route ends its link', async () => {
+        const { peer, routes, log } = await opened([]);
+        peer.moveIce('disconnected');
+        expect(routes).toHaveLength(1);
+        expect(peer.labels).toHaveLength(1);
+        peer.fail();
+        expect(log.closes).toHaveLength(1);
+    });
+
+    test('files and pictures arrive over the second channel', async () => {
+        const { peer, log } = await opened();
+        const frame = encodeBytesReply('1', { mime: 'text/plain', size: 3, version: 'v', offset: 0 }, new Uint8Array([1, 2, 3]));
+        peer.bulk.deliverBinary(frame);
+        await turnOver();
+        expect(log.messages).toEqual([frame]);
+    });
+});
 
 describe('webRtcLink and the relay', () => {
     test('the servers a route hands out join the own ones of this client, and the path of the open channel is reported as it changes', async () => {

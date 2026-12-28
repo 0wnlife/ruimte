@@ -6,11 +6,14 @@ import {
     channelBinding,
     decodeStreamPayload,
     DeflatedFrameAssembler,
+    DIRECT_BULK,
+    DIRECT_BULK_CHANNEL_LABEL,
     DIRECT_CHANNEL_LABEL,
     DIRECT_CLIENT_DEFLATE_MIN_BYTES,
     DIRECT_COMPRESSION,
     DIRECT_DEFLATE_MAX_BYTES,
     DIRECT_PING_TICK_MS,
+    DIRECT_RESTART,
     DIRECT_STREAM_COMPRESSION,
     DIRECT_STREAM_PAYLOAD_MAX_BYTES,
     directPingFrame,
@@ -36,7 +39,7 @@ import { CandidateTurns, hasCandidate, LateCandidates, mergeIceServers, relayedF
 import { concatBytes, inflateRaw } from './inflate';
 import type { Link, LinkOpener } from './link-transport';
 import { protocolRefusal } from './protocol';
-import { socketSignaling, type Signal, type Signaling, type SignalingOpener } from './signaling';
+import { socketSignaling, type Signal, type Signaling, type SignalingEvents, type SignalingOpener } from './signaling';
 
 // Offer to handshake; ICE with a STUN server that answers slowly still fits, a path that does not exist does not.
 const CONNECT_TIMEOUT_MS = 20_000;
@@ -59,6 +62,18 @@ const INFLATED_FRAME_BYTES = FRAME_CHARS * 4;
 
 // How long a close waits for the channel to report closed before the peer goes anyway.
 const CLOSE_GRACE_MS = 2_000;
+
+/*
+ * How long an open link that lost its route looks for another one. Within the 30 seconds after which the machine
+ * gives a silent connection up, and long enough for a laptop to join another network.
+ */
+export const REROUTE_LIMIT_MS = 15_000;
+
+// Between two tries to reach the machine's signaling, which fails at once while there is no network at all.
+const REROUTE_RETRY_MS = 1_000;
+
+// How long ICE has to notice that the old route is gone, before a route that still says it is connected is believed.
+const REROUTE_SETTLE_MS = 2_000;
 
 const windowTurns = new CandidateTurns();
 
@@ -83,6 +98,8 @@ export interface WebRtcLinkOptions {
     gathering?: { full: boolean };
     /* The line late candidates wait in; the one of this window unless a test brings its own. */
     candidateTurns?: CandidateTurns;
+    /* Where `online` is heard, which a computer that joined another network says before ICE notices; the window unless a test brings its own. */
+    network?: EventTarget;
     timeoutMs?: number;
     pingIdleMs?: number;
     pingTimeoutMs?: number;
@@ -266,14 +283,19 @@ export function webRtcLink(options: WebRtcLinkOptions): LinkOpener {
         let binding: string | null = null;
         let peer: RTCPeerConnection | null = null;
         const closing = new AbortController();
-        const lateCandidates = new LateCandidates();
+        let lateCandidates = new LateCandidates();
         let lateTimer: ReturnType<typeof setTimeout> | null = null;
         // True once later routes may go out: the machine knows the attempt, and ICE had its moment without them.
         let lateAllowed = false;
         let channel: RTCDataChannel | null = null;
+        let bulk: RTCDataChannel | null = null;
         let signaling: Signaling | null = null;
         let liveness: ChannelLiveness | null = null;
         let livenessTimer: ReturnType<typeof setInterval> | null = null;
+        let abilities: readonly string[] = [];
+        // An open link that looks for another route, with the offer the machine has not answered yet.
+        let reroute: { offerSdp: string | null; answered: boolean; limit: ReturnType<typeof setTimeout>; next: ReturnType<typeof setTimeout> | null } | null =
+            null;
 
         const closeSignaling = (): void => {
             signaling?.close();
@@ -320,7 +342,9 @@ export function webRtcLink(options: WebRtcLinkOptions): LinkOpener {
             if (livenessTimer !== null) {
                 clearInterval(livenessTimer);
             }
-            if (offerSdp !== null && !authenticated) {
+            const lostRoute = reroute !== null;
+            stopReroute();
+            if (offerSdp !== null && (!authenticated || lostRoute)) {
                 // The machine holds an attempt it hears nothing more of for half a minute, with its place on the relay.
                 signaling?.send({ kind: 'close', reason: 'done' });
             }
@@ -329,6 +353,9 @@ export function webRtcLink(options: WebRtcLinkOptions): LinkOpener {
             const closingPeer = peer;
             if (closingPeer) {
                 closingPeer.onconnectionstatechange = null;
+            }
+            if (bulk) {
+                bulk.onmessage = null;
             }
             const releasePeer = (): void => closingPeer?.close();
             if (channel && channel.readyState === 'open') {
@@ -349,6 +376,138 @@ export function webRtcLink(options: WebRtcLinkOptions): LinkOpener {
                 releasePeer();
             }
             events.close(failure, undefined, absent);
+        };
+
+        const stopReroute = (): void => {
+            if (reroute === null) {
+                return;
+            }
+
+            clearTimeout(reroute.limit);
+
+            if (reroute.next !== null) {
+                clearTimeout(reroute.next);
+            }
+
+            reroute = null;
+        };
+
+        const settleReroute = (): void => {
+            if (ended || reroute === null) {
+                return;
+            }
+
+            stopReroute();
+            // What went unanswered was asked over the old route.
+            liveness?.heard();
+            closeSignaling();
+        };
+
+        /* Offers the machine every route this client has now, for the same DTLS session, so what is open stays open. */
+        const offerRoutes = async (created: RTCPeerConnection, routeServers: RTCIceServer[]): Promise<void> => {
+            const running = reroute;
+
+            if (running === null) {
+                return;
+            }
+
+            created.setConfiguration({ iceServers: mergeIceServers(options.iceServers, routeServers) });
+            lateCandidates = new LateCandidates();
+            lateAllowed = false;
+            await created.setLocalDescription(await created.createOffer({ iceRestart: true }));
+            await gatheredForOffer(created, INITIAL_GATHER_MS, ICE_GATHER_TIMEOUT_MS, closing.signal);
+            const sdp = created.localDescription?.sdp;
+
+            if (ended || reroute !== running || sdp === undefined) {
+                return;
+            }
+
+            running.offerSdp = sdp;
+            lateCandidates.offered(sdp);
+            signaling?.send({ kind: 'offer', sdp });
+        };
+
+        const signalReroute = (): void => {
+            const created = peer;
+
+            if (ended || reroute === null || created === null) {
+                return;
+            }
+
+            const again = (): void => {
+                if (ended || reroute === null) {
+                    return;
+                }
+
+                closeSignaling();
+                reroute.next = setTimeout(signalReroute, REROUTE_RETRY_MS);
+            };
+            let failed = false;
+            const opened = openSignaling({
+                ready: (routeServers) => void offerRoutes(created, routeServers ?? []).catch(again),
+                signal: onSignal,
+                fail: (reason, absent) => {
+                    failed = true;
+
+                    if (absent === true) {
+                        end(reason, true);
+                    } else {
+                        again();
+                    }
+                }
+            });
+
+            if (failed || ended) {
+                opened.close();
+            } else {
+                signaling = opened;
+            }
+        };
+
+        /* Looks for another route under an open link; false for one that cannot, which then ends as it always did. */
+        const findAnotherRoute = (): boolean => {
+            // A socket to the machine itself signs in once per address, and a route to this machine does not move.
+            if (ended || !authenticated || options.signaling === undefined || !abilities.includes(DIRECT_RESTART)) {
+                return false;
+            }
+
+            if (reroute === null) {
+                reroute = { offerSdp: null, answered: false, limit: setTimeout(() => end(i18next.t('machines:direct.dead')), REROUTE_LIMIT_MS), next: null };
+                signalReroute();
+            }
+
+            return true;
+        };
+
+        const onIceState = (): void => {
+            const state = peer?.iceConnectionState;
+
+            if (state === 'disconnected') {
+                findAnotherRoute();
+            } else if (reroute?.answered === true && (state === 'connected' || state === 'completed')) {
+                settleReroute();
+            }
+        };
+
+        /* The machine's answer to a new set of routes. It has to come from the session that proved itself when the link opened. */
+        const applyRoutes = async (created: RTCPeerConnection, running: NonNullable<typeof reroute>, sdp: string): Promise<void> => {
+            if (running.offerSdp === null || channelBinding(running.offerSdp, sdp) !== binding) {
+                end(i18next.t('machines:direct.dead'));
+
+                return;
+            }
+
+            running.offerSdp = null;
+            await created.setRemoteDescription({ type: 'answer', sdp });
+
+            if (ended || reroute !== running) {
+                return;
+            }
+
+            running.answered = true;
+            lateAllowed = true;
+            askForTurn();
+            running.next = setTimeout(onIceState, REROUTE_SETTLE_MS);
         };
 
         const timeoutMs = options.timeoutMs ?? CONNECT_TIMEOUT_MS;
@@ -424,6 +583,12 @@ export function webRtcLink(options: WebRtcLinkOptions): LinkOpener {
             if (ended) {
                 return;
             }
+            if (incoming.kind === 'answer' && peer && reroute !== null) {
+                if (reroute.offerSdp !== null) {
+                    void applyRoutes(peer, reroute, incoming.sdp).catch((e) => end(i18next.t('machines:direct.answerNotApplied', { reason: messageOf(e) })));
+                }
+                return;
+            }
             if (incoming.kind === 'answer' && peer && offerSdp !== null && binding === null) {
                 binding = channelBinding(offerSdp, incoming.sdp);
                 void peer
@@ -480,6 +645,12 @@ export function webRtcLink(options: WebRtcLinkOptions): LinkOpener {
                     compression = null;
                 }
 
+                abilities = frame.abilities ?? [];
+
+                if (abilities.includes(DIRECT_BULK)) {
+                    openBulk();
+                }
+
                 sendFrame(JSON.stringify(compression !== null ? { ...proof, compression } : proof));
                 return;
             }
@@ -502,6 +673,9 @@ export function webRtcLink(options: WebRtcLinkOptions): LinkOpener {
             });
             const measured = peer;
             livenessTimer = setInterval(() => {
+                if (reroute !== null) {
+                    return;
+                }
                 // A stats call that never settles must not stop the check, so it goes on with the count it has.
                 if (sampling || !measured) {
                     liveness?.tick();
@@ -552,6 +726,18 @@ export function webRtcLink(options: WebRtcLinkOptions): LinkOpener {
                     backlog -= 1;
                 }
             });
+        };
+
+        /* The machine sends its files and pictures over this one, beside the text. */
+        const openBulk = (): void => {
+            if (ended || peer === null || bulk !== null) {
+                return;
+            }
+
+            const opened = peer.createDataChannel(DIRECT_BULK_CHANNEL_LABEL, { ordered: true });
+            bulk = opened;
+            opened.binaryType = 'arraybuffer';
+            opened.onmessage = (message) => onPiece(message.data);
         };
 
         // Only what a request asked for in binary comes this way, so nothing reads one before the handshake.
@@ -645,7 +831,7 @@ export function webRtcLink(options: WebRtcLinkOptions): LinkOpener {
             channel.onmessage = (message) => onPiece(message.data);
             channel.onclose = () => end(i18next.t(authenticated ? 'machines:direct.channelClosed' : 'machines:direct.channelClosedEarly'));
             created.onconnectionstatechange = () => {
-                if (created.connectionState === 'failed') {
+                if (created.connectionState === 'failed' && !findAnotherRoute()) {
                     end(
                         routeServers.some((server) => (Array.isArray(server.urls) ? server.urls : [server.urls]).some((url) => /^turns?:/.test(url)))
                             ? i18next.t('machines:direct.noPathWithRelay')
@@ -666,6 +852,8 @@ export function webRtcLink(options: WebRtcLinkOptions): LinkOpener {
             );
             // ICE may lose the pair it had before the channel is open, and then the routes held back count again.
             created.addEventListener('iceconnectionstatechange', askForTurn, { signal: closing.signal });
+            created.addEventListener('iceconnectionstatechange', onIceState, { signal: closing.signal });
+            (options.network ?? globalThis).addEventListener?.('online', findAnotherRoute, { signal: closing.signal });
             created.addEventListener('icegatheringstatechange', askForTurn, { signal: closing.signal });
             await created.setLocalDescription(await created.createOffer());
             await gatheredForOffer(created, gathering.full ? ICE_GATHER_TIMEOUT_MS : INITIAL_GATHER_MS, ICE_GATHER_TIMEOUT_MS, closing.signal);
@@ -681,8 +869,9 @@ export function webRtcLink(options: WebRtcLinkOptions): LinkOpener {
             signaling?.send({ kind: 'offer', sdp: offerSdp });
         };
 
-        const open = options.signaling ?? ((address: string) => socketSignaling(address, options.createSocket));
-        const opened = open(url)(connectionId, {
+        const openSignaling = (signals: SignalingEvents): Signaling =>
+            (options.signaling?.(url) ?? socketSignaling(url, options.createSocket))(connectionId, signals);
+        const opened = openSignaling({
             ready: (routeServers) => {
                 if (!ended) {
                     void negotiate(routeServers ?? []).catch((e) => end(i18next.t('machines:direct.setupFailed', { reason: messageOf(e) })));

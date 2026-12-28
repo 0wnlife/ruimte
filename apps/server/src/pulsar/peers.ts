@@ -1,8 +1,15 @@
 import { isIPv6 } from 'node:net';
 import { wait } from '@adecore/utils/async';
-import { channelBinding, DIRECT_ATTEMPT_TIMEOUT_MS, DIRECT_CHANNEL_LABEL, DIRECT_STREAM_COMPRESSION } from '@ruimte/contracts';
+import {
+    channelBinding,
+    DIRECT_ATTEMPT_TIMEOUT_MS,
+    DIRECT_BULK_CHANNEL_LABEL,
+    DIRECT_CHANNEL_LABEL,
+    DIRECT_STREAM_COMPRESSION,
+    sdpFingerprints
+} from '@ruimte/contracts';
 import type { IceServer, SignalEnvelope } from '@ruimte/pulsar';
-import type { RTCPeerConnection } from 'werift';
+import type { RTCDataChannel, RTCPeerConnection } from 'werift';
 import { bestEffort } from '../best-effort.ts';
 import { errorText } from '../error-text.ts';
 import type { Timers } from '../timers.ts';
@@ -53,6 +60,11 @@ interface Attempt {
     offered: { ipv4: number; ipv6: number };
     timer: ReturnType<typeof setTimeout> | null;
     channel: DirectChannel | null;
+    bulk: RTCDataChannel | null;
+    // The DTLS fingerprints of the client, which stay the same when it looks for another route.
+    fingerprints: string;
+    /* The search for another route that runs now; a later offer waits for it. */
+    rerouting: Promise<void>;
     /* Ends the search for a direct route, and the wait to give the relay back. */
     settleRoute(): void;
 }
@@ -76,6 +88,11 @@ export class DirectPeers {
         const { connectionId, signal } = envelope;
         switch (signal.kind) {
             case 'offer':
+                if (this.isOpen(connectionId)) {
+                    this.reroute(connectionId, signal.sdp, reply);
+                    return;
+                }
+
                 void this.answer(connectionId, signal.sdp, reply).catch((e) => {
                     this.log.warn('Answering a direct connection failed:', errorText(e));
                     this.end(connectionId, 'answering failed');
@@ -103,6 +120,11 @@ export class DirectPeers {
                 // This side never offers, so an answer belongs to nothing here.
                 return;
         }
+    }
+
+    /* Whether this attempt became a connection, which its client may still offer another route for. */
+    isOpen(connectionId: string): boolean {
+        return this.attempts.get(connectionId)?.timer === null;
     }
 
     closeAll(): void {
@@ -139,6 +161,9 @@ export class DirectPeers {
             routedAt: null,
             offered: { ipv4: 0, ipv6: 0 },
             channel: null,
+            bulk: null,
+            fingerprints: fingerprintsOf(offerSdp),
+            rerouting: Promise.resolve(),
             settleRoute: () => undefined,
             timer: setTimeout(() => {
                 reply({ connectionId, signal: { kind: 'close', reason: 'timeout' } });
@@ -175,6 +200,12 @@ export class DirectPeers {
 
         let binding: string | null = null;
         peer.onDataChannel.subscribe((raw) => {
+            if (raw.label === DIRECT_BULK_CHANNEL_LABEL && current() && attempt.channel !== null && attempt.bulk === null) {
+                attempt.bulk = raw;
+                void this.carryBinary(connectionId, attempt, attempt.channel, raw);
+                return;
+            }
+
             if (!current() || attempt.channel !== null || raw.label !== DIRECT_CHANNEL_LABEL || binding === null) {
                 raw.close();
                 return;
@@ -199,25 +230,9 @@ export class DirectPeers {
         try {
             await peer.setRemoteDescription({ type: 'offer', sdp: offerSdp });
             readTheLine(peer);
-            const answer = await peer.createAnswer();
+            const answerSdp = await describeRoutes(peer, current);
 
-            if (peer.canTrickleIceCandidates) {
-                await gatherInitialRoutes(peer);
-            }
-
-            if (!current()) {
-                return;
-            }
-
-            await peer.setLocalDescription(answer);
-
-            if (!current()) {
-                return;
-            }
-
-            const answerSdp = peer.localDescription?.sdp;
-
-            if (!answerSdp) {
+            if (answerSdp === null) {
                 this.end(connectionId, 'no answer to send');
 
                 return;
@@ -227,25 +242,7 @@ export class DirectPeers {
             attempt.answeredAt = performance.now();
             countRoutes(attempt.offered, answerSdp);
             reply({ connectionId, signal: { kind: 'answer', sdp: answerSdp } });
-
-            if (peer.canTrickleIceCandidates && peer.iceGatheringState !== 'complete') {
-                const subscription = peer.onIceCandidate.subscribe((route) => {
-                    if (!route || attempt.channel || !current()) {
-                        subscription.unSubscribe();
-
-                        return;
-                    }
-
-                    const { candidate, sdpMid = null, sdpMLineIndex = null } = route;
-
-                    try {
-                        reply({ connectionId, signal: { kind: 'candidate', candidate, sdpMid, sdpMLineIndex } });
-                        countRoutes(attempt.offered, candidate);
-                    } catch (e) {
-                        this.log.warn('Sending a direct connection candidate failed:', errorText(e));
-                    }
-                });
-            }
+            this.sendLaterRoutes(connectionId, attempt, reply, () => attempt.channel !== null);
         } catch (e) {
             if (!current()) {
                 return;
@@ -254,6 +251,96 @@ export class DirectPeers {
             this.log.warn('Answering a direct connection failed:', errorText(e));
             reply({ connectionId, signal: { kind: 'close', reason: 'failed' } });
             this.end(connectionId, 'answering failed');
+        }
+    }
+
+    /* The routes found after an answer left, until the connection `settled` on one. */
+    private sendLaterRoutes(connectionId: string, attempt: Attempt, reply: (envelope: SignalEnvelope) => void, settled: () => boolean): void {
+        const { peer } = attempt;
+
+        if (!peer.canTrickleIceCandidates || peer.iceGatheringState === 'complete') {
+            return;
+        }
+
+        const subscription = peer.onIceCandidate.subscribe((route) => {
+            if (!route || settled() || this.attempts.get(connectionId) !== attempt) {
+                subscription.unSubscribe();
+
+                return;
+            }
+
+            const { candidate, sdpMid = null, sdpMLineIndex = null } = route;
+
+            try {
+                reply({ connectionId, signal: { kind: 'candidate', candidate, sdpMid, sdpMLineIndex } });
+                countRoutes(attempt.offered, candidate);
+            } catch (e) {
+                this.log.warn('Sending a direct connection candidate failed:', errorText(e));
+            }
+        });
+    }
+
+    private reroute(connectionId: string, offerSdp: string, reply: (envelope: SignalEnvelope) => void): void {
+        const attempt = this.attempts.get(connectionId)!;
+
+        attempt.rerouting = attempt.rerouting
+            .then(() => this.findAnotherRoute(connectionId, attempt, offerSdp, reply))
+            // The route it had may still work, and a connection without one ends by itself.
+            .catch((e) => this.log.warn(`Direct connection ${tagOf(connectionId)} could not look for another route:`, errorText(e)));
+    }
+
+    /* The client moved to another network or lost its route: an ICE restart under the DTLS session and the channels there are. */
+    private async findAnotherRoute(connectionId: string, attempt: Attempt, offerSdp: string, reply: (envelope: SignalEnvelope) => void): Promise<void> {
+        const { peer } = attempt;
+        const current = (): boolean => this.attempts.get(connectionId) === attempt;
+
+        // Another fingerprint would be another DTLS session, which nobody proved anything on.
+        if (!current() || fingerprintsOf(offerSdp) !== attempt.fingerprints) {
+            return;
+        }
+
+        const startedAt = performance.now();
+        attempt.settleRoute();
+        attempt.settleRoute = () => undefined;
+        // The credentials of the relay this connection opened with may have expired since.
+        peer.setConfiguration({ iceServers: this.options.iceServers() });
+        await peer.setRemoteDescription({ type: 'offer', sdp: offerSdp });
+
+        const watching = peer.iceConnectionStateChange.subscribe((state) => {
+            if (state !== 'connected' || !current()) {
+                return;
+            }
+
+            watching.unSubscribe();
+            readTheLine(peer);
+            this.keepRouteDirect(connectionId, attempt);
+            this.log.log(
+                `Direct connection ${tagOf(connectionId)} took another route after ${Math.round(performance.now() - startedAt)} ms (${selectedRoute(peer)})`
+            );
+        });
+
+        const answerSdp = await describeRoutes(peer, current);
+
+        if (answerSdp !== null) {
+            reply({ connectionId, signal: { kind: 'answer', sdp: answerSdp } });
+            this.sendLaterRoutes(connectionId, attempt, reply, () => peer.iceConnectionState === 'connected');
+        }
+    }
+
+    private keepRouteDirect(connectionId: string, attempt: Attempt): void {
+        attempt.settleRoute();
+        attempt.settleRoute = preferDirect(attempt.peer, {
+            timers: this.options.routeTimers,
+            told: (change) => this.log.log(`Direct connection ${tagOf(connectionId)} ${routeNews(attempt.peer, change)}`)
+        });
+    }
+
+    private async carryBinary(connectionId: string, attempt: Attempt, channel: DirectChannel, raw: RTCDataChannel): Promise<void> {
+        await until(() => raw.readyState !== 'connecting' || this.attempts.get(connectionId) !== attempt);
+
+        // A client that asked for a file before this channel was open gets every file over the first one.
+        if (!channel.carryBinaryOver(fromWerift(raw))) {
+            raw.close();
         }
     }
 
@@ -288,10 +375,7 @@ export class DirectPeers {
         this.log.log(
             `Direct connection ${tagOf(connectionId)} opened (${access.reachability}${compressionLabel}, ${route}, ${phases}, ${this.attempts.size} alive)`
         );
-        attempt.settleRoute = preferDirect(attempt.peer, {
-            timers: this.options.routeTimers,
-            told: (change) => this.log.log(`Direct connection ${tagOf(connectionId)} ${routeNews(attempt.peer, change)}`)
-        });
+        this.keepRouteDirect(connectionId, attempt);
         this.options.open(channel, access);
     }
 
@@ -354,6 +438,27 @@ async function gatherInitialRoutes(peer: RTCPeerConnection): Promise<void> {
     const timer = new AbortController();
     await Promise.race([gathering, wait(INITIAL_GATHER_MS, timer.signal)]);
     timer.abort();
+}
+
+function fingerprintsOf(sdp: string): string {
+    return JSON.stringify(sdpFingerprints(sdp));
+}
+
+/* Answers the offer that was just applied, with the routes found by then; null when there is nobody to answer any more. */
+async function describeRoutes(peer: RTCPeerConnection, current: () => boolean): Promise<string | null> {
+    const answer = await peer.createAnswer();
+
+    if (peer.canTrickleIceCandidates) {
+        await gatherInitialRoutes(peer);
+    }
+
+    if (!current()) {
+        return null;
+    }
+
+    await peer.setLocalDescription(answer);
+
+    return current() ? (peer.localDescription?.sdp ?? null) : null;
 }
 
 function countRoutes(offered: Attempt['offered'], candidates: string): void {
