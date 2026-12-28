@@ -4,7 +4,7 @@ import { ArrowDownToLine, ChartNoAxesColumn, RotateCw, Search, Settings } from '
 import { useTranslation } from 'react-i18next';
 import { useCaptureAbility } from '@/capture/availability';
 import { CaptureButton } from '@/capture/CaptureButton';
-import { desktop, hasOverlayControls } from '@/desktop/bridge';
+import { desktop } from '@/desktop/bridge';
 import { LaunchChip } from '@/launches/LaunchChip';
 import { askMachineUpdateAgain, showsPendingRestart } from '@/machine-ui/machine-update';
 import { useBackgroundServiceState } from '@/machine-ui/use-background-service';
@@ -21,18 +21,15 @@ import { usageDialog } from '@/usage/dialog';
 import { useVoice } from '@/voice/state';
 import { VoiceButton } from '@/voice/VoiceButton';
 
-/* Below the window controls Linux draws over the top right, which stand as tall as the top row. */
-const OVERLAY_INSET_PX = 47;
-
 export function ShellRail() {
     const { t } = useTranslation('shell');
     const paletteOpen = useUi((s) => s.paletteOpen);
     const usagePeek = useUsagePeekShown((s) => s.shown);
     const paletteKey = useKeyOf('palette');
     const settingsKey = useKeyOf('settings');
-    // The Chats project has no folder to show, so no files, git, devices or launches either.
+    // The Chats project has no folder to show, so no devices or launches either.
     const scratch = useProject((s) => isScratchProject(s.current));
-    const hasPanelButtons = useToolbarPanels(scratch).length > 0;
+    const hasPanelButtons = useToolbarPanels(scratch, 'panel').length > 0;
     // These draw nothing while they have nothing to say, and their separator goes with them.
     const voice = useVoice((s) => s.credential?.configured === true);
     const capture = useCaptureAbility();
@@ -43,7 +40,7 @@ export function ShellRail() {
     const connectionDot = useConnectionDotShown();
 
     return (
-        <WorkspaceRail aria-label={t('rail.label')} style={hasOverlayControls() ? { paddingTop: OVERLAY_INSET_PX + 7 } : undefined}>
+        <WorkspaceRail aria-label={t('rail.label')}>
             <IconButton
                 icon={Search}
                 label={t('toolbar.search')}

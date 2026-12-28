@@ -56,6 +56,7 @@ function context(patch: Partial<MenuContext> = {}): MenuContext {
         closesRight: false,
         panel: null,
         sidebar: true,
+        sidebarPane: 'views',
         views: ['Main', 'Sketch'],
         cellNeighbors: { left: false, right: false, up: false, down: false },
         viewsSteppable: false,

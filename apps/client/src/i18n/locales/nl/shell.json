@@ -5,8 +5,8 @@
         "open": "Openen"
     },
     "sidebar": {
-        "hide": "Zijbalk verbergen",
-        "show": "Zijbalk tonen",
+        "views": "Weergaven",
+        "rail": "Zijbalk",
         "needsYou": "Wacht op jou",
         "processWarning": "Procesmelding, zie Processen",
         "unsentDraft": "Niet-verstuurde prompt",

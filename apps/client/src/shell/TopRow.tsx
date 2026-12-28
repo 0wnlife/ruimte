@@ -1,24 +1,29 @@
 import { ErrorBoundary, lazyNamed, LazyBoundary, WorkspaceTopRow, useWindowControlsInset } from '@adecore/ui';
-import clsx from 'clsx';
 import { useTranslation } from 'react-i18next';
-import { STRIP_PADDING_PX, hasLogoMenu, hasOverlayControls } from '@/desktop/bridge';
+import { hasLogoMenu } from '@/desktop/bridge';
 import { ProjectMenu } from '@/project/ProjectMenu';
 import { StationMenu } from '@/shell/menu/StationMenu';
-import { useSidebarWidth } from '@/sidebar/sidebar-width';
-import { SidebarGlow } from '@/sidebar/SidebarGlow';
-import { SidebarToggle } from '@/sidebar/SidebarToggle';
+import { SIDEBAR_WIDTH_PX } from '@/sidebar/sidebar-width';
 import { useDiagram } from '@/state/diagram';
 import { useDrawing } from '@/state/drawing';
 import { useProject } from '@/state/project';
 import { useSettings } from '@/state/settings';
-import { useShownPanel, useUi } from '@/state/ui';
 import { IS_STATION } from '@/station';
+import { Brand } from '@/ui/Brand';
 
 const ProjectTabs = lazyNamed(() => import('@/shell/ProjectTabs'), 'ProjectTabs');
 
+/* Without traffic lights the 18px logo centers on the icons of the rail below it. */
+const BRAND_PADDING_PX = 15;
+
+const RAIL_WIDTH_PX = 48;
+
+/* Half the gap before the separator, which then stands just past the edge of the work. */
+const HALF_GAP_PX = 4;
+
 /*
- * The band above the work: the project, and beside it the bar of a lone cell, which the cell draws in
- * the row's slot.
+ * The title bar over the whole window: Ruimte, the project, and beside them the bar of a lone cell, which
+ * the cell draws in the row's slot.
  */
 export function TopRow() {
     const { t } = useTranslation('shell');
@@ -27,53 +32,39 @@ export function TopRow() {
     const diagramDirty = useDiagram((s) => s.dirty);
     const dirty = projectDirty || drawingDirty || diagramDirty;
     const switching = useProject((s) => s.switching);
-    const panelOpen = useShownPanel().open;
-    const sidebarOpen = useUi((s) => s.sidebarOpen);
     const tabs = useSettings((s) => s.projectNavigation === 'tabs');
     const inset = useWindowControlsInset();
-    const sidebarWidth = useSidebarWidth();
+    const paddingLeft = inset === undefined ? BRAND_PADDING_PX : inset + 8;
+    const brand = IS_STATION || hasLogoMenu() ? <StationMenu /> : <Brand className="pointer-events-none shrink-0" />;
 
     return (
         <WorkspaceTopRow
             // `app-drag` for the client's own rules about what in a drag region still answers the pointer.
-            className={clsx(
-                'workspace-toolbar app-drag transition-[padding] duration-200 ease-out',
-                // The window controls of Linux stand over the top right while no panel header takes them.
-                !panelOpen && hasOverlayControls() && 'toolbar-overlay-inset'
-            )}
-            style={sidebarOpen ? undefined : { paddingLeft: inset ?? STRIP_PADDING_PX }}
+            className="workspace-toolbar app-drag"
+            style={{ paddingLeft }}
             // Project tabs take the row, and the view keeps a bar of its own under it.
             slotless={tabs}
-            leading={
-                !sidebarOpen && (
-                    <>
-                        <div
-                            data-toolbar-glow=""
-                            className="pointer-events-none absolute inset-y-0 left-0 isolate overflow-hidden"
-                            style={{ width: sidebarWidth }}
-                        >
-                            <SidebarGlow />
-                        </div>
-                        {(IS_STATION || hasLogoMenu()) && <StationMenu variant="symbol" />}
-                        <SidebarToggle />
-                    </>
-                )
-            }
         >
             {tabs ? (
-                <ErrorBoundary label={t('projectTabs.failed')} className="flex min-w-0 grow">
-                    <LazyBoundary fallback={<div className="grow" />}>
-                        <ProjectTabs dirty={dirty} />
-                    </LazyBoundary>
-                </ErrorBoundary>
+                <>
+                    {brand}
+                    <ErrorBoundary label={t('projectTabs.failed')} className="flex min-w-0 grow">
+                        <LazyBoundary fallback={<div className="grow" />}>
+                            <ProjectTabs dirty={dirty} />
+                        </LazyBoundary>
+                    </ErrorBoundary>
+                </>
             ) : (
-                <ProjectMenu />
+                // As wide as the rail and the sidebar at its own width, so what follows starts where the work does.
+                <div className="flex shrink-0 items-center gap-1.5" style={{ minWidth: RAIL_WIDTH_PX + SIDEBAR_WIDTH_PX - HALF_GAP_PX - paddingLeft }}>
+                    {brand}
+                    <ProjectMenu />
+                    {dirty && <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-text-faint" />}
+                </div>
             )}
-            {/* Out of the row while there is no dot, so its gap does not push the separator away from the project. With
-                tabs the dot sits on the tab in front, and this region only speaks. */}
-            <span role="status" aria-live="polite" className={dirty && !tabs ? 'flex shrink-0 items-center' : 'absolute'}>
-                {dirty && !tabs && <span className="h-1.5 w-1.5 rounded-full bg-text-faint" />}
-                <span className="sr-only">{dirty ? t('toolbar.unsaved') : t('toolbar.saved')}</span>
+            {/* With tabs the dot sits on the tab in front. */}
+            <span role="status" aria-live="polite" className="sr-only">
+                {dirty ? t('toolbar.unsaved') : t('toolbar.saved')}
             </span>
             {switching && <div className="progress-line absolute inset-x-0 bottom-0" role="progressbar" aria-label={t('toolbar.opening')} />}
         </WorkspaceTopRow>

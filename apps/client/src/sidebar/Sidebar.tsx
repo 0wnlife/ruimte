@@ -1,4 +1,4 @@
-import { Icon, Menu, ScrollArea, SectionLabel, SlidingColumn, useWindowControlsInset } from '@adecore/ui';
+import { Icon, Menu, PanelHeader, ScrollArea, SectionLabel } from '@adecore/ui';
 import clsx from 'clsx';
 import { ArrowDown, ArrowUp, Plus } from 'lucide-react';
 import { Fragment, useEffect, useRef, useState, type ReactNode } from 'react';
@@ -14,8 +14,6 @@ import { openSidebarTarget } from '@/project/sidebar-navigation';
 import { foldedProjects, movableKeys, separatorKey, useSidebarProjects, type SeparatorPlaces, type SidebarSeparator } from '@/project/sidebar-projects';
 import { askDeleteView, newFileViewsAfter, promoteLooseDatabase, promoteLooseFile, revealNode } from '@/project/views';
 import { HeldRoutines } from '@/routines/HeldRoutines';
-import { SIDEBAR_BOUNDS, useSidebarWidth } from '@/sidebar/sidebar-width';
-import { SidebarGlow } from '@/sidebar/SidebarGlow';
 import {
     AgentRow,
     BackgroundRow,
@@ -30,7 +28,7 @@ import {
     UnknownViewRow,
     ViewRow
 } from '@/sidebar/SidebarListRows';
-import { SidebarToggle } from '@/sidebar/SidebarToggle';
+import { SortMenu } from '@/sidebar/SortMenu';
 import { useEndpointId } from '@/state/current-endpoint';
 import { useDocument } from '@/state/document';
 import { isDatabaseTab, isPromotableTab, useFiles } from '@/state/files';
@@ -42,7 +40,7 @@ import { useUi } from '@/state/ui';
 import { carriesFiles, carriesPaths, dropEffectFor, droppedPaths } from '@/surface/canvas/drop';
 import { finderPaths } from '@/surface/canvas/finder-drop';
 import { dragStartOrigin } from '@/surface/drag-chip';
-import { usePanelGap } from '@/surface/panel-layout';
+import { PanelTitle } from '@/surface/PanelTitle';
 import {
     buildCombinedSidebar,
     buildSidebar,
@@ -57,7 +55,6 @@ import {
     type SidebarSection
 } from '@/surface/sidebar-rows';
 import { StatusDot } from '@/surface/StatusDot';
-import { useInstantWidth } from '@/surface/useInstantWidth';
 import {
     draggedViewId,
     dragging as draggedView,
@@ -66,7 +63,6 @@ import {
     setDragging as setDraggedView,
     writeViewDrag
 } from '@/surface/view-drag';
-import { Brand } from '@/ui/Brand';
 import { NewViewItems } from '@/views/NewViewMenu';
 import { NeedsYouCard } from '../attention/NeedsYouCard';
 import { useActiveProject } from './active-project';
@@ -82,10 +78,6 @@ const FOOTER_BUTTON =
 /* Where a dragged row would land. It sits in the gap, so the rows around it do not move while
    the pointer travels. */
 const INSERT_LINE = 'pointer-events-none -my-px h-0.5 shrink-0 rounded-full bg-accent';
-
-/* Without traffic lights the 18px logo centers on the 16px row icons below it (8px list padding plus
-   8px row padding), which also lines the wordmark up with the row labels. */
-const BRAND_PADDING_PX = 15;
 
 function insertionIndex(list: HTMLElement, clientY: number, viewCount: number): number {
     const rows = [...list.querySelectorAll<HTMLElement>('[data-view-index]')].map((row) => {
@@ -112,10 +104,13 @@ function sidebarRowOrder(sections: readonly SidebarSection[], separators: Separa
     ];
 }
 
-/* `brandMenu` replaces the wordmark with the menu the shell draws there, where the window has one. */
-export function Sidebar({ brandMenu }: { brandMenu?: ReactNode }) {
-    const gap = usePanelGap();
-    const width = useSidebarWidth();
+interface SidebarProps {
+    /* The column around the list, which lets go of what it holds once it is closed. */
+    column(contents: ReactNode): ReactNode;
+}
+
+/* The list of views. What it has open over the window stays outside the column, so it survives a sidebar that closes. */
+export function Sidebar({ column }: SidebarProps) {
     const { t } = useTranslation('shell');
     const combined = useSettings((s) => s.sidebarScope === 'all-open');
     const everywhere = useSettings((s) => s.needsYouAllProjects);
@@ -125,10 +120,7 @@ export function Sidebar({ brandMenu }: { brandMenu?: ReactNode }) {
     const currentProject = useProject((s) => s.current);
     const endpointId = useEndpointId();
     const projectMenu = useProjectMenu();
-    const open = useUi((s) => s.sidebarOpen);
     const expanded = useUi(useShallow((s) => s.sidebarExpanded));
-    const instant = useInstantWidth();
-    const inset = useWindowControlsInset();
     const listRef = useRef<HTMLDivElement>(null);
     const listHadFocus = useRef(false);
     const [rovingId, setRovingId] = useState<string | null>(null);
@@ -362,40 +354,24 @@ export function Sidebar({ brandMenu }: { brandMenu?: ReactNode }) {
 
     return (
         <>
-            <SlidingColumn
-                // SlidingColumn draws the element, so the toggle's target and a theme's hook are set on it from here.
-                ref={(element) => {
-                    element?.setAttribute('id', 'app-sidebar');
-                    element?.setAttribute('data-surface', 'sidebar');
-                }}
-                side="left"
-                open={open}
-                gap={gap}
-                width={width}
-                bounds={SIDEBAR_BOUNDS}
-                instant={instant}
-                onWidthChange={(next) => useUi.getState().setSidebarWidth(next)}
-            >
+            {column(
                 <div
                     className="relative isolate flex h-full min-h-0 flex-col"
                     // React counts a row's menu, drawn in a portal, as inside, so an open menu holds the order too.
                     onPointerEnter={() => setHeldPositions(nodeSort === 'canvas' ? null : nodePositions(sections))}
                     onPointerLeave={() => setHeldPositions(null)}
                 >
-                    <SidebarGlow />
                     <HeldRoutines endpointIds={[endpointId, ...groups.map((group) => group.endpointId)]} />
-                    <div
-                        className="app-drag relative flex h-12 shrink-0 items-center justify-between pr-2"
-                        style={{ paddingLeft: inset === undefined ? BRAND_PADDING_PX : inset + 8 }}
-                    >
-                        {brandMenu ?? <Brand className="pointer-events-none" />}
-                        <SidebarToggle />
-                    </div>
+                    <PanelHeader variant="pane">
+                        <PanelTitle>{t('sidebar.views')}</PanelTitle>
+                        <span className="grow" />
+                        <SortMenu />
+                    </PanelHeader>
 
                     <ScrollArea
                         viewportRef={listRef}
-                        className="mt-2 grow"
-                        viewportClassName="px-2"
+                        className="grow"
+                        viewportClassName="px-2 pt-2"
                         onFocusCapture={(event) => {
                             listHadFocus.current = true;
                             const row = (event.target as HTMLElement).closest<HTMLElement>('[data-sidebar-row]');
@@ -666,7 +642,7 @@ export function Sidebar({ brandMenu }: { brandMenu?: ReactNode }) {
                         )}
                     </div>
                 </div>
-            </SlidingColumn>
+            )}
             {/* Outside the column, which lets go of its contents once it is closed. */}
             {projectMenu.dialogs}
         </>

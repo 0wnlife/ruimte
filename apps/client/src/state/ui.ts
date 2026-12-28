@@ -10,7 +10,11 @@ export type SettingsSectionId = string;
 /* The kind of a panel, as registered by the feature that draws it (`registry/panels.ts`), or an extension's `extension:<id>`. */
 export type PanelKind = string;
 
+/* The list of views, or the kind of a panel that stands in the sidebar (`panel-traits.ts`). */
+export type SidebarPane = 'views' | PanelKind;
+
 const storedSidebar = storedText('ruimte.sidebar');
+const storedSidebarPane = storedText('ruimte.sidebar.pane');
 const storedSidebarWidth = storedText('ruimte.sidebar.width');
 const storedChosenLaunches = storedJson(
     'ruimte.launches.chosen',
@@ -26,7 +30,7 @@ export interface PanelState {
 /* The chat and the plan the plan panel shows, and whether a person closed it. */
 export type PlanAnchor = NonNullable<ProjectPanels['plan']>;
 
-const CLOSED_PANEL: PanelState = { open: false, kind: 'files' };
+const CLOSED_PANEL: PanelState = { open: false, kind: 'output' };
 
 /* What the Chats project has no panel for: its folder is the daemon's, and so are its repository and what runs in it. */
 export function panelHidden(kind: PanelKind, scratch: boolean): boolean {
@@ -36,6 +40,15 @@ export function panelHidden(kind: PanelKind, scratch: boolean): boolean {
 /* The panel as the window shows it: one the project has no place for reads as closed, whatever its file stored. */
 export function shownPanel(panel: PanelState, scratch: boolean): PanelState {
     return panel.open && panelHidden(panel.kind, scratch) ? { ...panel, open: false } : panel;
+}
+
+/* What the sidebar shows: the views where the project has no place for the panel. */
+export function shownSidebarPane(pane: SidebarPane, scratch: boolean): SidebarPane {
+    return panelHidden(pane, scratch) ? 'views' : pane;
+}
+
+function sidebarPaneFrom(stored: string | null): SidebarPane {
+    return stored !== null && panelTraits(stored).inSidebar === true ? stored : 'views';
 }
 
 /* A stored width in whole pixels; null is "no width of the person's own". */
@@ -80,8 +93,10 @@ type FilePick = { kind: 'node'; at: { x: number; y: number } } | { kind: 'view' 
 interface UiStore {
     paletteOpen: boolean;
     paletteMode: PaletteMode;
-    /* Whether the session list is in view; it survives a reload, like everything else on the canvas. */
+    /* Whether the sidebar is in view; it survives a reload, like everything else on the canvas. */
     sidebarOpen: boolean;
+    /* What the sidebar shows; like `sidebarOpen` it belongs to the app, not a project. */
+    sidebarPane: SidebarPane;
     /* The width a person dragged the session list to, null for the default; like `sidebarOpen` it belongs to the app, not a project. */
     sidebarWidth: number | null;
     /* Which canvases the sidebar has folded open, per project, or null until the list seeds itself.
@@ -115,6 +130,8 @@ interface UiStore {
     chooseLaunch(projectKey: string, launchId: string): void;
     setSidebarOpen(open: boolean): void;
     toggleSidebar(): void;
+    /* Shows the pane, or closes the sidebar when it is the one in view. */
+    toggleSidebarPane(pane: SidebarPane): void;
     openPalette(seed?: string): void;
     openFindInFiles(seed?: string): void;
     /* The palette in its chat search mode; with nothing typed it lists the CLI sessions started outside the app. */
@@ -128,6 +145,7 @@ interface UiStore {
     setPaletteMode(mode: PaletteMode): void;
     setPaletteOpen(open: boolean): void;
     setSettings(patch: Partial<SettingsState>): void;
+    /* A kind that stands in the sidebar opens and closes there; every other patch is about the panel at the right. */
     setPanel(patch: Partial<PanelState>): void;
     togglePanel(kind?: PanelKind): void;
     setPanelWidth(width: number): void;
@@ -158,6 +176,19 @@ export const useUi = create<UiStore>((set, get) => {
         });
     };
 
+    const showSidebarPane = (pane: SidebarPane): void => {
+        storedSidebarPane.write(pane);
+        storedSidebar.write('open');
+        set({ sidebarPane: pane, sidebarOpen: true, panelsRestoring: false });
+    };
+
+    /* The Chats project shows the views while a kind it has no place for is kept. */
+    const sidebarShows = (pane: SidebarPane): boolean => {
+        const { sidebarOpen, sidebarPane } = get();
+
+        return sidebarOpen && shownSidebarPane(sidebarPane, isScratchProject(useProject.getState().current)) === pane;
+    };
+
     return {
         paletteOpen: false,
         paletteMode: 'default',
@@ -167,6 +198,7 @@ export const useUi = create<UiStore>((set, get) => {
         paletteBrowseFor: 'folder',
         filePick: null,
         sidebarOpen: storedSidebar.read() !== 'closed',
+        sidebarPane: sidebarPaneFrom(storedSidebarPane.read()),
         sidebarWidth: parseWidth(storedSidebarWidth.read()),
         sidebarExpanded: null,
         settings: { open: false, section: 'general', target: null, searchAt: 0 },
@@ -192,6 +224,15 @@ export const useUi = create<UiStore>((set, get) => {
         },
         toggleSidebar() {
             get().setSidebarOpen(!get().sidebarOpen);
+        },
+        toggleSidebarPane(pane) {
+            if (sidebarShows(pane)) {
+                get().setSidebarOpen(false);
+
+                return;
+            }
+
+            showSidebarPane(pane);
         },
         openPalette(seed = '') {
             openPaletteIn('default', seed);
@@ -221,10 +262,26 @@ export const useUi = create<UiStore>((set, get) => {
             set({ settings: { ...get().settings, ...patch } });
         },
         setPanel(patch) {
+            if (patch.kind !== undefined && panelTraits(patch.kind).inSidebar === true) {
+                if (patch.open === true) {
+                    showSidebarPane(patch.kind);
+                } else if (sidebarShows(patch.kind)) {
+                    get().setSidebarOpen(false);
+                }
+
+                return;
+            }
+
             const panel = { ...get().panel, ...patch };
             set({ panel, panelsRestoring: false });
         },
         togglePanel(kind) {
+            if (kind !== undefined && panelTraits(kind).inSidebar === true) {
+                get().toggleSidebarPane(kind);
+
+                return;
+            }
+
             const was = get().panel;
             /* Without a kind the shortcut reopens whatever was up last, so the panel has one toggle of its own. */
             const panel = kind ? { open: !(was.open && was.kind === kind), kind } : { ...was, open: !was.open };
@@ -268,4 +325,11 @@ export function useShownPanel(): PanelState {
     const panel = useUi((s) => s.panel);
     const scratch = useProject((s) => isScratchProject(s.current));
     return shownPanel(panel, scratch);
+}
+
+export function useShownSidebarPane(): SidebarPane {
+    const pane = useUi((s) => s.sidebarPane);
+    const scratch = useProject((s) => isScratchProject(s.current));
+
+    return shownSidebarPane(pane, scratch);
 }

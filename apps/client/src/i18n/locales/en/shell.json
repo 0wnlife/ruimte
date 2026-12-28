@@ -5,8 +5,8 @@
         "open": "Open"
     },
     "sidebar": {
-        "hide": "Hide sidebar",
-        "show": "Show sidebar",
+        "views": "Views",
+        "rail": "Sidebar",
         "needsYou": "Needs you",
         "processWarning": "Process warning, see Processes",
         "unsentDraft": "Unsent draft",

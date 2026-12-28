@@ -3,11 +3,12 @@ import type { LucideIcon } from 'lucide-react';
 import type { ComponentType } from 'react';
 import { panelRegistry, type PanelDefinition } from '@/registry/panels';
 import { useContributions, type PanelContribution, type PanelGroup } from '@/state/extension-registry';
+import { panelTraits } from '@/state/panel-traits';
 import { panelHidden, type PanelKind } from '@/state/ui';
 
 export type { PanelGroup };
 
-interface PanelEntry {
+export interface PanelEntry {
     readonly kind: string;
     readonly icon: LucideIcon;
     readonly minWidth: number;
@@ -52,6 +53,10 @@ export function usePanelEntries(): readonly PanelEntry[] {
     );
 }
 
+export function usePanelEntry(kind: PanelKind): PanelEntry | undefined {
+    return usePanelEntries().find((entry) => entry.kind === kind);
+}
+
 /* Whether a button in the rail toggles the panel: one of the panel buttons, or one a button elsewhere toggles. The rest open from a menu and close from their own header. */
 export function closesFromRail(kind: PanelKind): boolean {
     return entriesOf(panelRegistry.all(), useContributions.getState().panels).some((entry) => entry.kind === kind && (entry.toolbar || entry.togglesElsewhere));
@@ -62,6 +67,9 @@ export function panelLabel(entry: PanelEntry): string {
     return entry.label?.() ?? i18next.t(`shell:panel.names.${entry.kind}`);
 }
 
-export function useToolbarPanels(scratch: boolean): readonly PanelEntry[] {
-    return usePanelEntries().filter((entry) => entry.toolbar && !panelHidden(entry.kind, scratch));
+/* The panels with a button in the rail beside the sidebar, or in the one beside the panel at the right. */
+export function useToolbarPanels(scratch: boolean, column: 'sidebar' | 'panel'): readonly PanelEntry[] {
+    return usePanelEntries().filter(
+        (entry) => entry.toolbar && !panelHidden(entry.kind, scratch) && (panelTraits(entry.kind).inSidebar === true) === (column === 'sidebar')
+    );
 }

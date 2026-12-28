@@ -23,7 +23,7 @@ function status(files: GitFile[]): GitStatus {
 }
 
 function gitButton(): HTMLButtonElement | null {
-    return document.querySelector<HTMLButtonElement>('nav[aria-label="Tools"] button[aria-label^="Git"]');
+    return document.querySelector<HTMLButtonElement>('nav[aria-label="Sidebar"] button[aria-label^="Git"]');
 }
 
 function dotOn(button: HTMLButtonElement | null): boolean {
@@ -62,7 +62,7 @@ afterEach(async () => {
     removeDesktop();
 });
 
-describe('the git button in the toolbar', () => {
+describe('the git button in the rail', () => {
     test('carries a dot and says how many changes the checkout has while the panel is closed, and loses it once the checkout is clean', async () => {
         await open({ thisMachine: true });
         await until(() => gitButton()?.getAttribute('aria-label') === 'Git, 2 changes');

@@ -198,7 +198,7 @@ export interface Settings {
     accentFollowsProject: boolean;
     /* The tint of the grounds, surfaces and text on both sides; the default keeps the theme's own grays. */
     palette: PalettePreset;
-    /* The glow at the top of the sidebar, and of the toolbar while the sidebar is closed, in the color of the project. */
+    /* The glow behind the project in the title bar, in the color of the project. */
     projectGlow: boolean;
     scrollBounce: boolean;
     interfaceFont: InterfaceFontId;

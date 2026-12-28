@@ -12,7 +12,7 @@ import { focusedHost } from '@/shell/focused-host';
 import { activeViewOf, useDocument } from '@/state/document';
 import { hasLocalMachine } from '@/state/local-machine';
 import { isScratchProject, shownFolderOf, useProject } from '@/state/project';
-import { useUi } from '@/state/ui';
+import { shownSidebarPane, useUi } from '@/state/ui';
 import { nameOf } from '@/views/active-view';
 import { windowWorkspace } from '@/workspace/window';
 
@@ -46,6 +46,7 @@ export function menuContext(host: MenuHost): MenuContext {
         viewsSteppable: viewStepTarget(1) !== null,
         panel: ui.panel.open ? ui.panel.kind : null,
         sidebar: ui.sidebarOpen,
+        sidebarPane: ui.sidebarOpen ? shownSidebarPane(ui.sidebarPane, isScratchProject(current)) : null,
         views: documentState.views.filter(isOpenableView).map(nameOf),
         releaseNotes: typeof desktop()?.releaseNotes === 'function',
         safeModeRestart: typeof desktop()?.restartInSafeMode === 'function' && !extensionsInSafeMode(),

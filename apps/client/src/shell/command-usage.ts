@@ -8,7 +8,7 @@ export function usageSectionOf(section: SettingsSectionId): UsageDesktopSettings
     return (USAGE_DESKTOP_SETTINGS_SECTIONS as readonly string[]).includes(section) ? (section as UsageDesktopSettingsSection) : null;
 }
 
-type Watched = Pick<ReturnType<typeof useUi.getState>, 'panel' | 'panelsRestoring' | 'settings'>;
+type Watched = Pick<ReturnType<typeof useUi.getState>, 'panel' | 'panelsRestoring' | 'settings' | 'sidebarOpen' | 'sidebarPane'>;
 
 /* What one change of the UI state opened: a panel a person brought up, never one a project put back, and the settings and the section they show. */
 export function openedBy(state: Watched, previous: Watched): UsageDesktopCounter[] {
@@ -18,6 +18,12 @@ export function openedBy(state: Watched, previous: Watched): UsageDesktopCounter
     if (panel.open && !panel.kind.startsWith('extension:') && !state.panelsRestoring && (!previous.panel.open || previous.panel.kind !== panel.kind)) {
         opened.push(`panels.${panel.kind as UsageDesktopPanel}`);
     }
+
+    // The list of views is no panel and has no counter.
+    if (state.sidebarOpen && state.sidebarPane !== 'views' && !state.panelsRestoring && (!previous.sidebarOpen || previous.sidebarPane !== state.sidebarPane)) {
+        opened.push(`panels.${state.sidebarPane as UsageDesktopPanel}`);
+    }
+
     const section = usageSectionOf(state.settings.section);
     if (state.settings.open && !previous.settings.open) {
         opened.push('dialogs.settings');

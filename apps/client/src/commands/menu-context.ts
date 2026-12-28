@@ -36,6 +36,8 @@ export interface MenuContext extends MenuFacts {
     viewsSteppable: boolean;
     panel: PanelKind | null;
     sidebar: boolean;
+    /* What the open sidebar shows, null while it is closed. */
+    sidebarPane: string | null;
     /* The openable views in sidebar order; the first nine have a shortcut. */
     views: string[];
     releaseNotes: boolean;

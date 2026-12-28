@@ -2,6 +2,8 @@
 type StoredPanelFlag = 'launchesPanel' | 'databasesPanel' | 'outputPanel';
 
 interface PanelTraits {
+    /* Stands in the sidebar, where the views are, and never in the panel at the right. */
+    readonly inSidebar?: true;
     /* The Chats project has no place for it: its folder is the daemon's, and so are its repository and what runs in it. */
     readonly hiddenInScratch?: true;
     /* Open only for this session: the file stores it as closed, since what it shows does not outlive the window. */
@@ -16,8 +18,8 @@ interface PanelTraits {
  * which may come first.
  */
 const PANEL_TRAITS: Readonly<Record<string, PanelTraits>> = {
-    files: { hiddenInScratch: true },
-    git: { hiddenInScratch: true },
+    files: { hiddenInScratch: true, inSidebar: true },
+    git: { hiddenInScratch: true, inSidebar: true },
     devices: { hiddenInScratch: true },
     launches: { hiddenInScratch: true, storedAs: 'launchesPanel' },
     databases: { hiddenInScratch: true, storedAs: 'databasesPanel' },

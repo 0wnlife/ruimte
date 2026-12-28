@@ -38,7 +38,7 @@ export const FILE_COMMANDS = {
         key: 'toggleFiles',
         icon: Folder,
         palette: true,
-        menu: { menu: 'view', group: 'panels', order: 10, when: (context) => !context.scratch, checked: (context) => context.panel === 'files' }
+        menu: { menu: 'view', group: 'panels', order: 10, when: (context) => !context.scratch, checked: (context) => context.sidebarPane === 'files' }
     },
     'find-in-files': {
         key: 'findInFiles',

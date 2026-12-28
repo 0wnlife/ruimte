@@ -1,11 +1,9 @@
 import { allSteps, effectiveChecks } from '@adecore/plan';
 import { ErrorBoundary, CloseButton, Icon, Menu, Tooltip, SlidingColumn, ButtonGroup, IconButton, PanelHeader, SectionLabel } from '@adecore/ui';
 import type { Plan } from '@ruimte/contracts';
-import clsx from 'clsx';
 import { ChevronDown, ChevronsDownUp, ChevronsUpDown, Copy, LockOpen, MoreHorizontal, Send } from 'lucide-react';
 import { useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { hasOverlayControls } from '@/desktop/bridge';
 import { ActiveStepButton } from '@/plan/ActiveStepButton';
 import {
     collapseAll,
@@ -25,7 +23,7 @@ import { useEndpointId } from '@/state/current-endpoint';
 import { forkOriginIn } from '@/state/fork-origin';
 import { endpointKey, useEndpointOfNode } from '@/state/keys';
 import { useMachineOfNodeId } from '@/state/node-endpoint';
-import { useShownPanel, useUi } from '@/state/ui';
+import { useUi } from '@/state/ui';
 import { useViewNodes } from '@/state/view-nodes';
 import { usePanelGap } from '@/surface/panel-layout';
 import { useInstantWidth } from '@/surface/useInstantWidth';
@@ -48,7 +46,6 @@ export function PlanPanel() {
     const { t } = useTranslation('shell');
     const anchor = useUi((s) => s.planAnchor);
     const open = useUi((s) => s.planOpen);
-    const rightOfIt = useShownPanel().open;
     const stored = useUi((s) => s.planWidth);
     const anchoredChatId = anchor?.chatId ?? '';
     const machine = useMachineOfNodeId(anchoredChatId);
@@ -87,7 +84,7 @@ export function PlanPanel() {
         >
             {shown !== null && (
                 <NodeMachineScope machine={shown.machine}>
-                    <PlanHeader chatId={shown.chatId} plan={shown.plan} inset={open && !rightOfIt && hasOverlayControls()} />
+                    <PlanHeader chatId={shown.chatId} plan={shown.plan} />
                     {/* The header stays, so the panel can still be closed when a plan fails to draw. */}
                     <ErrorBoundary label={t('planPanel.failed')} resetKeys={[shown.plan.id]} className="min-h-0 grow">
                         <PlanList key={shown.plan.id} chatId={shown.chatId} plan={shown.plan} />
@@ -98,7 +95,7 @@ export function PlanPanel() {
     );
 }
 
-function PlanHeader({ chatId, plan, inset }: { chatId: string; plan: Plan; inset: boolean }) {
+function PlanHeader({ chatId, plan }: { chatId: string; plan: Plan }) {
     const { t } = useTranslation('shell');
     const endpointId = useEndpointId();
     const plans = useChatPlans(chatId);
@@ -110,7 +107,7 @@ function PlanHeader({ chatId, plan, inset }: { chatId: string; plan: Plan; inset
     const planKey = planViewKey(endpointId, chatId, plan.id);
 
     return (
-        <PanelHeader className={clsx('app-drag', inset && 'toolbar-overlay-inset')}>
+        <PanelHeader variant="title-bar" className="app-drag">
             <Tooltip label={t('planPanel.showChat')}>
                 <SectionLabel render={<button type="button" onClick={() => focusChat(chatId)} />} className="min-w-0 truncate rounded-md hover:text-text">
                     {title ?? t('planPanel.chat')}

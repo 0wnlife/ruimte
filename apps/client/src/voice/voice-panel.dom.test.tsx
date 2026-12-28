@@ -64,7 +64,7 @@ afterEach(async () => {
 
 /* The rail toggles both panels, so neither has a close button: the open one is the one whose title shows. */
 function panelTitle(): string | null {
-    return document.querySelector('.panel-title')?.textContent ?? null;
+    return document.querySelector('[data-surface="panel"] .panel-title')?.textContent ?? null;
 }
 
 describe('undo in the Voice log', () => {
@@ -119,9 +119,9 @@ describe('Voice Control as a panel', () => {
         expect(panelTitle()).toBe('Voice Control');
         expect(button(VOICE_BUTTON)!.getAttribute('aria-pressed')).toBe('true');
 
-        await clickOn(button('Files'));
+        await clickOn(button('Databases'));
         await until(() => voiceLog() === null);
-        expect(panelTitle()).toBe('Files');
+        expect(panelTitle()).toBe('Databases');
         expect(button(VOICE_BUTTON)!.getAttribute('aria-pressed')).toBe('false');
 
         await clickOn(button(VOICE_BUTTON));
