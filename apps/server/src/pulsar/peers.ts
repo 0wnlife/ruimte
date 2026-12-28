@@ -7,6 +7,7 @@ import { bestEffort } from '../best-effort.ts';
 import { errorText } from '../error-text.ts';
 import type { Timers } from '../timers.ts';
 import type { ClientAccess } from '../wire.ts';
+import { readTheLine } from './congestion.ts';
 import { directChannel, fromWerift, type DirectChannel } from './data-channel.ts';
 import { preferDirect, routeSearch, type RouteChange } from './prefer-direct.ts';
 import { closePeer } from './relay-release.ts';
@@ -197,6 +198,7 @@ export class DirectPeers {
 
         try {
             await peer.setRemoteDescription({ type: 'offer', sdp: offerSdp });
+            readTheLine(peer);
             const answer = await peer.createAnswer();
 
             if (peer.canTrickleIceCandidates) {

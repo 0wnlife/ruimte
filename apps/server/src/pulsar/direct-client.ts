@@ -28,6 +28,7 @@ import { RTCPeerConnection, type RTCDataChannel, type RTCIceCandidateInit } from
 import { bestEffort } from '../best-effort.ts';
 import { jsonOrNull } from '../json-or-null.ts';
 import type { Timers } from '../timers.ts';
+import { readTheLine } from './congestion.ts';
 import { AUTHENTICATED_FRAME_CHARS, directChannel, fromWerift, UNAUTHENTICATED_FRAME_CHARS, type DirectChannel } from './data-channel.ts';
 import { preferDirect } from './prefer-direct.ts';
 import { closePeer } from './relay-release.ts';
@@ -130,6 +131,7 @@ export class DirectClient {
     /* Offers, waits for the channel and runs the handshake; rejects with what the daemon or ICE said. */
     async open(): Promise<{ ticket: string | null }> {
         const raw = this.peer.createDataChannel(DIRECT_CHANNEL_LABEL, { ordered: true });
+        readTheLine(this.peer);
         const channel = directChannel(fromWerift(raw));
         this.raw = raw;
         this.channel = channel;

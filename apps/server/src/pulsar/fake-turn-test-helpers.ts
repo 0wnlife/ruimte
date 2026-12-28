@@ -28,7 +28,8 @@ export class FakeTurn {
     answer(bytes: Buffer, from: Address): Buffer | null {
         const request = parseMessage(bytes);
 
-        if (this.silent || !request || request.messageClass !== classes.REQUEST) {
+        // ICE checks reach this socket as well, since the address it relays from is its own.
+        if (this.silent || !request || request.messageClass !== classes.REQUEST || request.messageMethod === methods.BINDING) {
             return null;
         }
 

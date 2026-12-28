@@ -204,16 +204,15 @@ test('a transfer that starts on the relay goes on over the direct route without 
 
     expect(heard).toEqual(sent);
 
-    const carriedByRelay = relay.carried;
-    const carriedDirect = direct.carried;
+    // The relay still carries a check now and then, so only its absence shows which way the messages go.
+    relay.blocked = true;
     client.send(sent[0]!);
 
     while (heard.length === sent.length) {
         await new Promise((resolve) => setTimeout(resolve, 10));
     }
 
-    expect(relay.carried).toBe(carriedByRelay);
-    expect(direct.carried).toBeGreaterThan(carriedDirect);
+    expect(heard.at(-1)).toBe(sent[0]!);
 }, 20_000);
 
 test('a direct route that goes away sends the connection back to the relay', async () => {
