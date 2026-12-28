@@ -43,6 +43,29 @@ import XCTest
         XCTAssertFalse(ChatComposition(machineID: "machine", chatID: "chat", root: root).hasContent)
     }
 
+    func testASendJoinsTheTurnOnlyWhereTheProviderTakesItAndFollowsTheMachineUnlessTold() async throws {
+        func delivery(steer: Bool, byDefault: Bool, asked: ChatDelivery? = nil) async throws -> JSONValue? {
+            model.info = ChatWire.info(["provider": .string("claude")]).chatInfo
+            model.providers = [ProviderWire.provider("claude", capabilities: ["steer": .bool(steer)]).providerInfo]
+            model.steersByDefault = { byDefault }
+            model.draft = "Look at the tests first"
+            await model.send(asked)
+            return try XCTUnwrap(client.requests.last { $0.0 == .chatSend }?.1)["delivery"]
+        }
+        let steer = JSONValue.string("steer")
+        let queue = JSONValue.string("queue")
+        let followed = try await delivery(steer: true, byDefault: true)
+        XCTAssertEqual(followed, steer)
+        let waiting = try await delivery(steer: true, byDefault: false)
+        XCTAssertEqual(waiting, queue)
+        let asked = try await delivery(steer: true, byDefault: false, asked: .steer)
+        XCTAssertEqual(asked, steer)
+        let held = try await delivery(steer: true, byDefault: true, asked: .queue)
+        XCTAssertEqual(held, queue)
+        let unable = try await delivery(steer: false, byDefault: true, asked: .steer)
+        XCTAssertEqual(unable, queue)
+    }
+
     func testAQuoteOfAnotherDeviceIsSentAboveTheTextAndComesBackWhenTheSendFails() async throws {
         model.composition.take(DraftContent(text: "Why?", quote: "One\n\nTwo", quoteSource: "reply"), rev: 1)
         client.failure = .server(code: "refused", message: "No")

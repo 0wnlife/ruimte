@@ -10,7 +10,8 @@ struct ChatComposerView: View {
     @Bindable var sheets: ChatComposerSheets
     @Binding var focused: Bool
     let availableHeight: CGFloat
-    let send: () -> Void
+    /// Nil leaves it to the machine's setting whether the message joins a running turn.
+    let send: (ChatDelivery?) -> Void
     @Environment(\.scenePhase) private var scenePhase
     @State private var photos: [PhotosPickerItem] = []
     @State private var preview: URL?
@@ -141,7 +142,8 @@ struct ChatComposerView: View {
         return RichChatComposer(
             text: model.draft, selection: selection,
             mentions: model.mentions, skills: model.skills, references: model.composition.picked, focused: focus,
-            placeholder: model.working ? String(localized: "Add to queue…") : String(localized: "Message the agent…"),
+            placeholder: model.working && model.sendDelivery == .queue
+                ? String(localized: "Add to queue…") : String(localized: "Message the agent…"),
             maximumHeight: maximumHeight,
             importItems: importAction, pasteLongText: pasteAction,
             pills: model.composition.pillLooks,
@@ -181,27 +183,50 @@ struct ChatComposerView: View {
         .disabled(model.queueBusy)
     }
 
+    /// While a turn runs that takes messages, a tap follows the machine's setting and a long press offers both ways.
     private var sendButton: some View {
-        let icon = model.editingQueued == nil ? "arrow-up" : "check"
-        return Button(action: send) {
-            Image(lucide: icon, size: 19)
-                .frame(width: 40, height: 40)
-                .modifier(
-                    ChatComposerAction(
-                        prompt: false, icon: icon,
-                        loading: model.sending, enabled: model.canSend, emphasized: model.composition.hasContent)
-                )
-                .contentShape(Circle())
+        Group {
+            if model.working && model.canSteer && model.editingQueued == nil {
+                Menu {
+                    Button(String(localized: "Send now"), lucideIcon: "arrow-up") { send(.steer) }
+                    Button(String(localized: "Queue after this turn"), lucideIcon: "clock") { send(.queue) }
+                } label: {
+                    sendIcon
+                } primaryAction: {
+                    send(nil)
+                }
+            } else {
+                Button {
+                    send(nil)
+                } label: {
+                    sendIcon
+                }
+            }
         }
         .buttonStyle(.plain)
         .disabled(!model.canSend)
-        .accessibilityLabel(
-            model.editingQueued != nil
-                ? String(localized: "Save")
-                : model.working ? String(localized: "Add message to queue") : String(localized: "Send message")
-        )
+        .accessibilityLabel(sendLabel)
         .accessibilityHint(model.composition.importing ? "Wait for attachments to finish importing." : "")
         .keyboardShortcut(.return, modifiers: .command)
+    }
+
+    private var sendIcon: some View {
+        let icon = model.editingQueued == nil ? "arrow-up" : "check"
+        return Image(lucide: icon, size: 19)
+            .frame(width: 40, height: 40)
+            .modifier(
+                ChatComposerAction(
+                    prompt: false, icon: icon,
+                    loading: model.sending, enabled: model.canSend, emphasized: model.composition.hasContent)
+            )
+            .contentShape(Circle())
+    }
+
+    private var sendLabel: String {
+        if model.editingQueued != nil { return String(localized: "Save") }
+        guard model.working else { return String(localized: "Send message") }
+        return model.sendDelivery == .steer
+            ? String(localized: "Send now") : String(localized: "Add message to queue")
     }
 
     private var continueButton: some View {

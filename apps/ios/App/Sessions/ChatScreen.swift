@@ -393,6 +393,7 @@ struct ChatScreen: View {
                         reached: chat?.reachedProjects ?? [])
                 },
                 viewReferences: { [weak session] in session?.icons.viewReferences ?? false })
+            chat.steersByDefault = { [weak session] in session?.icons.steerMessages ?? false }
             // Up front as well as at a `#`, so a chip of a message already sent shows where it points.
             Task { await chat.refreshReachedProjects() }
             model.presentation.places = ChatPlaces(
@@ -770,7 +771,7 @@ struct ChatScreen: View {
         }
     }
 
-    private func send() {
+    private func send(_ delivery: ChatDelivery?) {
         guard model.canSend else { return }
         if model.editingQueued != nil {
             Task { await model.send() }
@@ -793,7 +794,7 @@ struct ChatScreen: View {
                 let action: WireRequest = command == "/stop" ? .chatCancel : .chatCompact
                 if await model.perform(action), model.draft == snapshot { model.draft = "" }
             }
-        default: Task { await model.send() }
+        default: Task { await model.send(delivery) }
         }
     }
 }

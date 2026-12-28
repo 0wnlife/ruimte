@@ -3789,18 +3789,18 @@
         }
       }
     },
-    "Swipe left to remove a message, right to send it now." : {
+    "Swipe left to remove a message, right to send it without waiting." : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Swipe left to remove a message, right to send it now."
+            "value" : "Swipe left to remove a message, right to send it without waiting."
           }
         },
         "nl" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Veeg naar links om een bericht te verwijderen, naar rechts om het nu te versturen."
+            "value" : "Veeg naar links om een bericht te verwijderen, naar rechts om het te versturen zonder te wachten."
           }
         }
       }
@@ -21998,6 +21998,16 @@
         }
       }
     },
+    "Queue after this turn" : {
+      "localizations" : {
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "In de wachtrij na deze turn"
+          }
+        }
+      }
+    },
     "Queue (%lld)" : {
       "localizations" : {
         "nl" : {
@@ -24923,6 +24933,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Alles stoppen"
+          }
+        }
+      }
+    },
+    "Stop and send" : {
+      "localizations" : {
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Stoppen en versturen"
           }
         }
       }

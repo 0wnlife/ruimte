@@ -74,6 +74,8 @@ final class ChatModel {
     @ObservationIgnored var referenceSource = ChatReferenceSource()
     /// The skills the chat's machine ships, offered after `$` above the CLI's own.
     @ObservationIgnored var ruimteSkills: () -> [RuimteSkill] = { [] }
+    /// The machine's `steerMessages`: what a plain send does while a turn runs.
+    @ObservationIgnored var steersByDefault: () -> Bool = { false }
     /// The other open projects a `#` may point at, while the machine lets agents reach them.
     var reachedProjects: [JSONValue] = []
     var referables: [ChatReferable] { referenceSource.items() }
@@ -563,6 +565,9 @@ final class ChatModel {
     var capabilities: ProviderCapabilities? { providerEntry?.capabilities }
     var canAttach: Bool { capabilities?.attachments != false }
     var canMention: Bool { capabilities?.mentions != false }
+    /// Whether a message sent while a turn runs may join it; false until the machine listed its CLIs.
+    var canSteer: Bool { capabilities?.steer == true }
+    var sendDelivery: ChatDelivery { canSteer && steersByDefault() ? .steer : .queue }
 
     /// The `@`, `$`, `/` or `#` word the caret is in, unless it is already a chip or `#` has nothing to offer.
     var draftQuery: ChatDraftQuery? {
@@ -624,19 +629,23 @@ final class ChatModel {
         return values
     }
 
-    func send() async {
+    /// Sends the draft. While a turn runs, `delivery` says whether it joins that turn or waits for the next one; nil
+    /// follows the machine's setting.
+    func send(_ delivery: ChatDelivery? = nil) async {
         guard canSend else { return }
         if let editing = composition.editing {
             await saveQueueEdit(editing.messageID)
             return
         }
+        let delivery = canSteer ? delivery ?? sendDelivery : .queue
         sending = true
         sendProblem = nil
         defer { sending = false }
         // Taken out before the first wait, so what a person types meanwhile is a message of its own.
         let (message, uploads) = composition.takeOut()
         do {
-            let values = try await outgoing(message, uploads: uploads)
+            var values = try await outgoing(message, uploads: uploads)
+            values["delivery"] = .string(delivery.rawValue)
             // An interrupted or killed client cannot know whether the machine accepted this request.
             sendUncertain = true
             await composition.flush()
