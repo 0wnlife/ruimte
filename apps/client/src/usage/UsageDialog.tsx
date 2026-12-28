@@ -14,6 +14,7 @@ import { useServers } from '@/state/server';
 import { useEndpointConnection, useMachineHold } from '@/transport/status';
 import { usageDialog } from '@/usage/dialog';
 import { usageEndpointFor } from '@/usage/picker';
+import { UsageProjectActions } from '@/usage/UsageProjectActions';
 import { chatScopeOf } from '@/workspace/chat-scope';
 
 /*
@@ -80,7 +81,15 @@ function MachinePicker({ endpointId }: { endpointId: string }) {
 function MachinePage({ endpointId }: { endpointId: string }) {
     const endpoint = useEndpoints((s) => s.endpoints.find((entry) => entry.id === endpointId) ?? null);
     useMachineHold(endpoint);
-    return <UsagePage pickers={<MachinePicker endpointId={endpointId} />} notice={(stale) => <MachineNote endpointId={endpointId} stale={stale} />} />;
+
+    return (
+        <UsagePage
+            pickers={<MachinePicker endpointId={endpointId} />}
+            notice={(stale) => <MachineNote endpointId={endpointId} stale={stale} />}
+            projects
+            projectActions={(project) => <UsageProjectActions endpointId={endpointId} project={project} />}
+        />
+    );
 }
 
 /*

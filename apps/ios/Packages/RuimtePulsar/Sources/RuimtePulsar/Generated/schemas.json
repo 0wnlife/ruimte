@@ -91507,6 +91507,11 @@
                 "string",
                 "null"
               ]
+            },
+            "sessions": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
             }
           },
           "required": [
@@ -91559,6 +91564,11 @@
                   "tokens": {
                     "type": "integer",
                     "minimum": -9007199254740991,
+                    "maximum": 9007199254740991
+                  },
+                  "sessions": {
+                    "type": "integer",
+                    "minimum": 0,
                     "maximum": 9007199254740991
                   }
                 },
@@ -91619,6 +91629,108 @@
             },
             "costUsd": {
               "type": "number"
+            },
+            "cacheSavingsUsd": {
+              "type": "number"
+            },
+            "sessions": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "models": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "provider": {
+                    "type": "string",
+                    "x-open-enum": [
+                      "claude",
+                      "codex",
+                      "nanogpt",
+                      "grok",
+                      "copilot",
+                      "anthropic-claude-api",
+                      "antigravity"
+                    ]
+                  },
+                  "model": {
+                    "type": "string"
+                  },
+                  "totals": {
+                    "type": "object",
+                    "properties": {
+                      "calls": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 9007199254740991
+                      },
+                      "input": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 9007199254740991
+                      },
+                      "cacheRead": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 9007199254740991
+                      },
+                      "cacheWrite": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 9007199254740991
+                      },
+                      "cacheWrite1h": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 9007199254740991
+                      },
+                      "output": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 9007199254740991
+                      },
+                      "reasoning": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 9007199254740991
+                      }
+                    },
+                    "required": [
+                      "calls",
+                      "input",
+                      "cacheRead",
+                      "cacheWrite",
+                      "cacheWrite1h",
+                      "output",
+                      "reasoning"
+                    ]
+                  },
+                  "costUsd": {
+                    "type": [
+                      "number",
+                      "null"
+                    ]
+                  },
+                  "cacheSavingsUsd": {
+                    "type": "number"
+                  },
+                  "sessions": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 9007199254740991
+                  }
+                },
+                "required": [
+                  "provider",
+                  "model",
+                  "totals",
+                  "costUsd",
+                  "cacheSavingsUsd",
+                  "sessions"
+                ]
+              }
             }
           },
           "required": [
@@ -91808,6 +91920,197 @@
             "id",
             "kind",
             "label"
+          ]
+        }
+      },
+      "providers": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "properties": {
+            "provider": {
+              "type": "string",
+              "x-open-enum": [
+                "claude",
+                "codex",
+                "nanogpt",
+                "grok",
+                "copilot",
+                "anthropic-claude-api",
+                "antigravity"
+              ]
+            },
+            "sessions": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "accounts": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "account": {
+                    "type": "string",
+                    "pattern": "^[a-z][a-z0-9_-]{0,63}$"
+                  },
+                  "totals": {
+                    "type": "object",
+                    "properties": {
+                      "calls": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 9007199254740991
+                      },
+                      "input": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 9007199254740991
+                      },
+                      "cacheRead": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 9007199254740991
+                      },
+                      "cacheWrite": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 9007199254740991
+                      },
+                      "cacheWrite1h": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 9007199254740991
+                      },
+                      "output": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 9007199254740991
+                      },
+                      "reasoning": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 9007199254740991
+                      }
+                    },
+                    "required": [
+                      "calls",
+                      "input",
+                      "cacheRead",
+                      "cacheWrite",
+                      "cacheWrite1h",
+                      "output",
+                      "reasoning"
+                    ]
+                  },
+                  "costUsd": {
+                    "type": [
+                      "number",
+                      "null"
+                    ]
+                  },
+                  "cacheSavingsUsd": {
+                    "type": "number"
+                  },
+                  "sessions": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 9007199254740991
+                  }
+                },
+                "required": [
+                  "account",
+                  "totals",
+                  "costUsd",
+                  "cacheSavingsUsd",
+                  "sessions"
+                ]
+              }
+            }
+          },
+          "required": [
+            "provider",
+            "sessions",
+            "accounts"
+          ]
+        }
+      },
+      "slots": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "properties": {
+            "slot": {
+              "type": "string"
+            },
+            "sessionsByProvider": {
+              "type": "object",
+              "propertyNames": {
+                "type": "string",
+                "x-open-enum": [
+                  "claude",
+                  "codex",
+                  "nanogpt",
+                  "grok",
+                  "copilot",
+                  "anthropic-claude-api",
+                  "antigravity"
+                ]
+              },
+              "additionalProperties": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 9007199254740991
+              }
+            },
+            "projects": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "folder": {
+                    "type": "string"
+                  },
+                  "tokens": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 9007199254740991
+                  },
+                  "output": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 9007199254740991
+                  },
+                  "costUsd": {
+                    "type": [
+                      "number",
+                      "null"
+                    ]
+                  },
+                  "cacheSavingsUsd": {
+                    "type": "number"
+                  },
+                  "sessions": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 9007199254740991
+                  }
+                },
+                "required": [
+                  "folder",
+                  "tokens",
+                  "output",
+                  "costUsd",
+                  "cacheSavingsUsd",
+                  "sessions"
+                ]
+              }
+            }
+          },
+          "required": [
+            "slot",
+            "sessionsByProvider",
+            "projects"
           ]
         }
       }

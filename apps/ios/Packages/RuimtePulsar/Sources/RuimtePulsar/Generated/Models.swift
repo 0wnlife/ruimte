@@ -15819,8 +15819,10 @@ public struct UsageSummary: Codable, Sendable, Equatable {
     public let `rate`: UsageRate?
     public let `roots`: [UsageSummaryRootsItem]
     public let `accounts`: [UsageSummaryAccountsItem]?
+    public let `providers`: [UsageSummaryProvidersItem]?
+    public let `slots`: [UsageSummarySlotsItem]?
 
-    public init(`from`: String, `to`: String, `resolution`: UsageResolution, `timeZone`: String, `buckets`: [UsageBucket], `models`: [UsageModel], `projects`: [UsageProject], `sessions`: Int64, `scan`: UsageScan, `pricing`: UsagePricing, `rate`: UsageRate?, `roots`: [UsageSummaryRootsItem], `accounts`: [UsageSummaryAccountsItem]? = nil) {
+    public init(`from`: String, `to`: String, `resolution`: UsageResolution, `timeZone`: String, `buckets`: [UsageBucket], `models`: [UsageModel], `projects`: [UsageProject], `sessions`: Int64, `scan`: UsageScan, `pricing`: UsagePricing, `rate`: UsageRate?, `roots`: [UsageSummaryRootsItem], `accounts`: [UsageSummaryAccountsItem]? = nil, `providers`: [UsageSummaryProvidersItem]? = nil, `slots`: [UsageSummarySlotsItem]? = nil) {
         self.`from` = `from`
         self.`to` = `to`
         self.`resolution` = `resolution`
@@ -15834,6 +15836,8 @@ public struct UsageSummary: Codable, Sendable, Equatable {
         self.`rate` = `rate`
         self.`roots` = `roots`
         self.`accounts` = `accounts`
+        self.`providers` = `providers`
+        self.`slots` = `slots`
     }
 
     public init(from decoder: Decoder) throws {
@@ -15851,6 +15855,8 @@ public struct UsageSummary: Codable, Sendable, Equatable {
         `rate` = try container.decode(UsageRate?.self, forKey: .`rate`)
         `roots` = try container.decode([UsageSummaryRootsItem].self, forKey: .`roots`)
         `accounts` = try container.decodeIfPresent([UsageSummaryAccountsItem].self, forKey: .`accounts`)
+        `providers` = try container.decodeIfPresent([UsageSummaryProvidersItem].self, forKey: .`providers`)
+        `slots` = try container.decodeIfPresent([UsageSummarySlotsItem].self, forKey: .`slots`)
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -15868,6 +15874,8 @@ public struct UsageSummary: Codable, Sendable, Equatable {
         try container.encode(`rate`, forKey: .`rate`)
         try container.encode(`roots`, forKey: .`roots`)
         try container.encodeIfPresent(`accounts`, forKey: .`accounts`)
+        try container.encodeIfPresent(`providers`, forKey: .`providers`)
+        try container.encodeIfPresent(`slots`, forKey: .`slots`)
     }
 
     private enum CodingKeys: String, CodingKey {
@@ -15884,6 +15892,8 @@ public struct UsageSummary: Codable, Sendable, Equatable {
         case `rate` = "rate"
         case `roots` = "roots"
         case `accounts` = "accounts"
+        case `providers` = "providers"
+        case `slots` = "slots"
     }
 }
 
@@ -16009,8 +16019,9 @@ public struct UsageModel: Codable, Sendable, Equatable {
     public let `costUsd`: Double?
     public let `priceBasis`: UsagePriceBasis
     public let `pricedAs`: String?
+    public let `sessions`: Int64?
 
-    public init(`provider`: String, `model`: String, `account`: String? = nil, `totals`: UsageTotals, `costUsd`: Double?, `priceBasis`: UsagePriceBasis, `pricedAs`: String?) {
+    public init(`provider`: String, `model`: String, `account`: String? = nil, `totals`: UsageTotals, `costUsd`: Double?, `priceBasis`: UsagePriceBasis, `pricedAs`: String?, `sessions`: Int64? = nil) {
         self.`provider` = `provider`
         self.`model` = `model`
         self.`account` = `account`
@@ -16018,6 +16029,7 @@ public struct UsageModel: Codable, Sendable, Equatable {
         self.`costUsd` = `costUsd`
         self.`priceBasis` = `priceBasis`
         self.`pricedAs` = `pricedAs`
+        self.`sessions` = `sessions`
     }
 
     public init(from decoder: Decoder) throws {
@@ -16029,6 +16041,7 @@ public struct UsageModel: Codable, Sendable, Equatable {
         `costUsd` = try container.decode(Double?.self, forKey: .`costUsd`)
         `priceBasis` = try container.decode(UsagePriceBasis.self, forKey: .`priceBasis`)
         `pricedAs` = try container.decode(String?.self, forKey: .`pricedAs`)
+        `sessions` = try container.decodeIfPresent(Int64.self, forKey: .`sessions`)
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -16040,6 +16053,7 @@ public struct UsageModel: Codable, Sendable, Equatable {
         try container.encode(`costUsd`, forKey: .`costUsd`)
         try container.encode(`priceBasis`, forKey: .`priceBasis`)
         try container.encode(`pricedAs`, forKey: .`pricedAs`)
+        try container.encodeIfPresent(`sessions`, forKey: .`sessions`)
     }
 
     private enum CodingKeys: String, CodingKey {
@@ -16050,6 +16064,7 @@ public struct UsageModel: Codable, Sendable, Equatable {
         case `costUsd` = "costUsd"
         case `priceBasis` = "priceBasis"
         case `pricedAs` = "pricedAs"
+        case `sessions` = "sessions"
     }
 }
 
@@ -16067,14 +16082,20 @@ public struct UsageProject: Codable, Sendable, Equatable {
     public let `byProvider`: [String: UsageProjectProvider]
     public let `totals`: UsageTotals
     public let `costUsd`: Double
+    public let `cacheSavingsUsd`: Double?
+    public let `sessions`: Int64?
+    public let `models`: [UsageProjectModelsItem]?
 
-    public init(`folder`: String, `name`: String, `projectId`: String?, `byProvider`: [String: UsageProjectProvider], `totals`: UsageTotals, `costUsd`: Double) {
+    public init(`folder`: String, `name`: String, `projectId`: String?, `byProvider`: [String: UsageProjectProvider], `totals`: UsageTotals, `costUsd`: Double, `cacheSavingsUsd`: Double? = nil, `sessions`: Int64? = nil, `models`: [UsageProjectModelsItem]? = nil) {
         self.`folder` = `folder`
         self.`name` = `name`
         self.`projectId` = `projectId`
         self.`byProvider` = `byProvider`
         self.`totals` = `totals`
         self.`costUsd` = `costUsd`
+        self.`cacheSavingsUsd` = `cacheSavingsUsd`
+        self.`sessions` = `sessions`
+        self.`models` = `models`
     }
 
     public init(from decoder: Decoder) throws {
@@ -16085,6 +16106,9 @@ public struct UsageProject: Codable, Sendable, Equatable {
         `byProvider` = try container.decode([String: UsageProjectProvider].self, forKey: .`byProvider`)
         `totals` = try container.decode(UsageTotals.self, forKey: .`totals`)
         `costUsd` = try container.decode(Double.self, forKey: .`costUsd`)
+        `cacheSavingsUsd` = try container.decodeIfPresent(Double.self, forKey: .`cacheSavingsUsd`)
+        `sessions` = try container.decodeIfPresent(Int64.self, forKey: .`sessions`)
+        `models` = try container.decodeIfPresent([UsageProjectModelsItem].self, forKey: .`models`)
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -16095,6 +16119,9 @@ public struct UsageProject: Codable, Sendable, Equatable {
         try container.encode(`byProvider`, forKey: .`byProvider`)
         try container.encode(`totals`, forKey: .`totals`)
         try container.encode(`costUsd`, forKey: .`costUsd`)
+        try container.encodeIfPresent(`cacheSavingsUsd`, forKey: .`cacheSavingsUsd`)
+        try container.encodeIfPresent(`sessions`, forKey: .`sessions`)
+        try container.encodeIfPresent(`models`, forKey: .`models`)
     }
 
     private enum CodingKeys: String, CodingKey {
@@ -16104,33 +16131,88 @@ public struct UsageProject: Codable, Sendable, Equatable {
         case `byProvider` = "byProvider"
         case `totals` = "totals"
         case `costUsd` = "costUsd"
+        case `cacheSavingsUsd` = "cacheSavingsUsd"
+        case `sessions` = "sessions"
+        case `models` = "models"
     }
 }
 
 public struct UsageProjectProvider: Codable, Sendable, Equatable {
     public let `costUsd`: Double
     public let `tokens`: Int64
+    public let `sessions`: Int64?
 
-    public init(`costUsd`: Double, `tokens`: Int64) {
+    public init(`costUsd`: Double, `tokens`: Int64, `sessions`: Int64? = nil) {
         self.`costUsd` = `costUsd`
         self.`tokens` = `tokens`
+        self.`sessions` = `sessions`
     }
 
     public init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         `costUsd` = try container.decode(Double.self, forKey: .`costUsd`)
         `tokens` = try container.decode(Int64.self, forKey: .`tokens`)
+        `sessions` = try container.decodeIfPresent(Int64.self, forKey: .`sessions`)
     }
 
     public func encode(to encoder: Encoder) throws {
         var container = encoder.container(keyedBy: CodingKeys.self)
         try container.encode(`costUsd`, forKey: .`costUsd`)
         try container.encode(`tokens`, forKey: .`tokens`)
+        try container.encodeIfPresent(`sessions`, forKey: .`sessions`)
     }
 
     private enum CodingKeys: String, CodingKey {
         case `costUsd` = "costUsd"
         case `tokens` = "tokens"
+        case `sessions` = "sessions"
+    }
+}
+
+public struct UsageProjectModelsItem: Codable, Sendable, Equatable {
+    public let `provider`: String
+    public let `model`: String
+    public let `totals`: UsageTotals
+    public let `costUsd`: Double?
+    public let `cacheSavingsUsd`: Double
+    public let `sessions`: Int64
+
+    public init(`provider`: String, `model`: String, `totals`: UsageTotals, `costUsd`: Double?, `cacheSavingsUsd`: Double, `sessions`: Int64) {
+        self.`provider` = `provider`
+        self.`model` = `model`
+        self.`totals` = `totals`
+        self.`costUsd` = `costUsd`
+        self.`cacheSavingsUsd` = `cacheSavingsUsd`
+        self.`sessions` = `sessions`
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        `provider` = try container.decode(String.self, forKey: .`provider`)
+        `model` = try container.decode(String.self, forKey: .`model`)
+        `totals` = try container.decode(UsageTotals.self, forKey: .`totals`)
+        `costUsd` = try container.decode(Double?.self, forKey: .`costUsd`)
+        `cacheSavingsUsd` = try container.decode(Double.self, forKey: .`cacheSavingsUsd`)
+        `sessions` = try container.decode(Int64.self, forKey: .`sessions`)
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(`provider`, forKey: .`provider`)
+        try container.encode(`model`, forKey: .`model`)
+        try container.encode(`totals`, forKey: .`totals`)
+        try container.encode(`costUsd`, forKey: .`costUsd`)
+        try container.encode(`cacheSavingsUsd`, forKey: .`cacheSavingsUsd`)
+        try container.encode(`sessions`, forKey: .`sessions`)
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case `provider` = "provider"
+        case `model` = "model"
+        case `totals` = "totals"
+        case `costUsd` = "costUsd"
+        case `cacheSavingsUsd` = "cacheSavingsUsd"
+        case `sessions` = "sessions"
     }
 }
 
@@ -16333,6 +16415,159 @@ public struct UsageSummaryAccountsItem: Codable, Sendable, Equatable {
         case `kind` = "kind"
         case `label` = "label"
         case `color` = "color"
+    }
+}
+
+public struct UsageSummaryProvidersItem: Codable, Sendable, Equatable {
+    public let `provider`: String
+    public let `sessions`: Int64
+    public let `accounts`: [UsageSummaryProvidersItemAccountsItem]
+
+    public init(`provider`: String, `sessions`: Int64, `accounts`: [UsageSummaryProvidersItemAccountsItem]) {
+        self.`provider` = `provider`
+        self.`sessions` = `sessions`
+        self.`accounts` = `accounts`
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        `provider` = try container.decode(String.self, forKey: .`provider`)
+        `sessions` = try container.decode(Int64.self, forKey: .`sessions`)
+        `accounts` = try container.decode([UsageSummaryProvidersItemAccountsItem].self, forKey: .`accounts`)
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(`provider`, forKey: .`provider`)
+        try container.encode(`sessions`, forKey: .`sessions`)
+        try container.encode(`accounts`, forKey: .`accounts`)
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case `provider` = "provider"
+        case `sessions` = "sessions"
+        case `accounts` = "accounts"
+    }
+}
+
+public struct UsageSummaryProvidersItemAccountsItem: Codable, Sendable, Equatable {
+    public let `account`: String
+    public let `totals`: UsageTotals
+    public let `costUsd`: Double?
+    public let `cacheSavingsUsd`: Double
+    public let `sessions`: Int64
+
+    public init(`account`: String, `totals`: UsageTotals, `costUsd`: Double?, `cacheSavingsUsd`: Double, `sessions`: Int64) {
+        self.`account` = `account`
+        self.`totals` = `totals`
+        self.`costUsd` = `costUsd`
+        self.`cacheSavingsUsd` = `cacheSavingsUsd`
+        self.`sessions` = `sessions`
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        `account` = try container.decode(String.self, forKey: .`account`)
+        `totals` = try container.decode(UsageTotals.self, forKey: .`totals`)
+        `costUsd` = try container.decode(Double?.self, forKey: .`costUsd`)
+        `cacheSavingsUsd` = try container.decode(Double.self, forKey: .`cacheSavingsUsd`)
+        `sessions` = try container.decode(Int64.self, forKey: .`sessions`)
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(`account`, forKey: .`account`)
+        try container.encode(`totals`, forKey: .`totals`)
+        try container.encode(`costUsd`, forKey: .`costUsd`)
+        try container.encode(`cacheSavingsUsd`, forKey: .`cacheSavingsUsd`)
+        try container.encode(`sessions`, forKey: .`sessions`)
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case `account` = "account"
+        case `totals` = "totals"
+        case `costUsd` = "costUsd"
+        case `cacheSavingsUsd` = "cacheSavingsUsd"
+        case `sessions` = "sessions"
+    }
+}
+
+public struct UsageSummarySlotsItem: Codable, Sendable, Equatable {
+    public let `slot`: String
+    public let `sessionsByProvider`: [String: Int64]
+    public let `projects`: [UsageSummarySlotsItemProjectsItem]
+
+    public init(`slot`: String, `sessionsByProvider`: [String: Int64], `projects`: [UsageSummarySlotsItemProjectsItem]) {
+        self.`slot` = `slot`
+        self.`sessionsByProvider` = `sessionsByProvider`
+        self.`projects` = `projects`
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        `slot` = try container.decode(String.self, forKey: .`slot`)
+        `sessionsByProvider` = try container.decode([String: Int64].self, forKey: .`sessionsByProvider`)
+        `projects` = try container.decode([UsageSummarySlotsItemProjectsItem].self, forKey: .`projects`)
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(`slot`, forKey: .`slot`)
+        try container.encode(`sessionsByProvider`, forKey: .`sessionsByProvider`)
+        try container.encode(`projects`, forKey: .`projects`)
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case `slot` = "slot"
+        case `sessionsByProvider` = "sessionsByProvider"
+        case `projects` = "projects"
+    }
+}
+
+public struct UsageSummarySlotsItemProjectsItem: Codable, Sendable, Equatable {
+    public let `folder`: String
+    public let `tokens`: Int64
+    public let `output`: Int64
+    public let `costUsd`: Double?
+    public let `cacheSavingsUsd`: Double
+    public let `sessions`: Int64
+
+    public init(`folder`: String, `tokens`: Int64, `output`: Int64, `costUsd`: Double?, `cacheSavingsUsd`: Double, `sessions`: Int64) {
+        self.`folder` = `folder`
+        self.`tokens` = `tokens`
+        self.`output` = `output`
+        self.`costUsd` = `costUsd`
+        self.`cacheSavingsUsd` = `cacheSavingsUsd`
+        self.`sessions` = `sessions`
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        `folder` = try container.decode(String.self, forKey: .`folder`)
+        `tokens` = try container.decode(Int64.self, forKey: .`tokens`)
+        `output` = try container.decode(Int64.self, forKey: .`output`)
+        `costUsd` = try container.decode(Double?.self, forKey: .`costUsd`)
+        `cacheSavingsUsd` = try container.decode(Double.self, forKey: .`cacheSavingsUsd`)
+        `sessions` = try container.decode(Int64.self, forKey: .`sessions`)
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(`folder`, forKey: .`folder`)
+        try container.encode(`tokens`, forKey: .`tokens`)
+        try container.encode(`output`, forKey: .`output`)
+        try container.encode(`costUsd`, forKey: .`costUsd`)
+        try container.encode(`cacheSavingsUsd`, forKey: .`cacheSavingsUsd`)
+        try container.encode(`sessions`, forKey: .`sessions`)
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case `folder` = "folder"
+        case `tokens` = "tokens"
+        case `output` = "output"
+        case `costUsd` = "costUsd"
+        case `cacheSavingsUsd` = "cacheSavingsUsd"
+        case `sessions` = "sessions"
     }
 }
 
