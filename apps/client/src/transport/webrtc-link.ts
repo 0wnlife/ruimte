@@ -320,6 +320,11 @@ export function webRtcLink(options: WebRtcLinkOptions): LinkOpener {
             if (livenessTimer !== null) {
                 clearInterval(livenessTimer);
             }
+            if (offerSdp !== null && !authenticated) {
+                // The machine holds an attempt it hears nothing more of for half a minute, with its place on the relay.
+                signaling?.send({ kind: 'close', reason: 'done' });
+            }
+
             closeSignaling();
             const closingPeer = peer;
             if (closingPeer) {

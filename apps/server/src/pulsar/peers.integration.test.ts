@@ -335,7 +335,7 @@ describe('a direct connection', () => {
         void offerer.open().catch(() => undefined);
         const ended = () => logged.find((line) => line.includes(connectionId.slice(0, 8)) && line.includes('ended'));
         await waitFor(() => ended() !== undefined, 'the attempt to end', 10_000);
-        expect(ended()).toMatch(/did not open in time .*\(0 alive\)$/);
+        expect(ended()).toMatch(/did not open in time .*, no route worked \(offered .*\) \(0 alive\)$/);
     }, 20_000);
 
     test('closing the client ends the attempt on the daemon', async () => {

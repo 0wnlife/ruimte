@@ -8,7 +8,7 @@ import { errorText } from '../error-text.ts';
 import type { Timers } from '../timers.ts';
 import type { ClientAccess } from '../wire.ts';
 import { directChannel, fromWerift, type DirectChannel } from './data-channel.ts';
-import { preferDirect, type RouteChange } from './prefer-direct.ts';
+import { preferDirect, routeSearch, type RouteChange } from './prefer-direct.ts';
 import { closePeer } from './relay-release.ts';
 
 // Attempts that have not opened their channel yet, over every caller together.
@@ -96,7 +96,7 @@ export class DirectPeers {
                 return;
             }
             case 'close':
-                this.end(connectionId, 'the client closed it');
+                this.end(connectionId, `the client closed it${stalledAt(this.attempts.get(connectionId))}`);
                 return;
             case 'answer':
                 // This side never offers, so an answer belongs to nothing here.
@@ -141,7 +141,7 @@ export class DirectPeers {
             settleRoute: () => undefined,
             timer: setTimeout(() => {
                 reply({ connectionId, signal: { kind: 'close', reason: 'timeout' } });
-                this.end(connectionId, `did not open in time (${Math.round(timeoutMs / 1000)} s)`);
+                this.end(connectionId, `did not open in time (${Math.round(timeoutMs / 1000)} s)${stalledAt(attempt)}`);
             }, timeoutMs)
         };
         this.attempts.set(connectionId, attempt);
@@ -156,7 +156,9 @@ export class DirectPeers {
                 // werift fails a pair that had no answer to its consent checks for 30 seconds (RFC 7675), as well as one that never connected.
                 this.end(
                     connectionId,
-                    attempt.timer === null ? 'ICE failed: the client stopped answering consent checks' : 'ICE failed before the channel opened'
+                    attempt.timer === null
+                        ? 'ICE failed: the client stopped answering consent checks'
+                        : `ICE failed before the channel opened${stalledAt(attempt)}`
                 );
             } else if (state === 'closed') {
                 this.end(connectionId, 'the peer connection closed');
@@ -310,6 +312,31 @@ export class DirectPeers {
 // Enough of the id to follow one connection through the log without printing the whole of it.
 function tagOf(connectionId: string): string {
     return connectionId.slice(0, 8);
+}
+
+/* The step an attempt that never opened was waiting on, for the log; empty for one that did open. */
+function stalledAt(attempt: Attempt | undefined): string {
+    if (attempt === undefined || attempt.timer === null) {
+        return '';
+    }
+
+    if (attempt.answeredAt === 0) {
+        return ', before the answer was ready';
+    }
+
+    if (attempt.channel !== null) {
+        return ', the channel opened but the handshake did not finish';
+    }
+
+    if (attempt.routedAt !== null) {
+        return ', a route worked but the channel did not open';
+    }
+
+    const { ipv4, ipv6 } = attempt.offered;
+    const search = routeSearch(attempt.peer);
+    const searched = search === null ? '' : `, ${search.tried} routes tried, the client was heard on ${search.heard}`;
+
+    return `, no route worked (offered ${ipv4} IPv4 and ${ipv6} IPv6${searched})`;
 }
 
 async function until(ready: () => boolean): Promise<void> {

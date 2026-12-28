@@ -814,7 +814,7 @@ describe('webRtcLink and routes that take their time', () => {
         expect(counts()).toEqual([1, 2, 2]);
     });
 
-    test('nothing goes out once the link is closed, before the offer or after the answer', async () => {
+    test('a link closed before it opened withdraws its offer, and sends nothing after that', async () => {
         const early = await gathering();
         early.peer.find(HOST);
         early.link.close();
@@ -831,7 +831,7 @@ describe('webRtcLink and routes that take their time', () => {
         expect(jest.getTimerCount()).toBe(0);
         await sleep(250);
         late.peer.find(RELAY);
-        expect(late.kinds()).toEqual(['offer']);
+        expect(late.kinds()).toEqual(['offer', 'close']);
     });
 });
 

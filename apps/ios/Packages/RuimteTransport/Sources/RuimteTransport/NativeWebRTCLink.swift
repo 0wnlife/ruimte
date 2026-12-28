@@ -32,6 +32,7 @@ import RuimtePulsar
     private var ended = false
     private var negotiationStarted = false
     private var offerSDP: String?
+    private var offerSent = false
     private var binding: String?
     private var cancelTimeout: (() -> Void)?
     private var cancelGather: (() -> Void)?
@@ -206,6 +207,7 @@ import RuimtePulsar
                     "SignalEnvelopeSchema",
                     .object(["connectionId": .string(connectionID), "signal": .object(signal)]))
                 try signaling?.send(envelope)
+                offerSent = true
                 trace("offer sent")
             } catch { if !Task.isCancelled { end(error) } }
         }
@@ -457,6 +459,16 @@ import RuimtePulsar
         end(TransportFailure.invalid(reason))
     }
 
+    /// Tells the machine an offer it knows goes nowhere, which it would otherwise hold for half a minute.
+    private func withdrawOffer(over signaling: SignalingRace?) {
+        let envelope: JSONValue = .object([
+            "connectionId": .string(connectionID),
+            "signal": .object(["kind": .string("close"), "reason": .string("done")]),
+        ])
+        // The attempt is over either way; without this word the machine ends it on its own.
+        try? signaling?.send(envelope)
+    }
+
     private func end(_ error: Error?) {
         guard !ended else { return }
         ended = true
@@ -473,8 +485,15 @@ import RuimtePulsar
         answerTask = nil
         accessTask?.cancel()
         accessTask = nil
-        signaling?.close()
+        let closingSignaling = signaling
         signaling = nil
+        if offerSent, !authenticated {
+            withdrawOffer(over: closingSignaling)
+            // Closing the door's socket drops what is still being written to it.
+            scheduler.after(milliseconds: 1_000) { closingSignaling?.close() }
+        } else {
+            closingSignaling?.close()
+        }
         if error != nil, !authenticated, signalingRoute == .localNetwork { lanFailed() }
         let closingPeer = peer
         let closingChannel = channel

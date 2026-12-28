@@ -91,6 +91,17 @@ function iceAgentOf(peer: RTCPeerConnection): IceAgent | null {
     return agent as IceAgent;
 }
 
+/* How far the search for a route got: the routes there were to try, and how many of them the client was heard on. */
+export function routeSearch(peer: RTCPeerConnection): { tried: number; heard: number } | null {
+    const agent = iceAgentOf(peer);
+
+    if (agent === null) {
+        return null;
+    }
+
+    return { tried: agent.checkList.length, heard: agent.checkList.filter((route) => route.requestsReceived > 0).length };
+}
+
 /* A check from a client's relay can arrive before the client named that relay, and then reads as an address of its own. */
 function isRelayed(agent: IceAgent, { localCandidate, remoteCandidate, remoteAddr: [host, port] }: Route): boolean {
     return (
@@ -111,8 +122,8 @@ async function answers(agent: IceAgent, { protocol, localCandidate, remoteAddr }
 }
 
 /*
- * Moves an open connection off a relay once a direct route works. werift sends over the first route that answers and
- * stays on it, also when the client asks for a better one, so a relay that is a moment faster would carry everything.
+ * Moves an open connection off a relay once a direct route works. werift follows a client that asks for a better route,
+ * but checks no route that had no turn before the first one answered, so a relay that is a moment faster could carry everything.
  *
  * The relay stays at hand until the direct route has held for `HOLD_MS`. Then this end gives its place there back, also
  * for a connection that was direct from the start. Answers how to stop, for when the connection ends.
@@ -127,6 +138,7 @@ export function preferDirect(peer: RTCPeerConnection, { told = () => undefined, 
     const agent = found;
     const checking = new Set<Route>();
     let stopped = false;
+    let relay: Route | null = null;
     let cancel = (): void => undefined;
 
     const next = (run: () => void, ms: number): void => {
@@ -158,15 +170,26 @@ export function preferDirect(peer: RTCPeerConnection, { told = () => undefined, 
                 return;
             }
 
-            // The client named this address as its relay only after the connection opened on it.
-            if (relayed === null && isRelayed(agent, route)) {
-                attempt(0);
+            if (isRelayed(agent, route)) {
+                if (relayed === null) {
+                    // The client named this address as its relay only after the connection opened on it.
+                    attempt(0);
+                } else {
+                    // werift noticed the silence first.
+                    told({ kind: 'returned' });
+                }
 
                 return;
             }
 
             void answers(agent, route).then((answered) => {
-                if (stopped || agent.nominated !== route) {
+                if (stopped) {
+                    return;
+                }
+
+                if (agent.nominated !== route) {
+                    hold(relayed);
+
                     return;
                 }
 
@@ -205,10 +228,16 @@ export function preferDirect(peer: RTCPeerConnection, { told = () => undefined, 
         }
 
         if (!isRelayed(agent, current)) {
-            hold(null);
+            if (relay !== null) {
+                told({ kind: 'moved', afterMs: triedMs });
+            }
+
+            hold(relay);
 
             return;
         }
+
+        relay = current;
 
         const direct = agent.checkList.filter((route) => !isRelayed(agent, route));
         // The controlling end chooses; the other one follows what it asked for.
