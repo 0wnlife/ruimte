@@ -137,6 +137,7 @@ interface DeviceDriverOptions {
     manager: Manager;
     gate: DeviceGate;
     timers?: Timers;
+    now?: () => number;
     sleep?: (ms: number) => Promise<void>;
     /* The system's temporary folders, which an agent may hand a device a file from; a test names its own. */
     tempFolders?: readonly string[];
@@ -169,7 +170,7 @@ export class DeviceDriver {
     private readonly timers: Timers;
     private readonly sleep: (ms: number) => Promise<void>;
     private readonly gate: DeviceGate;
-    private readonly claims = new DeviceClaims();
+    private readonly claims: DeviceClaims;
     private readonly tempFolders: readonly string[];
     private readonly shots = new Map<string, { width: number; height: number }>();
     private readonly holds = new Map<string, Hold>();
@@ -181,6 +182,7 @@ export class DeviceDriver {
         this.timers = options.timers ?? realTimers;
         this.sleep = options.sleep ?? ((ms) => Bun.sleep(ms));
         this.gate = options.gate;
+        this.claims = new DeviceClaims(options.now ?? Date.now);
         this.tempFolders = options.tempFolders ?? tempFolders();
     }
 
@@ -190,10 +192,10 @@ export class DeviceDriver {
 
     /* Claims the device for this agent, or refuses with `device-in-use` while another agent holds it. */
     claim(caller: string, device: DeviceInfo): void {
-        this.claims.take(caller, device);
+        this.claims.take(caller, device, this.gate.recheck(device) !== null);
     }
 
-    /* The claim ends when the terminal of its holder exits or its chat or node closes, so the device is free for another agent. */
+    /* The claim also ends when the terminal of its holder exits or its chat or node closes, before it ran idle. */
     follow(lifecycle: NodeLifecycle): void {
         lifecycle.on('exited', (caller) => this.nodeClosed(caller));
         lifecycle.on('closed', (caller) => this.nodeClosed(caller));
@@ -379,11 +381,13 @@ export class DeviceDriver {
                 return {
                     keys: (usages) => {
                         this.keep(device, holder);
+                        this.claims.touch(caller, device);
 
                         return this.manager.keys(device.backendId, device.deviceId, holder, usages);
                     },
                     paste: (run) => {
                         this.keep(device, holder);
+                        this.claims.touch(caller, device);
 
                         return this.manager.paste(device.backendId, device.deviceId, holder, run);
                     }

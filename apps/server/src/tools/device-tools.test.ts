@@ -6,6 +6,7 @@ import type { DeviceInfo, ProjectContent, ProjectEdge, ProjectNode } from '@ruim
 import type { AgentHost } from '../agent-calls/host.ts';
 import { ManualTimers } from '../computer/computer-test-helpers.ts';
 import { DeviceDriver } from '../devices/agent-driver.ts';
+import { CLAIM_IDLE_MS } from '../devices/device-claims.ts';
 import { nextTurn, OPEN_GATE, pngOf, ReadingBackend, RecordingBackend, SIMULATOR } from '../devices/device-test-helpers.ts';
 import { DEVICE_READY_WAIT_MS, DeviceManager } from '../devices/manager.ts';
 import { deviceToolkit } from './device-tools.ts';
@@ -336,14 +337,40 @@ describe('device tools', () => {
     test('holds a device for the first agent until its terminal or chat ends, and tells another nothing of it', async () => {
         await run('device_shot', { device: 'sim-1' });
         expect(await run('device_input', { action: 'tap', device: 'sim-1', at: '1,1' }, 'chat-2')).toEqual([
-            'refused\tdevice-in-use\tAnother agent operates iPhone 18 Pro right now, and a device takes one agent at a time',
-            'note\tPick another device with device_list, or wait until that agent is done and call again'
+            'refused\tdevice-in-use\tAnother agent used iPhone 18 Pro less than a minute ago, and a device takes one agent at a time',
+            'note\tPick another device with device_list, or call again later: this one is free once that agent ends or leaves it alone for 10 minutes'
         ]);
         expect((await run('device_start', { device: 'phone-1' }, 'chat-2'))[0]).toStartWith('refused\tdevice-in-use\t');
         expect((await run('device_list', {}, 'chat-2'))[0]).toStartWith('device\tsim-1\t');
         expect(backend.source.inputs).toEqual([]);
 
         (host.devices as DeviceDriver).nodeClosed('chat-1');
+        expect((await run('device_shot', { device: 'sim-1' }, 'chat-2'))[0]).toStartWith('shot\t');
+        expect((await run('device_shot', { device: 'sim-1' }))[0]).toStartWith('refused\tdevice-in-use\t');
+    });
+
+    test('frees a device its agent left alone for ten minutes, unless a person paused that agent there', async () => {
+        let now = 0;
+        let paused = false;
+
+        host.devices = driverWith([backend], {
+            now: () => now,
+            gate: { ...OPEN_GATE, recheck: () => (paused ? { code: 'device-paused', message: 'Paused' } : null) }
+        });
+
+        await run('device_shot', { device: 'sim-1' });
+        now = CLAIM_IDLE_MS / 2;
+        await run('device_shot', { device: 'sim-1' });
+        now += CLAIM_IDLE_MS - 1;
+        expect((await run('device_shot', { device: 'sim-1' }, 'chat-2'))[0]).toBe(
+            'refused\tdevice-in-use\tAnother agent used iPhone 18 Pro 9 minutes ago, and a device takes one agent at a time'
+        );
+
+        now += 1;
+        paused = true;
+        expect((await run('device_shot', { device: 'sim-1' }, 'chat-2'))[0]).toStartWith('refused\tdevice-in-use\t');
+
+        paused = false;
         expect((await run('device_shot', { device: 'sim-1' }, 'chat-2'))[0]).toStartWith('shot\t');
         expect((await run('device_shot', { device: 'sim-1' }))[0]).toStartWith('refused\tdevice-in-use\t');
     });
