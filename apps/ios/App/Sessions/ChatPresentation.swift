@@ -635,7 +635,6 @@ final class ChatPresentation {
                     guard let tool = $0.item.toolItem else { return false }
                     return $0.item.parentToolUseID == nil && ChatSubagents.handbackReport($0.item) == nil
                         && !UiGeneratedImage.isGeneration(tool) && ChatTodoList.todos(of: tool) == nil
-                        && (hidesToolCalls || !ChatComputerRun.takes(tool))
                 }
                 var fold = ChatTimelineEntry(id: "fold-\(turnID)", kind: .turnFold, items: [turn] + notes + tools)
                 fold.expandable = expandable
@@ -776,11 +775,11 @@ final class ChatPresentation {
         return Set(stays.map(\.id))
     }
 
-    /// Images, sub-agents, the to-do list and a run of Computer Use stay a turn's visible result, and a workflow may still run after its turn ended. A
-    /// compaction is never folded away, so a turn that only compacted shows its divider and no fold. Nor is a note that
-    /// names tool servers the turn went without, since the answer above it may be wrong for that reason.
+    /// Images, sub-agents and the to-do list stay a turn's visible result, and a workflow may still run after its turn
+    /// ended. A compaction is never folded away, so a turn that only compacted shows its divider and no fold. Nor is a
+    /// note that names tool servers the turn went without, since the answer above it may be wrong for that reason.
     private static func stands(_ row: ChatTimelineEntry) -> Bool {
-        if row.kind == .todos || row.kind == .computer { return true }
+        if row.kind == .todos { return true }
         return switch row.items.first?.item {
         case .compaction? where row.kind == .message: true
         case .tool(let tool)? where row.kind == .message:

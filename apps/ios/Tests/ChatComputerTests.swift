@@ -127,13 +127,17 @@ final class ChatComputerRunTests: XCTestCase {
         ChatWire.item(["id": .string(id), "kind": .string(kind), "text": .string("Some words.")])
     }
 
-    func testARunHoldsTheThoughtsBetweenItsCallsAndStaysInSightOfASettledTurn() {
+    func testARunHoldsTheThoughtsBetweenItsCallsAndFoldsAwayWithItsTurn() {
         let presentation = presentation([
             turn, item("before", "thinking"), call("a", "computer_state"), item("between", "thinking"),
             call("b", "computer_act"), item("after", "thinking"), item("answer", "assistant"),
         ])
-        XCTAssertEqual(presentation.entries.map(\.id), ["fold-turn", "computer-a", "answer"])
-        XCTAssertEqual(presentation.entries[1].items.map(\.id), ["a", "between", "b"])
+        XCTAssertEqual(presentation.entries.map(\.id), ["fold-turn", "answer"])
+        XCTAssertEqual(presentation.entries[0].items.map(\.id), ["turn", "a", "b"])
+        presentation.toggleTurn("turn")
+        XCTAssertEqual(
+            presentation.entries.map(\.id), ["fold-turn", "before", "computer-a", "after", "answer"])
+        XCTAssertEqual(presentation.entries[2].items.map(\.id), ["a", "between", "b"])
         XCTAssertEqual(presentation.latestComputerRun, "computer-a")
     }
 
