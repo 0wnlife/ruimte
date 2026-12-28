@@ -27,6 +27,9 @@ enum TransportWords {
     static var setupFailed: String {
         String(localized: "Could not set up the direct connection. Try again.", bundle: .module)
     }
+    static var stoppedAnswering: String {
+        String(localized: "The machine stopped answering over the direct connection.", bundle: .module)
+    }
     /// A machine refused as older, at the protocol check and at the direct handshake.
     static var olderMachine: String {
         String(
@@ -161,6 +164,7 @@ public enum DirectIdentity {
 
     /// What a machine signs at its door on the local network: `lanDoorMessage` in `packages/pulsar/src/signing.ts`.
     public static func lanDoorMessage(nonce: String, machineID: String, publicKey: String) throws -> String {
-        SigningPurposes.lanDoor + "\n" + (try wireText(.array([.string(nonce), .string(machineID), .string(publicKey)])))
+        SigningPurposes.lanDoor + "\n"
+            + (try wireText(.array([.string(nonce), .string(machineID), .string(publicKey)])))
     }
 }

@@ -231,6 +231,8 @@ final class BrokerAndLifecycleTests: XCTestCase {
         XCTAssertEqual(sends, 1)
         XCTAssertEqual(links.all.count, 1)
         XCTAssertEqual(original.closes, 0)
+        // An open link looks for another route itself, once there is a network to look on.
+        XCTAssertEqual(original.networkChanges, 2)
         XCTAssertEqual(client.pendingRequestCount, 0)
         XCTAssertTrue(scheduler.pending.isEmpty)
 

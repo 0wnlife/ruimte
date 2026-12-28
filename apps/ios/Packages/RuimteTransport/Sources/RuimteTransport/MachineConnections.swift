@@ -5,6 +5,12 @@ import RuimtePulsar
 @MainActor public protocol MachineLink: AnyObject {
     func send(_ text: String) throws
     func close()
+    /// The phone joined another network; a link that can takes its connection along.
+    func networkChanged()
+}
+
+extension MachineLink {
+    public func networkChanged() {}
 }
 
 /// How an open link reaches its machine, as a person reads it.
@@ -168,10 +174,12 @@ public enum LinkRoute: Equatable, Sendable {
     public func pathChanged(reachable: Bool) {
         defer { hasSeenPath = true }
         guard hasSeenPath else { return }
-        // The default route can change while ICE still has a working path to the machine, so an open link is left to
-        // its channel's liveness checks.
-        for (id, entry) in Array(machines) where !entry.connected {
-            restart(id, entry: entry, reopen: reachable && !foregroundScenes.isEmpty)
+        for (id, entry) in Array(machines) {
+            if !entry.connected {
+                restart(id, entry: entry, reopen: reachable && !foregroundScenes.isEmpty)
+            } else if reachable {
+                entry.link?.networkChanged()
+            }
         }
     }
 

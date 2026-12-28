@@ -69,9 +69,11 @@ private final class Reports<Report: Sendable>: Sendable {
 @MainActor final class FakeLink: MachineLink {
     let events: LinkEvents
     var closes = 0
+    var networkChanges = 0
     var onSend: (String) throws -> Void = { _ in }
     init(events: LinkEvents) { self.events = events }
     func send(_ text: String) throws { try onSend(text) }
+    func networkChanged() { networkChanges += 1 }
     func close() {
         closes += 1
         events.closed(nil)
