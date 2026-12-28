@@ -73,7 +73,10 @@
         },
         "projectGlow": {
             "label": "Glow in project color",
-            "description": "Tints the top of the sidebar or toolbar in the project's color."
+            "description": "Lights up the corner around the project's name in its color.",
+            "off": "Off",
+            "subtle": "Subtle",
+            "normal": "Normal"
         },
         "scrollBounce": {
             "label": "Scroll bounce",

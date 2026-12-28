@@ -32,7 +32,7 @@ beforeEach(async () => {
     machine.answer('fs.write', ({ text }) => ({ size: text.length, mtime: 2 }));
     workspace = await openFakeWorkspace(machine, { views: [VIEW] } as never, { activeViewId: VIEW.id, views: {} });
     page = mount();
-    await page.renderApp(<StationMenu variant="symbol" />);
+    await page.renderApp(<StationMenu />);
     await until(() => input() !== null && firstLine().includes('answer'));
 });
 

@@ -13,7 +13,7 @@ Do not reverse one without asking Bas.
 - Status hooks keep the sh line from `agents/install.ts`, since Claude Code runs hooks in Git Bash. No `ruimte hook` subcommand until a CLI runs hooks outside a POSIX shell.
 - An interrupt is Ctrl+C (`\x03` through ConPTY). Every other stop ends the tree with `taskkill /PID <pid> /T /F` (`apps/server/src/pty/bun-pty.ts`); chats do the same (`killProcessTree`, `@adecore/agents`).
 - The background service is a per-user scheduled task, created without admin, that starts at logon and restarts after a crash, in the person's session (files, Credential Manager, CLI logins). Running with nobody logged on is a later opt-in. A Windows service was rejected: as LocalSystem every agent runs as SYSTEM, as the user it needs their password. A packaged app and `ruimte service install` register the task; the dev app runs the daemon as its child.
-- A window has the system's title bar and no menu bar. The logo at the top of the sidebar opens the application menu, as in the web client (2026-10-30). macOS and Linux keep their windows.
+- A window has the system's title bar and no menu bar. The logo at the left of the top row opens the application menu, as in the web client (2026-10-30). macOS and Linux keep their windows.
 
 ## Done
 

@@ -9,7 +9,7 @@ import { Sketch } from '../app/drawing.tsx';
 import type { Rect } from '../app/edge-route.ts';
 import { EASE, useTicks } from './playback.ts';
 
-const WIDTH = 1032;
+const WIDTH = 982;
 const HEIGHT = 752;
 
 type Cell = 'chat' | 'logs' | 'drawing' | 'docs';

@@ -73,7 +73,10 @@
         },
         "projectGlow": {
             "label": "Gloed in projectkleur",
-            "description": "Kleurt de bovenkant van de zijbalk of werkbalk in de kleur van het project."
+            "description": "Verlicht de hoek rond de naam van het project in de projectkleur.",
+            "off": "Uit",
+            "subtle": "Subtiel",
+            "normal": "Normaal"
         },
         "scrollBounce": {
             "label": "Verend scrollen",
