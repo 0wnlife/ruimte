@@ -41,6 +41,12 @@ describe('searchChat', () => {
         expect(keys(thread, query('sidebar'))).toEqual(['u1:text:0', 'b1:summary:0', 'b1:output:0', 'b1:output:1', 'b2:output:0', 'a1:text:0', 'a1:text:1']);
     });
 
+    test('a command is found by what ran, which is what its line shows, and not by its description', () => {
+        const items = [tool('build', { command: 'bun run check', description: 'Checks the whole project' }, '')];
+        expect(keys(items, query('bun run'))).toEqual(['build:summary:0']);
+        expect(keys(items, query('whole project'))).toEqual([]);
+    });
+
     test('a ruimte-context call is found by the titles its line draws and by the ids behind them', () => {
         const call = tool('c1', { command: 'ruimte-context browser go browser-3f2a9k1d --view main' }, '');
         const nameOf = (word: string, option: string | null) =>
@@ -56,6 +62,14 @@ describe('searchChat', () => {
         const nameOf = (word: string) => (word === 'browser-3f2a9k1d' ? { name: 'Downloads' } : null);
         expect(searchChat([go], query('Downloads'), nameOf).hits).toEqual([{ itemId: 'm1', field: 'summary', occurrence: 0 }]);
         expect(searchChat([notify], query('green'), nameOf, true).hits).toEqual([{ itemId: 'm2', field: 'text', occurrence: 0 }]);
+    });
+
+    test('an update of a to-do list is not found by what its tool answered, which the thread never draws', () => {
+        const input = { todos: [{ content: 'Sort the rows', status: 'pending', activeForm: 'Sorting the rows' }] };
+        const items = [tool('list', input, 'Todos have been modified', { name: 'TodoWrite' })];
+
+        expect(keys(items, query('modified'))).toEqual([]);
+        expect(keys([tool('other', {}, 'Todos have been modified')], query('modified'))).toEqual(['other:output:0']);
     });
 
     test('a note drawn as a bubble is found in the words the bubble shows', () => {
@@ -157,6 +171,26 @@ describe('where a hit is shown', () => {
         const open = deriveTimelineRows(thread, { ...options, expandedTurns: new Set(['t1']), expandedGroups: new Set(['group-b1']) });
         const place = placeOfHit(open, indexRows(open), b1);
         expect(place).toEqual({ kind: 'row', index: open.findIndex((row) => row.id === 'b1') });
+    });
+
+    test('a hit in the thought that titles a run opens the run, then lands on its line', () => {
+        const thought: ChatItem = {
+            id: 'think',
+            kind: 'thinking',
+            createdAt: 1,
+            turnId: 't1',
+            text: 'Read the rows first. The sidebar sorts them.',
+            streaming: false,
+            endedAt: 2
+        };
+        const items = [thread[0]!, thread[1]!, thought, thread[2]!, thread[3]!, thread[4]!];
+        const options = { expandedGroups: new Set<string>(), expandedTurns: new Set(['t1']), expandedSubagents: new Set<string>(), activeTurnId: null };
+
+        const closed = deriveTimelineRows(items, options);
+        expect(placeOfHit(closed, indexRows(closed), thought)).toEqual({ kind: 'group', id: 'group-b1' });
+
+        const open = deriveTimelineRows(items, { ...options, expandedGroups: new Set(['group-b1']) });
+        expect(placeOfHit(open, indexRows(open), thought)).toEqual({ kind: 'row', index: open.findIndex((row) => row.kind === 'work-group') });
     });
 
     test('a hit in a card of calls opens the card, then lands on it', () => {

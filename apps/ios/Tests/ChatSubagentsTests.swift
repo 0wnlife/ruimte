@@ -145,6 +145,12 @@ final class ChatSubagentsTests: XCTestCase {
         XCTAssertNil(ChatSubagents.taskID(agent("task-7")))
     }
 
+    @MainActor func testAStoppedAgentReadsAsCancelledRatherThanFailed() {
+        let row = agent("a", status: "failed", finished: 5, extra: ["stopped": .bool(true)])
+        XCTAssertEqual(ChatSubagents.statusWord(row, task: nil), .cancelled)
+        XCTAssertEqual(ChatSubagents.outcome(row), "Canceled")
+    }
+
     @MainActor func testAHandedBackReportReplacesTheNoticeInThePreview() {
         let notice = "This agent's report was delivered to you as a message from \"agent-1\". Read it there."
         let row = agent("a", status: "done", finished: 5, extra: ["result": .string(notice)])

@@ -170,10 +170,10 @@ enum ChatSubagents {
         return attention.needsYou(id) || attention.waits[id] != nil
     }
 
-    /// A cancelled task is a failed row on the wire and a paused one a running row, and only the task itself still says
-    /// which it is.
+    /// A stopped agent and a cancelled task are a failed row on the wire, and a paused one a running row. The row says that
+    /// its agent was stopped; the other two only the task itself still says.
     static func statusWord(_ agent: ChatSubagentItem, task: AgentTask?) -> SubagentStatusWord {
-        if agent.status == .failed, task?.status == .cancelled { return .cancelled }
+        if agent.status == .failed, agent.stopped == true || task?.status == .cancelled { return .cancelled }
         if agent.status == .running, task?.status == .open, task?.paused != nil { return .paused }
         return SubagentStatusWord(agent.status)
     }
@@ -242,6 +242,7 @@ enum ChatSubagents {
     static func outcome(_ agent: ChatSubagentItem) -> String? {
         guard agent.status != .running else { return nil }
         let duration = agent.finishedAt.map { Format.elapsedShort(milliseconds: $0 - agent.startedAt) }
+        if statusWord(agent, task: nil) == .cancelled { return String(localized: "Canceled") }
         if agent.status == .failed {
             return duration.map { String(localized: "failed in \($0)") } ?? String(localized: "Failed")
         }
