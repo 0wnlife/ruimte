@@ -15,7 +15,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         let helper = Helper(home: home)
         let server = SocketServer(path: home.socketPath) { data in
-            await helper.handle(data)
+            await helper.answer(data)
         }
         do {
             try server.start()

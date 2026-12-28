@@ -1,12 +1,9 @@
 import type { ComputerFrame, ComputerPicture } from '@ruimte/contracts';
 import { useEffect, useState } from 'react';
+import { followWindow } from '@/computer/follow-window';
+import { playsWindowVideo, WindowVideo } from '@/computer/window-video';
 import { transportFor } from '@/transport';
-import { orNull } from '@/transport-api/transport';
-
-/* At most five pictures a second, which shows typing as it happens. */
-const PACE_MS = 200;
-/* How soon to ask again while there is nothing to see. */
-const QUIET_MS = 1_000;
+import { useMachineAnswers } from '@/transport/features';
 
 /* The frame to show after `next`: a picture that did not change keeps its bytes, and a locked Mac the last one from before. */
 export function followFrame(before: ComputerFrame | null, next: ComputerFrame): ComputerFrame {
@@ -22,12 +19,17 @@ export function followFrame(before: ComputerFrame | null, next: ComputerFrame): 
     return same ? before : { locked: false, picture: shown };
 }
 
-/*
- * The window the agent of a chat works in, `width` pixels wide, for as long as somebody can see it. Each
- * picture is asked for after the last one came, so a slow connection gets fewer and never a queue of them.
- */
-export function useComputerFrame(endpointId: string, nodeId: string, width: number, watching: boolean): ComputerFrame | null {
+/* The window an agent works in: what is known of it, and its pixels as live video once those play. Without video they are in the frame. */
+export interface WindowPicture {
+    frame: ComputerFrame | null;
+    video: WindowVideo | null;
+}
+
+/* The window the agent of a chat works in, `width` pixels wide, for as long as somebody can see it. */
+export function useComputerFrame(endpointId: string, nodeId: string, width: number, watching: boolean): WindowPicture {
     const [frame, setFrame] = useState<ComputerFrame | null>(null);
+    const [video, setVideo] = useState<WindowVideo | null>(null);
+    const films = useMachineAnswers(endpointId, 'computer.watch');
 
     useEffect(() => {
         const transport = transportFor(endpointId);
@@ -36,37 +38,27 @@ export function useComputerFrame(endpointId: string, nodeId: string, width: numb
             return;
         }
 
-        let over = false;
-        let timer = 0;
-        let since: string | undefined;
+        const leaving = new AbortController();
 
-        const look = async (): Promise<void> => {
-            const asked = performance.now();
-            const answer =
-                document.visibilityState === 'hidden'
-                    ? null
-                    : await orNull('computer.frame', transport.request('computer.frame', { nodeId, width, ...(since === undefined ? {} : { since }) }));
+        const follow = async (): Promise<void> => {
+            const plays = films && transport.onLiveFrame !== undefined && (await playsWindowVideo());
 
-            if (over) {
-                return;
-            }
-
-            since = answer?.picture?.stamp;
-
-            if (answer !== null) {
-                setFrame((before) => followFrame(before, answer));
-            }
-
-            timer = window.setTimeout(() => void look(), since === undefined ? QUIET_MS : Math.max(0, PACE_MS - (performance.now() - asked)));
+            await followWindow({
+                transport,
+                nodeId,
+                width,
+                signal: leaving.signal,
+                // The picture before the video stays until the first frame is there.
+                player: plays ? (failed) => new WindowVideo(setVideo, failed) : null,
+                onFrame: (next) => setFrame((before) => followFrame(before, next)),
+                onPictures: () => setVideo(null)
+            });
         };
 
-        void look();
+        void follow();
 
-        return () => {
-            over = true;
-            window.clearTimeout(timer);
-        };
-    }, [endpointId, nodeId, width, watching]);
+        return () => leaving.abort();
+    }, [endpointId, nodeId, width, watching, films]);
 
-    return frame;
+    return { frame, video };
 }

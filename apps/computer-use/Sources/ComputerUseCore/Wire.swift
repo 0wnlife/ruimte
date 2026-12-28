@@ -62,9 +62,11 @@ public struct Request: Codable, Sendable {
     /// For `doctor` with `prompt`: ask macOS for this one grant only (`accessibility` or `screenRecording`) and
     /// leave opening System Settings to the caller.
     public var grant: String?
-    /// For `view`: how many pixels wide the picture may be, and the stamp of the one the caller already has.
+    /// For `view` and `film`: how many pixels wide the picture may be. For `view`: the stamp of the one the caller already has.
     public var width: Double?
     public var since: String?
+    /// For `film` and `film-key`: the caller's own name for the film.
+    public var film: String?
     /// For `open`: an app this call starts goes to the agents' screen.
     public var agentScreen: Bool?
 

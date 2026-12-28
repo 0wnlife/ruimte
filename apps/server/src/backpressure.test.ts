@@ -79,7 +79,7 @@ function setup(screens: Record<string, string | null> = { a: 'screen-a', b: 'scr
             queueMicrotask(() => deliver(screen));
             return true;
         },
-        requestKeyFrame: ({ backendId, deviceId }) => keyFrameRequests.push(`${backendId}/${deviceId}`),
+        requestKeyFrame: (stream) => keyFrameRequests.push('watchId' in stream ? stream.watchId : `${stream.backendId}/${stream.deviceId}`),
         resendPicture: (stream) => pictureRequests.push('browserId' in stream ? stream.browserId : `${stream.backendId}/${stream.deviceId}`)
     });
     return { socket, gate, screens, keyFrameRequests, pictureRequests };
@@ -198,6 +198,25 @@ describe('OutputGate', () => {
         gate.onDrain();
         expect(asked).toBe(2);
         expect(socket.of('device.frame').map((payload) => payload.sequence)).toEqual([1]);
+    });
+
+    test('a filmed window that lost a frame skips to the next key frame', () => {
+        const { socket, gate, keyFrameRequests } = setup();
+        const film = (sequence: number, keyFrame: boolean): LiveFrame => ({
+            event: 'computer.video',
+            payload: { watchId: 'w1', sequence, width: 1280, height: 800, format: 'h264', keyFrame },
+            bytes: new Uint8Array([1])
+        });
+        gate.sendLive(film(1, true));
+        socket.buffered = HIGH_WATER_MARK + 1;
+        gate.sendLive(film(2, false));
+        socket.buffered = 0;
+        gate.onDrain();
+        expect(keyFrameRequests).toEqual(['w1']);
+
+        gate.sendLive(film(3, false));
+        gate.sendLive(film(4, true));
+        expect(socket.live.map((frame) => frame.payload.sequence)).toEqual([1, 4]);
     });
 
     test('a video that lost a frame skips to the next key frame, asked for once the socket has room', async () => {

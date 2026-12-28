@@ -1,7 +1,7 @@
 import type { ToolRunCardProps, ToolRunStep } from '@adecore/agents-react';
 import { Button, Dialog, Icon, IconButton, useMeasuredWidth, useTickingText } from '@adecore/ui';
 import { formatClockDuration } from '@adecore/ui/format';
-import type { ComputerControlAction, ComputerFrame, ComputerPicture, ComputerSessionMode } from '@ruimte/contracts';
+import type { ComputerControlAction, ComputerPicture, ComputerSessionMode } from '@ruimte/contracts';
 import clsx from 'clsx';
 import {
     AppWindow,
@@ -33,7 +33,7 @@ import { useComputer, useNodeComputerApprovals } from '@/computer/computer';
 import { useNodeComputerSession } from '@/computer/indicator';
 import { pressComputer } from '@/computer/press';
 import type { ComputerVerb } from '@/computer/tools';
-import { useComputerFrame } from '@/computer/use-computer-frame';
+import { useComputerFrame, type WindowPicture } from '@/computer/use-computer-frame';
 import { WindowStage } from '@/computer/WindowStage';
 import { localEndpointLabel, useEndpointLabel } from '@/state/endpoints';
 import { isThisMachine } from '@/state/local-machine';
@@ -349,24 +349,25 @@ function AgentScreenPlace({ endpointId, chatId, picture }: { endpointId: string;
 function WindowPane({
     endpointId,
     chatId,
-    frame,
+    picture,
     narrow,
     enlarged,
     onEnlarge
 }: {
     endpointId: string;
     chatId: string;
-    frame: ComputerFrame | null;
+    picture: WindowPicture;
     narrow: boolean;
     enlarged: boolean;
     onEnlarge(open: boolean): void;
 }) {
     const { t } = useTranslation('computer');
+    const { frame } = picture;
     const title = frame?.picture?.title ?? null;
 
     return (
         <div className="min-w-0 grow">
-            <WindowStage frame={frame} closeUp={narrow} className={narrow ? 'h-52' : 'h-80'} />
+            <WindowStage picture={picture} closeUp={narrow} className={narrow ? 'h-52' : 'h-80'} />
             <div className="flex h-9 items-center gap-2 border-t border-border pr-1 pl-3 text-xs text-text-muted">
                 <span className="min-w-0 grow truncate">{title}</span>
                 {frame?.picture != null && !frame.locked && <AgentScreenPlace endpointId={endpointId} chatId={chatId} picture={frame.picture} />}
@@ -375,7 +376,7 @@ function WindowPane({
             <Dialog.Root open={enlarged} onOpenChange={onEnlarge}>
                 <Dialog.Popup className="flex h-[min(860px,calc(100dvh-64px))] w-[min(1320px,calc(100vw-64px))] flex-col overflow-hidden p-0">
                     <Dialog.Title className="shrink-0 truncate border-b border-border px-4 py-3">{title ?? t('card.window')}</Dialog.Title>
-                    <WindowStage frame={frame} closeUp={false} className="min-h-0 grow" />
+                    <WindowStage picture={picture} closeUp={false} className="min-h-0 grow" />
                 </Dialog.Popup>
             </Dialog.Root>
         </div>
@@ -433,7 +434,8 @@ export function ComputerCard({ scopeId: endpointId, chatId, steps, latest, expan
     // A lock ends the session, so the agent's last answer is what says the card should look at the machine.
     const mayBeLocked = latest && last?.code != null && DESKTOP_GONE.has(last.code);
     const pictureWidth = enlarged || narrow ? CLOSE_UP_PICTURE_PX : WIDE_PICTURE_PX;
-    const frame = useComputerFrame(endpointId, chatId, width === 0 ? 0 : pictureWidth, views && !waits && (session !== null || mayBeLocked));
+    const picture = useComputerFrame(endpointId, chatId, width === 0 ? 0 : pictureWidth, views && !waits && (session !== null || mayBeLocked));
+    const { frame } = picture;
     const locked = mayBeLocked && frame?.locked === true;
 
     if (!atWork && !locked) {
@@ -491,7 +493,7 @@ export function ComputerCard({ scopeId: endpointId, chatId, steps, latest, expan
             {!waits && (
                 <div className={clsx('flex border-t border-border', narrow ? 'flex-col' : 'items-stretch')}>
                     {views && (session !== null || locked) && (
-                        <WindowPane endpointId={endpointId} chatId={chatId} frame={frame} narrow={narrow} enlarged={enlarged} onEnlarge={setEnlarged} />
+                        <WindowPane endpointId={endpointId} chatId={chatId} picture={picture} narrow={narrow} enlarged={enlarged} onEnlarge={setEnlarged} />
                     )}
                     <div
                         className={clsx(

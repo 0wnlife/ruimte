@@ -55,7 +55,8 @@ describe('the helper', () => {
                     events.push('sent');
 
                     return {};
-                }
+                },
+                stream: () => Promise.reject(new Error('unused'))
             }
         });
 
@@ -153,6 +154,42 @@ describe('the helper', () => {
             sleep: async () => undefined
         });
         expect((await failureOf(helper.request({ command: 'doctor', prompt: false }, DoctorResultSchema))).code).toBe('helper-unreachable');
+    });
+});
+
+describe('a film', () => {
+    const film = { command: 'film', agent: 'chat-1', film: 'f1', width: 1280 } as const;
+
+    test('starts once the helper says so, and ends when the reader leaves without telling it', async () => {
+        const fake = new FakeHelper();
+        const helper = await helperOver(fake);
+        const heard: string[] = [];
+        const close = await helper.film(film, { message: ({ type }) => heard.push(type), ended: () => heard.push('ended') });
+        fake.films[0]!.view({ state: 'none' });
+        close();
+
+        expect(heard).toEqual(['view']);
+        expect(fake.films).toEqual([]);
+        expect(fake.requests).toMatchObject([{ ...film, secret: 'secret' }]);
+    });
+
+    test('is refused in the words of the helper, which an older one has for every film', async () => {
+        const fake = new FakeHelper();
+        fake.filmRefusal = { ok: false, error: 'unknown command "film"' };
+        const failure = await failureOf((await helperOver(fake)).film(film, { message: () => undefined, ended: () => undefined }));
+
+        expect(failure.code).toBe('helper-error');
+        expect(failure.message).toBe('unknown command "film"');
+    });
+
+    test('starts no helper', async () => {
+        const fake = new FakeHelper();
+        fake.running = false;
+        const launches: string[] = [];
+        const helper = await helperOver(fake, launches);
+
+        expect((await failureOf(helper.film(film, { message: () => undefined, ended: () => undefined }))).code).toBe('helper-unreachable');
+        expect(launches).toEqual([]);
     });
 });
 

@@ -19,6 +19,8 @@ type HelperCommand =
     | 'take-over'
     | 'clear-stop'
     | 'view'
+    | 'film'
+    | 'film-key'
     | 'to-agent-screen'
     | 'close-agent-screen'
     | 'icon'
@@ -88,9 +90,11 @@ export interface HelperRequest extends StateOptions {
     ends?: boolean;
     // For `doctor` with `prompt`: only this grant is asked for, and the pane is left to the caller.
     grant?: 'accessibility' | 'screenRecording';
-    // For `view`: how many pixels wide, and the stamp of the picture the caller has.
+    // For `view` and `film`: how many pixels wide. For `view`: the stamp of the picture the caller has.
     width?: number;
     since?: string;
+    // For `film` and `film-key`: the daemon's own name for the film.
+    film?: string;
     // For `open`: an app this call starts goes to the screen for agents.
     agentScreen?: boolean;
 }
@@ -123,23 +127,28 @@ export const PresenceResultSchema = z.union([
     z.object({ session: z.literal(false), shown: z.null() })
 ]);
 
+/* Everything about the picture of a window except the picture. */
+const LiveViewSchema = z.object({
+    state: z.literal('live'),
+    width: z.number(),
+    height: z.number(),
+    scale: z.number(),
+    still: z.boolean(),
+    agentScreen: z.boolean().optional(),
+    title: z.string().optional(),
+    cursor: z.object({ x: z.number(), y: z.number(), state: z.string() }).optional()
+});
+const NoViewSchema = z.object({ state: z.enum(['none', 'locked']) });
+
 /* How the window of one agent looks now. Without an `image` it is still the one of `since`. */
-export const ViewResultSchema = z.union([
-    z.object({
-        state: z.literal('live'),
-        stamp: z.string(),
-        width: z.number(),
-        height: z.number(),
-        scale: z.number(),
-        still: z.boolean(),
-        agentScreen: z.boolean().optional(),
-        image: z.string().optional(),
-        title: z.string().optional(),
-        cursor: z.object({ x: z.number(), y: z.number(), state: z.string() }).optional()
-    }),
-    z.object({ state: z.enum(['none', 'locked']) })
-]);
+export const ViewResultSchema = z.union([LiveViewSchema.extend({ stamp: z.string(), image: z.string().optional() }), NoViewSchema]);
 export type ViewResult = z.infer<typeof ViewResultSchema>;
+
+/* The same for a film, whose pixels come in messages of their own. */
+export const FilmViewSchema = z.union([LiveViewSchema, NoViewSchema]);
+export type FilmView = z.infer<typeof FilmViewSchema>;
+
+export const FilmKeyResultSchema = z.object({});
 
 /* What `close-agent-screen` answers once every window is back. */
 export const ClosedScreenSchema = z.object({});

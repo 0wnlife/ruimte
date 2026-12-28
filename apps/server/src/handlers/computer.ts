@@ -15,7 +15,8 @@ export function computerArea(deps: ComputerDeps): Area {
 
     return {
         name: 'computer',
-        sources: [computer],
+        sources: [computer, computer.films],
+        holders: [computer.films],
         handlers: (dispatcher) => registerRequests(dispatcher, deps),
         stop: [{ phase: 'drain', label: 'Stopping computer use', run: () => computer.stop() }]
     };
@@ -35,6 +36,18 @@ function registerRequests(dispatcher: Dispatcher, { computer }: ComputerDeps): v
     dispatcher.register('computer.control', (payload) => computer.control(payload.action, payload.nodeId), { count: ['actions.computer'] });
 
     dispatcher.register('computer.frame', (payload) => computer.frame(payload));
+
+    dispatcher.register('computer.watch', async (payload, client) => {
+        await computer.watch(client.id, payload);
+
+        return {};
+    });
+
+    dispatcher.register('computer.unwatch', (payload, client) => {
+        computer.films.unwatch(client.id, payload.watchId);
+
+        return {};
+    });
 
     dispatcher.register('computer.icon', async (payload) => ({ image: await computer.icon(payload.app) }));
 

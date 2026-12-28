@@ -38,30 +38,44 @@ enum WindowCapture {
     /// With one of those up, the app's windows are composed on their display instead, which only an app's windows
     /// on screen can be, and which leaves the windows of other apps out all the same. The overlay is in neither.
     static func picture(pid: pid_t, windowID: CGWindowID, windowFrame: CGRect, maxWidth: CGFloat) async throws -> Picture {
+        let aim = try await aim(pid: pid, windowID: windowID, windowFrame: windowFrame, maxWidth: maxWidth)
+        let image = try await SCScreenshotManager.captureImage(contentFilter: aim.filter, configuration: aim.configuration)
+        return Picture(image: image, region: aim.region, title: aim.title, windowID: aim.windowID)
+    }
+
+    /// What to point a capture at: the window alone, or with what the app shows over it.
+    struct Aim {
+        let filter: SCContentFilter
+        let configuration: SCStreamConfiguration
+        let region: CGRect
+        let title: String?
+        let windowID: CGWindowID
+    }
+
+    static func aim(pid: pid_t, windowID: CGWindowID, windowFrame: CGRect, maxWidth: CGFloat) async throws -> Aim {
         let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: false)
         let own = content.windows.filter { $0.owningApplication?.processID == pid }
         guard let root = own.first(where: { $0.windowID == windowID && $0.windowLayer == 0 && $0.frame.intersects(windowFrame) }) else {
             throw AgentError("no window of this app to capture (on another Space?)")
         }
         let above = root.isOnScreen ? windowsAbove(root.windowID, pid: pid) : []
-        let extras = above.compactMap { id in own.first { $0.windowID == id } }
-        let image: CGImage
+        let extras = above.compactMap { window in own.first { $0.windowID == window.id } }
+        let filter: SCContentFilter
+        let configuration: SCStreamConfiguration
         let region: CGRect
         if extras.isEmpty {
             region = root.frame
-            let filter = SCContentFilter(desktopIndependentWindow: root)
-            let scale = min(CGFloat(filter.pointPixelScale), maxWidth / max(1, region.width))
-            let configuration = configured(size: region.size, scale: scale)
+            filter = SCContentFilter(desktopIndependentWindow: root)
+            configuration = configured(size: region.size, scale: min(CGFloat(filter.pointPixelScale), maxWidth / max(1, region.width)))
             configuration.ignoreShadowsSingleWindow = true
-            image = try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: configuration)
         } else {
-            (image, region) = try await captureComposed([root] + extras, content: content, maxWidth: maxWidth)
+            (filter, configuration, region) = try composed([root] + extras, content: content, maxWidth: maxWidth)
         }
-        return Picture(image: image, region: region, title: root.title, windowID: root.windowID)
+        return Aim(filter: filter, configuration: configuration, region: region, title: root.title, windowID: root.windowID)
     }
 
     /// The windows as their display shows them, over the area of the first; menus and popovers may hang outside it.
-    private static func captureComposed(_ windows: [SCWindow], content: SCShareableContent, maxWidth: CGFloat) async throws -> (CGImage, CGRect) {
+    private static func composed(_ windows: [SCWindow], content: SCShareableContent, maxWidth: CGFloat) throws -> (SCContentFilter, SCStreamConfiguration, CGRect) {
         let rootFrame = windows[0].frame
         guard let display = content.displays.first(where: { $0.frame.contains(rootFrame.center) }) ?? content.displays.first else {
             throw AgentError("no display to capture from")
@@ -78,7 +92,7 @@ enum WindowCapture {
         let scale = min(CGFloat(filter.pointPixelScale), maxWidth / region.width)
         let configuration = configured(size: region.size, scale: scale)
         configuration.sourceRect = region.offsetBy(dx: -display.frame.minX, dy: -display.frame.minY)
-        return (try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: configuration), region)
+        return (filter, configuration, region)
     }
 
     private static func configured(size: CGSize, scale: CGFloat) -> SCStreamConfiguration {
@@ -91,14 +105,15 @@ enum WindowCapture {
     }
 
     /// The app's windows in front of the window: its sheets, open menus and popovers.
-    private static func windowsAbove(_ id: CGWindowID, pid: pid_t) -> [CGWindowID] {
+    static func windowsAbove(_ id: CGWindowID, pid: pid_t) -> [StackedWindow] {
         let list = CGWindowListCopyWindowInfo([.optionOnScreenAboveWindow], id) as? [[String: Any]] ?? []
-        return list.compactMap { entry in
-            guard (entry[kCGWindowOwnerPID as String] as? Int).map(pid_t.init) == pid else {
-                return nil
-            }
-            return (entry[kCGWindowNumber as String] as? Int).map(CGWindowID.init)
-        }
+        return list.compactMap(stackedWindow).filter { $0.pid == pid }
+    }
+
+    /// The title a window has now, which changes under a film without the window changing.
+    static func title(of id: CGWindowID) -> String? {
+        let list = CGWindowListCopyWindowInfo([.optionIncludingWindow], id) as? [[String: Any]] ?? []
+        return list.first { ($0[kCGWindowNumber as String] as? Int).map(CGWindowID.init) == id }?[kCGWindowName as String] as? String
     }
 
     static func onScreenStack() -> [StackedWindow] {

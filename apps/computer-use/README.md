@@ -45,6 +45,8 @@ The commands are those `cu` sends, with field names in `Wire.swift`. `doctor` al
 
 The daemon reads `doctor.desktop` before listing or operating apps. Its token changes when the helper starts or observes a lock, unlock or user switch. The daemon echoes it as `desktopToken` so a request that spent time waiting for permission or connecting to the socket cannot cross that change. The token grants no access. Older helpers omit `desktop` and cannot provide this check. Commands for an app also carry an absolute `deadlineMs` in Unix milliseconds.
 
+`film` is the one command that keeps its connection open. It needs `agent`, `width` and a `film` name of the caller's own, and answers with the magic `RCUF` and a version, then messages of a kind (1 byte), a length (4 bytes, big-endian) and a payload: what is known of the window as JSON, an H.264 access unit in Annex-B behind the header of a live stream frame, or nothing at all (`FilmWire.swift`). Closing the connection ends it, which the helper notices by a message it writes at least twice a second. `film-key` with the same `film` asks for a key frame. A refusal is JSON as for any other command.
+
 To check the real socket on an unlocked Mac, build the dev helper and run this from the repository root. The test starts two successive copies with a temporary home. It sends no input and requests no screenshots or permissions.
 
 ```sh

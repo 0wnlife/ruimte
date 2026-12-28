@@ -14,7 +14,8 @@ import {
     type ComputerGrant,
     type ComputerRequestGrantResult,
     type ComputerRevokeKind,
-    type ComputerUseStatus
+    type ComputerUseStatus,
+    type ComputerWatchPayload
 } from '@ruimte/contracts';
 import { ClientSinks } from '../client-sinks.ts';
 import { errorText } from '../error-text.ts';
@@ -25,6 +26,7 @@ import { realTimers, type Timers } from '../timers.ts';
 import type { SessionEvent, SessionSink } from '../wire.ts';
 import { AgentSession } from './agent-session.ts';
 import { APPROVAL_WAIT_MS, CALL_BUDGET_MS, ComputerApprovals, inTurn, MAX_HOLD_MS, type AppRef, type CallerInfo } from './approvals.ts';
+import { ComputerFilms } from './films.ts';
 import {
     ActionResultSchema,
     AppsResultSchema,
@@ -340,6 +342,8 @@ function waitSliceS(askedS: number, startedMs: number, nowMs: number): number {
  */
 export class ComputerUse {
     readonly approvals: ComputerApprovals;
+    /* The windows of agents being filmed, for whoever follows them. */
+    readonly films: ComputerFilms;
     private readonly home: string;
     private readonly store: ComputerUseStore;
     private readonly helper: ComputerHelper;
@@ -379,6 +383,7 @@ export class ComputerUse {
         this.findApp = options.findApp ?? findInstalledApp;
         this.now = options.now ?? Date.now;
         this.timers = options.timers ?? realTimers;
+        this.films = new ComputerFilms();
         this.current = this.notRunning();
         this.lanes = new AppLanes({
             now: this.now,
@@ -705,9 +710,9 @@ export class ComputerUse {
      * session, so an agent without one is only looked at while the Mac was last seen locked.
      */
     frame(payload: ComputerFramePayload): Promise<ComputerFrame> {
-        const session = this.sessions.get(payload.nodeId);
+        const session = this.watchable(payload.nodeId);
 
-        if (!this.store.enabled || session === undefined || (session.session?.active !== true && this.desktop?.unavailable !== true)) {
+        if (session === null) {
             return Promise.resolve(NO_FRAME);
         }
 
@@ -726,6 +731,25 @@ export class ComputerUse {
         this.frames.set(key, frame);
 
         return frame;
+    }
+
+    /* The same window as live video, until the client unwatches or goes. */
+    watch(clientId: string, { watchId, nodeId, width }: ComputerWatchPayload): Promise<void> {
+        const session = this.watchable(nodeId);
+
+        if (session === null) {
+            throw new ComputerRefusal('computer-not-at-work', 'No agent operates an app there now');
+        }
+
+        return this.films.watch(clientId, watchId, session, width);
+    }
+
+    /* The agent whose window may be shown, or null while there is none to see. */
+    private watchable(nodeId: string): AgentSession | null {
+        const session = this.sessions.get(nodeId);
+        const seen = session?.session?.active === true || this.desktop?.unavailable === true;
+
+        return this.store.enabled && session !== undefined && seen ? session : null;
     }
 
     /* The icon of an app, as long as the helper runs. */
@@ -750,6 +774,7 @@ export class ComputerUse {
         this.invalidateDesktop();
         this.cancelPoll?.();
         this.cancelPoll = null;
+        this.films.stop();
         await this.helper.quit();
     }
 

@@ -1,10 +1,12 @@
 import { Icon, useContentSize } from '@adecore/ui';
-import type { ComputerFrame, ComputerPicture } from '@ruimte/contracts';
+import type { ComputerPicture } from '@ruimte/contracts';
 import clsx from 'clsx';
 import { Lock } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { PictureCanvas } from '@/computer/PictureCanvas';
 import { stageBox } from '@/computer/stage-layout';
+import type { WindowPicture } from '@/computer/use-computer-frame';
+import { VideoCanvas } from '@/computer/VideoCanvas';
 
 const GLIDE = 'transition-[left,top] duration-200 ease-out motion-reduce:transition-none';
 
@@ -27,17 +29,22 @@ function StageCursor({ cursor }: { cursor: NonNullable<ComputerPicture['cursor']
 }
 
 /* The window an agent works in, whole or as a close-up that follows its cursor. The stage keeps its size whatever the window is. */
-export function WindowStage({ frame, closeUp, className }: { frame: ComputerFrame | null; closeUp: boolean; className: string }) {
+export function WindowStage({ picture: { frame, video }, closeUp, className }: { picture: WindowPicture; closeUp: boolean; className: string }) {
     const { t } = useTranslation('computer');
     const [measure, room] = useContentSize();
     const picture = frame?.picture ?? null;
+    const look = clsx('size-full', !closeUp && 'rounded-md shadow-float');
     const box = picture === null ? null : stageBox(room, picture, closeUp);
 
     return (
         <div ref={measure} className={clsx('relative overflow-hidden bg-surface-sunken', className)} role="img" aria-label={picture?.title ?? t('card.window')}>
-            {picture !== null && box !== null && picture.image !== null && (
+            {picture !== null && box !== null && (video !== null || picture.image !== null) && (
                 <div className={clsx('absolute', closeUp && GLIDE, frame?.locked && 'opacity-40')} style={box}>
-                    <PictureCanvas image={picture.image} type="image/jpeg" className={clsx('size-full', !closeUp && 'rounded-md shadow-float')} />
+                    {video !== null ? (
+                        <VideoCanvas video={video} className={look} />
+                    ) : (
+                        picture.image !== null && <PictureCanvas image={picture.image} type="image/jpeg" className={look} />
+                    )}
                     {picture.cursor !== null && !frame?.locked && <StageCursor cursor={picture.cursor} />}
                 </div>
             )}

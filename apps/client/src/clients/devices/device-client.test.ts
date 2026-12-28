@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, jest, test } from 'bun:test';
-import type { DeviceDetail, LiveFrameHeader, RequestType } from '@ruimte/contracts';
+import type { DeviceDetail, LiveFrameEvent, LiveFrameHeader, RequestType } from '@ruimte/contracts';
 import type { LiveFrameHandler } from '@/transport-api/transport';
 import { PLAIN_SIMULATOR as phone } from '../../../testing/fake-devices';
 import { FakeMachine } from '../../../testing/fake-machine';
@@ -36,7 +36,7 @@ class DeviceMachine extends FakeMachine {
 class LiveMachine extends DeviceMachine {
     private readonly liveHandlers = new Set<LiveFrameHandler<'device.frame'>>();
 
-    onLiveFrame<E extends 'device.frame' | 'browser.frame'>(event: E, handler: LiveFrameHandler<E>): () => void {
+    onLiveFrame<E extends LiveFrameEvent>(event: E, handler: LiveFrameHandler<E>): () => void {
         if (event !== 'device.frame') {
             return () => undefined;
         }

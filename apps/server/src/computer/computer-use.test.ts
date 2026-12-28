@@ -2,8 +2,10 @@ import { describe, expect, test } from 'bun:test';
 import { mkdir, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { ComputerAppGrants } from '@ruimte/contracts';
+import type { LiveEvent } from '../client-sinks.ts';
 import { codeOf } from '../fs/test-boundary.ts';
 import { tempHomes } from '../temp-home-test-helpers.ts';
+import { turnOver } from '../testing/settle.ts';
 import type { SessionEvent } from '../wire.ts';
 import { APPROVAL_WAIT_MS, CARD_MS } from './approvals.ts';
 import { chatInfo, computerSetup, FakeHelper, SHELL_APP, terminalStatus, TEXT_EDIT, until, type ComputerSetup } from './computer-test-helpers.ts';
@@ -1166,6 +1168,9 @@ describe("the person's buttons in Ruimte", () => {
     });
 });
 
+const KEY_FRAME = new Uint8Array([0, 0, 0, 1, 0x67, 1, 0, 0, 0, 1, 0x65, 2]);
+const DELTA_FRAME = new Uint8Array([0, 0, 0, 1, 0x41, 3]);
+
 describe('the picture of the window an agent works in', () => {
     const LIVE = { state: 'live' as const, stamp: 'a1', width: 1020, height: 640, scale: 1, still: false };
     const views = (helper: FakeHelper) => helper.requests.filter((request) => request.command === 'view');
@@ -1216,6 +1221,70 @@ describe('the picture of the window an agent works in', () => {
         helper.view = { state: 'locked' };
         await computer.refreshStatus();
         expect(await computer.frame({ nodeId: 'chat-1', width: 1020 })).toEqual({ locked: true, picture: null });
+    });
+
+    test('is filmed once for everyone who watches it, until the last one leaves', async () => {
+        const setup = await computerSetup();
+        await letIn(setup);
+        const { computer, helper } = setup;
+        const heard: Record<string, LiveEvent[]> = { a: [], b: [] };
+        computer.films.subscribe('a', (event) => heard.a!.push(event));
+        computer.films.subscribe('b', (event) => heard.b!.push(event));
+
+        await computer.watch('a', { watchId: 'w1', nodeId: 'chat-1', width: 1280 });
+        const [film] = helper.films;
+        film!.view({ state: 'live', width: 1280, height: 800, scale: 2, still: false, title: 'Untitled' });
+        film!.frame({ sequence: 0, width: 1280, height: 800, data: KEY_FRAME });
+        await computer.watch('b', { watchId: 'w1', nodeId: 'chat-1', width: 1280 });
+        film!.frame({ sequence: 1, width: 1280, height: 800, data: DELTA_FRAME });
+
+        const view = {
+            event: 'computer.view',
+            payload: { watchId: 'w1', locked: false, picture: { width: 1280, height: 800, scale: 2, still: false, title: 'Untitled', cursor: null } }
+        };
+        const head = { watchId: 'w1', width: 1280, height: 800, format: 'h264' };
+        expect(helper.films).toHaveLength(1);
+        expect(heard.a).toMatchObject([
+            view,
+            { event: 'computer.video', payload: { ...head, sequence: 0, keyFrame: true }, bytes: KEY_FRAME },
+            { event: 'computer.video', payload: { ...head, sequence: 1, keyFrame: false }, bytes: DELTA_FRAME }
+        ]);
+        expect(heard.b).toMatchObject([view, { payload: { sequence: 1 } }]);
+        // The second viewer cannot start from a frame that builds on one it never got.
+        expect(helper.requests.filter((request) => request.command === 'film-key')).toMatchObject([{ film: film!.request.film }]);
+
+        computer.films.unwatch('a', 'w1');
+        await turnOver();
+        expect(helper.films).toHaveLength(1);
+        computer.films.detachAll('b');
+        await until(() => helper.films.length === 0);
+        expect(heard.a).toHaveLength(3);
+    });
+
+    test('tells its viewers when the helper stops filming, so they can ask again', async () => {
+        const setup = await computerSetup();
+        await letIn(setup);
+        const { computer, helper } = setup;
+        const heard: LiveEvent[] = [];
+        computer.films.subscribe('a', (event) => heard.push(event));
+        await computer.watch('a', { watchId: 'w1', nodeId: 'chat-1', width: 1280 });
+        helper.films[0]!.close();
+        expect(heard).toEqual([{ event: 'computer.view', payload: { watchId: 'w1', locked: false, picture: null, ended: true } }]);
+
+        await computer.watch('a', { watchId: 'w1', nodeId: 'chat-1', width: 1280 });
+        helper.films[0]!.view({ state: 'locked' });
+        expect(heard.at(-1)).toEqual({ event: 'computer.view', payload: { watchId: 'w1', locked: true, picture: null } });
+    });
+
+    test('is not filmed for an agent that is not at work or while computer use is off', async () => {
+        const setup = await computerSetup();
+        const { computer, helper } = setup;
+        const ask = { watchId: 'w1', nodeId: 'chat-1', width: 1280 };
+        expect(() => computer.watch('a', ask)).toThrow(expect.objectContaining({ code: 'computer-not-at-work' }));
+        await letIn(setup);
+        await computer.setEnabled(false, undefined);
+        expect(() => computer.watch('a', ask)).toThrow(expect.objectContaining({ code: 'computer-not-at-work' }));
+        expect(helper.films).toEqual([]);
     });
 
     test('captures nothing once computer use is off', async () => {

@@ -2,12 +2,13 @@ import { onTestFinished } from 'bun:test';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import type { AgentStatus, ComputerUseStatus } from '@ruimte/contracts';
+import { encodeLiveStreamFrame, type AgentStatus, type ComputerUseStatus, type LiveStreamFrame } from '@ruimte/contracts';
 import type { Timers } from '../timers.ts';
 import type { SessionEvent } from '../wire.ts';
 import { ComputerUse, type ComputerUseOptions } from './computer-use.ts';
-import type { HelperRequest, HelperSession, HelperSessions, RunningApp, SequenceStepResult, StateResult, ViewResult } from './helper-protocol.ts';
-import { ComputerHelper, HelperUnreachable, type HelperTransport } from './helper.ts';
+import { FILM_MAGIC } from './film-protocol.ts';
+import type { FilmView, HelperRequest, HelperSession, HelperSessions, RunningApp, SequenceStepResult, StateResult, ViewResult } from './helper-protocol.ts';
+import { ComputerHelper, HelperUnreachable, type HelperReader, type HelperTransport } from './helper.ts';
 import { ComputerUseStore } from './store.ts';
 import type { ProcessRow } from './terminal-apps.ts';
 
@@ -68,6 +69,35 @@ const NO_SESSION: HelperSession = { active: false, mode: 'running', stopped: fal
 /* The agent whose session a test means when it names none. */
 const FIRST_AGENT = 'chat-1';
 
+/* A film the helper runs: `view` and `frame` write what the real one writes. */
+class FakeFilm {
+    readonly request: HelperRequest;
+    close: () => void = () => undefined;
+    private readonly reader: HelperReader;
+
+    constructor(request: HelperRequest, reader: HelperReader) {
+        this.request = request;
+        this.reader = reader;
+    }
+
+    view(view: FilmView): void {
+        this.reader.data(filmMessage(1, new TextEncoder().encode(JSON.stringify(view))));
+    }
+
+    frame(frame: LiveStreamFrame): void {
+        this.reader.data(filmMessage(2, encodeLiveStreamFrame(frame)));
+    }
+}
+
+export function filmMessage(kind: number, payload: Uint8Array): Uint8Array {
+    const message = new Uint8Array(5 + payload.byteLength);
+    message[0] = kind;
+    new DataView(message.buffer).setUint32(1, payload.byteLength);
+    message.set(payload, 5);
+
+    return message;
+}
+
 /* The helper app as a socket that answers from a script, a session per agent kept the way the helper keeps them; it records every request it got. */
 export class FakeHelper implements HelperTransport {
     running = true;
@@ -105,7 +135,41 @@ export class FakeHelper implements HelperTransport {
     waitMet = true;
     // What `view` answers.
     view: ViewResult = { state: 'none' };
+    // What it answers a film with instead of filming.
+    filmRefusal: unknown = null;
+    // The films that run, the oldest first.
+    films: FakeFilm[] = [];
     private lingering: number | null = null;
+
+    async stream(request: HelperRequest, reader: HelperReader): Promise<() => void> {
+        if (!this.running) {
+            throw new HelperUnreachable('connect ENOENT');
+        }
+
+        this.requests.push(request);
+
+        if (this.filmRefusal !== null) {
+            reader.data(new TextEncoder().encode(JSON.stringify(this.filmRefusal)));
+            reader.closed();
+
+            return () => undefined;
+        }
+
+        const film = new FakeFilm(request, reader);
+
+        const close = (): void => {
+            if (this.films.includes(film)) {
+                this.films = this.films.filter((other) => other !== film);
+                reader.closed();
+            }
+        };
+
+        film.close = close;
+        this.films.push(film);
+        reader.data(FILM_MAGIC);
+
+        return close;
+    }
 
     async send(request: HelperRequest): Promise<unknown> {
         if (this.lingering !== null) {

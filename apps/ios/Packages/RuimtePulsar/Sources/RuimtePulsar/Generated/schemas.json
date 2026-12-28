@@ -35800,6 +35800,53 @@
       "screenRecording"
     ]
   },
+  "request.computer.unwatch.payload": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+      "watchId": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "watchId"
+    ]
+  },
+  "request.computer.unwatch.result": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {}
+  },
+  "request.computer.watch.payload": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+      "watchId": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 64
+      },
+      "nodeId": {
+        "type": "string",
+        "minLength": 1
+      },
+      "width": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 4096
+      }
+    },
+    "required": [
+      "watchId",
+      "nodeId",
+      "width"
+    ]
+  },
+  "request.computer.watch.result": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {}
+  },
   "request.consent.answer.payload": {
     "$schema": "https://json-schema.org/draft/2020-12/schema",
     "type": "object",
@@ -99771,6 +99818,93 @@
       "running",
       "accessibility",
       "screenRecording"
+    ]
+  },
+  "event.computer.view": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+      "watchId": {
+        "type": "string"
+      },
+      "locked": {
+        "type": "boolean"
+      },
+      "picture": {
+        "anyOf": [
+          {
+            "type": "object",
+            "properties": {
+              "width": {
+                "type": "number"
+              },
+              "height": {
+                "type": "number"
+              },
+              "scale": {
+                "type": "number"
+              },
+              "title": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "cursor": {
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "x": {
+                        "type": "number"
+                      },
+                      "y": {
+                        "type": "number"
+                      },
+                      "state": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "x",
+                      "y",
+                      "state"
+                    ]
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "still": {
+                "type": "boolean"
+              },
+              "agentScreen": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "width",
+              "height",
+              "scale",
+              "title",
+              "cursor",
+              "still"
+            ]
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "ended": {
+        "type": "boolean"
+      }
+    },
+    "required": [
+      "watchId",
+      "locked",
+      "picture"
     ]
   },
   "event.consent.changed": {

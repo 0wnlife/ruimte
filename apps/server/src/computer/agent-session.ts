@@ -3,7 +3,7 @@ import type { z } from 'zod';
 import { PERSON_HOLD_CODES, type PersonHoldCode } from '../person-hold.ts';
 import type { AppRef } from './approvals.ts';
 import type { HelperRequest, HelperSession } from './helper-protocol.ts';
-import type { ComputerHelper } from './helper.ts';
+import type { ComputerHelper, FilmReader } from './helper.ts';
 import type { SessionPresence } from './presence.ts';
 import type { ComputerTurn } from './sequence.ts';
 import type { RememberedTree } from './tree-diff.ts';
@@ -48,6 +48,11 @@ export class AgentSession {
         const { name, color } = this.tag;
 
         return this.helper.ask({ ...request, agent: this.nodeId, ...(name === null ? {} : { name }), ...(color === null ? {} : { color }) }, schema, canSend);
+    }
+
+    /* Films the window it works in, until the result is called. */
+    film(film: string, width: number, reader: FilmReader): Promise<() => void> {
+        return this.helper.film({ command: 'film', agent: this.nodeId, film, width }, reader);
     }
 
     /* How the person holds this agent, or null while it may go on. */

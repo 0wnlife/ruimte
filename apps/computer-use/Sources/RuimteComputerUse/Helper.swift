@@ -47,6 +47,7 @@ final class Helper {
     /// Never inspected itself, so an agent that comes after a lock starts with a copy that asks for a fresh state.
     private var desktop = DesktopSession()
     private var agents: [String: Agent] = [:]
+    private var films: [String: WindowFilm] = [:]
     private(set) var quitting = false
 
     init(home: Home) {
@@ -80,22 +81,50 @@ final class Helper {
         for agent in agents.values {
             agent.cancelAll()
         }
+        for film in films.values {
+            film.feed.end()
+        }
         screen.leaveNow()
     }
 
-    func handle(_ data: Data) async -> Data {
+    func answer(_ data: Data) async -> SocketAnswer {
         if let refusal = authenticate(data) {
-            return Response.failure(refusal, code: "home-refused")
+            return .data(Response.failure(refusal, code: "home-refused"))
         }
         guard !quitting else {
-            return Response.failure("the Computer Use helper is quitting")
+            return .data(Response.failure("the Computer Use helper is quitting"))
         }
-        let request: Request
         do {
-            request = try JSONDecoder().decode(Request.self, from: data)
+            let request = try JSONDecoder().decode(Request.self, from: data)
+            return request.command == "film" ? film(request) : .data(await handle(request))
         } catch {
-            return Response.failure("malformed request: \(error)")
+            return .data(Response.failure("malformed request: \(error)"))
         }
+    }
+
+    /// Films the window of an agent until the caller closes its connection.
+    private func film(_ request: Request) -> SocketAnswer {
+        guard let agent = request.agent, let id = request.film, films[id] == nil else {
+            return .data(Response.failure("a film needs an agent and a name of its own"))
+        }
+        guard films.count < WindowFilm.most else {
+            return .data(Response.failure("too many windows are being filmed", code: "too-many-films"))
+        }
+        let film = WindowFilm(maxWidth: WindowView.maxWidth(request.width)) { [weak self] in
+            guard let self, desktopAvailable else {
+                return .locked
+            }
+            return agents[agent].map { .agent($0, screen, chromium) } ?? .none
+        }
+        films[id] = film
+        Task {
+            await film.run()
+            films[id] = nil
+        }
+        return .film(film.feed)
+    }
+
+    private func handle(_ request: Request) async -> Data {
         if let action = SessionAction(rawValue: request.command) {
             if action == .stop, request.agent == nil {
                 bar.stopAll()
@@ -133,6 +162,9 @@ final class Helper {
                 return Response.success(["state": "none"])
             }
             return Response.success(await WindowView.of(agent, on: screen, chromium: chromium, width: request.width, since: request.since))
+        case "film-key":
+            request.film.flatMap { films[$0] }?.requestKeyFrame()
+            return Response.success([:])
         case "to-agent-screen":
             guard desktopAvailable else {
                 return Response.failure(.desktopUnavailable)

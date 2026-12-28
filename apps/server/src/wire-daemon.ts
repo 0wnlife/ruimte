@@ -321,7 +321,13 @@ export async function wireDaemon({ runtime, launcher, seams, shutdown }: WireInp
             dispatcher,
             areas,
             screenOf: (clientId, sessionId, deliver) => sessions.screenFor(clientId, sessionId, deliver),
-            requestKeyFrame: (backendId, deviceId) => devices.devices.requestKeyFrame(backendId, deviceId),
+            requestKeyFrame: (clientId, stream) => {
+                if ('watchId' in stream) {
+                    devices.computer.films.requestKeyFrame(clientId, stream.watchId);
+                } else {
+                    devices.devices.requestKeyFrame(stream.backendId, stream.deviceId);
+                }
+            },
             resendPicture: (clientId, stream) => {
                 if ('browserId' in stream) {
                     devices.browsers.resendFrame(stream.browserId, clientId);
