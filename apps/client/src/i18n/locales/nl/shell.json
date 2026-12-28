@@ -6,7 +6,8 @@
     },
     "sidebar": {
         "views": "Weergaven",
-        "rail": "Zijbalk",
+        "hide": "Zijbalk verbergen",
+        "show": "Zijbalk tonen",
         "needsYou": "Wacht op jou",
         "processWarning": "Procesmelding, zie Processen",
         "unsentDraft": "Niet-verstuurde prompt",

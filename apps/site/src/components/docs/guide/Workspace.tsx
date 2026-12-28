@@ -17,7 +17,7 @@ const CHAT = { x: 284, y: 24, w: 356, h: 360 };
 export function Workspace() {
     return (
         <Stage
-            width={1008}
+            width={960}
             height={560}
             label="A project in Ruimte. The sidebar lists its views. On the canvas, a note and a terminal have lines into a chat. The chat asks to run a command, and it shows up under Needs you."
         >

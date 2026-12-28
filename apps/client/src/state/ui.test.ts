@@ -1,58 +1,32 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import { memoryStorage } from '../../testing/memory-storage';
-import { parseWidth, shownPanel, shownSidebarPane, useUi } from './ui';
+import { parseWidth, shownPanel, useUi } from './ui';
 
 describe('ui', () => {
     beforeEach(() => {
         useUi.setState({
             sidebarOpen: true,
-            sidebarPane: 'views',
-            panel: { open: false, kind: 'output' },
+            panel: { open: false, kind: 'files' },
             panelWidth: null,
             panelsRestoring: true
         });
     });
 
     test('a panel toggle opens its own kind and closes only that kind', () => {
-        useUi.getState().togglePanel('databases');
-        expect(useUi.getState().panel).toEqual({ open: true, kind: 'databases' });
-        useUi.getState().togglePanel('devices');
-        expect(useUi.getState().panel).toEqual({ open: true, kind: 'devices' });
-        useUi.getState().togglePanel('devices');
-        expect(useUi.getState().panel).toEqual({ open: false, kind: 'devices' });
-    });
-
-    test('files and git open in the sidebar and leave the panel at the right alone', () => {
-        const shown = () => {
-            const { sidebarOpen, sidebarPane } = useUi.getState();
-
-            return sidebarOpen ? sidebarPane : null;
-        };
-
-        useUi.getState().togglePanel('databases');
         useUi.getState().togglePanel('files');
-        expect(shown()).toBe('files');
-        useUi.getState().setPanel({ open: true, kind: 'git' });
-        expect(shown()).toBe('git');
-        useUi.getState().setPanel({ open: false, kind: 'files' });
-        expect(shown()).toBe('git');
+        expect(useUi.getState().panel).toEqual({ open: true, kind: 'files' });
         useUi.getState().togglePanel('git');
-        expect(shown()).toBeNull();
-        useUi.getState().toggleSidebar();
-        expect(shown()).toBe('git');
-        useUi.getState().toggleSidebarPane('views');
-        expect(shown()).toBe('views');
-        useUi.getState().toggleSidebarPane('views');
-        expect(shown()).toBeNull();
-        expect(useUi.getState().panel).toEqual({ open: true, kind: 'databases' });
+        expect(useUi.getState().panel).toEqual({ open: true, kind: 'git' });
+        useUi.getState().togglePanel('git');
+        expect(useUi.getState().panel).toEqual({ open: false, kind: 'git' });
     });
 
     test('a toggle without a kind reopens the panel that was up last', () => {
-        useUi.getState().togglePanel('devices');
+        useUi.getState().togglePanel('git');
         useUi.getState().togglePanel();
-        expect(useUi.getState().panel).toEqual({ open: false, kind: 'devices' });
+        expect(useUi.getState().panel).toEqual({ open: false, kind: 'git' });
         useUi.getState().togglePanel();
-        expect(useUi.getState().panel).toEqual({ open: true, kind: 'devices' });
+        expect(useUi.getState().panel).toEqual({ open: true, kind: 'git' });
     });
 
     test('a width has to be a positive number', () => {
@@ -158,11 +132,6 @@ describe('the sidebar width', () => {
         expect(stored.get('ruimte.sidebar.width')).toBe('320');
         expect(reloaded.useUi.getState().sidebarWidth).toBe(320);
     });
-});
-
-test('the Chats project shows the views where files or git stood', () => {
-    expect(shownSidebarPane('files', true)).toBe('views');
-    expect(shownSidebarPane('files', false)).toBe('files');
 });
 
 test('a panel the Chats project has no place for reads as closed and keeps its kind, and the processes panel is there like anywhere else', () => {

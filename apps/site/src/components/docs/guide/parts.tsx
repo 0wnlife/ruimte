@@ -3,7 +3,7 @@
 import { FileIcon } from '@adecore/ui';
 import { ChevronDown, ChevronRight, FileText, Folder, Hash, type LucideIcon } from 'lucide-react';
 import type { ReactNode } from 'react';
-import { AppWindow, PanelBar, Rail, type RailPanel, Sidebar, type SidebarPane, type SidebarRow, TopRow } from '../../app/chrome.tsx';
+import { AppWindow, PanelBar, Rail, type RailPanel, Sidebar, type SidebarRow, TopRow } from '../../app/chrome.tsx';
 
 /* The views most guide scenes show in the sidebar: a canvas with its agent, the dev server and a file. */
 const VIEWS: readonly SidebarRow[] = [
@@ -12,12 +12,11 @@ const VIEWS: readonly SidebarRow[] = [
     { id: 'cart', name: 'cart.ts', icon: FileText }
 ];
 
-/* The window around a scene: the sidebar, the top row with the view on screen, the rails and an open panel. `pane` puts files or git where the views stand. */
+/* The window around a scene: the sidebar, the top row with the view on screen, the rail and an open panel. */
 export function GuideWindow({
     view,
     rows = VIEWS,
     selected,
-    pane,
     panel,
     sidePanel,
     children
@@ -25,7 +24,6 @@ export function GuideWindow({
     readonly view?: { readonly icon: SidebarRow['icon']; readonly name: string };
     readonly rows?: readonly SidebarRow[];
     readonly selected?: string;
-    readonly pane?: { readonly kind: Exclude<SidebarPane, 'views'>; readonly content: ReactNode };
     readonly panel?: RailPanel;
     readonly sidePanel?: ReactNode;
     readonly children: ReactNode;
@@ -33,8 +31,7 @@ export function GuideWindow({
     return (
         <div className="absolute inset-0">
             <AppWindow
-                pane={pane?.kind}
-                sidebar={pane?.content ?? <Sidebar waiting={[]} rows={rows.map((row) => ({ ...row, selected: row.id === selected }))} />}
+                sidebar={<Sidebar waiting={[]} rows={rows.map((row) => ({ ...row, selected: row.id === selected }))} />}
                 toolbar={<TopRow view={view} />}
                 rail={<Rail panel={panel} />}
                 sidePanel={sidePanel}
@@ -46,15 +43,14 @@ export function GuideWindow({
 }
 
 /*
- * A panel from a rail (`shell/PanelFrame.tsx`): its name and its own buttons over what it shows. It closes from its
- * button in the rail. With `pane` it stands in the sidebar.
+ * A panel from the rail (`shell/PanelFrame.tsx`): its name and its own buttons over what it shows. It closes from its
+ * button in the rail.
  */
 export function SidePanel({
     title,
     leading,
     actions,
     width = 300,
-    pane = false,
     children
 }: {
     /** Left out where a chip takes the name's place, as the Git panel's branch does. */
@@ -62,12 +58,11 @@ export function SidePanel({
     readonly leading?: ReactNode;
     readonly actions?: ReactNode;
     readonly width?: number;
-    readonly pane?: boolean;
     readonly children: ReactNode;
 }) {
     return (
-        <aside className={`flex shrink-0 flex-col ${pane ? 'h-full border-r border-border' : ''}`} style={{ width }}>
-            <PanelBar title={title} pane={pane}>
+        <aside className="flex shrink-0 flex-col" style={{ width }}>
+            <PanelBar title={title}>
                 {leading}
                 <span className="flex grow items-center justify-end gap-1">{actions}</span>
             </PanelBar>

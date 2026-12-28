@@ -16,11 +16,10 @@ import { workspaceEffects } from '@/registry/workspace-effects';
 import { RenderStage } from '@/render/stage';
 import { Panel } from '@/shell/Panel';
 import { ShellRail } from '@/shell/ShellRail';
-import { SidebarColumn } from '@/shell/SidebarColumn';
-import { SidebarRail } from '@/shell/SidebarRail';
 import { TopRow } from '@/shell/TopRow';
 import { ViewHost } from '@/shell/ViewHost';
 import { useWorkspaceShortcuts } from '@/shell/workspace-shortcuts';
+import { Sidebar } from '@/sidebar/Sidebar';
 import { shownFolderOf, useProject } from '@/state/project';
 import { setProjectAccent, useSettings } from '@/state/settings';
 import { useShownPanel, useUi } from '@/state/ui';
@@ -105,7 +104,7 @@ export function WorkspaceShell({ workspace }: { workspace: Workspace }) {
                         sidebar={
                             !aux && (
                                 <ErrorBoundary label={i18next.t('common:state.sidebarFailed')} className="h-full w-[248px] shrink-0 border-r border-border">
-                                    <SidebarColumn />
+                                    <Sidebar />
                                 </ErrorBoundary>
                             )
                         }
@@ -123,11 +122,6 @@ export function WorkspaceShell({ workspace }: { workspace: Workspace }) {
                                       top: (
                                           <ErrorBoundary label={failed('toolbar')} resetKeys={[workspace]} compact className="shrink-0">
                                               <TopRow />
-                                          </ErrorBoundary>
-                                      ),
-                                      left: (
-                                          <ErrorBoundary label={failed('toolbar')} resetKeys={[workspace]} compact className="w-12 shrink-0">
-                                              <SidebarRail />
                                           </ErrorBoundary>
                                       ),
                                       right: (

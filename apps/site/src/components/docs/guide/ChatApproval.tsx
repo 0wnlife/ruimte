@@ -13,7 +13,7 @@ const STEPS = [1400, 2200, 2600, 400, 3600] as const;
 export function ChatApproval() {
     return (
         <Stage
-            width={1008}
+            width={960}
             height={600}
             label="An AI chat as a view. The agent reads and edits files, then asks to run git push. The request shows in the composer with Always allow, Deny and Allow. After Allow, the agent pushes the branch."
         >

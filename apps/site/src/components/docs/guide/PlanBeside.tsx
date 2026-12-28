@@ -16,7 +16,7 @@ const ITEMS = ['Add a carts table', 'Save the cart on every change', 'Restore th
 export function PlanBeside() {
     return (
         <Stage
-            width={1128}
+            width={1080}
             height={580}
             label="A chat with its plan open in the panel at the right. The agent checks off four steps one by one. The second step carries a note you left: also save on sign-out."
         >

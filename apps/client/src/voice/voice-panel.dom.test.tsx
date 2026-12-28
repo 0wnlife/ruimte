@@ -119,9 +119,9 @@ describe('Voice Control as a panel', () => {
         expect(panelTitle()).toBe('Voice Control');
         expect(button(VOICE_BUTTON)!.getAttribute('aria-pressed')).toBe('true');
 
-        await clickOn(button('Databases'));
+        await clickOn(button('Files'));
         await until(() => voiceLog() === null);
-        expect(panelTitle()).toBe('Databases');
+        expect(panelTitle()).toBe('Files');
         expect(button(VOICE_BUTTON)!.getAttribute('aria-pressed')).toBe('false');
 
         await clickOn(button(VOICE_BUTTON));

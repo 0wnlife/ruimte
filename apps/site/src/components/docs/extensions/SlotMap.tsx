@@ -20,7 +20,7 @@ const TERMINAL = { x: 324, y: 68, w: 300, h: 156 };
 export function SlotMap() {
     return (
         <Stage
-            width={1008}
+            width={960}
             height={560}
             label="A Ruimte window with five slots marked: the view's toolbar, a node's header, the selection bar, the canvas menu and the sidebar's footer."
         >

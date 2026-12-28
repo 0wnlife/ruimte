@@ -13,7 +13,7 @@ import { GuideWindow, SidePanel } from './parts.tsx';
 export function LaunchesPanel() {
     return (
         <Stage
-            width={1228}
+            width={1180}
             height={500}
             label="The Launches panel. Its header shows the running launch dev server with two other launches behind +2, and the restart and stop buttons. Under it, the command bun dev with the address localhost:5173, and the dev server's output."
         >

@@ -4,19 +4,19 @@ import { hasLogoMenu } from '@/desktop/bridge';
 import { ProjectMenu } from '@/project/ProjectMenu';
 import { StationMenu } from '@/shell/menu/StationMenu';
 import { SIDEBAR_WIDTH_PX } from '@/sidebar/sidebar-width';
+import { SidebarToggle } from '@/sidebar/SidebarToggle';
 import { useDiagram } from '@/state/diagram';
 import { useDrawing } from '@/state/drawing';
 import { useProject } from '@/state/project';
 import { useSettings } from '@/state/settings';
+import { useUi } from '@/state/ui';
 import { IS_STATION } from '@/station';
 import { Brand } from '@/ui/Brand';
 
 const ProjectTabs = lazyNamed(() => import('@/shell/ProjectTabs'), 'ProjectTabs');
 
-/* Without traffic lights the 18px logo centers on the icons of the rail below it. */
+/* Without traffic lights the 18px logo centers on the icons of the views below it. */
 const BRAND_PADDING_PX = 15;
-
-const RAIL_WIDTH_PX = 48;
 
 /* Half the gap before the separator, which then stands just past the edge of the work. */
 const HALF_GAP_PX = 4;
@@ -33,6 +33,7 @@ export function TopRow() {
     const dirty = projectDirty || drawingDirty || diagramDirty;
     const switching = useProject((s) => s.switching);
     const tabs = useSettings((s) => s.projectNavigation === 'tabs');
+    const sidebarOpen = useUi((s) => s.sidebarOpen);
     const inset = useWindowControlsInset();
     const paddingLeft = inset === undefined ? BRAND_PADDING_PX : inset + 8;
     const brand = IS_STATION || hasLogoMenu() ? <StationMenu /> : <Brand className="pointer-events-none shrink-0" />;
@@ -48,6 +49,7 @@ export function TopRow() {
             {tabs ? (
                 <>
                     {brand}
+                    {!sidebarOpen && <SidebarToggle />}
                     <ErrorBoundary label={t('projectTabs.failed')} className="flex min-w-0 grow">
                         <LazyBoundary fallback={<div className="grow" />}>
                             <ProjectTabs dirty={dirty} />
@@ -55,9 +57,10 @@ export function TopRow() {
                     </ErrorBoundary>
                 </>
             ) : (
-                // As wide as the rail and the sidebar at its own width, so what follows starts where the work does.
-                <div className="flex shrink-0 items-center gap-1.5" style={{ minWidth: RAIL_WIDTH_PX + SIDEBAR_WIDTH_PX - HALF_GAP_PX - paddingLeft }}>
+                // No narrower than the sidebar at its own width, so what follows a short name starts where the work does.
+                <div className="flex shrink-0 items-center gap-1.5" style={{ minWidth: SIDEBAR_WIDTH_PX - HALF_GAP_PX - paddingLeft }}>
                     {brand}
+                    {!sidebarOpen && <SidebarToggle />}
                     <ProjectMenu />
                     {dirty && <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-text-faint" />}
                 </div>

@@ -1,4 +1,4 @@
-import { Icon, Menu, PanelHeader, ScrollArea, SectionLabel } from '@adecore/ui';
+import { Icon, Menu, PanelHeader, ScrollArea, SectionLabel, SlidingColumn } from '@adecore/ui';
 import clsx from 'clsx';
 import { ArrowDown, ArrowUp, Plus } from 'lucide-react';
 import { Fragment, useEffect, useRef, useState, type ReactNode } from 'react';
@@ -14,6 +14,7 @@ import { openSidebarTarget } from '@/project/sidebar-navigation';
 import { foldedProjects, movableKeys, separatorKey, useSidebarProjects, type SeparatorPlaces, type SidebarSeparator } from '@/project/sidebar-projects';
 import { askDeleteView, newFileViewsAfter, promoteLooseDatabase, promoteLooseFile, revealNode } from '@/project/views';
 import { HeldRoutines } from '@/routines/HeldRoutines';
+import { SIDEBAR_BOUNDS, useSidebarWidth } from '@/sidebar/sidebar-width';
 import {
     AgentRow,
     BackgroundRow,
@@ -28,6 +29,7 @@ import {
     UnknownViewRow,
     ViewRow
 } from '@/sidebar/SidebarListRows';
+import { SidebarToggle } from '@/sidebar/SidebarToggle';
 import { SortMenu } from '@/sidebar/SortMenu';
 import { useEndpointId } from '@/state/current-endpoint';
 import { useDocument } from '@/state/document';
@@ -40,6 +42,7 @@ import { useUi } from '@/state/ui';
 import { carriesFiles, carriesPaths, dropEffectFor, droppedPaths } from '@/surface/canvas/drop';
 import { finderPaths } from '@/surface/canvas/finder-drop';
 import { dragStartOrigin } from '@/surface/drag-chip';
+import { usePanelGap } from '@/surface/panel-layout';
 import { PanelTitle } from '@/surface/PanelTitle';
 import {
     buildCombinedSidebar,
@@ -55,6 +58,7 @@ import {
     type SidebarSection
 } from '@/surface/sidebar-rows';
 import { StatusDot } from '@/surface/StatusDot';
+import { useInstantWidth } from '@/surface/useInstantWidth';
 import {
     draggedViewId,
     dragging as draggedView,
@@ -104,13 +108,11 @@ function sidebarRowOrder(sections: readonly SidebarSection[], separators: Separa
     ];
 }
 
-interface SidebarProps {
-    /* The column around the list, which lets go of what it holds once it is closed. */
-    column(contents: ReactNode): ReactNode;
-}
-
-/* The list of views. What it has open over the window stays outside the column, so it survives a sidebar that closes. */
-export function Sidebar({ column }: SidebarProps) {
+export function Sidebar() {
+    const gap = usePanelGap();
+    const width = useSidebarWidth();
+    const open = useUi((s) => s.sidebarOpen);
+    const instant = useInstantWidth();
     const { t } = useTranslation('shell');
     const combined = useSettings((s) => s.sidebarScope === 'all-open');
     const everywhere = useSettings((s) => s.needsYouAllProjects);
@@ -354,7 +356,20 @@ export function Sidebar({ column }: SidebarProps) {
 
     return (
         <>
-            {column(
+            <SlidingColumn
+                // SlidingColumn draws the element, so the toggle's target and a theme's hook are set on it from here.
+                ref={(element) => {
+                    element?.setAttribute('id', 'app-sidebar');
+                    element?.setAttribute('data-surface', 'sidebar');
+                }}
+                side="left"
+                open={open}
+                gap={gap}
+                width={width}
+                bounds={SIDEBAR_BOUNDS}
+                instant={instant}
+                onWidthChange={(next) => useUi.getState().setSidebarWidth(next)}
+            >
                 <div
                     className="relative isolate flex h-full min-h-0 flex-col"
                     // React counts a row's menu, drawn in a portal, as inside, so an open menu holds the order too.
@@ -366,6 +381,7 @@ export function Sidebar({ column }: SidebarProps) {
                         <PanelTitle>{t('sidebar.views')}</PanelTitle>
                         <span className="grow" />
                         <SortMenu />
+                        <SidebarToggle size="sm" />
                     </PanelHeader>
 
                     <ScrollArea
@@ -642,7 +658,7 @@ export function Sidebar({ column }: SidebarProps) {
                         )}
                     </div>
                 </div>
-            )}
+            </SlidingColumn>
             {/* Outside the column, which lets go of its contents once it is closed. */}
             {projectMenu.dialogs}
         </>

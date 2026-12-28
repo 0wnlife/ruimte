@@ -6,7 +6,6 @@ import {
     ChevronDown,
     CircleCheck,
     Folder,
-    GalleryVerticalEnd,
     GitBranch,
     Clock,
     Database,
@@ -16,6 +15,7 @@ import {
     Maximize,
     Minus,
     Package,
+    PanelLeftClose,
     Play,
     Plus,
     Search,
@@ -112,6 +112,7 @@ export function Sidebar({
             <PanelBar title="Views" pane>
                 <span className="grow" />
                 <IconButton icon={ArrowDownUp} size="sm" />
+                <IconButton icon={PanelLeftClose} size="sm" />
             </PanelBar>
             <div className="mt-2 min-h-0 grow overflow-hidden px-2">
                 <AnimatePresence initial={false}>
@@ -168,8 +169,8 @@ export function TopRow({ view, trailing }: { readonly view?: { readonly icon: Si
     return (
         <div className="app-edge relative flex h-[47px] shrink-0 items-center gap-2 pr-2.5 pl-[86px] text-[13px] text-text-muted">
             <TrafficLights className="absolute top-[18px] left-[17px]" />
-            {/* As wide as the rail and the sidebar, so the view's title starts where the work does. */}
-            <span className="flex min-w-[206px] shrink-0 items-center gap-3.5">
+            {/* As wide as the sidebar, so the view's title starts where the work does. */}
+            <span className="flex min-w-[158px] shrink-0 items-center gap-3.5">
                 <span className="inline-flex h-6 items-center gap-1.75 font-brand text-[14px] font-semibold text-(--wordmark)">
                     <AppIcon size={18} className="rounded-[4px]" />
                     Ruimte
@@ -196,25 +197,11 @@ export function TopRow({ view, trailing }: { readonly view?: { readonly icon: Si
     );
 }
 
-/** What stands in the sidebar, by its button in the rail at the left. */
-export type SidebarPane = 'views' | 'files' | 'git';
-
-/** The panels with a button in the rail at the right (`wiring/panels.ts`, `toolbar: true`). */
-export type RailPanel = 'databases' | 'devices' | 'output';
+/** The panels with a button in the rail (`wiring/panels.ts`, `toolbar: true`). */
+export type RailPanel = 'files' | 'git' | 'databases' | 'devices' | 'output';
 
 function RailSeparator() {
     return <span className="my-1 h-px w-5 shrink-0 bg-border" />;
-}
-
-/** `shell/SidebarRail.tsx`: the views, the files and git, each shown in the sidebar beside it. */
-function SidebarRail({ pane }: { readonly pane: SidebarPane }) {
-    return (
-        <nav className="app-edge flex w-12 shrink-0 flex-col items-center gap-1 pt-[7px]">
-            <IconButton icon={GalleryVerticalEnd} active={pane === 'views'} />
-            <IconButton icon={Folder} active={pane === 'files'} />
-            <IconButton icon={GitBranch} active={pane === 'git'} />
-        </nav>
-    );
 }
 
 /**
@@ -236,10 +223,15 @@ export function Rail({
     const panelOpen = panel !== undefined || extension?.open === true;
 
     return (
-        <nav className={`app-edge flex w-12 shrink-0 flex-col items-center gap-1 pt-[7px] pb-2 ${panelOpen ? 'border-l border-border' : ''}`}>
+        <nav
+            className={`app-edge flex w-12 shrink-0 flex-col items-center gap-1 pt-[7px] pb-2 ${panelOpen ? 'border-l border-border' : "relative before:absolute before:top-3.5 before:left-0 before:h-5 before:w-px before:bg-border before:content-['']"}`}
+        >
             <IconButton icon={Search} />
             <span className="mt-[3px] mb-1 h-px w-5 shrink-0 bg-border" />
             <IconButton icon={Play} />
+            <RailSeparator />
+            <IconButton icon={Folder} active={panel === 'files'} />
+            <IconButton icon={GitBranch} active={panel === 'git'} />
             <RailSeparator />
             <IconButton icon={Database} active={panel === 'databases'} />
             <IconButton icon={TabletSmartphone} active={panel === 'devices'} />
@@ -370,18 +362,16 @@ export function WindowBar() {
 }
 
 /**
- * The desktop window around it all: the title bar and the rails on the ground of the window, with the glow of the
+ * The desktop window around it all: the title bar and the rail on the ground of the window, with the glow of the
  * project behind them, and the sidebar and the work on one sheet between them.
  */
 export function AppWindow({
-    pane = 'views',
     sidebar,
     toolbar,
     rail,
     sidePanel,
     children
 }: {
-    readonly pane?: SidebarPane;
     readonly sidebar: ReactNode;
     readonly toolbar: ReactNode;
     readonly rail: ReactNode;
@@ -395,9 +385,8 @@ export function AppWindow({
             <div className="flex min-w-0 grow flex-col">
                 {toolbar}
                 <div className="flex min-h-0 grow">
-                    <SidebarRail pane={pane} />
-                    {/* `.ade-workspace-sheet`: rounded at the top, its hairline and its shadow over the ground. */}
-                    <div className="relative z-1 flex min-w-0 grow overflow-hidden rounded-t-[12px] bg-surface shadow-[0_0_0_1px_var(--app-edge),var(--sheet-shadow)]">
+                    {/* `.ade-workspace-sheet`: rounded at the top right, its hairline and its shadow over the ground. */}
+                    <div className="relative z-1 flex min-w-0 grow overflow-hidden rounded-tr-[12px] bg-surface shadow-[0_0_0_1px_var(--app-edge),var(--sheet-shadow)]">
                         {sidebar}
                         <main className="relative min-w-0 grow overflow-hidden">{children}</main>
                     </div>

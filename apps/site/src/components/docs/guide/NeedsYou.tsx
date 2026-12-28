@@ -23,7 +23,7 @@ const OTHERS: readonly SidebarRow[] = [
 export function NeedsYou() {
     return (
         <Stage
-            width={1008}
+            width={960}
             height={600}
             label="Three agents wait, listed under Needs you in the sidebar and counted in the dock. The question of the one on this canvas shows in the stack above the dock. You pick Keep for 30 days and click Answer; the agent works again and leaves the list."
         >

@@ -25,7 +25,7 @@ const TRANSCRIPT = [
 export function VoiceControl() {
     return (
         <Stage
-            width={1088}
+            width={1040}
             height={540}
             label="The Voice Control panel, live for 12 seconds. You asked for a note about saved carts, Voice Control added it to the Checkout canvas and says so. The note shows on the canvas, and at the bottom of the panel is End conversation."
         >

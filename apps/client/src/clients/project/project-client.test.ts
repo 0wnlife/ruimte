@@ -329,7 +329,7 @@ describe('ProjectClient', () => {
         const mine: ProjectLocal = {
             activeViewId: 'second',
             views: { second: { camera: { center: { x: 40, y: 50 }, zoom: 2 }, focusedNodeId: null }, gone: { camera: null, focusedNodeId: null } },
-            panels: { panel: { open: true, kind: 'devices' }, favicons: { 'browser-1': 'mine' } },
+            panels: { panel: { open: true, kind: 'git' }, favicons: { 'browser-1': 'mine' } },
             layout
         };
         storage.set('ruimte.local', JSON.stringify({ 'daemon-a:p1': { at: 1, local: mine } }));
@@ -340,12 +340,12 @@ describe('ProjectClient', () => {
 
         expect(useDocument.getState().activeViewId).toBe('second');
         expect(useDocument.getState().layout).toEqual(layout);
-        expect(useUi.getState().panel).toEqual({ open: true, kind: 'devices' });
+        expect(useUi.getState().panel).toEqual({ open: true, kind: 'git' });
         // The main view has no camera on this client, so it keeps the machine's.
         expect(useDocument.getState().viewLocal.main).toEqual({ camera: { center: { x: 5, y: 6 }, zoom: 1 }, focusedNodeId: null });
         expect(useDocument.getState().viewLocal.gone).toBeUndefined();
 
-        useUi.getState().togglePanel('devices');
+        useUi.getState().togglePanel('files');
         await tick(10);
         const written = storedLocals(storage);
         expect(written['daemon-a:p1']!.local.views.gone).toBeUndefined();
@@ -358,13 +358,13 @@ describe('ProjectClient', () => {
     test('a project this client never saw opens the way the machine had it, and the client keeps it from then on', async () => {
         const storage = new Map<string, string>();
         const { transport, state, dispose } = setup({ storage, open: 'p1' });
-        transport.panels = { panel: { open: true, kind: 'devices' } };
+        transport.panels = { panel: { open: true, kind: 'files' } };
         await tick();
         expect(transport.of('project.open')[0]?.payload).toEqual({ projectId: 'p1' });
         expect(state.current?.projectId).toBe('p1');
         expect(state.rev).toBe(3);
         expect(focusedCanvas().getState().viewCamera()).toEqual({ center: { x: 5, y: 6 }, zoom: 1 });
-        expect(useUi.getState().panel).toEqual({ open: true, kind: 'devices' });
+        expect(useUi.getState().panel).toEqual({ open: true, kind: 'files' });
         expect(storage.get('ruimte.local')).toBeUndefined();
 
         focusedCanvas().getState().setViewport({ w: 800, h: 600 });
@@ -381,12 +381,12 @@ describe('ProjectClient', () => {
         const { transport, dispose } = setup({ storage, open: 'p1', window: host });
         await tick();
         // Synchronous from here on, so the pause of the local write cannot have run out.
-        useUi.getState().togglePanel('devices');
+        useUi.getState().togglePanel('git');
         expect(storage.get('ruimte.local')).toBeUndefined();
 
         listeners.get('pagehide')!();
         const written = storedLocals(storage);
-        expect(written['daemon-a:p1']!.local.panels?.panel).toEqual({ open: true, kind: 'devices' });
+        expect(written['daemon-a:p1']!.local.panels?.panel).toEqual({ open: true, kind: 'git' });
         expect(transport.of('project.save-local')).toHaveLength(1);
         dispose();
         expect(listeners.has('pagehide')).toBe(false);
@@ -862,7 +862,7 @@ describe('ProjectClient', () => {
     test('the panels of the project that opens are applied, and the load itself writes nothing', async () => {
         const { transport, dispose } = setup();
         transport.panels = {
-            panel: { open: true, kind: 'devices' },
+            panel: { open: true, kind: 'git' },
             panelWidth: 420,
             tabs: [{ path: '/repo/readme.md', pinned: true }],
             activeTab: '/repo/readme.md',
@@ -871,7 +871,7 @@ describe('ProjectClient', () => {
         // A project written before every cell could be a host has its files in a cell of their own.
         transport.layout = { columns: [{ size: 1, cells: [{ viewId: 'files', size: 1 }] }], focus: { column: 0, cell: 0 } };
         await tick(10);
-        expect(useUi.getState().panel).toEqual({ open: true, kind: 'devices' });
+        expect(useUi.getState().panel).toEqual({ open: true, kind: 'git' });
         expect(useUi.getState().panelWidth).toBe(420);
         expect(useFiles.getState().tabs.map((tab) => tab.key)).toEqual(['/repo/readme.md']);
         expect(defaultWorkspaceStores.document.getState().layout?.columns[0]?.cells[0]).toMatchObject({ viewId: '/repo/readme.md' });
@@ -903,12 +903,12 @@ describe('ProjectClient', () => {
     test('a panel that opens lands in the local file after the pause, next to the camera', async () => {
         const { transport, dispose } = setup();
         await tick();
-        useUi.getState().togglePanel('devices');
+        useUi.getState().togglePanel('files');
         useFiles.getState().setExpandedDirs(['src/', 'src/state/']);
         await tick(10);
         const local = lastLocal(transport);
         expect(local.projectId).toBe('p1');
-        expect(local.local.panels?.panel).toEqual({ open: true, kind: 'devices' });
+        expect(local.local.panels?.panel).toEqual({ open: true, kind: 'files' });
         expect(local.local.panels?.expandedDirs).toEqual(['src/', 'src/state/']);
         dispose();
     });

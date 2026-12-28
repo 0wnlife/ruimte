@@ -6,7 +6,8 @@
     },
     "sidebar": {
         "views": "Views",
-        "rail": "Sidebar",
+        "hide": "Hide sidebar",
+        "show": "Show sidebar",
         "needsYou": "Needs you",
         "processWarning": "Process warning, see Processes",
         "unsentDraft": "Unsent draft",

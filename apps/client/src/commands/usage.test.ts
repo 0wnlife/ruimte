@@ -69,32 +69,21 @@ describe('the counted panels and sections', () => {
     });
 
     test('leave Pets uncounted: opening it counts the dialog and no section', () => {
-        const closed = { panel: CLOSED, sidebarOpen: true, sidebarPane: 'views', panelsRestoring: false, settings: { open: false, section: 'pets' } } as never;
-        const open = { panel: CLOSED, sidebarOpen: true, sidebarPane: 'views', panelsRestoring: false, settings: { open: true, section: 'pets' } } as never;
+        const closed = { panel: CLOSED, panelsRestoring: false, settings: { open: false, section: 'pets' } } as never;
+        const open = { panel: CLOSED, panelsRestoring: false, settings: { open: true, section: 'pets' } } as never;
         expect(usageSectionOf('pets')).toBeNull();
         expect(openedBy(open, closed)).toEqual(['dialogs.settings']);
     });
 });
 
 describe('openedBy', () => {
-    const base = { panel: CLOSED, sidebarOpen: true, sidebarPane: 'views', panelsRestoring: false, settings: SETTINGS_CLOSED };
+    const base = { panel: CLOSED, panelsRestoring: false, settings: SETTINGS_CLOSED };
 
     test('counts a panel a person opened or switched to', () => {
         expect(openedBy({ ...base, panel: { open: true, kind: 'git' } }, base)).toEqual(['panels.git']);
-        expect(openedBy({ ...base, panel: { open: true, kind: 'databases' } }, { ...base, panel: { open: true, kind: 'devices' } })).toEqual([
-            'panels.databases'
-        ]);
+        expect(openedBy({ ...base, panel: { open: true, kind: 'files' } }, { ...base, panel: { open: true, kind: 'git' } })).toEqual(['panels.files']);
         expect(openedBy({ ...base, panel: { open: true, kind: 'git' } }, { ...base, panel: { open: true, kind: 'git' } })).toEqual([]);
         expect(openedBy({ ...base, panel: CLOSED }, { ...base, panel: { open: true, kind: 'git' } })).toEqual([]);
-    });
-
-    test('counts files and git in the sidebar, and never the views', () => {
-        const git = { ...base, sidebarPane: 'git' };
-
-        expect(openedBy(git, base)).toEqual(['panels.git']);
-        expect(openedBy(git, { ...git, sidebarOpen: false })).toEqual(['panels.git']);
-        expect(openedBy({ ...git, sidebarOpen: false }, git)).toEqual([]);
-        expect(openedBy(base, git)).toEqual([]);
     });
 
     test('does not count a panel a project put back when it opened', () => {

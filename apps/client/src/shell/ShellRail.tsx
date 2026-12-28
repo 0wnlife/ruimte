@@ -1,10 +1,11 @@
 import { UsageLimitsCard } from '@adecore/agents-react/usage';
 import { IconButton, WorkspaceRail, WorkspaceRailSeparator, WorkspaceRailSpacer } from '@adecore/ui';
+import clsx from 'clsx';
 import { ArrowDownToLine, ChartNoAxesColumn, RotateCw, Search, Settings } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { useCaptureAbility } from '@/capture/availability';
 import { CaptureButton } from '@/capture/CaptureButton';
-import { desktop } from '@/desktop/bridge';
+import { desktop, hasOverlayControls } from '@/desktop/bridge';
 import { LaunchChip } from '@/launches/LaunchChip';
 import { askMachineUpdateAgain, showsPendingRestart } from '@/machine-ui/machine-update';
 import { useBackgroundServiceState } from '@/machine-ui/use-background-service';
@@ -14,7 +15,7 @@ import { PanelControls } from '@/shell/PanelControls';
 import { useToolbarPanels } from '@/shell/panels';
 import { useUsagePeekShown } from '@/shell/usage-peek';
 import { isScratchProject, useProject } from '@/state/project';
-import { useUi } from '@/state/ui';
+import { useShownPanel, useUi } from '@/state/ui';
 import { hasUpdate, useUpdates } from '@/state/updates';
 import { useKeyOf } from '@/surface/shortcut-overrides';
 import { usageDialog } from '@/usage/dialog';
@@ -25,11 +26,13 @@ export function ShellRail() {
     const { t } = useTranslation('shell');
     const paletteOpen = useUi((s) => s.paletteOpen);
     const usagePeek = useUsagePeekShown((s) => s.shown);
+    const planOpen = useUi((s) => s.planOpen);
+    const panelOpen = useShownPanel().open;
     const paletteKey = useKeyOf('palette');
     const settingsKey = useKeyOf('settings');
-    // The Chats project has no folder to show, so no devices or launches either.
+    // The Chats project has no folder to show, so no files, git, devices or launches either.
     const scratch = useProject((s) => isScratchProject(s.current));
-    const hasPanelButtons = useToolbarPanels(scratch, 'panel').length > 0;
+    const hasPanelButtons = useToolbarPanels(scratch).length > 0;
     // These draw nothing while they have nothing to say, and their separator goes with them.
     const voice = useVoice((s) => s.credential?.configured === true);
     const capture = useCaptureAbility();
@@ -40,7 +43,16 @@ export function ShellRail() {
     const connectionDot = useConnectionDotShown();
 
     return (
-        <WorkspaceRail aria-label={t('rail.label')}>
+        <WorkspaceRail
+            aria-label={t('rail.label')}
+            className={clsx(
+                // Closes the title bar before the search button. An open panel has the rail's own line there, and window controls push the button below the bar.
+                !planOpen &&
+                    !panelOpen &&
+                    !hasOverlayControls() &&
+                    "relative before:absolute before:top-3.5 before:left-0 before:h-5 before:w-px before:bg-border before:content-['']"
+            )}
+        >
             <IconButton
                 icon={Search}
                 label={t('toolbar.search')}

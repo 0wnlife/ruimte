@@ -26,7 +26,7 @@ const TICKETS = [
 export function Surfaces() {
     return (
         <Stage
-            width={1008}
+            width={960}
             height={540}
             label="A node of an extension appears on the canvas. Its panel opens from the rail, its view joins the sidebar, a card appears at the sidebar's foot, and an overlay opens over the window."
         >
@@ -75,7 +75,7 @@ export function TicketsPanel() {
 
 function PanelWindow({ icon, badge, label, panel }: { readonly icon: LucideIcon; readonly badge?: string; readonly label: string; readonly panel: ReactNode }) {
     return (
-        <Scaled width={1008} height={540} label={label}>
+        <Scaled width={960} height={540} label={label}>
             <AppWindow
                 sidebar={<Sidebar waiting={[]} rows={[{ id: 'signup', name: 'Signup', icon: Hash, selected: true }]} />}
                 toolbar={<TopRow view={{ icon: Hash, name: 'Signup' }} />}

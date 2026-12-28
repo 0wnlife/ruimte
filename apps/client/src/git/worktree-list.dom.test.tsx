@@ -112,12 +112,12 @@ test('the worktrees stand in groups, what waits on a person first, each with its
     await until(() => group('Working') !== null && group('Needs you') !== null);
 
     expect([...document.querySelectorAll('section[aria-label]')].map((section) => section.getAttribute('aria-label'))).toEqual([
+        'Panel',
         'Needs you',
         'Failed',
         'Finished',
         'Working',
-        'No agent',
-        'Panel'
+        'No agent'
     ]);
     expect(group('Needs you')!.textContent).toContain('Keep people signed in');
     expect(group('Needs you')!.textContent).toContain('Asks a question');

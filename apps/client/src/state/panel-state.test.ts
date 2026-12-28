@@ -3,7 +3,7 @@ import { ProjectLocalSchema } from '@ruimte/contracts';
 import { parsePanels, serializePanels, stripOf, type PanelsState } from './panel-state.ts';
 
 const defaults: PanelsState = {
-    panel: { open: false, kind: 'output' },
+    panel: { open: false, kind: 'files' },
     panelWidth: null,
     planAnchor: null,
     planWidth: null,
@@ -19,7 +19,7 @@ const defaults: PanelsState = {
 };
 
 const full: PanelsState = {
-    panel: { open: true, kind: 'devices' },
+    panel: { open: true, kind: 'git' },
     panelWidth: 480,
     planAnchor: { chatId: 'chat-1', planId: 'plan-1', dismissed: true },
     planWidth: 400,
@@ -59,15 +59,9 @@ describe('panels in the machine-local file', () => {
     });
 
     test('what the file leaves out falls back to the defaults', () => {
-        const other: PanelsState = { ...defaults, panel: { open: true, kind: 'databases' }, panelWidth: 300 };
+        const other: PanelsState = { ...defaults, panel: { open: true, kind: 'git' }, panelWidth: 300 };
         expect(parsePanels(undefined, other)).toEqual(other);
-        expect(parsePanels({ panel: { open: false, kind: 'devices' } }, other)).toEqual({ ...other, panel: { open: false, kind: 'devices' } });
-    });
-
-    test('files or git in a file from before they stood in the sidebar opens nothing at the right', () => {
-        for (const kind of ['files', 'git'] as const) {
-            expect(parsePanels({ panel: { open: true, kind } }, defaults).panel).toEqual(defaults.panel);
-        }
+        expect(parsePanels({ panel: { open: false, kind: 'files' } }, other)).toEqual({ ...other, panel: { open: false, kind: 'files' } });
     });
 
     test('a panel an older client does not know rides beside a kind it reads', () => {

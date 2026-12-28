@@ -106,7 +106,7 @@ function FilmBody() {
     return (
         <>
             <Scaled
-                width={1328}
+                width={1280}
                 height={800}
                 label="The Ruimte app window. On a canvas an agent linked to a terminal, a note and a browser fixes a form and asks to commit; the person allows it. Then four views open side by side in a grid, and finally an agent starts three agents in their own worktrees and merges their work."
             >

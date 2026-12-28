@@ -141,17 +141,6 @@ export function stripOf(stored: ProjectPanels | undefined): LooseStrip {
     return { keys: tabs.map((tab) => tab.key), active: activeOf(tabs, stored) };
 }
 
-/* A file from before files and git stood in the sidebar can name one of them, which says nothing about the panel at the right. */
-function panelFrom(stored: ProjectPanels | undefined): PanelDefaults['panel'] | null {
-    if (stored?.panel === undefined) {
-        return null;
-    }
-
-    const kind = storedPanelKind(stored, stored.panel.kind);
-
-    return panelTraits(kind).inSidebar === true ? null : { open: stored.panel.open, kind };
-}
-
 /*
  * What the project's local file says, with the app's defaults filling in for whatever it leaves
  * out. A file written before the panels lived here says nothing, so it opens on the defaults.
@@ -160,7 +149,7 @@ export function parsePanels(stored: ProjectPanels | undefined, defaults: PanelDe
     const tabs = tabsOf(stored);
     const active = activeOf(tabs, stored);
     return {
-        panel: panelFrom(stored) ?? defaults.panel,
+        panel: stored?.panel === undefined ? defaults.panel : { open: stored.panel.open, kind: storedPanelKind(stored, stored.panel.kind) },
         panelWidth: width(stored?.panelWidth, defaults.panelWidth),
         planAnchor: stored?.plan ?? defaults.planAnchor,
         planWidth: width(stored?.planWidth, defaults.planWidth),
