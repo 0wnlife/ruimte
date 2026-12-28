@@ -207,6 +207,7 @@ describe('a new node on another machine', () => {
     ])('a chat starts on %s', async (_case, providers, expected) => {
         const { lastProvider } = readChatPreferences();
         rememberChatPreferences({ lastProvider: 'codex' });
+        there.answer('provider.list', () => ({ providers }));
         await act(async () => setMachineProviders(REMOTE, providers));
         try {
             await openDialog();
