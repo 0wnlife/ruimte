@@ -201,15 +201,16 @@ function RailSeparator() {
 export function Rail({
     panel,
     extension,
+    panelOpen = panel !== undefined || extension?.open === true,
     capture
 }: {
     readonly panel?: RailPanel;
+    /** Set for a panel without a button in the rail, such as the plan. */
+    readonly panelOpen?: boolean;
     readonly extension?: { readonly icon: LucideIcon; readonly open: boolean; readonly badge?: string };
     readonly capture?: 'open' | { readonly time: string };
 }) {
     // `.ade-workspace[data-side-panel] > .ade-workspace-rail`: an open panel gets a line between it and the rail.
-    const panelOpen = panel !== undefined || extension?.open === true;
-
     return (
         <nav
             className={`app-edge flex w-12 shrink-0 flex-col items-center gap-1 pt-[7px] pb-2 ${panelOpen ? 'border-l border-border' : "relative before:absolute before:top-3.5 before:left-0 before:h-5 before:w-px before:bg-border before:content-['']"}`}

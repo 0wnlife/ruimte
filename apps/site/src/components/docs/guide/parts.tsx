@@ -33,7 +33,7 @@ export function GuideWindow({
             <AppWindow
                 sidebar={<Sidebar waiting={[]} rows={rows.map((row) => ({ ...row, selected: row.id === selected }))} />}
                 toolbar={<TopRow view={view} />}
-                rail={<Rail panel={panel} />}
+                rail={<Rail panel={panel} panelOpen={sidePanel !== undefined} />}
                 sidePanel={sidePanel}
             >
                 {children}
@@ -43,7 +43,7 @@ export function GuideWindow({
 }
 
 /*
- * A panel from the rail (`shell/PanelFrame.tsx`): its name and its own buttons over what it shows. It closes from its
+ * A panel from the rail (`shell/Panel.tsx`): its name and its own buttons over what it shows. It closes from its
  * button in the rail.
  */
 export function SidePanel({
