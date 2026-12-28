@@ -305,8 +305,11 @@ describe('an open link and its route', () => {
         peer.moveIce('checking');
         routes[1]!.events.signal({ kind: 'answer', sdp: ANSWER });
         await turnOver();
-        expect(routes[1]!.closed).toBe(false);
+        // ICE says it is connected whether or not the new route works; only the machine's answer proves it.
         peer.moveIce('connected');
+        expect(routes[1]!.closed).toBe(false);
+        expect(JSON.parse(String(peer.channel.sent.at(-1)).slice(1))).toMatchObject({ type: 'server.ping' });
+        peer.channel.deliver({ id: 'route', ok: true, result: {} });
         expect(routes[1]!.closed).toBe(true);
         await sleep(REROUTE_LIMIT_MS + 10);
         expect(log.closes).toEqual([]);
@@ -326,6 +329,19 @@ describe('an open link and its route', () => {
         await sleep(20);
         expect(log.closes).toEqual(['The machine stopped answering']);
         expect(routes[2]!.sent.at(-1)).toEqual({ kind: 'close', reason: 'done' });
+    });
+
+    test('a new route nothing comes back over ends the link, whatever ICE says', async () => {
+        const { peer, routes, log } = await opened();
+        peer.moveIce('connected');
+        peer.moveIce('disconnected');
+        routes[1]!.events.ready();
+        await settled();
+        routes[1]!.events.signal({ kind: 'answer', sdp: ANSWER });
+        await turnOver();
+        peer.moveIce('connected');
+        await sleep(REROUTE_LIMIT_MS + 10);
+        expect(log.closes).toEqual(['The machine stopped answering']);
     });
 
     test('an answer from another DTLS session ends the link', async () => {

@@ -38,6 +38,7 @@
         private var binding: String?
         private var canReroute = false
         private var reroute: Reroute?
+        private var cancelRouteCheck: (() -> Void)?
         private var cancelTimeout: (() -> Void)?
         private var cancelGather: (() -> Void)?
         private var cancelInitialGather: (() -> Void)?
@@ -56,11 +57,15 @@
             var cancelNext: (() -> Void)?
         }
 
-        /// Within the 30 seconds after which the machine gives a silent connection up.
-        private static let rerouteLimitMilliseconds: Double = 15_000
+        /// Nothing gets through during the search and a new connection opens within a second or two, so a search that
+        /// takes longer only keeps a person waiting.
+        private static let rerouteLimitMilliseconds: Double = 6_000
         private static let rerouteRetryMilliseconds: Double = 1_000
-        /// How long ICE has to notice that the old route is gone, before one that still says it is connected is believed.
-        private static let rerouteSettleMilliseconds: Double = 2_000
+        /// Between two questions over a new route. ICE keeps saying it is connected through a restart, also when no new
+        /// route works, so only an answer from the machine counts.
+        private static let rerouteAskMilliseconds: Double = 500
+        /// How long the machine has to answer over the route there is, once the phone's network changed.
+        private static let routeCheckMilliseconds: Double = 1_000
 
         /// `lanFailed` runs when an attempt that signaled at the machine's door ends before its channel opened.
         public init(
@@ -120,7 +125,26 @@
 
         public func close() { end(nil) }
 
-        public func networkChanged() { _ = findAnotherRoute() }
+        /// iOS tells of many changes that leave the route alone, and looking for another one gives up the route there is.
+        public func networkChanged() {
+            guard !ended, authenticated, canReroute, reroute == nil, cancelRouteCheck == nil else { return }
+            askMachine()
+            guard !ended else { return }
+            cancelRouteCheck = scheduler.after(milliseconds: Self.routeCheckMilliseconds) { [weak self] in
+                self?.cancelRouteCheck = nil
+                _ = self?.findAnotherRoute()
+            }
+        }
+
+        /// The machine answers, so whatever changed, the route works.
+        private func routeWorks() {
+            cancelRouteCheck?()
+            cancelRouteCheck = nil
+            // The machine let go of the old route before it answered, so this came over the new one.
+            if reroute?.answered == true { settleReroute() }
+        }
+
+        private func askMachine() { ping("route") }
 
         /// False for a link that cannot, which then ends as it always did.
         private func findAnotherRoute() -> Bool {
@@ -201,20 +225,22 @@
                     guard let self, self.reroute === running, !Task.isCancelled else { return }
                     running.answered = true
                     try self.exchangeCandidates()
-                    running.cancelNext = self.scheduler.after(milliseconds: Self.rerouteSettleMilliseconds) {
-                        [weak self] in
-                        self?.settleReroute()
-                    }
+                    self.tryRoute(running)
                 } catch {
                     if !Task.isCancelled { self?.end(error) }
                 }
             }
         }
 
+        private func tryRoute(_ running: Reroute) {
+            guard !ended, reroute === running else { return }
+            askMachine()
+            running.cancelNext = scheduler.after(milliseconds: Self.rerouteAskMilliseconds) { [weak self] in
+                self?.tryRoute(running)
+            }
+        }
+
         private func settleReroute() {
-            guard !ended, let reroute, reroute.answered,
-                peer?.iceConnectionState == .connected || peer?.iceConnectionState == .completed
-            else { return }
             trace("took another route")
             stopReroute()
             // What went unanswered was asked over the old route.
@@ -429,6 +455,7 @@
         private func receive(_ data: Data, isBinary: Bool) {
             guard !ended else { return }
             liveness?.heard(now: now)
+            routeWorks()
             incoming?.push(data, isBinary: isBinary)
         }
 
@@ -582,20 +609,23 @@
         private func checkLiveness() {
             guard !ended, reroute == nil else { return }
             switch liveness?.tick(now: now, received: receivedBytes) {
-            case .ping(let id):
-                do {
-                    let request = try WireSchema.validate(
-                        "RequestSchema",
-                        .object([
-                            "id": .string(id), "type": .string(WireRequest.serverPing.rawValue),
-                            "payload": .object([:]),
-                        ]))
-                    try sendFrame(wireText(request))
-                } catch { end(error) }
+            case .ping(let id): ping(id)
             case .dead:
                 fail(TransportWords.stoppedAnswering)
             default: break
             }
+        }
+
+        private func ping(_ id: String) {
+            do {
+                let request = try WireSchema.validate(
+                    "RequestSchema",
+                    .object([
+                        "id": .string(id), "type": .string(WireRequest.serverPing.rawValue),
+                        "payload": .object([:]),
+                    ]))
+                try sendFrame(wireText(request))
+            } catch { end(error) }
         }
 
         private func sendFrame(_ frame: String) throws {
@@ -636,6 +666,8 @@
             gatherDone = nil
             let lostRoute = reroute != nil
             stopReroute()
+            cancelRouteCheck?()
+            cancelRouteCheck = nil
             offerTask?.cancel()
             offerTask = nil
             answerTask?.cancel()
@@ -702,7 +734,6 @@
             Task { @MainActor [weak self] in
                 self?.trace("ICE state \(newState.rawValue)")
                 switch newState {
-                case .connected, .completed: self?.settleReroute()
                 case .disconnected: _ = self?.findAnotherRoute()
                 default: break
                 }

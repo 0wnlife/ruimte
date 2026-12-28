@@ -23,7 +23,7 @@ export const DIRECT_BULK_CHANNEL_LABEL = 'ruimte-bulk';
 
 /* What a daemon names in its challenge beyond the first version of this wire. */
 export const DIRECT_BULK = 'bulk';
-export const DIRECT_RESTART = 'restart';
+export const DIRECT_RESTART = 'reroute';
 export const DIRECT_ABILITIES = [DIRECT_BULK, DIRECT_RESTART] as const;
 
 /*

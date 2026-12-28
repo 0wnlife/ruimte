@@ -300,6 +300,7 @@ export class DirectPeers {
         }
 
         const startedAt = performance.now();
+        this.log.log(`Direct connection ${tagOf(connectionId)} looks for another route`);
         attempt.settleRoute();
         attempt.settleRoute = () => undefined;
         // The credentials of the relay this connection opened with may have expired since.
@@ -312,6 +313,7 @@ export class DirectPeers {
             }
 
             watching.unSubscribe();
+            attempt.settleRoute();
             readTheLine(peer);
             this.keepRouteDirect(connectionId, attempt);
             this.log.log(
@@ -319,6 +321,8 @@ export class DirectPeers {
             );
         });
 
+        // A search that comes after this one is the one to tell of a route.
+        attempt.settleRoute = () => watching.unSubscribe();
         const answerSdp = await describeRoutes(peer, current);
 
         if (answerSdp !== null) {

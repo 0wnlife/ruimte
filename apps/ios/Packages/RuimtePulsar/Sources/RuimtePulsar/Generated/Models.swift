@@ -17,7 +17,7 @@ public enum WireConstants {
     public static let directChannelLabel: String = "ruimte"
     public static let directBulkChannelLabel: String = "ruimte-bulk"
     public static let directBulk: String = "bulk"
-    public static let directRestart: String = "restart"
+    public static let directRestart: String = "reroute"
     public static let directPieceChars: Int = 16000
     public static let directCompression: String = "deflate-raw"
     public static let directPingIdleMs: Double = 2000

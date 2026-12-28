@@ -64,16 +64,19 @@ const INFLATED_FRAME_BYTES = FRAME_CHARS * 4;
 const CLOSE_GRACE_MS = 2_000;
 
 /*
- * How long an open link that lost its route looks for another one. Within the 30 seconds after which the machine
- * gives a silent connection up, and long enough for a laptop to join another network.
+ * How long an open link that lost its route looks for another one. Nothing gets through meanwhile and a new
+ * connection opens within a second or two, so a search that takes longer only keeps a person waiting.
  */
-export const REROUTE_LIMIT_MS = 15_000;
+export const REROUTE_LIMIT_MS = 6_000;
 
 // Between two tries to reach the machine's signaling, which fails at once while there is no network at all.
 const REROUTE_RETRY_MS = 1_000;
 
-// How long ICE has to notice that the old route is gone, before a route that still says it is connected is believed.
-const REROUTE_SETTLE_MS = 2_000;
+/*
+ * Between two questions over a new route. ICE keeps saying it is connected through a restart, also when no new route
+ * works, so only an answer from the machine counts.
+ */
+const REROUTE_ASK_MS = 500;
 
 const windowTurns = new CandidateTurns();
 
@@ -480,13 +483,19 @@ export function webRtcLink(options: WebRtcLinkOptions): LinkOpener {
         };
 
         const onIceState = (): void => {
-            const state = peer?.iceConnectionState;
-
-            if (state === 'disconnected') {
+            if (peer?.iceConnectionState === 'disconnected') {
                 findAnotherRoute();
-            } else if (reroute?.answered === true && (state === 'connected' || state === 'completed')) {
-                settleReroute();
             }
+        };
+
+        /* Asks until something comes back, which `onPiece` takes as the proof that the new route works. */
+        const tryRoute = (running: NonNullable<typeof reroute>): void => {
+            if (ended || reroute !== running) {
+                return;
+            }
+
+            sendFrame(directPingFrame('route'));
+            running.next = setTimeout(() => tryRoute(running), REROUTE_ASK_MS);
         };
 
         /* The machine's answer to a new set of routes. It has to come from the session that proved itself when the link opened. */
@@ -507,7 +516,7 @@ export function webRtcLink(options: WebRtcLinkOptions): LinkOpener {
             running.answered = true;
             lateAllowed = true;
             askForTurn();
-            running.next = setTimeout(onIceState, REROUTE_SETTLE_MS);
+            tryRoute(running);
         };
 
         const timeoutMs = options.timeoutMs ?? CONNECT_TIMEOUT_MS;
@@ -786,6 +795,12 @@ export function webRtcLink(options: WebRtcLinkOptions): LinkOpener {
             }
             // Every piece is a sign of life, so a connection busy with a large frame is never pinged.
             liveness?.heard();
+
+            // The machine let go of the old route before it answered, so this came over the new one.
+            if (reroute?.answered === true) {
+                settleReroute();
+            }
+
             if (data instanceof ArrayBuffer) {
                 const bytes = new Uint8Array(data);
                 if (isBinaryPiece(bytes)) {
