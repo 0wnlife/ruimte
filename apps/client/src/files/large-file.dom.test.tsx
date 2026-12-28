@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, expect, spyOn, test } from 'bun:test';
+import { afterEach, beforeEach, expect, jest, spyOn, test } from 'bun:test';
 import { act } from 'react';
 import { openFocusedFind } from '@/find/hosts';
 import { ConnectionProvider } from '@/workspace/ConnectionProvider';
@@ -9,6 +9,7 @@ import { FakeMachine } from '../../testing/fake-machine';
 import { openFakeWorkspace, type FakeWorkspace } from '../../testing/fake-workspace';
 import { servePartedFile, type PartedFile } from '../../testing/large-file';
 import { FileBody } from './FileBody';
+import { TYPING_PAUSE_MS } from './use-large-find';
 
 let machine: FakeMachine;
 let workspace: FakeWorkspace;
@@ -23,6 +24,7 @@ beforeEach(async () => {
 });
 
 afterEach(async () => {
+    jest.useRealTimers();
     await page.unmount();
     workspace.close();
 });
@@ -56,7 +58,12 @@ test('the machine searches the file, and stepping brings a match into view', asy
     page.host.querySelector<HTMLElement>('.file-code')!.focus();
     await act(async () => void openFocusedFind());
     drawn.mockRestore();
+
+    // The search waits for a pause in the typing, which is longer than `until` is sure to wait. The real clock is back before the answer, whose animation frame would stay behind on the fake one.
+    jest.useFakeTimers();
     await typeInto(page.host.querySelector<HTMLInputElement>('[data-find-bar] input')!, 'row 150000 ');
+    jest.advanceTimersByTime(TYPING_PAUSE_MS);
+    jest.useRealTimers();
 
     await until(() => page.host.querySelector('mark')?.textContent === 'row 150000 ');
     expect(page.host.querySelector('[data-find-bar]')!.textContent).toContain('1 / 1');

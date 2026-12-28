@@ -10,7 +10,7 @@ const MATCHES_MAX = 10_000;
 const QUERY_MAX_CHARS = 512;
 
 // A search goes through the whole file, so it waits until the typing pauses.
-const TYPING_PAUSE_MS = 250;
+export const TYPING_PAUSE_MS = 250;
 
 interface Search {
     key: string;
