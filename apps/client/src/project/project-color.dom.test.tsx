@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
+import type { ProjectSummary } from '@ruimte/contracts';
 import { act } from 'react';
 import { projectSettingsAsk } from '@/project/dialogs';
 import { useSettings } from '@/state/settings';
@@ -25,14 +26,17 @@ function glowColor(): string | undefined {
     return glow()?.style.getPropertyValue('--workspace-glow');
 }
 
-beforeEach(async () => {
-    machine = new FakeMachine();
-    machine.answer('project.save', ({ baseRev }) => ({ rev: baseRev + 1 }) as never);
-    workspace = await openFakeWorkspace(machine, { views: [] } as never, { activeViewId: null, views: {} } as never);
-    useSettings.setState({ projectGlow: true });
-    page = mount();
+async function open(summary: Partial<ProjectSummary> = {}): Promise<void> {
+    workspace = await openFakeWorkspace(machine, { views: [], ...summary } as never, { activeViewId: null, views: {} } as never, summary);
     await page.renderApp();
     await until(() => glow() !== null);
+}
+
+beforeEach(() => {
+    machine = new FakeMachine();
+    machine.answer('project.save', ({ baseRev }) => ({ rev: baseRev + 1 }) as never);
+    useSettings.setState({ projectGlow: true });
+    page = mount();
 });
 
 afterEach(async () => {
@@ -43,6 +47,7 @@ afterEach(async () => {
 
 describe('the color of a project', () => {
     test('picked in its settings, it is the color of the glow at once', async () => {
+        await open();
         expect(glowColor()).toBe('#000');
         await act(async () => projectSettingsAsk.set(true));
         await until(() => swatch('Red') !== null);
@@ -53,7 +58,18 @@ describe('the color of a project', () => {
         expect(document.querySelectorAll('[role="dialog"]')).toHaveLength(1);
     });
 
+    test('a project without one glows in the accent', async () => {
+        await open({ color: undefined });
+        expect(glowColor()).toBe('var(--accent)');
+    });
+
+    test('Chats has no glow', async () => {
+        await open({ name: 'Chats', scratch: true });
+        expect(glow()?.dataset.off).toBe('true');
+    });
+
     test('without the setting the glow is off', async () => {
+        await open();
         await act(async () => useSettings.setState({ projectGlow: false }));
         await until(() => glow()?.dataset.off === 'true');
         expect(glowColor()).toBe('');

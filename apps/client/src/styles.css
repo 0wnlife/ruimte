@@ -120,7 +120,7 @@
     --paper-neutral: #ececef;
     /* The band under the points no other point beats; ink at a low alpha, never the accent. */
     --chart-frontier: rgb(0 0 0 / 0.07);
-    /* The word beside the icon at the top of the sidebar, between the text and its muted tone. */
+    /* The word beside the icon in the title bar, between the text and its muted tone. */
     --wordmark: #52525e;
     /* The ten colors a drawing may name. The file holds the name, never the value, so a sketch
        reads in both themes and follows the accent when it asks for it. Ink, muted and accent are
@@ -984,6 +984,11 @@
 .conflict-editor .cm-line.cm-merge-conflict.cm-merge-open {
     box-shadow: inset 2px 0 0 var(--status-needs-you);
     background: color-mix(in srgb, var(--status-needs-you) 12%, transparent);
+}
+
+/* A lone cell's tabs scroll, so they give way before the project's name, down to a width that holds one tab and the buttons. */
+.workspace-toolbar > [data-top-row-slot] {
+    flex-basis: 160px;
 }
 
 /* The title bar over the sidebar opens, closes and is dragged with it, in the time of `.sliding-column`. */

@@ -20,7 +20,7 @@ import { TopRow } from '@/shell/TopRow';
 import { ViewHost } from '@/shell/ViewHost';
 import { useWorkspaceShortcuts } from '@/shell/workspace-shortcuts';
 import { Sidebar } from '@/sidebar/Sidebar';
-import { shownFolderOf, useProject } from '@/state/project';
+import { isScratchProject, shownFolderOf, useProject } from '@/state/project';
 import { setProjectAccent, useSettings } from '@/state/settings';
 import { useShownPanel, useUi } from '@/state/ui';
 import { auxWindowId } from '@/state/window-target';
@@ -87,8 +87,10 @@ export function WorkspaceShell({ workspace }: { workspace: Workspace }) {
         setProjectAccent(projectColor);
     }, [projectColor]);
     useEffect(() => () => setProjectAccent(null), []);
+    const scratch = useProject((state) => isScratchProject(state.current));
+    const showsGlow = useSettings((state) => state.projectGlow) && !scratch;
     // A project without a color glows in the accent.
-    const glow = useSettings((state) => state.projectGlow) ? (projectColor ?? 'var(--accent)') : null;
+    const glow = showsGlow ? (projectColor ?? 'var(--accent)') : null;
 
     return (
         <ChatHostProvider host={WORKSPACE_CHAT_HOST}>
@@ -104,7 +106,7 @@ export function WorkspaceShell({ workspace }: { workspace: Workspace }) {
                         sidebarOpen={sidebarOpen}
                         sidebar={
                             !aux && (
-                                <ErrorBoundary label={i18next.t('common:state.sidebarFailed')} className="h-full w-[248px] shrink-0 border-r border-border">
+                                <ErrorBoundary label={i18next.t('common:state.sidebarFailed')} className="h-full w-[248px] shrink-0">
                                     <Sidebar />
                                 </ErrorBoundary>
                             )

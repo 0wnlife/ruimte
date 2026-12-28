@@ -5,7 +5,7 @@ import { ArrowDownToLine, ChartNoAxesColumn, RotateCw, Search, Settings } from '
 import { useTranslation } from 'react-i18next';
 import { useCaptureAbility } from '@/capture/availability';
 import { CaptureButton } from '@/capture/CaptureButton';
-import { desktop, hasOverlayControls } from '@/desktop/bridge';
+import { desktop } from '@/desktop/bridge';
 import { LaunchChip } from '@/launches/LaunchChip';
 import { askMachineUpdateAgain, showsPendingRestart } from '@/machine-ui/machine-update';
 import { useBackgroundServiceState } from '@/machine-ui/use-background-service';
@@ -46,11 +46,10 @@ export function ShellRail() {
         <WorkspaceRail
             aria-label={t('rail.label')}
             className={clsx(
-                // Closes the title bar before the search button. An open panel has the rail's own line there, and window controls push the button below the bar.
+                // Closes the title bar before the search button. An open panel has the rail's own line there.
                 !planOpen &&
                     !panelOpen &&
-                    !hasOverlayControls() &&
-                    "relative before:absolute before:top-3.5 before:left-0 before:h-5 before:w-px before:bg-border before:content-['']"
+                    "relative before:absolute before:top-3.5 before:left-0 before:h-(--workspace-title-line) before:w-px before:bg-border before:content-['']"
             )}
         >
             <IconButton

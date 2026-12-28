@@ -109,7 +109,7 @@ export function connectPlatform(): void {
     });
 }
 
-/* Windows hides its menu bar, so the logo at the top of the sidebar opens the application menu. */
+/* Windows hides its menu bar, so the logo in the title bar opens the application menu. */
 export function hasLogoMenu(): boolean {
     return desktop()?.platform === 'win32';
 }

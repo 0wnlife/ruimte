@@ -91,8 +91,7 @@ export function ProjectMenu() {
     return (
         <>
             <ProjectSwitcher
-                // A lone cell's tabs share the row and scroll, so they give way first, not the project's name.
-                className="max-w-80 shrink-0"
+                className="max-w-80 min-w-0"
                 current={
                     current === null
                         ? null

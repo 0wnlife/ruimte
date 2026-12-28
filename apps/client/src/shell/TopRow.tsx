@@ -66,11 +66,13 @@ export function TopRow() {
                     </ErrorBoundary>
                 </>
             ) : (
-                <div className="flex shrink-0 items-center gap-1.5">
+                <>
                     {lead}
-                    <ProjectMenu />
-                    {dirty && <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-text-faint" />}
-                </div>
+                    <div className="flex min-w-0 shrink-8 items-center gap-1.5">
+                        <ProjectMenu />
+                        {dirty && <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-text-faint" />}
+                    </div>
+                </>
             )}
             {/* With tabs the dot sits on the tab in front. */}
             <span role="status" aria-live="polite" className="sr-only">
