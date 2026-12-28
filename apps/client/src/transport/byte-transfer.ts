@@ -2,6 +2,13 @@ import { formatBytes } from '@adecore/ui/format';
 import { blobTypeFor, BYTES_CHUNK_MAX, BYTES_READ_MAX_BYTES, CHAT_MODEL_MAX_BYTES, type ByteResource, type BytesReadPayload } from '@ruimte/contracts';
 import i18next from 'i18next';
 import type { BytesPiece } from '../transport-api/piece';
+import { PieceWindow } from './piece-window';
+
+// 4 MiB of pieces, which fills 300 Mbit/s to a machine 100 ms away.
+const MOST_IN_FLIGHT = 16;
+
+// Only another transfer waits behind these pieces, so they may wait for each other to keep the line full.
+const WAIT_MS = 300;
 
 // A renderer can hold a file as binary data without the editor's text, syntax tree and undo history.
 const PREVIEW_MAX_BYTES = 256 * 1024 * 1024;
@@ -88,8 +95,9 @@ async function readPieces(
     accept: AcceptPiece,
     signal?: AbortSignal
 ): Promise<boolean> {
-    // Three binary replies fit below the daemon's 1 MiB output gate. Base64 leaves room for only two.
-    const inFlight = first.binary ? 3 : 2;
+    // Three binary replies fit below the daemon's 1 MiB output gate. Base64 leaves room for only two. Pieces that yield are not held to that gate.
+    const start = first.binary ? 3 : 2;
+    const inFlight = new PieceWindow(start, first.yields ? MOST_IN_FLIGHT : start, WAIT_MS);
     const queue: Array<{ offset: number; piece: Promise<BytesPiece> }> = [];
     let offset = 0;
     let piece = first;
@@ -121,8 +129,13 @@ async function readPieces(
         signal?.throwIfAborted();
         const last = queue.at(-1);
         let next = last === undefined ? offset : last.offset + chunkBytes;
-        while (queue.length < inFlight && next < first.size) {
-            const pending = read({ resource, offset: next, length: chunkBytes });
+        while (queue.length < inFlight.size && next < first.size) {
+            const landed = inFlight.send();
+            const pending = read({ resource, offset: next, length: chunkBytes }).then((answer) => {
+                landed();
+
+                return answer;
+            });
             // A piece left behind by a failure or a restart may still reject, and nobody waits on it any more.
             pending.catch(() => undefined);
             queue.push({ offset: next, piece: pending });

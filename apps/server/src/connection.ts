@@ -56,8 +56,13 @@ export function connectionOpener(host: ConnectionHost): (channel: ClientChannel,
             send(frame: ServerFrame) {
                 gate.send(frame);
             },
+            repliesYield: channel.sendYielding !== undefined,
             sendBinary(frame: Uint8Array) {
-                gate.sendBinary(frame);
+                if (channel.sendYielding === undefined) {
+                    gate.sendBinary(frame);
+                } else {
+                    channel.sendYielding(frame);
+                }
             },
             bufferedAmount: () => channel.bufferedAmount(),
             onDrain(listener) {

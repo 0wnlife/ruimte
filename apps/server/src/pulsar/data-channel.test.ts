@@ -206,6 +206,50 @@ describe('directChannel', () => {
         ]);
     });
 
+    test('a reply that yields goes behind text and live frames, whole, and never holds terminal output at the gate', () => {
+        const raw = new FakeRawChannel();
+        const channel = directChannel(raw);
+        const gate = new OutputGate({
+            socket: { send: (data) => channel.send(data), getBufferedAmount: () => channel.bufferedAmount() },
+            screenOf: () => false,
+            share: channel.outputShare
+        });
+        channel.onDrain(() => gate.onDrain());
+        const replies = [1, 2, 3].map((fill) => new Uint8Array(DIRECT_BINARY_PIECE_BYTES * 8).fill(fill));
+        const live = new Uint8Array(100).fill(9);
+
+        for (const reply of replies) {
+            channel.sendYielding!(reply);
+        }
+
+        expect(channel.bufferedAmount()).toBe(raw.bufferedAmount);
+        channel.send(live);
+        gate.send({ type: 'event', event: 'session.output', payload: { sessionId: 's', data: 'typed' } });
+        const before = raw.sent.length;
+        raw.drainTo(0);
+        expect(raw.sent[before]).toBe(`=${outputFrame('s', 'typed')}`);
+
+        for (let i = 0; i < 40; i += 1) {
+            raw.drainTo(0);
+        }
+
+        const binary = new BinaryFrameAssembler();
+        const frames = raw.sent.flatMap((piece) => {
+            const result = typeof piece === 'string' ? null : binary.push(piece, Number.MAX_SAFE_INTEGER);
+
+            return result?.kind === 'frame' ? [result.frame] : [];
+        });
+        expect(frames).toEqual([replies[0]!, live, replies[1]!, replies[2]!]);
+    });
+
+    test('replies that yield count toward the backpressure limit', () => {
+        const raw = new FakeRawChannel();
+        const channel = directChannel(raw, 200_000);
+        channel.sendYielding!(new Uint8Array(150_000));
+        silenced(() => channel.sendYielding!(new Uint8Array(100_000)));
+        expect(raw.closeCalls).toBe(1);
+    });
+
     test('send answers the bytes of the whole frame, or 0 on a channel that is not open', () => {
         const raw = new FakeRawChannel();
         const channel = directChannel(raw);

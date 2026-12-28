@@ -262,6 +262,9 @@ const DIRECT_OUTPUT_SHARE: OutputShare = {
  * pieces (a live frame, a `bytes.read` reply) wait in a lane of their own and go only while no text
  * waits and the DataChannel holds no more than `BINARY_LANE_BYTES`, so a keyframe never sits in front
  * of a reply or terminal output. Every peer joins each kind with an assembler of its own, so they may interleave.
+ * A binary reply yields to all of that: it goes while both lanes are empty, whole, since a peer joins the
+ * pieces of every binary frame with one assembler. `bufferedAmount` leaves it out, or a download would hold
+ * terminal output back at the gate, but the backpressure limit counts it.
  *
  * The rest is shaped after Bun's socket, because the output gate reads it that way: `send` answers
  * the bytes of the whole frame once accepted for preparation or delivery and 0 when refused,
@@ -295,6 +298,10 @@ export function directChannel(
     let incomingChain: Promise<void> = Promise.resolve();
     const textLane: Array<{ piece: string | Uint8Array; bytes: number }> = [];
     const lane: Uint8Array[] = [];
+    const yielding: Uint8Array[][] = [];
+    let yieldingBytes = 0;
+    // The pieces left of the reply that is going out.
+    let leaving: Uint8Array[] = [];
     // `window` is the source a frame shares the stream's window with; null goes around the stream.
     const pendingText: Array<{ data: string; bytes: number; window: string | null; stateless: boolean }> = [];
     let lastWindow: string | null = null;
@@ -317,6 +324,9 @@ export function directChannel(
         pendingText.length = 0;
         textLane.length = 0;
         lane.length = 0;
+        yielding.length = 0;
+        leaving = [];
+        yieldingBytes = 0;
         pendingBytes = 0;
         laneBytes = 0;
         streamDeflater?.destroy();
@@ -341,16 +351,36 @@ export function directChannel(
         close();
     };
 
-    const pump = (): void => {
+    const pump = (yields = true): void => {
         try {
             while (!closed && textLane.length > 0 && raw.bufferedAmount <= TEXT_LANE_BYTES) {
                 const { piece, bytes } = textLane.shift()!;
                 laneBytes -= bytes;
                 raw.send(piece);
             }
-            while (!closed && textLane.length === 0 && !preparing && pendingText.length === 0 && lane.length > 0 && raw.bufferedAmount <= BINARY_LANE_BYTES) {
-                const piece = lane.shift()!;
-                laneBytes -= piece.byteLength;
+            while (!closed && textLane.length === 0 && !preparing && pendingText.length === 0 && raw.bufferedAmount <= BINARY_LANE_BYTES) {
+                if (leaving.length === 0 && lane.length > 0) {
+                    const piece = lane.shift()!;
+                    laneBytes -= piece.byteLength;
+                    raw.send(piece);
+                    continue;
+                }
+
+                if (!yields) {
+                    return;
+                }
+
+                if (leaving.length === 0) {
+                    leaving = yielding.shift() ?? [];
+                }
+
+                const piece = leaving.shift();
+
+                if (piece === undefined) {
+                    return;
+                }
+
+                yieldingBytes -= piece.byteLength;
                 raw.send(piece);
             }
         } catch (e) {
@@ -370,6 +400,20 @@ export function directChannel(
 
             listener();
         }
+    };
+
+    /* Whether `bytes` more fit the limit; a peer that is further behind than that is closed. */
+    const admits = (bytes: number): boolean => {
+        const queued = bufferedAmount() + yieldingBytes;
+
+        if (queued + Math.max(1, bytes) <= backpressureLimit) {
+            return true;
+        }
+
+        console.warn(`A direct channel closed with ${queued} bytes still queued for a client that does not keep up.`);
+        close();
+
+        return false;
     };
 
     const queueText = (data: string, bytes: number, deflated: Uint8Array | null): void => {
@@ -541,8 +585,10 @@ export function directChannel(
             return;
         }
 
-        pump();
+        // What waits at the gate goes before the next piece of a reply that yields.
+        pump(false);
         drained();
+        pump();
     });
     raw.onMessage((data) => {
         if (closed) {
@@ -668,10 +714,7 @@ export function directChannel(
                 return 0;
             }
             const bytes = typeof data === 'string' ? Buffer.byteLength(data) : data.byteLength;
-            const queued = bufferedAmount();
-            if (queued + Math.max(1, bytes) > backpressureLimit) {
-                console.warn(`A direct channel closed with ${queued} bytes still queued for a client that does not keep up.`);
-                close();
+            if (!admits(bytes)) {
                 return 0;
             }
             if (typeof data !== 'string') {
@@ -691,6 +734,20 @@ export function directChannel(
             // A throw here means half a frame may be out and the stream after it would not parse, so the channel goes.
             pump();
             return closed ? 0 : bytes;
+        },
+        sendYielding(data) {
+            if (closed || raw.readyState !== 'open' || !admits(data.byteLength)) {
+                return;
+            }
+
+            const pieces = splitBinaryFrame(data);
+            yielding.push(pieces);
+
+            for (const piece of pieces) {
+                yieldingBytes += piece.byteLength;
+            }
+
+            pump();
         },
         deflate(mode: DirectCompression = DIRECT_COMPRESSION) {
             compression = mode;
