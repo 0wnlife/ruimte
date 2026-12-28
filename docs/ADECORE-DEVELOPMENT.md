@@ -38,6 +38,8 @@ After a dependency change, run `bun install` in the repository whose manifest ch
 
 ## Taking a new ADE CORE release
 
+Remove the root `@pierre/trees` override when `@adecore/ui` ships with 1.5.0 or later. ADE CORE 0.90.0 pins 1.4.0, so without the override the client and UI disagree on the private members of `FileTree`. Check the client types again after removing it.
+
 ```sh
 bun run adecore:npm
 bun run adecore:bump 0.24.0
@@ -58,7 +60,7 @@ Commit `package.json`, the image manifest and `bun.lock` together. `@ruimte/exte
 
 The Vite client, the development daemon, the desktop bundler, the Pulsar development worker, the daemon compiler, the TypeScript checks and the Bun tests all use ADE CORE's `source` exports, so ADE CORE needs no build between changes. Vite keeps one instance of React, i18next, CodeMirror and Lezer when the library has its own dependencies installed. The linked composer and the app's dictation extensions must share the same CodeMirror classes.
 
-The source condition skips the React Compiler output in ADE CORE's `dist`. So the client compiles their `src` itself, linked or installed (`apps/client/react-compiler.ts`); the DOM tests do too, the unit run does not. `optimizeDeps.exclude` keeps Vite from pre-bundling them, and their sources are dependency-scan entries so the first start does not reload. The compiler runs on worker threads and caches under Vite's cache folder (`apps/client/react-compiler-vite.ts`, `react-compiler-cache.ts`); CI keeps that folder between runs.
+The source condition skips the React Compiler output in ADE CORE's `dist`. So the client compiles their `src` itself, linked or installed (`apps/client/react-compiler.ts`); the DOM tests do too, the unit run does not. `optimizeDeps.exclude` keeps Vite from pre-bundling them, and their sources are dependency-scan entries so the first start does not reload. Vite and the Bun DOM preload both use the native React Compiler through `oxc-transform-react`.
 
 The client, desktop and daemon release builders keep the source condition on purpose. npm-mode consumer checks bundle the TypeScript sources of the published packages, not their `dist`. ADE CORE CI builds the packages and runs `test:pack`, which checks the packed `dist` and source exports and their consumers. Pulsar's production deploy uses Wrangler's default conditions and the published default exports.
 
