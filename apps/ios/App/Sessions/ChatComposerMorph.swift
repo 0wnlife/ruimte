@@ -147,8 +147,8 @@ struct ChatComposerMorph<Draft: View, Prompt: View>: View {
             }
         }
         .clipShape(shape)
-        // Never interactive: that glass takes the taps on whatever part of the send button's menu opens over it.
-        .glassEffect(.regular, in: shape)
+        // Only the field answers a touch; a prompt card's own buttons do, so the card itself stays still.
+        .glassEffect(request == nil ? .regular.interactive() : .regular, in: shape)
         .onPreferenceChange(ChatPromptHeightKey.self) { measured in
             guard let measured, measured.requestID == request?.requestId, measured.height > 0 else { return }
             measuredRequestID = measured.requestID
