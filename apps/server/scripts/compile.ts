@@ -44,7 +44,8 @@ await mkdir(outDir, { recursive: true });
 
 const entries = [
     join(root, 'src', 'main.ts'),
-    // A worker is a module of its own in the binary; `src/fs/grep.ts` finds it at `./fs/grep-worker.ts`.
+    // A worker is a module of its own in the binary; `src/fs/grep.ts` finds it at `./fs/grep-worker.ts`, and `src/fs/find-in-file.ts` its own beside it.
+    join(root, 'src', 'fs', 'find-worker.ts'),
     join(root, 'src', 'fs', 'grep-worker.ts'),
     join(root, 'src', 'telemetry', 'watchdog-worker.ts')
 ];

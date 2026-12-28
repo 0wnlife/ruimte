@@ -10,7 +10,9 @@ import { browseDirectories, browseTarget } from '../fs/browse.ts';
 import { planByteWrite, publishBytes, type ByteWrite } from '../fs/byte-uploads.ts';
 import { createEntry, planCreate } from '../fs/create.ts';
 import { planDelete } from '../fs/delete.ts';
+import { findInFile } from '../fs/find-in-file.ts';
 import { grepFiles } from '../fs/grep.ts';
+import { indexLines } from '../fs/line-index.ts';
 import { listDirectory } from '../fs/list.ts';
 import { locateFile } from '../fs/locate.ts';
 import { readBytesWithin } from '../fs/read-bytes-within.ts';
@@ -116,6 +118,18 @@ function registerRequests(
             limit: payload.limit,
             policy: await machineHome.policy()
         });
+    });
+
+    dispatcher.register('fs.lineIndex', async (payload) => {
+        await machineHome.refuse(payload.path);
+
+        return indexLines(payload);
+    });
+
+    dispatcher.register('fs.findInFile', async (payload) => {
+        await machineHome.refuse(payload.path);
+
+        return findInFile(payload);
     });
 
     dispatcher.register('fs.locate', async (payload) => {

@@ -647,14 +647,14 @@
         display: block;
         position: relative;
         min-height: var(--code-line-height);
-        padding: 0 16px 0 64px;
+        padding: 0 16px 0 var(--file-gutter, 64px);
     }
     .file-code .line::before {
         counter-increment: line;
         content: counter(line);
         position: absolute;
         left: 0;
-        width: 48px;
+        width: calc(var(--file-gutter, 64px) - 16px);
         text-align: right;
         color: var(--text-faint);
         user-select: none;

@@ -207,6 +207,11 @@
             "frontmatter": "Frontmatter",
             "invalidFrontmatter": "The frontmatter is not valid YAML, so it shows as text."
         },
+        "large": {
+            "findFailed": "Could not search this file.",
+            "findSlow": "This search takes too long in this file.",
+            "lineCut": " … line continues"
+        },
         "edit": {
             "label": "Code file {{path}}",
             "readOnly": "Read only",

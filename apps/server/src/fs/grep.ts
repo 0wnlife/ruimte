@@ -18,7 +18,7 @@ const WORKER_URL = COMPILED ? './fs/grep-worker.ts' : new URL('./grep-worker.ts'
 // A word character as ripgrep's Unicode `\w` has it, which JavaScript's `\b` only knows for ASCII.
 const WORD = '[\\p{Alphabetic}\\p{M}\\p{Nd}\\p{Pc}\\p{Join_Control}]';
 
-interface GrepOptions {
+export interface GrepOptions {
     regex?: boolean;
     caseSensitive?: boolean;
     wholeWord?: boolean;
@@ -39,7 +39,7 @@ function invalidQuery(): GrepError {
 
 /* The query as a regular expression, whatever the person typed it as. Throws what the client shows
    when the pattern itself is the problem. */
-function toRegExp(query: string, options: GrepOptions): RegExp {
+export function toRegExp(query: string, options: GrepOptions): RegExp {
     const source = options.regex ? query : escapeRegExp(query);
     const caseFlag = options.caseSensitive ? '' : 'i';
     if (options.wholeWord) {

@@ -207,6 +207,11 @@
             "frontmatter": "Frontmatter",
             "invalidFrontmatter": "De frontmatter is geen geldige YAML en staat hier als tekst."
         },
+        "large": {
+            "findFailed": "Kon niet in dit bestand zoeken.",
+            "findSlow": "Deze zoekopdracht duurt te lang in dit bestand.",
+            "lineCut": " … regel loopt door"
+        },
         "edit": {
             "label": "Codebestand {{path}}",
             "readOnly": "Alleen lezen",

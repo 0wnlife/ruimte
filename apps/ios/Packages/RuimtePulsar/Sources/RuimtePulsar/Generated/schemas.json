@@ -51639,6 +51639,101 @@
       }
     }
   },
+  "request.fs.findInFile.payload": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+      "path": {
+        "type": "string",
+        "minLength": 1
+      },
+      "query": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 512
+      },
+      "regex": {
+        "type": "boolean"
+      },
+      "caseSensitive": {
+        "type": "boolean"
+      },
+      "wholeWord": {
+        "type": "boolean"
+      },
+      "offset": {
+        "type": "integer",
+        "minimum": 0,
+        "maximum": 9007199254740991
+      },
+      "limit": {
+        "type": "integer",
+        "exclusiveMinimum": 0,
+        "maximum": 2000
+      }
+    },
+    "required": [
+      "path",
+      "query",
+      "offset",
+      "limit"
+    ]
+  },
+  "request.fs.findInFile.result": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+      "size": {
+        "type": "integer",
+        "minimum": 0,
+        "maximum": 9007199254740991
+      },
+      "matches": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "properties": {
+            "line": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "column": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "length": {
+              "type": "integer",
+              "exclusiveMinimum": 0,
+              "maximum": 9007199254740991
+            }
+          },
+          "required": [
+            "line",
+            "column",
+            "length"
+          ]
+        }
+      },
+      "next": {
+        "type": "integer",
+        "minimum": 0,
+        "maximum": 9007199254740991
+      },
+      "breaks": {
+        "type": "integer",
+        "minimum": 0,
+        "maximum": 9007199254740991
+      }
+    },
+    "required": [
+      "size",
+      "matches",
+      "next",
+      "breaks"
+    ]
+  },
   "request.fs.grep.payload": {
     "$schema": "https://json-schema.org/draft/2020-12/schema",
     "type": "object",
@@ -51739,6 +51834,89 @@
       "matches",
       "files",
       "truncated"
+    ]
+  },
+  "request.fs.lineIndex.payload": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+      "path": {
+        "type": "string",
+        "minLength": 1
+      },
+      "offset": {
+        "type": "integer",
+        "minimum": 0,
+        "maximum": 9007199254740991
+      },
+      "mark": {
+        "type": "integer",
+        "minimum": 0,
+        "maximum": 9007199254740991
+      },
+      "stride": {
+        "type": "integer",
+        "minimum": 1024,
+        "maximum": 9007199254740991
+      },
+      "check": {
+        "type": "string",
+        "maxLength": 64
+      }
+    },
+    "required": [
+      "path",
+      "offset",
+      "mark",
+      "stride"
+    ]
+  },
+  "request.fs.lineIndex.result": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+      "size": {
+        "type": "integer",
+        "minimum": 0,
+        "maximum": 9007199254740991
+      },
+      "next": {
+        "type": "integer",
+        "minimum": 0,
+        "maximum": 9007199254740991
+      },
+      "breaks": {
+        "type": "integer",
+        "minimum": 0,
+        "maximum": 9007199254740991
+      },
+      "offsets": {
+        "type": "array",
+        "items": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        }
+      },
+      "lines": {
+        "type": "array",
+        "items": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        }
+      },
+      "check": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "size",
+      "next",
+      "breaks",
+      "offsets",
+      "lines",
+      "check"
     ]
   },
   "request.fs.list.payload": {

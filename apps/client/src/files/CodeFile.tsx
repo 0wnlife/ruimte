@@ -55,13 +55,13 @@ const CHUNK_LINES = 400;
 const LOOK_AHEAD = '600px';
 
 // How long the line a link asked for stays marked. Long enough to find it, short enough to forget.
-const FLASH_MS = 1600;
+export const FLASH_MS = 1600;
 
 /* Past this a file is plain text and read only: nobody reads a generated file for its colors, and the editor would color all of it. */
 const HIGHLIGHT_MAX_LINES = 20000;
 
 // The most the editor takes. Past `FS_READ_MAX_TEXT_BYTES` it draws without colors, and a save goes in pieces.
-const EDIT_MAX_BYTES = 8 * 1024 * 1024;
+export const EDIT_MAX_BYTES = 8 * 1024 * 1024;
 
 // Bytes per line past which a large file is minified or generated, which an editor stalls on whatever its size.
 const LONG_LINE_BYTES = 2000;

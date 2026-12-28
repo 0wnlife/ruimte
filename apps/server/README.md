@@ -548,7 +548,7 @@ The CLI runs in an empty folder under `$RUIMTE_HOME/editor-assist`, outside the 
 
 ## Files
 
-File requests (`fs.read`, `fs.write`, `fs.create`, `fs.rename`, `fs.delete`, `fs.grep`, `fs.locate`, `fs.list`, `fs.browse`, `bytes.read`) live in `src/fs`, archive requests (`archive.list`, `archive.extract`) in `src/archive`.
+File requests (`fs.read`, `fs.write`, `fs.create`, `fs.rename`, `fs.delete`, `fs.grep`, `fs.lineIndex`, `fs.findInFile`, `fs.locate`, `fs.list`, `fs.browse`, `bytes.read`) live in `src/fs`, archive requests (`archive.list`, `archive.extract`) in `src/archive`.
 
 - No file request reaches under `$RUIMTE_HOME`, by name or link, except the Chats project, worktrees, screenshots and attachments (`src/disk/machine-home.ts`); such a path answers `machine-state`.
 - `fs.write`, `fs.create`, `fs.rename`, `fs.delete` and `archive.extract` work only inside a project folder the client holds or a worktree the daemon made of its repository, compared on real paths (`outside-project`). `.ruimte` at its root is closed (`ruimte-state`) except `.ruimte/private/consoles`, and `.git` at any level.
@@ -556,6 +556,7 @@ File requests (`fs.read`, `fs.write`, `fs.create`, `fs.rename`, `fs.delete`, `fs
 - `fs.read` and `fs.write` refuse files over 2 MB. `fs.write` checks the mtime it read (`stale`) and never overwrites a non-text file.
 - `GET /fs/file?path=<absolute>&v=<mtime>-<size>` (`src/fs/file-route.ts`) serves images, video, sound, PDFs, GLB and USDZ models and large text files behind the socket's access rules. Text goes out as `text/plain`; responses carry `nosniff`, an immutable cache and `Range` support, and an SVG gets a policy that allows only its own styles.
 - `fs.grep` uses ripgrep when on PATH, else a JavaScript search.
+- A text file of any size opens read only in parts: `fs.lineIndex` counts its lines and marks where they start, `fs.findInFile` searches it, both 64 MB at a time, and the client reads the lines in sight with `bytes.read`.
 - `archive.list` reads zip, tar, tar.gz and gzip. It lists at most 10,000 entries (`truncated`), skips unsafe names (`unsafe` counts them) and devices, and unpacks at most 4 GiB of a compressed tar.
 - `bytes.read` with an `entry` hands out one archive entry up to 32 MiB.
 - `archive.extract` never overwrites (`exists`), never makes a link, and skips escaping names, entries under `.git` or `.ruimte` and unreadable ones (`skipped`). Inflation stops at 4 GiB per extract and at a 200 to 1 ratio past 8 MiB, counted on actual output (`src/disk/archive-limits.ts`).
