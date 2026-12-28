@@ -30,7 +30,7 @@ const ROWS: readonly (readonly (string | null)[])[] = [
 export function DatabaseTable() {
     return (
         <Stage
-            width={1040}
+            width={1088}
             height={440}
             label="The carts table of a MySQL connection, open as a view: columns id, user_id, items, total, saved_at and coupon, with NULL in faint text. The Databases panel at the right lists the connection shop and its tables."
         >

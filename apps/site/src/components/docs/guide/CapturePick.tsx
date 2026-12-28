@@ -12,14 +12,14 @@ import { Stage } from '../../film/Stage.tsx';
 const STEPS = [1800, 2400, 4200] as const;
 const NOTE = { x: 32, y: 190, w: 220, h: 150 };
 const BROWSER = { x: 280, y: 150, w: 360, h: 280 };
-// Where the canvas stands in the window, so the picker's mark lies over a node: the sidebar and the bar above it.
-const CANVAS = { x: 249, y: 47 };
+// Where the canvas stands in the window, so the picker's mark lies over a node: the rail, the sidebar and the bar above it.
+const CANVAS = { x: 297, y: 48 };
 
 /* The capture button in the rail opens the picker: point at the browser node, start recording, and the rail keeps the time. */
 export function CapturePick() {
     return (
         <Stage
-            width={960}
+            width={1008}
             height={520}
             label="The capture button in the rail opens the picker. The pointer marks the window, then a browser node on the canvas. A recording of the node starts, and the rail shows a red dot with the time."
         >
@@ -84,7 +84,7 @@ function CapturePickScene() {
                     {onNode ? (
                         <Mark x={CANVAS.x + BROWSER.x} y={CANVAS.y + BROWSER.y} w={BROWSER.w} h={BROWSER.h} label="Cart" />
                     ) : (
-                        <Mark x={0} y={0} w={960} h={520} label="This window" />
+                        <Mark x={0} y={0} w={1008} h={520} label="This window" />
                     )}
                     <div className="absolute top-14 left-1/2 flex w-[560px] -translate-x-1/2 flex-col gap-2 rounded-lg border border-border bg-surface-raised p-3 text-sm text-text shadow-float">
                         <div className="flex items-center gap-2">

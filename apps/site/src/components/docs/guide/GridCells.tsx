@@ -62,7 +62,7 @@ const CELLS: readonly { readonly id: Cell; readonly icon: SidebarRow['icon']; re
 export function GridCells() {
     return (
         <Stage
-            width={960}
+            width={1008}
             height={560}
             label="A window that shows one chat, then splits right for a terminal, then splits down again, until four views sit side by side in a grid: a chat, the dev server, a canvas and a file."
         >

@@ -2,7 +2,9 @@
 
 import { CheckCheck, Hash, MoreHorizontal, StickyNote, X } from 'lucide-react';
 import { AssistantText, Composer, ToolRow, UserBubble, WorkingRow } from '../../app/chat.tsx';
+import { PanelBar } from '../../app/chrome.tsx';
 import { PlanProgress, PlanSectionHeading, PlanStep } from '../../app/plan.tsx';
+import { IconButton } from '../../app/primitives.tsx';
 import { useTimeline } from '../../film/playback.ts';
 import { Stage } from '../../film/Stage.tsx';
 import { GuideWindow } from './parts.tsx';
@@ -14,7 +16,7 @@ const ITEMS = ['Add a carts table', 'Save the cart on every change', 'Restore th
 export function PlanBeside() {
     return (
         <Stage
-            width={1080}
+            width={1128}
             height={580}
             label="A chat with its plan open in the panel at the right. The agent checks off four steps one by one. The second step carries a note you left: also save on sign-out."
         >
@@ -38,11 +40,11 @@ function PlanScene() {
             selected="chat"
             sidePanel={
                 <aside className="flex w-[290px] shrink-0 flex-col">
-                    <div className="flex h-[47px] items-center gap-3 border-b border-border px-3 text-[13px] text-text-muted">
-                        <span className="grow font-medium">Saved carts</span>
-                        <MoreHorizontal size={16} />
-                        <X size={16} />
-                    </div>
+                    <PanelBar title="Saved carts">
+                        <span className="grow" />
+                        <IconButton icon={MoreHorizontal} size="sm" />
+                        <IconButton icon={X} size="sm" />
+                    </PanelBar>
                     <div className="space-y-1.5 border-b border-border px-4 py-3">
                         <div className="flex items-center gap-2 text-[15px] font-medium">
                             <CheckCheck size={16} className="text-text-muted" />

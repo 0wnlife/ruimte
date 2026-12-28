@@ -14,7 +14,7 @@ const STEPS = [1400, 2400, 2800, 4200] as const;
 export function DesignCard() {
     return (
         <Stage
-            width={960}
+            width={1008}
             height={640}
             label="An AI chat as a view. The message asks for a design with $design. The chat answers that a design agent works on it, and its card shows a preview of the page it wrote. When it is done, the card reads Done, 2 pages, with a menu of the pages, Keep as design and Open design."
         >

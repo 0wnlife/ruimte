@@ -67,45 +67,48 @@ const LINES = [
     { code: '}' }
 ];
 
-/* The Files panel from the rail beside a file in the editor. */
+/* The Files panel in the sidebar beside a file in the editor. */
 export function FilesEditor() {
     return (
         <Stage
             width={1040}
             height={540}
-            label="The Files panel at the right shows the project as a tree, with a filter above it. The file cart.ts is open in the editor, with line numbers and the status bar under it."
+            label="The Files panel at the left shows the project as a tree, with a filter above it. The file cart.ts is open in the editor, with line numbers and the status bar under it."
         >
             <GuideWindow
                 view={{ icon: FileText, name: 'cart.ts' }}
                 selected="cart"
-                panel="files"
-                sidePanel={
-                    <SidePanel
-                        title="Files"
-                        actions={
-                            <>
-                                <IconButton icon={FilePlus} size="sm" />
-                                <IconButton icon={FolderPlus} size="sm" />
-                                <IconButton icon={MoreHorizontal} size="sm" />
-                            </>
-                        }
-                    >
-                        <div className="flex shrink-0 px-2 pt-2">
-                            <Input icon={Search} className="min-w-0 grow" placeholder="Filter files" readOnly />
-                        </div>
-                        <div className="flex flex-col gap-px p-2">
-                            <TreeRow name=".ruimte" folder="closed" />
-                            <TreeRow name="src" folder="open" />
-                            <TreeRow name="cart.test.ts" depth={1} />
-                            <TreeRow name="cart.ts" depth={1} selected />
-                            <TreeRow name="db.ts" depth={1} />
-                            <TreeRow name="session.ts" depth={1} />
-                            <TreeRow name="package.json" />
-                            <TreeRow name="README.md" />
-                            <TreeRow name="tsconfig.json" />
-                        </div>
-                    </SidePanel>
-                }
+                pane={{
+                    kind: 'files',
+                    content: (
+                        <SidePanel
+                            pane
+                            title="Files"
+                            actions={
+                                <>
+                                    <IconButton icon={FilePlus} size="sm" />
+                                    <IconButton icon={FolderPlus} size="sm" />
+                                    <IconButton icon={MoreHorizontal} size="sm" />
+                                </>
+                            }
+                        >
+                            <div className="flex shrink-0 px-2 pt-2">
+                                <Input icon={Search} className="min-w-0 grow" placeholder="Filter files" readOnly />
+                            </div>
+                            <div className="flex flex-col gap-px p-2">
+                                <TreeRow name=".ruimte" folder="closed" />
+                                <TreeRow name="src" folder="open" />
+                                <TreeRow name="cart.test.ts" depth={1} />
+                                <TreeRow name="cart.ts" depth={1} selected />
+                                <TreeRow name="db.ts" depth={1} />
+                                <TreeRow name="session.ts" depth={1} />
+                                <TreeRow name="package.json" />
+                                <TreeRow name="README.md" />
+                                <TreeRow name="tsconfig.json" />
+                            </div>
+                        </SidePanel>
+                    )
+                }}
             >
                 <CodeView lines={LINES} symbol="restoreCart" caret="Ln 11, Col 45" />
             </GuideWindow>

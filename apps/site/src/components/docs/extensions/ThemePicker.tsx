@@ -23,7 +23,7 @@ const MIDNIGHT = {
 export function ThemedWindow() {
     return (
         <Scaled
-            width={960}
+            width={1008}
             height={540}
             label="A Ruimte window in the Midnight theme: the sidebar, the canvas and a note in deep blue instead of Ruimte's gray."
         >

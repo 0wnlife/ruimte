@@ -37,7 +37,7 @@ const TOOLS = [MousePointer2, Hand, Square, Diamond, Circle, MoveUpRight, Minus,
 export function DrawingView() {
     return (
         <Stage
-            width={1180}
+            width={1228}
             height={560}
             label="A drawing view named Orders flow. A hand-drawn phone, api and database with arrows between them, and the first call circled with cache this? beside it. At the bottom, the dock with the tools, the color and style, the zoom, and export, undo and redo."
         >

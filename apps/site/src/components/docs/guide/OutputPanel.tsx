@@ -25,7 +25,7 @@ const WEEK: readonly Item[] = [{ title: 'Cart page mockup', kind: PageIcon, sour
 export function OutputPanel() {
     return (
         <Stage
-            width={1040}
+            width={1088}
             height={480}
             label="The Output panel at the right. Under Today, a morning summary a routine wrote with 6 versions and a flame graph an agent made; under This week, a page mockup you saved. At the foot, how many items show and their size."
         >

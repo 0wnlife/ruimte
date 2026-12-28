@@ -86,7 +86,7 @@ const BODIES: Record<string, ReactNode> = {
 export function EmptyCanvas() {
     return (
         <Stage
-            width={1040}
+            width={1088}
             height={640}
             label="The empty canvas of a new project: dashed outlines of a chat, a terminal, a browser and a note. The chat says Pick an agent to start, above a Claude Code button; the terminal offers Claude Code under Or run."
         >

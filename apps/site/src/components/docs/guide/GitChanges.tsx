@@ -48,49 +48,52 @@ export function GitChanges() {
         <Stage
             width={1040}
             height={540}
-            label="The Git panel at the right: the branch saved-carts in its header, the changed files grouped as code and tests with the mark of the chat that changed each, and the commit box with its message field and Commit button. Beside it, the diff of cart.ts shows added and removed lines."
+            label="The Git panel at the left: the branch saved-carts in its header, the changed files grouped as code and tests with the mark of the chat that changed each, and the commit box with its message field and Commit button. Beside it, the diff of cart.ts shows added and removed lines."
         >
             <GuideWindow
                 view={{ icon: GitCompare, name: 'cart.ts' }}
                 selected="cart"
-                panel="git"
-                sidePanel={
-                    <SidePanel
-                        leading={
-                            <span className="flex h-6 min-w-0 items-center gap-1.5 rounded-md px-2 text-xs text-text-muted">
-                                <GitBranch size={12} strokeWidth={1.75} className="shrink-0" />
-                                <span className="truncate font-mono">saved-carts</span>
-                                <ChevronDown size={12} strokeWidth={1.75} className="shrink-0" />
-                            </span>
-                        }
-                        actions={<IconButton icon={MoreHorizontal} size="sm" />}
-                    >
-                        <div className="flex min-h-0 grow flex-col gap-px overflow-hidden p-2 pt-1">
-                            <SectionLabel className="px-2 pt-2 pb-1">Code</SectionLabel>
-                            <TreeRow name="cart.ts" selected trailing={<Changed by="carts" state="M" />} />
-                            <TreeRow name="session.ts" trailing={<Changed state="M" />} />
-                            <SectionLabel className="px-2 pt-3 pb-1">Tests</SectionLabel>
-                            <TreeRow name="cart.test.ts" trailing={<Changed by="tests" state="A" />} />
-                        </div>
-                        <div className="flex shrink-0 flex-col gap-2 p-2">
-                            <div className="flex flex-col rounded-lg border border-field-border bg-field bg-clip-padding">
-                                <div className="h-[72px] px-2.5 py-2 text-xs text-text-faint">Summary, then a blank line and the details</div>
-                                <div className="flex items-center gap-2 p-1.5">
-                                    <IconButton icon={Sparkles} size="sm" />
-                                    <span className="grow" />
-                                    <span className="flex">
-                                        <Button variant="primary" size="xs" className="rounded-r-none">
-                                            Commit
-                                        </Button>
-                                        <Button variant="primary" size="xs" className="rounded-l-none border-l border-white/20 px-1.5">
-                                            <ChevronDown size={12} strokeWidth={1.75} />
-                                        </Button>
-                                    </span>
+                pane={{
+                    kind: 'git',
+                    content: (
+                        <SidePanel
+                            pane
+                            leading={
+                                <span className="flex h-6 min-w-0 items-center gap-1.5 rounded-md px-2 text-xs text-text-muted">
+                                    <GitBranch size={12} strokeWidth={1.75} className="shrink-0" />
+                                    <span className="truncate font-mono">saved-carts</span>
+                                    <ChevronDown size={12} strokeWidth={1.75} className="shrink-0" />
+                                </span>
+                            }
+                            actions={<IconButton icon={MoreHorizontal} size="sm" />}
+                        >
+                            <div className="flex min-h-0 grow flex-col gap-px overflow-hidden p-2 pt-1">
+                                <SectionLabel className="px-2 pt-2 pb-1">Code</SectionLabel>
+                                <TreeRow name="cart.ts" selected trailing={<Changed by="carts" state="M" />} />
+                                <TreeRow name="session.ts" trailing={<Changed state="M" />} />
+                                <SectionLabel className="px-2 pt-3 pb-1">Tests</SectionLabel>
+                                <TreeRow name="cart.test.ts" trailing={<Changed by="tests" state="A" />} />
+                            </div>
+                            <div className="flex shrink-0 flex-col gap-2 p-2">
+                                <div className="flex flex-col rounded-lg border border-field-border bg-field bg-clip-padding">
+                                    <div className="h-[72px] px-2.5 py-2 text-xs text-text-faint">Summary, then a blank line and the details</div>
+                                    <div className="flex items-center gap-2 p-1.5">
+                                        <IconButton icon={Sparkles} size="sm" />
+                                        <span className="grow" />
+                                        <span className="flex">
+                                            <Button variant="primary" size="xs" className="rounded-r-none">
+                                                Commit
+                                            </Button>
+                                            <Button variant="primary" size="xs" className="rounded-l-none border-l border-white/20 px-1.5">
+                                                <ChevronDown size={12} strokeWidth={1.75} />
+                                            </Button>
+                                        </span>
+                                    </div>
                                 </div>
                             </div>
-                        </div>
-                    </SidePanel>
-                }
+                        </SidePanel>
+                    )
+                }}
             >
                 <div className="absolute inset-0 overflow-hidden bg-surface pt-2 font-mono text-[13px] leading-5">
                     {DIFF.map((line, index) => (
