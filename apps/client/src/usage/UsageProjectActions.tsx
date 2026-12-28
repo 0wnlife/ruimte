@@ -12,7 +12,7 @@ import { useServers } from '@/state/server';
 import { useEndpointConnection } from '@/transport/status';
 import { usageDialog } from '@/usage/dialog';
 
-/* A folder that is no project of this machine offers only its folder, and so does the project this window already shows. */
+/* A folder that is no project of this machine offers only its folder, and so does the project this window already shows. The Chats project names no folder a person reads. */
 export function UsageProjectActions({ endpointId, project }: { endpointId: string; project: UsageProject }) {
     const { t } = useTranslation(['usage', 'shell']);
     const { folder, projectId } = project;
@@ -20,6 +20,9 @@ export function UsageProjectActions({ endpointId, project }: { endpointId: strin
     const connected = useEndpointConnection(endpointId).status === 'open';
     const gone = useProjectList((s) =>
         s.projects.some((row) => row.endpointId === endpointId && row.summary.projectId === projectId && !row.summary.available)
+    );
+    const chats = useProjectList((s) =>
+        s.projects.some((row) => row.endpointId === endpointId && row.summary.projectId === projectId && row.summary.scratch === true)
     );
     const opens = projectId !== null && currentProjectKey() !== endpointKey(endpointId, projectId);
 
@@ -41,7 +44,7 @@ export function UsageProjectActions({ endpointId, project }: { endpointId: strin
                     <Icon icon={AppWindow} size={14} /> {t('shell:projectMenu.openInNewWindow')}
                 </Menu.Item>
             )}
-            <ProjectFolderActions endpointId={endpointId} folder={folder} platform={platform} connected={connected} />
+            {!chats && <ProjectFolderActions endpointId={endpointId} folder={folder} platform={platform} connected={connected} />}
         </>
     );
 }

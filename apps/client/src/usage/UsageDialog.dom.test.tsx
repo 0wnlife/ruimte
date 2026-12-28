@@ -3,12 +3,14 @@ import { useUsageStore } from '@adecore/agents-react/state';
 import type { UsageProject, UsageSummaryResult, UsageTotals } from '@ruimte/contracts';
 import { act } from 'react';
 import { LOCAL_ENDPOINT_ID } from '@/state/endpoints';
+import { useProjectList } from '@/state/project-list';
 import { usageDialog } from '@/usage/dialog';
 import { UsageDialog } from '@/usage/UsageDialog';
 import { chatScopeOf } from '@/workspace/chat-scope';
 import { clickOn, mount, until, type Mounted } from '../../testing/dom';
 import { installDesktop, menuItem, removeDesktop } from '../../testing/dom-helpers';
 import { connectFakeMachine, FakeMachine } from '../../testing/fake-machine';
+import { projectSummary } from '../../testing/project-fixtures';
 
 const TOTALS: UsageTotals = { calls: 1, input: 0, cacheRead: 0, cacheWrite: 0, cacheWrite1h: 0, output: 1_000, reasoning: 0 };
 
@@ -36,7 +38,7 @@ beforeEach(async () => {
         ...asked,
         buckets: [{ slot: asked.from, provider: 'claude', model: 'claude-opus-5-6', totals: TOTALS, costUsd: 20, cacheSavingsUsd: 0, sessions: 2 }],
         models: [{ provider: 'claude', model: 'claude-opus-5-6', totals: TOTALS, costUsd: 20, priceBasis: 'exact', pricedAs: null }],
-        projects: [project('garden', 'project-garden'), project('notes', null)],
+        projects: [project('garden', 'project-garden'), project('notes', null), project('Chats', 'project-chats')],
         sessions: 2,
         scan: { at: 0, files: 1, changedFiles: 0, durationMs: 0, running: false, failed: false },
         pricing: { source: 'snapshot', fetchedAt: null, models: 1 },
@@ -80,4 +82,12 @@ test('a folder that is no project offers no project to open', async () => {
     const items = await openMenuOf('notes');
     expect(items[0]).toStartWith('Reveal in ');
     expect(items.some((item) => item.startsWith('Open'))).toBe(false);
+});
+
+test('the Chats project wears its own icon and opens, but shows no folder', async () => {
+    const chats = { ...projectSummary('project-chats', 'Chats', '/work/Chats'), icon: { kind: 'lucide' as const, value: 'messages-square' }, scratch: true };
+    await act(async () => useProjectList.getState().setProjects(LOCAL_ENDPOINT_ID, [chats]));
+    const items = await openMenuOf('Chats');
+    expect(items).toEqual(['Open project', 'Open in new window']);
+    await until(() => document.querySelector('.lucide-messages-square') !== null);
 });
