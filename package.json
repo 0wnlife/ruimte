@@ -12,24 +12,24 @@
       "extensions/poc/*"
     ],
     "catalog": {
-      "@adecore/agent-contracts": "0.91.1",
-      "@adecore/agents": "0.91.1",
-      "@adecore/agents-react": "0.91.1",
-      "@adecore/charts": "0.91.1",
-      "@adecore/database": "0.91.1",
-      "@adecore/diagram": "0.91.1",
-      "@adecore/drawing": "0.91.1",
-      "@adecore/editor": "0.91.1",
-      "@adecore/editor-react": "0.91.1",
-      "@adecore/intelligent-ui": "0.91.1",
-      "@adecore/lsp": "0.91.1",
-      "@adecore/merge": "0.91.1",
-      "@adecore/plan": "0.91.1",
-      "@adecore/service": "0.91.1",
-      "@adecore/shell": "0.91.1",
-      "@adecore/terminal": "0.91.1",
-      "@adecore/ui": "0.91.1",
-      "@adecore/utils": "0.91.1"
+      "@adecore/agent-contracts": "0.91.2",
+      "@adecore/agents": "0.91.2",
+      "@adecore/agents-react": "0.91.2",
+      "@adecore/charts": "0.91.2",
+      "@adecore/database": "0.91.2",
+      "@adecore/diagram": "0.91.2",
+      "@adecore/drawing": "0.91.2",
+      "@adecore/editor": "0.91.2",
+      "@adecore/editor-react": "0.91.2",
+      "@adecore/intelligent-ui": "0.91.2",
+      "@adecore/lsp": "0.91.2",
+      "@adecore/merge": "0.91.2",
+      "@adecore/plan": "0.91.2",
+      "@adecore/service": "0.91.2",
+      "@adecore/shell": "0.91.2",
+      "@adecore/terminal": "0.91.2",
+      "@adecore/ui": "0.91.2",
+      "@adecore/utils": "0.91.2"
     }
   },
   "scripts": {
@@ -79,9 +79,6 @@
   "trustedDependencies": [
     "electron"
   ],
-  "overrides": {
-    "@pierre/trees": "1.5.0"
-  },
   "patchedDependencies": {
     "werift@0.27.0": "patches/werift@0.27.0.patch"
   }
