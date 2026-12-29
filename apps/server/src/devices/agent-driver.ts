@@ -237,8 +237,9 @@ export class DeviceDriver {
         return [...chatFolders(this.home, caller), ...this.tempFolders];
     }
 
-    find(reference: DeviceReference): Promise<DeviceInfo | null> {
-        return this.manager.find(reference);
+    /* With `place`, the key of the instance the caller's project lives in, a device there counts first. */
+    find(reference: DeviceReference, place: string | null = null): Promise<DeviceInfo | null> {
+        return this.manager.find(reference, place);
     }
 
     /* Read only, for an agent that tests what an app does on a low battery; only a phone has one of its own. */

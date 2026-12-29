@@ -305,7 +305,7 @@ async function checkNode(spec: NodeSpec, call: ServerActionCall, work: WorkPlace
         url: spec.url == null ? undefined : checkUrl(spec.url),
         path: spec.path == null ? undefined : await checkPath(work.folder, spec.path, work.fs),
         cwd: spec.cwd == null ? undefined : await checkWorkCwd(host, work, spec.cwd),
-        device: spec.device == null ? undefined : await machineDevice(host, spec.device),
+        device: spec.device == null ? undefined : await machineDevice(call.context, call.actor.id, spec.device),
         artifact: spec.artifact == null ? undefined : await checkArtifact(call, spec.artifact, spec.artifactVersion),
         routine: spec.routine == null ? undefined : await checkRoutine(call, spec.routine)
     };

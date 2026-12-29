@@ -8,6 +8,7 @@ import { ManualTimers } from '../computer/computer-test-helpers.ts';
 import { DeviceDriver } from '../devices/agent-driver.ts';
 import { CLAIM_IDLE_MS } from '../devices/device-claims.ts';
 import { nextTurn, OPEN_GATE, pngOf, ReadingBackend, RecordingBackend, SIMULATOR } from '../devices/device-test-helpers.ts';
+import { insideBackend } from '../devices/inside-devices.ts';
 import { DEVICE_READY_WAIT_MS, DeviceManager } from '../devices/manager.ts';
 import { FakeProjectFs } from '../testing/fake-project-fs.ts';
 import { deviceToolkit } from './device-tools.ts';
@@ -570,13 +571,6 @@ describe('the tools of a device', () => {
         expect(backend.actions).toHaveLength(2);
     });
 
-    test('hands no file of a project inside an environment to a device, whose path here is another file', async () => {
-        host = { ...host, projects: { ...host.projects, fsOf: () => new FakeProjectFs({ key: 'dev/box/one' }) } } as AgentHost;
-
-        expect((await run('device_install', { device: 'phone-1', path: 'build/Atlas.app' }))[0]).toStartWith('refused\tfiles-inside-environment\t');
-        expect(backend.actions).toEqual([]);
-    });
-
     test("takes a file from the chat's own folders and the system temp folder too", async () => {
         const temp = await mkdtemp(join(tmpdir(), 'ruimte-device-temp-'));
         try {
@@ -600,5 +594,73 @@ describe('the tools of a device', () => {
         } finally {
             await rm(temp, { recursive: true, force: true });
         }
+    });
+});
+
+describe('the devices of an agent whose project lives inside an environment', () => {
+    const INSIDE_FOLDER = '/workspaces/atlas';
+    const EMULATOR_INFO: DeviceInfo = { ...SIMULATOR, deviceId: 'Pixel_8', backendId: 'android', platform: 'android', name: 'Pixel 8', runtime: 'API 35' };
+    let fs: FakeProjectFs;
+    let insideBackendOf: RecordingBackend;
+    let machine: RecordingBackend;
+
+    function located(fsKey: string): AgentHost {
+        fs = new FakeProjectFs({ key: fsKey }).seed({ [`${INSIDE_FOLDER}/build/app-debug.apk`]: 'APK' });
+        insideBackendOf = new RecordingBackend(EMULATOR_INFO);
+        machine = new RecordingBackend({ ...EMULATOR_INFO, deviceId: 'Pixel_7', name: 'Pixel 7' });
+        const place = { key: 'dev/box', environment: 'dev', instance: 'box', title: 'Dev box', loginPath: '', cwd: INSIDE_FOLDER, roots: [INSIDE_FOLDER], fs };
+        const manager = new DeviceManager([machine], undefined, undefined, async () => [insideBackend(insideBackendOf, place)]);
+        return {
+            projects: {
+                locate: (id: string) => (id.startsWith('chat-') ? { projectId: 'p1', folder: INSIDE_FOLDER, canvasId: 'main' } : null),
+                read: async () => content(),
+                machineOfNode: () => null,
+                fsOf: () => fs
+            },
+            checkouts: { paths: async () => [] },
+            untrusted: { node: () => false, inFolder: () => false, fromPeer: () => false },
+            devices: driverWith([], { manager })
+        } as unknown as AgentHost;
+    }
+
+    test('lists the devices inside its instance first, marked with it, then the machine', async () => {
+        host = located('dev/box');
+        const lines = await run('device_list', {});
+        expect(lines).toHaveLength(2);
+        expect(lines[0]).toMatch(/^device\tinside-[0-9a-f]{12}:Pixel_8\tPixel 8\tandroid\tsimulator\tAPI 35\tbooted\tinside Dev box$/);
+        expect(lines[1]).toStartWith('device\tPixel_7\t');
+    });
+
+    test('never lists a device inside an instance its project does not live in', async () => {
+        host = located('dev/other');
+        expect((await run('device_list', {})).map((line) => line.split('\t')[1])).toEqual(['Pixel_7']);
+    });
+
+    test('installs on a device inside by the path inside, with no copy out', async () => {
+        host = located('dev/box');
+        const id = (await run('device_list', {}))[0]!.split('\t')[1]!;
+        const reads: string[] = [];
+        const read = fs.read.bind(fs);
+        fs.read = (path, options) => {
+            reads.push(path);
+            return read(path, options);
+        };
+
+        expect((await run('device_install', { device: id, path: 'build/app-debug.apk' }))[0]).toStartWith('done\tinstall\t');
+        expect(insideBackendOf.actions).toEqual([
+            { action: 'installApp', path: `${INSIDE_FOLDER}/build/app-debug.apk`, backendId: 'android', platform: 'android', deviceId: 'Pixel_8' }
+        ]);
+        expect(reads).toEqual([]);
+    });
+
+    test('a device of the machine still gets a copy out in the temporary folder of the machine, gone after', async () => {
+        host = located('dev/box');
+
+        await run('device_install', { device: 'Pixel_7', path: 'build/app-debug.apk' });
+
+        const [action] = machine.actions as Array<{ path: string }>;
+        expect(action!.path.startsWith(tmpdir())).toBe(true);
+        expect(action!.path).toEndWith('/app-debug.apk');
+        expect(await Bun.file(action!.path).exists()).toBe(false);
     });
 });

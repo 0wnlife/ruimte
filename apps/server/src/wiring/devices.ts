@@ -11,6 +11,7 @@ import { AndroidBackend } from '../devices/android.ts';
 import { DeviceControl } from '../devices/control.ts';
 import { DeviceWatch } from '../devices/device-watch.ts';
 import { createDeviceHelperLauncher } from '../devices/helper-source.ts';
+import { InsideDevices, type InsideDevicePlace } from '../devices/inside-devices.ts';
 import { createPhysicalBatteryReader, IosPhysicalBackend } from '../devices/ios-physical.ts';
 import { IosSimulatorBackend } from '../devices/ios-simulator.ts';
 import { DeviceManager } from '../devices/manager.ts';
@@ -20,7 +21,10 @@ import { adbScrcpyHost, ScrcpySource } from '../devices/scrcpy-source.ts';
 import { realCameraHost, SimulatorCamera, simctlWithEnv } from '../devices/simulator-camera.ts';
 import { createTreeLauncher, SimulatorTreeReader } from '../devices/simulator-tree.ts';
 import type { MachineHome } from '../disk/machine-home.ts';
+import type { Environments } from '../environments/environments.ts';
+import { locationKey } from '../environments/location.ts';
 import type { NodeLifecycle } from '../node-lifecycle.ts';
+import type { ProjectStore } from '../projects/project-store.ts';
 import { LiveStreamHub } from '../streams/live-stream.ts';
 import { VisualRenderer } from '../visuals/renderer.ts';
 import type { DaemonBundles } from './bundles.ts';
@@ -83,6 +87,50 @@ export interface DevicesBundle {
     deviceControl: DeviceControl;
     deviceWatch: DeviceWatch;
     deviceDriver: DeviceDriver;
+    /* The devices inside the instances of environments projects live in. */
+    insideDevices: InsideDevices;
+}
+
+/*
+ * The instances that are ready now and hold a project open here, each once, with the folders of its open projects:
+ * where their devices are looked for. Nothing here makes an instance ready, let alone starts one.
+ */
+export function readyInsidePlaces(environments: Environments, projects: Pick<ProjectStore, 'locatedProjects' | 'openProjectIds'>): InsideDevicePlace[] {
+    const open = new Set(projects.openProjectIds());
+    const places = new Map<string, InsideDevicePlace>();
+
+    for (const { projectId, location, folder } of projects.locatedProjects()) {
+        if (!open.has(projectId) || !environments.readyAt(location)) {
+            continue;
+        }
+
+        const lookup = environments.placeNow({ projectId, cwd: folder });
+
+        if (lookup.kind !== 'inside') {
+            continue;
+        }
+
+        const key = locationKey(location);
+        const known = places.get(key);
+
+        if (known !== undefined) {
+            places.set(key, { ...known, roots: [...known.roots, ...lookup.roots] });
+            continue;
+        }
+
+        places.set(key, {
+            key,
+            environment: location.environment,
+            instance: location.instance,
+            title: location.title,
+            loginPath: lookup.placement.path,
+            cwd: lookup.cwd,
+            roots: lookup.roots,
+            fs: environments.fsAt(location)
+        });
+    }
+
+    return [...places.values()];
 }
 
 export function wireDevices(
@@ -90,7 +138,8 @@ export function wireDevices(
     computer: ComputerUse,
     lifecycle: NodeLifecycle,
     machineHome: MachineHome,
-    seams: Pick<DaemonSeams, 'visualLauncher'>
+    seams: Pick<DaemonSeams, 'visualLauncher'>,
+    places: { environments: Environments; projects: Pick<ProjectStore, 'locatedProjects' | 'openProjectIds'> }
 ): DevicesBundle {
     const { config, compiled, sourceDir } = runtime;
     const liveStreams = new LiveStreamHub();
@@ -107,6 +156,9 @@ export function wireDevices(
     const android = new AndroidBackend({
         createSource: scrcpyServer.available ? (adb, serial) => new ScrcpySource(adbScrcpyHost(adb, serial), () => scrcpyServer.path()) : null
     });
+    // Looked for again once an instance got ready anew, so a guest that came back is asked with its new self.
+    const insideDevices = new InsideDevices({ places: () => readyInsidePlaces(places.environments, places.projects) });
+    places.environments.onReadyChange((key) => insideDevices.forget(key));
     const devices = new DeviceManager(
         process.platform === 'darwin'
             ? [
@@ -126,13 +178,26 @@ export function wireDevices(
               ? [android]
               : [],
         liveStreams,
-        (path) => machineHome.refuse(path)
+        (path) => machineHome.refuse(path),
+        () => insideDevices.backends()
     );
     const deviceControl = new DeviceControl();
     const deviceWatch = new DeviceWatch(devices);
     const deviceDriver = new DeviceDriver({ home: config.home, manager: devices, gate: deviceControl });
     deviceDriver.follow(lifecycle);
-    return { computer, liveStreams, browsers, browserPages, browserDriver, visualRenderer, devices, deviceControl, deviceWatch, deviceDriver };
+    return {
+        computer,
+        liveStreams,
+        browsers,
+        browserPages,
+        browserDriver,
+        visualRenderer,
+        devices,
+        deviceControl,
+        deviceWatch,
+        deviceDriver,
+        insideDevices
+    };
 }
 
 /* What an agent claims of a device and the renderer of visuals belong to no request; they go between the browsers and the devices. */

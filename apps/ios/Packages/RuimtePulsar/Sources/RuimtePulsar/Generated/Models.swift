@@ -14966,8 +14966,9 @@ public struct DeviceInfo: Codable, Sendable, Equatable {
     public let `state`: DeviceState
     public let `reason`: String?
     public let `capabilities`: DeviceCapabilities
+    public let `inside`: DeviceInfoInside?
 
-    public init(`deviceId`: String, `backendId`: String, `platform`: DevicePlatform, `kind`: DeviceKind, `name`: String, `runtime`: String, `state`: DeviceState, `reason`: String? = nil, `capabilities`: DeviceCapabilities) {
+    public init(`deviceId`: String, `backendId`: String, `platform`: DevicePlatform, `kind`: DeviceKind, `name`: String, `runtime`: String, `state`: DeviceState, `reason`: String? = nil, `capabilities`: DeviceCapabilities, `inside`: DeviceInfoInside? = nil) {
         self.`deviceId` = `deviceId`
         self.`backendId` = `backendId`
         self.`platform` = `platform`
@@ -14977,6 +14978,7 @@ public struct DeviceInfo: Codable, Sendable, Equatable {
         self.`state` = `state`
         self.`reason` = `reason`
         self.`capabilities` = `capabilities`
+        self.`inside` = `inside`
     }
 
     public init(from decoder: Decoder) throws {
@@ -14990,6 +14992,7 @@ public struct DeviceInfo: Codable, Sendable, Equatable {
         `state` = try container.decode(DeviceState.self, forKey: .`state`)
         `reason` = try container.decodeIfPresent(String.self, forKey: .`reason`)
         `capabilities` = try container.decode(DeviceCapabilities.self, forKey: .`capabilities`)
+        `inside` = try container.decodeIfPresent(DeviceInfoInside.self, forKey: .`inside`)
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -15003,6 +15006,7 @@ public struct DeviceInfo: Codable, Sendable, Equatable {
         try container.encode(`state`, forKey: .`state`)
         try container.encodeIfPresent(`reason`, forKey: .`reason`)
         try container.encode(`capabilities`, forKey: .`capabilities`)
+        try container.encodeIfPresent(`inside`, forKey: .`inside`)
     }
 
     private enum CodingKeys: String, CodingKey {
@@ -15015,6 +15019,7 @@ public struct DeviceInfo: Codable, Sendable, Equatable {
         case `state` = "state"
         case `reason` = "reason"
         case `capabilities` = "capabilities"
+        case `inside` = "inside"
     }
 }
 
@@ -15091,6 +15096,38 @@ public struct DeviceCapabilities: Codable, Sendable, Equatable {
     }
 }
 
+public struct DeviceInfoInside: Codable, Sendable, Equatable {
+    public let `environment`: String
+    public let `instance`: String
+    public let `title`: String
+
+    public init(`environment`: String, `instance`: String, `title`: String) {
+        self.`environment` = `environment`
+        self.`instance` = `instance`
+        self.`title` = `title`
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        `environment` = try container.decode(String.self, forKey: .`environment`)
+        `instance` = try container.decode(String.self, forKey: .`instance`)
+        `title` = try container.decode(String.self, forKey: .`title`)
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(`environment`, forKey: .`environment`)
+        try container.encode(`instance`, forKey: .`instance`)
+        try container.encode(`title`, forKey: .`title`)
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case `environment` = "environment"
+        case `instance` = "instance"
+        case `title` = "title"
+    }
+}
+
 public struct DeviceUnavailable: Codable, Sendable, Equatable {
     public let `platform`: DevicePlatform
     public let `code`: String
@@ -15133,9 +15170,10 @@ public struct DeviceOpenResult: Codable, Sendable, Equatable {
     public let `state`: DeviceState
     public let `reason`: String?
     public let `capabilities`: DeviceCapabilities
+    public let `inside`: DeviceOpenResultInside?
     public let `streamId`: String
 
-    public init(`deviceId`: String, `backendId`: String, `platform`: DevicePlatform, `kind`: DeviceKind, `name`: String, `runtime`: String, `state`: DeviceState, `reason`: String? = nil, `capabilities`: DeviceCapabilities, `streamId`: String) {
+    public init(`deviceId`: String, `backendId`: String, `platform`: DevicePlatform, `kind`: DeviceKind, `name`: String, `runtime`: String, `state`: DeviceState, `reason`: String? = nil, `capabilities`: DeviceCapabilities, `inside`: DeviceOpenResultInside? = nil, `streamId`: String) {
         self.`deviceId` = `deviceId`
         self.`backendId` = `backendId`
         self.`platform` = `platform`
@@ -15145,6 +15183,7 @@ public struct DeviceOpenResult: Codable, Sendable, Equatable {
         self.`state` = `state`
         self.`reason` = `reason`
         self.`capabilities` = `capabilities`
+        self.`inside` = `inside`
         self.`streamId` = `streamId`
     }
 
@@ -15159,6 +15198,7 @@ public struct DeviceOpenResult: Codable, Sendable, Equatable {
         `state` = try container.decode(DeviceState.self, forKey: .`state`)
         `reason` = try container.decodeIfPresent(String.self, forKey: .`reason`)
         `capabilities` = try container.decode(DeviceCapabilities.self, forKey: .`capabilities`)
+        `inside` = try container.decodeIfPresent(DeviceOpenResultInside.self, forKey: .`inside`)
         `streamId` = try container.decode(String.self, forKey: .`streamId`)
     }
 
@@ -15173,6 +15213,7 @@ public struct DeviceOpenResult: Codable, Sendable, Equatable {
         try container.encode(`state`, forKey: .`state`)
         try container.encodeIfPresent(`reason`, forKey: .`reason`)
         try container.encode(`capabilities`, forKey: .`capabilities`)
+        try container.encodeIfPresent(`inside`, forKey: .`inside`)
         try container.encode(`streamId`, forKey: .`streamId`)
     }
 
@@ -15186,7 +15227,40 @@ public struct DeviceOpenResult: Codable, Sendable, Equatable {
         case `state` = "state"
         case `reason` = "reason"
         case `capabilities` = "capabilities"
+        case `inside` = "inside"
         case `streamId` = "streamId"
+    }
+}
+
+public struct DeviceOpenResultInside: Codable, Sendable, Equatable {
+    public let `environment`: String
+    public let `instance`: String
+    public let `title`: String
+
+    public init(`environment`: String, `instance`: String, `title`: String) {
+        self.`environment` = `environment`
+        self.`instance` = `instance`
+        self.`title` = `title`
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        `environment` = try container.decode(String.self, forKey: .`environment`)
+        `instance` = try container.decode(String.self, forKey: .`instance`)
+        `title` = try container.decode(String.self, forKey: .`title`)
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(`environment`, forKey: .`environment`)
+        try container.encode(`instance`, forKey: .`instance`)
+        try container.encode(`title`, forKey: .`title`)
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case `environment` = "environment"
+        case `instance` = "instance"
+        case `title` = "title"
     }
 }
 

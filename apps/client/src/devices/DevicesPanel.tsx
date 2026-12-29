@@ -47,7 +47,13 @@ function displayRuntime(device: Pick<DeviceInfo, 'platform' | 'runtime'>): strin
     return device.platform === 'ios' ? device.runtime.replace(/^iOS\s+/i, '') : device.runtime;
 }
 
+/* A device inside an environment is grouped apart, its group named with the environment it lives in. */
 function groupTitle(device: DeviceInfo, active: boolean): string {
+    const title = kindTitle(device, active);
+    return device.inside === undefined ? title : i18next.t('panels:devices.group.inside', { group: title, environment: device.inside.title });
+}
+
+function kindTitle(device: DeviceInfo, active: boolean): string {
     if (active) {
         return device.platform === 'ios' ? i18next.t('panels:devices.group.runningIos') : i18next.t('panels:devices.group.runningAndroid');
     }
@@ -61,7 +67,8 @@ function groupDevices(devices: DeviceInfo[]): DeviceGroup[] {
     const groups = new Map<string, DeviceGroup>();
     for (const device of devices) {
         const active = device.kind === 'simulator' && device.state === 'booted';
-        const key = `${active ? 'active' : 'available'}:${device.platform}:${device.kind}`;
+        const place = device.inside === undefined ? '' : `:${device.inside.environment}/${device.inside.instance}`;
+        const key = `${active ? 'active' : 'available'}:${device.platform}:${device.kind}${place}`;
         const group = groups.get(key) ?? {
             key,
             title: groupTitle(device, active),

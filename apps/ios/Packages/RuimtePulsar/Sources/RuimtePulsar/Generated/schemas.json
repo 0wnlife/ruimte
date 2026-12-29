@@ -38941,6 +38941,31 @@
           "input",
           "screenshot"
         ]
+      },
+      "inside": {
+        "type": "object",
+        "properties": {
+          "environment": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256
+          },
+          "instance": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256
+          },
+          "title": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256
+          }
+        },
+        "required": [
+          "environment",
+          "instance",
+          "title"
+        ]
       }
     },
     "required": [
@@ -39770,6 +39795,31 @@
                 "input",
                 "screenshot"
               ]
+            },
+            "inside": {
+              "type": "object",
+              "properties": {
+                "environment": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 256
+                },
+                "instance": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 256
+                },
+                "title": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 256
+                }
+              },
+              "required": [
+                "environment",
+                "instance",
+                "title"
+              ]
             }
           },
           "required": [
@@ -39972,6 +40022,31 @@
           "stream",
           "input",
           "screenshot"
+        ]
+      },
+      "inside": {
+        "type": "object",
+        "properties": {
+          "environment": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256
+          },
+          "instance": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256
+          },
+          "title": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256
+          }
+        },
+        "required": [
+          "environment",
+          "instance",
+          "title"
         ]
       },
       "streamId": {
@@ -40355,6 +40430,31 @@
           "stream",
           "input",
           "screenshot"
+        ]
+      },
+      "inside": {
+        "type": "object",
+        "properties": {
+          "environment": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256
+          },
+          "instance": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256
+          },
+          "title": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256
+          }
+        },
+        "required": [
+          "environment",
+          "instance",
+          "title"
         ]
       }
     },

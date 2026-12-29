@@ -71,6 +71,13 @@ export const DeviceReferenceSchema = z.object({
     runtime: z.string().min(1).max(256)
 });
 
+export const DeviceInsideSchema = z.object({
+    environment: z.string().min(1).max(256),
+    instance: z.string().min(1).max(256),
+    // The environment's title, for what a person reads.
+    title: z.string().min(1).max(256)
+});
+
 export const DeviceInfoSchema = z.object({
     deviceId: DeviceIdSchema,
     backendId: DeviceBackendIdSchema,
@@ -78,7 +85,12 @@ export const DeviceInfoSchema = z.object({
     state: DeviceStateSchema,
     /* Why a device is in its state when that takes the person to act, such as `unauthorized` for a phone that has not allowed debugging yet. */
     reason: z.string().min(1).max(64).optional(),
-    capabilities: DeviceCapabilitiesSchema
+    capabilities: DeviceCapabilitiesSchema,
+    /*
+     * The instance of an environment the device lives in, reached through the SDK there; absent for a device of the
+     * machine itself. Its ids are the machine's own for it, so they never equal a device of the machine.
+     */
+    inside: DeviceInsideSchema.optional()
 });
 
 export const DeviceUnavailableSchema = z.object({
@@ -406,6 +418,7 @@ export function devicePermissions(device: Pick<DeviceInfo, 'capabilities'>): Dev
 }
 
 export type DeviceInfo = z.infer<typeof DeviceInfoSchema>;
+export type DeviceInside = z.infer<typeof DeviceInsideSchema>;
 export type DeviceButton = z.infer<typeof DeviceButtonSchema>;
 export type DeviceTool = z.infer<typeof DeviceToolSchema>;
 export type DeviceUnavailable = z.infer<typeof DeviceUnavailableSchema>;

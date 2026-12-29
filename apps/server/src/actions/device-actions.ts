@@ -4,10 +4,11 @@ import type { ActionHandlers, ActionInput } from '@ruimte/actions';
 import { deviceButtons, deviceReferenceOf, isCanvasView, type DeviceInfo, type DeviceReference } from '@ruimte/contracts';
 import { field, orNote, type AgentHost } from '../agent-calls/host.ts';
 import { checkDevicePath } from '../agent-calls/project-paths.ts';
-import { callerFilesOf } from '../agent-calls/project-place.ts';
+import { callerFilesOf, onProjectFs } from '../agent-calls/project-place.ts';
 import { refuseOtherMachine } from '../canvas/remote-node.ts';
 import type { DeviceActionBody } from '../devices/agent-driver.ts';
 import type { DeviceDriveHost } from '../devices/agent-host.ts';
+import { copyOutForDevice, type CopiedOut } from '../devices/inside-files.ts';
 import type { ServerActionContext } from './context.ts';
 
 const NO_DEVICES = 'This machine has no simulator, emulator or phone right now; the person brings one';
@@ -25,13 +26,41 @@ function driverOf(host: AgentHost): DeviceDriveHost {
     return host.devices;
 }
 
-/* One device of this machine as device list prints it, by the id every other device action takes. */
-export function machineDeviceLine(device: Pick<DeviceInfo, 'deviceId' | 'name' | 'platform' | 'kind' | 'runtime' | 'state'>): string {
-    return `device\t${device.deviceId}\t${field(device.name)}\t${device.platform}\t${device.kind}\t${field(device.runtime)}\t${device.state}`;
+/* One device of this machine as device list prints it, by the id every other device action takes; one inside an environment says which. */
+export function machineDeviceLine(
+    device: Pick<DeviceInfo, 'deviceId' | 'name' | 'platform' | 'kind' | 'runtime' | 'state'> & { inside?: string | { title: string } }
+): string {
+    const inside = typeof device.inside === 'string' ? device.inside : device.inside?.title;
+    return `device\t${device.deviceId}\t${field(device.name)}\t${device.platform}\t${device.kind}\t${field(device.runtime)}\t${device.state}${inside === undefined ? '' : `\tinside ${field(inside)}`}`;
 }
 
-async function listedDevice(driver: DeviceDriveHost, deviceId: string): Promise<DeviceInfo> {
-    const devices = await driver.list();
+/* The key of the instance of an environment a device lives in; null for one of the machine. */
+function placeOfDevice(device: DeviceInfo): string | null {
+    // The `key` of that instance's file system, `<environment>/<instance>`.
+    return device.inside === undefined ? null : `${device.inside.environment}/${device.inside.instance}`;
+}
+
+/* The instance the caller's effective project lives in (`callerFilesOf`); null on the machine or while it cannot be told. */
+function callerPlace({ host, place }: ServerActionContext, caller: string): string | null {
+    try {
+        const key = callerFilesOf(host.projects, caller, place).fs.key;
+        return key === 'machine' ? null : key;
+    } catch {
+        return null;
+    }
+}
+
+/*
+ * The devices an agent reaches: the machine's, and those inside the instance its project lives in, which come first.
+ * A device inside another instance is not one of its devices.
+ */
+function devicesFor(devices: readonly DeviceInfo[], place: string | null): DeviceInfo[] {
+    const visible = devices.filter((device) => device.inside === undefined || placeOfDevice(device) === place);
+    return [...visible.filter((device) => device.inside !== undefined), ...visible.filter((device) => device.inside === undefined)];
+}
+
+async function listedDevice(driver: DeviceDriveHost, deviceId: string, place: string | null): Promise<DeviceInfo> {
+    const devices = devicesFor(await driver.list(), place);
     const device = devices.find((candidate) => candidate.deviceId === deviceId);
 
     if (!device) {
@@ -71,16 +100,16 @@ async function targetOf({ host, place }: ServerActionContext, caller: string, id
             throw new ToolRefusal('no-device', `${id} points at no device yet; a person picks one on the node`);
         }
 
-        return { reference: node.device, device: await driver.find(node.device) };
+        return { reference: node.device, device: await driver.find(node.device, callerPlace({ host, place }, caller)) };
     }
 
     const view = content.views.find((candidate) => candidate.id === id);
 
     if (view?.kind === 'device') {
-        return { reference: view.device, device: await driver.find(view.device) };
+        return { reference: view.device, device: await driver.find(view.device, callerPlace({ host, place }, caller)) };
     }
 
-    const device = await listedDevice(driver, id);
+    const device = await listedDevice(driver, id, callerPlace({ host, place }, caller));
 
     return { reference: deviceReferenceOf(device), device };
 }
@@ -124,23 +153,45 @@ async function bootedDevice(context: ServerActionContext, caller: string, id: st
 }
 
 /* The device a new device node shows, by the id device list gives it, as the node keeps it. */
-export async function machineDevice(host: AgentHost, deviceId: string): Promise<DeviceReference> {
-    return deviceReferenceOf(await listedDevice(driverOf(host), deviceId));
+export async function machineDevice(context: ServerActionContext, caller: string, deviceId: string): Promise<DeviceReference> {
+    return deviceReferenceOf(await listedDevice(driverOf(context.host), deviceId, callerPlace(context, caller)));
 }
 
 /*
- * A path an agent hands a device: inside the project folder, one of its worktrees, the caller's own chat folders or the
- * system's temporary ones. A device runs on the machine, so a path inside an environment names no file it can take.
+ * Paths an agent hands a device: inside the project folder, one of its worktrees, the caller's own chat folders or the
+ * system's temporary ones. A device of the machine reads its disk, so for a project inside an environment each path is
+ * judged there and copied out to a temporary folder of the machine first (`copyOutForDevice`), which `act` reads and
+ * which goes once it is done. A device inside that instance reads there, so the path judged there goes as it is.
  */
-async function devicePath({ host, place }: ServerActionContext, caller: string, path: string): Promise<string> {
-    if (callerFilesOf(host.projects, caller, place).fs.key !== 'machine') {
-        throw new ToolRefusal(
-            'files-inside-environment',
-            `${path} is a file inside the environment your project lives in, and Ruimte hands no file from there to a device yet`
-        );
+async function withDevicePaths<T>(
+    { host, place }: ServerActionContext,
+    caller: string,
+    device: DeviceInfo,
+    paths: readonly string[],
+    act: (checked: string[]) => Promise<T>
+): Promise<T> {
+    const files = callerFilesOf(host.projects, caller, place);
+    const worktreePaths = (folder: string): Promise<string[]> => host.checkouts.paths(folder);
+    const inside = placeOfDevice(device);
+    if (inside !== null) {
+        if (files.fs.key !== inside) {
+            throw new ToolRefusal('device-elsewhere', `${device.name} lives inside ${device.inside!.title}, and takes files only from a project there`);
+        }
+        return await act(await Promise.all(paths.map((path) => onProjectFs(files.fs, () => checkDevicePath(files.folder, path, worktreePaths, [], files.fs)))));
     }
-
-    return await checkDevicePath(place.folder, path, (folder) => host.checkouts.paths(folder), driverOf(host).pathFolders(caller));
+    if (files.fs.key === 'machine') {
+        return await act(await Promise.all(paths.map((path) => checkDevicePath(files.folder, path, worktreePaths, driverOf(host).pathFolders(caller)))));
+    }
+    const copies: CopiedOut[] = [];
+    try {
+        for (const path of paths) {
+            const real = await onProjectFs(files.fs, () => checkDevicePath(files.folder, path, worktreePaths, [], files.fs));
+            copies.push(await copyOutForDevice(files.fs, real));
+        }
+        return await act(copies.map((copy) => copy.path));
+    } finally {
+        await Promise.all(copies.map((copy) => copy.remove()));
+    }
 }
 
 /* What device set asks for, one action per thing it changes, in the order a person would set them. */
@@ -179,11 +230,19 @@ function setBodies(input: ActionInput<'device.set'>): DeviceActionBody[] {
 }
 
 export const deviceActions: ActionHandlers<ServerActionContext> = {
-    'device.list': async (_input, { context }) => {
-        const devices = await driverOf(context.host).list();
+    'device.list': async (_input, { actor, context }) => {
+        const devices = devicesFor(await driverOf(context.host).list(), callerPlace(context, actor.id));
         return {
             output: {
-                devices: devices.map(({ deviceId, platform, kind, name, runtime, state }) => ({ deviceId, platform, kind, name, runtime, state }))
+                devices: devices.map(({ deviceId, platform, kind, name, runtime, state, inside }) => ({
+                    deviceId,
+                    platform,
+                    kind,
+                    name,
+                    runtime,
+                    state,
+                    ...(inside === undefined ? {} : { inside: inside.title })
+                }))
             }
         };
     },
@@ -358,14 +417,16 @@ export const deviceActions: ActionHandlers<ServerActionContext> = {
     },
     'device.install': async ({ nodeId, path }, { actor, context }) => {
         const device = await bootedDevice(context, actor.id, nodeId);
-        const checked = await devicePath(context, actor.id, path);
-        await driverOf(context.host).act(actor.id, device, 'install', [{ action: 'installApp', path: checked }]);
+        await withDevicePaths(context, actor.id, device, [path], ([checked]) =>
+            driverOf(context.host).act(actor.id, device, 'install', [{ action: 'installApp', path: checked! }])
+        );
         return { output: { nodeId, device: device.name } };
     },
     'device.media': async ({ nodeId, paths }, { actor, context }) => {
         const device = await bootedDevice(context, actor.id, nodeId);
-        const checked = await Promise.all(paths.map((path) => devicePath(context, actor.id, path)));
-        await driverOf(context.host).act(actor.id, device, 'media', [{ action: 'addMedia', paths: checked }]);
+        await withDevicePaths(context, actor.id, device, paths, (checked) =>
+            driverOf(context.host).act(actor.id, device, 'media', [{ action: 'addMedia', paths: checked }])
+        );
         return { output: { nodeId, device: device.name } };
     },
     'device.terminate': async ({ nodeId, app }, { actor, context }) => {

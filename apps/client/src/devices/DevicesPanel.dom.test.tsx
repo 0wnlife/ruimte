@@ -77,3 +77,24 @@ describe('a row of the devices panel', () => {
         expect(rowOf(changing.name).querySelector('.animate-spin')).not.toBeNull();
     });
 });
+
+describe('the devices inside an environment', () => {
+    test('stand in a group of their own, named with the environment, beside the devices of the machine', async () => {
+        const inside: DeviceInfo = {
+            ...FAKE_EMULATOR,
+            state: 'shutdown',
+            deviceId: 'inside-74b9d00cd9f9:Pixel_8',
+            backendId: 'android-inside-74b9d00cd9f9',
+            name: 'Pixel 8 inside',
+            inside: { environment: 'dev', instance: 'box', title: 'Dev box' },
+            capabilities: { ...FAKE_EMULATOR.capabilities, stream: false }
+        };
+        await showPanel([{ ...FAKE_EMULATOR, state: 'shutdown' }, inside]);
+        expect(document.body.textContent).toContain('Android emulators in Dev box');
+        expect(rowOf(inside.name)).not.toBeNull();
+
+        await clickOn(rowOf(inside.name).querySelector<HTMLElement>('button[aria-label="Start device"]')!);
+        await until(() => machine.requests('device.boot').length === 1);
+        expect(machine.requests('device.boot')[0]).toMatchObject({ backendId: inside.backendId, deviceId: inside.deviceId });
+    });
+});

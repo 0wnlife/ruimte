@@ -196,6 +196,18 @@ function apiLevelOf(config: Record<string, string>): string | null {
     return null;
 }
 
+/* An AVD from its pointer file (`<name>.ini`) and the `config.ini` of its folder, empty when that could not be read. */
+export function avdInfoOf(name: string, pointerText: string, configText: string): AvdInfo {
+    const pointer = parseIni(pointerText);
+    const config = parseIni(configText);
+    return {
+        name,
+        displayName: config['avd.ini.displayname'] || name.replaceAll('_', ' '),
+        apiLevel: apiLevelOf(config) ?? apiLevelOf(pointer),
+        foldable: config['hw.sensor.hinge'] === 'yes'
+    };
+}
+
 export async function readAvdFolder(avdHome: string): Promise<AvdInfo[]> {
     let entries: string[];
     try {
@@ -209,15 +221,10 @@ export async function readAvdFolder(avdHome: string): Promise<AvdInfo[]> {
             .map(async (entry): Promise<AvdInfo | null> => {
                 const name = entry.slice(0, -'.ini'.length);
                 try {
-                    const pointer = parseIni(await readFile(join(avdHome, entry), 'utf8'));
+                    const pointerText = await readFile(join(avdHome, entry), 'utf8');
+                    const pointer = parseIni(pointerText);
                     const folder = pointer.path && isAbsolute(pointer.path) ? pointer.path : join(avdHome, `${name}.avd`);
-                    const config = parseIni(await readFile(join(folder, 'config.ini'), 'utf8').catch(() => ''));
-                    return {
-                        name,
-                        displayName: config['avd.ini.displayname'] || name.replaceAll('_', ' '),
-                        apiLevel: apiLevelOf(config) ?? apiLevelOf(pointer),
-                        foldable: config['hw.sensor.hinge'] === 'yes'
-                    };
+                    return avdInfoOf(name, pointerText, await readFile(join(folder, 'config.ini'), 'utf8').catch(() => ''));
                 } catch {
                     return null;
                 }
