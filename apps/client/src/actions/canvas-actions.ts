@@ -12,6 +12,7 @@ import {
     nodeColorOf,
     nodeColorPatch,
     type ProjectNode,
+    type ProjectView,
     type ProviderInfo,
     nodeChats
 } from '@ruimte/contracts';
@@ -70,6 +71,11 @@ function nodeToName(stores: WorkspaceStores, viewId: string, nodeId: string): Pr
 
 /* Enough for the first words of a text, which has no size until it holds some. */
 const TEXT_ROOM = { w: 240, h: 48 };
+
+/* Where a chat or terminal gets a folder of its own: in Chats, on a main canvas itself. Undefined on any other canvas. */
+function homeFolderOn(view: ProjectView, stores: WorkspaceStores): string | undefined {
+    return isGroundView(view) ? stores.project.getState().current?.folder : undefined;
+}
 
 function addNodeInFreeSpace(canvas: CanvasState, around: readonly Rect[], kind: NodeKind, options: AddNodeOptions): string | null {
     const visible = isMeasured(canvas.viewport) ? visibleRect(canvas.camera, canvas.viewport) : undefined;
@@ -246,7 +252,7 @@ export function canvasActions(stores: WorkspaceStores, reach: CanvasReach): Acti
                     ? { artifact: { id: artifact, ...(artifactVersion == null ? {} : { version: artifactVersion }) } }
                     : {}),
                 ...(kind === 'routine' && routine != null ? { routine } : {}),
-                ...(isGroundView(view) && (kind === 'chat' || kind === 'terminal') ? { homeFolder: stores.project.getState().current?.folder } : {})
+                ...(kind === 'chat' || kind === 'terminal' ? { homeFolder: homeFolderOn(view, stores) } : {})
             };
             const nodeId = at === null ? addNodeInFreeSpace(canvas, around(viewId), kind, options) : canvas.addNode(kind, at, options);
             if (!nodeId) {
@@ -273,7 +279,7 @@ export function canvasActions(stores: WorkspaceStores, reach: CanvasReach): Acti
             if (!source || isUnknownNode(source) || source.kind === 'design') {
                 throw new ActionRefusal('unknown-node', `No duplicable node with id “${nodeId}” exists on this canvas.`);
             }
-            canvas.duplicateNode(nodeId);
+            canvas.duplicateNode(nodeId, homeFolderOn(view, stores));
             const copyId = canvasNow(stores, viewId).selection[0];
             const copy = copyId ? canvasNow(stores, viewId).nodes[copyId] : undefined;
             if (!copy) {

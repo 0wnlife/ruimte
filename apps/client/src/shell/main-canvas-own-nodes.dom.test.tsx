@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, expect, test } from 'bun:test';
 import type { MainCanvas, ProcessGroup, ProjectCanvasView, ProjectNode } from '@ruimte/contracts';
 import { act } from 'react';
+import { duplicateNodeAction } from '@/action-port/person-actions';
 import { foldList } from '@/clients/project/list';
 import { openSidebarTarget } from '@/project/sidebar-navigation';
 import { defaultDocumentStore, useDocument } from '@/state/document';
@@ -250,4 +251,25 @@ test('going to a node of the main canvas itself from the grid shows the main can
     expect(defaultDocumentStore.getState().plane?.id).toBe('both');
     expect(useProject.getState().current?.projectId).toBe(CHATS.projectId);
     expect(useDocument.getState().plane?.focused).toBe('ground');
+});
+
+test('a duplicated terminal gets a folder of its own, and one in another folder stays there', async () => {
+    await open([
+        { ...terminalNode('own'), cwd: '/home/chats/own' },
+        { ...terminalNode('shared', 600, 0), cwd: '/work/shop' }
+    ]);
+    await showMainCanvas('own');
+    const chats = placeOf(CHATS.projectId)!;
+    const nodes = () => chats.canvases.peek('ground')!.getState().nodes;
+
+    for (const [id, folderOf] of [
+        ['own', (copyId: string) => `/home/chats/${copyId}`],
+        ['shared', () => '/work/shop']
+    ] as const) {
+        const before = new Set(Object.keys(nodes()));
+        await act(async () => duplicateNodeAction('ground', id, chats));
+        await until(() => Object.keys(nodes()).length === before.size + 1);
+        const copy = Object.values(nodes()).find((candidate) => !before.has(candidate.id))!;
+        expect(copy.cwd).toBe(folderOf(copy.id));
+    }
 });

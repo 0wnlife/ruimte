@@ -70,7 +70,7 @@ export function createCanvasNodesSlice(
                 return undoable ? { nodes, ...remember(s) } : withoutStep(s, { nodes });
             });
         },
-        duplicateNode(id) {
+        duplicateNode(id, homeFolder) {
             const source = get().nodes[id];
             // What a newer Ruimte's node holds may be tied to its id (a session, a file), so a copy of it is not this version's to make.
             // A design's later chats and its folder are its own, so a copy would share both.
@@ -85,6 +85,7 @@ export function createCanvasNodesSlice(
                 x: source.x + 32,
                 y: source.y + 32,
                 resume: undefined,
+                ...(homeFolder !== undefined && source.cwd === folderIn(homeFolder, id) ? { cwd: folderIn(homeFolder, copyId) } : {}),
                 ...(source.kind === 'group' ? withMemberIds({}, []) : {})
             };
             set((s) => ({
