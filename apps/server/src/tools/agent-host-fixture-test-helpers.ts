@@ -27,7 +27,7 @@ import {
     type WorktreeSet
 } from '@ruimte/contracts';
 import type { AgentStart, AgentHost, NoticeDelivery } from '../agent-calls/host.ts';
-import { MessageSenders } from '../agent-calls/message-senders.ts';
+import { MessageSenders, placesIn } from '../agent-calls/message-senders.ts';
 import { projectReach } from '../agent-calls/reach.ts';
 import { StartClaims } from '../agent-calls/start-claims.ts';
 import { ArtifactError } from '../artifacts/artifact-names.ts';
@@ -310,6 +310,15 @@ class CanvasFixture {
         this.drawings.closeAll();
         this.store.closeAll();
         await rm(this.root, { recursive: true, force: true });
+    }
+
+    /* Keeps that `senderId` wrote to the receiver, as a delivered message does. */
+    async wrote(senderId: string, receiver: { id: string; projectId: string }): Promise<void> {
+        const from = this.store.index.locate(senderId);
+
+        if (from !== null) {
+            await this.messageSenders.add(receiver, { id: senderId, projectId: from.projectId }, placesIn(this.store.index));
+        }
     }
 
     /* The host of the tools over these fakes; a new one for every call, so it reads the knobs as they stand then. */
@@ -599,7 +608,7 @@ const PARTS: readonly HostSource<CanvasFixture>[] = [
                 },
                 notify: async (notice) => {
                     fixture.notified.push(notice);
-                    await fixture.messageSenders.add(notice.projectId, notice.targetId, notice.from);
+                    await fixture.wrote(notice.from, { id: notice.targetId, projectId: notice.projectId });
                     return fixture.knobs.delivery;
                 }
             },

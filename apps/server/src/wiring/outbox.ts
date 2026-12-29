@@ -12,7 +12,7 @@ import {
     type TaskStore
 } from '@adecore/agents/coordination';
 import type { Task } from '@ruimte/contracts';
-import type { MessageSenders } from '../agent-calls/message-senders.ts';
+import { placesIn, type MessageSenders } from '../agent-calls/message-senders.ts';
 import type { PendingPromptStore } from '../agent-calls/pending-prompts.ts';
 import type { ChatManager } from '../chat/chat-manager.ts';
 import { messageWords } from '../context/notices.ts';
@@ -361,9 +361,7 @@ export function wireOutbox(deps: OutboxWiringDeps): OutboxWiring {
         }
         void lineage.prune(projectId, ids).catch((e) => failed('Pruning agent lineage failed', e));
         void notices.prune(projectId, ids).catch((e) => failed('Pruning waiting messages failed', e));
-        void messageSenders
-            .prune(projectId, ids, (id) => projects.index.locate(id)?.projectId ?? null)
-            .catch((e) => failed('Pruning who wrote to a gone node failed', e));
+        void messageSenders.prune(projectId, ids, placesIn(projects.index)).catch((e) => failed('Pruning who wrote to a gone node failed', e));
         // A parent in another project, which gave its task here with `project`, is not gone from this one.
         const kept = new Set([...ids, ...parentsElsewhere(projectId)]);
         void outbox.prune(projectId, kept).catch((e) => failed('Pruning the outbox failed', e));

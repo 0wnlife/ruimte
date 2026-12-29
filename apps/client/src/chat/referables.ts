@@ -5,6 +5,7 @@ import {
     artifactReferenceId,
     canvasTextName,
     designNodeChats,
+    isAgentKind,
     isCanvasView,
     isChatNode,
     isDividerView,
@@ -134,10 +135,6 @@ function canvasOfChat(views: readonly ProjectView[], nodesOf: NodesOfView<Refera
     return views.find((view) => isCanvasView(view) && !isUnlistedView(view) && nodesOf(view).some((node) => holdsChat(node, chatId)));
 }
 
-function isAgentReferable({ kind }: { kind: string }): boolean {
-    return kind === 'chat' || kind === 'terminal';
-}
-
 /*
  * What a message of `chatId` may point at with `#`: the nodes and texts of the canvas it is a node of,
  * then the views in sidebar order, never the chat itself. Two of one name and kind are told apart by
@@ -174,7 +171,7 @@ export function projectReferables(
 
         const items = nodesOf(view).flatMap((node) => nodeReferables(node, 'views', trail));
 
-        return canvas === undefined ? items : items.filter(isAgentReferable);
+        return canvas === undefined ? items : items.filter(({ kind }) => isAgentKind(kind));
     };
     const offered = views.flatMap((view) => {
         const own = viewReferable(view, draws);
@@ -225,7 +222,7 @@ export function referablesElsewhere(reached: readonly ReachedProject[], { loose,
         }
 
         const beside = items.filter(
-            (item) => isAgentReferable(item) && item.canvas !== undefined && members.some((member) => isMember(member, project.projectId, item.canvas!.id))
+            (item) => isAgentKind(item.kind) && item.canvas !== undefined && members.some((member) => isMember(member, project.projectId, item.canvas!.id))
         );
 
         return beside.length === 0 ? [] : [{ project, items: beside }];

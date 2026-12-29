@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
-import { mkdir } from 'node:fs/promises';
+import { mkdir, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { SETTING_LINE } from '../agent-calls/reach.ts';
 import { agentHostFixture, box, type CanvasFixture, madeId, TOKENS } from './agent-host-fixture-test-helpers.ts';
@@ -56,7 +56,9 @@ describe('notify', () => {
 
     test('refuses a node that is not there, is not an agent, or is the caller itself', async () => {
         const unknown = await fx.invoke('notify', { id: 'nowhere', text: 'hi' });
-        expect(unknown.lines[0]).toBe('refused\tunknown-node\tnowhere is no terminal or chat you can message');
+        expect(unknown.lines[0]).toBe(
+            'refused\tunknown-node\tnowhere is no terminal or chat you can message; from a canvas you message the terminals and chats on it, the agent that started you, an agent you started and any agent that sent you a message'
+        );
         const plain = await fx.invoke('notify', { id: 'note-1', text: 'hi' });
         expect(plain.lines[0]).toBe('refused\tnot-an-agent\tnote-1 is a note node; only a terminal or a chat has an agent that could read a message');
         const self = await fx.invoke('notify', { id: 'term-1', text: 'hi' });
@@ -112,6 +114,29 @@ describe('notify', () => {
         expect((await fx.invoke('notify', { id: 'chat-1', text: 'hi' })).status).toBe(200);
     });
 
+    test("an empty chat an agent made is a person's to use, so nothing ties the two", async () => {
+        await onBoard();
+        await fx.lineage.put({ projectId: fx.projectId, nodeId: 'chat-board', openedBy: 'chat-1', depth: 0, agent: false });
+        TOKENS['board'] = 'chat-board';
+
+        try {
+            expect((await fx.invoke('notify', { id: 'chat-1', text: 'hi' }, 'board')).lines[0]).toStartWith('refused\tnot-on-your-canvas\t');
+        } finally {
+            delete TOKENS['board'];
+        }
+    });
+
+    test('a note on another canvas of the project is no agent, which no # would change', async () => {
+        await onBoard();
+        TOKENS['board'] = 'chat-board';
+
+        try {
+            expect((await fx.invoke('notify', { id: 'note-1', text: 'hi' }, 'board')).lines[0]).toStartWith('refused\tnot-an-agent\t');
+        } finally {
+            delete TOKENS['board'];
+        }
+    });
+
     test('an agent that stands on no canvas messages as the one that started it', async () => {
         const hidden = { id: 'hidden-1', kind: 'chat' as const, title: 'Design', x: 0, y: 0, w: 1, h: 1 };
         await onBoard();
@@ -141,6 +166,11 @@ async function onBoard(): Promise<void> {
             view.id === 'board' && view.kind === 'canvas' ? { ...view, nodes: [box('chat-board', 0, 0, { kind: 'chat', title: 'Tester' })] } : view
         )
     });
+}
+
+/* Takes the files of a project away, as a disk that is gone does, while the machine keeps it in its list. */
+async function unreadable(projectId: string): Promise<void> {
+    await rm(join(fx.store.index.folderOf(projectId)!, '.ruimte'), { recursive: true });
 }
 
 describe('two canvases of one main canvas', () => {
@@ -208,7 +238,7 @@ describe('two canvases of one main canvas', () => {
 
     test('a # and the switch still open nothing outside that main canvas', async () => {
         fx.hashed['term-1'] = ['chat-b', 'chat-1'];
-        expect((await fx.invoke('notify', { id: 'chat-b', text: 'hi' }, 'term', fx.reaching())).lines[0]).toStartWith('refused\tnot-on-your-canvas\t');
+        expect((await fx.invoke('notify', { id: 'chat-b', text: 'hi' }, 'term', fx.reaching())).lines[0]).toStartWith('refused\tunknown-node\t');
         expect((await fx.invoke('notify', { id: 'chat-1', text: 'hi' }, 'term', fx.reaching())).lines[0]).toStartWith('refused\tnot-on-your-canvas\t');
     });
 
@@ -221,6 +251,25 @@ describe('two canvases of one main canvas', () => {
         expect(await listed(fx.reaching(), 'chat')).toEqual([]);
         fx.knobs.reachOpenProjects = false;
         expect(await listed()).toEqual([]);
+    });
+
+    test('view_list leaves out an agent that takes no message: on another machine, or in a project under Recent', async () => {
+        const listed = async () =>
+            (await fx.invoke('view_list', {}, 'term', fx.reaching())).lines
+                .filter((line) => line.startsWith('on_main_canvas\t'))
+                .map((line) => line.split('\t')[1]);
+
+        fx.elsewhere.add('chat-board');
+        expect(await listed()).toEqual(['chat-work']);
+        await fx.store.closeProject(otherId, 'client-1');
+        expect(await listed()).toEqual([]);
+    });
+
+    test('a member project that cannot be read hides neither the views nor the other agents', async () => {
+        await unreadable(otherId);
+        const { status, lines } = await fx.invoke('view_list', {}, 'term', fx.reaching());
+        expect(status).toBe(200);
+        expect(lines.filter((line) => line.startsWith('on_main_canvas\t'))).toEqual(['on_main_canvas\tchat-board\tchat\tTester\tBoard']);
     });
 });
 
@@ -240,7 +289,9 @@ describe('reaching another open project', () => {
         );
         fx.knobs.reachOpenProjects = false;
         expect((await fx.invoke('notify', { id: 'chat-b', project: otherId, text: 'x' }, 'chat', fx.reaching())).lines).toEqual([
-            'refused\tnot-in-your-project\tchat-b is not in your project; you message it once a person points you at it with # in a message, or while agents on this machine may reach all open projects',
+            `refused\tunknown-node\tchat-b is no terminal or chat of project ${otherId} you can message; you message one outside your project once a person points you at it with # in a message, or while agents on this machine may reach all open projects`,
+            'see\tnode_list\tlists the nodes of a canvas with their ids',
+            'see\tview_list\tlists the views of this project, a terminal or chat of its own among them',
             SETTING_LINE
         ]);
         expect(fx.notified).toHaveLength(1);
@@ -250,10 +301,10 @@ describe('reaching another open project', () => {
         TOKENS['other'] = 'chat-b';
 
         try {
-            expect((await fx.invoke('notify', { id: 'chat-1', text: 'hi' }, 'other')).lines[0]).toStartWith('refused\tnot-in-your-project\t');
-            await fx.messageSenders.add(otherId, 'chat-b', 'chat-1');
+            expect((await fx.invoke('notify', { id: 'chat-1', text: 'hi' }, 'other')).lines[0]).toStartWith('refused\tunknown-node\t');
+            await fx.wrote('chat-1', { id: 'chat-b', projectId: otherId });
             expect((await fx.invoke('notify', { id: 'chat-1', text: 'done' }, 'other')).status).toBe(200);
-            expect((await fx.invoke('notify', { id: 'term-1', text: 'hi' }, 'other')).lines[0]).toStartWith('refused\tnot-in-your-project\t');
+            expect((await fx.invoke('notify', { id: 'term-1', text: 'hi' }, 'other')).lines[0]).toStartWith('refused\tunknown-node\t');
         } finally {
             delete TOKENS['other'];
         }
@@ -269,28 +320,69 @@ describe('reaching another open project', () => {
         expect((await fx.invoke('view_list', { project: otherId }, 'chat', host)).lines[0]).toStartWith('refused\tprojects-not-reachable\t');
     });
 
-    test('an id two other projects hold needs project, which then picks one', async () => {
+    /* A second project that holds the chat of the other one too, as another checkout of its repository would. */
+    async function openCopy(): Promise<string> {
         const folder = join(fx.root, 'copy');
         await mkdir(folder);
-        const copy = await fx.store.openProject({ folder });
-        await fx.store.save(copy.summary.projectId, copy.document.rev, {
+        const { summary, document } = await fx.store.openProject({ folder });
+        await fx.store.save(summary.projectId, document.rev, {
             name: 'copy',
             color: '#654321',
             views: [{ kind: 'chat', id: 'chat-b', name: 'Their chat', node: {} }]
         });
+        fx.store.release(summary.projectId);
 
+        return summary.projectId;
+    }
+
+    test('an id two other projects hold needs project, which then picks one', async () => {
+        const copyId = await openCopy();
         const vague = await fx.invoke('notify', { id: 'chat-b', text: 'hi' }, 'chat', fx.reaching());
         expect(vague.lines[0]).toStartWith('refused\tproject-required\t');
-        expect(vague.lines.slice(1).sort()).toEqual([`project\t${otherId}\tother`, `project\t${copy.summary.projectId}\tcopy`].sort());
+        expect(vague.lines.slice(1).sort()).toEqual([`project\t${otherId}\tother`, `project\t${copyId}\tcopy`].sort());
 
         await fx.invoke('notify', { id: 'chat-b', project: otherId, text: 'hi' }, 'chat', fx.reaching());
         expect(fx.notified.map(({ projectId }) => projectId)).toEqual([otherId]);
     });
 
+    test('a copy that cannot be read does not stop a message to the one that can', async () => {
+        const copyId = await openCopy();
+        await unreadable(otherId);
+        expect((await fx.invoke('notify', { id: 'chat-b', text: 'hi' }, 'chat', fx.reaching())).status).toBe(200);
+        expect(fx.notified.map(({ projectId }) => projectId)).toEqual([copyId]);
+    });
+
+    test('with none that can be read, only an agent that may message it hears that it is there', async () => {
+        await unreadable(otherId);
+        expect((await fx.invoke('notify', { id: 'chat-b', text: 'hi' }, 'chat')).lines[0]).toStartWith('refused\tunknown-node\t');
+        fx.hashed['chat-1'] = ['chat-b'];
+        expect((await fx.invoke('notify', { id: 'chat-b', text: 'hi' }, 'chat')).lines[0]).toStartWith('refused\tproject-unreadable\t');
+    });
+
+    test('with the switch off, what stands elsewhere answers as what is nowhere, by id and by project', async () => {
+        fx.knobs.reachOpenProjects = false;
+        const answer = async (id: string, project?: string, token = 'chat') => {
+            const { lines } = await fx.invoke('notify', { id, text: 'hi', ...(project === undefined ? {} : { project }) }, token, fx.reaching());
+
+            return lines.map((line) => line.replaceAll(id, '<id>').replaceAll(project ?? '<none>', '<project>'));
+        };
+
+        for (const token of ['chat', 'term']) {
+            // A chat, a note and an id that is nowhere.
+            const nowhere = await answer('nowhere', undefined, token);
+            expect(await answer('chat-b', undefined, token)).toEqual(nowhere);
+            expect(await answer('note-b', undefined, token)).toEqual(nowhere);
+
+            const unknown = await answer('nowhere', 'no-project', token);
+            expect(unknown[0]).toStartWith('refused\tunknown-node\t');
+            expect(await answer('chat-b', otherId, token)).toEqual(unknown);
+        }
+    });
+
     test('a project under Recent takes an answer and no new message', async () => {
         await fx.store.closeProject(otherId, 'client-1');
         expect((await fx.invoke('notify', { id: 'chat-b', text: 'hi' }, 'chat', fx.reaching())).lines[0]).toStartWith('refused\tproject-not-open\t');
-        await fx.messageSenders.add(fx.projectId, 'chat-1', 'chat-b');
+        await fx.wrote('chat-b', { id: 'chat-1', projectId: fx.projectId });
         expect((await fx.invoke('notify', { id: 'chat-b', text: 'hi' }, 'chat', fx.reaching())).status).toBe(200);
     });
 });
@@ -317,7 +409,7 @@ describe('the chats without a project', () => {
     test('message each other, and a chat of a project only with # or the switch', async () => {
         fx.knobs.reachOpenProjects = false;
         expect((await fx.invoke('notify', { id: 'loose-2', text: 'hi' }, 'loose', fx.reaching())).status).toBe(200);
-        expect((await fx.invoke('notify', { id: 'chat-1', text: 'hi' }, 'loose', fx.reaching())).lines[0]).toStartWith('refused\tnot-in-your-project\t');
+        expect((await fx.invoke('notify', { id: 'chat-1', text: 'hi' }, 'loose', fx.reaching())).lines[0]).toStartWith('refused\tunknown-node\t');
         fx.hashed['loose-1'] = ['chat-1'];
         expect((await fx.invoke('notify', { id: 'chat-1', text: 'hi' }, 'loose', fx.reaching())).status).toBe(200);
         fx.hashed['loose-1'] = [];
@@ -328,7 +420,7 @@ describe('the chats without a project', () => {
     });
 
     test('are reached from a project the same way, while no tool reads them', async () => {
-        expect((await fx.invoke('notify', { id: 'loose-1', text: 'hi' }, 'chat')).lines[0]).toStartWith('refused\tnot-in-your-project\t');
+        expect((await fx.invoke('notify', { id: 'loose-1', text: 'hi' }, 'chat')).lines[0]).toStartWith('refused\tunknown-node\t');
         expect((await fx.invoke('notify', { id: 'loose-1', project: chatsId, text: 'hi' }, 'chat', fx.reaching())).status).toBe(200);
         expect((await fx.invoke('context_read', { id: 'loose-1', project: chatsId }, 'chat', fx.reaching())).lines[0]).toStartWith(
             'refused\tproject-not-open\t'

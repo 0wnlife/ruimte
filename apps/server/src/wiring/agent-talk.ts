@@ -15,6 +15,7 @@ export function agentTalk({ projects, referencedIds, senders }: AgentTalkDeps): 
     return {
         projects: async () =>
             (await projects().store.list()).map(({ projectId, name, folder, closedAt }) => ({ projectId, name, folder, open: closedAt == null })),
+        isOpen: (projectId) => projects().store.isOutsideRecent(projectId),
         placing: (nodeId) => projects().store.index.projectsPlacing(nodeId),
         wroteTo: (senderId, receiverId) => senders.has(receiverId, senderId),
         pointedAt: (callerId, nodeId) => referencedIds(callerId).includes(nodeId),

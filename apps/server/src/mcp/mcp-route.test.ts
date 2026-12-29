@@ -72,7 +72,7 @@ function host(): AgentHost {
 
     return {
         projects,
-        lineage: { madeBy: (nodeId: string) => (nodeId === 'note-1' ? 'chat-1' : null), depthOf: () => 0, put: async () => {} },
+        lineage: { madeBy: (nodeId: string) => (nodeId === 'note-1' ? 'chat-1' : null), startedBy: () => null, depthOf: () => 0, put: async () => {} },
         machine: { agentsDeleteAnyView: false, nodeSize: (kind: keyof typeof NODE_SIZE) => NODE_SIZE[kind] },
         messages: {
             alert: (_nodeId: string, text: string) => {

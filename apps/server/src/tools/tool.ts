@@ -77,7 +77,7 @@ export interface Toolkit {
     readonly guides: readonly GuideTopic[];
 }
 
-/* The `project` field of a tool that may work in another open project; `runTool` answers it, never the tool. */
+/* The `project` field of a tool that may work in another open project; `runTool` answers it, never the tool, except for one with `judgesProject`. */
 export const PROJECT_INPUT = z
     .string({ error: 'project needs the id of a project; project_list lists them' })
     .min(1, 'project needs the id of a project; project_list lists them')

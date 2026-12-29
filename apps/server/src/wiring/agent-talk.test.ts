@@ -20,7 +20,14 @@ const SHOP: ProjectContent = {
         board('apart', 'chat-apart', 'Apart')
     ]
 };
-const API: ProjectContent = { name: 'api', color: '#654321', views: [{ kind: 'chat', id: 'their-chat', name: 'Endpoints', node: { provider: 'claude' } }] };
+const API: ProjectContent = {
+    name: 'api',
+    color: '#654321',
+    views: [
+        { kind: 'chat', id: 'their-chat', name: 'Endpoints', node: { provider: 'claude' } },
+        { kind: 'design', id: 'their-design', name: 'Portal', path: 'designs/portal', node: { provider: 'claude' } }
+    ]
+};
 
 let place: Awaited<ReturnType<typeof releasedProject>>;
 let otherId: string;
@@ -58,7 +65,7 @@ async function pointedAt(daemon: TestDaemon, chatId: string, id: string): Promis
 
 test('a # with the switch off opens a message to a chat of another project, which answers after a restart too', async () => {
     const daemon = await boot();
-    expect((await invokeTool(daemon, 'loose', 'notify', { id: 'their-chat', text: 'hi' }))[0]).toStartWith('refused\tnot-in-your-project\t');
+    expect((await invokeTool(daemon, 'loose', 'notify', { id: 'their-chat', text: 'hi' }))[0]).toStartWith('refused\tunknown-node\t');
     expect(await pointedAt(daemon, 'loose', 'their-chat')).toBe(true);
     expect((await invokeTool(daemon, 'loose', 'notify', { id: 'their-chat', text: 'hi' }))[0]).toStartWith('notified\ttheir-chat\t');
     // It opens no reading, by the reference or by the project.
@@ -69,7 +76,36 @@ test('a # with the switch off opens a message to a chat of another project, whic
     daemons = [];
     const again = await boot();
     expect((await invokeTool(again, 'their-chat', 'notify', { id: 'loose', text: 'done' }))[0]).toStartWith('notified\tloose\t');
-    expect((await invokeTool(again, 'their-chat', 'notify', { id: 'chat-left', text: 'hi' }))[0]).toStartWith('refused\tnot-in-your-project\t');
+    expect((await invokeTool(again, 'their-chat', 'notify', { id: 'chat-left', text: 'hi' }))[0]).toStartWith('refused\tunknown-node\t');
+});
+
+test('a # to a chat two checkouts hold opens the open one, though the closed one is known first', async () => {
+    const checkout: ProjectContent = { name: 'api', color: '#654321', views: [board('work', 'chat-work', 'Builder')] };
+    await place.store.mutate(otherId, () => ({ content: checkout, result: null }));
+    await place.store.closeProject(otherId, 'client-1');
+    const folder = join(place.root, 'api-copy');
+    await mkdir(folder);
+    const { summary, document } = await place.store.openProject({ folder });
+    await place.store.save(summary.projectId, document.rev, checkout);
+    place.store.release(summary.projectId);
+
+    const daemon = await boot();
+    expect(place.store.index.projectsPlacing('chat-work')).toEqual([otherId, summary.projectId]);
+    daemon.bundles.projects.mainCanvases.save([
+        {
+            id: 'm',
+            baseRev: null,
+            content: {
+                members: [
+                    { projectId: place.projectId, viewId: 'left', x: 0, y: 0 },
+                    { projectId: summary.projectId, viewId: 'work', x: 900, y: 0 }
+                ]
+            }
+        }
+    ]);
+
+    expect(await pointedAt(daemon, 'chat-left', 'chat-work')).toBe(true);
+    expect((await invokeTool(daemon, 'chat-left', 'notify', { id: 'chat-work', text: 'hi' }))[0]).toStartWith('notified\tchat-work\t');
 });
 
 test('a chat on a canvas keeps a # to another project only where it opens something', async () => {
@@ -105,7 +141,7 @@ test('what a # may point at elsewhere is every view while agents reach all open 
         return Object.fromEntries(projects.map(({ project, items }) => [project.name, items.map((item) => item.id)]));
     };
 
-    expect(await names()).toMatchObject({ shop: ['loose', 'chat-left', 'chat-right', 'chat-apart'], api: ['their-chat'] });
+    expect(await names()).toMatchObject({ shop: ['loose', 'chat-left', 'chat-right', 'chat-apart'], api: ['their-chat', 'their-design'] });
     await daemon.bundles.machine.identity.setSwitches({ reachOpenProjects: true });
     expect((await names())['shop']).toEqual(['loose', 'left', 'chat-left', 'right', 'chat-right', 'apart', 'chat-apart']);
 });

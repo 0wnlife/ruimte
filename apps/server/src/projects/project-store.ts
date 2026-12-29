@@ -18,6 +18,7 @@ import {
     ProjectDocumentSchema,
     UNKNOWN_KIND,
     duplicateIdIn,
+    isAgentKind,
     isCanvasView,
     isDividerView,
     mergeFiles,
@@ -600,7 +601,7 @@ export class ProjectStore {
                     const items = referablesOfViews(content.views, project.folder);
                     const agents = agentsOnly || project.scratch === true;
 
-                    return { project, items: agents ? items.filter(({ kind }) => kind === 'chat' || kind === 'terminal') : items };
+                    return { project, items: agents ? items.filter(({ kind }) => isAgentKind(kind)) : items };
                 } catch {
                     // One missing or newer project must not hide the other projects on this machine.
                     return { project, items: [] };
@@ -1421,6 +1422,11 @@ export class ProjectStore {
         const entry = await this.registry.entry(projectId).catch(() => null);
 
         return entry?.closedAt != null;
+    }
+
+    /* Whether this project is outside Recent, for whoever words something without waiting. */
+    isOutsideRecent(projectId: string): boolean {
+        return this.registry.peek(projectId)?.closedAt == null;
     }
 
     /* The last look of a wake before it opens a turn, so it awaits nothing: `isClosed` for a wake that `runWake` counts. */

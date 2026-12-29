@@ -3,22 +3,10 @@ import { answerQuestion } from '@adecore/agents/coordination';
 import type { ActionHandlers } from '@ruimte/actions';
 import { externalActorTitle } from '../agent-calls/external-caller.ts';
 import { field } from '../agent-calls/host.ts';
-import { messageReach, messageTarget, unknownTarget } from '../agent-calls/talk.ts';
+import { messageReach, targetInProject } from '../agent-calls/talk-target.ts';
 import { refuseOtherMachine } from '../canvas/remote-node.ts';
 import { titleIn } from '../projects/project-index.ts';
 import { hostService, type ServerActionContext } from './context.ts';
-
-/* A target in the project the call works in, for a caller the rule about places does not hold. */
-async function targetInPlace({ host, place }: ServerActionContext, nodeId: string) {
-    const content = await host.projects.read(place.projectId);
-    const kind = messageTarget(content.views, nodeId);
-
-    if (kind === null) {
-        throw unknownTarget(nodeId, 'of this project');
-    }
-
-    return { projectId: place.projectId, content, kind };
-}
 
 export const agentActions: ActionHandlers<ServerActionContext> = {
     'agent.answer': async ({ nodeId, requestId, answer, answers }, { actor, context }) => {
@@ -52,7 +40,7 @@ export const agentActions: ActionHandlers<ServerActionContext> = {
         /* An agent is held to where it stands and who it knows (`mayMessage`). A person's client elsewhere is
            held to the project its credential reached instead, which the route checked. */
         const { projectId, content, kind } =
-            actor.kind === 'agent' ? await messageReach(host, caller, nodeId, context.project) : await targetInPlace(context, nodeId);
+            actor.kind === 'agent' ? await messageReach(host, caller, nodeId, context.project) : await targetInProject(host, caller, place.projectId, nodeId);
         if (kind !== 'agent') {
             throw new ToolRefusal('not-an-agent', `${nodeId} is a ${kind} node; only a terminal or a chat has an agent that could read a message`);
         }

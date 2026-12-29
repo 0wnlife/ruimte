@@ -204,7 +204,7 @@ function notifyWords(args: readonly string[]): { id: string; text: string; proje
     return ids.length !== 1 || id === undefined || text === undefined ? null : { id, text, project: flags.get('--project') ?? null };
 }
 
-const REFUSALS = new Set(['self-notify', 'not-an-agent', 'unknown-node', 'node-on-other-machine', 'not-on-your-canvas', 'not-in-your-project']);
+const REFUSALS = new Set(['self-notify', 'not-an-agent', 'unknown-node', 'node-on-other-machine', 'not-on-your-canvas']);
 // `refused\t<code>` from the command, `refused <code>: <sentence>` from the MCP server.
 const REFUSAL_LINE = /^refused[\t ]([a-z-]+)/;
 

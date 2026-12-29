@@ -222,7 +222,7 @@ describe('the note for a design', () => {
     });
 
     test('offers no start in another project, where one is refused', () => {
-        expect(lineOf(projects.referenceElsewhere('elsewhere', 'desktop'))).toBe(
+        expect(lineOf(projects.referencesElsewhere('elsewhere', 'desktop')[0]!)).toBe(
             '- "Desktop" (design in project mine): `context_read desktop project mine` · message it with `notify desktop project mine`'
         );
     });

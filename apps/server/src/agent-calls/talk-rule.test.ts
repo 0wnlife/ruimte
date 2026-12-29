@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { mayMessage, type TalkPlace, type TalkTies } from './talk.ts';
+import { mayMessage, type TalkPlace, type TalkTies } from './talk-rule.ts';
 
 const NONE: TalkTies = { related: false, answers: false, pointedAt: false, reachesAll: false };
 

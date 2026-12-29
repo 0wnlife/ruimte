@@ -4,7 +4,6 @@ import {
     designNodeChats,
     isCanvasView,
     nodeChats,
-    type CanvasNodeKind,
     type ProjectCanvasView,
     type ProjectEdge,
     type ProjectNode,
@@ -14,7 +13,7 @@ import {
 import { resolveStoredPath } from './stored-path.ts';
 
 /* The kinds an agent lives in; a line that touches one of these is readable context for it. */
-export function isAgentKind(kind: CanvasNodeKind): boolean {
+export function isAgentKind(kind: string): boolean {
     return kind === 'terminal' || kind === 'chat' || kind === 'design';
 }
 

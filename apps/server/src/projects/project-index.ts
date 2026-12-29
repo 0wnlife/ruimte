@@ -272,22 +272,19 @@ export class ProjectIndex {
     }
 
     /*
-     * The view or node under `id` in a project other than that of `fromId`. It only words the note in
-     * front of a message: this opens no door, since the `project` of every command there checks the
-     * reach again, and what a chat may reach without it still asks `referenceBeside`.
+     * The view or node under `id` in every project other than that of `fromId`; more than one only when
+     * two copies of one project are known here. This grants a right: an id that resolves here and passes
+     * `talkReference` is kept in the thread, which opens a message to that terminal or chat. It opens no
+     * reading, since the `project` of every command there checks the reach again.
      */
-    referenceElsewhere(fromId: string, id: string): Reference | null {
+    referencesElsewhere(fromId: string, id: string): Reference[] {
         const own = this.locate(fromId)?.projectId;
 
-        for (const [projectId, project] of this.projects) {
+        return [...this.projects].flatMap(([projectId, project]) => {
             const found = projectId === own ? null : resolveReference(project.content.views, id, project.folder);
 
-            if (found !== null) {
-                return { ...found, project: projectId };
-            }
-        }
-
-        return null;
+            return found === null ? [] : [{ ...found, project: projectId }];
+        });
     }
 
     /* The terminal or chat under `id`, a node or a view of its own, as a source a read takes; null for anything else. */

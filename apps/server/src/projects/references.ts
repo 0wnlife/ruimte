@@ -58,6 +58,8 @@ export interface Reference {
     };
     /* The other project it stands in; its commands then take `project`, which checks the reach at every call. */
     project?: string;
+    /* The projects besides `project` that hold it too, where the message to it goes to the one the agent then names. */
+    alsoIn?: string[];
     /* Set where the reference opens no read, or no message to the chat or terminal it names, for whoever it is given to (`talkReference`). */
     unreadable?: true;
     unmessageable?: true;
@@ -274,11 +276,14 @@ function writeCommand(reference: Reference): string | null {
 /* In another project only what `project` crosses with: reading, and a message to a terminal or a chat. */
 function crossingLine(reference: Reference, what: string, project: string): string {
     const agent = reference.kind === 'chat' || reference.kind === 'terminal';
+    const projects = [project, ...(reference.alsoIn ?? [])];
+    // With more than one project left, `notify` asks which is meant, so the note does not pick one for it.
+    const target = projects.length > 1 ? reference.id : `${reference.id} project ${project}`;
     const commands = [
-        ...(reference.unreadable === true ? [] : [command('context_read', `${reference.id} project ${project}`)]),
-        ...(agent && reference.unmessageable !== true ? [`message it with ${command('notify', `${reference.id} project ${project}`)}`] : [])
+        ...(reference.unreadable === true ? [] : projects.map((each) => command('context_read', `${reference.id} project ${each}`))),
+        ...(agent && reference.unmessageable !== true ? [`message it with ${command('notify', target)}`] : [])
     ];
-    return `- ${JSON.stringify(reference.name)} (${what} in project ${project}): ${commands.join(' · ')}${reference.unreadable === true ? ', since you cannot read it' : ''}`;
+    return `- ${JSON.stringify(reference.name)} (${what} in project ${projects.join(' or ')}): ${commands.join(' · ')}${reference.unreadable === true ? ', since you cannot read it' : ''}`;
 }
 
 function artifactLine(name: string, { artifactId, versionId, number, missing, latest }: NonNullable<Reference['artifact']>): string {

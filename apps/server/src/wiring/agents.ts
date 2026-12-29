@@ -5,7 +5,8 @@ import { AgentLineageStore, NoticeNotes, NoticeStore, TaskStore, restartBackgrou
 import { homeFolder } from '@ruimte/service/home';
 import { MessageSenders } from '../agent-calls/message-senders.ts';
 import { PendingPromptStore } from '../agent-calls/pending-prompts.ts';
-import { talkReference, type TalkHost } from '../agent-calls/talk.ts';
+import { talkReference } from '../agent-calls/talk-reference.ts';
+import type { TalkHost } from '../agent-calls/talk.ts';
 import { AgentStore } from '../agents/agent-store.ts';
 import { CodexTitleReader } from '../agents/codex-title.ts';
 import type { Area } from '../area.ts';
@@ -338,17 +339,16 @@ export async function wireAgents({ runtime, identity, stores, providers, compute
         senders: stores.messageSenders
     });
     const referenceOf = (chatId: string, id: string): Reference | null => {
-        const reference = index().referenceBeside(chatId, id) ?? index().referenceElsewhere(chatId, id);
-
-        if (reference === null) {
-            return null;
-        }
-
+        const beside = index().referenceBeside(chatId, id);
         const reaches = identity.reachOpenProjects;
         // Chats is no project an agent reads in, whatever the switch says.
-        const reads = reaches && reference.project !== undefined && index().folderOf(reference.project) !== scratchFolderOf(config.home);
+        const reads = (projectId: string): boolean => reaches && index().folderOf(projectId) !== scratchFolderOf(config.home);
+        const projects = {
+            locate: (nodeId: string) => index().locate(nodeId),
+            machineOfNode: (nodeId: string) => later.projects().store.machineOfNode(nodeId)
+        };
 
-        return talkReference({ projects: index(), lineage, talk }, chatId, reference, reaches, reads);
+        return talkReference({ projects, lineage, talk }, chatId, beside === null ? index().referencesElsewhere(chatId, id) : [beside], reaches, reads);
     };
     const chatManager: ChatManager = new ChatManager({
         providers: providers.providers,
