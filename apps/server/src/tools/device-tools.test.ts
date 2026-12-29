@@ -717,7 +717,7 @@ describe('the devices of an agent whose project runs inside an environment', () 
         const [own, copy] = handed(machine);
         expect(own).toBe(join(folder, 'build', 'app-debug.apk'));
         expect(copy!.startsWith(tmpdir())).toBe(true);
-        expect(copy).toEndWith('/fix.apk');
+        expect(basename(copy!)).toBe('fix.apk');
         expect(await Bun.file(copy!).exists()).toBe(false);
     });
 

@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import { mkdtemp, readdir, readFile, rm, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 import { insideOnlyFrom } from '../disk/inside-path.ts';
 import { projectKey } from '../disk/place-key.ts';
 import { FakeProjectFs } from '../testing/fake-project-fs.ts';
@@ -31,7 +31,7 @@ describe('a file of a worktree that exists only inside, for a device of the mach
         const copy = await copyOutForDevice(fs, at(`${WORKTREE}/build/app-debug.apk`), temp);
 
         expect(copy.path.startsWith(temp)).toBe(true);
-        expect(copy.path.endsWith('/app-debug.apk')).toBe(true);
+        expect(basename(copy.path)).toBe('app-debug.apk');
         expect(await readFile(copy.path, 'utf8')).toBe('APK');
 
         await copy.remove();
