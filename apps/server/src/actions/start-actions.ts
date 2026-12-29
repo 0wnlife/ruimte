@@ -30,6 +30,7 @@ import { modeForOpening } from '../agent-calls/mode.ts';
 import { EFFORT_REFUSALS, selectionForOpening } from '../agent-calls/model.ts';
 import type { FirstPrompt } from '../agent-calls/pending-prompts.ts';
 import { checkCwd } from '../agent-calls/project-paths.ts';
+import { workPlaceOf } from '../agent-calls/project-place.ts';
 import { reachedPlace } from '../agent-calls/reach.ts';
 import { refuseRemoteStart, resolveMachine, sourceCheckout } from '../agent-calls/remote-agent.ts';
 import { startInputHash } from '../agent-calls/start-claims.ts';
@@ -561,18 +562,20 @@ const startAgentNow: StartHandler = async (input, call) => {
         requireInstalled(host.starts, await host.starts.installedAgents(), kind);
     }
 
+    const work = workPlaceOf(host.projects, caller.caller, place, remote === null && !hidden && !loose && context.origin === undefined);
+
     // Everything that touches the disk or git runs before the lock, so a slow repository holds up no save.
     const onLine = !chat || input.machine != null;
-    const prompt = await startPrompt(input.prompt ?? null, input.promptFile ?? null, host, place.folder, onLine);
+    const prompt = await startPrompt(input.prompt ?? null, input.promptFile ?? null, host, work.folder, onLine);
     requireTaskPrompt(input.task ?? null, prompt, onLine);
-    const checkedCwd = input.cwd == null ? undefined : await checkCwd(place.folder, input.cwd, (folder) => host.checkouts.paths(folder));
+    const checkedCwd = input.cwd == null ? undefined : await checkCwd(work.folder, input.cwd, (folder) => host.checkouts.paths(folder));
     // A bounded opener gives no cwd, and an agent of another project stands in none of this one's folders, so the project's own folder is judged for both.
     refuseUntrustedStart(host, caller.caller, checkedCwd, [{ provider: kind, chat }], bounded || context.origin !== undefined ? place.folder : undefined);
     const runtimeMode = chat ? (input.mode ?? undefined) : terminalMode(caller, input.mode ?? undefined, ceiling);
     const account = await namedAccount(caller, kind, place.projectId, input.account, input.machine);
     context.stillAllowed?.();
     const worktrees = input.worktree
-        ? await startWorktrees(caller, place, remote !== null, dryRun, checkedCwd, () => {
+        ? await startWorktrees(caller, work, remote !== null, dryRun, checkedCwd, () => {
               const want = input.branch == null ? { fresh: branchSlug(input.task ?? input.title ?? kind) } : { branch: input.branch };
               return [input.base == null ? want : { ...want, base: input.base }];
           })
@@ -763,7 +766,7 @@ const startAgentNow: StartHandler = async (input, call) => {
                     node: kindName,
                     provider: kind,
                     ...(selection ? { selection } : {}),
-                    cwd: cwd ?? place.folder,
+                    cwd: cwd ?? work.folder,
                     ...(runtimeMode === undefined ? {} : { runtimeMode }),
                     ceiling,
                     ...(account === undefined ? {} : { account })
@@ -791,6 +794,7 @@ const startAgentNow: StartHandler = async (input, call) => {
                       ? { ...content, views: withView(content.views, chatView) }
                       : null,
                 ...(remote === null ? {} : { bindMachines: new Map([[id, remote.machineId]]) }),
+                ...(work.projectId === place.projectId ? {} : { bindProjects: new Map([[id, work.projectId]]) }),
                 // Started is not done: the outbox starts the agent, and its task or its first turn says how it went.
                 result: { output, operation: { id: operationIdOf('agent.start', [id]), status: 'running' } }
             };
@@ -903,8 +907,10 @@ async function startTeam(...[input, call]: Parameters<TeamHandler>): Promise<Awa
         roles.forEach((role, index) => requireInstalled(host.starts, installed, role.provider, `role ${index} (${role.provider})`));
     }
 
+    const work = workPlaceOf(host.projects, caller.caller, place, remote === null && !hidden && context.origin === undefined);
+
     // Everything that touches the disk or git runs before the lock, so a slow repository holds up no save.
-    const cwd = input.cwd === null ? undefined : await checkCwd(place.folder, input.cwd, (folder) => host.checkouts.paths(folder));
+    const cwd = input.cwd === null ? undefined : await checkCwd(work.folder, input.cwd, (folder) => host.checkouts.paths(folder));
     refuseUntrustedStart(
         host,
         caller.caller,
@@ -913,7 +919,7 @@ async function startTeam(...[input, call]: Parameters<TeamHandler>): Promise<Awa
         context.origin === undefined ? undefined : place.folder
     );
     const worktrees = input.worktree
-        ? await startWorktrees(caller, place, remote !== null, dryRun, cwd, () => roles.map((role) => ({ fresh: branchSlug(role.title) })))
+        ? await startWorktrees(caller, work, remote !== null, dryRun, cwd, () => roles.map((role) => ({ fresh: branchSlug(role.title) })))
         : null;
     const source = worktrees?.source;
     const roleCwds = roles.map((_role, index) => worktrees?.made[index]?.cwd ?? cwd);
@@ -1093,7 +1099,7 @@ async function startTeam(...[input, call]: Parameters<TeamHandler>): Promise<Awa
                         node: made.kind,
                         provider: made.provider,
                         ...(selections[index] ? { selection: selections[index] } : {}),
-                        cwd: roleCwds[index] ?? place.folder,
+                        cwd: roleCwds[index] ?? work.folder,
                         ...(modes[index] === undefined ? {} : { runtimeMode: modes[index] }),
                         ceiling,
                         ...(accounts[index] === undefined ? {} : { account: accounts[index] })
@@ -1128,6 +1134,7 @@ async function startTeam(...[input, call]: Parameters<TeamHandler>): Promise<Awa
                       }
                     : null,
                 ...(remote === null ? {} : { bindMachines: new Map(output.agents.map((made) => [made.nodeId, remote.machineId])) }),
+                ...(work.projectId === place.projectId ? {} : { bindProjects: new Map(output.agents.map((made) => [made.nodeId, work.projectId])) }),
                 result: {
                     output,
                     operation: {

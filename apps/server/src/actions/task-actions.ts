@@ -13,6 +13,7 @@ import {
 } from '@ruimte/contracts';
 import { field, orNote } from '../agent-calls/host.ts';
 import { readPromptFile, readResultFile } from '../agent-calls/project-paths.ts';
+import { callerFilesOf } from '../agent-calls/project-place.ts';
 import { MAX_RESULT_LENGTH, requireChatParent, taskLine } from '../agent-calls/tasks.ts';
 import { ownViewOf, refuseOwnView } from '../views/own-view.ts';
 import type { ServerActionContext } from './context.ts';
@@ -131,7 +132,7 @@ export const taskActions: ActionHandlers<ServerActionContext> = {
         }
         let text: string;
         if (promptFile != null) {
-            text = await readPromptFile(place.folder, promptFile, (path) => host.checkouts.paths(path));
+            text = await readPromptFile(callerFilesOf(host.projects, caller, place).folder, promptFile, (path) => host.checkouts.paths(path));
         } else if (prompt !== null) {
             text = prompt;
         } else {
@@ -175,7 +176,7 @@ export const taskActions: ActionHandlers<ServerActionContext> = {
         }
         let text: string;
         if (resultFile != null) {
-            text = await readResultFile(place.folder, resultFile, (path) => host.checkouts.paths(path));
+            text = await readResultFile(callerFilesOf(host.projects, caller, place).folder, resultFile, (path) => host.checkouts.paths(path));
         } else if (result !== null) {
             text = result;
         } else {

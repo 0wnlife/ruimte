@@ -107,6 +107,7 @@ export const START_SCREEN_MODULES: readonly string[] = [
     'clients/project/peer-lapse.ts',
     'clients/project/peer-linker.ts',
     'clients/project/peer-renewal.ts',
+    'clients/project/placement-refusal.ts',
     'clients/project/project-client.ts',
     'clients/project/project-draft.ts',
     'clients/project/project-sessions.ts',

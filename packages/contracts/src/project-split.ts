@@ -122,13 +122,14 @@ function trustedOfShared<T extends Carrier>(carrier: T, privateFields: readonly 
     return trusted;
 }
 
-// The binding of a node to a machine lives under the daemon's home; a file that names one is a hand edit or a colleague's.
+// The binding of a node to a machine or to another project lives under the daemon's home; a file that names one is a hand edit or a colleague's.
 function withoutMachine<T extends object>(carrier: T): T {
-    if (!('machine' in carrier)) {
+    if (!('machine' in carrier) && !('runsIn' in carrier)) {
         return carrier;
     }
     const stripped = { ...carrier } as Record<string, unknown>;
     delete stripped.machine;
+    delete stripped.runsIn;
     return stripped as T;
 }
 

@@ -5,6 +5,7 @@ import {
     type AgentKind,
     type AgentStatus,
     type DeviceReference,
+    type NodeRunsIn,
     type NodeSide,
     type ProjectEdge,
     type ProjectCanvasLine,
@@ -56,6 +57,8 @@ export interface CanvasNode extends ProjectNode {
 export interface AddNodeOptions {
     /* The daemon id of the machine the node runs on, when it is not the one the project lives on. */
     machine?: string;
+    /* Terminal and chat: another project of this machine the node runs in, while it stands on this canvas. */
+    runsIn?: NodeRunsIn;
     title?: string;
     /* Browsers only: the page it opens on, instead of the default address. */
     url?: string;

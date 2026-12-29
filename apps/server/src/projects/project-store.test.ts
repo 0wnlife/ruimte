@@ -10,6 +10,7 @@ import {
     withNodeAsView,
     type ProjectCanvasView,
     type ProjectContent,
+    type ProjectNode,
     type ProjectView
 } from '@ruimte/contracts';
 import type { SessionEvent } from '../wire.ts';
@@ -1931,6 +1932,120 @@ describe('the machine of a node', () => {
         expect(canvas((await store.openProject({ projectId })).document).nodes[0]!.cwd).toBe(underThisFolder);
         await store.mutate(projectId, (current) => ({ content: { ...current, name: 'by tool' }, result: null }));
         expect(await textOfProjectFiles()).toContain(JSON.stringify(underThisFolder));
+    });
+});
+
+describe('the project a node runs in', () => {
+    let other: string;
+    let otherId: string;
+
+    beforeEach(async () => {
+        const otherFolder = join(root, 'other');
+        await mkdir(otherFolder);
+        otherId = (await store.openProject({ folder: otherFolder })).summary.projectId;
+        other = otherFolder;
+    });
+
+    function placed(runsIn: ProjectNode['runsIn'], kind: ProjectNode['kind'] = 'terminal'): ProjectContent {
+        const base = content();
+        const view = canvas(base);
+        return { ...base, views: [{ ...view, nodes: [{ ...view.nodes[0]!, kind, runsIn }] }] };
+    }
+
+    async function textOfProjectFiles(): Promise<string> {
+        const names = (await readdir(join(folder, '.ruimte'), { recursive: true, withFileTypes: true })).filter((entry) => entry.isFile());
+        return (await Promise.all(names.map((entry) => readFile(join(entry.parentPath, entry.name), 'utf8')))).join('\n');
+    }
+
+    test('is bound by a save, kept under the home, laid over the wire with its name and folder, and never in a file or the index', async () => {
+        const opened = await store.openProject({ folder });
+        const projectId = opened.summary.projectId;
+        await store.save(projectId, 0, placed({ projectId: otherId }));
+        expect(store.placed.projectOf(projectId, 'n1')).toBe(otherId);
+        expect(JSON.parse(await readFile(join(home, 'placed', `${projectId}.json`), 'utf8'))).toMatchObject({ nodes: { n1: otherId } });
+        expect(await textOfProjectFiles()).not.toContain('runsIn');
+        expect(canvas(await store.read(projectId)).nodes[0]).not.toHaveProperty('runsIn');
+        expect(canvas((await store.openProject({ projectId })).document).nodes[0]).toMatchObject({
+            runsIn: { projectId: otherId, name: 'other', folder: other }
+        });
+        expect(store.placementOf('n1')).toEqual({ projectId: otherId, folder: other });
+        expect(store.placementOf('elsewhere')).toBeNull();
+
+        const fresh = new ProjectStore(home, projectLinks(), projectOverlays(home), new FakeWatch());
+        await fresh.placed.load();
+        expect(canvas((await fresh.openProject({ projectId })).document).nodes[0]).toMatchObject({ runsIn: { projectId: otherId } });
+        fresh.closeAll();
+    });
+
+    test('is kept by a save that names none, taken back by null, and goes with its node', async () => {
+        const projectId = (await store.openProject({ folder })).summary.projectId;
+        await store.save(projectId, 0, placed({ projectId: otherId }));
+        await store.save(projectId, 1, content());
+        expect(store.placed.projectOf(projectId, 'n1')).toBe(otherId);
+        await store.save(projectId, 2, placed(null));
+        expect(store.placed.projectOf(projectId, 'n1')).toBeNull();
+        await store.save(projectId, 3, placed({ projectId: otherId }));
+        await store.save(projectId, 4, { ...content(), views: [{ ...canvas(content()), nodes: [] }] });
+        expect(store.placed.nodesOf(projectId)).toEqual({});
+    });
+
+    test('is set by no tool, but a start binds the child it adds', async () => {
+        const projectId = (await store.openProject({ folder })).summary.projectId;
+        await store.save(projectId, 0, content());
+        await store.mutate(projectId, (current) => {
+            const view = canvas(current);
+            return { content: { ...current, views: [{ ...view, nodes: [{ ...view.nodes[0]!, runsIn: { projectId: otherId } }] }] }, result: null };
+        });
+        expect(store.placed.nodesOf(projectId)).toEqual({});
+        await store.mutate(projectId, (current) => {
+            const view = canvas(current);
+            const added = { id: 'n2', kind: 'chat' as const, title: 'child', x: 0, y: 400, w: 560, h: 640 };
+            return { content: { ...current, views: [{ ...view, nodes: [...view.nodes, added] }] }, result: null, bindProjects: new Map([['n2', otherId]]) };
+        });
+        expect(store.placed.nodesOf(projectId)).toEqual({ n2: otherId });
+        expect(await textOfProjectFiles()).not.toContain('runsIn');
+    });
+
+    test('is taken only for a terminal or chat that started nothing, in another project of this machine, never with a machine', async () => {
+        const projectId = (await store.openProject({ folder })).summary.projectId;
+        await expect(store.save(projectId, 0, placed({ projectId: otherId }, 'note'))).rejects.toMatchObject({ code: 'placed-node-invalid' });
+        await expect(store.save(projectId, 0, placed({ projectId }))).rejects.toMatchObject({ code: 'placed-node-invalid' });
+        await expect(store.save(projectId, 0, placed({ projectId: 'unknown' }))).rejects.toMatchObject({ code: 'placed-node-invalid' });
+        const withMachine = placed({ projectId: otherId });
+        canvas(withMachine).nodes[0] = { ...canvas(withMachine).nodes[0]!, machine: 'machine-b' };
+        await expect(store.save(projectId, 0, withMachine)).rejects.toMatchObject({ code: 'placed-node-invalid' });
+        expect(store.placed.nodesOf(projectId)).toEqual({});
+
+        const busyHome = join(root, 'busy-home');
+        const busy = new ProjectStore(
+            busyHome,
+            projectLinks({ bindings: { machineId: 'machine-a', started: async (nodeId) => nodeId === 'n1' } }),
+            projectOverlays(busyHome),
+            new FakeWatch()
+        );
+        const busyOther = (await busy.openProject({ folder: other })).summary.projectId;
+        const busyId = (await busy.openProject({ folder })).summary.projectId;
+        await expect(busy.save(busyId, 0, placed({ projectId: busyOther }))).rejects.toMatchObject({ code: 'placed-node-invalid' });
+        busy.closeAll();
+
+        // A node a person made to run there may have started in that project's folder before its first save landed.
+        const madeThere = new ProjectStore(
+            busyHome,
+            projectLinks({ bindings: { machineId: 'machine-a', started: async () => true, startedIn: () => join(other, 'src') } }),
+            projectOverlays(busyHome),
+            new FakeWatch()
+        );
+        await madeThere.openProject({ folder: other });
+        const madeId = (await madeThere.openProject({ folder })).summary.projectId;
+        expect(await madeThere.save(madeId, 0, placed({ projectId: busyOther }))).toBe(1);
+        madeThere.closeAll();
+    });
+
+    test('stays a node on a canvas', async () => {
+        const projectId = (await store.openProject({ folder })).summary.projectId;
+        await store.save(projectId, 0, placed({ projectId: otherId }));
+        const promoted: ProjectContent = { ...content(), views: [{ kind: 'terminal', id: 'n1', name: 'shell', node: {} }] };
+        await expect(store.save(projectId, 1, promoted)).rejects.toMatchObject({ code: 'placed-node-invalid' });
     });
 });
 

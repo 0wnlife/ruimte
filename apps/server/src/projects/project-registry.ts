@@ -100,6 +100,11 @@ export class ProjectRegistry {
         return this.loading;
     }
 
+    /* The entries as last read, for a reader that cannot wait; empty before the first `load`. */
+    cached(): readonly RegistryEntry[] {
+        return this.entries ?? [];
+    }
+
     /* The entry of a project, refused with `project-not-found` when the registry has none. */
     async entry(projectId: string): Promise<RegistryEntry> {
         return entryIn(await this.load(), projectId);

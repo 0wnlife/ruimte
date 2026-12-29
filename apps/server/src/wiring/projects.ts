@@ -83,15 +83,26 @@ export async function wireProjects({ home, machineId, machineHome, stores, agent
     };
 
     const overlays = projectOverlays(home, machineHome);
+    /* The folder a node's approvals are kept under, its project's; null for a node placed in a project this machine no longer knows, which nothing is approved for. */
+    const runPlaceOf = (nodeId: string, folder: string): string | null => {
+        const placement = store.placementOf(nodeId);
+
+        return placement === null ? folder : placement.folder;
+    };
     const links: ProjectLinks = {
         tracked: isTrackedPath,
         endSession,
         personSaved: async (folder, before, after) => {
             for (const { nodeId, command, cwd: nodeCwd } of commandsSet(before, after)) {
+                // Approved against the folder the node runs in, which is another project's for a node a person placed there.
+                const runPlace = runPlaceOf(nodeId, folder);
+                if (runPlace === null) {
+                    continue;
+                }
                 // A terminal without a cwd of its own starts in the project folder, as the client creates it.
-                const cwd = nodeCwd ?? folder;
+                const cwd = nodeCwd ?? runPlace;
                 try {
-                    await stores.commandApprovals.approve(folder, nodeId, command, cwd);
+                    await stores.commandApprovals.approve(runPlace, nodeId, command, cwd);
                 } catch (e) {
                     // Not approved is only asked again; the save itself already landed.
                     console.error(`Approving the command of ${nodeId} failed:`, errorText(e));
@@ -100,9 +111,13 @@ export async function wireProjects({ home, machineId, machineHome, stores, agent
                 sessions.runApproved(nodeId, command, cwd);
             }
             for (const { nodeId, mode } of modesSet(before, after)) {
+                const runPlace = runPlaceOf(nodeId, folder);
+                if (runPlace === null) {
+                    continue;
+                }
                 // Not written down narrows the node to the mode its person picks for new terminals, which is safe to retry.
                 await stores.modeApprovals
-                    .approve(folder, nodeId, mode)
+                    .approve(runPlace, nodeId, mode)
                     .catch((e: unknown) => console.error(`Approving the mode of ${nodeId} failed:`, errorText(e)));
             }
         },
@@ -123,7 +138,8 @@ export async function wireProjects({ home, machineId, machineHome, stores, agent
         templates: { closeProject: (projectId) => later.templates().store.closeProject(projectId) },
         bindings: {
             machineId,
-            started: async (nodeId) => sessions.get(nodeId) !== undefined || stores.lineage.madeBy(nodeId) !== null || (await chats.readChat(nodeId)) !== null
+            started: async (nodeId) => sessions.get(nodeId) !== undefined || stores.lineage.madeBy(nodeId) !== null || (await chats.readChat(nodeId)) !== null,
+            startedIn: (nodeId) => sessions.get(nodeId)?.cwd ?? chats.get(nodeId)?.info.cwd ?? null
         },
         viewFiles: () => [drawings, diagrams],
         closing: (name, nodeIds) =>
@@ -142,6 +158,7 @@ export async function wireProjects({ home, machineId, machineHome, stores, agent
     const store = seams.projectStore({ home, links, overlays });
     await store.hiddenAgents.load();
     await store.remote.load();
+    await store.placed.load();
     await store.peers.load();
     // Not awaited, so a folder on a slow network mount never holds up the boot.
     void bestEffort('Forgetting projects whose folder is gone', store.forgetMissingFolders());
