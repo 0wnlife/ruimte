@@ -139,10 +139,12 @@ export function wireGit(
         foreign: foreignWork(peers)
     });
     worktrees.rootsBeside(environments.files.worktreeRootOf);
+    worktrees.provideProjects((place) => environments.projectsIn(place));
     const onMachine = machineService(worktrees);
     const ignoredCopies = new IgnoredCopies({
         path: join(home, 'worktree-files.json'),
         folderOf,
+        placeOf: (projectId) => environments.placeOf(projectId),
         repos: (folder) => worktrees.repos(folder),
         checkoutOf: (folder) => worktrees.checkoutOf(folder),
         machineHome

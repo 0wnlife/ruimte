@@ -64,8 +64,8 @@ interface RootWatch {
     settle: Settled;
     /* What was last published, so an unchanged status is not sent again. */
     fingerprint: string | null;
-    /* Per client, the folders it watches this repository by, which is what its events name. */
-    clients: Map<string, Set<string>>;
+    /* Per client, its subscriptions of this repository by the folder it named, which is what its events name. */
+    clients: Map<string, Map<string, Subscription>>;
     /* Per such folder, the root as that folder spells it (`rootAsAsked`), which the paths in its events start with. */
     spelled: Map<string, string>;
 }
@@ -77,6 +77,8 @@ function respell(path: string, root: string, spelled: string, paths: PathFlavor)
 interface Subscription {
     clientId: string;
     cwd: string;
+    /* The project it was asked for inside an environment, which its events name, so nobody takes them for the same path here. */
+    projectId: string | undefined;
     /* The life of the place it was asked in. */
     placedIn: string;
     ready?: Promise<void>;
@@ -153,23 +155,26 @@ export class GitStatusWatcher {
     }
 
     /* Watches the checkout `cwd` is in, on the machine or inside the environment of the executor in effect (`onGit`). */
-    async watch(clientId: string, cwd: string, access?: Promise<void>): Promise<void> {
+    async watch(clientId: string, cwd: string, access?: Promise<void>, projectId?: string): Promise<void> {
         const path = gitPaths().resolve(cwd);
         // A client watches by the path it named; the same path inside an environment is another subscription.
         const { place } = currentGit().fs;
         const key = storedKey(place, path);
         const placedIn = cacheKey(place, path);
+        const named = gitInside() ? projectId : undefined;
         const current = this.watches.get(clientId, key);
 
         // One from an earlier life of the environment watches nothing anymore, and gives way to this one.
         if (current !== undefined && current.placedIn === placedIn) {
+            // Two projects of one instance may hold the same folder: the client has the one it asked for last.
+            current.projectId = named;
             await Promise.all([access, current.ready]);
 
             return;
         }
 
         // An unwatch can arrive while even the folder's access check is in flight.
-        const subscription: Subscription = { clientId, cwd: path, placedIn };
+        const subscription: Subscription = { clientId, cwd: path, projectId: named, placedIn };
         this.watches.remove(clientId, key);
         this.watches.put(clientId, key, subscription);
 
@@ -213,8 +218,8 @@ export class GitStatusWatcher {
         const watch = this.roots.get(rootKey) ?? this.createWatch(place, root, gitDirs);
         subscription.watch = watch;
         watch.spelled.set(cwd, spelled);
-        const cwds = watch.clients.get(clientId) ?? new Set<string>();
-        cwds.add(cwd);
+        const cwds = watch.clients.get(clientId) ?? new Map<string, Subscription>();
+        cwds.set(cwd, subscription);
         watch.clients.set(clientId, cwds);
     }
 
@@ -378,9 +383,9 @@ export class GitStatusWatcher {
 
         if (fingerprint !== watch.fingerprint) {
             watch.fingerprint = fingerprint;
-            this.publish(watch, (cwd, spell) => ({
+            this.publish(watch, (named, spell) => ({
                 event: 'git.status',
-                payload: { cwd, status: status.root === null ? status : { ...status, root: spell(status.root) } }
+                payload: { ...named, status: status.root === null ? status : { ...status, root: spell(status.root) } }
             }));
         }
         return status;
@@ -397,13 +402,13 @@ export class GitStatusWatcher {
         void bestEffort('Saving the index refresh', this.refresh(root));
     }
 
-    private publish(watch: RootWatch, frame: (cwd: string, spell: (path: string) => string) => SessionEvent): void {
+    private publish(watch: RootWatch, frame: (named: { cwd: string; projectId?: string }, spell: (path: string) => string) => SessionEvent): void {
         for (const [clientId, cwds] of watch.clients) {
-            for (const cwd of cwds) {
+            for (const [cwd, { projectId }] of cwds) {
                 const spelled = watch.spelled.get(cwd) ?? watch.root;
                 this.sinks.to(
                     clientId,
-                    frame(cwd, (path) => respell(path, watch.root, spelled, watch.paths))
+                    frame({ cwd, ...(projectId === undefined ? {} : { projectId }) }, (path) => respell(path, watch.root, spelled, watch.paths))
                 );
             }
         }
@@ -536,7 +541,7 @@ export class GitStatusWatcher {
             }
             // Its project went into an environment since. The panels ask once more and show why git does not run; no burst after this one can.
             GitStatusWatcher.stop(watch);
-            this.publish(watch, (cwd) => ({ event: 'git.changed', payload: { cwd } }));
+            this.publish(watch, (named) => ({ event: 'git.changed', payload: named }));
         }
     }
 
@@ -564,7 +569,10 @@ export class GitStatusWatcher {
             touched.length > MAX_CHANGED_PATHS ||
             touched.some((path) => path === watch.root || !isInside(watch.paths, watch.root, path) || path.split(sep).includes('.git'));
         const changed = broad ? null : touched.sort();
-        this.publish(watch, (cwd, spell) => ({ event: 'git.changed', payload: { cwd, ...(changed === null ? {} : { changedPaths: changed.map(spell) }) } }));
+        this.publish(watch, (named, spell) => ({
+            event: 'git.changed',
+            payload: { ...named, ...(changed === null ? {} : { changedPaths: changed.map(spell) }) }
+        }));
     }
 
     /* Whether a burst is worth a status run: a build writing into an ignored folder is not, and neither is another worktree's commit. */

@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, test } from 'bun:test';
 import { REQUEST_SCHEMAS, type ProjectSummary } from '@ruimte/contracts';
 import { useProject } from '@/state/project';
-import { insideProjectIdFor, isOwnFsChange, onMachineDisk, scopeRequest } from './project-scope';
+import { insideProjectIdFor, isOwnFsChange, isOwnGitEvent, onMachineDisk, scopeRequest } from './project-scope';
 
 const ALL = { features: Object.keys(REQUEST_SCHEMAS) };
 const OLDER = { features: ['fs.list'] };
@@ -138,6 +138,7 @@ describe('requests of a project inside an environment', () => {
         // Another machine's watch is about its own disk.
         expect(isOwnFsChange('machine-b', {})).toBe(true);
         expect(isOwnFsChange('machine-b', { projectId: 'p1' })).toBe(false);
+        expect([isOwnGitEvent('machine-a', { projectId: 'p1' }), isOwnGitEvent('machine-a', {})]).toEqual([true, false]);
     });
 });
 

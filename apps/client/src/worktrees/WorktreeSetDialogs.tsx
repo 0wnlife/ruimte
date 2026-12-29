@@ -12,6 +12,7 @@ import { useSettings } from '@/state/settings';
 import { useToasts } from '@/state/toasts';
 import { WorktreeTestsLine } from '@/surface/WorktreeTests';
 import { TransportError, type Transport } from '@/transport-api/transport';
+import { isOwnGitEvent } from '@/transport/project-scope';
 import { useTransport } from '@/workspace/context';
 import { nodeNames, nodesInWorktree, worktreeSessionsOf } from '@/worktree-rules/worktree-rows';
 import { memberWorktree, setAsWorktree, setWorkSentence } from '@/worktree-rules/worktree-sets';
@@ -32,6 +33,7 @@ async function readSet(transport: Transport, request: WorktreeSetRequest): Promi
 /* Reads the set again whenever the request, `attempt` or a worktree changes, and keeps only the answer to the request on screen. */
 function useSetReading(request: WorktreeSetRequest | null, attempt = 0): Reading | null {
     const transport = useTransport();
+    const endpointId = useEndpointId();
     const [reading, setReading] = useState<Reading | null>(null);
 
     useEffect(() => {
@@ -60,13 +62,17 @@ function useSetReading(request: WorktreeSetRequest | null, attempt = 0): Reading
 
         read();
         // The tests in a worktree may end while a person reads the question.
-        const offChanged = transport.on('git.worktrees', read);
+        const offChanged = transport.on('git.worktrees', (payload) => {
+            if (isOwnGitEvent(endpointId, payload)) {
+                read();
+            }
+        });
 
         return () => {
             asked++;
             offChanged();
         };
-    }, [transport, request, attempt]);
+    }, [transport, endpointId, request, attempt]);
 
     return reading !== null && reading.request === request ? reading : null;
 }

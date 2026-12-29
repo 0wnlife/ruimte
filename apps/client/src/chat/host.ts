@@ -43,6 +43,7 @@ import { readPiece } from '@/transport-api/piece';
 import { readResource } from '@/transport/byte-transfer';
 import { machineAnswers, useMachineAnswers } from '@/transport/features';
 import { machineResourceKey, useMachineUrl } from '@/transport/machine-url';
+import { isOwnGitEvent } from '@/transport/project-scope';
 import { RuimteMark } from '@/ui/RuimteMark';
 
 /* Every action goes through the registry as the person who clicked, the same door Voice uses. */
@@ -193,9 +194,9 @@ export const CHAT_HOST: ChatHostLayer = {
             const transport = machineTransport(endpointId);
             const project = (): { projectId: string; folder: string } | null => (endpointId === currentEndpointId() ? useProject.getState().current : null);
             const off = [
-                transport.on('git.status', ({ cwd }) => {
+                transport.on('git.status', ({ cwd, projectId }) => {
                     const chatCwd = useChats.getState().statusByKey[endpointKey(endpointId, chatId)]?.info.cwd ?? null;
-                    if (gitStatusConcernsChat(cwd, project(), chatCwd)) {
+                    if (isOwnGitEvent(endpointId, { projectId }) && gitStatusConcernsChat(cwd, project(), chatCwd)) {
                         changed();
                     }
                 }),

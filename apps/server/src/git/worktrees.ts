@@ -208,6 +208,8 @@ export class Worktrees {
     private readonly foreign: ForeignWork | undefined;
     // Per environment (`storedPlace`) and repository, where its worktrees go: as decided once for that folder.
     private besideRoot: (environment: PlaceKey, main: string) => string | null = () => null;
+    // The projects that live in an environment (`storedPlace`), which every one of them is told of its worktrees by.
+    private projectsIn: (environment: PlaceKey) => readonly string[] = () => [];
     private readonly now: () => number;
     private readonly listRepos: (folder: string) => Promise<GitReposResult>;
     readonly sets: WorktreeSetRegister;
@@ -244,6 +246,10 @@ export class Worktrees {
     /* Where the worktrees of a repository inside an environment go (`InsideWorktreeRoots`). */
     rootsBeside(rootOf: (environment: PlaceKey, main: string) => string | null): void {
         this.besideRoot = rootOf;
+    }
+
+    provideProjects(projectsIn: (environment: PlaceKey) => readonly string[]): void {
+        this.projectsIn = projectsIn;
     }
 
     /*
@@ -1039,8 +1045,14 @@ export class Worktrees {
         return this.locks.run(gitCacheKey(main), work);
     }
 
+    /* Tells every client. Inside an environment once per project that lives there, since the path alone is one of the machine. */
     announce(main: string): void {
-        this.sinks.emit({ event: 'git.worktrees', payload: { repo: main } });
+        const environment = storedPlace(currentGit().fs.place);
+        const named = environment === null ? [{}] : this.projectsIn(environment).map((projectId) => ({ projectId }));
+
+        for (const project of named) {
+            this.sinks.emit({ event: 'git.worktrees', payload: { repo: main, ...project } });
+        }
     }
 }
 

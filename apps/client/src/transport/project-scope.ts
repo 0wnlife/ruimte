@@ -1,4 +1,4 @@
-import { REQUEST_SCHEMAS, type FsChangedEvent, type RequestType } from '@ruimte/contracts';
+import { REQUEST_SCHEMAS, type FsChangedEvent, type GitChangedEvent, type GitStatusEvent, type GitWorktreesEvent, type RequestType } from '@ruimte/contracts';
 import { insideRootsOf, isInsideRoots } from '@/paths/project-platform';
 import { useProject } from '@/state/project';
 import type { ConnectionState } from '../transport-api/transport';
@@ -44,16 +44,25 @@ function insideProject(endpointId: string, connection: Pick<ConnectionState, 'fe
 }
 
 /*
- * Whether an `fs.changed` from a machine is about the files a window shows of it: a watch inside the open project's
- * environment carries that project's id, and one on the machine's own disk none, so two folders at the same path, one
- * inside and one on the machine, never wake each other's readers.
+ * Whether an event from a machine that names a path is about what a window shows of it: one from inside the open
+ * project's environment carries that project's id, and one of the machine's own disk none, so two folders at the same
+ * path, one inside and one on the machine, never wake each other's readers.
  */
-export function isOwnFsChange(endpointId: string, payload: Pick<FsChangedEvent, 'projectId'>): boolean {
+function isOwnEvent(endpointId: string, payload: { projectId?: string | undefined }): boolean {
     const { current, currentEndpointId } = useProject.getState();
     if (current !== null && current.location !== undefined && currentEndpointId === endpointId) {
         return payload.projectId === current.projectId;
     }
     return payload.projectId === undefined;
+}
+
+export function isOwnFsChange(endpointId: string, payload: Pick<FsChangedEvent, 'projectId'>): boolean {
+    return isOwnEvent(endpointId, payload);
+}
+
+/* The same for `git.status`, `git.changed` and `git.worktrees`. */
+export function isOwnGitEvent(endpointId: string, payload: Pick<GitStatusEvent | GitChangedEvent | GitWorktreesEvent, 'projectId'>): boolean {
+    return isOwnEvent(endpointId, payload);
 }
 
 function takesProjectId(type: RequestType): boolean {

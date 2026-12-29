@@ -482,7 +482,7 @@ export async function wireAgents({
 
                 const inside = environments.locationOf(place.projectId) !== null;
                 // A set is kept by where it lies, so an agent inside never gets one of the machine's at the same path.
-                const set = onProjectFs(later.projects().store.fsOf(place.projectId), () => git.worktrees.sets.holdingKnown(cwd));
+                const set = onProjectFs(later.projects().store.fsOf(place.projectId), () => git.placed.worktrees.sets.holdingKnown(cwd));
 
                 return grantedFolders(
                     // The folders a person added are the machine's, which an agent inside cannot reach.

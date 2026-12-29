@@ -81,6 +81,30 @@ describe('the status watcher inside an environment', () => {
         expect(() => currentGit()).toThrow();
     });
 
+    test('names the project a watch was asked for, the last one of two at the same folder', async () => {
+        const fs = environment();
+        const { watcher, events, settle } = watcherOf();
+        const told = async (): Promise<unknown[]> => {
+            events.length = 0;
+            fs.touch(`${ROOT}/a.ts`);
+            await settle();
+
+            return events.map((event) => [event.event, (event.payload as { projectId?: string }).projectId]);
+        };
+
+        const both = (projectId: string | undefined): unknown[] => [
+            ['git.status', projectId],
+            ['git.changed', projectId]
+        ];
+
+        await onGit(gitExecutorOn(fs), () => watcher.watch('c1', ROOT, undefined, 'atlas'));
+        expect(await told()).toEqual(both('atlas'));
+        await onGit(gitExecutorOn(fs), () => watcher.watch('c1', ROOT, undefined, 'web'));
+        expect(await told()).toEqual(both('web'));
+        await onGit(gitExecutorOn(fs), () => watcher.watch('c1', ROOT));
+        expect(await told()).toEqual(both(undefined));
+    });
+
     test('tells its clients when the watch ended, and is not live until it could watch again', async () => {
         const warned = spyOn(console, 'warn').mockImplementation(() => undefined);
 

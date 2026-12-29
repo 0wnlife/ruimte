@@ -114838,6 +114838,9 @@
       "cwd": {
         "type": "string"
       },
+      "projectId": {
+        "type": "string"
+      },
       "changedPaths": {
         "type": "array",
         "items": {
@@ -115105,6 +115108,9 @@
       "cwd": {
         "type": "string"
       },
+      "projectId": {
+        "type": "string"
+      },
       "status": {
         "type": "object",
         "properties": {
@@ -115247,6 +115253,9 @@
     "type": "object",
     "properties": {
       "repo": {
+        "type": "string"
+      },
+      "projectId": {
         "type": "string"
       }
     },

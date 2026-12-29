@@ -247,6 +247,18 @@ export class Environments implements InstanceHost {
         return this.units.locationOf(projectId);
     }
 
+    /* The instance the files of a project are in; null for a folder on the machine, bound or not. */
+    placeOf(projectId: string): PlaceKey | null {
+        const location = this.locationOf(projectId);
+
+        return location === null ? null : this.units.at(location).key;
+    }
+
+    /* The projects that live in an instance. */
+    projectsIn(place: PlaceKey): string[] {
+        return this.units.livingIn(place).map((project) => project.projectId);
+    }
+
     /* A person's choice; null runs the project on the machine again. Processes already running stay where they are. */
     async bind(projectId: string, environment: string | null): Promise<EnvironmentStatus> {
         if (this.locationOf(projectId) !== null) {
