@@ -19,6 +19,7 @@ import { ClientSinks } from '../client-sinks.ts';
 import { ProjectFsError } from '../disk/fs-error.ts';
 import { samePlace } from '../disk/fs-place.ts';
 import { hostFs } from '../disk/host-fs.ts';
+import { ifInside } from '../disk/machine-start.ts';
 import { readAll, type ProjectFs } from '../disk/project-fs.ts';
 import { errorText } from '../error-text.ts';
 import { currentGit, gitExecutorOn, gitInside, gitPaths, gitWithin, onGit } from '../git/executor.ts';
@@ -381,9 +382,12 @@ export class ProvenanceService {
         }
     }
 
-    /* The repository a folder is in, asked where git runs in this call. */
+    /*
+     * The repository a folder is in, asked where git runs in this call. Where git may not start the record goes on without
+     * it, as outside a repository: only the lines a commit took over stay marked.
+     */
     private topOf(directory: string): Promise<string | null> {
-        return gitInside() ? repositoryRoot(directory) : this.repositoryOf(directory);
+        return (gitInside() ? repositoryRoot(directory) : this.repositoryOf(directory)).catch(ifInside(null));
     }
 
     /* `on`, for an event: a project whose environment is not ready notes nothing, as a failed note is forgotten. */

@@ -1,6 +1,8 @@
 import { connect } from 'node:net';
 import { join } from 'node:path';
 import type { AgentKind } from '@ruimte/contracts';
+import { homeFolder } from '@ruimte/service/home';
+import { provideInsideFolders } from '../disk/machine-start.ts';
 import { Environments } from '../environments/environments.ts';
 import type { EnvironmentAgents, EnvironmentProviders } from '../environments/provider.ts';
 import type { ChatPlaces } from '../providers/chat-places.ts';
@@ -25,7 +27,7 @@ export function wireEnvironments(
     home: string,
     providers: EnvironmentProviders,
     seams: Pick<DaemonSeams, 'chatSpawn' | 'env'>,
-    later: Later<Pick<DaemonBundles, 'projects'>>
+    later: Later<Pick<DaemonBundles, 'projects' | 'git'>>
 ): EnvironmentsBundle {
     const projectsWired = (): boolean => {
         try {
@@ -39,6 +41,7 @@ export function wireEnvironments(
     const environments = new Environments({
         path: join(home, 'environments.json'),
         worktreesPath: join(home, 'environment-worktrees.json'),
+        mountsPath: join(home, 'environment-mounts.json'),
         // Asked at every lookup, so a moved project is found where it is now, never by the folder it had when it was bound.
         folderOf: (projectId) => later.projects().store.index.folderOf(projectId),
         // The registry's, read at every lookup like the folder: the location of a project is its binding. Before the
@@ -52,15 +55,38 @@ export function wireEnvironments(
     });
 
     environments.attach(providers);
+    // From the first git on: a project bound before a restart has its repository read long before a client asks.
+    environments.onDispose(
+        provideInsideFolders({
+            // Without the projects nobody knows which of them live in an instance, so nothing is said until they are wired.
+            folders: () => (!environments.mayWriteHere() ? [] : projectsWired() ? environments.insideFolders() : null),
+            worktreeFolders: () => {
+                const own = homeFolder(home, 'worktrees');
+
+                return whileWiring(() => [own, later.git().worktrees.checkoutFolder()], [own]);
+            }
+        })
+    );
 
     return {
         environments,
         places: {
-            ofProcess: (launch) => environments.ofProcess(withRuimteMcp(launch)),
-            ofProtocol: (launch) => environments.ofProtocol(withRuimteMcp(launch)),
-            inDaemon: (launch) => environments.inDaemon(withRuimteMcp(launch))
+            ofProcess: (launch) => environments.chats.ofProcess(withRuimteMcp(launch)),
+            ofProtocol: (launch) => environments.chats.ofProtocol(withRuimteMcp(launch)),
+            ofMachine: (launch) => environments.chats.ofMachine(withRuimteMcp(launch)),
+            startedInside: (spawn) => environments.chats.startedInside(spawn),
+            inDaemon: (launch) => environments.chats.inDaemon(withRuimteMcp(launch))
         }
     };
+}
+
+/* What a bundle says once it is wired, and `before` until then. */
+function whileWiring<Value>(read: () => Value, before: Value): Value {
+    try {
+        return read();
+    } catch {
+        return before;
+    }
 }
 
 /*
