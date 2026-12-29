@@ -114,7 +114,9 @@
             "self-notify": "Dat is deze chat zelf",
             "not-an-agent": "Daar draait geen agent",
             "unknown-node": "Die terminal of chat bestaat niet",
-            "node-on-other-machine": "Die staat op een andere machine"
+            "node-on-other-machine": "Die staat op een andere machine",
+            "not-on-your-canvas": "Die staat op een ander canvas",
+            "not-in-your-project": "Die staat in een ander project"
         }
     },
     "drafts": {

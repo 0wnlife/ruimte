@@ -7,6 +7,7 @@ import { currentEndpointId } from '@/state/current-endpoint';
 import { useDocument } from '@/state/document';
 import { endpointKey } from '@/state/keys';
 import { useProject } from '@/state/project';
+import { useServers } from '@/state/server';
 import { setAuxWindowId } from '@/state/window-target';
 import { chatInfoOf } from '../../testing/chat-info';
 import { composerMachine, openComposerPage, type ComposerPage } from '../../testing/chat-page';
@@ -148,14 +149,23 @@ describe('the other open projects of a machine, after # in the composer', () => 
         expect(machine.requests('project.referables')).toHaveLength(2);
     });
 
-    test('are not asked for while the machine keeps them from agents', async () => {
+    test('offer what the machine names while it keeps the projects from agents, for a message alone', async () => {
         await open(false);
         await chat.type('See #Road');
-        await act(async () => {
-            await Promise.resolve();
-        });
+        await until(() => menuItem('Roadmap', 'option') !== null);
 
-        expect(menuItem('Roadmap', 'option')).toBeNull();
-        expect(machine.requests('project.referables')).toEqual([]);
+        expect(machine.requests('project.referables')).toHaveLength(1);
+    });
+
+    test('are asked for again once agents may reach them, or no longer', async () => {
+        await open(false);
+        await until(() => machine.requests('project.referables').length === 1);
+        const endpointId = currentEndpointId();
+        const state = useServers.getState();
+        await act(async () =>
+            useServers.setState({ byEndpoint: { ...state.byEndpoint, [endpointId]: { ...state.byEndpoint[endpointId]!, reachOpenProjects: true } } })
+        );
+
+        expect(machine.requests('project.referables')).toHaveLength(2);
     });
 });

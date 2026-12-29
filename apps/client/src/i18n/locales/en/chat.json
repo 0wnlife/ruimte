@@ -114,7 +114,9 @@
             "self-notify": "That is this chat itself",
             "not-an-agent": "That runs no agent",
             "unknown-node": "No such terminal or chat",
-            "node-on-other-machine": "That is on another machine"
+            "node-on-other-machine": "That is on another machine",
+            "not-on-your-canvas": "That is on another canvas",
+            "not-in-your-project": "That is in another project"
         }
     },
     "drafts": {
