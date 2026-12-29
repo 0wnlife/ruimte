@@ -94,6 +94,16 @@ export function localIdOf(projectId: string, aux: string | null): string {
     return aux === null ? projectId : `${projectId}${AUX_MARK}${aux}`;
 }
 
+/* Drops the record of one that is gone for good. */
+export function dropAuxLocal(storage: ClientLocalStorage | null, endpointId: string, projectId: string, aux: string): void {
+    const rows = readRows(storage);
+    const key = endpointKey(endpointId, localIdOf(projectId, aux));
+    if (rows[key] !== undefined) {
+        delete rows[key];
+        writeRows(storage, rows);
+    }
+}
+
 /* Drops the records of a project's auxiliary windows that are not in `alive`. */
 export function dropAuxLocals(storage: ClientLocalStorage | null, endpointId: string, projectId: string, alive: readonly string[] = []): void {
     const rows = readRows(storage);

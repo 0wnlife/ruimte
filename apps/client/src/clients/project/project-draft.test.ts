@@ -26,9 +26,9 @@ const NEWER = ProjectDocumentSchema.parse({
 describe('a local draft', () => {
     test('restores the fields this version does not know', () => {
         const storage = memoryStorage(new Map());
-        writeProjectDraft(storage, 'daemon-a', 'p1', NEWER, NEWER);
+        writeProjectDraft(storage, 'window', 'daemon-a', 'p1', NEWER, NEWER);
 
-        const draft = readProjectDraft(storage, 'daemon-a', 'p1')!;
+        const draft = readProjectDraft(storage, 'window', 'daemon-a', 'p1')!;
         const view = draft.document.views[0] as ProjectCanvasView;
         expect(view).toMatchObject({ futureView: true });
         expect(view.nodes[0]).toMatchObject({ location: { line: 3 } });

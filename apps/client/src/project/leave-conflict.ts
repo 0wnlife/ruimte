@@ -1,15 +1,16 @@
 import { create } from 'zustand';
 import { placesOnPage } from '@/state/places';
+import type { WorkspaceStores } from '@/state/workspace-stores';
 
 export const useLeaveConflict = create<{ answer: ((leave: boolean) => void) | null }>(() => ({ answer: null }));
 
 /*
  * Asked before the project on screen is switched away from or closed, those of a main canvas included. While the conflict dialog is
  * open nothing saves, so leaving then drops every edit made since. Without a conflict the answer is
- * yes at once.
+ * yes at once. `places` is what goes: everything on the page, or the one project that closes.
  */
-export function confirmLeavingConflict(): Promise<boolean> {
-    if (placesOnPage().every((stores) => stores.project.getState().conflict === null)) {
+export function confirmLeavingConflict(places: readonly WorkspaceStores[] = placesOnPage()): Promise<boolean> {
+    if (places.every((stores) => stores.project.getState().conflict === null)) {
         return Promise.resolve(true);
     }
     // A second question replaces the first, which counts as staying.

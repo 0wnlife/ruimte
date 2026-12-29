@@ -1,37 +1,25 @@
 import { afterEach, beforeEach, expect, test } from 'bun:test';
-import type { MainCanvas, ProjectSummary } from '@ruimte/contracts';
+import type { ProjectSummary } from '@ruimte/contracts';
 import { readLastProject } from '@/clients/project/last-project';
 import { foldList } from '@/clients/project/list';
-import { useDocument, defaultDocumentStore } from '@/state/document';
+import { defaultDocumentStore, useDocument } from '@/state/document';
 import { bringToFront, frontStores, guestStores } from '@/state/front';
 import { useMainCanvases } from '@/state/main-canvases';
 import { browserStorage } from '@/state/stored-json';
 import { enterWorkspace, projectClient } from '@/workspace/connections';
-import { closeMemberProject, openMemberProject, startGuests, useGuests } from '@/workspace/guests';
+import { closeMemberProject, openMemberProject, useGuests } from '@/workspace/guests';
 import { until } from '../../testing/dom';
-import { FakeMachine } from '../../testing/fake-machine';
-import { FAKE_PROJECT, openFakeWorkspace, type FakeWorkspace } from '../../testing/fake-workspace';
-import { canvasOf, projectSummary, terminalNode } from '../../testing/project-fixtures';
-
-const MACHINE = 'fake-machine';
-const API = projectSummary('project-api', 'Api', '/work/api');
-const BOTH: MainCanvas = {
-    id: 'both',
-    rev: 1,
-    members: [
-        { projectId: FAKE_PROJECT.projectId, viewId: 'main', x: 0, y: 0 },
-        { projectId: API.projectId, viewId: 'main', x: 1000, y: 0 }
-    ]
-};
+import type { FakeMachine } from '../../testing/fake-machine';
+import { FAKE_PROJECT } from '../../testing/fake-workspace';
+import { GUEST_MACHINE as MACHINE, GUEST_PROJECT as API, openGuestPage, SHARED_MAIN_CANVAS, type GuestPage } from '../../testing/guest-page';
 
 let machine: FakeMachine;
-let workspace: FakeWorkspace;
-let stop: () => void;
+let page: GuestPage;
 
 /* The other project as the machine lists it, and the main canvas on screen. */
 function show(api: ProjectSummary): void {
     foldList(MACHINE, [FAKE_PROJECT, api]);
-    useMainCanvases.getState().receive(MACHINE, [BOTH]);
+    useMainCanvases.getState().receive(MACHINE, [SHARED_MAIN_CANVAS]);
     defaultDocumentStore.getState().showPlane('both', ['main']);
 }
 
@@ -45,31 +33,11 @@ function opened(): string[] {
 
 beforeEach(async () => {
     localStorage.clear();
-    machine = new FakeMachine();
-    workspace = await openFakeWorkspace(
-        machine,
-        { views: [canvasOf('main', [terminalNode('own', 0, 0)]), canvasOf('notes')] },
-        { activeViewId: 'main', views: {} }
-    );
-    machine.answer('project.open', ({ projectId }) => {
-        const summary = projectId === API.projectId ? API : FAKE_PROJECT;
-
-        return {
-            summary,
-            document: { version: 3, rev: 1, name: summary.name, color: summary.color, views: [canvasOf('main', [terminalNode('theirs', 0, 0)])] },
-            local: { activeViewId: null, views: {} }
-        } as never;
-    });
-    machine.answer('project.save', ({ baseRev }) => ({ rev: baseRev + 1 }) as never);
-    stop = startGuests();
+    page = await openGuestPage();
+    ({ machine } = page);
 });
 
-afterEach(async () => {
-    stop();
-    await until(() => guestStores().length === 0);
-    workspace.close();
-    useMainCanvases.setState({ byEndpoint: {} });
-});
+afterEach(() => page.close());
 
 test('a project on the main canvas opens beside the window its own, and is let go of without closing it', async () => {
     show(API);
