@@ -74,6 +74,7 @@ function setUp() {
                 allow: async () => undefined
             }),
         projectsHolding: () => [],
+        onMachine: () => [],
         machineEnv: {},
         log: () => undefined
     });

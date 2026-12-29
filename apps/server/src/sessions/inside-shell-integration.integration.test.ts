@@ -51,6 +51,7 @@ const environments = new Environments({
     folderOf: () => folder,
     located: () => [{ projectId: 'p1', location: { environment: 'test/box', instance: 'one' }, folder }],
     projectsHolding: () => ['p1'],
+    onMachine: () => [],
     machineEnv: { PATH, HOME: insideHome, SHELL: '/bin/sh' },
     log: () => undefined
 });
@@ -61,6 +62,7 @@ const bound = new Environments({
     folderOf: (projectId) => (projectId === 'b1' ? hostFolder : null),
     located: () => [],
     projectsHolding: () => [],
+    onMachine: () => [],
     machineEnv: { PATH, HOME: insideHome, SHELL: '/bin/sh' },
     log: () => undefined
 });

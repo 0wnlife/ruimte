@@ -6,7 +6,6 @@ import { join } from 'node:path';
 import type { BackendLaunch } from '@adecore/agents/chat';
 import { hostFs } from '../disk/host-fs.ts';
 import { instanceKey } from '../disk/place-key.ts';
-import { FakeProjectFs } from '../testing/fake-project-fs.ts';
 import { settle } from '../testing/settle.ts';
 import { Environments, type EnvironmentsOptions, type TerminalPlace } from './environments.ts';
 import type { StartGuestFsOptions } from './guest-client.ts';
@@ -15,31 +14,11 @@ import type { PlacedStart } from './place-resolver.ts';
 import type { PlaceLookup } from './placement.ts';
 import type { EnvironmentProvider, EnvironmentState, EnvironmentStatus, EnvironmentTarget } from './provider.ts';
 import { CHAT_ID_VARIABLE } from './start-owner.ts';
-import { fakeSpawn, insideAnswers, provider, scriptOf, type Answer } from './test-helpers.ts';
+import { FakeGuest, fakeSpawn, insideAnswers, provider, scriptOf, type Answer } from './test-helpers.ts';
 import type { LocatedProject } from './units.ts';
 
 const location = { environment: 'docker/container', instance: 'box' };
 const BOX = instanceKey('docker/container', 'box');
-
-class FakeGuest extends FakeProjectFs {
-    readonly allowed: string[][] = [];
-    private readonly ending = Promise.withResolvers<string>();
-    readonly ended = this.ending.promise;
-    ends = 0;
-
-    end(): void {
-        this.ends += 1;
-        this.ending.resolve('it was ended');
-    }
-
-    endBy(reason: string): void {
-        this.ending.resolve(reason);
-    }
-
-    async allow(roots: readonly string[]): Promise<void> {
-        this.allowed.push([...roots]);
-    }
-}
 
 let state: { value: EnvironmentState };
 let located: LocatedProject[];
@@ -68,6 +47,7 @@ function setUp(reply: (argv: string[]) => Answer = insideAnswers(), options: Par
 
             return fs;
         },
+        onMachine: () => [],
         machineEnv: { PATH: '/usr/bin', HOME: '/home/me' },
         log: () => undefined,
         ...options

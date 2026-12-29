@@ -1,4 +1,5 @@
 import type { ChatSpawnOptions, SpawnChatProcess } from '@adecore/agents/chat';
+import { FakeProjectFs } from '../testing/fake-project-fs.ts';
 import type { EnvironmentProvider, EnvironmentState } from './provider.ts';
 
 type ChatProcess = ReturnType<SpawnChatProcess>;
@@ -131,4 +132,25 @@ export function insideAnswers(
         }
         return { stdout: '' };
     };
+}
+
+/* A file guest over a file system in memory, which a test ends. */
+export class FakeGuest extends FakeProjectFs {
+    readonly allowed: string[][] = [];
+    private readonly ending = Promise.withResolvers<string>();
+    readonly ended = this.ending.promise;
+    ends = 0;
+
+    end(): void {
+        this.ends += 1;
+        this.ending.resolve('it was ended');
+    }
+
+    endBy(reason: string): void {
+        this.ending.resolve(reason);
+    }
+
+    async allow(roots: readonly string[]): Promise<void> {
+        this.allowed.push([...roots]);
+    }
 }

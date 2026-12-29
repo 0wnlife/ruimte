@@ -134,6 +134,7 @@ describe.skipIf(process.platform === 'win32' || Bun.which('node') === null)('age
 
                 return projectId === undefined ? [] : [projectId];
             },
+            onMachine: () => [],
             machineEnv: { PATH: process.env.PATH ?? '/usr/bin:/bin', HOME: insideHome, SHELL: '/bin/sh' },
             log: () => undefined
         });

@@ -8,6 +8,7 @@ import { errorText } from '../error-text.ts';
 import { AgentsInside } from './agents-inside.ts';
 import { EnvironmentBindings } from './bindings.ts';
 import { insidePath, isHeldInside } from './boot.ts';
+import { BoundGuests, type BoundFiles } from './bound-files.ts';
 import { shortDetail } from './bounded-output.ts';
 import { startGuestFs } from './guest-client.ts';
 import { InsideRunner } from './inside-runner.ts';
@@ -17,7 +18,7 @@ import { InstanceGuests, type InstanceFiles, type StartFileGuest } from './insta
 import { LocatedFiles, type InstanceHost, type ReadyInstance } from './located-files.ts';
 import { rootsOf, type InsideLocation } from './location.ts';
 import { PlaceResolver, type PlacedStart, type SeenFolder } from './place-resolver.ts';
-import type { LivesInside, PlaceLookup } from './placement.ts';
+import type { LivesInside, Placement, PlaceLookup } from './placement.ts';
 import { EnvironmentPreparer, type Prepared } from './preparer.ts';
 import {
     controlState,
@@ -32,6 +33,7 @@ import {
 import { ReadySignal } from './ready-signal.ts';
 import { CHAT_ID_VARIABLE, ownerOfNode, type StartOwner } from './start-owner.ts';
 import { EnvironmentUnits, type LocatedProject, type Unit } from './units.ts';
+import { WorkPlaces, type MachineProject } from './work-places.ts';
 import { InsideWorktreeRoots } from './worktree-roots.ts';
 
 // Status, prepare and relay together end within the wait of the request that asked, so the person reads the machine's reason.
@@ -53,6 +55,8 @@ export interface EnvironmentsOptions {
     projectsHolding(nodeId: string): readonly string[];
     // The projects of this machine that live inside an instance, open or not.
     located(): readonly LocatedProject[];
+    // The projects whose folder is on the machine, so a folder a request names is known as one of theirs.
+    onMachine(): readonly MachineProject[];
     // The machine's own variables, which a launch's are compared to so only what it added goes inside.
     machineEnv: Readonly<Record<string, string | undefined>>;
     log(message: string): void;
@@ -61,9 +65,11 @@ export interface EnvironmentsOptions {
 /* Where a terminal runs, settled within one deadline: the terminal inside, ready to spawn, or why it cannot. */
 export type TerminalPlace = { kind: 'machine' } | { kind: 'inside'; terminal: InsideTerminal } | { kind: 'blocked'; reason: string };
 
-/* A unit that is ready; `files` is null for a folder of the machine, whose files are here. */
+/* The files of a unit as programs inside have them: all of an instance's, or the folders of a bound project it shows. */
+type UnitFiles = { kind: 'instance'; files: InstanceFiles } | { kind: 'bound'; files: BoundFiles };
+
 interface ReadyUnit extends Prepared {
-    files: InstanceFiles | null;
+    reach: UnitFiles;
 }
 
 /* How a unit is, before it is told to a project of it. */
@@ -91,10 +97,13 @@ export class Environments implements InstanceHost {
     readonly ready = new ReadySignal();
     /* The files of every project, on the machine or inside. */
     readonly files: LocatedFiles;
+    /* Where the commands Ruimte runs for a project run. */
+    readonly work: WorkPlaces;
     private readonly options: EnvironmentsOptions;
     private readonly bindings: EnvironmentBindings;
     private readonly units: EnvironmentUnits;
     private readonly guests: InstanceGuests;
+    private readonly boundGuests: BoundGuests;
     private readonly worktreeRoots: InsideWorktreeRoots;
     private readonly agents: AgentsInside;
     private readonly starts: InsideStarts;
@@ -119,7 +128,9 @@ export class Environments implements InstanceHost {
         this.bindings = new EnvironmentBindings(options.path);
         this.units = new EnvironmentUnits(this.bindings, () => options.located());
         this.worktreeRoots = new InsideWorktreeRoots(options.worktreesPath);
-        this.guests = new InstanceGuests(runner, options.startFs ?? startGuestFs, this.worktreeRoots, options.log);
+        const startFs = options.startFs ?? startGuestFs;
+        this.boundGuests = new BoundGuests(runner, startFs);
+        this.guests = new InstanceGuests(runner, startFs, this.worktreeRoots, options.log);
         this.files = new LocatedFiles(this, this.guests, runner, this.worktreeRoots);
         this.agents = new AgentsInside(options.machineEnv);
         this.starts = new InsideStarts(runner, this.agents, options.log);
@@ -129,6 +140,20 @@ export class Environments implements InstanceHost {
             failure: (key) => this.failures.get(key),
             title: (environment) => this.provider(environment)?.title ?? environment,
             livesAt: (key, projectId) => this.livesAt(key, projectId)
+        });
+        this.work = new WorkPlaces({
+            unreadable: this.bindings.unreadable,
+            hasBound: () => this.bindings.projects().length > 0,
+            unitOf: (projectId) => this.units.of(projectId),
+            projects: () => options.onMachine(),
+            lookupAt: (location) => this.files.lookupAt(location),
+            boundFiles: (key) => {
+                const reach = this.prepared.get(key)?.reach;
+
+                return reach?.kind === 'bound' ? reach.files : undefined;
+            },
+            notReady: (unit) => this.places.notReady(unit),
+            settled: async (key) => await this.refreshing.get(key)?.done
         });
         this.installs = new EnvironmentInstalls(runner, this.agents, {
             settled: async (key) => {
@@ -240,6 +265,7 @@ export class Environments implements InstanceHost {
         }
         this.bindings.set(projectId, environment);
         this.invalidate(projectKey(projectId));
+        this.work.moved(projectKey(projectId));
 
         return await this.refresh(projectId);
     }
@@ -481,9 +507,7 @@ export class Environments implements InstanceHost {
         const unit = this.units.at(location);
         const prepared = this.prepared.get(unit.key);
 
-        return prepared === undefined || prepared.files === null
-            ? { notReady: this.places.notReady(unit) }
-            : { placement: prepared.placement, files: prepared.files };
+        return prepared?.reach.kind === 'instance' ? { placement: prepared.placement, files: prepared.reach.files } : { notReady: this.places.notReady(unit) };
     }
 
     refreshAt(location: InsideLocation): Promise<unknown> {
@@ -603,16 +627,20 @@ export class Environments implements InstanceHost {
 
             if (generation !== this.generationOf(unit.key)) {
                 // A bind or control came between: this placement may be of the old state, so it is not kept.
-                prepared.files?.fs.end();
-                prepared.relay?.end();
+                letGo(prepared);
 
                 return { state: 'running', ready: false };
             }
             this.prepared.set(unit.key, prepared);
-            if (prepared.files !== null) {
-                this.watchGuest(unit, prepared, prepared.files);
+            if (prepared.reach.kind === 'instance') {
+                this.watchGuest(unit, prepared, prepared.reach.files);
             }
             this.ready.set(unit.key, true);
+            if (unit.kind === 'bound') {
+                this.work.moved(unit.key);
+            }
+        } else {
+            this.reopenBound(unit.key, target);
         }
 
         return this.settle(unit, generation, this.readyStatus(unit.key));
@@ -626,16 +654,29 @@ export class Environments implements InstanceHost {
         });
 
         if (unit.kind === 'bound') {
-            return { ...prepared, files: null };
+            return { ...prepared, reach: this.openBound(unit.key, prepared.placement, target) };
         }
 
         try {
             const folders = this.units.livingIn(unit.key).map((project) => project.folder);
 
-            return { ...prepared, files: await this.guests.open(unit.key, prepared.placement, prepared.home, folders) };
+            return { ...prepared, reach: { kind: 'instance', files: await this.guests.open(unit.key, prepared.placement, prepared.home, folders) } };
         } catch (e) {
             prepared.relay?.end();
             throw e;
+        }
+    }
+
+    private openBound(key: PlaceKey, placement: Placement, target: EnvironmentTarget): UnitFiles {
+        return { kind: 'bound', files: this.boundGuests.open(key, placement, target, () => this.work.moved(key)) };
+    }
+
+    /* Tries again to reach the folders of a bound project, whose terminals ran on meanwhile. Asked for by a refresh alone, so a guest that keeps failing never loops. */
+    private reopenBound(key: PlaceKey, target: EnvironmentTarget): void {
+        const prepared = this.prepared.get(key);
+
+        if (prepared?.reach.kind === 'bound' && prepared.reach.files.isClosed) {
+            prepared.reach = this.openBound(key, prepared.placement, target);
         }
     }
 
@@ -674,7 +715,9 @@ export class Environments implements InstanceHost {
     }
 
     private isMissing(key: PlaceKey, folder: string): boolean {
-        return this.prepared.get(key)?.files?.missing.has(posix.resolve(folder)) ?? false;
+        const reach = this.prepared.get(key)?.reach;
+
+        return reach?.kind === 'instance' && reach.files.missing.has(posix.resolve(folder));
     }
 
     private provider(id: string): EnvironmentProvider | null {
@@ -753,8 +796,12 @@ export class Environments implements InstanceHost {
         // running inside hears it before the way there is let go of.
         this.prepared.delete(key);
         this.ready.set(key, false);
-        prepared?.files?.fs.end();
-        prepared?.relay?.end();
+        if (prepared !== undefined) {
+            letGo(prepared);
+            if (prepared.reach.kind === 'bound') {
+                this.work.moved(key);
+            }
+        }
     }
 
     /* Tells every project of the unit how it is now. */
@@ -793,6 +840,16 @@ export class Environments implements InstanceHost {
     private titleOf(unit: Unit): string {
         return this.provider(unit.environment)?.title ?? unit.environment;
     }
+}
+
+/* Ends what a placement holds inside. */
+function letGo({ reach, relay }: ReadyUnit): void {
+    if (reach.kind === 'instance') {
+        reach.files.fs.end();
+    } else {
+        reach.files.end();
+    }
+    relay?.end();
 }
 
 function controlKey(unit: Unit): string {

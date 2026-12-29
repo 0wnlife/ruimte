@@ -25,7 +25,7 @@ export function wireEnvironments(
     home: string,
     providers: EnvironmentProviders,
     seams: Pick<DaemonSeams, 'chatSpawn' | 'env'>,
-    later: Later<Pick<DaemonBundles, 'projects'>>
+    later: Later<Pick<DaemonBundles, 'projects' | 'git'>>
 ): EnvironmentsBundle {
     const projectsWired = (): boolean => {
         try {
@@ -44,6 +44,13 @@ export function wireEnvironments(
         // The registry's, read at every lookup like the folder: the location of a project is its binding. Before the
         // projects are wired no project lives anywhere yet; the refresh once the machine serves finds them.
         located: () => (projectsWired() ? later.projects().store.locatedProjects() : []),
+        onMachine: () =>
+            projectsWired()
+                ? later
+                      .projects()
+                      .store.index.onMachine()
+                      .map((project) => ({ ...project, added: later.git().addedFolders.of(project.projectId) }))
+                : [],
         projectsHolding: (nodeId) => later.projects().store.index.projectsPlacing(nodeId),
         spawn: seams.chatSpawn,
         connect: (port) => connect(port, '127.0.0.1'),
