@@ -113,3 +113,77 @@ test('git.worktree-list reads the tests of a worktree only for a client that has
     expect(replies).toMatchObject([{ result: { worktrees: [worktree] } }, { result: { worktrees: [{ ...worktree, tests: {} }] } }]);
     expect(JSON.stringify(replies[0])).not.toContain('tests');
 });
+
+test('git.worktreeSets tells the port of a set, and reads its members only for a client that did not turn that off', async () => {
+    const inspected: boolean[] = [];
+    const dispatcher = new Dispatcher();
+    const set = { path: '/wt/try/app', branch: 'try', members: [{ label: 'api', main: '/app/api', path: '/wt/try/app/api' }], skipped: [] };
+    gitArea(
+        gitDepsWith({
+            sets: {
+                list: async (_folder: string, { inspect }: { inspect: boolean }) => {
+                    inspected.push(inspect);
+
+                    return [set];
+                }
+            } as never,
+            tests: { describeAll: async (listed) => listed.map((one) => ({ ...one, tests: {} })) },
+            ports: { describeAll: (listed: object[]) => listed.map((one) => ({ ...one, port: 4310 })) } as never
+        })
+    ).handlers?.(dispatcher);
+    const replies: ServerFrame[] = [];
+    const client = { id: 'desktop', closed: false, send: (frame: ServerFrame) => replies.push(frame) };
+
+    await dispatcher.handle(client, JSON.stringify({ id: 'a', type: 'git.worktreeSets', payload: { folder: '/app' } }));
+    await dispatcher.handle(client, JSON.stringify({ id: 'b', type: 'git.worktreeSets', payload: { folder: '/app', inspect: false } }));
+
+    expect(inspected).toEqual([true, false]);
+    expect(replies).toMatchObject([{ result: { sets: [{ port: 4310, members: [{ tests: {} }] }] } }, { result: { sets: [{ ...set, port: 4310 }] } }]);
+    expect(JSON.stringify(replies[1])).not.toContain('tests');
+});
+
+test('git.worktreeSetAdd makes a set for the person, after the folder and the port they typed are judged', async () => {
+    const added: unknown[] = [];
+    const dispatcher = new Dispatcher();
+    gitArea(
+        gitDepsWith({
+            sets: {
+                addOrOpen: async (folder: string, want: object, origin: object) => {
+                    added.push({ folder, want, origin });
+
+                    return { set: { path: '/wt/try/app', branch: 'try', members: [], skipped: [] }, created: true };
+                }
+            } as never,
+            ports: {
+                requireFree: async (_projectId: string, port: number) => {
+                    if (port === 4310) {
+                        throw new CodedError('port-taken', 'Port 4310 is in use.');
+                    }
+                },
+                describeAll: (listed: object[]) => listed.map((one) => ({ ...one, port: 4311 }))
+            } as never,
+            machineHome: {
+                ...HOME_WITHOUT_STATE,
+                refuse: async (path) => {
+                    if (path === '/home/auth') {
+                        throw new CodedError('machine-state', 'That is the state of this machine.');
+                    }
+                }
+            }
+        })
+    ).handlers?.(dispatcher);
+    const replies: ServerFrame[] = [];
+    const client = { id: 'desktop', closed: false, send: (frame: ServerFrame) => replies.push(frame) };
+    const ask = (payload: object): Promise<void> => dispatcher.handle(client, JSON.stringify({ id: 'a', type: 'git.worktreeSetAdd', payload }));
+
+    await ask({ folder: '/home/auth', branch: 'try' });
+    await ask({ folder: '/app', branch: 'try', projectId: 'app', port: 4310 });
+    await ask({ folder: '/app', branch: 'try', projectId: 'app', port: 4311 });
+
+    expect(replies).toMatchObject([
+        { ok: false, error: { code: 'machine-state' } },
+        { ok: false, error: { code: 'port-taken' } },
+        { ok: true, result: { created: true, set: { path: '/wt/try/app', port: 4311 } } }
+    ]);
+    expect(added).toEqual([{ folder: '/app', want: { branch: 'try', port: 4311 }, origin: { madeBy: 'client', projectId: 'app' } }]);
+});

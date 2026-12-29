@@ -29,7 +29,7 @@ import { useShownChatOfNode } from '@/chat/focused-chat';
 import { useWaitingOn } from '@/chat/waiting-on';
 import { markPeerLapsed, usePeerLapse } from '@/clients/project/peer-lapse';
 import { linkToPeer } from '@/clients/project/peer-linker';
-import { useGroupWorktrees, useWorktreeOf } from '@/controllers/worktrees';
+import { useGroupWorktrees, useWorktreeOf, useWorktreeSetOf } from '@/controllers/worktrees';
 import { nodeInfoOf } from '@/extensions/slots';
 import { NodeHeaderSlot, SlotRow } from '@/extensions/SlotSurfaces';
 import { remoteNodeDialog } from '@/machine-ui/dialogs';
@@ -367,7 +367,10 @@ function NodeFrameContent({ id, z }: { id: string; z: number }) {
     const task = useChildTask(id);
     const waitingFor = useWaitingMachines(id);
     const unstarted = useUntakenTask(id, node?.machine);
-    const nodeWorktree = useWorktreeOf(node === undefined ? undefined : workFolderOf(node, chatId));
+    const workFolder = node === undefined ? undefined : workFolderOf(node, chatId);
+    const nodeWorktree = useWorktreeOf(workFolder);
+    const nodeSet = useWorktreeSetOf(workFolder);
+    const nodePlace = nodeSet ?? nodeWorktree;
     const groupWorktrees = useGroupWorktrees(node?.kind === 'group' && !node.worktree ? id : null);
     const hidden = useCanvas((s) => s.hidden.has(id));
     const hovered = useCanvas((s) => s.hoverGroupId === id);
@@ -533,7 +536,7 @@ function NodeFrameContent({ id, z }: { id: string; z: number }) {
                         <MachinePill machineId={node.machine} endpointId={nodeEndpointId} narrow={node.w < MACHINE_PILL_MIN_WIDTH} />
                     )}
                     {!renaming && waitingFor.map(({ machine, count }) => <RemoteWaitPill key={machine} machine={machine} count={count} />)}
-                    {nodeWorktree && !renaming && <WorktreePill worktree={nodeWorktree} />}
+                    {nodePlace && !renaming && <WorktreePill worktree={nodePlace} />}
                     {isGroup && !node.worktree && groupWorktrees.length > 0 && (
                         <Tooltip label={groupWorktrees.map((worktree) => worktree.branch).join(', ')}>
                             <Pill className="tabular-nums" icon={<Icon icon={GitBranch} size={12} />}>

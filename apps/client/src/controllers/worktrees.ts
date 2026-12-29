@@ -13,6 +13,7 @@ import { orNull, type Transport } from '@/transport-api/transport';
 import { machineAnswers } from '@/transport/features';
 import { useOptionalConnection } from '@/workspace/context';
 import { worktreeOfPath } from '@/worktree-rules/worktree-rows';
+import { setOfPath } from '@/worktree-rules/worktree-sets';
 
 interface WorktreesStore {
     rows: Record<string, readonly Worktree[]>;
@@ -206,6 +207,16 @@ export function useWorktreeOf(cwd: string | undefined): Worktree | null {
     return wanted ? worktreeOfPath(worktrees, cwd) : null;
 }
 
+/* The worktree set a node works in, or a group is bound to, by its folder; null in one worktree or the project folder. */
+export function useWorktreeSetOf(path: string | undefined): WorktreeSet | null {
+    const connection = useOptionalConnection();
+    const endpointId = useEndpointId();
+    const folder = useProject((s) => s.current?.folder ?? null);
+    const wanted = path !== undefined && folder !== null && path !== folder;
+    const sets = useWorktreeSets(wanted ? (connection?.transport ?? null) : null, endpointId, wanted ? folder : null);
+    return wanted ? setOfPath(sets, path) : null;
+}
+
 export interface WorktreeNode {
     id: string;
     kind: CanvasNodeKind;
@@ -303,4 +314,20 @@ export function useGroupWorktrees(groupId: string | null): readonly Worktree[] {
     }
 
     return found.length === 0 ? NONE : found;
+}
+
+/* The worktree sets a group carries: the one it is bound to, and every set one of its members works in. */
+export function useGroupWorktreeSets(groupId: string | null): readonly WorktreeSet[] {
+    const connection = useOptionalConnection();
+    const endpointId = useEndpointId();
+    const folder = useProject((s) => s.current?.folder ?? null);
+    const key = useCanvas((s) => groupWorktreeKey(s.nodes, groupId));
+    const wanted = key !== null && folder !== null;
+    const sets = useWorktreeSets(wanted ? (connection?.transport ?? null) : null, endpointId, wanted ? folder : null);
+
+    if (!wanted || sets.length === 0) {
+        return NO_SETS;
+    }
+
+    return [...new Set(key.split('\0').flatMap((path) => setOfPath(sets, path) ?? []))];
 }

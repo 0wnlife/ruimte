@@ -128,3 +128,30 @@ test('only the worktrees left behind are counted', async () => {
     expect(asked).toEqual([{ repo: '/project' }, { repo: '/project', inspect: true, paths: ['/wt/lexer'] }]);
     expect(useEndingAgents.getState().pending?.worktrees?.worktrees).toEqual([{ path: '/wt/lexer', branch: 'lexer', work }]);
 });
+
+test('a worktree of a set is not offered, since the set goes only as a whole', async () => {
+    const store = canvasWith({ ...node('lexer', 'chat', 0), cwd: '/wt/set' });
+    store.getState().select(['lexer']);
+    const asked: unknown[] = [];
+    const transport = {
+        connection: { features: ['git.worktreeSets'] },
+        request: async (type: string, payload: unknown) => {
+            if (type === 'agent.children') {
+                return { nodeIds: [] };
+            }
+
+            asked.push(payload);
+
+            return type === 'git.worktreeSets'
+                ? { sets: [{ path: '/wt/set', branch: 'both', members: [{ label: 'app', main: '/project', path: '/wt/set' }], skipped: [] }] }
+                : { worktrees: [{ path: '/wt/set', branch: 'both', work: { changed: 0, untracked: 0, ahead: 0 } }] };
+        }
+    } as never;
+
+    await deleteSelectionAsking(store, transport, '/project');
+
+    expect(useEndingAgents.getState().pending).toBeNull();
+    expect(store.getState().nodes.lexer).toBeUndefined();
+    // Nothing is left behind to count, so no work is read of any worktree.
+    expect(asked).toEqual([{ repo: '/project' }, { folder: '/project', inspect: false }]);
+});

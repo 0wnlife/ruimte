@@ -1,29 +1,47 @@
 import { PromptDialog } from '@adecore/ui';
+import type { GitRepo } from '@ruimte/contracts';
 import { GitBranch } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
-import { perform } from '@/action-port/perform';
 import { toastUncopied } from '@/controllers/uncopied-toast';
 import { focusedCanvas, useCanvas } from '@/state/canvas';
 import { useProject } from '@/state/project';
+import { useTransport } from '@/workspace/context';
 import { worktreeBindDialog } from '@/worktrees/dialogs';
+import { makeWorktree } from '@/worktrees/make-worktree';
 import { branchFromTitle } from '@/worktrees/new-worktree-chat';
+import { toastSkipped } from '@/worktrees/skipped-repos';
+import { useWorktreeScope } from '@/worktrees/worktree-scope';
+import { WorktreeScopeField } from '@/worktrees/WorktreeScopeField';
 
-/* Binds a group to a git worktree of the project's repository; every node made inside it starts there. */
+/* A folder inside a repository is bound to a worktree of the whole of it. */
+function holdsFolder(repo: GitRepo): boolean {
+    return repo.kind === 'root';
+}
+
+/* Binds a group to a worktree of the project's repository, or to a worktree set; every node made inside it starts there. */
 export function WorktreeDialog() {
     const { t } = useTranslation('shell');
     const groupId = worktreeBindDialog.useRequest();
-    const close = worktreeBindDialog.set;
     const group = useCanvas((s) => (groupId ? s.nodes[groupId] : undefined));
-    const folder = useProject((s) => s.current?.folder ?? null);
+    const project = useProject((s) => s.current);
+    const folder = project?.folder ?? null;
+    const transport = useTransport();
+    const scope = useWorktreeScope(groupId === null ? null : folder, holdsFolder);
+    // The dialog stays mounted, so a pick would still stand for the next group.
+    const close = (): void => {
+        worktreeBindDialog.set(null);
+        scope.setScope(null);
+    };
 
     const submit = async (branch: string): Promise<void> => {
-        if (!groupId || !folder) {
+        if (!groupId || !project || !folder) {
             return;
         }
-        const result = await perform('worktree.create', { branch });
+        const result = await makeWorktree({ scope: scope.scope ?? 'repository', branch }, { transport, folder, projectId: project.projectId });
         focusedCanvas().getState().setGroupWorktree(groupId, result.worktree);
         toastUncopied(result.uncopied);
-        close(null);
+        toastSkipped(result.skipped);
+        close();
     };
 
     return (
@@ -47,7 +65,9 @@ export function WorktreeDialog() {
             confirmDisabled={!folder}
             fallbackMessage={t('worktreeDialog.failed')}
             onConfirm={submit}
-            onOpenChange={() => close(null)}
-        />
+            onOpenChange={close}
+        >
+            <WorktreeScopeField choice={scope} />
+        </PromptDialog>
     );
 }

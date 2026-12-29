@@ -58236,6 +58236,247 @@
     "type": "object",
     "properties": {}
   },
+  "request.git.worktreeSetAdd.payload": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+      "folder": {
+        "type": "string",
+        "minLength": 1
+      },
+      "branch": {
+        "type": "string",
+        "minLength": 1
+      },
+      "projectId": {
+        "type": "string"
+      },
+      "port": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 65535
+      }
+    },
+    "required": [
+      "folder",
+      "branch"
+    ]
+  },
+  "request.git.worktreeSetAdd.result": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+      "set": {
+        "type": "object",
+        "properties": {
+          "path": {
+            "type": "string"
+          },
+          "branch": {
+            "type": "string"
+          },
+          "nodeId": {
+            "type": "string"
+          },
+          "projectId": {
+            "type": "string"
+          },
+          "port": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 65535
+          },
+          "members": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "label": {
+                  "type": "string"
+                },
+                "main": {
+                  "type": "string"
+                },
+                "path": {
+                  "type": "string"
+                },
+                "missing": {
+                  "type": "boolean"
+                },
+                "work": {
+                  "type": "object",
+                  "properties": {
+                    "changed": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 9007199254740991
+                    },
+                    "untracked": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 9007199254740991
+                    },
+                    "ahead": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 9007199254740991
+                    },
+                    "operation": {
+                      "type": "string"
+                    },
+                    "behind": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 9007199254740991
+                    }
+                  },
+                  "required": [
+                    "changed",
+                    "untracked",
+                    "ahead"
+                  ]
+                },
+                "tests": {
+                  "type": "object",
+                  "properties": {
+                    "pending": {
+                      "type": "object",
+                      "properties": {
+                        "state": {
+                          "type": "string",
+                          "enum": [
+                            "running",
+                            "waiting",
+                            "approval"
+                          ]
+                        },
+                        "launchId": {
+                          "type": "string"
+                        },
+                        "name": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "state",
+                        "launchId",
+                        "name"
+                      ]
+                    },
+                    "result": {
+                      "type": "object",
+                      "properties": {
+                        "launchId": {
+                          "type": "string"
+                        },
+                        "name": {
+                          "type": "string"
+                        },
+                        "exitCode": {
+                          "type": "integer",
+                          "minimum": -9007199254740991,
+                          "maximum": 9007199254740991
+                        },
+                        "endedAt": {
+                          "type": "number"
+                        },
+                        "commit": {
+                          "type": "string"
+                        },
+                        "changed": {
+                          "type": "boolean"
+                        },
+                        "commitsSince": {
+                          "type": "integer",
+                          "exclusiveMinimum": 0,
+                          "maximum": 9007199254740991
+                        }
+                      },
+                      "required": [
+                        "launchId",
+                        "name",
+                        "exitCode",
+                        "endedAt",
+                        "commit",
+                        "changed"
+                      ]
+                    }
+                  }
+                },
+                "size": {
+                  "type": "object",
+                  "properties": {
+                    "files": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 9007199254740991
+                    },
+                    "added": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 9007199254740991
+                    },
+                    "deleted": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 9007199254740991
+                    }
+                  },
+                  "required": [
+                    "files",
+                    "added",
+                    "deleted"
+                  ]
+                }
+              },
+              "required": [
+                "label",
+                "main",
+                "path"
+              ]
+            }
+          },
+          "skipped": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "required": [
+          "path",
+          "branch",
+          "members",
+          "skipped"
+        ]
+      },
+      "created": {
+        "type": "boolean"
+      },
+      "uncopied": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "properties": {
+            "path": {
+              "type": "string"
+            },
+            "message": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "path",
+            "message"
+          ]
+        }
+      }
+    },
+    "required": [
+      "set",
+      "created"
+    ]
+  },
   "request.git.worktreeSetRemove.payload": {
     "$schema": "https://json-schema.org/draft/2020-12/schema",
     "type": "object",
@@ -58272,6 +58513,9 @@
       "folder": {
         "type": "string",
         "minLength": 1
+      },
+      "inspect": {
+        "type": "boolean"
       }
     },
     "required": [
@@ -58298,6 +58542,11 @@
             },
             "projectId": {
               "type": "string"
+            },
+            "port": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 65535
             },
             "members": {
               "type": "array",

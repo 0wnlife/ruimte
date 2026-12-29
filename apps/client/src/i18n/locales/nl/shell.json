@@ -277,6 +277,17 @@
         "bind": "Koppelen",
         "failed": "Kon de worktree niet maken"
     },
+    "worktreeScope": {
+        "label": "Repositories",
+        "own": "Alleen {{name}}",
+        "every_one": "{{count}} repository",
+        "every_other": "Alle {{count}} repositories",
+        "everyHint": "Je krijgt één map met een worktree van elke repository, allemaal op deze branch. Elke repository begint bij zijn eigen HEAD.",
+        "skipped_one": "{{repos}} zit niet in deze worktree, omdat git er geen commit in vindt of hem niet kan lezen.",
+        "skipped_other": "{{repos}} zitten niet in deze worktree, omdat git er geen commit in vindt of ze niet kan lezen.",
+        "skippedToast": "De nieuwe worktree mist een repository",
+        "tooMany": "Deze map bevat te veel repositories voor een worktree van allemaal."
+    },
     "newWorktreeChat": {
         "title": "Nieuwe chat in worktree",
         "description": "De chat werkt op een nieuwe branch, in een eigen kopie van je bestanden.",
@@ -293,6 +304,7 @@
         "accountOf": "{{provider}}-account",
         "defaultAccount": "Standaard",
         "start": "Starten",
+        "startAnyway": "Toch starten",
         "starting": "Bezig met starten…",
         "failed": "Kon de chat niet starten",
         "noCanvas": "Open een canvas om de chat op te zetten.",

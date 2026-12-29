@@ -170,9 +170,15 @@ describe('for work of another machine', () => {
 test('each member of a worktree set gets the files of its own repository', async () => {
     copies.save('several', { files: ['api/.env', 'web/.env'], peers: false });
 
-    const set = await new WorktreeSets(worktrees, NO_WORKTREE_AGENTS).add(several, { fresh: 'both' }, { projectId: 'several' });
+    const sets = new WorktreeSets(worktrees, NO_WORKTREE_AGENTS);
+    const set = await sets.add(several, { fresh: 'both' }, { madeBy: 'verb', projectId: 'several' });
 
     expect(set.uncopied).toBeUndefined();
     expect(await readFile(join(set.path, 'api', '.env'), 'utf8')).toBe('API=1\n');
+    expect(await readFile(join(set.path, 'web', '.env'), 'utf8')).toBe('WEB=1\n');
+
+    await rm(join(set.path, 'web', '.env'));
+
+    expect(await sets.copyFilesAgain(set.path, 'several')).toEqual([]);
     expect(await readFile(join(set.path, 'web', '.env'), 'utf8')).toBe('WEB=1\n');
 });

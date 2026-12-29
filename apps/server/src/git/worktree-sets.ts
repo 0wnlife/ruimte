@@ -1,19 +1,23 @@
 import { mkdir, readdir, realpath, rm, rmdir } from 'node:fs/promises';
 import { basename, dirname, join, relative } from 'node:path';
+import { KeyedSerializer } from '@adecore/utils/async';
 import { hasErrorCode, isNotFound } from '@adecore/utils/errors';
+import { fileExists } from '@adecore/utils/fs';
 import { isWithin } from '@adecore/utils/path';
-import type { GitRepo, UncopiedFile, WorktreeSet } from '@ruimte/contracts';
+import type { GitRepo, UncopiedFile, WorktreeSet, WorktreeSetAddResult } from '@ruimte/contracts';
 import { errorText } from '../error-text.ts';
 import { folderKey } from './checkpoints.ts';
 import { MAX_REPOS } from './repos.ts';
 import { GitError, verifyRev } from './run.ts';
 import type { WorktreeAgents } from './worktree-merge.ts';
 import type { WorktreeSetMember, WorktreeSetRecord } from './worktree-set-register.ts';
-import { freeBranch, hasWork, safeName, stopOrRefuse, workSentence, type Worktrees } from './worktrees.ts';
+import { freeBranch, hasWork, safeName, stopOrRefuse, workSentence, type WorktreeOrigin, type Worktrees } from './worktrees.ts';
 
 /* What a set is asked for: a branch named after a title or the branch given, and per repository the checkout a new branch starts from. */
 export type WorktreeSetWant = ({ fresh: string } | { branch: string }) & {
     from?: Readonly<Record<string, string>>;
+    /* The port a person typed for the set's folder. */
+    port?: number;
     /* Whether the agent that asks works for another machine. */
     untrusted?: boolean;
 };
@@ -21,20 +25,13 @@ export type WorktreeSetWant = ({ fresh: string } | { branch: string }) & {
 /* A set just made, with the ignored files of the project that did not arrive in it. */
 export type MadeWorktreeSet = WorktreeSet & { uncopied?: UncopiedFile[] };
 
+/* Who a set is made for: an agent (`verb`) or a person (`client`), and in which project. */
+export type WorktreeSetOrigin = Pick<WorktreeOrigin, 'projectId'> & { madeBy: 'verb' | 'client' };
+
 /* A repository that joins a set, with the main checkout its register is kept under. */
 interface Joining {
     repo: GitRepo;
     main: string;
-}
-
-/*
- * Whether `worktree` in this folder makes a set: the folder holds a repository beside the one it is in, or is in none
- * and holds at least one. A submodule never counts, since the worktree of the repository holding it has it.
- */
-export function makesSet(repos: readonly GitRepo[]): boolean {
-    const own = repos.filter((repo) => repo.kind !== 'submodule');
-
-    return own.length > 1 || own.some((repo) => repo.kind === 'nested');
 }
 
 /*
@@ -46,13 +43,18 @@ export function makesSet(repos: readonly GitRepo[]): boolean {
 export class WorktreeSets {
     private readonly worktrees: Worktrees;
     private readonly agents: WorktreeAgents;
+    // By project folder, so a set is never answered while it is being made or removed.
+    private readonly locks = new KeyedSerializer();
 
     constructor(worktrees: Worktrees, agents: WorktreeAgents) {
         this.worktrees = worktrees;
         this.agents = agents;
     }
 
-    /* The repositories a set of this folder takes: each repository once, never a submodule, and only one git can read a commit of. */
+    /*
+     * The repositories a set of this folder takes: each repository once, never a submodule, and only one git can read a
+     * commit of. Refused when there is none.
+     */
     private async joining(folder: string): Promise<{ joining: Joining[]; skipped: string[] }> {
         const joining: Joining[] = [];
         const skipped: string[] = [];
@@ -63,7 +65,7 @@ export class WorktreeSets {
         if (truncated) {
             throw new GitError(
                 'git-failed',
-                `${folder} holds more than ${MAX_REPOS} repositories, more than a worktree set takes. Start the agent in the folder of one repository.`
+                `${folder} holds more than ${MAX_REPOS} repositories, more than a worktree set takes. Make a worktree in the folder of one repository instead.`
             );
         }
 
@@ -97,16 +99,6 @@ export class WorktreeSets {
             joining.push({ repo, main: checkout.main });
         }
 
-        return { joining, skipped };
-    }
-
-    /*
-     * Makes a set on a branch free in every member. A member that cannot be made takes back the ones made before it,
-     * and the set's folder goes with them.
-     */
-    async add(folder: string, want: WorktreeSetWant, origin: { projectId?: string }): Promise<MadeWorktreeSet> {
-        const { joining, skipped } = await this.joining(folder);
-
         if (joining.length === 0) {
             throw new GitError(
                 'git-failed',
@@ -114,8 +106,50 @@ export class WorktreeSets {
             );
         }
 
-        const branch = 'branch' in want ? want.branch : freeBranch(want.fresh, await this.takenBranches(folder, joining));
-        await this.refuseCheckedOut(joining, branch);
+        return { joining, skipped };
+    }
+
+    /* Makes a set on a branch no member has out: a new one, or the one given, which a member that has it takes as it stands. */
+    async add(folder: string, want: WorktreeSetWant, origin: WorktreeSetOrigin): Promise<MadeWorktreeSet> {
+        return await this.locks.run(folder, async () => {
+            const found = await this.joining(folder);
+            const branch = 'branch' in want ? want.branch : freeBranch(want.fresh, await this.takenBranches(folder, found.joining));
+            await this.refuseCheckedOut(found.joining, branch);
+
+            return await this.make(folder, branch, found, want, origin);
+        });
+    }
+
+    /*
+     * The set a branch of this folder already has, or a new one on a branch that is new in every repository, so all of
+     * them start at their own HEAD.
+     */
+    async addOrOpen(folder: string, want: { branch: string; port?: number }, origin: WorktreeSetOrigin): Promise<WorktreeSetAddResult> {
+        return await this.locks.run(folder, async () => {
+            const found = await this.joining(folder);
+            const standing = await this.standing(folder, want.branch, found.joining);
+
+            if (standing !== null) {
+                // What it was made without may have a commit or be gone by now.
+                return { set: { ...standing, skipped: found.skipped }, created: false };
+            }
+
+            await this.refuseCheckedOut(found.joining, want.branch);
+            await this.refuseExisting(found.joining, want.branch);
+            const { uncopied, ...set } = await this.make(folder, want.branch, found, want, origin);
+
+            return { set, created: true, ...(uncopied === undefined ? {} : { uncopied }) };
+        });
+    }
+
+    /* A member that cannot be made takes back the ones made before it, and the set's folder goes with them. */
+    private async make(
+        folder: string,
+        branch: string,
+        { joining, skipped }: { joining: readonly Joining[]; skipped: string[] },
+        want: Omit<WorktreeSetWant, 'fresh' | 'branch'>,
+        origin: WorktreeSetOrigin
+    ): Promise<MadeWorktreeSet> {
         const container = join(this.worktrees.checkoutFolder(), folderKey(folder), safeName(branch));
         await mkdir(dirname(container), { recursive: true, mode: 0o700 });
         // Not recursive, so a folder already there (another set, or a worktree of the same repository) refuses before anything is made.
@@ -147,7 +181,7 @@ export class WorktreeSets {
                 const made = await this.worktrees.add(
                     want.from?.[member.main] ?? member.repo.path,
                     branch,
-                    { madeBy: 'verb', ...origin, ...(want.untrusted === true ? { untrusted: true } : {}) },
+                    { ...origin, ...(want.untrusted === true ? { untrusted: true } : {}) },
                     { path: target }
                 );
 
@@ -163,20 +197,83 @@ export class WorktreeSets {
             throw e;
         }
 
-        const record: WorktreeSetRecord = { folder, branch, ...origin, members, skipped, madeAt: Date.now() };
+        const record: WorktreeSetRecord = {
+            folder,
+            branch,
+            ...(origin.projectId === undefined ? {} : { projectId: origin.projectId }),
+            members,
+            skipped,
+            madeAt: Date.now()
+        };
         await this.worktrees.sets.put(path, record);
-        await this.worktrees.givePort(origin.projectId, path);
+        await this.worktrees.givePort(origin.projectId, path, want.port);
         this.worktrees.announce(folder);
 
-        return { path, branch, ...origin, members, skipped, ...(uncopied.length === 0 ? {} : { uncopied }) };
+        return { ...setOf(path, record), ...(uncopied.length === 0 ? {} : { uncopied }) };
     }
 
-    /* Every local branch of every member and every set of the folder, so a fresh name is free in all of them. */
+    /* The set on this branch; refused when it lacks a repository the folder holds now, since a chat in it would not have them all. */
+    private async standing(folder: string, branch: string, joining: readonly Joining[]): Promise<WorktreeSet | null> {
+        const found = [...(await this.worktrees.sets.read(folder))].find(([, record]) => record.branch === branch);
+
+        if (found === undefined) {
+            return null;
+        }
+
+        const [path, record] = found;
+        const lacking: string[] = [];
+
+        for (const { repo, main } of joining) {
+            const member = record.members.find((candidate) => candidate.main === main);
+
+            if (member === undefined || !(await this.hasOut(member, branch))) {
+                lacking.push(repo.label);
+            }
+        }
+
+        if (lacking.length > 0) {
+            throw new GitError(
+                'worktree-taken',
+                `${branch} already has a worktree at ${path}, but not with ${lacking.join(', ')} on that branch. Name another branch.`
+            );
+        }
+
+        return setOf(path, record);
+    }
+
+    /* Whether a member's worktree is in place with this branch checked out. */
+    private async hasOut(member: WorktreeSetMember, branch: string): Promise<boolean> {
+        const checkout = (await this.worktrees.checkouts(member.main)).find((candidate) => candidate.path === member.path);
+
+        return checkout?.branch === branch && (await fileExists(member.path));
+    }
+
+    /* Tries the ignored files of a worktree again, or those of every repository when the path is the folder of a set. */
+    async copyFilesAgain(path: string, projectId: string): Promise<UncopiedFile[]> {
+        const found = await this.worktrees.sets.holding(path);
+
+        if (found === null || found.path !== path) {
+            return await this.worktrees.copyFilesAgain(path, projectId);
+        }
+
+        const uncopied: UncopiedFile[] = [];
+
+        for (const member of found.record.members) {
+            uncopied.push(...(await this.worktrees.copyFilesAgain(member.path, projectId)));
+        }
+
+        return uncopied;
+    }
+
+    /*
+     * Every local branch of every member and every set of the folder, so a fresh name is free in all of them. Asked of the
+     * checkout in the project folder, since the main path of a bare repository has no working tree to ask in.
+     */
     private async takenBranches(folder: string, joining: readonly Joining[]): Promise<Set<string>> {
         const taken = new Set<string>();
 
         for (const member of joining) {
-            (await this.worktrees.branches(member.main).catch(() => [])).forEach((name) => taken.add(name));
+            (await this.worktrees.branches(member.repo.path).catch(() => [])).forEach((name) => taken.add(name));
         }
 
         for (const record of (await this.worktrees.sets.read(folder)).values()) {
@@ -194,6 +291,21 @@ export class WorktreeSets {
             if (holding !== undefined) {
                 throw new GitError('worktree-taken', `${branch} already has a worktree in ${member.repo.label}, at ${holding.path}.`);
             }
+        }
+    }
+
+    /* Refuses a branch a member already has: that one would start on old work, and the others at their HEAD. */
+    private async refuseExisting(joining: readonly Joining[], branch: string): Promise<void> {
+        const having: string[] = [];
+
+        for (const member of joining) {
+            if ((await this.worktrees.branches(member.repo.path)).includes(branch)) {
+                having.push(member.repo.label);
+            }
+        }
+
+        if (having.length > 0) {
+            throw new GitError('branch-exists', `There is already a branch ${branch} in ${having.join(', ')}. Name another branch.`);
         }
     }
 
@@ -224,11 +336,20 @@ export class WorktreeSets {
         await this.worktrees.sets.put(path, { ...record, nodeId });
     }
 
-    /* The sets of a project folder, each member with the work it holds; one that cannot be read has none and is not `missing`. */
-    async list(folder: string): Promise<WorktreeSet[]> {
+    /*
+     * The sets of a project folder, each member with the work it holds; one that cannot be read has none and is not
+     * `missing`. Without `inspect` nothing is read of the members.
+     */
+    async list(folder: string, { inspect }: { inspect: boolean }): Promise<WorktreeSet[]> {
+        const records = await this.worktrees.sets.read(folder);
+
+        if (!inspect) {
+            return [...records].map(([path, record]) => setOf(path, record));
+        }
+
         const sets: WorktreeSet[] = [];
 
-        for (const [path, record] of await this.worktrees.sets.read(folder)) {
+        for (const [path, record] of records) {
             const members = await Promise.all(
                 record.members.map(async (member) => {
                     try {
@@ -247,7 +368,7 @@ export class WorktreeSets {
                 })
             );
 
-            sets.push({ path, branch: record.branch, ...pick(record), members, skipped: record.skipped });
+            sets.push({ ...setOf(path, record), members });
         }
 
         return sets;
@@ -257,9 +378,7 @@ export class WorktreeSets {
     async holding(path: string): Promise<WorktreeSet | null> {
         const found = await this.worktrees.sets.holding(path);
 
-        return found === null
-            ? null
-            : { path: found.path, branch: found.record.branch, ...pick(found.record), members: found.record.members, skipped: found.record.skipped };
+        return found === null ? null : setOf(found.path, found.record);
     }
 
     /*
@@ -267,6 +386,10 @@ export class WorktreeSets {
      * sentence for all of them. The members go the deepest first, and then the set's folder.
      */
     async remove(folder: string, path: string, options: { force?: boolean; stopAgent?: boolean } = {}): Promise<void> {
+        await this.locks.run(folder, () => this.removeHeld(folder, path, options));
+    }
+
+    private async removeHeld(folder: string, path: string, options: { force?: boolean; stopAgent?: boolean }): Promise<void> {
         const record = (await this.worktrees.sets.read(folder)).get(path);
 
         if (record === undefined) {
@@ -316,7 +439,7 @@ export class WorktreeSets {
         const deepestFirst = [...record.members].sort((left, right) => right.path.length - left.path.length);
 
         for (const member of deepestFirst) {
-            await this.worktrees.remove(member.main, member.path, { force: options.force === true }).catch((e: unknown) => {
+            await this.worktrees.remove(member.main, member.path, { force: options.force === true, withSet: true }).catch((e: unknown) => {
                 if (!(e instanceof GitError && e.code === 'worktree-not-found')) {
                     throw e;
                 }
@@ -397,6 +520,14 @@ async function looseFiles(top: string, members: readonly WorktreeSetMember[]): P
     return { files, unreadable };
 }
 
-function pick(record: WorktreeSetRecord): Pick<WorktreeSet, 'nodeId' | 'projectId'> {
-    return { ...(record.nodeId === undefined ? {} : { nodeId: record.nodeId }), ...(record.projectId === undefined ? {} : { projectId: record.projectId }) };
+/* A set as the wire carries it, its members without the work they hold. */
+function setOf(path: string, record: WorktreeSetRecord): WorktreeSet {
+    return {
+        path,
+        branch: record.branch,
+        ...(record.nodeId === undefined ? {} : { nodeId: record.nodeId }),
+        ...(record.projectId === undefined ? {} : { projectId: record.projectId }),
+        members: record.members,
+        skipped: record.skipped
+    };
 }

@@ -2,14 +2,15 @@ import { branchRefusal, defaultProvider, readChatPreferences, startingSelection,
 import type { AccountEntry } from '@adecore/agents-react/providers';
 import { useProviders } from '@adecore/agents-react/state';
 import { messageOf } from '@adecore/ui';
-import type { AgentKind, GitRefsResult, ModelSelection, ProjectAccounts, UncopiedFile, Worktree } from '@ruimte/contracts';
+import type { AgentKind, GitRefsResult, GitRepo, ModelSelection, ProjectAccounts, Worktree } from '@ruimte/contracts';
 import { useEffect, useState } from 'react';
-import { perform } from '@/action-port/perform';
-import { useProjectRepos } from '@/controllers/git-repos';
 import { availableAgents, startingAgent } from '@/state/agent-availability';
-import { fireAndForget, TransportError } from '@/transport-api/transport';
+import { fireAndForget, TransportError, type Transport } from '@/transport-api/transport';
 import { useTransport } from '@/workspace/context';
+import { setAsWorktree } from '@/worktree-rules/worktree-sets';
+import type { WorktreeWant } from '@/worktrees/make-worktree';
 import { proposedBranch } from '@/worktrees/new-worktree-chat';
+import { useWorktreeScope, type WorktreeScope, type WorktreeScopeChoice } from '@/worktrees/worktree-scope';
 
 /* The commit the base names, or why there is none: a null failure when nothing here has that name. Null while it is looked up. */
 type BaseCommit = { ref: string; commit: string; subject: string } | { failure: string | null } | null;
@@ -19,16 +20,49 @@ export function reusableWorktree<Listed extends Pick<Worktree, 'branch' | 'missi
     return worktrees.find((worktree) => worktree.missing !== true && worktree.branch !== '(detached)' && worktree.branch === branch) ?? null;
 }
 
+/* The worktree a start describes: its branch from the base, or a reused branch as it stands. A null `port` leaves the port to the machine. */
+export function wantedWorktree(start: WorktreeStart, port: number | null): WorktreeWant {
+    const branch = start.branch.trim();
+    const typedPort = start.reuses || port === null ? {} : { port };
+
+    return start.scope.scope === 'set'
+        ? { scope: 'set', branch, ...typedPort }
+        : { scope: 'repository', branch, ...(start.reuses ? {} : { base: start.base.trim() }), ...typedPort };
+}
+
 /*
- * Makes the worktree a start describes: its branch from the base, or a reused branch as it stands. Answers the ignored
- * files of the project that did not arrive in a new one too. A null `port` leaves the port to the machine.
+ * The refs of these checkouts. One git cannot read is left out, as a set leaves it out; with none left, the first
+ * reason is the failure.
  */
-export async function createStartWorktree(start: WorktreeStart, port: number | null): Promise<{ worktree: Worktree; uncopied: UncopiedFile[] }> {
-    const { worktree, uncopied = [] } = await perform('worktree.create', {
-        branch: start.branch.trim(),
-        ...(start.reuses ? {} : { base: start.base.trim(), ...(port === null ? {} : { port }) })
-    });
-    return { worktree, uncopied };
+async function readRefs(transport: Transport, checkouts: readonly string[]): Promise<GitRefsResult[]> {
+    const answers = await Promise.allSettled(checkouts.map((cwd) => transport.request('git.refs', { cwd })));
+    const read = answers.flatMap((answer) => (answer.status === 'fulfilled' ? [answer.value] : []));
+    const failed = answers.find((answer) => answer.status === 'rejected');
+
+    if (read.length === 0 && failed !== undefined) {
+        throw failed.reason;
+    }
+
+    return read;
+}
+
+/*
+ * The worktrees a start can open instead of making one: those of the repository, or the sets. Only the machine knows
+ * whether a set still holds every repository, and refuses it by name when it does not.
+ */
+async function readReusable(transport: Transport, folder: string, scope: WorktreeScope): Promise<readonly Worktree[]> {
+    if (scope === 'repository') {
+        return (await transport.request('git.worktree-list', { repo: folder })).worktrees;
+    }
+
+    const { sets } = await transport.request('git.worktreeSets', { folder, inspect: false });
+
+    return sets.map(setAsWorktree);
+}
+
+/* A chat starts at the top of its worktree, so only a repository whose top is the project folder gives it the folder it expects. */
+function isTopOf(folder: string | null): (repo: GitRepo) => boolean {
+    return (repo) => repo.path === folder;
 }
 
 /* The accounts of the CLI a start may run on; `picked` is null until a person picks one, which leaves it to the project and their order. */
@@ -40,6 +74,9 @@ export interface WorktreeStartAccounts {
 }
 
 export interface WorktreeStart {
+    /* The repository of the folder, or every repository it holds. */
+    scope: WorktreeScopeChoice;
+    /* What the base can be; null while it is read, and for a set, which has no base. */
     refs: GitRefsResult | null;
     /* Why the branches could not be read (not a git repository, no machine); null while it works or when it did. */
     refsFailure: string | null;
@@ -52,8 +89,6 @@ export interface WorktreeStart {
     reuses: boolean;
     /* The port of the worktree it reuses; null for a new one, or one without. */
     reusedPort: number | null;
-    /* The folder is no repository itself but holds several, each of which starts from the branch it is on. */
-    several: boolean;
     commit: BaseCommit;
     baseKnown: boolean;
     provider: AgentKind | null;
@@ -68,30 +103,38 @@ export interface WorktreeStart {
 
 /*
  * The branch, base and model a chat in a new worktree starts with, the branch a short made-up name that no
- * branch has. `rule` is what the project it starts in says of accounts.
+ * branch has. `rule` is what the project it starts in says of accounts, and `sets` whether the start can be a set.
  */
-export function useWorktreeStart(folder: string | null, rule: ProjectAccounts | null = null): WorktreeStart | null {
+export function useWorktreeStart(folder: string | null, { rule = null, sets }: { rule?: ProjectAccounts | null; sets: boolean }): WorktreeStart | null {
     const transport = useTransport();
     const providers = useProviders((s) => s.providers);
     const pickable = availableAgents(providers, 'chat');
-    const [refs, setRefs] = useState<GitRefsResult | null>(null);
-    const [refsFailure, setRefsFailure] = useState<string | null>(null);
+    const [refsRead, setRefsRead] = useState<{ checkouts: string; refs: readonly GitRefsResult[] | null; failure: string | null } | null>(null);
     const [typedBranch, setBranch] = useState<string | null>(null);
     const [typedBase, setBase] = useState<string | null>(null);
-    const [worktrees, setWorktrees] = useState<readonly Worktree[]>([]);
+    const [listed, setListed] = useState<{ scope: WorktreeScope; worktrees: readonly Worktree[] } | null>(null);
     const [commit, setCommit] = useState<BaseCommit>(null);
     const [pick, setPick] = useState<{ provider: AgentKind; selection: ModelSelection } | null>(null);
     const [pickedAccount, setPickedAccount] = useState<string | null>(null);
-    const { repos } = useProjectRepos(folder);
-    const several = repos.length > 0 && !repos.some((repo) => repo.path === folder);
+    const scopeChoice = useWorktreeScope(folder, isTopOf(folder), sets);
+    const { scope, repos } = scopeChoice;
+    // As text, since the list is a new array on every render and the effect below runs once per change.
+    const checkouts = (scope === 'set' ? repos.map((repo) => repo.path) : [folder ?? '']).join('\0');
+    const known = refsRead?.checkouts === checkouts ? refsRead : null;
+    const refs = known?.refs ?? null;
+    const worktrees = listed !== null && listed.scope === scope ? listed.worktrees : [];
 
-    const locals = (refs?.refs ?? []).filter((ref) => ref.kind === 'local').map((ref) => ref.name);
+    const locals = (refs ?? [])
+        .flatMap((read) => read.refs)
+        .filter((ref) => ref.kind === 'local')
+        .map((ref) => ref.name);
     const [generated, setGenerated] = useState<string | null>(null);
     if (generated === null && refs !== null) {
         setGenerated(proposedBranch(locals));
     }
     const branch = typedBranch ?? generated ?? '';
-    const base = typedBase ?? refs?.current ?? '';
+    const own = scope === 'set' ? null : (refs?.[0] ?? null);
+    const base = typedBase ?? own?.current ?? '';
     const baseName = base.trim();
     const preferences = readChatPreferences();
     const provider = pick?.provider ?? startingAgent(pickable, defaultProvider(preferences));
@@ -118,44 +161,42 @@ export function useWorktreeStart(folder: string | null, rule: ProjectAccounts | 
             return;
         }
         let current = true;
-        transport
-            .request('git.refs', { cwd: folder })
-            .then((answer) => {
+        readRefs(transport, checkouts.split('\0'))
+            .then((read) => {
                 if (current) {
-                    setRefs(answer);
-                    setRefsFailure(null);
+                    setRefsRead({ checkouts, refs: read, failure: null });
                 }
             })
             .catch((e: unknown) => {
                 if (current) {
-                    setRefsFailure(messageOf(e));
+                    setRefsRead({ checkouts, refs: null, failure: messageOf(e) });
                 }
             });
         return () => {
             current = false;
         };
-    }, [transport, folder]);
+    }, [transport, folder, checkouts]);
 
     useEffect(() => {
-        if (folder === null) {
+        if (folder === null || scope === null) {
             return;
         }
         let current = true;
         void fireAndForget(
-            'git.worktree-list',
-            transport.request('git.worktree-list', { repo: folder }).then((answer) => {
+            'Reading the worktrees of a folder',
+            readReusable(transport, folder, scope).then((worktrees) => {
                 if (current) {
-                    setWorktrees(answer.worktrees);
+                    setListed({ scope, worktrees });
                 }
             })
         );
         return () => {
             current = false;
         };
-    }, [transport, folder]);
+    }, [transport, folder, scope]);
 
     useEffect(() => {
-        if (folder === null || baseName === '') {
+        if (folder === null || scope === 'set' || baseName === '') {
             return;
         }
         let current = true;
@@ -177,14 +218,15 @@ export function useWorktreeStart(folder: string | null, rule: ProjectAccounts | 
             current = false;
             clearTimeout(timer);
         };
-    }, [transport, folder, baseName]);
+    }, [transport, folder, scope, baseName]);
 
     if (folder === null) {
         return null;
     }
     return {
-        refs,
-        refsFailure,
+        scope: scopeChoice,
+        refs: own,
+        refsFailure: known?.failure ?? null,
         branch,
         setBranch,
         base,
@@ -192,7 +234,6 @@ export function useWorktreeStart(folder: string | null, rule: ProjectAccounts | 
         branchProblem,
         reuses,
         reusedPort: reused?.port ?? null,
-        several,
         commit,
         baseKnown,
         provider,
@@ -206,7 +247,7 @@ export function useWorktreeStart(folder: string | null, rule: ProjectAccounts | 
         },
         accounts,
         pickAccount: setPickedAccount,
-        // Only an agent makes a worktree of every repository at once, so a person's start here waits for that.
-        ready: !several && branchProblem === null && branch.trim() !== '' && (reuses || baseKnown) && provider !== null
+        ready:
+            scope !== null && branchProblem === null && branch.trim() !== '' && (reuses || (scope === 'set' ? refs !== null : baseKnown)) && provider !== null
     };
 }

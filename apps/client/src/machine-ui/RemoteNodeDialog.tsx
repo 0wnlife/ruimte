@@ -159,7 +159,8 @@ function RemoteNodeForm({
     const startFrom: StartFrom = startChoice !== null && options.includes(startChoice) ? startChoice : defaultStart(options, ownFolder);
     const leftBehind = ownFolder && !reading && !options.includes('files') && !options.includes('head');
     const ownWorktree = startFrom === 'machine' && inWorktree;
-    const start = useWorktreeStart(ownWorktree && scoped && candidate !== null ? candidate.folder : null);
+    // A node here is one repository of the other machine, whose tasks and merges know no set.
+    const start = useWorktreeStart(ownWorktree && scoped && candidate !== null ? candidate.folder : null, { sets: false });
     // The first device until a person picks one.
     const device = devices?.find((entry) => deviceKey === null || deviceKeyOf(entry) === deviceKey) ?? null;
     const needsDevice = kind === 'device' && !request.relink;

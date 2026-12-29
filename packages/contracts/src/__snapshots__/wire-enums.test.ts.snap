@@ -654,6 +654,7 @@ exports[`every reply and event field keeps its vocabulary 1`] = `
   "reply git.worktree-add #/properties/worktree/properties/tests/properties/pending/properties/state = ["approval", "running", "waiting"]",
   "reply git.worktree-list #/properties/worktrees/items/properties/tests/properties/pending/properties/state = ["approval", "running", "waiting"]",
   "reply git.worktreePort #/properties/taken/properties/by = ["launch", "other", "ruimte", "worktree"]",
+  "reply git.worktreeSetAdd #/properties/set/properties/members/items/properties/tests/properties/pending/properties/state = ["approval", "running", "waiting"]",
   "reply git.worktreeSets #/properties/sets/items/properties/members/items/properties/tests/properties/pending/properties/state = ["approval", "running", "waiting"]",
   "reply host.branches #/properties/branches/items/properties/change/properties/state = ["closed", "merged", "open"]",
   "reply host.branches #/properties/unreachable = ["gh-failed", "gh-missing", "gh-unauthenticated"]",

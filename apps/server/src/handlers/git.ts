@@ -148,13 +148,18 @@ function registerRequests(dispatcher: Dispatcher, deps: GitDeps): void {
         await Promise.all(paths.map((path) => machineHome.refuseHolding(resolve(top, path))));
     };
 
+    // Worktrees of no project get no port, so there is nothing to hold a typed one against.
+    const requireFreePort = async (projectId: string | undefined, port: number | undefined): Promise<void> => {
+        if (projectId !== undefined && port !== undefined) {
+            await ports.requireFree(projectId, port);
+        }
+    };
+
     dispatcher.register('git.worktree-add', async (payload) => {
         const { repo, branch, projectId, base, port } = payload;
         await refuse(repo);
 
-        if (projectId !== undefined && port !== undefined) {
-            await ports.requireFree(projectId, port);
-        }
+        await requireFreePort(projectId, port);
 
         return await worktrees.add(
             repo,
@@ -196,9 +201,24 @@ function registerRequests(dispatcher: Dispatcher, deps: GitDeps): void {
     dispatcher.register('git.worktreeSets', async (payload) => {
         await refuse(payload.folder);
 
-        const listed = await sets.list(payload.folder);
+        const inspect = payload.inspect !== false;
+        const listed = ports.describeAll(await sets.list(payload.folder, { inspect }));
 
-        return { sets: await Promise.all(listed.map(async (set) => ({ ...set, members: await tests.describeAll(set.members) }))) };
+        return { sets: inspect ? await Promise.all(listed.map(async (set) => ({ ...set, members: await tests.describeAll(set.members) }))) : listed };
+    });
+
+    dispatcher.register('git.worktreeSetAdd', async ({ folder, branch, projectId, port }) => {
+        await refuse(folder);
+        await requireFreePort(projectId, port);
+
+        const added = await sets.addOrOpen(
+            folder,
+            { branch, ...(port === undefined ? {} : { port }) },
+            { madeBy: 'client', ...(projectId === undefined ? {} : { projectId }) }
+        );
+        const [set = added.set] = ports.describeAll([added.set]);
+
+        return { ...added, set };
     });
 
     dispatcher.register('git.worktreeSetRemove', async (payload) => {
@@ -426,7 +446,7 @@ function registerRequests(dispatcher: Dispatcher, deps: GitDeps): void {
     dispatcher.register('git.worktreeFilesCopy', async (payload) => {
         await refuse(payload.path);
 
-        return { uncopied: await worktrees.copyFilesAgain(payload.path, payload.projectId) };
+        return { uncopied: await sets.copyFilesAgain(payload.path, payload.projectId) };
     });
 
     dispatcher.register('git.worktreePort', ({ projectId, port }) => ports.offer(projectId, port));

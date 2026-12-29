@@ -39,7 +39,7 @@ const OPERATIONS: ReadonlyArray<{ path: string; name: string }> = [
     { path: 'REVERT_HEAD', name: 'revert' }
 ];
 
-interface WorktreeOrigin {
+export interface WorktreeOrigin {
     projectId?: string;
     nodeId?: string;
     madeBy: 'verb' | 'client' | 'fork';
@@ -65,6 +65,8 @@ interface RemoveOptions {
     stopAgent?: boolean;
     /* The branch this worktree was just merged into. Work counts against it, and commits whose content a squash put there are none. */
     mergedInto?: string;
+    /* The rest of the worktree set goes too, so the worktrees inside this one are the caller's to take along. */
+    withSet?: true;
 }
 
 export interface WorktreeState {
@@ -739,6 +741,11 @@ export class Worktrees {
             throw folderStays(label, key);
         }
 
+        // The work counted here leaves out the other repositories of a set, so no count and no force speaks for them.
+        if (entry !== null && options.withSet !== true && (await this.holdsOthers(entry.path))) {
+            throw new GitError('worktree-refused', `${label} holds the worktrees of other repositories. Remove the whole worktree set instead.`);
+        }
+
         // A squash leaves the branch's commits off the target while their content is on it; that is not work to lose.
         const squashed =
             options.mergedInto !== undefined &&
@@ -775,6 +782,13 @@ export class Worktrees {
         this.wasRemoved(entry?.path ?? resolve(path));
         this.announce(main);
         return result;
+    }
+
+    /* Whether the worktree of another repository of its set stands inside this one. */
+    private async holdsOthers(path: string): Promise<boolean> {
+        const nested = await this.sets.nestedIn(path);
+
+        return (await Promise.all(nested.map((inside) => fileExists(join(path, inside))))).some(Boolean);
     }
 
     /*

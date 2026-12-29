@@ -85,6 +85,98 @@ test('a repository with one beside it in its folder holds the other worktree ins
     expect(await fileExists(set.path)).toBe(false);
 });
 
+test('the worktree that holds the other repositories of a set goes only with the whole set, also with force', async () => {
+    const set = await host.addSet(rooted, { fresh: 'whole' }, 'project-1');
+    await writeFile(join(set.path, 'lib', 'new.md'), 'new\n');
+
+    await expect(worktrees.remove(rooted, set.path, { force: true })).rejects.toMatchObject({ code: 'worktree-refused' });
+    expect(await readFile(join(set.path, 'lib', 'new.md'), 'utf8')).toBe('new\n');
+
+    await sets.remove(rooted, set.path, { force: true });
+    expect(await fileExists(set.path)).toBe(false);
+});
+
+test('a person gets the set a branch already has, and a new one with the port they typed', async () => {
+    const asked: Array<number | undefined> = [];
+    worktrees.providePorts(async (_projectId, _path, wanted) => {
+        asked.push(wanted);
+
+        return wanted ?? null;
+    });
+    const origin = { madeBy: 'client', projectId: 'project-1' } as const;
+    const first = await sets.addOrOpen(plain, { branch: 'mine', port: 4311 }, origin);
+    const again = await sets.addOrOpen(plain, { branch: 'mine' }, origin);
+
+    expect(first).toMatchObject({ created: true, set: { branch: 'mine', projectId: 'project-1' } });
+    expect(again).toEqual({ created: false, set: first.set });
+    expect(asked).toEqual([4311]);
+
+    // With another branch out in one repository, or without that repository, it is no place to start.
+    const lacksWeb = { code: 'worktree-taken', message: expect.stringContaining('not with web on that branch') };
+    await gitIn(join(first.set.path, 'web'), ['switch', '--quiet', '-c', 'aside']);
+    await expect(sets.addOrOpen(plain, { branch: 'mine' }, origin)).rejects.toMatchObject(lacksWeb);
+    await gitIn(join(first.set.path, 'web'), ['switch', '--quiet', 'mine']);
+    await gitIn(join(plain, 'web'), ['branch', '-D', 'aside']);
+    await worktrees.remove(join(plain, 'web'), join(first.set.path, 'web'), { keepBranch: true });
+    await expect(sets.addOrOpen(plain, { branch: 'mine' }, origin)).rejects.toMatchObject(lacksWeb);
+
+    await sets.remove(plain, first.set.path, { force: true });
+    await gitIn(join(plain, 'web'), ['branch', '-D', 'mine']);
+});
+
+test('a person gets no set on a branch one repository already has, which would mix old work with new', async () => {
+    await gitIn(join(plain, 'web'), ['branch', 'old']);
+
+    await expect(sets.addOrOpen(plain, { branch: 'old' }, { madeBy: 'client' })).rejects.toMatchObject({
+        code: 'branch-exists',
+        message: expect.stringContaining('in web')
+    });
+    expect(await sets.list(plain, { inspect: false })).toEqual([]);
+
+    await gitIn(join(plain, 'web'), ['branch', '-D', 'old']);
+});
+
+test('a worktree of a bare repository in the folder joins a set, and a branch it has is taken', async () => {
+    const folder = join(root, 'bare-in-folder');
+    const bare = join(root, 'bare.git');
+    await initRepo(join(folder, 'web'), { 'web.md': 'web\n' });
+    await gitIn(root, ['clone', '--quiet', '--bare', join(plain, 'api'), bare]);
+    await gitIn(bare, ['worktree', 'add', '--quiet', join(folder, 'api')]);
+    await gitIn(bare, ['branch', 'old']);
+
+    const { set } = await sets.addOrOpen(folder, { branch: 'new' }, { madeBy: 'client' });
+    expect(set.members.map((member) => member.label).sort()).toEqual(['api', 'web']);
+    expect(await readFile(join(set.path, 'api', 'api.md'), 'utf8')).toBe('api\n');
+
+    await expect(sets.addOrOpen(folder, { branch: 'old' }, { madeBy: 'client' })).rejects.toMatchObject({ code: 'branch-exists' });
+    expect((await host.addSet(folder, { fresh: 'old' }, 'project-1')).branch).not.toBe('old');
+});
+
+test('two windows that ask for the same branch at once get the one set', async () => {
+    const ask = () => sets.addOrOpen(plain, { branch: 'twice' }, { madeBy: 'client' });
+    const [first, second] = await Promise.all([ask(), ask()]);
+
+    expect([first.created, second.created]).toEqual([true, false]);
+    expect(second.set).toEqual(first.set);
+
+    await sets.remove(plain, first.set.path);
+});
+
+test('a repository that came after a set was made is named instead of a set that lacks it', async () => {
+    const growing = join(root, 'growing');
+    await initRepo(join(growing, 'one'), { 'one.md': 'one\n' });
+    const origin = { madeBy: 'client' } as const;
+    const { set } = await sets.addOrOpen(growing, { branch: 'grow' }, origin);
+    await initRepo(join(growing, 'two'), { 'two.md': 'two\n' });
+
+    await expect(sets.addOrOpen(growing, { branch: 'grow' }, origin)).rejects.toMatchObject({
+        code: 'worktree-taken',
+        message: expect.stringContaining('not with two on that branch')
+    });
+
+    await sets.remove(growing, set.path);
+});
+
 test('a branch that is taken in one repository makes nothing, and what was made before it is taken back', async () => {
     await gitIn(join(plain, 'web'), ['worktree', 'add', '--quiet', '-b', 'taken', join(root, 'by-hand')]);
 
@@ -109,7 +201,9 @@ test('a fresh name that is a folder of a branch in one repository takes a suffix
 test('a folder with more repositories than the list carries makes no set rather than one without some of them', async () => {
     const capped = testWorktrees(join(root, `home-${++homes}`), async (folder) => ({ ...(await listRepos(folder)), truncated: true }));
 
-    await expect(new WorktreeSets(capped, NO_WORKTREE_AGENTS).add(plain, { fresh: 'many' }, {})).rejects.toThrow('more than a worktree set takes');
+    await expect(new WorktreeSets(capped, NO_WORKTREE_AGENTS).add(plain, { fresh: 'many' }, { madeBy: 'verb' })).rejects.toThrow(
+        'more than a worktree set takes'
+    );
 });
 
 test('a repository a person added beside the project folder gets a worktree beside the set folder, so ../name still reaches it', async () => {
@@ -120,7 +214,7 @@ test('a repository a person added beside the project folder gets a worktree besi
 
     expect((await listRepos(plain, [shared])).repos.at(-1)).toEqual({ path: shared, label: 'shared', kind: 'nested', outside: true });
 
-    const set = await outsideSets.add(plain, { fresh: 'wide' }, {});
+    const set = await outsideSets.add(plain, { fresh: 'wide' }, { madeBy: 'verb' });
 
     expect(await readFile(join(set.path, '..', 'shared', 'shared.md'), 'utf8')).toBe('shared\n');
     expect(set.members.map((member) => member.label)).toEqual(['api', 'web', 'shared']);
@@ -243,7 +337,7 @@ test('two repositories a person added under one name each get a folder of their 
     const outside = testWorktrees(join(root, `home-${++homes}`), (folder) => listRepos(folder, added));
     const outsideSets = new WorktreeSets(outside, NO_WORKTREE_AGENTS);
 
-    const set = await outsideSets.add(plain, { fresh: 'twins' }, {});
+    const set = await outsideSets.add(plain, { fresh: 'twins' }, { madeBy: 'verb' });
     const twins = set.members.filter((member) => member.label === 'lib');
 
     expect(await Promise.all(twins.map((member) => readFile(join(member.path, 'from.md'), 'utf8')))).toEqual(added);
@@ -265,7 +359,7 @@ test('an agent in a turn in a repository beside the set folder refuses the remov
     };
     const outside = testWorktrees(join(root, `home-${++homes}`), (folder) => listRepos(folder, [near]), agents);
     const outsideSets = new WorktreeSets(outside, agents);
-    const set = await outsideSets.add(plain, { fresh: 'busy' }, {});
+    const set = await outsideSets.add(plain, { fresh: 'busy' }, { madeBy: 'verb' });
     cwd = join(set.path, '..', 'near');
 
     await expect(outsideSets.remove(plain, set.path)).rejects.toMatchObject({ code: 'agent-working' });

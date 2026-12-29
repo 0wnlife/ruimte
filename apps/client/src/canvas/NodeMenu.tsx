@@ -2,7 +2,17 @@ import { EMPTY_DRAFT, writeDraft } from '@adecore/agents-react/chat';
 import { BookmarkSubmenu } from '@adecore/agents-react/chat/ui';
 import { useChatRow, useProviders } from '@adecore/agents-react/state';
 import { DisabledReason, Icon, Kbd, ContextMenu, messageOf, ScrollArea } from '@adecore/ui';
-import { canOpenAsView, nodeColorOf, type NodeAccent, type ProviderInfo, type Task, resolveStoredPath, taskRowId } from '@ruimte/contracts';
+import {
+    canOpenAsView,
+    nodeColorOf,
+    type NodeAccent,
+    type ProviderInfo,
+    type Task,
+    type Worktree,
+    type WorktreeSet,
+    resolveStoredPath,
+    taskRowId
+} from '@ruimte/contracts';
 import {
     ChevronsDownUp,
     ChevronsUpDown,
@@ -50,7 +60,7 @@ import { ForkMenuItem } from '@/chat/ForkMenuItem';
 import { useOffersFork } from '@/chat/use-offers-fork';
 import { workflowCandidates, type WorkflowCandidate } from '@/chat/workflow/beside-workflows';
 import { useWorkflowBesideSwitch } from '@/chat/workflow/workflow-beside-state';
-import { useGroupWorktrees, useWorktreeOf } from '@/controllers/worktrees';
+import { useGroupWorktrees, useGroupWorktreeSets, useWorktreeOf, useWorktreeSetOf } from '@/controllers/worktrees';
 import { NodeMenuSlot } from '@/extensions/SlotSurfaces';
 import { FileActionItems } from '@/files/FileActionItems';
 import { FlagSubmenu } from '@/project/FlagSubmenu';
@@ -73,7 +83,8 @@ import { useWorkspace } from '@/workspace/connections';
 import { useTransport } from '@/workspace/context';
 import { NodeMachineScope } from '@/workspace/node-machine';
 import { workFolderOf, worktreeDiffTab } from '@/worktree-rules/worktree-rows';
-import { worktreeBindDialog, worktreeMergeDialog, worktreeRemovalDialog } from '@/worktrees/dialogs';
+import { withoutSetMembers } from '@/worktree-rules/worktree-sets';
+import { worktreeBindDialog, worktreeMergeDialog, worktreeRemovalDialog, worktreeSetMergeDialog, worktreeSetRemovalDialog } from '@/worktrees/dialogs';
 
 interface NodeMenuProps {
     id: string;
@@ -143,8 +154,11 @@ function NodeMenuContent({ id, viewId: targetViewId, node, onRename, snooze, cre
     const transport = useTransport();
     // The project's worktrees, which a delete asks about, are the workspace's.
     const workspaceTransport = useWorkspace()?.connection.transport ?? transport;
-    const nodeWorktree = useWorktreeOf(node === undefined ? undefined : workFolderOf(node, chatId));
+    const workFolder = node === undefined ? undefined : workFolderOf(node, chatId);
+    const nodeWorktree = useWorktreeOf(workFolder);
+    const worktreeSet = useWorktreeSetOf(node?.kind === 'group' ? node.worktree?.path : workFolder);
     const groupWorktrees = useGroupWorktrees(node?.kind === 'group' ? id : null);
+    const groupSets = useGroupWorktreeSets(node?.kind === 'group' ? id : null);
     const viewId = targetViewId ?? canvasViewId;
     const runsHidden = useRunsHidden(viewId, id);
     const workflows = useChatRow(id, (row) => (row === undefined ? NO_WORKFLOWS : workflowCandidates(row)));
@@ -256,7 +270,12 @@ function NodeMenuContent({ id, viewId: targetViewId, node, onRename, snooze, cre
 
     // A collapsed group is only its header, which is no size to start a group at.
     const sizable = !(node.kind === 'group' && node.collapsed);
-    const groupWorktreePaths = groupWorktrees.map((worktree) => worktree.path);
+    // The groups of a canvas that is not open are known by the worktree they are bound to alone.
+    const worktreeSets = groupSets.length > 0 || worktreeSet === null ? groupSets : [worktreeSet];
+    const plainWorktrees = withoutSetMembers(nodeWorktree === null ? groupWorktrees : [nodeWorktree], worktreeSets);
+    // A group works in no worktree of its own; its nodes do.
+    const worktree = node.kind === 'group' ? null : (worktreeSet ?? nodeWorktree);
+    const severalWorktrees = worktreeSets.length + (plainWorktrees.length > 0 ? 1 : 0) > 1;
     const place = canOpenAsView(node.kind) || workingFolder !== null || filePath !== null;
     // A chat that has not run a turn yet has nothing to put under Conversation.
     const isChat = node.kind === 'chat' || node.kind === 'design';
@@ -358,27 +377,34 @@ function NodeMenuContent({ id, viewId: targetViewId, node, onRename, snooze, cre
                     </ContextMenu.Popup>
                 </ContextMenu.SubmenuRoot>
             )}
-            {(nodeWorktree !== null || groupWorktreePaths.length > 0) && projectFolder !== null && (
+            {(worktreeSets.length > 0 || plainWorktrees.length > 0) && projectFolder !== null && (
                 <ContextMenu.SubmenuRoot>
                     <ContextMenu.SubmenuTrigger>
                         <Icon icon={GitBranch} size={14} /> {t('menu.worktree')}
                     </ContextMenu.SubmenuTrigger>
                     <ContextMenu.Popup>
-                        {nodeWorktree !== null && (
+                        {worktree !== null && (
                             <ContextMenu.Item
                                 onClick={() => {
                                     // Selecting the node is what points the git panel at the worktree it works in.
                                     canvas().getState().select([id]);
                                     useUi.getState().setPanel({ open: true, kind: 'git' });
-                                    const tab = worktreeDiffTab(nodeWorktree);
-                                    useFiles.getState().open(tab.path, useSettings.getState().filesTabLimit, tab.view);
+
+                                    // The diff tab shows one repository, and the panel every one of a set.
+                                    if (worktreeSet === null && nodeWorktree !== null) {
+                                        const tab = worktreeDiffTab(nodeWorktree);
+                                        useFiles.getState().open(tab.path, useSettings.getState().filesTabLimit, tab.view);
+                                    }
                                 }}
                             >
                                 <Icon icon={GitBranch} size={14} /> {t('menu.viewWorktree')}
-                                <ContextMenu.Hint className="font-mono">{nodeWorktree.branch}</ContextMenu.Hint>
+                                <ContextMenu.Hint className="font-mono">{worktree.branch}</ContextMenu.Hint>
                             </ContextMenu.Item>
                         )}
-                        <WorktreeItems folder={projectFolder} paths={nodeWorktree !== null ? [nodeWorktree.path] : groupWorktreePaths} />
+                        {worktreeSets.map((set) => (
+                            <WorktreeItems key={set.path} folder={projectFolder} of={{ set }} named={severalWorktrees} />
+                        ))}
+                        {plainWorktrees.length > 0 && <WorktreeItems folder={projectFolder} of={{ worktrees: plainWorktrees }} named={severalWorktrees} />}
                     </ContextMenu.Popup>
                 </ContextMenu.SubmenuRoot>
             )}
@@ -466,15 +492,28 @@ function NodeMenuContent({ id, viewId: targetViewId, node, onRename, snooze, cre
     );
 }
 
-function WorktreeItems({ folder, paths }: { folder: string; paths: string[] }) {
+/*
+ * A set merges and goes as a whole: removing the worktree of one repository would take the folders of the others inside
+ * it. `named` puts the branches beside the items, for a group that has more than one pair of them.
+ */
+function WorktreeItems({ folder, of, named }: { folder: string; of: { set: WorktreeSet } | { worktrees: readonly Worktree[] }; named: boolean }) {
     const { t } = useTranslation('canvas');
+    const worktrees = 'set' in of ? [of.set] : of.worktrees;
+    const count = worktrees.length;
+    const paths = worktrees.map((worktree) => worktree.path);
+    const merge = (): void => ('set' in of ? worktreeSetMergeDialog.set({ folder, path: of.set.path }) : worktreeMergeDialog.set({ folder, paths }));
+    const remove = (): void => ('set' in of ? worktreeSetRemovalDialog.set({ folder, path: of.set.path }) : worktreeRemovalDialog.set({ folder, paths }));
+    const branches = named ? <ContextMenu.Hint className="font-mono">{worktrees.map((worktree) => worktree.branch).join(', ')}</ContextMenu.Hint> : null;
+
     return (
         <>
-            <ContextMenu.Item onClick={() => worktreeMergeDialog.set({ folder, paths })}>
-                <Icon icon={GitMerge} size={14} /> {t('menu.mergeWorktrees', { count: paths.length })}
+            <ContextMenu.Item onClick={merge}>
+                <Icon icon={GitMerge} size={14} /> {t('menu.mergeWorktrees', { count })}
+                {branches}
             </ContextMenu.Item>
-            <ContextMenu.Item className="text-status-error" onClick={() => worktreeRemovalDialog.set({ folder, paths })}>
-                <Icon icon={Trash} size={14} /> {t('menu.removeWorktrees', { count: paths.length })}
+            <ContextMenu.Item className="text-status-error" onClick={remove}>
+                <Icon icon={Trash} size={14} /> {t('menu.removeWorktrees', { count })}
+                {branches}
             </ContextMenu.Item>
         </>
     );

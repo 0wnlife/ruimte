@@ -332,6 +332,7 @@
     "git.worktreeFilesSave",
     "git.worktreePort",
     "git.worktreePortSave",
+    "git.worktreeSetAdd",
     "git.worktreeSetRemove",
     "git.worktreeSets",
     "host.branches",

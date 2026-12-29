@@ -1,12 +1,11 @@
 import { mkdir } from 'node:fs/promises';
 import { join, relative, resolve } from 'node:path';
 import { ToolRefusal } from '@adecore/agents/context';
-import { slugOf, type GitRepo, type UncopiedFile } from '@ruimte/contracts';
+import { makesSet, slugOf, type GitRepo, type UncopiedFile } from '@ruimte/contracts';
 import { realOfNearest, realOrNull } from '../disk/real-path.ts';
 import { errorText } from '../error-text.ts';
 import type { WorktreeWant } from '../git/worktree-host.ts';
 import { worktreePlaceOf, type WorktreePlace } from '../git/worktree-place.ts';
-import { makesSet } from '../git/worktree-sets.ts';
 import { field, type AgentCall, type AgentHost } from './host.ts';
 import { storedCwd } from './project-paths.ts';
 

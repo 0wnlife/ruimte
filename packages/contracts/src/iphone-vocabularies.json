@@ -1477,6 +1477,11 @@
     "request.git.worktree-add.result #/properties/worktree/properties/tests/properties/pending/properties/state": ["approval", "running", "waiting"],
     "request.git.worktree-list.result #/properties/worktrees/items/properties/tests/properties/pending/properties/state": ["approval", "running", "waiting"],
     "request.git.worktreePort.result #/properties/taken/properties/by": ["launch", "other", "ruimte", "worktree"],
+    "request.git.worktreeSetAdd.result #/properties/set/properties/members/items/properties/tests/properties/pending/properties/state": [
+        "approval",
+        "running",
+        "waiting"
+    ],
     "request.git.worktreeSets.result #/properties/sets/items/properties/members/items/properties/tests/properties/pending/properties/state": [
         "approval",
         "running",
