@@ -868,7 +868,7 @@ describe('language servers of a person', () => {
         expect(opened.servers).toEqual([saved.id]);
         await ready(host, saved.id);
         const [process] = spawner.of('nimlsp');
-        expect(process!.spec).toMatchObject({ command: 'nimlsp', args: ['--stdio'], cwd: WORK, env: { ZLS_LOG: '1' } });
+        expect(process!.spec).toMatchObject({ command: 'nimlsp', args: ['--stdio'], cwd: WORK, approvedEnv: { ZLS_LOG: '1' } });
         expect(process!.spec.env.BUN_BE_BUN).toBeUndefined();
         expect(process!.server.received.find((message) => message.method === 'initialize')?.params).toMatchObject({
             initializationOptions: { snippets: true }
