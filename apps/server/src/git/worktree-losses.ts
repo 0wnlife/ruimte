@@ -33,15 +33,20 @@ export async function worktreeLosses(
     const { main, entries } = await worktrees.located(repo);
     const gone = entries.filter((entry) => !entry.prunable && (readInsideOnly(entry.path) !== null || isCopy(entry.path)));
 
-    for (const { path, standing } of gone) {
-        const shown = readInsideOnly(path)?.path ?? path;
-
-        if (standing.kind === 'hidden' && standing.known === 'unanswered') {
-            throw new GitError('worktree-elsewhere', `it did not say whether the worktree ${shown} is in it.`);
-        }
+    for (const entry of entries) {
         // One of another environment stays there, whatever happens to this one.
-        if (standing.kind === 'hidden' && standing.known !== 'environment') {
-            throw new GitError('worktree-elsewhere', `git does not reach the worktree ${shown}.`);
+        if (entry.prunable || entry.standing.kind !== 'hidden' || entry.standing.known === 'environment') {
+            continue;
+        }
+        if (entry.standing.known === 'unanswered') {
+            throw new GitError(
+                'worktree-elsewhere',
+                `it did not say whether the worktree ${entry.printed} is in it, or was not asked because git lists too many worktrees.`
+            );
+        }
+        // The path it goes by here may be that of an older worktree in the register, so only one found on the machine is told by it.
+        if (entry.standing.known === 'closed' || gone.includes(entry)) {
+            throw new GitError('worktree-elsewhere', `git does not reach the worktree ${entry.printed}.`);
         }
     }
 

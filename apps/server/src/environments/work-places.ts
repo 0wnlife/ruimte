@@ -22,6 +22,8 @@ export interface WritingProject {
 export interface WorktreeElsewhere {
     path: string;
     title: string;
+    /* Whether this very path is remembered there. Else it may be among the ones that were too many to remember. */
+    isRemembered: boolean;
 }
 
 export interface WorkHost {
@@ -149,7 +151,7 @@ export class WorkPlaces {
 
     /*
      * The worktree of a repository that git wrote down by a path inside, when an environment other than that of the project
-     * `here` still has it; null for the machine.
+     * `here` still has it; null for the machine. One that remembers the path goes before one that only had too many to remember.
      */
     async worktreeElsewhere(repository: string, inside: string, here: PlaceKey | null): Promise<WorktreeElsewhere | null> {
         const own = here === null ? null : projectOfKey(here);
@@ -159,6 +161,8 @@ export class WorkPlaces {
         // Git names a repository by its real path, and an environment by the folder it was told to show.
         const real = elsewhere.length === 0 ? repository : await realOrSelf(repository);
 
+        let maybe: WorktreeElsewhere | null = null;
+
         for (const { projectId, environment, repository: listed, paths, more } of elsewhere) {
             const path = paths.find((kept) => readInsideOnly(kept)?.path === inside);
 
@@ -166,10 +170,15 @@ export class WorkPlaces {
                 continue;
             }
 
-            return { path: path ?? insideOnlyFrom(projectKey(projectId), inside.split('/').filter(Boolean)), title: this.host.titleOf(environment) };
+            const title = this.host.titleOf(environment);
+
+            if (path !== undefined) {
+                return { path, title, isRemembered: true };
+            }
+            maybe ??= { path: insideOnlyFrom(projectKey(projectId), inside.split('/').filter(Boolean)), title, isRemembered: false };
         }
 
-        return null;
+        return maybe;
     }
 
     /* Whether two paths that exist only inside are of one environment, where projects bound to the same one each have a name for a folder. */

@@ -22,7 +22,7 @@ let stopped: string[];
 
 const INSIDE = '/workspaces/repo.worktrees/fix';
 const FIX = insideOnlyFrom(projectKey('one'), ['workspaces', 'repo.worktrees', 'fix']);
-const box: RememberedElsewhere = async (_repository, inside) => (inside === INSIDE ? { path: FIX, title: 'Dev container' } : null);
+const box: RememberedElsewhere = async (_repository, inside) => (inside === INSIDE ? { path: FIX, title: 'Dev container', isRemembered: true } : null);
 const nowhere: RememberedElsewhere = async () => null;
 
 function worktreesWith(remembered: RememberedElsewhere): Worktrees {
@@ -164,6 +164,18 @@ describe('a worktree that exists only in the environment a project ran in', () =
         expect(stopped).toEqual([]);
         expect(await sets.list(repo)).toHaveLength(1);
     });
+});
+
+test('a folder that lost its `.git` refuses its removal before an agent in it is stopped', async () => {
+    const worktrees = worktreesWith(nowhere);
+    const { path } = (await worktrees.add(repo, 'side')).worktree;
+
+    await rm(join(path, '.git'));
+    await expect(worktrees.remove(repo, path, { force: true, stopAgent: true })).rejects.toMatchObject({
+        code: 'worktree-refused',
+        message: expect.stringContaining(path)
+    });
+    expect(stopped).toEqual([]);
 });
 
 test('a worktree made in the environment in a folder of the machine is hidden where it stands here, and only the very same one', async () => {

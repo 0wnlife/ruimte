@@ -233,7 +233,10 @@ describe.skipIf(process.platform === 'win32')('worktrees of a folder of the mach
         const fix = insideOnlyFrom(projectKey('one'), ['w', 'app.worktrees', 'fix']);
         const { inside, executor } = shown([{ host: app, inside: '/w/app' }], prunable('/w/app.worktrees/fix'));
         const asked: unknown[] = [];
-        const worktrees = worktreesOf({ ...beside(app), remembered: async (...args) => (asked.push(args), { path: fix, title: 'First box' }) });
+        const worktrees = worktreesOf({
+            ...beside(app),
+            remembered: async (...args) => (asked.push(args), { path: fix, title: 'First box', isRemembered: true })
+        });
 
         expect(await onGit(executor, () => worktrees.list(app, { inspect: true }))).toEqual([{ path: fix, branch: 'fix' }]);
         expect(asked[0]).toEqual([app, '/w/app.worktrees/fix', projectKey('one')]);

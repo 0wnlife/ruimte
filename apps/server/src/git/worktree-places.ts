@@ -19,7 +19,7 @@ import type { WorktreeRecord } from './worktree-register.ts';
 
 /*
  * What is known of one that is hidden: that it stands on the machine or in another environment, that nobody may look where it
- * is, or nothing, since the environment git runs in did not answer.
+ * is, or nothing, since the environment git runs in did not answer or was not asked.
  */
 type Hidden = 'machine' | 'environment' | 'closed' | 'unanswered';
 
@@ -33,7 +33,14 @@ export interface LocatedWorktree extends Listed {
 }
 
 /* Which environment, other than the one the project `here` runs in, still has a worktree of a repository at a path inside. */
-export type RememberedElsewhere = (repository: string, inside: string, here: PlaceKey | null) => Promise<{ path: string; title: string } | null>;
+export type RememberedElsewhere = (repository: string, inside: string, here: PlaceKey | null) => Promise<FoundElsewhere | null>;
+
+interface FoundElsewhere {
+    path: string;
+    title: string;
+    /* Whether this very path is remembered there. Else it may be among the ones that were too many to remember. */
+    isRemembered: boolean;
+}
 
 export interface Repository {
     main: string;
@@ -104,7 +111,7 @@ export async function standingOfRecord({ main, remembered }: Repository, path: s
     const elsewhere = await remembered(main, pathInside(path), hereOf());
 
     if (elsewhere !== null) {
-        return { kind: 'hidden', known: 'environment', where: `inside ${elsewhere.title}` };
+        return { kind: 'hidden', known: elsewhere.isRemembered ? 'environment' : 'closed', where: `inside ${elsewhere.title}` };
     }
 
     return !gitReaches(path) && readInsideOnly(path) === null && (await pointerOf(path)) !== null ? onMachine(path) : MISSING;
@@ -143,10 +150,13 @@ async function locate(
         const found = await remembered(main, path, hereOf());
 
         if (found !== null) {
+            // By the path of the register it may be another worktree, one of the same name or branch from before.
+            const isElsewhere = found.isRemembered && path === inside;
+
             return {
                 ...entry,
                 path: recorded ?? found.path,
-                standing: { kind: 'hidden', known: entry.unanswered ? 'unanswered' : 'environment', where: `inside ${found.title}` }
+                standing: { kind: 'hidden', known: entry.unanswered ? 'unanswered' : isElsewhere ? 'environment' : 'closed', where: `inside ${found.title}` }
             };
         }
     }

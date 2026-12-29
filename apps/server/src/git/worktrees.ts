@@ -820,8 +820,23 @@ export class Worktrees {
         // Before anyone is stopped for a removal that is refused.
         if (entry.standing.kind === 'there') {
             refuseHoldingMachine(entry.path);
+        } else {
+            await this.refuseFolderStays(entry, entry.key, label);
         }
         await stopOrRefuse(this.agents, this.agents.in(entry.path, record?.nodeId), label, stop);
+    }
+
+    /*
+     * Refuses to remove a missing worktree whose folder is still there, without its `.git` or forgotten by git: no count covers
+     * what it holds. One git lists goes by the path git wrote, since the register may have it by that of another project, and
+     * is as gone as the environment said when it cannot be seen here.
+     */
+    private async refuseFolderStays(entry: Listed | null, key: string | null, label: string): Promise<void> {
+        const folder = entry === null ? key : gitNative(entry.printed);
+
+        if (folder !== null && gitReaches(folder) && (entry === null ? await repoFileExists(folder) : (await standingOf(folder)) === 'there')) {
+            throw folderStays(label, folder);
+        }
     }
 
     /*
@@ -929,12 +944,9 @@ export class Worktrees {
     async removeHeld(main: string, path: string, options: RemoveOptions = {}): Promise<RemoveResult> {
         const { entry, key, record, missing, work: counted, target, label } = await this.describe(main, path, options.mergedInto);
 
-        const folder = entry?.path ?? key;
-
-        // Before the counts and whatever `force` says: they never cover what a folder without its `.git` or one git forgot still holds.
-        // One git lists and that cannot be seen here is as gone as the environment said.
-        if (missing && folder !== null && gitReaches(folder) && (entry === null ? await repoFileExists(folder) : (await standingOf(folder)) === 'there')) {
-            throw folderStays(label, folder);
+        // Before the counts and whatever `force` says.
+        if (missing) {
+            await this.refuseFolderStays(entry, key, label);
         }
 
         // A squash leaves the branch's commits off the target while their content is on it; that is not work to lose.

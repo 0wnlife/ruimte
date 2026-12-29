@@ -309,7 +309,7 @@ describe('worktrees that exist only inside', () => {
         await bound('app');
         await environments.work.listedWorktrees(projectKey('app'), app, [at('app', 'fix')]);
 
-        const found = { path: at('app', 'fix'), title: 'Docker' };
+        const found = { path: at('app', 'fix'), title: 'Docker', isRemembered: true };
 
         expect(await environments.work.worktreeElsewhere(app, FIX, projectKey('app'))).toBeNull();
         expect(await environments.work.worktreeElsewhere(app, FIX, null)).toEqual(found);
@@ -342,17 +342,26 @@ describe('worktrees that exist only inside', () => {
 
         const past = (): Promise<unknown> => environments.work.worktreeElsewhere(app, `/made/fix-${MAX_WORKTREES_INSIDE + 1}`, null);
 
-        expect(await past()).toEqual({ path: many[MAX_WORKTREES_INSIDE + 1], title: 'Docker' });
+        expect(await past()).toEqual({ path: many[MAX_WORKTREES_INSIDE + 1], title: 'Docker', isRemembered: false });
         await environments.bind('app', null);
         environments.dispose();
         environments = makeEnvironments();
-        expect(await past()).toEqual({ path: many[MAX_WORKTREES_INSIDE + 1], title: 'Docker' });
+        expect(await past()).toEqual({ path: many[MAX_WORKTREES_INSIDE + 1], title: 'Docker', isRemembered: false });
 
         // One listing of all of them ends the doubt.
         await bound('app');
         inside.standing = 'gone';
         await environments.work.listedWorktrees(projectKey('app'), app, many.slice(0, 2));
         expect(await past()).toBeNull();
+    });
+
+    test('are told by the environment that remembers the path before one that only had too many', async () => {
+        const many = Array.from({ length: MAX_WORKTREES_INSIDE + 1 }, (_, index) => insideOnlyFrom(projectKey('app'), ['made', `fix-${index}`]));
+
+        await bound('app', 'other');
+        await environments.work.listedWorktrees(projectKey('app'), app, many);
+        await environments.work.listedWorktrees(projectKey('other'), app, [at('other', 'fix')]);
+        expect(await environments.work.worktreeElsewhere(app, FIX, null)).toEqual({ path: at('other', 'fix'), title: 'Docker', isRemembered: true });
     });
 
     test('leave out a path longer than a status carries, and still say there are more', async () => {
