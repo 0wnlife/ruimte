@@ -1,9 +1,9 @@
-import { constants, open, stat, type FileHandle } from 'node:fs/promises';
+import { constants, open, type FileHandle } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { resolve } from 'node:path';
 import { ToolRefusal } from '@adecore/agents/context';
 import { isWithin } from '@adecore/utils/path';
-import { checkInsideOnlyFile, outsidePath } from '../agent-calls/project-paths.ts';
+import { checkInsideOnlyFile, openedPath, outsidePath } from '../agent-calls/project-paths.ts';
 import { tempFolders } from '../disk/agent-folders.ts';
 import { AGENT_FILE_PREFIX, copyOut, type CopyOutRules } from '../disk/copy-out.ts';
 import { isOnMachine, readInsideOnly } from '../disk/inside-path.ts';
@@ -77,26 +77,6 @@ async function readFound(found: FoundFile, into: Buffer): Promise<number> {
 
 function sizeOf(found: FoundFile): number {
     return found.kind === 'machine' ? found.file.size : found.size;
-}
-
-/*
- * The real path of what the handle has open, read off the descriptor, so a link swapped in after the
- * open changes nothing. Windows has no `/dev/fd`: there the named path must still be the open file.
- */
-async function openedPath(handle: FileHandle, resolved: string): Promise<string | null> {
-    if (process.platform !== 'win32') {
-        return realOrNull(`/dev/fd/${handle.fd}`);
-    }
-
-    const real = await realOrNull(resolved);
-
-    if (real === null) {
-        return null;
-    }
-
-    const [opened, named] = await Promise.all([handle.stat(), stat(real)]);
-
-    return opened.dev === named.dev && opened.ino === named.ino ? real : null;
 }
 
 /*

@@ -559,7 +559,7 @@ export class LaunchStore {
     /* Finishes a save that was cut off between its two files. */
     private async recover(folder: string): Promise<void> {
         try {
-            await recoverPaired(pendingPathIn(folder), { root: folder, paths: Object.values(sidePathsIn(folder, LAUNCHES_FILE)) }, this.io);
+            await recoverPaired(pendingPathIn(folder), { root: folder, paths: Object.values(sidePathsIn(folder, LAUNCHES_FILE)) });
         } catch (e) {
             if (e instanceof PairedWriteStuck) {
                 throw new LaunchError('launches-invalid', e.message);

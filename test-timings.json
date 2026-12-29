@@ -660,7 +660,7 @@
     "apps/server/src/devices/simulator-camera.test.ts": 2,
     "apps/server/src/dispatcher.test.ts": 2,
     "apps/server/src/extensions/machine-actions.test.ts": 2,
-    "apps/server/src/fs/create-parent.test.ts": 2,
+    "apps/server/src/disk/create-parent.test.ts": 2,
     "apps/server/src/git/pr-split.test.ts": 2,
     "apps/server/src/git/repository-roots.test.ts": 2,
     "apps/server/src/handlers/extensions.test.ts": 2,

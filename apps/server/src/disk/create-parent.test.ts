@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test';
 import { closeSync, constants, fstatSync, renameSync, symlinkSync, writeFileSync } from 'node:fs';
-import { mkdir, readFile, realpath, stat } from 'node:fs/promises';
+import { mkdir, readdir, readFile, realpath, stat, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tempHomes } from '../temp-home-test-helpers.ts';
 import { withCreateParent } from './create-parent.ts';
@@ -39,6 +39,34 @@ test('a held creation directory cannot redirect a write when its name is swapped
 
     expect(await stat(join(outside, 'proof.txt')).catch(() => null)).toBeNull();
     expect(await readFile(join(process.platform === 'win32' ? base : moved, 'proof.txt'), 'utf8')).toBe('proof');
+});
+
+test.skipIf(process.platform === 'win32')('a held folder renames and removes in itself when its name is swapped', async () => {
+    const root = await realpath(await newHome());
+    const base = join(root, 'src');
+    const outside = join(root, 'outside');
+    const moved = join(root, 'old-src');
+    await mkdir(base);
+    await mkdir(outside);
+
+    for (const folder of [base, outside]) {
+        await writeFile(join(folder, 'new'), `new of ${folder}`);
+        await writeFile(join(folder, 'old'), 'old');
+        await writeFile(join(folder, 'gone'), 'gone');
+    }
+
+    withCreateParent(base, await stat(base), [], (parent) => {
+        renameSync(base, moved);
+        symlinkSync(outside, base);
+        parent.rename('new', 'old');
+        parent.remove('gone');
+        parent.remove('never there');
+        parent.sync();
+    });
+
+    expect((await readdir(outside)).sort()).toEqual(['gone', 'new', 'old']);
+    expect(await readdir(moved)).toEqual(['old']);
+    expect(await readFile(join(moved, 'old'), 'utf8')).toBe(`new of ${base}`);
 });
 
 test.skipIf(process.platform === 'win32')('a refused open carries the name of its error', async () => {

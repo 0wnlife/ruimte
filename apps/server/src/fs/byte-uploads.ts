@@ -7,7 +7,7 @@ import { CodedError } from '@adecore/agents';
 import { KeyedSerializer } from '@adecore/utils/async';
 import type { FsWriteBytesStartPayload, FsWriteResult } from '@ruimte/contracts';
 import { bestEffort } from '../best-effort.ts';
-import { withCreateParent } from './create-parent.ts';
+import { withCreateParent } from '../disk/create-parent.ts';
 import { deepestExisting } from './create.ts';
 import { assertOpenGround, inTurnOfFile, realRoots, rootOf, type WriteBoundary } from './write.ts';
 

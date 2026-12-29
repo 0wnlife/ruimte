@@ -108,7 +108,7 @@ What a program of a project finds around it comes from `Environments.surrounding
 
 Not refused, on purpose: terminals, chats and launches start where their own project runs, so those of an unbound project on the same folder start on the machine. Editor assist and `ripgrep` run nothing from the folder. The `server/` of an extension linked for development is code a person chose to run here.
 
-Known limits. A push from another repository into a folder on this disk that a process inside can write runs the receive hooks of that folder. Once a project is unbound git runs here again with what stands in its folder, whatever a process inside put there; the dialog says so before a person confirms. A process that still runs inside after that is not counted.
+Known limits. A push from another repository into a folder on this disk that a process inside can write runs the receive hooks of that folder. Once a project is unbound git runs here again with what stands in its folder, whatever a process inside put there; the dialog says so before a person confirms. A process that still runs inside after that is not counted. Ruimte saves and reads its own files in `.ruimte` by name and follows a link there, since a person may keep that folder elsewhere, so a process inside that puts a link in its place decides in which folder of the machine those files land. Only finishing an interrupted save follows none (`projects/held-files.ts`).
 
 ## Product rules
 
