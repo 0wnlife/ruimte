@@ -1,4 +1,5 @@
 import { languageActions } from '../actions/language-actions.ts';
+import { fileNamedInside } from '../fs/file-named-inside.ts';
 import { AgentLanguage, type LanguageAgentHost } from '../language/agent-language.ts';
 import { languageToolkit } from '../tools/language-tools.ts';
 import { defineAgentFeature } from './feature.ts';
@@ -14,7 +15,7 @@ export const languageFeature = defineAgentFeature({
     name: 'language',
     toolkit: languageToolkit,
     actions: languageActions,
-    host: ({ databases, later }) => ({
+    host: ({ databases, environments, places, later }) => ({
         language: new AgentLanguage({
             host: {
                 forAgent: (projectId, request, work) => later.language().host.forAgent(projectId, request, work),
@@ -22,7 +23,8 @@ export const languageFeature = defineAgentFeature({
                 cachedWorkspaceProblems: (projectId) => later.language().host.cachedWorkspaceProblems(projectId),
                 readProjectText: (projectId, path) => later.language().host.readProjectText(projectId, path)
             },
-            sql: databases.sqlAnalysis
+            sql: databases.sqlAnalysis,
+            nameFile: fileNamedInside(environments.environments.work, places)
         })
     })
 });

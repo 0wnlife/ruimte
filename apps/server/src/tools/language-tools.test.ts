@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import { mkdir, mkdtemp, realpath, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { CodedError } from '@adecore/agents';
 import type { AgentHost } from '../agent-calls/host.ts';
 import type { LanguageAgentHost } from '../language/agent-language.ts';
 import { toolAnswer, toolCall } from './tool-test-helpers.ts';
@@ -24,6 +25,7 @@ beforeEach(async () => {
     asked = [];
     pulled = true;
     const language: LanguageAgentHost = {
+        nameFile: async (_place, path) => ({ path, judged: false }),
         diagnostics: async (_place, _caller, path) => {
             asked.push({ action: 'diagnostics', path });
             return {
@@ -226,5 +228,20 @@ describe('language tools', () => {
         expect((await file('diagnostics', 'db/missing.sql'))[0]).toStartWith('refused\tbad-path\t');
         expect((await file('diagnostics', 'db'))[0]).toStartWith('refused\tbad-path\t');
         expect(asked).toEqual([]);
+    });
+
+    test('asks about a file that exists only inside as it was judged there, and says why one cannot be', async () => {
+        const inside = '/.ruimte-inside/box/workspaces/repo.worktrees/fix/report.sql';
+        host.language!.nameFile = async (_place, path) => {
+            if (path.endsWith('stopped.sql')) {
+                throw new CodedError('environment-not-ready', 'Box is stopped');
+            }
+
+            return { path: inside, judged: true };
+        };
+
+        await file('diagnostics', '/workspaces/repo.worktrees/fix/report.sql');
+        expect(asked).toEqual([{ action: 'diagnostics', path: inside }]);
+        expect(await file('diagnostics', '/workspaces/stopped.sql')).toEqual(['refused\tenvironment-not-ready\tBox is stopped']);
     });
 });

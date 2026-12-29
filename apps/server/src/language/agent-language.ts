@@ -1,8 +1,9 @@
 import { basename } from 'node:path';
 import { ToolRefusal } from '@adecore/agents/context';
 import { fileUriToPath, lspLanguageId, type Diagnostic, type Range } from '@adecore/lsp';
-import { storedPathOf, type LanguageMethod, type SqlChoice } from '@ruimte/contracts';
+import { shownPath, storedPathOf, type LanguageMethod, type SqlChoice } from '@ruimte/contracts';
 import { languageOf } from '../disk/language-of.ts';
+import { type NamedFile, type NameFile } from '../fs/file-named-inside.ts';
 import { shellQuote } from '../shell-quote.ts';
 import type { AgentDocument, LanguageHost } from './host.ts';
 import { KIND_PROFILES } from './profiles.ts';
@@ -12,7 +13,7 @@ import { BUILD_HELD_MESSAGE } from './worktree-build.ts';
 /* The project's running language servers as an agent may ask them; absent on a host without them. */
 export type LanguageAgentHost = Pick<
     AgentLanguage,
-    'diagnostics' | 'hover' | 'definition' | 'references' | 'symbols' | 'sqlFile' | 'problems' | 'supertypes' | 'subtypes'
+    'nameFile' | 'diagnostics' | 'hover' | 'definition' | 'references' | 'symbols' | 'sqlFile' | 'problems' | 'supertypes' | 'subtypes'
 >;
 
 /* A place in a file as an agent writes it: lines and columns from 1, a column counting characters. */
@@ -285,7 +286,13 @@ function kindOfProcess(process: string): string {
     return kind?.kind ?? process;
 }
 
+/* A path as an agent reads and writes it: from the project's folder, or in full, and one that exists only inside as it is there. */
+function namedBy({ folder }: AgentLanguagePlace, path: string): string {
+    return shownPath(storedPathOf(folder, path));
+}
+
 interface AgentLanguageOptions {
+    nameFile: NameFile;
     host: Pick<LanguageHost, 'forAgent' | 'programOf' | 'cachedWorkspaceProblems' | 'readProjectText'>;
     sql: { fileContext(projectId: string, path: string): Promise<SqlFileContext> };
 }
@@ -305,6 +312,11 @@ export class AgentLanguage {
 
     constructor(options: AgentLanguageOptions) {
         this.options = options;
+    }
+
+    /* The file an agent names, in the spelling of this machine. */
+    nameFile(place: AgentLanguagePlace, path: string): Promise<NamedFile> {
+        return this.options.nameFile(place, path);
     }
 
     async diagnostics(place: AgentLanguagePlace, caller: string, path: string): Promise<AgentAnswerHead & { diagnostics: AgentDiagnostic[] }> {
@@ -363,7 +375,7 @@ export class AgentLanguage {
     }
 
     async sqlFile(place: AgentLanguagePlace, path: string): Promise<AgentSqlFile> {
-        const stored = storedPathOf(place.folder, path);
+        const stored = namedBy(place, path);
         if (!isSql(path)) {
             throw new ToolRefusal(
                 'not-sql',
@@ -384,7 +396,7 @@ export class AgentLanguage {
             ...(dialect === null ? [] : [`--dialect ${dialect}`]),
             ...(snapshot?.version === undefined ? [] : [`--version ${shellQuote(snapshot.version)}`]),
             ...(snapshot === null ? [] : [`--schema ${shellQuote(snapshot.path)}`]),
-            shellQuote(path)
+            shellQuote(shownPath(path))
         ].join(' ');
         return {
             path: stored,
@@ -472,7 +484,7 @@ export class AgentLanguage {
                 }
 
                 return {
-                    ...spanOf(storedPathOf(place.folder, target), entry.selectionRange ?? entry.range, await textOf(target)),
+                    ...spanOf(namedBy(place, target), entry.selectionRange ?? entry.range, await textOf(target)),
                     name: entry.name,
                     kind: SYMBOL_KINDS[entry.kind - 1] ?? 'symbol',
                     detail: entry.detail ?? null
@@ -509,7 +521,7 @@ export class AgentLanguage {
                 if (target === null) {
                     continue;
                 }
-                locations.push(spanOf(storedPathOf(place.folder, target), range, await textOf(target)));
+                locations.push(spanOf(namedBy(place, target), range, await textOf(target)));
             }
             return { ...head, locations };
         });
@@ -521,7 +533,7 @@ export class AgentLanguage {
         path: string,
         work: (document: AgentDocument, head: AgentAnswerHead) => Promise<T>
     ): Promise<T> {
-        const stored = storedPathOf(place.folder, path);
+        const stored = namedBy(place, path);
         const disk = await this.readText(place, path);
         if (disk === null) {
             throw new ToolRefusal('bad-path', `${stored} cannot be read as text`);

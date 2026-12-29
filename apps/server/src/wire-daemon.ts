@@ -173,6 +173,7 @@ export async function wireDaemon({ runtime, launcher, seams, shutdown }: WireInp
             launches,
             secrets,
             git,
+            environments,
             devices,
             databases,
             remote,
