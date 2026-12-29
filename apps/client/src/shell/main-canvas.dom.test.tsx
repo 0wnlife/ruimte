@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import { deviceReferenceOf, type MainCanvas, type ProjectCanvasView, type ProjectNode } from '@ruimte/contracts';
 import { act } from 'react';
 import { createViewAction } from '@/action-port/person-actions';
-import { combineCanvases } from '@/main-canvas/actions';
+import { combineCanvases, joinMainCanvas } from '@/main-canvas/actions';
 import { planeOf } from '@/main-canvas/camera';
 import { shownMainCanvas } from '@/main-canvas/shown';
 import { createOnCanvas } from '@/project/on-canvas';
@@ -472,6 +472,26 @@ test('two canvases combined with one before the machine answered stand on one ma
 
     expect(membersKept()).toEqual([['shop', 'api', 'docs']]);
     expect(new Set(kept.list()[0]!.members.map(({ x, y }) => `${x},${y}`)).size).toBe(3);
+});
+
+test('a canvas keeps clear of the ones on the main canvas when another project is on screen by its turn', async () => {
+    const wide = canvasView('api', 'Api');
+    machine = new FakeMachine();
+    kept = keepMainCanvases(machine, [orders()]);
+    canvas = await openCanvasPage(
+        machine,
+        [VIEWS[0]!, { ...wide, nodes: [{ ...wide.nodes[0]!, w: 3000 }] }, VIEWS[2]!],
+        (host) => host.querySelector('[data-sidebar-row^="main-canvas:"]') !== null
+    );
+
+    await act(async () => {
+        const joined = joinMainCanvas('both', 'docs');
+        useProject.setState({ current: { ...useProject.getState().current!, projectId: 'project-next' } });
+        await joined;
+    });
+
+    const [, api, docs] = kept.list()[0]!.members;
+    expect(docs!.x).toBeGreaterThan(api!.x + 3000);
 });
 
 test('the undo key leaves the steps of a main canvas that is not on screen alone', async () => {

@@ -1,12 +1,12 @@
 import { UNDO_MS } from '@adecore/ui';
-import { MAIN_CANVAS_MAX_MEMBERS, type MainCanvas, type MainCanvasChange } from '@ruimte/contracts';
+import { MAIN_CANVAS_MAX_MEMBERS, type MainCanvas, type MainCanvasChange, type MainCanvasMember } from '@ruimte/contracts';
 import i18next from 'i18next';
 import { toWorld, visibleRect, type Camera, type Point, type Rect } from '@/canvas-model/math';
 import { focusedPlane, planeOf } from '@/main-canvas/camera';
 import { cameraAfter, type CanvasDrop } from '@/main-canvas/drop';
 import { besideAll, centeredOn, contains, frameOf, placeBeside, shifted } from '@/main-canvas/frames';
 import { touches, type HistoryMove, type MadeStep, type StepChoice } from '@/main-canvas/history';
-import { contentOfCanvas, frameOfMember } from '@/main-canvas/members';
+import { contentOfCanvas, framesNow } from '@/main-canvas/members';
 import { currentNameOf } from '@/main-canvas/names';
 import { combine, join, leave, place, rename, takeApart } from '@/main-canvas/rules';
 import { savesOf, type MainCanvasSaves } from '@/main-canvas/saves';
@@ -146,18 +146,20 @@ export function canCombine(targetId: string, viewId: string): boolean {
     );
 }
 
-/* A canvas on its way to a main canvas. Its frame is measured when the person asks, since its project may have left the screen by its turn. */
+/* A canvas on its way to a main canvas. Every frame is measured when the person asks, since the project may have left the screen by its turn. */
 interface Joining {
     member: { projectId: string; viewId: string };
     frame: Rect;
+    /* The frame of a canvas that stands there already. */
+    frameOfOther: (member: MainCanvasMember) => Rect;
 }
 
 function joiningOf(at: Here, viewId: string): Joining {
-    return { member: { projectId: at.projectId, viewId }, frame: frameOf(contentOfCanvas(viewId)) };
+    return { member: { projectId: at.projectId, viewId }, frame: frameOf(contentOfCanvas(viewId)), frameOfOther: framesNow() };
 }
 
 /* The changes that put a canvas on this main canvas, with its middle at `spot` when there is room. Null when it cannot go there, and a full one says so. */
-function joinChanges(mainCanvases: readonly MainCanvas[], id: string, { member, frame }: Joining, spot: Point | null): MainCanvasChange[] | null {
+function joinChanges(mainCanvases: readonly MainCanvas[], id: string, { member, frame, frameOfOther }: Joining, spot: Point | null): MainCanvasChange[] | null {
     const mainCanvas = mainCanvases.find((candidate) => candidate.id === id);
 
     if (mainCanvas === undefined || !canJoin(mainCanvas, member.projectId, member.viewId)) {
@@ -170,7 +172,7 @@ function joinChanges(mainCanvases: readonly MainCanvas[], id: string, { member, 
         return null;
     }
 
-    const others = mainCanvas.members.map(frameOfMember);
+    const others = mainCanvas.members.map(frameOfOther);
     const place = spot === null ? besideAll(frame, others) : placeBeside(frame, centeredOn(frame, spot), others);
 
     return join(mainCanvases, id, { ...member, ...place });
