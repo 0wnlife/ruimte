@@ -13,7 +13,7 @@ const MAX_LEVELS = 8;
 const CODEX_DEPTH = 5;
 // What one scan lists and reads, so a large tree inside costs a bounded number of guest calls.
 const MAX_FOLDERS = 200;
-const MAX_SKILLS = 1000;
+const MAX_ENTRIES = 1000;
 const HEAD_BYTES = 64 * 1024;
 const MAX_DESCRIPTION = 1024;
 type ChatSkill = RoutineSkillsResult['skills'][number];
@@ -102,6 +102,7 @@ export async function insideSkills(fs: ProjectFs, provider: AgentKind, folder: s
     const depth = codex ? CODEX_DEPTH : 1;
     const found = new Map<string, ChatSkill>();
     let listed = 0;
+    let examined = 0;
 
     for (const dir of await projectDirs(fs, folder)) {
         let level = [posix.join(dir, codex ? '.agents' : '.claude', 'skills')];
@@ -110,7 +111,7 @@ export async function insideSkills(fs: ProjectFs, provider: AgentKind, folder: s
             const next: string[] = [];
 
             for (const parent of level) {
-                if (listed >= MAX_FOLDERS || found.size >= MAX_SKILLS) {
+                if (listed >= MAX_FOLDERS || examined >= MAX_ENTRIES) {
                     return [...found.values()].sort((a, b) => a.name.localeCompare(b.name));
                 }
                 listed++;
@@ -118,6 +119,11 @@ export async function insideSkills(fs: ProjectFs, provider: AgentKind, folder: s
                 const entries = await fs.list(parent, { depth: 1, hidden: false }).catch(() => []);
 
                 for (const entry of entries.filter((candidate) => candidate.kind === 'directory' || candidate.kind === 'symlink')) {
+                    if (examined >= MAX_ENTRIES) {
+                        break;
+                    }
+                    examined++;
+
                     const head = await skillHead(fs, entry.path);
 
                     if (head === null) {

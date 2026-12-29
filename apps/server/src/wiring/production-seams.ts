@@ -8,7 +8,7 @@ import { repositoryRoot } from '../git/run.ts';
 import { Worktrees } from '../git/worktrees.ts';
 import { runCommand } from '../language/runtime.ts';
 import { toolchainCandidates } from '../language/toolchain.ts';
-import { tcpProbe } from '../launches/runner.ts';
+import { tcpProbe } from '../launches/probe.ts';
 import { readMachineModel } from '../machine-model.ts';
 import { macClosedLidSystem } from '../power/closed-lid-system.ts';
 import { ProjectStore } from '../projects/project-store.ts';

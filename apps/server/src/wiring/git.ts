@@ -122,9 +122,14 @@ export function wireGit(
         answers: seams.git.portAnswers
     });
     worktrees.providePorts(async (projectId, path, wanted) => (await ports.portFor(projectId, path, wanted))?.port ?? null);
-    worktrees.onRemoved((path) => ports.forget(path));
-    worktrees.onRemoved((path) => tests.forget(path));
-    worktrees.onRemoved((path) => void launches.worktreeRemoved(path));
+    worktrees.onRemoved(({ place, path }) => {
+        // Only a worktree on the machine has a port of its own.
+        if (place === 'machine') {
+            ports.forget(path);
+        }
+    });
+    worktrees.onRemoved((worktree) => tests.forget(worktree));
+    worktrees.onRemoved((worktree) => void launches.worktreeRemoved(worktree));
     tests.onChange((path) => {
         worktrees
             .checkoutOf(path)

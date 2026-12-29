@@ -66,7 +66,7 @@ export function wireEnvironments(
         projectOfNode: (nodeId) => {
             const store = later.projects().store;
 
-            return store.placementOf(nodeId)?.projectId ?? store.index.locate(nodeId)?.projectId ?? launchProjectOf(nodeId);
+            return store.index.locate(nodeId)?.projectId ?? launchProjectOf(nodeId);
         },
         spawn: seams.chatSpawn,
         connect: (port) => connect(port, '127.0.0.1'),

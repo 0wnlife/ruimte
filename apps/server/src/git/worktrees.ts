@@ -12,6 +12,7 @@ import { trustGitFolder } from './bare-repository.ts';
 import { checkpointIndexFile, folderKey } from './checkpoints.ts';
 import { existingGitPaths } from './conflict.ts';
 import type { NewWorktree } from './ignored-copies.ts';
+import type { PlacedWorktree } from './placed-worktree.ts';
 import { localBranch, parseWorktreeList, withOperationBranches, type Listed } from './refs.ts';
 import { cachedRepos } from './repo-cache.ts';
 import { makeRepoFolder, repoFileExists } from './repo-files.ts';
@@ -210,7 +211,7 @@ export class Worktrees {
     private readonly listRepos: (folder: string) => Promise<GitReposResult>;
     readonly sets: WorktreeSetRegister;
     private readonly sinks = new ClientSinks();
-    private readonly removed = new Set<(path: string) => void>();
+    private readonly removed = new Set<(worktree: PlacedWorktree) => void>();
     private copyFiles: (worktree: NewWorktree) => Promise<UncopiedFile[]> = async () => [];
     private choosePort: ChoosePort = async () => null;
     // One removal at a time per repository, so two clients never inspect the same worktree against each other's half-done work.
@@ -275,8 +276,8 @@ export class Worktrees {
         return (await this.read(folder)).main;
     }
 
-    /* Hears the path of every worktree this daemon removed, for what is kept about it elsewhere. */
-    onRemoved(listener: (path: string) => void): void {
+    /* Hears every worktree this daemon removed, on the machine or inside an environment, for what is kept about it elsewhere. */
+    onRemoved(listener: (worktree: PlacedWorktree) => void): void {
         this.removed.add(listener);
     }
 
@@ -577,12 +578,9 @@ export class Worktrees {
 
     /* Tells whoever keeps something about a worktree, or the folder of a set, that it is gone. */
     wasRemoved(path: string): void {
-        // What is kept elsewhere is kept by a path on the machine, where the same path may be another worktree.
-        if (gitInside()) {
-            return;
-        }
+        const worktree = { place: currentGit().fs.key, path };
 
-        this.removed.forEach((listener) => listener(path));
+        this.removed.forEach((listener) => listener(worktree));
     }
 
     /* Tries the ignored files of a worktree this daemon made again; the ones that arrived before stay as they are. */

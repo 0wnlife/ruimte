@@ -816,9 +816,50 @@ describe('a launch in worktrees', () => {
         await store.approveWorktrees('p1', 'run-tests');
         await placed.start('p1', 'run-tests', { actor: 'agent', place: fix });
         await placed.start('p1', 'run-tests', { actor: 'agent', place: other });
-        await placed.worktreeRemoved(fix.path);
+        await placed.worktreeRemoved({ place: 'machine', path: fix.path });
 
         expect(placed.list().map(({ worktree }) => worktree)).toEqual([other.path]);
         expect(worktreeStatuses.at(-1)).toMatchObject({ worktree: fix.path, state: 'exited', stopped: true });
+    });
+
+    test('a worktree removed at the same path in another place ends nothing here', async () => {
+        await store.save('p1', 0, [tests]);
+        await store.approveWorktrees('p1', 'run-tests');
+        await placed.start('p1', 'run-tests', { actor: 'agent', place: fix });
+        await placed.worktreeRemoved({ place: 'dev/box', path: fix.path });
+
+        expect(placed.list().map(({ state }) => state)).toEqual(['running']);
+    });
+});
+
+describe('launches of projects in different places on one port', () => {
+    async function startBoth(networks: Record<string, string>): Promise<LaunchStartResult> {
+        const approvals = new CommandApprovals(join(root, 'home'));
+        await approvals.load();
+        const other = join(root, 'other');
+        await mkdir(join(other, 'backend'), { recursive: true });
+        const both = launchStoreFor(folder, approvals, fake, {
+            projects: { folderOf: (projectId) => (projectId === 'p1' ? folder : other), worktreePaths: () => Promise.resolve([]) }
+        });
+        const apart = runnerWith({ store: both, whereOf: (projectId) => ({ place: projectId, network: networks[projectId]! }) });
+
+        try {
+            await both.save('p1', 0, [server]);
+            await both.save('p2', 0, [server]);
+            await apart.start('p1', 'run-server', { actor: 'person' });
+
+            return await apart.start('p2', 'run-server', { actor: 'person' });
+        } finally {
+            apart.close();
+            both.closeAll();
+        }
+    }
+
+    test('run side by side in networks of their own', async () => {
+        expect(await startBoth({ p1: 'machine', p2: 'boot/net:[2]' })).toEqual({ outcome: 'started' });
+    });
+
+    test("are in each other's way in one network", async () => {
+        expect(await startBoth({ p1: 'machine', p2: 'machine' })).toMatchObject({ outcome: 'busy', busy: { projectId: 'p1', port: 8000 } });
     });
 });

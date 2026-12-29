@@ -1074,6 +1074,17 @@ describe('a project that lives inside an instance', () => {
         }
     });
 
+    test('tells the home folder and the network inside only while it is ready', async () => {
+        expect(environments.insideOf(location)).toBeNull();
+
+        await environments.status('in1');
+        expect(environments.insideOf(location)).toEqual({ home: '/home/dev', network: 'machine' });
+
+        guests[0]!.fs.endBy('the container stopped');
+        await settled();
+        expect(environments.insideOf(location)).toBeNull();
+    });
+
     test('refuses its files and its starts with the reason while it is not ready, and never starts it', async () => {
         state.value = 'stopped';
 

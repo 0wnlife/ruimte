@@ -18,6 +18,8 @@ const MAX_DETECT_FILE_BYTES = 1024 * 1024;
 export interface DetectDisk {
     /* The path flavor of that disk: the machine's own, or POSIX inside an environment on every machine. */
     paths: DetectPaths;
+    /* The person's home folder there, which a configuration may write paths with; null when it is not known. */
+    home: string | null;
     text(path: string): Promise<string | null>;
     exists(path: string): Promise<boolean>;
     entries(directory: string): Promise<{ name: string; file: boolean; directory: boolean }[]>;
@@ -53,8 +55,9 @@ export function detectPathsOf(flavor: typeof posix | typeof win32): DetectPaths 
 
 const MACHINE_PATHS = detectPathsOf(machinePath);
 
-const MACHINE_DISK: DetectDisk = {
+export const MACHINE_DISK: DetectDisk = {
     paths: MACHINE_PATHS,
+    home: homedir(),
     text: (path) => readFile(path, 'utf8').catch(() => null),
     exists: fileExists,
     entries: async (directory) =>
@@ -66,12 +69,13 @@ const MACHINE_DISK: DetectDisk = {
 };
 
 /* Detection's reads through a project's file system port; the machine's own disk keeps the calls it always made. */
-export function detectDiskOf(fs: ProjectFs): DetectDisk {
+export function detectDiskOf(fs: ProjectFs, home: string | null): DetectDisk {
     if (fs.key === 'machine') {
         return MACHINE_DISK;
     }
     return {
         paths: detectPathsOf(fs.path),
+        home,
         text: (path) =>
             readAll(fs, path, MAX_DETECT_FILE_BYTES).then(
                 (bytes) => new TextDecoder().decode(bytes),
@@ -205,6 +209,9 @@ export function kindOfScript(name: string): LaunchConfigKind {
     return SERVICE_NAME.test(name) ? 'service' : 'task';
 }
 
+/* A configuration that needs what an import does not have, named by the message. */
+export class Unsupported extends Error {}
+
 class PathScope {
     /* A path in the launch points outside the project, so it cannot travel with it. */
     outside = false;
@@ -213,17 +220,24 @@ class PathScope {
     private readonly projectDir: string;
     private readonly cwd: string;
     private readonly paths: DetectPaths;
+    private readonly home: string | null;
 
-    constructor(folder: string, projectDir: string, cwd: string, paths: DetectPaths) {
+    constructor({ folder, projectDir, paths, home }: RunFileContext, cwd: string = projectDir) {
         this.folder = folder;
         this.projectDir = projectDir;
         this.cwd = cwd;
         this.paths = paths;
+        this.home = home;
     }
 
     /* The macros a run configuration writes paths with, as absolute paths. */
     expand(value: string): string {
-        return value.replaceAll('$PROJECT_DIR$', this.projectDir).replaceAll('$USER_HOME$', homedir());
+        return value.replaceAll('$PROJECT_DIR$', this.projectDir).replaceAll('$USER_HOME$', () => {
+            if (this.home === null) {
+                throw new Unsupported('$USER_HOME$');
+            }
+            return this.home;
+        });
     }
 
     /* A path as the command writes it: relative to where it runs, or absolute once it leaves the project. */
@@ -260,6 +274,7 @@ class PathScope {
 
 interface RunFileContext {
     paths: DetectPaths;
+    home: string | null;
     folder: string;
     projectDir: string;
 }
@@ -279,7 +294,7 @@ function envOf(configuration: XmlElement, scope: PathScope): LaunchConfigEnv | u
 
 function phpServer(configuration: XmlElement, context: RunFileContext): Built {
     const attributes = configuration.attributes;
-    const scope = new PathScope(context.folder, context.projectDir, context.projectDir, context.paths);
+    const scope = new PathScope(context);
     const host = filled(attributes.host) ? attributes.host : 'localhost';
     const port = filled(attributes.port) ? attributes.port : '80';
     const parameters = scope.line(childOf(configuration, 'CommandLine')?.attributes.parameters ?? '');
@@ -308,7 +323,7 @@ function phpServer(configuration: XmlElement, context: RunFileContext): Built {
 
 function pestTests(configuration: XmlElement, context: RunFileContext): Built {
     const runner = childOf(configuration, 'PestRunner')?.attributes ?? {};
-    const scope = new PathScope(context.folder, context.projectDir, context.projectDir, context.paths);
+    const scope = new PathScope(context);
     const parts = ['vendor/bin/pest'];
     if (runner.parallel_testing_enabled === 'true') {
         parts.push('--parallel');
@@ -329,10 +344,10 @@ function pestTests(configuration: XmlElement, context: RunFileContext): Built {
 
 function npmScript(configuration: XmlElement, context: RunFileContext): Built {
     const { paths } = context;
-    const scope = new PathScope(context.folder, context.projectDir, context.projectDir, context.paths);
+    const scope = new PathScope(context);
     const packageJson = childOf(configuration, 'package-json')?.attributes.value;
     const cwd = packageJson === undefined ? context.projectDir : paths.dirname(paths.resolve(context.projectDir, scope.expand(packageJson)));
-    const inCwd = new PathScope(context.folder, context.projectDir, cwd, context.paths);
+    const inCwd = new PathScope(context, cwd);
     const command = childOf(configuration, 'command')?.attributes.value ?? 'run';
     const scripts = descendantsOf(configuration, 'script').flatMap((script) => script.attributes.value ?? []);
     const argumentsLine = inCwd.line(childOf(configuration, 'arguments')?.attributes.value ?? '');
@@ -353,7 +368,7 @@ function npmScript(configuration: XmlElement, context: RunFileContext): Built {
 
 function shellScript(configuration: XmlElement, context: RunFileContext): Built {
     const { paths } = context;
-    const scope = new PathScope(context.folder, context.projectDir, context.projectDir, context.paths);
+    const scope = new PathScope(context);
     const workingDirectory = optionOf(configuration, 'SCRIPT_WORKING_DIRECTORY');
     const scriptPath = optionOf(configuration, 'SCRIPT_PATH') ?? '';
     const cwd =
@@ -362,7 +377,7 @@ function shellScript(configuration: XmlElement, context: RunFileContext): Built 
             : scriptPath === ''
               ? context.projectDir
               : paths.dirname(paths.resolve(context.projectDir, scope.expand(scriptPath)));
-    const inCwd = new PathScope(context.folder, context.projectDir, cwd, context.paths);
+    const inCwd = new PathScope(context, cwd);
     let command: string;
     if (optionOf(configuration, 'EXECUTE_SCRIPT_FILE') === 'false') {
         command = inCwd.text(optionOf(configuration, 'SCRIPT_TEXT') ?? '').trim();
@@ -396,10 +411,17 @@ function readRunFile(text: string, context: RunFileContext): Built[] {
         .map((configuration) => {
             const type = configuration.attributes.type!;
             const read = RUN_TYPES[type];
-            if (read !== undefined) {
-                return read(configuration, context);
-            }
             const described = configuration.attributes.factoryName ?? type;
+            if (read !== undefined) {
+                try {
+                    return read(configuration, context);
+                } catch (e) {
+                    if (e instanceof Unsupported) {
+                        return unsupported(configuration.attributes.name ?? described, described, e.message);
+                    }
+                    throw e;
+                }
+            }
             return unsupported(configuration.attributes.name ?? described, described, described);
         });
 }
@@ -606,7 +628,7 @@ export async function detectLaunches(
             if (text === null) {
                 continue;
             }
-            const context = { paths, folder, projectDir: await projectDirOf(disk, file, root) };
+            const context = { paths, home: disk.home, folder, projectDir: await projectDirOf(disk, file, root) };
             for (const built of readRunFile(text, context)) {
                 found.push({ built: { ...built, launch: { cwd: context.projectDir, ...built.launch } }, source: 'run-xml', path: file });
             }
@@ -614,7 +636,7 @@ export async function detectLaunches(
         if (options.sources?.includes('vscode-launch')) {
             const launchFile = paths.join(root, '.vscode', 'launch.json');
             const text = await disk.text(launchFile);
-            for (const built of text === null ? [] : readVscodeLaunch(text, root, folder, paths)) {
+            for (const built of text === null ? [] : readVscodeLaunch(text, root, folder, disk)) {
                 found.push({ built, source: 'vscode-launch', path: launchFile });
             }
         }

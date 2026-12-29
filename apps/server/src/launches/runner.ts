@@ -1,16 +1,17 @@
 import { createHash } from 'node:crypto';
-import { connect } from 'node:net';
 import { KeyedSerializer } from '@adecore/utils/async';
 import type { LaunchConfigKind, LaunchStartResult, LaunchState, LaunchStatus } from '@ruimte/contracts';
 import { bestEffort } from '../best-effort.ts';
 import { ClientSinks } from '../client-sinks.ts';
 import { errorText } from '../error-text.ts';
+import type { PlacedWorktree } from '../git/placed-worktree.ts';
 import type { WorktreePlace } from '../git/worktree-place.ts';
 import type { WorktreePort } from '../git/worktree-ports.ts';
 import { countUsage } from '../stats/usage-stats.ts';
 import { realTimers } from '../timers.ts';
 import type { SessionSink } from '../wire.ts';
 import { partsOf, sameParts, worktreeOf, type LaunchHolds, type LaunchPart } from './approval-requests.ts';
+import { tcpProbe } from './probe.ts';
 import { LaunchError, launchHeldOf, startedMembersOf, withWorktreePort, type LaunchStore, type ResolvedLaunch } from './store.ts';
 
 export const STOP_GRACE_MS = 5_000;
@@ -40,28 +41,6 @@ export const realClock: LaunchClock = { now: () => Date.now(), ...realTimers };
 // With the project, so a service of a project inside an environment is asked for there, where it listens.
 export type LaunchProbe = (host: string, port: number, projectId: string) => Promise<boolean>;
 
-// A server that binds 0.0.0.0, :: or only one of the two loopbacks answers on one of these.
-const LOOPBACKS = ['127.0.0.1', '::1'];
-
-function connects(host: string, port: number): Promise<boolean> {
-    return new Promise((resolve) => {
-        const socket = connect({ host, port, timeout: 1_000 });
-        const done = (open: boolean): void => {
-            socket.destroy();
-            resolve(open);
-        };
-        socket.once('connect', () => done(true));
-        socket.once('timeout', () => done(false));
-        socket.once('error', () => done(false));
-    });
-}
-
-export async function tcpProbe(host: string, port: number): Promise<boolean> {
-    const hosts = ['localhost', '0.0.0.0', '::', '127.0.0.1', '::1'].includes(host) ? LOOPBACKS : [host];
-    const answers = await Promise.all(hosts.map((candidate) => connects(candidate, port)));
-    return answers.includes(true);
-}
-
 /*
  * The environment a process starts with, from the one a launch is approved with: a secret's reference
  * becomes its value here and only here, so neither the files, the approval nor a client sees it.
@@ -86,8 +65,18 @@ export interface LaunchStartOptions {
     expect?: readonly LaunchPart[];
 }
 
+/* Where the launches of a project run: the disk its worktrees are on, and the network its services listen on. */
+export interface LaunchPlace {
+    /* The `key` of the file system the project lives on. */
+    place: string;
+    network: string;
+}
+
+const ON_MACHINE: LaunchPlace = { place: 'machine', network: 'machine' };
+
 interface Run {
     projectId: string;
+    where: LaunchPlace;
     launchId: string;
     name: string;
     sessionId: string;
@@ -137,6 +126,7 @@ export class LaunchRunner {
     private readonly probe: LaunchProbe;
     private readonly resolveEnv: LaunchEnvResolver;
     private readonly worktreePort: (projectId: string, worktree: string) => Promise<WorktreePort | null>;
+    private readonly whereOf: (projectId: string) => LaunchPlace;
     private readonly holds: LaunchHolds | null;
     private readonly sinks = new ClientSinks();
     private readonly runs = new Map<string, Run>();
@@ -161,6 +151,8 @@ export class LaunchRunner {
         resolveEnv?: LaunchEnvResolver;
         /* The port a run in a worktree gets; null when the project gives its worktrees none. */
         worktreePort?: (projectId: string, worktree: string) => Promise<WorktreePort | null>;
+        /* Where the project's launches run, asked for one that can start; absent in a test where every project is on the machine. */
+        whereOf?: (projectId: string) => LaunchPlace;
         /* The cards that ask a person about a held start; absent in a test that only reads the outcome. */
         holds?: LaunchHolds;
     }) {
@@ -171,6 +163,7 @@ export class LaunchRunner {
         this.probe = options.probe ?? tcpProbe;
         this.resolveEnv = options.resolveEnv ?? ((_projectId, _launchId, env) => Promise.resolve({ ...env }));
         this.worktreePort = options.worktreePort ?? (() => Promise.resolve(null));
+        this.whereOf = options.whereOf ?? (() => ON_MACHINE);
         this.holds = options.holds ?? null;
         this.stopExit = this.sessions.observeExit((sessionId, exitCode) => this.exited(sessionId, exitCode));
     }
@@ -405,8 +398,8 @@ export class LaunchRunner {
     }
 
     /* A worktree is gone: what ran in it ends, and its output goes with it. */
-    async worktreeRemoved(worktree: string): Promise<void> {
-        for (const run of [...this.runs.values()].filter((candidate) => candidate.worktree === worktree)) {
+    async worktreeRemoved({ place, path }: PlacedWorktree): Promise<void> {
+        for (const run of [...this.runs.values()].filter((candidate) => candidate.worktree === path && candidate.where.place === place)) {
             // A run that failed before counts as stopped too, so no client keeps showing it for a worktree that is gone.
             run.stopped = true;
 
@@ -573,11 +566,15 @@ export class LaunchRunner {
         const members = await Promise.all(approved.map((member) => this.inPlace(member)));
         const own = new Set(members.map(sessionOfLaunch));
         const leaving = new Map<string, Run>();
+        // The same port in another environment is another service.
+        const { network } = this.whereOf(projectId);
         for (const member of members) {
             const holder =
                 member.port === null
                     ? undefined
-                    : [...this.runs.values()].find((run) => run.port === member.port && run.state !== 'exited' && !own.has(run.sessionId));
+                    : [...this.runs.values()].find(
+                          (run) => run.port === member.port && run.where.network === network && run.state !== 'exited' && !own.has(run.sessionId)
+                      );
             if (holder) {
                 if (options.replace !== true) {
                     return { outcome: 'busy', busy: { projectId: holder.projectId, launchId: holder.launchId, port: member.port! } };
@@ -664,6 +661,7 @@ export class LaunchRunner {
         const { promise: exited, resolve: markExited } = Promise.withResolvers<void>();
         const run: Run = {
             projectId: resolved.projectId,
+            where: this.whereOf(resolved.projectId),
             launchId: resolved.launch.id,
             name: resolved.launch.name,
             sessionId,

@@ -1,7 +1,7 @@
 import type { GitDiffResult, GitRepo, UncopiedFile, Worktree, WorktreeMergePayload, WorktreeMergeResult, WorktreeSet } from '@ruimte/contracts';
 import { diffCheckout } from './diff.ts';
 import type { MergeProposalAnswer, MergeProposalAsk, MergeProposals } from './merge-proposals.ts';
-import { GitError, gitInside, gitPaths, gitWithin, realOfGit } from './run.ts';
+import { currentGit, GitError, gitInside, gitPaths, gitWithin, realOfGit } from './run.ts';
 import { mergeBaseWith } from './status.ts';
 import type { PlannedHooks, WorktreeMerge } from './worktree-merge.ts';
 import type { MadeWorktreeSet, WorktreeSets, WorktreeSetWant } from './worktree-sets.ts';
@@ -96,7 +96,7 @@ export function worktreeHost(
         });
     const hooksOf = (payload: AgentMerge): Promise<PlannedHooks> => merge.hooks({ ...payload, commitFirst: true }, AGENT_LIMITS);
     const asked = async ({ repo, path }: AgentMerge): Promise<MergeProposalAsk['worktree']> => {
-        const [worktree] = await tests.describeAll(await worktrees.list(repo, { inspect: true, paths: [path] }));
+        const [worktree] = await tests.describeAll(await worktrees.list(repo, { inspect: true, paths: [path] }), currentGit().fs.key);
         const base = worktree?.from?.branch ?? worktree?.from?.commit;
 
         return {
@@ -108,7 +108,7 @@ export function worktreeHost(
     };
 
     return {
-        list: async (folder) => await tests.describeAll(await everyWorktree(worktrees, folder)),
+        list: async (folder) => await tests.describeAll(await everyWorktree(worktrees, folder), currentGit().fs.key),
         diff: async (path, base) => diffCheckout(path, await mergeBaseWith(path, base)),
         hooks: hooksOf,
         predict: (payload) => merge.predict(payload, AGENT_LIMITS),

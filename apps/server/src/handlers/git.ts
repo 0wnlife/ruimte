@@ -221,12 +221,10 @@ function registerRequests(dispatcher: Pick<Dispatcher, 'register'>, deps: GitDep
             ...(payload.paths === undefined ? {} : { paths: payload.paths })
         });
 
-        // What is known of tests, sizes and ports is kept by a path on the machine, where the same path may be another worktree.
-        if (gitInside()) {
-            return { worktrees: listed };
-        }
+        const described = payload.inspect === true ? await tests.describeAll(listed, currentGit().fs.key) : listed;
 
-        return { worktrees: ports.describeAll(payload.inspect === true ? await tests.describeAll(listed) : listed) };
+        // Ports are kept by a path on the machine, where the same path may be another worktree.
+        return { worktrees: gitInside() ? described : ports.describeAll(described) };
     });
 
     dispatcher.register('git.worktree-remove', async (payload) => {
@@ -251,12 +249,9 @@ function registerRequests(dispatcher: Pick<Dispatcher, 'register'>, deps: GitDep
         await refuse(payload.folder);
 
         const listed = await sets.list(payload.folder);
+        const place = currentGit().fs.key;
 
-        if (gitInside()) {
-            return { sets: listed };
-        }
-
-        return { sets: await Promise.all(listed.map(async (set) => ({ ...set, members: await tests.describeAll(set.members) }))) };
+        return { sets: await Promise.all(listed.map(async (set) => ({ ...set, members: await tests.describeAll(set.members, place) }))) };
     });
 
     dispatcher.register('git.worktreeSetRemove', async (payload) => {

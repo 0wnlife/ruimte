@@ -264,6 +264,8 @@ interface Prepared {
     missing: Set<string>;
     // The home folder of the user processes run as inside, where worktrees go when beside a folder they cannot.
     home: string;
+    // What two placements share that listen on the same loopback: `machine` on the machine's own network.
+    network: string;
 }
 
 /*
@@ -750,6 +752,16 @@ export class Environments implements ProjectFsSource {
         return (this.prepared.get(this.unitAt(location).key)?.fs ?? null) !== null;
     }
 
+    /*
+     * What a ready instance told of itself: the home folder of its user, and the network its services listen on, which is
+     * `machine` where it shares the machine's; null while it is not ready.
+     */
+    insideOf(location: InsideLocation): { home: string; network: string } | null {
+        const prepared = this.prepared.get(this.unitAt(location).key);
+
+        return prepared === undefined ? null : { home: prepared.home, network: prepared.network };
+    }
+
     prepareAt(location: InsideLocation): void {
         const unit = this.unitAt(location);
 
@@ -1138,15 +1150,16 @@ export class Environments implements ProjectFsSource {
         await this.installHooks(placement, printed.home);
 
         const relay = network === 'isolated' ? await this.openRelay(placement, unit, printed.network) : null;
+        const listensOn = network === 'isolated' ? (printed.network ?? unit.key) : 'machine';
 
         if (unit.location === null) {
-            return { placement, relay, instance: provider.instance, fs: null, missing: new Set(), home: printed.home };
+            return { placement, relay, instance: provider.instance, fs: null, missing: new Set(), home: printed.home, network: listensOn };
         }
 
         try {
             const { fs, missing } = await this.openFiles(unit, unit.location, placement, printed.home);
 
-            return { placement, relay, instance: provider.instance, fs, missing, home: printed.home };
+            return { placement, relay, instance: provider.instance, fs, missing, home: printed.home, network: listensOn };
         } catch (e) {
             relay?.end();
             throw e;

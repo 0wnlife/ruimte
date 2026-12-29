@@ -197,7 +197,7 @@ describe('the launches of a project inside an environment', () => {
             [`${FOLDER}/bun.lock`]: ''
         });
 
-        const suggestions = await detectLaunches(FOLDER, [], { disk: detectDiskOf(fs) });
+        const suggestions = await detectLaunches(FOLDER, [], { disk: detectDiskOf(fs, null) });
 
         expect(suggestions.map((suggestion) => [suggestion.launch.command, suggestion.launch.url])).toEqual([['bun run dev', 'http://localhost:5173']]);
     });
@@ -236,6 +236,7 @@ describe('the launches of a project inside an environment', () => {
         ]);
         const windows: DetectDisk = {
             paths: detectPathsOf(win32),
+            home: 'C:\\Users\\dev',
             text: async (path) => files.get(path) ?? null,
             exists: async (path) => files.has(path) || [...files.keys()].some((file) => file.startsWith(`${path}\\`)),
             entries: async (directory) => {
@@ -248,9 +249,45 @@ describe('the launches of a project inside an environment', () => {
         const seen = (suggestions: Awaited<ReturnType<typeof detectLaunches>>) =>
             suggestions.map((suggestion) => [suggestion.source, suggestion.path, suggestion.launch.cwd ?? '', suggestion.private]);
 
-        expect(seen(await detectLaunches(FOLDER, [], { disk: detectDiskOf(inside) }))).toEqual([['run-xml', '.run/web.run.xml', 'web', false]]);
+        expect(seen(await detectLaunches(FOLDER, [], { disk: detectDiskOf(inside, null) }))).toEqual([['run-xml', '.run/web.run.xml', 'web', false]]);
         expect(seen(await detectLaunches('C:\\work\\app', [], { disk: windows }))).toEqual([['run-xml', '.run/web.run.xml', 'web', false]]);
     });
+});
+
+describe('a run configuration that names the home folder', () => {
+    const runFile = `<component name="ProjectRunConfigurationManager">
+  <configuration default="false" name="Serve" type="PhpBuiltInWebServerConfigurationType" factoryName="PHP Built-in Web Server" document_root="$USER_HOME$/public" port="8000" host="localhost" />
+</component>`;
+    const inside = () => new FakeProjectFs({ key: 'ext/containers/box' }).seed({ [`${FOLDER}/.run/serve.run.xml`]: runFile });
+
+    test("means the one inside, never the machine's", async () => {
+        const [suggestion] = await detectLaunches(FOLDER, [], { disk: detectDiskOf(inside(), '/home/dev') });
+
+        expect(suggestion?.launch.command).toContain('/home/dev/public');
+    });
+
+    test('is not imported while that folder is unknown', async () => {
+        const suggestions = await detectLaunches(FOLDER, [], { disk: detectDiskOf(inside(), null) });
+
+        expect(suggestions.filter((suggestion) => suggestion.unsupported === undefined)).toEqual([]);
+        expect(JSON.stringify(suggestions)).toContain('$USER_HOME$');
+    });
+});
+
+test('the launches of a project are read again once its instance is ready, and the clients hear it', async () => {
+    const fs = new FakeProjectFs({ key: 'ext/containers/box' });
+    const { store } = locatedStore(fs);
+    await store.save('p1', 0, [server]);
+    const heard: unknown[] = [];
+    store.subscribe('c1', (event) => heard.push(event));
+    const path = `${FOLDER}/.ruimte/private/launches.json`;
+    const file = JSON.parse(fs.text(path)!);
+    fs.seed({ [path]: JSON.stringify({ ...file, rev: 7, launches: [{ ...file.launches[0], name: 'Renamed' }] }) });
+
+    await store.reload('p1');
+
+    expect(heard).toMatchObject([{ event: 'launches.changed', payload: { projectId: 'p1', document: { rev: 7, launches: [{ name: 'Renamed' }] } } }]);
+    store.closeAll();
 });
 
 describe('a service inside', () => {
@@ -266,6 +303,16 @@ describe('a service inside', () => {
 
         expect(await probeInside(fs, FOLDER, 'localhost', 5173)).toBe(true);
         expect(asked).toEqual(['127.0.0.1:5173', '::1:5173']);
+    });
+
+    test('is asked for on both loopbacks when it listens on every address', async () => {
+        const fs = new FakeProjectFs({ key: 'ext/containers/box' }).seed({ [`${FOLDER}/README.md`]: '' });
+        await probeInside(fs, FOLDER, '::', 5173);
+
+        expect(fs.spawned.map(({ argv }) => argv.slice(-2))).toEqual([
+            ['127.0.0.1', '5173'],
+            ['::1', '5173']
+        ]);
     });
 
     test('that nothing answers is not running', async () => {

@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, test } from 'bun:test';
 import { mkdir, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tempHomes } from '../temp-home-test-helpers.ts';
+import type { PlacedWorktree } from './placed-worktree.ts';
 import { WorktreeTestStore, type TestLaunch, type WorktreeFiles, type WorktreeTestsOptions } from './worktree-tests.ts';
 
 const LAUNCH: TestLaunch = { projectId: 'p1', launchId: 'run-tests', name: 'Unit tests' };
@@ -16,7 +17,12 @@ let commits: number;
 let loose: boolean;
 let owed: boolean;
 let unapproved: boolean;
+let away: Set<string>;
 let store: WorktreeTestStore;
+
+function here(path: string): PlacedWorktree {
+    return { place: 'machine', path };
+}
 
 function options(): WorktreeTestsOptions {
     return {
@@ -29,6 +35,11 @@ function options(): WorktreeTestsOptions {
         },
         owed: () => owed,
         unapproved: async () => unapproved,
+        onPlace: (place, work) => {
+            if (!away.has(place)) {
+                work();
+            }
+        },
         now: () => now
     };
 }
@@ -36,8 +47,8 @@ function options(): WorktreeTestsOptions {
 /* A run on the files as they are, which ends with this exit code. */
 async function run(exitCode: number | null, stopped = false): Promise<void> {
     const tested = await store.filesOf(path);
-    store.running(path, LAUNCH);
-    store.ended(path, LAUNCH, tested, { exitCode, stopped });
+    store.running(here(path), LAUNCH);
+    store.ended(here(path), LAUNCH, tested, { exitCode, stopped });
 }
 
 beforeEach(async () => {
@@ -50,6 +61,7 @@ beforeEach(async () => {
     loose = false;
     owed = true;
     unapproved = true;
+    away = new Set();
     store = new WorktreeTestStore(options());
 });
 
@@ -58,21 +70,21 @@ describe('the last result of a worktree', () => {
         await run(1);
         store = new WorktreeTestStore(options());
 
-        expect(await store.describe({ path })).toEqual({
+        expect(await store.describe({ path }, 'machine')).toEqual({
             tests: { result: { launchId: 'run-tests', name: 'Unit tests', exitCode: 1, endedAt: 5_000, commit: 'c1', changed: false } },
             size: { files: 7, added: 212, deleted: 48 }
         });
     });
 
     test('a worktree nothing ran in has no result', async () => {
-        expect((await store.describe({ path })).tests).toEqual({});
+        expect((await store.describe({ path }, 'machine')).tests).toEqual({});
     });
 
     test('files that changed without a new commit make it an old one', async () => {
         await run(0);
         files = { commit: 'c1', tree: 't2' };
 
-        const { result } = (await store.describe({ path })).tests;
+        const { result } = (await store.describe({ path }, 'machine')).tests;
 
         expect(result).toMatchObject({ commit: 'c1', changed: true });
         expect(result?.commitsSince).toBeUndefined();
@@ -83,7 +95,7 @@ describe('the last result of a worktree', () => {
         files = { commit: 'c3', tree: 't3' };
         commits = 2;
 
-        expect((await store.describe({ path })).tests.result).toMatchObject({ commit: 'c1', changed: true, commitsSince: 2 });
+        expect((await store.describe({ path }, 'machine')).tests.result).toMatchObject({ commit: 'c1', changed: true, commitsSince: 2 });
     });
 
     test('loose work that was tested and then committed as it was is still tested', async () => {
@@ -91,7 +103,7 @@ describe('the last result of a worktree', () => {
         files = { commit: 'c2', tree: 't1' };
         commits = 1;
 
-        const { result } = (await store.describe({ path })).tests;
+        const { result } = (await store.describe({ path }, 'machine')).tests;
 
         expect(result).toMatchObject({ commit: 'c2', changed: false });
         expect(result?.commitsSince).toBeUndefined();
@@ -100,11 +112,11 @@ describe('the last result of a worktree', () => {
     test('files git cannot read, or a submodule with loose changes, never pass for tested', async () => {
         await run(0);
         loose = true;
-        expect((await store.describe({ path })).tests.result?.changed).toBe(true);
-        expect((await store.describe({ path, work: { changed: 0, untracked: 0, ahead: 1 } })).tests.result?.changed).toBe(false);
+        expect((await store.describe({ path }, 'machine')).tests.result?.changed).toBe(true);
+        expect((await store.describe({ path, work: { changed: 0, untracked: 0, ahead: 1 } }, 'machine')).tests.result?.changed).toBe(false);
 
         files = null;
-        expect(await store.describe({ path })).toMatchObject({ tests: { result: { changed: true } } });
+        expect(await store.describe({ path }, 'machine')).toMatchObject({ tests: { result: { changed: true } } });
     });
 
     test('a run that was stopped or ended with its project leaves the result before it', async () => {
@@ -113,87 +125,133 @@ describe('the last result of a worktree', () => {
         await run(130, true);
         await run(null);
 
-        expect((await store.describe({ path })).tests).toMatchObject({ result: { exitCode: 0, endedAt: 5_000 } });
-        expect((await store.describe({ path })).tests.pending).toBeUndefined();
+        expect((await store.describe({ path }, 'machine')).tests).toMatchObject({ result: { exitCode: 0, endedAt: 5_000 } });
+        expect((await store.describe({ path }, 'machine')).tests.pending).toBeUndefined();
     });
 
     test('goes with the worktree, also when one is made again at the same path', async () => {
         await run(0);
-        store.forget(path);
-        expect((await new WorktreeTestStore(options()).describe({ path })).tests).toEqual({});
+        store.forget(here(path));
+        expect((await new WorktreeTestStore(options()).describe({ path }, 'machine')).tests).toEqual({});
 
         await run(0);
-        expect((await store.describe({ path, madeAt: 6_000 })).tests).toEqual({});
+        expect((await store.describe({ path, madeAt: 6_000 }, 'machine')).tests).toEqual({});
 
         await run(0);
         const other = join(home, 'worktrees', 'parser');
         await rm(path, { recursive: true });
-        store.held(other, LAUNCH);
-        expect((await new WorktreeTestStore(options()).describe({ path })).tests).toEqual({});
+        store.held(here(other), LAUNCH);
+        expect((await new WorktreeTestStore(options()).describe({ path }, 'machine')).tests).toEqual({});
     });
 
     test('a run that ends after its worktree was removed keeps nothing', async () => {
         const tested = await store.filesOf(path);
-        store.running(path, LAUNCH);
-        store.forget(path);
-        store.ended(path, LAUNCH, tested, { exitCode: 0, stopped: false });
+        store.running(here(path), LAUNCH);
+        store.forget(here(path));
+        store.ended(here(path), LAUNCH, tested, { exitCode: 0, stopped: false });
 
-        expect((await store.describe({ path })).tests).toEqual({});
+        expect((await store.describe({ path }, 'machine')).tests).toEqual({});
     });
 
     test('a worktree whose folder is gone has neither tests nor a size', async () => {
         await run(0);
         const missing = { path, missing: true };
 
-        expect(await store.describeAll([missing])).toEqual([missing]);
+        expect(await store.describeAll([missing], 'machine')).toEqual([missing]);
     });
 });
 
 describe('a run that is still to come', () => {
     test('a run going on stands beside the result before it, and is not kept over a restart', async () => {
         await run(0);
-        store.running(path, LAUNCH);
+        store.running(here(path), LAUNCH);
 
-        expect((await store.describe({ path })).tests).toMatchObject({
+        expect((await store.describe({ path }, 'machine')).tests).toMatchObject({
             pending: { state: 'running', launchId: 'run-tests', name: 'Unit tests' },
             result: { exitCode: 0 }
         });
-        expect((await new WorktreeTestStore(options()).describe({ path })).tests.pending).toBeUndefined();
+        expect((await new WorktreeTestStore(options()).describe({ path }, 'machine')).tests.pending).toBeUndefined();
     });
 
     test('a run waits for its turn only while the machine still owes it', async () => {
-        store.waiting(path, LAUNCH);
-        expect((await store.describe({ path })).tests.pending?.state).toBe('waiting');
+        store.waiting(here(path), LAUNCH);
+        expect((await store.describe({ path }, 'machine')).tests.pending?.state).toBe('waiting');
 
         owed = false;
-        expect((await store.describe({ path })).tests.pending).toBeUndefined();
+        expect((await store.describe({ path }, 'machine')).tests.pending).toBeUndefined();
 
         owed = true;
-        store.lapsed(path);
-        expect((await store.describe({ path })).tests.pending).toBeUndefined();
+        store.lapsed(here(path));
+        expect((await store.describe({ path }, 'machine')).tests.pending).toBeUndefined();
     });
 
     test('a launch without its approval says so over a restart, until a person approves it or it runs', async () => {
-        store.held(path, LAUNCH);
+        store.held(here(path), LAUNCH);
         store = new WorktreeTestStore(options());
-        expect((await store.describe({ path })).tests.pending?.state).toBe('approval');
+        expect((await store.describe({ path }, 'machine')).tests.pending?.state).toBe('approval');
 
         unapproved = false;
-        expect((await store.describe({ path })).tests.pending).toBeUndefined();
+        expect((await store.describe({ path }, 'machine')).tests.pending).toBeUndefined();
 
         unapproved = true;
         await run(0);
-        expect((await store.describe({ path })).tests.pending).toBeUndefined();
+        expect((await store.describe({ path }, 'machine')).tests.pending).toBeUndefined();
     });
 
     test('every change is told once, an edit of the launch a worktree waits on too', () => {
         const heard: string[] = [];
         store.onChange((changed) => heard.push(changed));
-        store.held(path, LAUNCH);
+        store.held(here(path), LAUNCH);
         store.launchesChanged('p2');
         store.launchesChanged('p1');
-        store.lapsed(path);
+        store.lapsed(here(path));
 
         expect(heard).toEqual([path, path]);
+    });
+});
+
+describe('a worktree inside an environment', () => {
+    const lexer: PlacedWorktree = { place: 'dev/box', path: '/workspaces/worktree/app/lexer' };
+    const parser: PlacedWorktree = { place: 'dev/box', path: '/workspaces/worktree/app/parser' };
+    const twin: PlacedWorktree = { place: 'dev/other', path: lexer.path };
+
+    async function runIn(worktree: PlacedWorktree, exitCode: number): Promise<void> {
+        store.running(worktree, LAUNCH);
+        store.ended(worktree, LAUNCH, files, { exitCode, stopped: false });
+    }
+
+    test('keeps its result while another is written, though the machine has no such folder, and over a restart', async () => {
+        await runIn(lexer, 1);
+        await runIn(parser, 0);
+        await run(0);
+        store = new WorktreeTestStore(options());
+
+        expect((await store.describe({ path: lexer.path }, lexer.place)).tests.result?.exitCode).toBe(1);
+        expect((await store.describe({ path: parser.path }, parser.place)).tests.result?.exitCode).toBe(0);
+    });
+
+    test('shares nothing with the worktree at the same path on the machine or in another instance', async () => {
+        await runIn(lexer, 1);
+        await runIn(twin, 0);
+
+        expect((await store.describe({ path: lexer.path }, 'machine')).tests).toEqual({});
+        store.forget(twin);
+        expect((await store.describe({ path: lexer.path }, twin.place)).tests).toEqual({});
+        expect((await store.describe({ path: lexer.path }, lexer.place)).tests.result?.exitCode).toBe(1);
+    });
+
+    test('is written down while the instance is not ready, and told once it is', async () => {
+        const heard: string[] = [];
+        store.onChange((changed) => heard.push(changed));
+        store.running(lexer, LAUNCH);
+        away.add('dev/box');
+        store.ended(lexer, LAUNCH, files, { exitCode: 1, stopped: false });
+        expect(heard).toEqual([lexer.path]);
+
+        away.clear();
+        store.placeReady('dev/box');
+
+        expect(heard).toEqual([lexer.path, lexer.path]);
+        expect((await store.describe({ path: lexer.path }, lexer.place)).tests.result?.exitCode).toBe(1);
     });
 });

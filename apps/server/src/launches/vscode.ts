@@ -1,9 +1,7 @@
-import { homedir } from 'node:os';
-import machinePath from 'node:path';
 import { isRecord } from '@adecore/utils/record';
 import type { LaunchConfigEnv } from '@ruimte/contracts';
 import { shellQuote } from '../shell-quote.ts';
-import { detectPathsOf, kindOfScript, portable, unsupported, type Built, type DetectPaths } from './detect.ts';
+import { kindOfScript, MACHINE_DISK, portable, Unsupported, unsupported, type Built, type DetectDisk } from './detect.ts';
 
 /*
  * The node launch configurations of a `.vscode/launch.json`. Only what a launch can say is read: a
@@ -13,10 +11,11 @@ import { detectPathsOf, kindOfScript, portable, unsupported, type Built, type De
 
 const NODE_TYPES = new Set(['node', 'pwa-node']);
 const PLATFORM_OVERRIDES = ['osx', 'linux', 'windows'] as const;
+/* What reading a launch.json needs of the disk it is on. */
+type ReadDisk = Pick<DetectDisk, 'paths' | 'home'>;
+
 const VARIABLE = /\$\{[^}]*\}/g;
 const SCRIPT_RUNNERS = new Set(['run', 'run-script']);
-
-class Unsupported extends Error {}
 
 /* Resolves the variables a launch may use; any other one makes the whole configuration unsupported. */
 class Variables {
@@ -27,9 +26,11 @@ class Variables {
     expandedPath = false;
 
     private readonly root: string;
+    private readonly home: string | null;
 
-    constructor(root: string) {
+    constructor(root: string, home: string | null) {
         this.root = root;
+        this.home = home;
     }
 
     expand(value: string): string {
@@ -41,9 +42,12 @@ class Variables {
                     this.expandedPath = true;
                     return this.root;
                 case '${userHome}':
+                    if (this.home === null) {
+                        throw new Unsupported(token);
+                    }
                     this.outside = true;
                     this.expandedPath = true;
-                    return homedir();
+                    return this.home;
                 case '${pathSeparator}':
                 case '${/}':
                     return '/';
@@ -86,7 +90,7 @@ function scriptOf(runtimeArgs: readonly string[]): string | undefined {
     return at === -1 ? undefined : runtimeArgs[at + 1];
 }
 
-function build(configuration: Record<string, unknown>, name: string, root: string, folder: string, paths: DetectPaths): Built {
+function build(configuration: Record<string, unknown>, name: string, root: string, folder: string, { paths, home }: ReadDisk): Built {
     const type = String(configuration.type);
     if (!NODE_TYPES.has(type)) {
         throw new Unsupported(type);
@@ -99,7 +103,7 @@ function build(configuration: Record<string, unknown>, name: string, root: strin
             throw new Unsupported(field);
         }
     }
-    const variables = new Variables(root);
+    const variables = new Variables(root, home);
     const runtimeArgs = strings(configuration.runtimeArgs, 'runtimeArgs');
     const args = strings(configuration.args, 'args');
     if (configuration.program !== undefined && typeof configuration.program !== 'string') {
@@ -163,7 +167,7 @@ function parseJsonc(text: string): unknown {
 }
 
 /* Every configuration and compound in one launch.json; one this import cannot read comes back with the reason. */
-export function readVscodeLaunch(text: string, root: string, folder: string, paths: DetectPaths = detectPathsOf(machinePath)): Built[] {
+export function readVscodeLaunch(text: string, root: string, folder: string, disk: ReadDisk = MACHINE_DISK): Built[] {
     const document = parseJsonc(text);
     if (!isRecord(document)) {
         return [];
@@ -173,7 +177,7 @@ export function readVscodeLaunch(text: string, root: string, folder: string, pat
     const read = configurations.filter(isRecord).map((configuration): Built => {
         const name = typeof configuration.name === 'string' && configuration.name.trim() !== '' ? configuration.name : 'Launch';
         try {
-            return build(configuration, name, root, folder, paths);
+            return build(configuration, name, root, folder, disk);
         } catch (error) {
             if (error instanceof Unsupported) {
                 return unsupported(name, typeof configuration.type === 'string' ? configuration.type : 'launch', error.message);

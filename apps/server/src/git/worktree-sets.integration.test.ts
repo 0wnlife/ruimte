@@ -49,7 +49,7 @@ test('a folder of two repositories gets one folder with a worktree of each, whic
 
         return 4310;
     });
-    worktrees.onRemoved((path) => removed.push(path));
+    worktrees.onRemoved(({ path }) => removed.push(path));
     const set = await host.addSet(plain, { fresh: 'both' }, 'project-1');
 
     expect(set.path.endsWith(join('both', 'plain'))).toBe(true);
