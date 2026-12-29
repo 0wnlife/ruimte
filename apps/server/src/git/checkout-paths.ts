@@ -1,8 +1,17 @@
-import { relative, sep } from 'node:path';
-import { isWithin } from '@adecore/utils/path';
+import { posix, win32 } from 'node:path';
 import type { GitStatus } from '@ruimte/contracts';
 import type { GitDirs } from './run.ts';
 import { baseSearchRefs } from './status.ts';
+
+type Paths = typeof posix | typeof win32;
+
+const MACHINE_PATHS: Paths = process.platform === 'win32' ? win32 : posix;
+
+function within(paths: Paths, folder: string, path: string): boolean {
+    const rel = paths.relative(folder, path);
+
+    return rel !== '..' && !rel.startsWith(`..${paths.sep}`) && !paths.isAbsolute(rel);
+}
 
 // What git writes that no status reads: reflogs, a fetch's result, the HEAD before a reset, a commit's message.
 const UNREAD = new Set(['logs', 'FETCH_HEAD', 'ORIG_HEAD', 'COMMIT_EDITMSG']);
@@ -42,8 +51,12 @@ function followsRef(name: string, refs: ReadonlySet<string>): boolean {
  * worktree of the repository writes its HEAD, index, reflogs and branches into the common folder, so only
  * this checkout's own state, the refs its status names (`refs`, every ref while that is not known yet) and
  * what every checkout reads count. Loose objects and lock files move on every git command and never count.
+ * `paths` is the flavor the paths are spelled in: the machine's, or POSIX inside an environment.
  */
-export function movesStatus(path: string, gitDirs: GitDirs | null, refs: ReadonlySet<string> | null): boolean {
+export function movesStatus(path: string, gitDirs: GitDirs | null, refs: ReadonlySet<string> | null, paths: Paths = MACHINE_PATHS): boolean {
+    const { relative, sep } = paths;
+    const isWithin = (folder: string, inner: string): boolean => within(paths, folder, inner);
+
     if (path.includes(`${sep}objects${sep}`) || path.endsWith('.lock') || path.endsWith('~')) {
         return false;
     }

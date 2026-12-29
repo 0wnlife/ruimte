@@ -1,8 +1,8 @@
 import { isWithin } from '@adecore/utils/path';
 import type { ChatInfo, GitRepo, SessionInfo } from '@ruimte/contracts';
-import { realOrNull } from '../disk/real-path.ts';
 import { withinLimit } from '../timers.ts';
 import { cachedRepos } from './repo-cache.ts';
+import { realOfGit } from './run.ts';
 import type { WorktreeAgent, WorktreeAgents } from './worktree-merge.ts';
 
 interface WorktreeAgentSources {
@@ -67,7 +67,7 @@ export async function agentsWorkingIn(
     sources: Pick<WorktreeAgentSources, 'chats' | 'sessions'>,
     checkouts: readonly string[],
     reposOf: (folder: string) => Promise<{ repos: readonly Pick<GitRepo, 'path'>[] }> = cachedRepos,
-    realOf: (path: string) => Promise<string | null> = realOrNull
+    realOf: (path: string) => Promise<string | null> = realOfGit
 ): Promise<string[]> {
     // A project opened through a symlink spells its checkouts that way, while an agent in the same folder may have the real path.
     const sameSpelling = async (paths: readonly string[]): Promise<Set<string>> => {

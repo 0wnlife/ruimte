@@ -1,12 +1,10 @@
-import { mkdir, readdir, realpath, rm, rmdir } from 'node:fs/promises';
-import { basename, dirname, join, relative } from 'node:path';
-import { hasErrorCode, isNotFound } from '@adecore/utils/errors';
-import { isWithin } from '@adecore/utils/path';
 import type { GitRepo, UncopiedFile, WorktreeSet } from '@ruimte/contracts';
+import { ProjectFsError } from '../disk/project-fs.ts';
 import { errorText } from '../error-text.ts';
 import { folderKey } from './checkpoints.ts';
+import { makeNewRepoFolder, makeRepoFolder, removeEmptyRepoFolder, removeRepoTree } from './repo-files.ts';
 import { MAX_REPOS } from './repos.ts';
-import { GitError, verifyRev } from './run.ts';
+import { currentGit, GitError, gitInside, gitPaths, gitWithin, verifyRev } from './run.ts';
 import type { WorktreeAgents } from './worktree-merge.ts';
 import type { WorktreeSetMember, WorktreeSetRecord } from './worktree-set-register.ts';
 import { freeBranch, hasWork, safeName, stopOrRefuse, workSentence, type Worktrees } from './worktrees.ts';
@@ -116,18 +114,17 @@ export class WorktreeSets {
 
         const branch = 'branch' in want ? want.branch : freeBranch(want.fresh, await this.takenBranches(folder, joining));
         await this.refuseCheckedOut(joining, branch);
-        const container = join(this.worktrees.checkoutFolder(), folderKey(folder), safeName(branch));
-        await mkdir(dirname(container), { recursive: true, mode: 0o700 });
+        const { basename, dirname, join, relative } = gitPaths();
+        const place = this.worktrees.checkoutFolder(folder);
+        // Inside an environment that folder is the project folder's own already.
+        const container = gitInside() ? join(place, safeName(branch)) : join(place, folderKey(folder), safeName(branch));
+        await makeRepoFolder(dirname(container), 0o700);
         // Not recursive, so a folder already there (another set, or a worktree of the same repository) refuses before anything is made.
-        await mkdir(container, { mode: 0o700 }).catch((e: unknown) => {
-            if (hasErrorCode(e, 'EEXIST')) {
-                throw new GitError('worktree-taken', `${container} already exists; name another branch.`);
-            }
+        if (!(await makeNewRepoFolder(container, 0o700))) {
+            throw new GitError('worktree-taken', `${container} already exists; name another branch.`);
+        }
 
-            throw e;
-        });
-
-        const real = await realpath(container);
+        const real = await currentGit().fs.realpath(container);
         const root = joining.find((member) => member.repo.kind === 'root');
         const top = join(real, basename(root?.repo.path ?? folder));
         const path = root === undefined ? top : join(top, relative(root.repo.path, folder));
@@ -139,7 +136,7 @@ export class WorktreeSets {
 
         try {
             if (root === undefined) {
-                await mkdir(top, { recursive: true });
+                await makeRepoFolder(top);
             }
 
             for (const member of ordered) {
@@ -205,8 +202,8 @@ export class WorktreeSets {
                 .catch((e: unknown) => console.warn(`Taking back the worktree ${member.path} failed:`, errorText(e)));
         }
 
-        await rm(container, { recursive: true, force: true });
-        await rmdir(dirname(container)).catch(() => undefined);
+        await removeRepoTree(container);
+        await removeEmptyRepoFolder(gitPaths().dirname(container));
     }
 
     /* Writes down the node a set was made for, in the set and in the register of every member. */
@@ -324,11 +321,12 @@ export class WorktreeSets {
         }
 
         const top = setTop(record, path);
+        const { dirname, join } = gitPaths();
         const container = dirname(top);
-        await rm(top, { recursive: true, force: true });
-        await rmdir(join(container, '.outside')).catch(() => undefined);
-        await rmdir(container).catch(() => undefined);
-        await rmdir(dirname(container)).catch(() => undefined);
+        await removeRepoTree(top);
+        await removeEmptyRepoFolder(join(container, '.outside'));
+        await removeEmptyRepoFolder(container);
+        await removeEmptyRepoFolder(dirname(container));
         await this.worktrees.sets.delete(folder, path);
         this.worktrees.wasRemoved(path);
         this.worktrees.announce(folder);
@@ -341,6 +339,8 @@ export class WorktreeSets {
  * under `.outside` otherwise, by a name not in `outsideNames` yet, which it then joins.
  */
 function targetOf(repo: GitRepo, folder: string, container: string, top: string, path: string, outsideNames: Set<string>): string {
+    const { basename, dirname, join, relative } = gitPaths();
+
     if (repo.outside !== true) {
         return join(path, relative(folder, repo.path));
     }
@@ -357,7 +357,7 @@ function targetOf(repo: GitRepo, folder: string, container: string, top: string,
 
 /* The checkout of the folder's own repository holds the agent's folder; without one the agent's folder is the top. */
 function setTop(record: WorktreeSetRecord, path: string): string {
-    return record.members.find((member) => isWithin(member.path, path))?.path ?? path;
+    return record.members.find((member) => gitWithin(member.path, path))?.path ?? path;
 }
 
 /*
@@ -375,17 +375,19 @@ async function looseFiles(top: string, members: readonly WorktreeSetMember[]): P
             return;
         }
 
-        const entries = await readdir(folder, { withFileTypes: true }).catch((e: unknown) => {
-            if (!isNotFound(e)) {
-                unreadable.push(folder);
-            }
+        const entries = await currentGit()
+            .fs.list(folder)
+            .catch((e: unknown) => {
+                if (!(e instanceof ProjectFsError && e.code === 'not-found')) {
+                    unreadable.push(folder);
+                }
 
-            return [];
-        });
+                return [];
+            });
 
         for (const entry of entries) {
-            if (entry.isDirectory()) {
-                await visit(join(folder, entry.name));
+            if (entry.kind === 'directory') {
+                await visit(gitPaths().join(folder, entry.name));
             } else {
                 files += 1;
             }

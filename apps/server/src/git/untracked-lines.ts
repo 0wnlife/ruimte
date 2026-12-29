@@ -1,7 +1,8 @@
 import { constants } from 'node:fs';
 import { lstat, open, type FileHandle } from 'node:fs/promises';
 import { join } from 'node:path';
-import type { Numstat } from './diff.ts';
+import { parseNumstat, type Numstat } from './diff.ts';
+import { gitInside, runGit } from './run.ts';
 
 // Git calls a file binary when a NUL shows up this far in (`buffer_is_binary`, xdiff-interface.c).
 const BINARY_SNIFF_BYTES = 8000;
@@ -67,6 +68,10 @@ function remember(absolute: string, version: string, result: Numstat): void {
  * in a process of its own: every line added, or binary. Anything but a regular file is null.
  */
 export async function untrackedNumstat(root: string, path: string, now: number = Date.now()): Promise<Numstat | null> {
+    if (gitInside()) {
+        return await numstatByGit(root, path);
+    }
+
     const absolute = join(root, path);
     const version = await versionOf(absolute);
 
@@ -151,4 +156,12 @@ async function countFile(absolute: string, path: string, version: FileVersion): 
     } finally {
         await handle.close();
     }
+}
+
+/* Inside an environment git counts the file itself: reading it over the port would cost more than the run. */
+async function numstatByGit(root: string, path: string): Promise<Numstat | null> {
+    const counted = await runGit(['diff', '--numstat', '-z', '--no-index', '--', '/dev/null', path], root);
+    const entry = counted.code > 1 ? undefined : parseNumstat(counted.stdout)[0];
+
+    return entry === undefined ? null : { ...entry, path };
 }

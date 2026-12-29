@@ -1,7 +1,5 @@
-import { lstat, mkdir, rm } from 'node:fs/promises';
-import { join } from 'node:path';
-import { fileExists } from '@adecore/utils/fs';
-import { git, GitError, gitOrThrow, READ_ONLY_GIT, runGit } from './run.ts';
+import { makeRepoFolder, removeRepoTree, repoFileExists, repoKind } from './repo-files.ts';
+import { git, GitError, gitNative, gitOrThrow, gitPaths, READ_ONLY_GIT, runGit } from './run.ts';
 
 /*
  * Git may only clone and fetch over the local file protocol here, so a submodule commit the checkout it comes from
@@ -51,15 +49,15 @@ async function pushUrlOf(from: string, worktree: string, name: string): Promise<
 export async function initSubmodules(from: string, worktree: string, branch: string, prefix = ''): Promise<string[]> {
     const skipped: string[] = [];
 
-    if (!(await fileExists(join(worktree, '.gitmodules')))) {
+    if (!(await repoFileExists(gitPaths().join(worktree, '.gitmodules')))) {
         return skipped;
     }
 
     for (const [path, name] of await submoduleNames(worktree)) {
-        const source = join(from, path);
-        const target = join(worktree, path);
+        const source = gitPaths().join(from, path);
+        const target = gitPaths().join(worktree, path);
 
-        if (!(await fileExists(join(source, '.git')))) {
+        if (!(await repoFileExists(gitPaths().join(source, '.git')))) {
             skipped.push(`${prefix}${path}`);
             continue;
         }
@@ -97,15 +95,14 @@ async function holdsCheckout(checkout: string, path: string): Promise<boolean> {
     let current = checkout;
 
     for (const part of path.split('/')) {
-        current = join(current, part);
-        const entry = await lstat(current).catch(() => null);
+        current = gitPaths().join(current, part);
 
-        if (entry === null || !entry.isDirectory()) {
+        if ((await repoKind(current, false)) !== 'directory') {
             return false;
         }
     }
 
-    return await fileExists(join(current, '.git'));
+    return await repoFileExists(gitPaths().join(current, '.git'));
 }
 
 /*
@@ -113,7 +110,7 @@ async function holdsCheckout(checkout: string, path: string): Promise<boolean> {
  * which stops at the first submodule commit in the index that `.gitmodules` does not name.
  */
 export async function initializedSubmodules(checkout: string): Promise<string[]> {
-    if (!(await fileExists(join(checkout, '.gitmodules')))) {
+    if (!(await repoFileExists(gitPaths().join(checkout, '.gitmodules')))) {
         return [];
     }
 
@@ -122,7 +119,7 @@ export async function initializedSubmodules(checkout: string): Promise<string[]>
 
     for (const path of submodulePathsIn((await git(['ls-files', '--stage', '-z'], checkout)) ?? '')) {
         if (names.has(path) && (await holdsCheckout(checkout, path))) {
-            found.push(path, ...(await initializedSubmodules(join(checkout, path))).map((inner) => `${path}/${inner}`));
+            found.push(path, ...(await initializedSubmodules(gitPaths().join(checkout, path))).map((inner) => `${path}/${inner}`));
         }
     }
 
@@ -138,7 +135,7 @@ async function populatedSubmodules(checkout: string): Promise<string[]> {
 
     for (const path of submodulePathsIn(await gitOrThrow(['ls-files', '--stage', '-z'], checkout))) {
         if (await holdsCheckout(checkout, path)) {
-            found.push(path, ...(await populatedSubmodules(join(checkout, path))).map((inner) => `${path}/${inner}`));
+            found.push(path, ...(await populatedSubmodules(gitPaths().join(checkout, path))).map((inner) => `${path}/${inner}`));
         }
     }
 
@@ -159,7 +156,7 @@ export async function countOwnSubmoduleCommits(worktree: string, others: readonl
     let count = 0;
 
     for (const path of await populatedSubmodules(worktree)) {
-        const listed = await gitOrThrow(['rev-list', '--all', '--not', '--remotes'], join(worktree, path));
+        const listed = await gitOrThrow(['rev-list', '--all', '--not', '--remotes'], gitPaths().join(worktree, path));
         let own = listed.split('\n').filter((commit) => commit !== '');
 
         for (const other of others) {
@@ -172,7 +169,7 @@ export async function countOwnSubmoduleCommits(worktree: string, others: readonl
                 continue;
             }
 
-            const checked = await runGit(['cat-file', '--batch-check'], join(other, path), { stdin: `${own.join('\n')}\n` });
+            const checked = await runGit(['cat-file', '--batch-check'], gitPaths().join(other, path), { stdin: `${own.join('\n')}\n` });
 
             if (checked.code === 0) {
                 own = checked.stdout.split('\n').flatMap((line) => (line.endsWith(' missing') ? [line.slice(0, -' missing'.length)] : []));
@@ -203,14 +200,14 @@ export async function clearSubmodules(worktree: string, force: boolean): Promise
     }
 
     for (const path of outermost(paths)) {
-        await rm(join(worktree, path), { recursive: true, force: true });
-        await mkdir(join(worktree, path), { recursive: true });
+        await removeRepoTree(gitPaths().join(worktree, path));
+        await makeRepoFolder(gitPaths().join(worktree, path));
     }
 
     const gitDir = (await git(['rev-parse', '--absolute-git-dir'], worktree))?.trim();
 
     if (gitDir) {
-        await rm(join(gitDir, 'modules'), { recursive: true, force: true });
+        await removeRepoTree(gitPaths().join(gitNative(gitDir), 'modules'));
     }
 
     return true;
@@ -221,7 +218,7 @@ export async function commitSubmodules(worktree: string, message: string): Promi
     const deepestFirst = (await initializedSubmodules(worktree)).sort((left, right) => right.split('/').length - left.split('/').length);
 
     for (const path of deepestFirst) {
-        const submodule = join(worktree, path);
+        const submodule = gitPaths().join(worktree, path);
 
         if (((await git(['status', '--porcelain', '--ignore-submodules=none'], submodule)) ?? '').trim() === '') {
             continue;
@@ -293,16 +290,16 @@ export async function carrySubmoduleCommits(main: string, worktree: string, targ
 
 async function carryPointers(worktree: string, target: string, pointers: readonly Pointer[], branch: string, prefix: string): Promise<void> {
     for (const { path, from, commit } of pointers) {
-        const source = join(worktree, path);
-        const destination = join(target, path);
+        const source = gitPaths().join(worktree, path);
+        const destination = gitPaths().join(target, path);
         const label = `${prefix}${path}`;
 
         // A submodule the target never initialized has no checkout to miss the commit in.
-        if (!(await fileExists(join(destination, '.git')))) {
+        if (!(await repoFileExists(gitPaths().join(destination, '.git')))) {
             continue;
         }
 
-        const sourced = await fileExists(join(source, '.git'));
+        const sourced = await repoFileExists(gitPaths().join(source, '.git'));
 
         if (sourced) {
             await runGit(['fetch', '--quiet', '--no-tags', source, `+${commit}:refs/ruimte/worktrees/${branch}`], destination, {

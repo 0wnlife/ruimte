@@ -1,5 +1,6 @@
 import type { Socket } from 'node:net';
 import type { ChatSpawnOptions, SpawnChatProcess } from '@adecore/agents/chat';
+import { guestArgs } from './guest.ts';
 
 type ChatProcess = ReturnType<SpawnChatProcess>;
 
@@ -17,41 +18,6 @@ interface Frame {
     d?: string;
 }
 
-/* The guest, run by `node -e` or `bun -e` inside; it needs nothing else there. */
-export const RELAY_GUEST = `
-const net = require('node:net');
-const port = Number(process.argv[process.argv.length - 1]);
-const sockets = new Map();
-let next = 0;
-const send = (frame) => process.stdout.write(JSON.stringify(frame) + '\\n');
-const server = net.createServer((socket) => {
-    const c = next++;
-    sockets.set(c, socket);
-    send({ c, t: 'o' });
-    socket.on('data', (data) => send({ c, t: 'd', d: data.toString('base64') }));
-    socket.on('close', () => { if (sockets.delete(c)) send({ c, t: 'e' }); });
-    socket.on('error', () => socket.destroy());
-});
-server.on('error', (error) => { process.stderr.write('ruimte-relay: ' + error.message + '\\n'); process.exit(1); });
-server.listen(port, '127.0.0.1', () => send({ c: -1, t: 'r' }));
-let buffered = '';
-process.stdin.setEncoding('utf8');
-process.stdin.on('data', (chunk) => {
-    buffered += chunk;
-    for (let end = buffered.indexOf('\\n'); end >= 0; end = buffered.indexOf('\\n')) {
-        const line = buffered.slice(0, end);
-        buffered = buffered.slice(end + 1);
-        let frame;
-        try { frame = JSON.parse(line); } catch { continue; }
-        const socket = sockets.get(frame.c);
-        if (!socket) continue;
-        if (frame.t === 'd') socket.write(Buffer.from(frame.d, 'base64'));
-        else if (frame.t === 'e') { sockets.delete(frame.c); socket.end(); }
-    }
-});
-process.stdin.on('end', () => process.exit(0));
-`;
-
 // How long the guest may take to listen; an exec that never answers would otherwise hold the environment's start forever.
 export const RELAY_READY_TIMEOUT_MS = 20_000;
 
@@ -62,12 +28,9 @@ const MAX_CONNECTIONS = 256;
 // How long a relay that never listened waits for what its guest said, before it gives the reason without it.
 const STDERR_WAIT_MS = 1_000;
 
-/* The command after the exec prefix that runs the guest with whatever JavaScript runtime the environment has. */
+/* The command after the exec prefix that runs the guest (`guest.ts`) in its `relay` role with whatever JavaScript runtime the environment has. */
 export function relayGuestArgs(port: number): string[] {
-    const pick =
-        'if command -v node >/dev/null 2>&1; then exec node -e "$1" "$2"; fi; if command -v bun >/dev/null 2>&1; then exec bun -e "$1" "$2"; fi; echo "ruimte-relay: this environment has neither node nor bun" >&2; exit 127';
-
-    return ['sh', '-c', pick, 'ruimte-relay', RELAY_GUEST, String(port)];
+    return guestArgs('ruimte-relay', 'relay', String(port));
 }
 
 function frameOf(line: string): Frame | null {

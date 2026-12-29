@@ -1,9 +1,8 @@
-import { lstat } from 'node:fs/promises';
-import { join } from 'node:path';
 import type { GitDiscardResult } from '@ruimte/contracts';
 import { conflictedFiles } from './conflict.ts';
 import { stagedRenames } from './diff.ts';
-import { git, GitError, gitOrThrow, toplevel, verifyRev } from './run.ts';
+import { repoKind } from './repo-files.ts';
+import { git, GitError, gitOrThrow, gitPaths, toplevel, verifyRev } from './run.ts';
 
 // Paths come from a status of ours, so they mean themselves and never a glob git would expand.
 function literal(paths: readonly string[]): string[] {
@@ -44,14 +43,7 @@ async function refuseWithoutStash(top: string): Promise<void> {
 
 /* Only the paths where nothing stands: what stands at the old path of a rename is a file of its own, which nobody asked to discard. */
 async function vacant(top: string, paths: readonly string[]): Promise<string[]> {
-    const standing = await Promise.all(
-        paths.map((path) =>
-            lstat(join(top, path)).then(
-                () => true,
-                () => false
-            )
-        )
-    );
+    const standing = await Promise.all(paths.map(async (path) => (await repoKind(gitPaths().join(top, path), false)) !== null));
 
     return paths.filter((_path, i) => !standing[i]);
 }

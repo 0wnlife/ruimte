@@ -1,6 +1,5 @@
-import { join, resolve, sep } from 'node:path';
+import { posix, win32 } from 'node:path';
 import { PerClientWatches, settled, supportsRecursive, SYSTEM_WATCH, type DirectoryWatcher, type Settled, type WatchSeams } from '@adecore/agents';
-import { isWithin } from '@adecore/utils/path';
 import type { GitStatus } from '@ruimte/contracts';
 import { bestEffort } from '../best-effort.ts';
 import { ClientSinks } from '../client-sinks.ts';
@@ -10,7 +9,7 @@ import { movesStatus, statusRefs } from './checkout-paths.ts';
 import { ignoredPaths } from './ignore.ts';
 import { saveIndexRefresh } from './index-refresh.ts';
 import { RepositoryRoots } from './repository-roots.ts';
-import { readGitDirs, rootAsAsked, type GitDirs } from './run.ts';
+import { currentGit, gitInside, gitPaths, onGit, readGitDirs, repositoryRoot, rootAsAsked, type GitDirs, type GitExecutor } from './run.ts';
 import { noRepository, readStatusAt, trackedFiles } from './status.ts';
 
 // A save, a formatter and a checkout all touch the repository in a burst; one status per burst is enough.
@@ -26,20 +25,42 @@ const MAX_TRACKED_FILES = 25_000;
 // What made a run slow (an install, a busy machine) passes, so a slow root gets another chance after this.
 const DEGRADED_MS = 5 * 60 * 1000;
 
-function isMetadata(path: string, root: string): boolean {
-    return !isWithin(root, path) || isWithin(join(root, '.git'), path);
+type Paths = typeof posix | typeof win32;
+
+function within(paths: Paths, folder: string, path: string): boolean {
+    const rel = paths.relative(folder, path);
+
+    return rel !== '..' && !rel.startsWith(`..${paths.sep}`) && !paths.isAbsolute(rel);
+}
+
+function isMetadata(path: string, root: string, paths: Paths): boolean {
+    return !within(paths, root, path) || within(paths, paths.join(root, '.git'), path);
+}
+
+/* What a root is known by: its path on the machine, and its environment with it inside one, where the same path is another repository. */
+function keyOf(place: GitExecutor, root: string): string {
+    return place.fs.key === 'machine' ? root : `${place.fs.key}\0${root}`;
+}
+
+interface Closable {
+    close(): void;
 }
 
 /* One repository watched for every client that asked, in whichever folder of it each one asked. */
 interface RootWatch {
     root: string;
+    /* Where git runs for it and what its paths are spelled in: the machine, or an environment. */
+    place: GitExecutor;
+    paths: Paths;
+    key: string;
     /* The working tree, and the common git directory when it lies outside it. */
     dirs: string[];
     /* Null when git would not say, which counts every change in its folders. */
     gitDirs: GitDirs | null;
     /* The refs the last status named, null before the first one. */
     refs: ReadonlySet<string> | null;
-    watchers: Map<string, DirectoryWatcher>;
+    /* What closes the watch opened for each of `dirs`. */
+    watchers: Map<string, Closable>;
     touched: Set<string>;
     settle: Settled;
     /* What was last published, so an unchanged status is not sent again. */
@@ -50,8 +71,8 @@ interface RootWatch {
     spelled: Map<string, string>;
 }
 
-function respell(path: string, root: string, spelled: string): string {
-    return spelled === root || !isWithin(root, path) ? path : spelled + path.slice(root.length);
+function respell(path: string, root: string, spelled: string, paths: Paths): string {
+    return spelled === root || !within(paths, root, path) ? path : spelled + path.slice(root.length);
 }
 
 interface Subscription {
@@ -116,20 +137,24 @@ export class GitStatusWatcher {
 
     /* The status of a checkout, with the flag that says whether it keeps itself up to date. */
     async status(cwd: string): Promise<GitStatus> {
-        const root = await this.checkouts.of(cwd);
+        const root = await this.rootOf(cwd);
         if (root === null) {
             return { ...noRepository(), live: false };
         }
+        const place = currentGit();
 
         // Retry a failed directory before the read so a change during it still reaches the next burst.
-        this.recover(root);
-        const status = await this.run(root);
+        this.recover(keyOf(place, root));
+        const status = await this.run(place, root);
 
         return { ...status, root: await rootAsAsked(cwd, root) };
     }
 
+    /* Watches the checkout `cwd` is in, on the machine or inside the environment of the executor in effect (`onGit`). */
     async watch(clientId: string, cwd: string, access?: Promise<void>): Promise<void> {
-        const key = resolve(cwd);
+        const path = gitPaths().resolve(cwd);
+        // A client watches by the path it named; the same path inside an environment is another subscription.
+        const key = keyOf(currentGit(), path);
         const current = this.watches.get(clientId, key);
 
         if (current !== undefined) {
@@ -139,11 +164,11 @@ export class GitStatusWatcher {
         }
 
         // An unwatch can arrive while even the folder's access check is in flight.
-        const subscription: Subscription = { clientId, cwd: key };
+        const subscription: Subscription = { clientId, cwd: path };
         this.watches.put(clientId, key, subscription);
 
         try {
-            subscription.ready = this.join(subscription, access);
+            subscription.ready = this.join(subscription, key, access);
             await subscription.ready;
         } finally {
             delete subscription.ready;
@@ -154,29 +179,31 @@ export class GitStatusWatcher {
         }
     }
 
-    private async join(subscription: Subscription, access: Promise<void> | undefined): Promise<void> {
+    private async join(subscription: Subscription, key: string, access: Promise<void> | undefined): Promise<void> {
         const { clientId, cwd } = subscription;
-        const active = () => this.watches.get(clientId, cwd) === subscription;
+        const place = currentGit();
+        const active = () => this.watches.get(clientId, key) === subscription;
         await access;
 
         if (!active()) {
             return;
         }
 
-        const root = await this.checkouts.of(cwd);
+        const root = await this.rootOf(cwd);
 
         if (root === null || !active()) {
             return;
         }
 
         const spelled = await rootAsAsked(cwd, root);
-        const gitDirs = this.roots.has(root) ? null : await this.prepared(root);
+        const rootKey = keyOf(place, root);
+        const gitDirs = this.roots.has(rootKey) ? null : await this.prepared(place, root);
 
         if (!active()) {
             return;
         }
 
-        const watch = this.roots.get(root) ?? this.createWatch(root, gitDirs);
+        const watch = this.roots.get(rootKey) ?? this.createWatch(place, root, gitDirs);
         subscription.watch = watch;
         watch.spelled.set(cwd, spelled);
         const cwds = watch.clients.get(clientId) ?? new Set<string>();
@@ -185,38 +212,50 @@ export class GitStatusWatcher {
     }
 
     unwatch(clientId: string, cwd: string): void {
-        this.watches.remove(clientId, resolve(cwd));
+        this.watches.remove(clientId, keyOf(currentGit(), gitPaths().resolve(cwd)));
+    }
+
+    /* The checkout root of a folder; inside an environment git is asked every time, since the remembered answers look at the machine's folders. */
+    private rootOf(cwd: string): Promise<string | null> {
+        return gitInside() ? repositoryRoot(cwd) : this.checkouts.of(cwd);
     }
 
     detachAll(clientId: string): void {
         this.watches.detachAll(clientId);
     }
 
-    private prepared(root: string): Promise<GitDirs | null> {
-        const pending = this.preparing.get(root);
+    private prepared(place: GitExecutor, root: string): Promise<GitDirs | null> {
+        const key = keyOf(place, root);
+        const pending = this.preparing.get(key);
         if (pending !== undefined) {
             return pending;
         }
-        const preparing = this.prepare(root).finally(() => this.preparing.delete(root));
-        this.preparing.set(root, preparing);
+        const preparing = this.prepare(place, root).finally(() => this.preparing.delete(key));
+        this.preparing.set(key, preparing);
         return preparing;
     }
 
-    private async prepare(root: string): Promise<GitDirs | null> {
+    private async prepare(place: GitExecutor, root: string): Promise<GitDirs | null> {
+        const key = keyOf(place, root);
         if ((await trackedFiles(root, this.now())) > MAX_TRACKED_FILES) {
-            this.tooBig.add(root);
+            this.tooBig.add(key);
         } else {
-            this.tooBig.delete(root);
+            this.tooBig.delete(key);
         }
         // A linked worktree keeps its refs in the repository it came from, where a commit on its base or
         // upstream makes its ahead and behind move. Which paths there are its own is `movesStatus`.
         return await readGitDirs(root);
     }
 
-    private createWatch(root: string, gitDirs: GitDirs | null): RootWatch {
+    private createWatch(place: GitExecutor, root: string, gitDirs: GitDirs | null): RootWatch {
+        const key = keyOf(place, root);
+        const paths = onGit(place, gitPaths);
         const watch: RootWatch = {
             root,
-            dirs: gitDirs !== null && !gitDirs.common.startsWith(root + sep) ? [root, gitDirs.common] : [root],
+            place,
+            paths,
+            key,
+            dirs: gitDirs !== null && !gitDirs.common.startsWith(root + paths.sep) ? [root, gitDirs.common] : [root],
             gitDirs,
             refs: null,
             watchers: new Map(),
@@ -227,8 +266,8 @@ export class GitStatusWatcher {
             clients: new Map(),
             spelled: new Map()
         };
-        this.roots.set(root, watch);
-        if (this.isLive(root)) {
+        this.roots.set(key, watch);
+        if (this.isLive(key)) {
             this.open(watch);
         }
         return watch;
@@ -249,9 +288,9 @@ export class GitStatusWatcher {
         if (![...watch.clients.values()].some((others) => others.has(cwd))) {
             watch.spelled.delete(cwd);
         }
-        if (watch.clients.size === 0 && this.roots.get(watch.root) === watch) {
+        if (watch.clients.size === 0 && this.roots.get(watch.key) === watch) {
             GitStatusWatcher.stop(watch);
-            this.roots.delete(watch.root);
+            this.roots.delete(watch.key);
         }
     }
 
@@ -259,30 +298,32 @@ export class GitStatusWatcher {
      * A status of the root, shared: a caller who comes while one runs waits for the run after it,
      * which every caller who came meanwhile shares, so nobody gets a status read before they asked.
      */
-    private run(root: string): Promise<GitStatus> {
-        const flight = this.flights.get(root) ?? { current: null, queued: null };
-        this.flights.set(root, flight);
+    private run(place: GitExecutor, root: string): Promise<GitStatus> {
+        const key = keyOf(place, root);
+        const flight = this.flights.get(key) ?? { current: null, queued: null };
+        this.flights.set(key, flight);
         if (flight.queued !== null) {
             return flight.queued;
         }
         if (flight.current === null) {
-            return this.start(root, flight);
+            return this.start(place, root, flight);
         }
         const queued = flight.current
             .catch(() => undefined)
             .then(() => {
                 flight.queued = null;
-                return this.start(root, flight);
+                return this.start(place, root, flight);
             });
         flight.queued = queued;
         return queued;
     }
 
-    private start(root: string, flight: Flight): Promise<GitStatus> {
-        const current = this.timed(root).finally(() => {
+    private start(place: GitExecutor, root: string, flight: Flight): Promise<GitStatus> {
+        const key = keyOf(place, root);
+        const current = onGit(place, () => this.timed(key, root)).finally(() => {
             flight.current = null;
-            if (flight.queued === null && this.flights.get(root) === flight) {
-                this.flights.delete(root);
+            if (flight.queued === null && this.flights.get(key) === flight) {
+                this.flights.delete(key);
             }
         });
         flight.current = current;
@@ -290,20 +331,20 @@ export class GitStatusWatcher {
     }
 
     /* Every run is timed: a slow one closes the watch of its root, a fast one opens it again. */
-    private async timed(root: string): Promise<GitStatus> {
+    private async timed(key: string, root: string): Promise<GitStatus> {
         const started = this.now();
         const read = await this.read(root);
         const took = this.now() - started;
         if (took > REFRESH_AFTER_MS && read.root !== null) {
-            this.saveRefresh(root);
+            this.saveRefresh(key, root);
         }
         if (took > SLOW_STATUS_MS) {
-            this.degrade(root);
-        } else if (this.degraded.delete(root)) {
-            this.recover(root);
+            this.degrade(key);
+        } else if (this.degraded.delete(key)) {
+            this.recover(key);
         }
-        const watch = this.roots.get(root);
-        const live = read.root !== null && this.isLive(root) && (watch === undefined || watch.watchers.size === watch.dirs.length);
+        const watch = this.roots.get(key);
+        const live = read.root !== null && this.isLive(key) && (watch === undefined || watch.watchers.size === watch.dirs.length);
         const status = { ...read, live };
 
         if (watch === undefined) {
@@ -323,14 +364,14 @@ export class GitStatusWatcher {
         return status;
     }
 
-    private saveRefresh(root: string): void {
-        const last = this.refreshed.get(root);
+    private saveRefresh(key: string, root: string): void {
+        const last = this.refreshed.get(key);
 
         if (last !== undefined && this.now() - last < REFRESH_EVERY_MS) {
             return;
         }
 
-        this.refreshed.set(root, this.now());
+        this.refreshed.set(key, this.now());
         void bestEffort('Saving the index refresh', this.refresh(root));
     }
 
@@ -340,39 +381,39 @@ export class GitStatusWatcher {
                 const spelled = watch.spelled.get(cwd) ?? watch.root;
                 this.sinks.to(
                     clientId,
-                    frame(cwd, (path) => respell(path, watch.root, spelled))
+                    frame(cwd, (path) => respell(path, watch.root, spelled, watch.paths))
                 );
             }
         }
     }
 
-    private isLive(root: string): boolean {
-        if (this.tooBig.has(root)) {
+    private isLive(key: string): boolean {
+        if (this.tooBig.has(key)) {
             return false;
         }
-        const since = this.degraded.get(root);
+        const since = this.degraded.get(key);
         if (since === undefined) {
             return true;
         }
         if (this.now() - since < DEGRADED_MS) {
             return false;
         }
-        this.degraded.delete(root);
+        this.degraded.delete(key);
         return true;
     }
 
-    private degrade(root: string): void {
-        this.degraded.set(root, this.now());
-        const watch = this.roots.get(root);
+    private degrade(key: string): void {
+        this.degraded.set(key, this.now());
+        const watch = this.roots.get(key);
         if (watch !== undefined) {
             GitStatusWatcher.stop(watch);
         }
     }
 
-    private recover(root: string): void {
-        const watch = this.roots.get(root);
+    private recover(key: string): void {
+        const watch = this.roots.get(key);
 
-        if (watch !== undefined && watch.watchers.size !== watch.dirs.length && this.isLive(root)) {
+        if (watch !== undefined && watch.watchers.size !== watch.dirs.length && this.isLive(key)) {
             this.open(watch);
         }
     }
@@ -389,6 +430,23 @@ export class GitStatusWatcher {
     private attach(watch: RootWatch, dir: string): void {
         let watcher: DirectoryWatcher;
         try {
+            if (watch.place.fs.key !== 'machine') {
+                // Inside an environment its own file system watches, and tells the paths of a burst at once.
+                const own: Closable = {
+                    close: watch.place.fs.watch(dir, { recursive: true }, (paths) => {
+                        if (watch.watchers.get(dir) !== own) {
+                            return;
+                        }
+
+                        for (const path of paths) {
+                            watch.touched.add(path);
+                        }
+                        watch.settle.nudge();
+                    })
+                };
+                watch.watchers.set(dir, own);
+                return;
+            }
             watcher = this.seams.watch(dir, { recursive: supportsRecursive(this.platform) }, (_event, filename) => {
                 if (watch.watchers.get(dir) !== watcher) {
                     return;
@@ -396,7 +454,7 @@ export class GitStatusWatcher {
 
                 const name = typeof filename === 'string' ? filename : null;
                 // A platform that reports no name could have touched anything under the directory.
-                watch.touched.add(name === null ? dir : join(dir, name));
+                watch.touched.add(name === null ? dir : watch.paths.join(dir, name));
                 watch.settle.nudge();
             });
         } catch {
@@ -422,14 +480,15 @@ export class GitStatusWatcher {
     private async flush(watch: RootWatch): Promise<void> {
         const touched = [...watch.touched];
         watch.touched.clear();
-        if (touched.length === 0 || !(await this.matters(watch, touched)) || this.roots.get(watch.root) !== watch) {
+        if (touched.length === 0 || !(await onGit(watch.place, () => this.matters(watch, touched))) || this.roots.get(watch.key) !== watch) {
             return;
         }
-        await this.run(watch.root);
+        await this.run(watch.place, watch.root);
         // A diff reads the bytes, not the status, so it is told about a burst the status slept through.
+        const { sep } = watch.paths;
         const broad =
             touched.length > MAX_CHANGED_PATHS ||
-            touched.some((path) => path === watch.root || !isWithin(watch.root, path) || path.split(sep).includes('.git'));
+            touched.some((path) => path === watch.root || !within(watch.paths, watch.root, path) || path.split(sep).includes('.git'));
         const changed = broad ? null : touched.sort();
         this.publish(watch, (cwd, spell) => ({ event: 'git.changed', payload: { cwd, ...(changed === null ? {} : { changedPaths: changed.map(spell) }) } }));
     }
@@ -439,10 +498,10 @@ export class GitStatusWatcher {
         if (touched.includes(watch.root)) {
             return true;
         }
-        if (touched.some((path) => isMetadata(path, watch.root) && movesStatus(path, watch.gitDirs, watch.refs))) {
+        if (touched.some((path) => isMetadata(path, watch.root, watch.paths) && movesStatus(path, watch.gitDirs, watch.refs, watch.paths))) {
             return true;
         }
-        const tree = touched.filter((path) => !isMetadata(path, watch.root));
+        const tree = touched.filter((path) => !isMetadata(path, watch.root, watch.paths));
         if (tree.length === 0) {
             return false;
         }

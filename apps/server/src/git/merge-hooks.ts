@@ -1,9 +1,9 @@
 import { createHash } from 'node:crypto';
 import { constants } from 'node:fs';
 import { access, readFile, stat } from 'node:fs/promises';
-import { join, resolve } from 'node:path';
 import type { MergeHook, WorktreeMergeStrategy } from '@ruimte/contracts';
-import { GitError, git, runGit } from './run.ts';
+import { readRepoFile } from './repo-files.ts';
+import { currentGit, GitError, git, gitInside, gitPaths, runGit } from './run.ts';
 
 /* The hooks a merge would run and a digest of what they are, which a confirm reads again to see that nothing changed. */
 export interface MergeHooks {
@@ -89,6 +89,13 @@ export function configuredHooks(output: string): Map<string, ConfiguredHook> {
 // Git for Windows runs a hook file without an executable bit, so there only being a file counts.
 async function runnable(path: string): Promise<boolean> {
     try {
+        if (gitInside()) {
+            const found = await currentGit().fs.stat(path);
+
+            // Any executable bit counts, so a hook is shown rather than missed when another user there owns it.
+            return found.kind === 'file' && (found.mode & 0o111) !== 0;
+        }
+
         if (!(await stat(path)).isFile()) {
             return false;
         }
@@ -111,7 +118,7 @@ async function hooksFolderOf(cwd: string): Promise<string> {
         throw new GitError('git-failed', `Ruimte could not read where the hooks of ${cwd} are, so nothing was merged.`);
     }
 
-    return resolve(cwd, folder);
+    return gitPaths().resolve(cwd, folder);
 }
 
 interface Found {
@@ -128,7 +135,7 @@ async function hooksIn(checkout: HookedCheckout, found: Map<string, Found>): Pro
     const folder = await hooksFolderOf(checkout.cwd);
 
     for (const event of checkout.events) {
-        const path = join(folder, event);
+        const path = gitPaths().join(folder, event);
 
         if (!(await runnable(path))) {
             continue;
@@ -137,7 +144,11 @@ async function hooksIn(checkout: HookedCheckout, found: Map<string, Found>): Pro
         const key = `file\0${path}`;
 
         if (!found.has(key)) {
-            const bytes = await readFile(path);
+            const bytes = gitInside() ? await readRepoFile(path) : await readFile(path);
+
+            if (bytes === null) {
+                throw new GitError('git-failed', `Ruimte could not read the hook ${path}, so nothing was merged.`);
+            }
 
             found.set(key, { hook: { name: event, events: [event], path }, content: createHash('sha256').update(bytes).digest('hex') });
         }

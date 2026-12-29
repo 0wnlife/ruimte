@@ -1,7 +1,7 @@
 import { GIT_STATUS_MAX_FILES, type GitFile, type GitStatus } from '@ruimte/contracts';
 import { operationOf } from './conflict.ts';
 import { parseNumstat, type Numstat } from './diff.ts';
-import { gitDirsOf, LEAVE_NOTHING_OUT, leavingOut, readGit, verifyRev, type LeftOut } from './run.ts';
+import { gitDirsOf, LEAVE_NOTHING_OUT, leavingOut, placeKey, readGit, verifyRev, type LeftOut } from './run.ts';
 import { untrackedNumstat } from './untracked-lines.ts';
 
 // A cold text count reads the whole file, so only the first untracked files get real counts.
@@ -162,7 +162,7 @@ async function isLinkedWorktree(root: string): Promise<boolean> {
 
 /* The branch this repository's work is measured against, remembered per repository for a while. */
 export async function resolveBase(root: string, now: number = Date.now()): Promise<string | null> {
-    const cached = baseCache.get(root);
+    const cached = baseCache.get(placeKey(root));
     if (cached && now - cached.at < BASE_TTL_MS) {
         return cached.base;
     }
@@ -177,7 +177,7 @@ export async function resolveBase(root: string, now: number = Date.now()): Promi
             }
         }
     }
-    baseCache.set(root, { base, at: now });
+    baseCache.set(placeKey(root), { base, at: now });
     return base;
 }
 
@@ -291,7 +291,7 @@ const trackedCache = new Map<string, { tracked: number; at: number }>();
 
 /* How many files the index holds, which is the size a status run has to walk every time; remembered per repository for a while. */
 export async function trackedFiles(root: string, now: number = Date.now()): Promise<number> {
-    const cached = trackedCache.get(root);
+    const cached = trackedCache.get(placeKey(root));
     if (cached && now - cached.at < TRACKED_TTL_MS) {
         return cached.tracked;
     }
@@ -303,6 +303,6 @@ export async function trackedFiles(root: string, now: number = Date.now()): Prom
     }
 
     const tracked = listed.split('\0').filter((path) => path !== '').length;
-    trackedCache.set(root, { tracked, at: now });
+    trackedCache.set(placeKey(root), { tracked, at: now });
     return tracked;
 }

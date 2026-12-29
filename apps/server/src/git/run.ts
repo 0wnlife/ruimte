@@ -1,7 +1,7 @@
-import { realpath } from 'node:fs/promises';
-import { relative, resolve, sep } from 'node:path';
+import { AsyncLocalStorage } from 'node:async_hooks';
+import { posix, win32 } from 'node:path';
 import { CodedError } from '@adecore/agents';
-import { climbsOut, isBelow } from '@adecore/utils/path';
+import { hostFs, ProjectFsError, type ProjectFs } from '../disk/project-fs.ts';
 import { realOrNull } from '../disk/real-path.ts';
 import { limitAwake, realTimers } from '../timers.ts';
 import { GIT, isTrustedGitFolder, refusedAsBare } from './bare-repository.ts';
@@ -15,7 +15,7 @@ export interface GitResult<Output = string> {
     timedOut?: boolean;
 }
 
-interface GitOptions {
+export interface GitOptions {
     env?: Record<string, string>;
     stdin?: string;
     /* Ends git after this long, for a question about a folder that may sit on a slow or stuck volume. */
@@ -85,9 +85,8 @@ function killGroup(proc: Bun.Subprocess, signal: NodeJS.Signals): void {
 const KILLED_CODE = 137;
 const KILL_GRACE_MS = 2000;
 
-/* `runGit` with stdout as the bytes git wrote, for content that is not known to be text. A git that
-   cannot start reads as code 128, the same code git itself uses for "this is not a repository". */
-export async function runGitBytes(args: string[], cwd: string, options: GitOptions = {}): Promise<GitResult<Uint8Array>> {
+/* Git on the machine itself. A git that cannot start reads as code 128, the same code git itself uses for "this is not a repository". */
+async function runOnMachine(args: readonly string[], cwd: string, options: GitOptions = {}): Promise<GitResult<Uint8Array>> {
     const result = await spawnGit([...GIT, ...args], cwd, options);
 
     // The main path of a worktree list is the repository itself when that is bare, and the daemon works from there.
@@ -146,6 +145,11 @@ function endedAfter(proc: Bun.Subprocess, answer: Promise<GitResult<Uint8Array>>
 
         answer.then((result) => done(timedOut ? { ...result, timedOut } : result), failed).finally(() => stopTimer());
     });
+}
+
+/* `runGit` with stdout as the bytes git wrote, for content that is not known to be text. */
+export async function runGitBytes(args: string[], cwd: string, options: GitOptions = {}): Promise<GitResult<Uint8Array>> {
+    return await currentGit().run(args, cwd, options);
 }
 
 /* One git call in a directory, with its exit code kept: `check-ignore` answers 1 for "nothing
@@ -209,7 +213,7 @@ export interface GitDirs {
 /* The git folders of the checkout at `root`, both absolute, as git answers now. */
 export async function readGitDirs(root: string): Promise<GitDirs | null> {
     const printed = (await readGit(['rev-parse', '--path-format=absolute', '--git-dir', '--git-common-dir'], root))?.trim().split('\n');
-    const [own, common] = (printed ?? []).map((line) => nativePath(line.trim()));
+    const [own, common] = (printed ?? []).map((line) => gitNative(line.trim()));
 
     return own && common ? { own, common } : null;
 }
@@ -221,16 +225,17 @@ const gitDirsCache = new Map<string, GitDirs>();
  * worktree removed and made again under the same path asks again.
  */
 export async function gitDirsOf(root: string): Promise<GitDirs | null> {
-    const cached = gitDirsCache.get(root);
+    const key = placeKey(root);
+    const cached = gitDirsCache.get(key);
 
-    if (cached !== undefined && (await realOrNull(cached.own)) !== null) {
+    if (cached !== undefined && (await realOfGit(cached.own)) !== null) {
         return cached;
     }
 
     const dirs = await readGitDirs(root);
 
     if (dirs !== null) {
-        gitDirsCache.set(root, dirs);
+        gitDirsCache.set(key, dirs);
     }
 
     return dirs;
@@ -239,7 +244,7 @@ export async function gitDirsOf(root: string): Promise<GitDirs | null> {
 /* The top of the working tree `cwd` is in, as the path git itself reports, or null outside a repository. */
 export async function repositoryRoot(cwd: string): Promise<string | null> {
     const top = (await readGit(['rev-parse', '--show-toplevel'], cwd))?.trim();
-    return top ? nativePath(top) : null;
+    return top ? gitNative(top) : null;
 }
 
 /*
@@ -248,16 +253,48 @@ export async function repositoryRoot(cwd: string): Promise<string | null> {
  * or one above it; any other root stays as git named it.
  */
 export async function rootAsAsked(cwd: string, root: string): Promise<string> {
-    const real = await realOrNull(cwd);
+    const real = await realOfGit(cwd);
+    const paths = gitPaths();
 
-    if (real === null || (real !== root && !isBelow(root, real))) {
+    if (real === null || (real !== root && !gitBelow(root, real))) {
         return root;
     }
 
-    const up = real === root ? 0 : relative(root, real).split(sep).length;
-    const candidate = resolve(cwd, ...Array<string>(up).fill('..'));
+    const up = real === root ? 0 : paths.relative(root, real).split(paths.sep).length;
+    const candidate = paths.resolve(cwd, ...Array<string>(up).fill('..'));
 
-    return (await realOrNull(candidate)) === root ? candidate : root;
+    return (await realOfGit(candidate)) === root ? candidate : root;
+}
+
+/* The path flavor of the executor in effect: the machine's, or POSIX inside an environment. */
+export function gitPaths(): ProjectFs['path'] {
+    return gitInside() ? currentGit().fs.path : MACHINE_PATHS;
+}
+
+const MACHINE_PATHS: ProjectFs['path'] = process.platform === 'win32' ? win32 : posix;
+
+/* `isWithin` of `@adecore/utils/path` in the flavor of the executor in effect. */
+export function gitWithin(folder: string, path: string): boolean {
+    const paths = gitPaths();
+    const rel = paths.relative(folder, path);
+
+    return rel !== '..' && !rel.startsWith(`..${paths.sep}`) && !paths.isAbsolute(rel);
+}
+
+/* Whether `path` lies below `folder`, the folder itself not counted. */
+export function gitBelow(folder: string, path: string): boolean {
+    return gitPaths().relative(folder, path) !== '' && gitWithin(folder, path);
+}
+
+/* Where a path leads with every link followed, on the file system git runs on; null when it is not there. */
+export async function realOfGit(path: string): Promise<string | null> {
+    if (!gitInside()) {
+        return await realOrNull(path);
+    }
+
+    return await currentGit()
+        .fs.realpath(path)
+        .catch(() => null);
 }
 
 export async function toplevel(cwd: string): Promise<string> {
@@ -273,14 +310,13 @@ export async function toplevel(cwd: string): Promise<string> {
  * outside its own repository, and the same path under a worktree would then lead out of that worktree.
  */
 export async function pathInRepo(folder: string): Promise<string> {
-    const [root, real] = await Promise.all([toplevel(folder).then((top) => realpath(top)), realpath(folder)]);
-    const inside = relative(root, real);
+    const [root, real] = await Promise.all([toplevel(folder).then(realOfGit), realOfGit(folder)]);
 
-    if (climbsOut(inside)) {
+    if (root === null || real === null || !gitWithin(root, real)) {
         throw new GitError('not-a-repo', `${folder} lies outside its git repository`);
     }
 
-    return inside;
+    return gitPaths().relative(root, real);
 }
 
 /* The object a revision names, or null when it names none. A revision may come from a client, so it never parses as an option. */
@@ -354,6 +390,10 @@ async function pump(stream: ReadableStream<Uint8Array>, onLine: (line: string) =
  * type into, and `LC_ALL` keeps the words a summary reads for the ones git writes in C.
  */
 export async function streamCommand(command: string, args: string[], cwd: string, options: StreamOptions = {}): Promise<GitResult> {
+    return await currentGit().stream(command, args, cwd, options);
+}
+
+async function streamOnMachine(command: string, args: readonly string[], cwd: string, options: StreamOptions = {}): Promise<GitResult> {
     const onLine = options.onLine ?? ((): void => undefined);
     const started = command === 'git' ? await gitWithHooks(cwd) : [command];
     let proc;
@@ -390,7 +430,8 @@ export async function streamWithTimeout(
     let kill: (() => void) | null = null;
     const timer = setTimeout(() => kill?.(), timeoutMs);
     try {
-        return await streamCommand(command, args, cwd, {
+        // An agent CLI the machine has, wherever the checkout it reads lies.
+        return await MACHINE_GIT.stream(command, args, cwd, {
             ...options,
             onSpawn: (stop) => {
                 kill = stop;
@@ -405,4 +446,113 @@ export async function streamWithTimeout(
 
 export function streamGit(args: string[], cwd: string, options: StreamOptions = {}): Promise<GitResult> {
     return streamCommand('git', args, cwd, options);
+}
+
+/*
+ * Where git runs: on the machine, or inside an environment through the `ProjectFs` its repositories live on. Every
+ * git call under `git/` and every file of a repository it reads goes through the executor in effect (`onGit`), and
+ * its paths are in the flavor of `fs.path`, POSIX inside an environment.
+ */
+export interface GitExecutor {
+    readonly fs: ProjectFs;
+    run(args: readonly string[], cwd: string, options?: GitOptions): Promise<GitResult<Uint8Array>>;
+    /* A command whose lines are told while it runs where the executor can, and once it ended where it cannot. */
+    stream(command: string, args: readonly string[], cwd: string, options?: StreamOptions): Promise<GitResult>;
+}
+
+/* Git on the machine, as it ran before there were environments. */
+export const MACHINE_GIT: GitExecutor = { fs: hostFs, run: runOnMachine, stream: streamOnMachine };
+
+// A run inside without a timeout of its own: the port stops every run at some point, so this is long enough for a status of a big tree.
+export const INSIDE_GIT_TIMEOUT_MS = 5 * 60 * 1000;
+// A push or a pull over a slow link, which the machine streams without any limit.
+export const INSIDE_STREAM_TIMEOUT_MS = 30 * 60 * 1000;
+
+function failedRun(error: unknown, timed: boolean): GitResult<Uint8Array> {
+    const fsError = error instanceof ProjectFsError ? error : null;
+    const timedOut = fsError?.code === 'timeout' && timed;
+
+    return { code: 128, stdout: new Uint8Array(), stderr: fsError?.message ?? String(error), ...(timedOut ? { timedOut: true } : {}) };
+}
+
+function linesOf(text: string, onLine: (line: string) => void): void {
+    for (const line of text.split(/\r\n|\r|\n/)) {
+        const trimmed = line.trim();
+        if (trimmed !== '') {
+            onLine(trimmed);
+        }
+    }
+}
+
+/*
+ * Git through a `ProjectFs`'s `spawn`, for repositories inside an environment. The machine's own environment never
+ * goes in: inside has its own. A stream tells its lines once the run ended, and cannot be ended early, since the port
+ * stops a run only at its timeout.
+ */
+export function gitExecutorOn(fs: ProjectFs): GitExecutor {
+    const run = async (args: readonly string[], cwd: string, options: GitOptions = {}): Promise<GitResult<Uint8Array>> => {
+        const timed = options.timeoutMs !== undefined;
+        try {
+            const result = await fs.spawn(['git', ...args], {
+                cwd,
+                ...(options.env === undefined ? {} : { env: options.env }),
+                ...(options.stdin === undefined ? {} : { stdin: options.stdin }),
+                timeoutMs: options.timeoutMs ?? INSIDE_GIT_TIMEOUT_MS
+            });
+
+            return { code: result.code, stdout: result.stdout, stderr: result.stderr };
+        } catch (error) {
+            return failedRun(error, timed);
+        }
+    };
+    const stream = async (command: string, args: readonly string[], cwd: string, options: StreamOptions = {}): Promise<GitResult> => {
+        try {
+            const result = await fs.spawn([command, ...args], {
+                cwd,
+                env: { GIT_TERMINAL_PROMPT: '0', LC_ALL: 'C', ...options.env },
+                ...(options.stdin === undefined ? {} : { stdin: options.stdin }),
+                timeoutMs: INSIDE_STREAM_TIMEOUT_MS
+            });
+            const stdout = new TextDecoder().decode(result.stdout);
+            const onLine = options.onLine ?? ((): void => undefined);
+
+            linesOf(stdout, onLine);
+            linesOf(result.stderr, onLine);
+
+            return { code: result.code, stdout, stderr: result.stderr };
+        } catch (error) {
+            return { ...failedRun(error, false), stdout: '' };
+        }
+    };
+
+    return { fs, run, stream };
+}
+
+const executors = new AsyncLocalStorage<GitExecutor>();
+
+/* Runs `work` with every git call and repository file read in it going through `executor`, also what it starts later on. */
+export function onGit<T>(executor: GitExecutor, work: () => T): T {
+    return executors.run(executor, work);
+}
+
+/* The executor in effect: the machine unless an `onGit` around the caller says otherwise. */
+export function currentGit(): GitExecutor {
+    return executors.getStore() ?? MACHINE_GIT;
+}
+
+/* A path git printed, in the executor's flavor: on Windows the machine's git writes `C:/x/y`, while inside it is already POSIX. */
+export function gitNative(path: string): string {
+    return gitInside() ? path : nativePath(path);
+}
+
+/* What a cache of something about a path keys on: the path on the machine, the environment with it inside one, where the same path is another folder. */
+export function placeKey(path: string): string {
+    const place = currentGit().fs.key;
+
+    return place === 'machine' ? path : `${place}\0${path}`;
+}
+
+/* Whether git runs inside an environment right now, where the machine's own files and tools are out of reach. */
+export function gitInside(): boolean {
+    return currentGit().fs.key !== 'machine';
 }

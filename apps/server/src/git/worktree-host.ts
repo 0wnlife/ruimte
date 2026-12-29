@@ -1,10 +1,7 @@
-import { basename } from 'node:path';
-import { isWithin } from '@adecore/utils/path';
 import type { GitDiffResult, GitRepo, UncopiedFile, Worktree, WorktreeMergePayload, WorktreeMergeResult, WorktreeSet } from '@ruimte/contracts';
-import { realOrNull } from '../disk/real-path.ts';
 import { diffCheckout } from './diff.ts';
 import type { MergeProposalAnswer, MergeProposalAsk, MergeProposals } from './merge-proposals.ts';
-import { GitError } from './run.ts';
+import { GitError, gitInside, gitPaths, gitWithin, realOfGit } from './run.ts';
 import { mergeBaseWith } from './status.ts';
 import type { PlannedHooks, WorktreeMerge } from './worktree-merge.ts';
 import type { MadeWorktreeSet, WorktreeSets, WorktreeSetWant } from './worktree-sets.ts';
@@ -169,7 +166,7 @@ async function everyWorktree(worktrees: Worktrees, folder: string): Promise<Repo
     const repos = await worktrees.repos(folder);
 
     if (repos.length === 0) {
-        return (await worktrees.list(folder, { inspect: true })).map((worktree) => ({ ...worktree, repo: basename(folder), main: folder }));
+        return (await worktrees.list(folder, { inspect: true })).map((worktree) => ({ ...worktree, repo: gitPaths().basename(folder), main: folder }));
     }
 
     const mains = new Set<string>();
@@ -196,13 +193,22 @@ async function everyWorktree(worktrees: Worktrees, folder: string): Promise<Repo
  * the project, so a path only git names could point anywhere.
  */
 async function madeWorktreePaths(worktrees: Worktrees, folder: string): Promise<string[]> {
-    const [{ listed, made: registered }, root] = await Promise.all([worktrees.listedAndMade(folder), realOrNull(worktrees.root)]);
-    const made = new Set(await Promise.all(registered.map(realOrNull)));
+    const [{ listed, made: registered }, root] = await Promise.all([
+        worktrees.listedAndMade(folder),
+        // Inside an environment the worktrees of a repository have a folder of their own there.
+        gitInside()
+            ? worktrees.mainOf(folder).then(
+                  (main) => realOfGit(worktrees.checkoutFolder(main)),
+                  () => null
+              )
+            : realOfGit(worktrees.root)
+    ]);
+    const made = new Set(await Promise.all(registered.map(realOfGit)));
     const kept = await Promise.all(
         listed.map(async (path) => {
-            const real = await realOrNull(path);
+            const real = await realOfGit(path);
 
-            return real !== null && ((root !== null && isWithin(root, real)) || made.has(real)) ? path : null;
+            return real !== null && ((root !== null && gitWithin(root, real)) || made.has(real)) ? path : null;
         })
     );
 

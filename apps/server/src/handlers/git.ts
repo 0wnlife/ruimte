@@ -1,6 +1,14 @@
-import { dirname, resolve } from 'node:path';
+import { dirname } from 'node:path';
 import { CodedError } from '@adecore/agents';
-import { ANSWER_TIMEOUT_MS, type AgentKind, type GitActionKind, type GitActionPhase, type GitActionResult, type GitWorkingAgent } from '@ruimte/contracts';
+import {
+    ANSWER_TIMEOUT_MS,
+    type AgentKind,
+    type GitActionKind,
+    type GitActionPhase,
+    type GitActionResult,
+    type GitWorkingAgent,
+    type RequestType
+} from '@ruimte/contracts';
 import type { Area } from '../area.ts';
 import { bestEffort } from '../best-effort.ts';
 import type { MachineHome } from '../disk/machine-home.ts';
@@ -25,7 +33,7 @@ import type { OneShotOptions } from '../git/one-shot.ts';
 import { listRefs, readRefCommit } from '../git/refs.ts';
 import { cachedRepos } from '../git/repo-cache.ts';
 import { resolveWithAgent } from '../git/resolve-ai.ts';
-import { GitError, toplevel, type LeftOut } from '../git/run.ts';
+import { GitError, gitInside, gitPaths, MACHINE_GIT, onGit, toplevel, type GitExecutor, type LeftOut } from '../git/run.ts';
 import { discardPaths, stagePaths, unstagePaths } from '../git/stage.ts';
 import type { GitStatusWatcher } from '../git/status-watcher.ts';
 import { mergeBaseWith } from '../git/status.ts';
@@ -98,7 +106,16 @@ function inTime<T>(work: Promise<T>): Promise<T> {
     );
 }
 
-export function gitArea(deps: GitDeps): Area {
+/*
+ * Where the checkout a request names is reached: on the machine, or inside an environment through its `ProjectFs`
+ * (`gitExecutorOn`). Every git request runs under the executor this picks (`onGit`), so the git modules need no
+ * word of it; until a request carries a location, every one runs on the machine.
+ */
+export type GitPlaceOf = (payload: unknown) => Promise<GitExecutor>;
+
+export const ON_THE_MACHINE: GitPlaceOf = async () => MACHINE_GIT;
+
+export function gitArea(deps: GitDeps, placeOf: GitPlaceOf = ON_THE_MACHINE): Area {
     const { statuses, worktrees } = deps;
 
     return {
@@ -107,11 +124,31 @@ export function gitArea(deps: GitDeps): Area {
         holders: [statuses],
         // A transfer that broke off starts over on a new bundle, so nobody reads the old one again.
         closed: (clientId) => bestEffort('Removing the bundles of a client that went', deps.bundles.letGo(clientId)),
-        handlers: (dispatcher) => registerRequests(dispatcher, deps)
+        handlers: (dispatcher) => registerRequests(placed(dispatcher, placeOf), deps)
     };
 }
 
-function registerRequests(dispatcher: Dispatcher, deps: GitDeps): void {
+/* The dispatcher with every handler run under the executor its payload names. */
+function placed(dispatcher: Dispatcher, placeOf: GitPlaceOf): Pick<Dispatcher, 'register'> {
+    return {
+        register<T extends RequestType>(
+            type: T,
+            handler: Parameters<typeof dispatcher.register<T>>[1],
+            options?: Parameters<typeof dispatcher.register<T>>[2]
+        ) {
+            dispatcher.register(type, async (payload, client) => onGit(await placeOf(payload), () => handler(payload, client)), options);
+        }
+    };
+}
+
+/* Refuses a request that needs the machine's own tools or files for a checkout inside an environment. */
+function onTheMachineOnly(what: string): void {
+    if (gitInside()) {
+        throw new GitError('git-failed', `${what} is not available for a checkout inside an environment.`);
+    }
+}
+
+function registerRequests(dispatcher: Pick<Dispatcher, 'register'>, deps: GitDeps): void {
     const {
         worktrees,
         sets,
@@ -132,27 +169,36 @@ function registerRequests(dispatcher: Dispatcher, deps: GitDeps): void {
         textModels
     } = deps;
     // A checkout may hold the home, so what runs over all of it leaves the machine's state out and keeps the open folders.
-    const leftOut: LeftOut = (top) => machineHome.stateWithin(top);
+    // Inside an environment there is no state of the machine to leave out.
+    const leftOut: LeftOut = async (top) => (gitInside() ? [] : await machineHome.stateWithin(top));
     const actions = new GitActions(leftOut);
     const identities = new IdentityReader();
 
     // Judged before any git runs, like the file requests: a client asks about folders, never about the machine's own state.
+    // Inside an environment the paths are not the machine's, and the environment's file guest keeps its own jail.
     const refuse = async (...folders: string[]): Promise<void> => {
+        if (gitInside()) {
+            return;
+        }
         await Promise.all(folders.map((folder) => machineHome.refuse(folder)));
     };
 
     // A file is named relative to the root of its checkout, which may hold the home, so each is judged where it really lies.
     const refuseFiles = async (cwd: string, paths: readonly string[]): Promise<void> => {
+        if (gitInside()) {
+            return;
+        }
         await machineHome.refuse(cwd);
         const top = await toplevel(cwd);
-        await Promise.all(paths.map((path) => machineHome.refuseHolding(resolve(top, path))));
+        await Promise.all(paths.map((path) => machineHome.refuseHolding(gitPaths().resolve(top, path))));
     };
 
     dispatcher.register('git.worktree-add', async (payload) => {
         const { repo, branch, projectId, base, port } = payload;
         await refuse(repo);
 
-        if (projectId !== undefined && port !== undefined) {
+        // The ports are this machine's, and a worktree inside an environment gets none of them.
+        if (projectId !== undefined && port !== undefined && !gitInside()) {
             await ports.requireFree(projectId, port);
         }
 
@@ -171,6 +217,11 @@ function registerRequests(dispatcher: Dispatcher, deps: GitDeps): void {
             inspect: payload.inspect === true,
             ...(payload.paths === undefined ? {} : { paths: payload.paths })
         });
+
+        // What is known of tests, sizes and ports is kept by a path on the machine, where the same path may be another worktree.
+        if (gitInside()) {
+            return { worktrees: listed };
+        }
 
         return { worktrees: ports.describeAll(payload.inspect === true ? await tests.describeAll(listed) : listed) };
     });
@@ -197,6 +248,10 @@ function registerRequests(dispatcher: Dispatcher, deps: GitDeps): void {
         await refuse(payload.folder);
 
         const listed = await sets.list(payload.folder);
+
+        if (gitInside()) {
+            return { sets: listed };
+        }
 
         return { sets: await Promise.all(listed.map(async (set) => ({ ...set, members: await tests.describeAll(set.members) }))) };
     });
@@ -284,12 +339,14 @@ function registerRequests(dispatcher: Dispatcher, deps: GitDeps): void {
     });
 
     dispatcher.register('git.identity', async (payload) => {
+        onTheMachineOnly('Reading the author identity');
         await refuse(...payload.paths);
         return identities.read(payload.paths);
     });
 
     // A person's handoff is theirs to vouch for, except for work this machine never vouched for itself: that stays so where it goes.
     dispatcher.register('git.bundle', async (payload, client) => {
+        onTheMachineOnly('Handing work to another machine');
         await machineHome.refuse(payload.path);
         const id = crypto.randomUUID();
         bundles.admit(client.id, id);
@@ -309,6 +366,7 @@ function registerRequests(dispatcher: Dispatcher, deps: GitDeps): void {
     }));
 
     dispatcher.register('git.fetchBundle', async (payload) => {
+        onTheMachineOnly('Taking work from another machine');
         const folder = await folderOf(payload.projectId);
         if (folder === null) {
             throw new CodedError('project-not-found', `No project ${payload.projectId} is on this machine`);
@@ -354,6 +412,7 @@ function registerRequests(dispatcher: Dispatcher, deps: GitDeps): void {
     });
 
     dispatcher.register('git.authors', async (payload) => {
+        onTheMachineOnly('Reading author pictures');
         await refuse(payload.cwd);
         return { authors: await authorPictures.authorsOf(payload.cwd) };
     });
@@ -367,6 +426,11 @@ function registerRequests(dispatcher: Dispatcher, deps: GitDeps): void {
             const run = (): Promise<GitActionResult> => actions.run(payload, progressTo(client, payload.cwd, payload.actionId));
 
             if (payload.kind !== 'commit' && payload.kind !== 'commit-push') {
+                return await run();
+            }
+
+            // Which chat a commit came from is kept by the path of a checkout on the machine, so a commit inside is not noted.
+            if (gitInside()) {
                 return await run();
             }
 
@@ -386,6 +450,7 @@ function registerRequests(dispatcher: Dispatcher, deps: GitDeps): void {
      * path, before git makes it. Not on a peer's list, and no agent reaches it.
      */
     dispatcher.register('git.clone', async (payload, client) => {
+        onTheMachineOnly('Cloning');
         await Promise.all([machineHome.refuse(payload.path), machineHome.refuse(dirname(payload.path))]);
         const slot = actions.claim(payload.actionId);
         let canceled = false;
@@ -466,7 +531,7 @@ function registerRequests(dispatcher: Dispatcher, deps: GitDeps): void {
         await refuse(payload.cwd);
         const result = await runOperation(payload.cwd, payload.action, payload.actionId, progressTo(client, payload.cwd, payload.actionId));
 
-        if (payload.action === 'continue') {
+        if (payload.action === 'continue' && !gitInside()) {
             await origins.resumed(payload.cwd);
         }
 
@@ -475,6 +540,8 @@ function registerRequests(dispatcher: Dispatcher, deps: GitDeps): void {
 
     /* An agent CLI behind a cancellable action: `git.cancel` with its id kills what it spawned. */
     const runAgent = async <T>(actionId: string, provider: AgentKind | undefined, run: (options: AgentRunOptions) => Promise<T>): Promise<T> => {
+        // The agent CLI runs on the machine, in the checkout's folder, which inside an environment it cannot reach.
+        onTheMachineOnly('An agent CLI');
         const job = actions.claim(actionId);
         try {
             // The machine's pick answers when it has one; a hint that disagrees is refused there.

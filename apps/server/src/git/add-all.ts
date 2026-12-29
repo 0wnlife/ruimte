@@ -1,5 +1,4 @@
-import { join } from 'node:path';
-import { git, leavingOut, runGit, verifyRev } from './run.ts';
+import { git, gitPaths, leavingOut, runGit, verifyRev } from './run.ts';
 
 /*
  * Repositories inside this checkout that have no commit yet, relative to its top. Git records a nested
@@ -12,7 +11,7 @@ async function unbornRepositories(top: string, env: Record<string, string>, left
         .split('\0')
         .filter((path) => path.endsWith('/'))
         .map((path) => path.slice(0, -1));
-    const heads = await Promise.all(nested.map((path) => verifyRev('HEAD^{commit}', join(top, path))));
+    const heads = await Promise.all(nested.map((path) => verifyRev('HEAD^{commit}', gitPaths().join(top, path))));
 
     return nested.filter((_path, i) => heads[i] === null);
 }

@@ -1,17 +1,18 @@
 import { constants } from 'node:fs';
-import { chmod, copyFile, lstat, mkdir, realpath, rm } from 'node:fs/promises';
-import { dirname, isAbsolute, join, relative } from 'node:path';
+import { chmod, copyFile, rm } from 'node:fs/promises';
+import { isAbsolute } from 'node:path';
 import { CodedError } from '@adecore/agents';
-import { hasErrorCode, isNotFound } from '@adecore/utils/errors';
-import { isWithin } from '@adecore/utils/path';
+import { hasErrorCode } from '@adecore/utils/errors';
 import type { GitRepo, UncopiedFile, WorktreeFilesResult } from '@ruimte/contracts';
 import { z } from 'zod';
 import { isMachineStatePath, type MachineHome } from '../disk/machine-home.ts';
 import { toPosix } from '../disk/posix-path.ts';
-import { realOfNearest, realOrSelf } from '../disk/real-path.ts';
+import { ProjectFsError } from '../disk/project-fs.ts';
 import { errorText } from '../error-text.ts';
 import { JsonFileStore } from '../json-file-store.ts';
 import { ignoredPaths, listIgnoredFiles } from './ignored.ts';
+import { makeRepoFolder, readRepoFile, realOfNearestGit, removeRepoFile } from './repo-files.ts';
+import { currentGit, gitInside, gitPaths, gitWithin, realOfGit } from './run.ts';
 
 const ChoiceSchema = z.object({
     // Relative to the project folder, with forward slashes.
@@ -63,8 +64,37 @@ export function uncopiedSentence(files: readonly UncopiedFile[] | undefined): st
         : ` These ignored files of the project could not be copied into it: ${files.map((file) => `${file.path} (${file.message.replace(/\.$/, '')})`).join(', ')}.`;
 }
 
+/* `copyNew` inside an environment: written under a name of its own first, since a rename there refuses a taken one. */
+async function copyNewInside(from: string, to: string, mode: number): Promise<void> {
+    const fs = currentGit().fs;
+    const bytes = await readRepoFile(from);
+
+    if (bytes === null) {
+        throw new Error('It could not be read, or is too large to copy inside the environment.');
+    }
+
+    const half = `${to}.ruimte-${crypto.randomUUID()}`;
+
+    try {
+        await fs.write(half, bytes, { atomic: false, mode });
+        await fs.rename(half, to, { noReplace: true });
+    } catch (e) {
+        await removeRepoFile(half).catch(() => undefined);
+
+        if (!(e instanceof ProjectFsError && e.code === 'exists')) {
+            throw e;
+        }
+    }
+}
+
 async function copyNew(from: string, to: string, mode: number): Promise<void> {
-    await mkdir(dirname(to), { recursive: true });
+    await makeRepoFolder(gitPaths().dirname(to));
+
+    if (gitInside()) {
+        await copyNewInside(from, to, mode);
+
+        return;
+    }
 
     try {
         await copyFile(from, to, constants.COPYFILE_EXCL);
@@ -100,7 +130,7 @@ export class IgnoredCopies {
     /* What a person can choose from, with what they chose; a chosen file that is gone is only in the choice. */
     async read(projectId: string): Promise<WorktreeFilesResult> {
         const folder = await this.folderOf(projectId);
-        const policy = await this.options.machineHome.policy();
+        const isMachineState = await this.machineState();
         const files: WorktreeFilesResult['files'] = [];
         let truncated = false;
 
@@ -109,10 +139,10 @@ export class IgnoredCopies {
             truncated ||= listed.truncated;
 
             for (const file of listed.files) {
-                const absolute = join(source.root, file.path);
+                const absolute = gitPaths().join(source.root, file.path);
 
-                if (isWithin(folder, absolute) && !isMachineStatePath(policy, absolute)) {
-                    files.push({ path: toPosix(relative(folder, absolute)), size: file.size, link: file.link });
+                if (gitWithin(folder, absolute) && !isMachineState(absolute)) {
+                    files.push({ path: toPosix(gitPaths().relative(folder, absolute)), size: file.size, link: file.link });
                 }
             }
         }
@@ -161,13 +191,13 @@ export class IgnoredCopies {
         const wanted = new Map<string, string>();
 
         for (const path of files) {
-            const absolute = join(folder, path);
+            const absolute = gitPaths().join(folder, path);
             const deeper = sources.some(
-                (other) => other.root.length > source.root.length && isWithin(source.root, other.root) && isWithin(other.root, absolute)
+                (other) => other.root.length > source.root.length && gitWithin(source.root, other.root) && gitWithin(other.root, absolute)
             );
 
-            if (isPlainPath(path) && isWithin(source.root, absolute) && !deeper) {
-                wanted.set(toPosix(relative(source.root, absolute)), path);
+            if (isPlainPath(path) && gitWithin(source.root, absolute) && !deeper) {
+                wanted.set(toPosix(gitPaths().relative(source.root, absolute)), path);
             }
         }
 
@@ -196,7 +226,7 @@ export class IgnoredCopies {
                     throw new Error('Git does not ignore it.');
                 }
 
-                await copyNew(join(source.root, path), join(worktree.path, path), mode);
+                await copyNew(gitPaths().join(source.root, path), gitPaths().join(worktree.path, path), mode);
             } catch (e) {
                 uncopied.push({ path: wanted.get(path)!, message: errorText(e) });
             }
@@ -210,30 +240,32 @@ export class IgnoredCopies {
      * already in the worktree through its branch, a hook or an earlier try.
      */
     private async modeToCopy(root: string, target: string, path: string): Promise<number | null> {
-        const from = join(root, path);
-        const to = join(target, path);
-        const found = await lstat(from).catch((e: unknown) => {
-            if (isNotFound(e)) {
+        const from = gitPaths().join(root, path);
+        const to = gitPaths().join(target, path);
+        const { dirname } = gitPaths();
+        const fs = currentGit().fs;
+        const found = await fs.lstat(from).catch((e: unknown) => {
+            if (e instanceof ProjectFsError && e.code === 'not-found') {
                 return null;
             }
 
             throw e;
         });
 
-        if (found === null || (await lstat(to).catch(() => null)) !== null) {
+        if (found === null || (await fs.lstat(to).catch(() => null)) !== null) {
             return null;
         }
 
-        if (!found.isFile()) {
+        if (found.kind !== 'file') {
             throw new Error('Only a plain file is copied, not a link or a folder.');
         }
 
         // Both tops are real paths, so a difference is a link on the way, which could lead anywhere.
-        if ((await realpath(dirname(from))) !== dirname(from) || (await realOfNearest(dirname(to))) !== dirname(to)) {
+        if ((await fs.realpath(dirname(from))) !== dirname(from) || (await realOfNearestGit(dirname(to))) !== dirname(to)) {
             throw new Error('A folder on the way to it is a link.');
         }
 
-        if (isMachineStatePath(await this.options.machineHome.policy(), from)) {
+        if ((await this.machineState())(from)) {
             throw new Error('It belongs to Ruimte itself.');
         }
 
@@ -248,14 +280,25 @@ export class IgnoredCopies {
             throw new CodedError('project-not-found', `No project ${projectId} is on this machine`);
         }
 
-        return await realOrSelf(folder);
+        return (await realOfGit(folder)) ?? folder;
+    }
+
+    /* Tells a path of Ruimte's own on this machine; inside an environment there is none, whatever the path says. */
+    private async machineState(): Promise<(path: string) => boolean> {
+        if (gitInside()) {
+            return () => false;
+        }
+
+        const policy = await this.options.machineHome.policy();
+
+        return (path) => isMachineStatePath(policy, path);
     }
 
     /* The project with a choice that a folder is in, the innermost first. */
     private projectAround(repo: string): string | null {
         const around = Object.keys(this.choices)
             .map((projectId) => ({ projectId, folder: this.options.folderOf(projectId) }))
-            .filter((project): project is { projectId: string; folder: string } => project.folder !== null && isWithin(project.folder, repo))
+            .filter((project): project is { projectId: string; folder: string } => project.folder !== null && gitWithin(project.folder, repo))
             .sort((left, right) => right.folder.length - left.folder.length);
 
         return around[0]?.projectId ?? null;

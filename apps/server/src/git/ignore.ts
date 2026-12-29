@@ -1,15 +1,12 @@
-import { dirname, isAbsolute, relative, resolve, sep } from 'node:path';
-import { climbsOut } from '@adecore/utils/path';
-import { realOrNull } from '../disk/real-path.ts';
-import { nativePath } from './native-path.ts';
-import { READ_TIMEOUT_MS, runGit } from './run.ts';
+import { gitNative, gitPaths, gitWithin, placeKey, READ_TIMEOUT_MS, realOfGit, runGit } from './run.ts';
 
 function relativeIgnorePath(path: string, cwd: string): string {
+    const { isAbsolute, relative, sep } = gitPaths();
     if (!isAbsolute(path)) {
         return path;
     }
     const local = relative(cwd, path);
-    if (local === '' || climbsOut(local)) {
+    if (local === '' || !gitWithin(cwd, path)) {
         return path;
     }
     const trailing = path.endsWith(sep) || (sep !== '/' && path.endsWith('/'));
@@ -23,7 +20,7 @@ function relativeIgnorePath(path: string, cwd: string): string {
  * failure, because the safe reading of "I cannot tell" is that nothing travels.
  */
 export async function isTrackedPath(path: string): Promise<boolean> {
-    const { code, stdout } = await runGit(['ls-files', '-z', '--error-unmatch', '--', path], dirname(path));
+    const { code, stdout } = await runGit(['ls-files', '-z', '--error-unmatch', '--', path], gitPaths().dirname(path));
     return code === 0 && stdout !== '';
 }
 
@@ -34,6 +31,7 @@ export async function isTrackedPath(path: string): Promise<boolean> {
  * back the same way, which is the only form a name with a newline in it survives.
  */
 async function checkIgnore(asked: readonly string[], cwd: string): Promise<Set<string>> {
+    const { isAbsolute, resolve, sep } = gitPaths();
     const tracked = await trackedAmong(asked, cwd);
     const paths = tracked.size === 0 ? asked : asked.filter((path) => !tracked.has(resolve(cwd, path)));
     if (paths.length === 0) {
@@ -41,13 +39,13 @@ async function checkIgnore(asked: readonly string[], cwd: string): Promise<Set<s
     }
     let queries: Map<string, string[]> | undefined;
     if (paths.some((path) => isAbsolute(path))) {
-        const canonical = await realOrNull(cwd);
+        const canonical = await realOfGit(cwd);
         // With an aliased cwd, Git canonicalizes every absolute path again; relative input avoids it.
         if (canonical !== null && canonical !== resolve(cwd)) {
             queries = new Map();
             for (const path of paths) {
-                const query = nativePath(relativeIgnorePath(path, cwd));
-                queries.set(query, [...(queries.get(query) ?? []), nativePath(path)]);
+                const query = gitNative(relativeIgnorePath(path, cwd));
+                queries.set(query, [...(queries.get(query) ?? []), gitNative(path)]);
             }
         }
     }
@@ -59,7 +57,7 @@ async function checkIgnore(asked: readonly string[], cwd: string): Promise<Set<s
     const matches = stdout
         .split('\0')
         .filter((path) => path !== '')
-        .map((path) => nativePath(path));
+        .map((path) => gitNative(path));
     if (!queries) {
         return new Set(matches);
     }
@@ -75,6 +73,7 @@ const MAX_TRACKED_FOLDERS = 64;
  * folder's run. A path git prints in another spelling stays in the question, which costs time but never the answer.
  */
 async function trackedAmong(paths: readonly string[], cwd: string): Promise<Set<string>> {
+    const { dirname, relative, resolve } = gitPaths();
     const folders = [...new Set(paths.map((path) => dirname(resolve(cwd, path))))];
     const specs = folders.length > MAX_TRACKED_FOLDERS ? [] : ['--', ...folders.map((folder) => `:(literal)${relative(cwd, folder) || '.'}`)];
     const { code, stdout } = await runGit(['ls-files', '-z', '--cached', ...specs], cwd, { timeoutMs: READ_TIMEOUT_MS });
@@ -85,7 +84,7 @@ async function trackedAmong(paths: readonly string[], cwd: string): Promise<Set<
         stdout
             .split('\0')
             .filter((path) => path !== '')
-            .map((path) => resolve(cwd, nativePath(path)))
+            .map((path) => resolve(cwd, gitNative(path)))
     );
 }
 
@@ -107,25 +106,27 @@ export function ignoredPaths(paths: readonly string[], cwd: string): Promise<Set
     if (paths.length === 0) {
         return Promise.resolve(new Set());
     }
-    let batch = waiting.get(cwd);
+    // One batch per checkout on each file system: the same path on the machine and inside an environment are two checkouts.
+    const key = placeKey(cwd);
+    let batch = waiting.get(key);
     if (batch === undefined) {
         const asked = new Set<string>();
-        const before = (running.get(cwd) ?? Promise.resolve()).catch(() => undefined);
+        const before = (running.get(key) ?? Promise.resolve()).catch(() => undefined);
         const answer = before.then(() => {
-            waiting.delete(cwd);
+            waiting.delete(key);
             const run = checkIgnore([...asked], cwd);
-            running.set(cwd, run);
+            running.set(key, run);
             void run
                 .catch(() => undefined)
                 .finally(() => {
-                    if (running.get(cwd) === run) {
-                        running.delete(cwd);
+                    if (running.get(key) === run) {
+                        running.delete(key);
                     }
                 });
             return run;
         });
         batch = { paths: asked, answer };
-        waiting.set(cwd, batch);
+        waiting.set(key, batch);
     }
     for (const path of paths) {
         batch.paths.add(path);
