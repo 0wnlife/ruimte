@@ -15,6 +15,7 @@ const ALWAYS_HOOKED: readonly AgentKind[] = ['claude', 'codex'];
 const HOOKED: readonly AgentKind[] = ['claude', 'codex', 'grok', 'copilot', 'antigravity'];
 
 export interface Prepared {
+    // Replaced, not changed, when an install finds a CLI it did not have, so a process placed before keeps what it was given.
     placement: Placement;
     // Its hold on the relay of its network inside, which other placements in that network share.
     relay: RelayLease | null;
@@ -67,9 +68,8 @@ export class EnvironmentPreparer {
         }
 
         const exec: InsideExec = { title: provider.title, pipe, joinsArguments: provider.joinsArguments };
-        const executables = [...new Set(this.agents.clis().map((cli) => cli.executable))];
         const printed = preparedOf(
-            await this.runner.run(exec, ['sh', '-c', PREPARE_SCRIPT, 'ruimte', network === 'isolated' ? 'relay' : 'host', ...executables])
+            await this.runner.run(exec, ['sh', '-c', PREPARE_SCRIPT, 'ruimte', network === 'isolated' ? 'relay' : 'host', ...this.agents.executables()])
         );
         const lacking = printed.missing.filter((tool) => tool !== 'curl');
 

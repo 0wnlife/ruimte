@@ -2,7 +2,7 @@ import { afterAll, expect, test } from 'bun:test';
 import { chmod, lstat, mkdir, mkdtemp, readdir, readFile, rm, stat, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { bootArgs, exportScript, hooksInput, PREPARE_SCRIPT, preparedOf, stdinLine, WRITE_HOOKS_SCRIPT } from './boot.ts';
+import { bootArgs, exportScript, FIND_CLIS_SCRIPT, foundClisOf, hooksInput, PREPARE_SCRIPT, preparedOf, stdinLine, WRITE_HOOKS_SCRIPT } from './boot.ts';
 
 // The boot script is the one piece every environment runs, so a real `sh` runs it here, as `exec` would inside.
 const folder = await mkdtemp(join(tmpdir(), 'ruimte-boot-'));
@@ -70,6 +70,23 @@ test.skipIf(process.platform === 'win32')('prepare finds the home, the login PAT
     if (process.platform === 'linux') {
         expect(printed.network).toMatch(/^[0-9a-f-]+\/(net:\[\d+\]|uts:.+)$/);
     }
+});
+
+test.skipIf(process.platform === 'win32')('a folder an installer added to the login profile counts when the CLIs are looked for again', async () => {
+    const home = join(folder, 'installed');
+    const bin = join(home, '.new', 'bin');
+    await mkdir(bin, { recursive: true });
+    await writeFile(join(home, '.profile'), `export PATH="$PATH:${bin}"\n`);
+    await writeFile(join(bin, 'ruimte-new-cli'), '#!/bin/sh\n', { mode: 0o755 });
+    const child = Bun.spawn(['sh', '-c', FIND_CLIS_SCRIPT, 'ruimte', 'ruimte-new-cli', 'ruimte-no-such-cli'], {
+        stdin: 'ignore',
+        stdout: 'pipe',
+        env: { PATH: process.env.PATH ?? '/usr/bin:/bin', HOME: home, SHELL: '/bin/sh' }
+    });
+    const { path, found } = foundClisOf(await new Response(child.stdout).text());
+
+    expect(path.split(':')).toContain(bin);
+    expect(found).toEqual(['ruimte-new-cli']);
 });
 
 async function writeHooks(path: string, was: string, text: string): Promise<string> {

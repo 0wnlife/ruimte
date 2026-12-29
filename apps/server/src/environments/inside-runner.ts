@@ -24,7 +24,7 @@ export class InsideRunner {
     }
 
     /* One short program inside, with its stdout whole; killed past its time or the output limit, and its error carries what it said. */
-    run(exec: InsideExec, argv: readonly string[], input?: string, timeoutMs = RUN_TIMEOUT_MS): Promise<string> {
+    run(exec: InsideExec, argv: readonly string[], input?: string): Promise<string> {
         return new Promise((done, failed) => {
             let child: ChatProcess;
             let collected: Promise<[string, string]> = Promise.resolve(['', '']);
@@ -33,7 +33,7 @@ export class InsideRunner {
                 child.kill('SIGKILL');
                 failed(new Error(`${argv[0]} inside ${exec.title} ${reason}`));
             };
-            const timer = setTimeout(() => giveUp('did not end in time'), timeoutMs);
+            const timer = setTimeout(() => giveUp('did not end in time'), RUN_TIMEOUT_MS);
 
             try {
                 child = this.spawn({

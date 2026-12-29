@@ -1,14 +1,16 @@
 import type { Socket } from 'node:net';
 import { spawnChatProcess, type BackendLaunch, type ChatSpawnOptions, type SpawnChatProcess } from '@adecore/agents/chat';
-import { ANSWER_TIMEOUT_MS, MAX_ENVIRONMENT_DETAIL, type EnvironmentInstall, type EnvironmentManageAction } from '@ruimte/contracts';
+import { ANSWER_TIMEOUT_MS, type EnvironmentManageAction } from '@ruimte/contracts';
 import { bestEffort } from '../best-effort.ts';
 import { projectKey } from '../disk/place-key.ts';
 import { errorText } from '../error-text.ts';
 import { AgentsInside } from './agents-inside.ts';
 import { EnvironmentBindings } from './bindings.ts';
-import { FIND_CLIS_SCRIPT, insidePath, INSTALL_SCRIPT } from './boot.ts';
+import { insidePath } from './boot.ts';
+import { shortDetail } from './bounded-output.ts';
 import { InsideRunner } from './inside-runner.ts';
 import { InsideStarts, type InsideTerminal, type TerminalStart } from './inside-starts.ts';
+import { EnvironmentInstalls } from './installs.ts';
 import { PlaceResolver, type PlacedStart } from './place-resolver.ts';
 import type { PlaceLookup } from './placement.ts';
 import { EnvironmentPreparer, type Prepared } from './preparer.ts';
@@ -16,7 +18,6 @@ import {
     controlState,
     type EnvironmentAction,
     type EnvironmentAgents,
-    type EnvironmentCli,
     type EnvironmentProvider,
     type EnvironmentProviders,
     type EnvironmentStatus,
@@ -25,8 +26,6 @@ import {
 import { ReadySignal } from './ready-signal.ts';
 import { CHAT_ID_VARIABLE, ownerOfNode, type StartOwner } from './start-owner.ts';
 
-// A CLI's installer downloads it first, so it gets far longer than a program of Ruimte's; it reports how it ended as `environment.changed`.
-const INSTALL_TIMEOUT_MS = 10 * 60_000;
 // Status, prepare and relay together end within the wait of the request that asked, so the person reads the machine's reason.
 const READY_DEADLINE_MS = ANSWER_TIMEOUT_MS - 5_000;
 // A terminal's create waits for its environment and then writes its variables inside, both within the create's own wait.
@@ -72,10 +71,10 @@ export class Environments {
     private readonly options: EnvironmentsOptions;
     private readonly bindings: EnvironmentBindings;
     private readonly agents: AgentsInside;
-    private readonly runner: InsideRunner;
     private readonly starts: InsideStarts;
     private readonly preparer: EnvironmentPreparer;
     private readonly places: PlaceResolver;
+    private readonly installs: EnvironmentInstalls;
     private readonly spawn: SpawnChatProcess;
     private readonly prepared = new Map<string, Prepared>();
     private readonly refreshing = new Map<string, { generation: number; done: Promise<EnvironmentStatus> }>();
@@ -85,22 +84,44 @@ export class Environments {
     private readonly listeners = new Set<(status: EnvironmentStatus) => void>();
     // Why a bound project is not ready, for the reason a refused start gives.
     private readonly failures = new Map<string, string>();
-    private readonly installs = new Map<string, EnvironmentInstall>();
     private source: EnvironmentProviders | null = null;
 
     constructor(options: EnvironmentsOptions) {
         this.options = options;
         this.spawn = options.spawn ?? spawnChatProcess;
-        this.runner = new InsideRunner(this.spawn, options.machineEnv);
+        const runner = new InsideRunner(this.spawn, options.machineEnv);
         this.bindings = new EnvironmentBindings(options.path);
         this.agents = new AgentsInside(options.machineEnv);
-        this.starts = new InsideStarts(this.runner, this.agents, options.log);
-        this.preparer = new EnvironmentPreparer(this.runner, this.agents, options.connect, options.log);
+        this.starts = new InsideStarts(runner, this.agents, options.log);
+        this.preparer = new EnvironmentPreparer(runner, this.agents, options.connect, options.log);
         this.places = new PlaceResolver(this.bindings, {
             prepared: (projectId) => this.prepared.get(projectId)?.placement,
             failure: (projectId) => this.failures.get(projectId),
             title: (environment) => this.provider(environment)?.title ?? environment,
             projectsInside: () => options.hasProjectsInside()
+        });
+        this.installs = new EnvironmentInstalls(runner, this.agents, {
+            settled: async (projectId) => {
+                await this.refreshing.get(projectId)?.done;
+
+                return this.prepared.get(projectId)?.placement;
+            },
+            replace: (projectId, placement, next) => {
+                const prepared = this.prepared.get(projectId);
+
+                if (prepared?.placement !== placement) {
+                    return false;
+                }
+                prepared.placement = next;
+
+                return true;
+            },
+            changed: (projectId) => {
+                // One that is not ready has a status of its own, and its reason stands.
+                if (this.prepared.has(projectId)) {
+                    this.announce(this.readyStatus(projectId));
+                }
+            }
         });
     }
 
@@ -210,72 +231,12 @@ export class Environments {
      * there. It answers at once; how it ended comes as `environment.changed`, with the CLIs found inside afterwards.
      */
     install(projectId: string, kind: string): EnvironmentStatus {
-        const cli = this.agents.cliOf(kind);
-        const prepared = this.prepared.get(projectId);
-
-        if (cli === null) {
-            throw new Error(`Ruimte drives no CLI ${kind}, so it has nothing to install inside an environment`);
-        }
-        if (cli.install === null) {
-            throw new Error(
-                `Ruimte has no way to install ${cli.title} inside an environment: its provider gives no install line that runs on Linux, and ${cli.executable} on this machine is not from an npm package. Install it there by hand.`
-            );
-        }
-        if (prepared === undefined) {
-            throw new Error('The environment is not ready; start it first');
-        }
-        if (this.installs.get(projectId)?.state === 'installing') {
-            throw new Error(`${this.agents.cliOf(this.installs.get(projectId)!.kind)?.title ?? 'A CLI'} is already being installed`);
-        }
-
-        const generation = this.generationOf(projectId);
-
-        this.installs.set(projectId, { kind, state: 'installing' });
+        this.installs.start(projectId, kind, this.prepared.get(projectId)?.placement);
         const status = this.readyStatus(projectId);
+
         this.announce(status);
-        void this.installNow(projectId, generation, prepared, cli, cli.install);
 
         return status;
-    }
-
-    private async installNow(projectId: string, generation: number, prepared: Prepared, cli: EnvironmentCli, line: string): Promise<void> {
-        const { placement } = prepared;
-        let failed: string | null = null;
-
-        try {
-            await this.runner.run(placement, ['sh', '-c', INSTALL_SCRIPT, 'ruimte', placement.path, line], undefined, INSTALL_TIMEOUT_MS);
-        } catch (e) {
-            failed = errorText(e);
-        }
-
-        let found: ReadonlySet<string> = placement.clis;
-
-        try {
-            const executables = [...new Set(this.agents.clis().map((each) => each.executable))];
-
-            found = new Set(
-                (await this.runner.run(placement, ['sh', '-c', FIND_CLIS_SCRIPT, 'ruimte', placement.path, ...executables])).trim().split(/\s+/).filter(Boolean)
-            );
-        } catch (e) {
-            failed ??= errorText(e);
-        }
-        if (failed === null && !found.has(cli.executable)) {
-            failed = `The installer ended, but ${cli.executable} is not on the PATH inside ${placement.title}`;
-        }
-        // A bind, start or stop came between: what it installed is found again when the environment is next made ready.
-        if (generation !== this.generationOf(projectId) || this.prepared.get(projectId) !== prepared) {
-            this.installs.delete(projectId);
-
-            return;
-        }
-
-        prepared.placement = { ...placement, clis: found };
-        if (failed === null) {
-            this.installs.delete(projectId);
-        } else {
-            this.installs.set(projectId, { kind: cli.kind, state: 'failed', detail: failed });
-        }
-        this.announce(this.readyStatus(projectId));
     }
 
     /* Asks the provider and, when it runs, makes it ready: one at a time per project and generation, every caller sharing it. */
@@ -439,6 +400,7 @@ export class Environments {
 
     /* Ends every relay; the environments themselves keep running, as a person left them. */
     dispose(): void {
+        this.installs.dispose();
         for (const projectId of [...this.prepared.keys()]) {
             this.drop(projectId);
         }
@@ -581,13 +543,13 @@ export class Environments {
     /* What a bind or a control does first: whatever was ready or under way about the project is no longer true. */
     private invalidate(projectId: string): void {
         this.generations.set(projectId, this.generationOf(projectId) + 1);
-        this.installs.delete(projectId);
+        this.installs.stop(projectId);
         this.drop(projectId);
     }
 
     private readyStatus(projectId: string): EnvironmentStatus {
         const placement = this.prepared.get(projectId)?.placement;
-        const install = this.installs.get(projectId);
+        const install = this.installs.of(projectId);
         const status: EnvironmentStatus = { projectId, environment: this.bindingOf(projectId), state: 'running', ready: true };
 
         if (placement === undefined) {
@@ -648,11 +610,6 @@ export class Environments {
 
 function controlKey(projectId: string, environment: string): string {
     return `${projectId}\0${environment}`;
-}
-
-/* The end of a reason, where a failed build or command says why, within what the wire carries. */
-function shortDetail(detail: string): string {
-    return detail.length <= MAX_ENVIRONMENT_DETAIL ? detail : `...${detail.slice(3 - MAX_ENVIRONMENT_DETAIL)}`;
 }
 
 function failed(projectId: string, environment: string | null, reason: unknown): EnvironmentStatus {

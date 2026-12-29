@@ -8,6 +8,7 @@ import { ANSWER_TIMEOUT_MS, MAX_ENVIRONMENT_DETAIL } from '@ruimte/contracts';
 import { projectKey } from '../disk/place-key.ts';
 import { shareInside, WRITE_HOOKS_SCRIPT } from './boot.ts';
 import { Environments, type TerminalPlace } from './environments.ts';
+import { INSTALL_TIMEOUT_MS } from './installs.ts';
 import type { PlaceLookup } from './placement.ts';
 import type { EnvironmentAgents, EnvironmentProvider, EnvironmentState, EnvironmentStatus } from './provider.ts';
 import { CHAT_ID_VARIABLE } from './start-owner.ts';
@@ -21,7 +22,7 @@ interface Spawned {
 }
 
 /* What a program inside answers: text that ends it with that exit code, or `relay` for a guest that listens and stays. */
-type Answer = { stdout: string; code?: number; atOnce?: boolean; after?: Promise<void> } | 'relay';
+type Answer = { stdout: string; stderr?: string; code?: number; atOnce?: boolean; after?: Promise<void> } | 'relay';
 
 /* A spawn that runs nothing: each program inside answers what `reply` says for its argv. */
 function fakeSpawn(reply: (argv: string[]) => Answer) {
@@ -71,6 +72,7 @@ function fakeSpawn(reply: (argv: string[]) => Answer) {
                 }
             },
             stdout,
+            ...(typeof answer === 'object' && answer.stderr !== undefined ? { stderr: new Blob([answer.stderr]).stream() } : {}),
             kill: (signal) => entry.killed.push(signal)
         };
     };
@@ -81,6 +83,7 @@ function fakeSpawn(reply: (argv: string[]) => Answer) {
 // Just within the deadline of getting ready, which leaves a terminal's create less than one program inside may take.
 const READY_AFTER_MS = ANSWER_TIMEOUT_MS - 6_000;
 
+const INSTALL_LINE = 'curl -fsSL https://claude.ai/install.sh | bash';
 const PREFIX = ['docker', 'exec', '-i'];
 
 function provider(state: { value: EnvironmentState }, overrides: Partial<EnvironmentProvider> = {}): EnvironmentProvider {
@@ -110,7 +113,10 @@ function scriptOf(argv: string[]): string {
     return argv[argv.indexOf('-c') + 1] ?? '';
 }
 
-function insideAnswers(missing = '', inside: { path?: string; found?: string; afterInstall?: string; network?: string } = {}): (argv: string[]) => Answer {
+function insideAnswers(
+    missing = '',
+    inside: { path?: string; found?: string; afterInstall?: { path?: string; found: string }; network?: string } = {}
+): (argv: string[]) => Answer {
     let installed = false;
 
     return (argv) => {
@@ -126,12 +132,13 @@ function insideAnswers(missing = '', inside: { path?: string; found?: string; af
         if (script.includes('missing=')) {
             return { stdout: `/home/dev\n${missing}\n${inside.path ?? ''}\n${inside.found ?? ''}\n${inside.network ?? ''}` };
         }
-        if (script.includes('eval "$2"')) {
+        if (script.includes(INSTALL_LINE)) {
             installed = true;
             return { stdout: '' };
         }
-        if (script.includes('login_path=${1:-$PATH}')) {
-            return { stdout: installed ? (inside.afterInstall ?? '') : (inside.found ?? '') };
+        if (script.includes('ruimte-path=')) {
+            const after = installed ? inside.afterInstall : undefined;
+            return { stdout: `${after?.path ?? inside.path ?? ''}\n${after?.found ?? inside.found ?? ''}\n` };
         }
         if (script.includes('ruimte-env.XXXXXX')) {
             return { stdout: '/tmp/ruimte-env.abc' };
@@ -797,7 +804,7 @@ function agents(accountFolders: string[] = []): EnvironmentAgents {
                 kind: 'claude',
                 title: 'Claude Code',
                 executable: 'claude',
-                install: 'curl -fsSL https://claude.ai/install.sh | bash',
+                install: INSTALL_LINE,
                 home: { env: 'CLAUDE_CONFIG_DIR', folder: accountFolders[0] ?? null, loginEnv: ['ANTHROPIC_API_KEY'] }
             },
             { kind: 'grok', title: 'Grok', executable: 'grok', install: null, home: null }
@@ -893,47 +900,158 @@ describe('the agent CLIs inside', () => {
             await rm(account, { recursive: true, force: true });
         }
     });
+});
 
-    test('installs a CLI with its own install line and is ready with it once it is on the PATH', async () => {
+describe('installing a CLI inside', () => {
+    let changes: EnvironmentStatus[];
+
+    /* A ready environment without the CLI, whose installer answers `installer`. */
+    async function ready(installer: Answer, inside: Parameters<typeof insideAnswers>[1] = { path: '/usr/bin' }): Promise<void> {
+        const answers = insideAnswers('', inside);
         environments.dispose();
-        setUp(insideAnswers('', { path: '/usr/bin', found: '', afterInstall: ' claude' }));
+        setUp((argv) => (argv.at(-1)?.includes(INSTALL_LINE) === true ? installer : answers(argv)));
         environments.useAgents(agents());
         await environments.bind('p1', 'docker/container');
-        const changes: EnvironmentStatus[] = [];
+        changes = [];
+        environments.onChange((status) => changes.push(status));
+    }
+
+    function installers(): Spawned[] {
+        return fake.spawned.filter((spawn) => spawn.options.command.at(-1) === INSTALL_LINE);
+    }
+
+    async function installed(): Promise<EnvironmentStatus> {
+        await until(() => changes.length > 0 && changes.at(-1)?.install?.state !== 'installing');
+
+        return changes.at(-1)!;
+    }
+
+    test('runs its own install line and has the CLI once the login PATH finds it, also in a folder the installer added', async () => {
+        environments.dispose();
+        setUp(insideAnswers('', { path: '/usr/bin', afterInstall: { path: '/usr/bin:/home/dev/.claude/bin', found: ' claude' } }));
+        environments.useAgents(agents());
+        await environments.bind('p1', 'docker/container');
+        changes = [];
         environments.onChange((status) => changes.push(status));
 
         expect(environments.install('p1', 'claude')).toMatchObject({ ready: true, install: { kind: 'claude', state: 'installing' } });
         expect(() => environments.install('p1', 'claude')).toThrow('already being installed');
-        await until(() => changes.length > 0 && changes.at(-1)?.install?.state !== 'installing');
+        const last = await installed();
 
-        const install = fake.spawned.find((spawn) => spawn.options.command.join(' ').includes('eval "$2"'))!;
-        expect(install.options.command.slice(-2)).toEqual(['/usr/bin', 'curl -fsSL https://claude.ai/install.sh | bash']);
-        expect(changes.at(-1)).toMatchObject({
+        expect(decodedEnv(installers()[0]!)).toContain("export PATH='/usr/bin'");
+        expect(last).toMatchObject({
             ready: true,
             clis: [
                 { kind: 'claude', installed: true },
                 { kind: 'grok', installed: false }
             ]
         });
-        expect(changes.at(-1)!.install).toBeUndefined();
-        expect(() => startChat(environments.ofProcess(chatLaunch(folder)))).not.toThrow();
+        expect(last.install).toBeUndefined();
+        startChat(environments.ofProcess(chatLaunch(folder)));
+        expect(decodedEnv(fake.spawned.at(-1)!)).toContain("export PATH='/usr/bin:/home/dev/.claude/bin'");
     });
 
-    test('says why an install failed, and keeps the CLI missing', async () => {
-        environments.dispose();
-        setUp((argv) => (argv.join(' ').includes('eval "$2"') ? { stdout: '', code: 1 } : insideAnswers('', { path: '/usr/bin' })(argv)));
-        environments.useAgents(agents());
-        await environments.bind('p1', 'docker/container');
-        const changes: EnvironmentStatus[] = [];
-        environments.onChange((status) => changes.push(status));
+    test('refuses a CLI it cannot install, with why', async () => {
+        await ready({ stdout: '' });
 
-        environments.install('p1', 'claude');
-        await until(() => changes.length > 0 && changes.at(-1)?.install?.state !== 'installing');
-
-        expect(changes.at(-1)).toMatchObject({ install: { kind: 'claude', state: 'failed' }, clis: [{ kind: 'claude', installed: false }, expect.anything()] });
-        expect(() => environments.install('p1', 'grok')).toThrow('no way to install Grok');
         expect(() => environments.install('p1', 'grok')).toThrow('gives no install line that runs on Linux');
         expect(() => environments.install('p1', 'nobody')).toThrow('Ruimte drives no CLI nobody');
+        state.value = 'stopped';
+        await environments.status('p1');
+        expect(() => environments.install('p1', 'claude')).toThrow('not ready');
+    });
+
+    test('says why it failed within what the wire carries, without the draws of a progress bar', async () => {
+        const bar = Array.from({ length: 2000 }, (_, i) => `${i} of 2000`).join('\r');
+        await ready({ stdout: '', stderr: `${bar}\n${'x'.repeat(6000)}\nno space left\n`, code: 1 });
+
+        environments.install('p1', 'claude');
+        const { install, clis } = await installed();
+
+        expect(install?.state).toBe('failed');
+        expect(install?.detail).toHaveLength(MAX_ENVIRONMENT_DETAIL);
+        expect(install?.detail).toEndWith('x no space left');
+        expect(clis?.[0]).toMatchObject({ kind: 'claude', installed: false });
+
+        await ready({ stdout: '', stderr: `${bar}\r\nno space left\r\n`, code: 1 });
+        environments.install('p1', 'claude');
+        expect((await installed()).install?.detail).toBe('The installer of Claude Code ended with 1: 1999 of 2000 no space left');
+    });
+
+    test('says what the installer said when it ended well without the CLI, as a pipe does whose curl failed', async () => {
+        await ready({ stdout: '', stderr: 'curl: (6) Could not resolve host: claude.ai\n' });
+
+        environments.install('p1', 'claude');
+
+        expect((await installed()).install).toEqual({
+            kind: 'claude',
+            state: 'failed',
+            detail: 'The installer ended, but claude is not on the PATH inside Docker: curl: (6) Could not resolve host: claude.ai'
+        });
+    });
+
+    test('is stopped inside when it takes too long, before it counts as failed', async () => {
+        await ready({ stdout: '', after: new Promise<void>(() => undefined) });
+        jest.useFakeTimers();
+        const from = fake.spawned.length;
+
+        environments.install('p1', 'claude');
+        jest.advanceTimersByTime(INSTALL_TIMEOUT_MS);
+        const last = await installed();
+
+        expect(stopsSince(from).map(([pidFile, mode]) => [pidFile, mode])).toEqual([[installers()[0]!.options.command.at(-5)!, 'stop']]);
+        expect(installers()[0]!.killed).toEqual(['SIGKILL']);
+        expect(last.install).toMatchObject({ state: 'failed', detail: 'The installer of Claude Code did not end within 10 minutes' });
+    });
+
+    test.each([
+        ['the project is bound again', () => environments.bind('p1', null)],
+        ['a person stops the environment', () => environments.control('p1', 'stop')],
+        ['the daemon ends', () => Promise.resolve(environments.dispose())]
+    ])('is stopped inside when %s', async (_when, act) => {
+        await ready({ stdout: '', after: new Promise<void>(() => undefined) });
+        const from = fake.spawned.length;
+
+        environments.install('p1', 'claude');
+        await act();
+        await until(() => installers()[0]!.killed.length > 0);
+
+        expect(stopsSince(from).map(([, mode]) => mode)).toEqual(['stop']);
+        expect(changes.at(-1)?.install?.state).not.toBe('failed');
+    });
+
+    test('one that ends after a restart leaves the install that runs since alone', async () => {
+        const first = Promise.withResolvers<void>();
+        await ready({ stdout: '', after: first.promise });
+        environments.install('p1', 'claude');
+        await environments.control('p1', 'restart');
+        environments.install('p1', 'claude');
+        const from = fake.spawned.length;
+
+        first.resolve();
+        await installed();
+
+        // Both ended, and only the second one looked for the CLIs and told how it went.
+        expect(installers()).toHaveLength(2);
+        expect(fake.spawned.slice(from).filter((spawn) => scriptOf(spawn.options.command).includes('ruimte-path='))).toHaveLength(1);
+        expect(changes.filter((status) => status.install?.state === 'failed')).toHaveLength(1);
+    });
+
+    test('gives the CLI to an environment that was made ready again while it ran', async () => {
+        const ended = Promise.withResolvers<void>();
+        const inside = { path: '/usr/bin', found: '' };
+        await ready({ stdout: '', after: ended.promise }, inside);
+        environments.install('p1', 'claude');
+        // The extension defines it again, so its placement is another one, made before the installer ended.
+        withProviders(provider(state, { instance: 2 }));
+        expect(await environments.status('p1')).toMatchObject({ install: { state: 'installing' }, clis: [{ installed: false }, expect.anything()] });
+
+        inside.found = ' claude';
+        ended.resolve();
+        const last = await installed();
+
+        expect(last).toMatchObject({ ready: true, clis: [{ kind: 'claude', installed: true }, expect.anything()] });
+        expect(last.install).toBeUndefined();
     });
 });
 

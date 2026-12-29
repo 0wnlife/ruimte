@@ -20,7 +20,7 @@ export interface EnvironmentTarget {
 }
 
 /* One agent CLI Ruimte drives, as its provider describes it. */
-export interface EnvironmentCli {
+export interface AgentCli {
     kind: string;
     title: string;
     // The name its launches start it by, looked for on the PATH inside.
@@ -32,7 +32,7 @@ export interface EnvironmentCli {
 
 /* The agent CLIs and their accounts, known once the providers are; the environments are made before them. */
 export interface EnvironmentAgents {
-    clis(): readonly EnvironmentCli[];
+    clis(): readonly AgentCli[];
     // Every account's config folder on this machine, the default accounts' included, with the kind of CLI it is for.
     accountFolders(): readonly { kind: string; folder: string }[];
 }

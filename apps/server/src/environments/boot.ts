@@ -164,10 +164,30 @@ export function pidFileOf(id: string): string {
 }
 
 /*
+ * Prints two lines: the PATH a login shell of the user inside has, with `~/.local/bin`, where a CLI's own installer puts
+ * it, behind it; and which of the CLIs in `$@` that PATH finds.
+ */
+const FIND_CLIS = [
+    'ruimte_shell=${SHELL:-$(getent passwd "$(id -un)" 2>/dev/null | cut -d: -f7)}',
+    'ruimte_shell=${ruimte_shell:-/bin/sh}',
+    // A login shell may print a banner, so the PATH comes on a line of its own that is looked for. The pattern opens
+    // with `(`: bash 3.2, macOS's `sh`, ends a command substitution at a bare `pattern)` and fails the whole script.
+    'login_path=$("$ruimte_shell" -l -c \'printf "\\nruimte-path=%s\\n" "$PATH"\' </dev/null 2>/dev/null | while IFS= read -r line; do case $line in (ruimte-path=*) printf %s "${line#ruimte-path=}" ;; esac; done)',
+    'login_path=${login_path:-$PATH}',
+    'case ":$login_path:" in *":$HOME/.local/bin:"*) ;; *) login_path="$login_path:$HOME/.local/bin" ;; esac',
+    'printf "%s\\n" "$login_path"',
+    "found=''",
+    'for cli in "$@"; do (PATH=$login_path; command -v "$cli") >/dev/null 2>&1 && found="$found $cli"; done',
+    'printf "%s\\n" "$found"'
+];
+
+/* What `FIND_CLIS` prints, on its own, as `sh -c FIND_CLIS_SCRIPT ruimte [cli executable...]`: an install may have changed both. */
+export const FIND_CLIS_SCRIPT = [...FIND_CLIS, 'exit 0'].join('\n');
+
+/*
  * Run once an environment runs, as `sh -c PREPARE_SCRIPT ruimte <relay|host> [cli executable...]`. It prints five lines:
- * the home folder; what Ruimte needs there and does not find; the PATH a login shell of the user inside has, with
- * `~/.local/bin`, where a CLI's own installer puts it, behind it; which of the CLIs that PATH finds; and which network
- * it runs in (`networkOf`). `$1` is `relay` when Ruimte has to reach the machine through a JavaScript runtime inside.
+ * the home folder; what Ruimte needs there and does not find; the two of `FIND_CLIS`; and which network it runs in
+ * (`networkOf`). `$1` is `relay` when Ruimte has to reach the machine through a JavaScript runtime inside.
  *
  * The network is the kernel's boot id with the network namespace, or with the host name where the namespace cannot be
  * read, so two placements that reach one container through different execs know they share its loopback. Without a
@@ -181,17 +201,7 @@ export const PREPARE_SCRIPT = [
     'command -v curl >/dev/null 2>&1 || missing="$missing curl"',
     'printf "%s\\n" "$missing"',
     'shift',
-    'ruimte_shell=${SHELL:-$(getent passwd "$(id -un)" 2>/dev/null | cut -d: -f7)}',
-    'ruimte_shell=${ruimte_shell:-/bin/sh}',
-    // A login shell may print a banner, so the PATH comes on a line of its own that is looked for. The pattern opens
-    // with `(`: bash 3.2, macOS's `sh`, ends a command substitution at a bare `pattern)` and fails the whole script.
-    'login_path=$("$ruimte_shell" -l -c \'printf "\\nruimte-path=%s\\n" "$PATH"\' </dev/null 2>/dev/null | while IFS= read -r line; do case $line in (ruimte-path=*) printf %s "${line#ruimte-path=}" ;; esac; done)',
-    'login_path=${login_path:-$PATH}',
-    'case ":$login_path:" in *":$HOME/.local/bin:"*) ;; *) login_path="$login_path:$HOME/.local/bin" ;; esac',
-    'printf "%s\\n" "$login_path"',
-    "found=''",
-    'for cli in "$@"; do (PATH=$login_path; command -v "$cli") >/dev/null 2>&1 && found="$found $cli"; done',
-    'printf "%s\\n" "$found"',
+    ...FIND_CLIS,
     'ruimte_boot=$(cat /proc/sys/kernel/random/boot_id 2>/dev/null)',
     'ruimte_net=$(readlink /proc/self/ns/net 2>/dev/null)',
     '[ -z "$ruimte_net" ] && ruimte_name=$(uname -n 2>/dev/null) && [ -n "$ruimte_name" ] && ruimte_net="uts:$ruimte_name"',
@@ -199,25 +209,23 @@ export const PREPARE_SCRIPT = [
     'exit 0'
 ].join('\n');
 
-/* Which of the CLIs, `sh -c FIND_CLIS_SCRIPT ruimte <login PATH> [cli executable...]`, that PATH finds now, as one line. */
-export const FIND_CLIS_SCRIPT = [
-    'login_path=${1:-$PATH}; shift',
-    "found=''",
-    'for cli in "$@"; do (PATH=$login_path; command -v "$cli") >/dev/null 2>&1 && found="$found $cli"; done',
-    'printf "%s" "$found"'
-].join('\n');
+/* What `FIND_CLIS_SCRIPT` printed. */
+export function foundClisOf(printed: string): { path: string; found: string[] } {
+    const [path = '', found = ''] = printed.split('\n');
 
-/* A CLI's install line, run by `sh -c INSTALL_SCRIPT ruimte <login PATH> <line>` with the PATH a person's shell inside has. */
-export const INSTALL_SCRIPT = 'PATH=${1:-$PATH}; export PATH; eval "$2"';
+    return { path: path.trim(), found: words(found) };
+}
+
+function words(line: string): string[] {
+    return line
+        .trim()
+        .split(/\s+/)
+        .filter((word) => word !== '');
+}
 
 /* What `PREPARE_SCRIPT` printed, line by line; a line it did not print reads as empty, and an empty network as none. */
 export function preparedOf(printed: string): { home: string; missing: string[]; path: string; found: string[]; network: string | null } {
     const [home = '', missing = '', path = '', found = '', network = ''] = printed.split('\n');
-    const words = (line: string) =>
-        line
-            .trim()
-            .split(/\s+/)
-            .filter((word) => word !== '');
 
     return { home: home.trim(), missing: words(missing), path: path.trim(), found: words(found), network: network.trim() === '' ? null : network.trim() };
 }
