@@ -268,7 +268,7 @@ describe('a project that lives in an environment', () => {
         projects.useFiles(source);
 
         fill();
-        const { summary } = await projects.openProject({ folder: PATH, location: LOCATION }, 'c1');
+        const { summary } = await projects.openProject({ folder: PATH, location: LOCATION });
         await settle();
         expect(left()).toEqual([false, true, false, true]);
 
