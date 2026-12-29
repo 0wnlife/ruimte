@@ -2122,13 +2122,13 @@ export class LanguageHost {
                 }
                 return text === null ? null : { text, version: null, open: false };
             },
-            exists: (uri) => this.askOfPath(project, uri, (path) => project.files.exists(path)),
-            isFolder: (uri) => this.askOfPath(project, uri, (path) => project.files.isFolder(path))
+            exists: (uri) => this.askOfPath(uri, (path) => project.files.exists(path)),
+            isFolder: (uri) => this.askOfPath(uri, (path) => project.files.isFolder(path))
         };
     }
 
     /* What `ask` says of the file a uri names, after the line a file read stops at; false for a uri that names no file. */
-    private async askOfPath(project: ProjectLanguage, uri: string, ask: (path: string) => Promise<boolean>): Promise<boolean> {
+    private async askOfPath(uri: string, ask: (path: string) => Promise<boolean>): Promise<boolean> {
         const path = fileUriToPath(uri);
         if (path === null) {
             return false;

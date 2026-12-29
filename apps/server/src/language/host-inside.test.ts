@@ -15,7 +15,7 @@ import { nativeProgramFile, nativeStubsOf } from './native.ts';
 import type { ProjectSqlSettings } from './profiles.ts';
 import type { LanguageProcessSpec } from './runtime.ts';
 import { STABLE_AFTER_MS } from './server.ts';
-import { fakeStubScripts, FULL_CAPABILITIES, fakeSpawner, settle, type FakeSpawner } from './test-fakes.ts';
+import { fakeStubScripts, fakeSpawner, settle, type FakeSpawner } from './test-fakes.ts';
 import { WorktreeBuildChoices } from './worktree-build.ts';
 
 /* Where the environment shows the project's folder. */
