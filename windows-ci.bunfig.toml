@@ -50,6 +50,7 @@ pathIgnorePatterns = [
     "apps/server/src/tasks/tasks.test.ts",
     "apps/server/src/usage/agent-sessions.test.ts",
     "apps/server/src/voice/voice-daemon.test.ts",
+    "apps/server/src/wiring/agent-talk.test.ts",
     "apps/server/src/wiring/chat-move.test.ts",
     "apps/server/src/wiring/chat-title.test.ts",
     "apps/server/src/wiring/projects.test.ts",
