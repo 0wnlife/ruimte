@@ -68,7 +68,7 @@ export function deviceToolCaller(
             read: async () => trialContent(booted()),
             machineOfNode: () => null
         },
-        untrusted: { node: () => false, inFolder: () => false, fromPeer: () => false },
+        untrusted: { node: () => false, inFolder: () => false, follow: async () => {}, fromPeer: () => false },
         devices: driver
     } as unknown as AgentHost;
 

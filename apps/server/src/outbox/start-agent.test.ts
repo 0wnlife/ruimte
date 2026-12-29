@@ -187,7 +187,7 @@ async function boot(): Promise<Daemon> {
             accounts: () => []
         }),
         lineage,
-        untrusted: { node: () => false, inFolder: () => false, fromPeer: () => false },
+        untrusted: { node: () => false, inFolder: () => false, follow: async () => {}, fromPeer: () => false },
         machine: { agentsDeleteAnyView: false, nodeSize: (kind) => NODE_SIZE[kind] },
         endSession: unused,
         messages: { alert: () => undefined, notify: unused },

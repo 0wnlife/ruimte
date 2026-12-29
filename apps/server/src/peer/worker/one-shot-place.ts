@@ -20,7 +20,7 @@ export class OneShotPlace {
      * `place` is where the folder lies (`PlacedFolder.place`). A one-shot CLI runs on the machine, and a folder inside an
      * environment is no folder here: the same path on the machine is another one, whose hooks are nobody's choice.
      */
-    async cwdFor(folder: string, place: string | null = null): Promise<string> {
+    async cwdFor(folder: string, place: string | null): Promise<string> {
         if (place === null && !this.untrusted.inFolder(folder, place)) {
             return folder;
         }

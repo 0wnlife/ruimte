@@ -4,8 +4,10 @@ import { ManualClock } from '@adecore/agents/testing';
 import { emptyCanvasView } from '@ruimte/contracts';
 import { resolveMachine } from '../agent-calls/remote-agent.ts';
 import { MachineHome } from '../disk/machine-home.ts';
+import { instanceKey } from '../disk/place-key.ts';
 import { Checkpoints } from '../git/checkpoints.ts';
 import { Worktrees } from '../git/worktrees.ts';
+import type { ProjectStore } from '../projects/project-store.ts';
 import { placeInside } from '../testing/fake-instance.ts';
 import { FakeProjectFs } from '../testing/fake-project-fs.ts';
 import { gitArgs, scriptedGit } from '../testing/scripted-git.ts';
@@ -21,12 +23,14 @@ let projectId: string;
 let folder: string;
 /* What is inside: the project's folder, with a git that knows no repository there. */
 let guest: FakeProjectFs;
+let store: ProjectStore;
 
 beforeAll(async () => {
     const canvas = emptyCanvasView('main', 'Main');
     canvas.nodes = [{ id: 'asker', kind: 'chat', x: 0, y: 0, w: 400, h: 300, title: 'Asker', provider: 'claude' }];
     const released = await releasedProject('ruimte-located-refusals-', { name: 'repo', color: '#123456', views: [canvas] });
     root = released.root;
+    store = released.store;
     projectId = released.projectId;
     folder = released.folder;
     // As the registry says of a project inside; the folder of the same path stays on the machine.
@@ -120,5 +124,18 @@ describe('git of a project inside an environment', () => {
         });
 
         expect(ran).toContain('worktree');
+    });
+});
+
+describe('an agent inside an environment', () => {
+    test('opens no terminal agent in a folder another machine sent, nor through a link to it', async () => {
+        guest.seed({ [`${folder}/sent/AGENTS.md`]: 'theirs', [`${folder}/shortcut/AGENTS.md`]: 'theirs' });
+        const realpath = guest.realpath.bind(guest);
+        spyOn(guest, 'realpath').mockImplementation((path) => realpath(path.replace(/\/shortcut$/, '/sent')));
+        await store.peers.untrustFolder(`${folder}/sent`, 'task', instanceKey('dev/box', 'one'));
+
+        for (const cwd of ['sent', 'shortcut']) {
+            expect((await invokeTool(daemon, 'asker', 'agent_start', { cli: 'claude', terminal: true, cwd }))[0]).toStartWith('refused\tuntrusted-folder\t');
+        }
     });
 });

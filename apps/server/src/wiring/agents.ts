@@ -24,6 +24,7 @@ import { storedPlace } from '../disk/fs-place.ts';
 import type { MachineHome } from '../disk/machine-home.ts';
 import type { EndpointIdentity } from '../endpoint-id.ts';
 import type { Environments } from '../environments/environments.ts';
+import type { PlacedStart } from '../environments/place-resolver.ts';
 import type { Checkpoints } from '../git/checkpoints.ts';
 import { fileChange } from '../git/diff.ts';
 import { currentGit } from '../git/executor.ts';
@@ -43,7 +44,7 @@ import { standsOffCanvas } from '../projects/project-index.ts';
 import { ProjectProposals } from '../projects/project-proposals.ts';
 import { referenced } from '../projects/references.ts';
 import { scratchFolderOf } from '../projects/scratch-folder.ts';
-import { placeOfLocation, UntrustedFolders } from '../projects/untrusted.ts';
+import { placeOfLocation, UntrustedFolders, type NodeHome } from '../projects/untrusted.ts';
 import { defaultClaudeMemoryFolder } from '../providers/claude-memory.ts';
 import { personShell } from '../pty/pty.ts';
 import { routineReport } from '../routines/routine-report.ts';
@@ -233,15 +234,23 @@ export async function wireAgents({
                 : { folder, fs: () => environments.files.fsFor(projectId), worktreeRootOf: environments.files.worktreeRootOf };
         }
     });
+    const homeOf = (nodeId: string): NodeHome | null => {
+        const owner = environments.ownerOf(nodeId);
+
+        return owner.kind === 'project' ? { place: placeOfLocation(environments.locationOf(owner.projectId)) } : null;
+    };
     const untrusted = new UntrustedFolders({
         lineage,
         folders: () => later.projects().store.peers.worktreeFolders(),
         cwdOf: (nodeId) => chats.get(nodeId)?.info.cwd ?? sessions.get(nodeId)?.cwd ?? null,
-        placeOf: (nodeId) => {
-            const projectId = projectOf(nodeId);
-            return placeOfLocation(projectId === null ? null : environments.locationOf(projectId));
-        }
+        homeOf
     });
+    /* A cwd inside may lead through a link to a folder another machine sent, which only that environment's files can tell. */
+    const followInside = async (lookup: { kind: string }, { owner, cwd }: PlacedStart): Promise<void> => {
+        if (lookup.kind === 'inside' && owner.kind === 'project') {
+            await untrusted.follow(cwd, environments.files.fsFor(owner.projectId));
+        }
+    };
     // Loose chats have nothing in common to remember, and work of another machine stays out of the person's own memory.
     const memoryFolder = (nodeId: string): string | undefined => {
         const folder = identity.shareClaudeMemory ? folderOf(nodeId) : null;
@@ -284,7 +293,15 @@ export async function wireAgents({
         agents: new AgentStore(config.home),
         hookUrl: runtime.hookUrl,
         contextUrl: runtime.contextUrl,
-        environments,
+        environments: {
+            ownerOf: (nodeId, named) => environments.ownerOf(nodeId, named),
+            placeTerminal: async (start) => {
+                const placed = await environments.placeTerminal(start);
+                await followInside(placed, start);
+
+                return placed;
+            }
+        },
         contextFor: (sessionId) => context.list(sessionId),
         // Only a chat starts with a brief, which a routine run gives; a terminal hears the prompt alone.
         firstPrompt: async (sessionId) => (await prompts.take(sessionId))?.prompt ?? null,
@@ -436,7 +453,12 @@ export async function wireAgents({
             // A skill Ruimte ships reads as its title, so a chat started with `$ruimte-design` is not named after Ruimte.
             const input = { ...base, prompt: withSkillTitlesRead(base.prompt, RUIMTE_SKILLS), answer: withSkillTitlesRead(base.answer, RUIMTE_SKILLS) };
 
-            return await textModels.title(input, async () => seams.nameChat(providers.providers, provider, { ...input, cwd: await oneShot.cwdFor(input.cwd) }));
+            return await textModels.title(input, async () =>
+                seams.nameChat(providers.providers, provider, {
+                    ...input,
+                    cwd: await oneShot.cwdFor(input.cwd, chatId === null ? null : (homeOf(chatId)?.place ?? null))
+                })
+            );
         },
         onInterruptedRun: outboxLink.onInterruptedRun,
         lostWork: (chatId, lost) => outboxLink.oweLostWork(chatId, lost, tasks.openFor(chatId) !== undefined),
@@ -477,7 +499,8 @@ export async function wireAgents({
             // A chat in a bound project waits here for its environment, which its synchronous start cannot.
             checkCwd: async (chatId, cwd) => {
                 await bounds.checkCwd(chatId, cwd);
-                await environments.place({ owner: environments.ownerOf(chatId), cwd });
+                const start = { owner: environments.ownerOf(chatId), cwd };
+                await followInside(await environments.place(start), start);
             },
             projectFolder: folderOf,
             holdsProject: async (chatId, clientId) => {

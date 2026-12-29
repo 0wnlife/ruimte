@@ -64,7 +64,7 @@ function hostWith(backends: RecordingBackend[]): AgentHost {
             machineOfNode: (nodeId: string) => (bound.has(nodeId) ? 'machine-b' : null)
         },
         checkouts: { paths: async () => [] },
-        untrusted: { node: () => false, inFolder: () => false, fromPeer: () => false },
+        untrusted: { node: () => false, inFolder: () => false, follow: async () => {}, fromPeer: () => false },
         devices: driverWith(backends)
     } as unknown as AgentHost;
 }
@@ -154,7 +154,10 @@ describe('device tools', () => {
         } as AgentHost;
         expect((await run('device_shot', { device: 'phone-1' }))[0]).toStartWith('refused\tpeer-no-device\t');
 
-        host = { ...hostWith([backend]), untrusted: { node: () => true, inFolder: () => false, fromPeer: (id: string) => id === 'chat-1' } } as AgentHost;
+        host = {
+            ...hostWith([backend]),
+            untrusted: { node: () => true, inFolder: () => false, follow: async () => {}, fromPeer: (id: string) => id === 'chat-1' }
+        } as AgentHost;
         expect((await run('device_state', { device: 'phone-1' }))[0]).toStartWith('refused\tpeer-no-device\t');
         expect(backend.actions).toEqual([]);
     });
