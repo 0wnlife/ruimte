@@ -49,8 +49,7 @@ export class InsideWorktreeRoots {
      * nothing, so the next time asks again. `home` is that user's home inside.
      */
     async decide(place: string, paths: readonly string[], home: string, probe: (args: string[]) => Promise<string>): Promise<void> {
-        const known = this.roots[place] ?? {};
-        const undecided = [...new Set(paths.map((path) => posix.resolve(path)))].filter((folder) => known[folder] === undefined);
+        const undecided = [...new Set(paths.map((path) => posix.resolve(path)))].filter((folder) => this.roots[place]?.[folder] === undefined);
 
         if (undecided.length === 0) {
             return;
@@ -63,7 +62,8 @@ export class InsideWorktreeRoots {
         }
 
         const answers = printed.split('\n').map((line) => line.trim());
-        const decided: Record<string, string> = { ...known };
+        // Read after the probe: another project of the instance may have been decided while it ran.
+        const decided: Record<string, string> = { ...this.roots[place] };
         let changed = false;
 
         undecided.forEach((folder, i) => {
@@ -71,11 +71,11 @@ export class InsideWorktreeRoots {
             let root: string | null = null;
 
             if (answer === 'holds' || answer === 'writable') {
-                root = insideWorktreeRoot(folder);
+                root = freeRoot(insideWorktreeRoot(folder), folder, Object.values(decided));
             } else if (answer === 'refused' && home.startsWith('/')) {
-                root = homeRoot(folder, home, Object.values(decided));
+                root = freeRoot(posix.join(posix.resolve(home), 'worktree', posix.basename(folder) || 'root'), folder, Object.values(decided));
             }
-            if (root !== null) {
+            if (root !== null && decided[folder] === undefined) {
                 decided[folder] = root;
                 changed = true;
             }
@@ -88,10 +88,8 @@ export class InsideWorktreeRoots {
     }
 }
 
-/* `<home>/worktree/<name>`, with the folder's hash after the name when another folder of that name already went there. */
-function homeRoot(folder: string, home: string, taken: readonly string[]): string {
-    const root = posix.join(posix.resolve(home), 'worktree', posix.basename(folder) || 'root');
-
+/* The root as asked, with the folder's hash after its name when another folder's worktrees already go there. */
+function freeRoot(root: string, folder: string, taken: readonly string[]): string {
     if (!taken.includes(root)) {
         return root;
     }

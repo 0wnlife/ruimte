@@ -64,6 +64,29 @@ describe('where the worktrees of a folder inside go', () => {
         expect(roots.rootOf(PLACE, '/workspaces/app')).toBe('/workspaces/worktree/app');
     });
 
+    test('never go beside a folder of the home where another folder already keeps its own', async () => {
+        const roots = new InsideWorktreeRoots();
+
+        await roots.decide(PLACE, ['/srv/app'], '/home/node', probeOf({ '/srv/app': 'refused' }).probe);
+        await roots.decide(PLACE, ['/home/node/app'], '/home/node', probeOf({ '/home/node/app': 'holds' }).probe);
+
+        expect(roots.rootOf(PLACE, '/srv/app')).toBe('/home/node/worktree/app');
+        expect(roots.rootOf(PLACE, '/home/node/app')).toMatch(/^\/home\/node\/worktree\/app-[0-9a-f]{8}$/);
+    });
+
+    test('keep both decisions of two projects asked about at once', async () => {
+        const roots = new InsideWorktreeRoots();
+        const first = Promise.withResolvers<string>();
+        const deciding = roots.decide(PLACE, ['/workspaces/app'], '/home/node', () => first.promise);
+
+        await roots.decide(PLACE, ['/workspaces/web'], '/home/node', probeOf({ '/workspaces/web': 'refused' }).probe);
+        first.resolve('refused\n');
+        await deciding;
+
+        expect(roots.rootOf(PLACE, '/workspaces/app')).toBe('/home/node/worktree/app');
+        expect(roots.rootOf(PLACE, '/workspaces/web')).toBe('/home/node/worktree/web');
+    });
+
     test('decide nothing for a folder that is missing, a probe that fails or an answer not understood', async () => {
         const roots = new InsideWorktreeRoots();
 
