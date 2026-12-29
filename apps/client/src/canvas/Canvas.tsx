@@ -49,7 +49,7 @@ import { SelectionBar } from '@/extensions/SlotSurfaces';
 import { pinScroll } from '@/layout/pin-scroll';
 import { frameOf } from '@/main-canvas/frames';
 import { contentOfEditor } from '@/main-canvas/members';
-import { showFileOnCanvas } from '@/project/views';
+import { showFileOnCanvas } from '@/project/on-canvas';
 import { cameraLocksOf, isNodeActive, maximizedNodeOf, useCanvas, useCanvasCamera, useCanvasStore, type CanvasState } from '@/state/canvas';
 import { useEndpointId } from '@/state/current-endpoint';
 import { canLink } from '@/state/edge-lines';

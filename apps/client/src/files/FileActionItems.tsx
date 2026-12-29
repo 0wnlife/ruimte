@@ -9,7 +9,7 @@ import { SlotMenuItems } from '@/extensions/SlotSurfaces';
 import { localFileUrl } from '@/files/file-url';
 import { FileCopyRow } from '@/files/FileCopyRow';
 import { basenameOf } from '@/paths/file-path';
-import { showFileOnCanvas } from '@/project/views';
+import { showFileOnCanvas } from '@/project/on-canvas';
 import { hasActiveCanvas, useDocument } from '@/state/document';
 import { useProject } from '@/state/project';
 import { fileManagerName, useServer } from '@/state/server';

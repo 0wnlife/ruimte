@@ -5,7 +5,7 @@ import { base64Of } from '@/base64';
 import { captureFileName } from '@/capture/capture-file';
 import { recordingKey, useDevices } from '@/clients/devices/state';
 import { downloadBlob } from '@/download';
-import { createOnCanvas } from '@/project/views';
+import { createOnCanvas } from '@/project/on-canvas';
 import { isConnectionError } from '@/transport-api/transport';
 import { machineAnswers } from '@/transport/features';
 import { readMachineFile } from '@/transport/machine-url';
