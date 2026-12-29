@@ -1,7 +1,8 @@
-import { lstat, readdir, rm, stat } from 'node:fs/promises';
-import { basename, dirname, isAbsolute, resolve } from 'node:path';
 import type { GitActionPhase, GitCloneResult } from '@ruimte/contracts';
-import { gitOnMachine } from './executor.ts';
+import { orAbsent } from '../disk/fs-error.ts';
+import { errorText } from '../error-text.ts';
+import { currentGit, gitOnMachine, gitPaths } from './executor.ts';
+import { removeRepoTree, repoKind } from './repo-files.ts';
 import { GitError, streamCommand } from './run.ts';
 
 /*
@@ -29,14 +30,28 @@ interface CloneOptions {
 }
 
 async function emptyOrAbsent(path: string): Promise<'absent' | 'empty' | 'taken'> {
-    const found = await lstat(path).catch(() => null);
-    if (found === null) {
+    const kind = await repoKind(path, false);
+    if (kind === null) {
         return 'absent';
     }
-    if (!found.isDirectory()) {
+    if (kind !== 'directory') {
         return 'taken';
     }
-    return (await readdir(path)).length === 0 ? 'empty' : 'taken';
+    return (await currentGit().fs.names(path, { whole: true })).length === 0 ? 'empty' : 'taken';
+}
+
+/*
+ * Takes back what a clone left, through the file system git ran on: a program inside an environment may have put a link in
+ * the place of the folder, or of one above it, that leads elsewhere on the machine.
+ */
+async function takeBack(path: string, before: 'absent' | 'empty'): Promise<void> {
+    if (before === 'absent') {
+        await removeRepoTree(path);
+    } else if ((await repoKind(path, false)) === 'directory') {
+        const names = (await orAbsent(currentGit().fs.names(path, { whole: true }))) ?? [];
+
+        await Promise.all(names.map(({ name }) => removeRepoTree(gitPaths().join(path, name))));
+    }
 }
 
 /*
@@ -50,12 +65,13 @@ export async function cloneRepository(options: CloneOptions): Promise<GitCloneRe
     if (!isRemoteUrl(url)) {
         throw new GitError('clone-refused', 'Only an HTTPS, SSH or git URL of a remote can be cloned');
     }
+    const { basename, dirname, isAbsolute, resolve } = gitPaths();
     if (!isAbsolute(options.path)) {
         throw new GitError('clone-refused', 'The folder to clone into must be an absolute path');
     }
     const path = resolve(options.path);
     const parent = dirname(path);
-    if ((await stat(parent).catch(() => null))?.isDirectory() !== true) {
+    if ((await repoKind(parent)) !== 'directory') {
         throw new GitError('folder-missing', `${parent} is not a folder on this machine`);
     }
     const before = await emptyOrAbsent(path);
@@ -75,12 +91,11 @@ export async function cloneRepository(options: CloneOptions): Promise<GitCloneRe
     });
     const output = `${result.stdout}${result.stderr}`.trim();
     if (result.code !== 0 || job.canceled) {
-        if (before === 'absent') {
-            await rm(path, { recursive: true, force: true });
-        } else {
-            await Promise.all((await readdir(path).catch(() => [])).map((name) => rm(resolve(path, name), { recursive: true, force: true })));
-        }
-        const message = job.canceled ? 'The clone was canceled.' : output.split('\n').findLast((line) => line.trim() !== '') || 'git clone failed';
+        const reason = job.canceled ? 'The clone was canceled.' : output.split('\n').findLast((line) => line.trim() !== '') || 'git clone failed';
+        const message = await takeBack(path, before).then(
+            () => reason,
+            (e: unknown) => `${reason} (what it left at ${path} could not be removed: ${errorText(e)})`
+        );
         onProgress('failed', message);
         throw new GitError('git-failed', message);
     }
