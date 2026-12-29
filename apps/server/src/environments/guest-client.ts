@@ -14,6 +14,7 @@ import {
     type ProjectFs,
     type RunOptions,
     type RunResult,
+    type ShownFolder,
     type SpawnOptions,
     type SpawnResult,
     type Unwatch,
@@ -89,6 +90,10 @@ export class GuestFs implements ProjectFs {
 
     fromProgram(path: string): string {
         return path;
+    }
+
+    machineFoldersIn(): readonly ShownFolder[] {
+        return [];
     }
 
     stat(path: string): Promise<FsStat> {

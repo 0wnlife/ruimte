@@ -1,7 +1,8 @@
 import { posix, sep, win32 } from 'node:path';
 import { insideOnlyFrom, insideOwnerOf, readInsideOnly } from '../disk/inside-path.ts';
-import { isSegment, type PathFlavor } from '../disk/paths.ts';
+import { isBelow, isSegment, type PathFlavor } from '../disk/paths.ts';
 import type { PlaceKey } from '../disk/place-key.ts';
+import type { ShownFolder } from '../disk/project-fs.ts';
 import { hostPath, insidePath, type Mount } from './boot.ts';
 
 /* The machine's own flavor, since every path a project goes by here is the machine's. */
@@ -31,6 +32,13 @@ export class PathMap {
         }
 
         return insidePath(path, this.mounts);
+    }
+
+    /* The folders of the machine shown below a path inside. */
+    shownIn(inside: string): ShownFolder[] {
+        return this.mounts
+            .filter((mount) => isBelow(posix, inside, mount.inside))
+            .map((mount) => ({ at: posix.relative(inside, mount.inside), folder: mount.host }));
     }
 
     /* How an absolute path inside goes by here; null for one with a name this machine cannot spell. */

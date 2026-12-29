@@ -19,5 +19,7 @@ test('a folder with a name this machine cannot spell is not one without a worktr
     guest.names = async (dir) => [...(await naming(dir)), ...(dir.endsWith('/feature') ? [{ name: `a${sep}b`, kind: 'directory' as const }] : [])];
 
     expect(await holdsWorktree(fs, at(ROOT), at(`${ROOT}/plain`))).toBe(false);
-    await expect(holdsWorktree(fs, at(ROOT), at(`${ROOT}/feature`))).rejects.toThrow('a name this machine cannot spell');
+    await expect(holdsWorktree(fs, at(ROOT), at(`${ROOT}/feature`))).rejects.toThrow(
+        'a name this machine cannot spell, so nothing is done with the folder from here'
+    );
 });

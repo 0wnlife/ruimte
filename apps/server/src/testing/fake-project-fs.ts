@@ -17,6 +17,7 @@ import {
     type ProjectFs,
     type RunOptions,
     type RunResult,
+    type ShownFolder,
     type SpawnOptions,
     type SpawnResult,
     type Unwatch,
@@ -127,6 +128,10 @@ export class FakeProjectFs implements ProjectFs {
 
     fromProgram(path: string): string {
         return path;
+    }
+
+    machineFoldersIn(): readonly ShownFolder[] {
+        return [];
     }
 
     async stat(path: string): Promise<FsStat> {
