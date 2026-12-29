@@ -197,10 +197,12 @@ export function useWorktreeSets(transport: Transport | null, endpointId: string,
  * The worktree a node works in, read from the one list of its project's repository. A node without
  * a folder of its own, or in the project folder itself, asks for nothing.
  */
-export function useWorktreeOf(cwd: string | undefined): Worktree | null {
+/* `within` is the folder of another project of the machine a node runs in, whose worktrees are its own; absent is the open project's. */
+export function useWorktreeOf(cwd: string | undefined, within?: string): Worktree | null {
     const connection = useOptionalConnection();
     const endpointId = useEndpointId();
-    const folder = useProject((s) => s.current?.folder ?? null);
+    const projectFolder = useProject((s) => s.current?.folder ?? null);
+    const folder = within ?? projectFolder;
     const wanted = cwd !== undefined && folder !== null && cwd !== folder;
     const worktrees = useWorktrees(wanted ? (connection?.transport ?? null) : null, endpointId, wanted ? folder : null);
     return wanted ? worktreeOfPath(worktrees, cwd) : null;

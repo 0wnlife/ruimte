@@ -299,6 +299,18 @@ describe('splitContent', () => {
     });
 });
 
+describe('the project a node runs in', () => {
+    test('is written to neither file and not believed when a file names it', () => {
+        const runsIn = { projectId: 'q', name: 'Other', folder: '/work/other' };
+        const split = splitContent(content([canvas('shared', [node('n1', { runsIn })]), canvas('own', [node('n2', { runsIn })])]), ['shared'], 1);
+        expect(JSON.stringify(split.shared)).not.toContain('runsIn');
+        expect(JSON.stringify(split.private)).not.toContain('runsIn');
+        const file = { ...EMPTY_PRIVATE_FILE, order: ['shared', 'own'], views: [canvas('own', [node('n2', { runsIn })])] };
+        const shared = sharedFileOf([canvas('shared', [node('n1', { runsIn })])]);
+        expect(JSON.stringify(mergeFiles(shared, file, fallback).content)).not.toContain('runsIn');
+    });
+});
+
 describe('the machine a node runs on', () => {
     test('is written to neither file, whether the canvas travels or stays', () => {
         const views = [canvas('shared', [node('n1', { machine: 'B' })]), canvas('own', [node('n2', { machine: 'B' })]), chatView('c1', { machine: 'B' })];

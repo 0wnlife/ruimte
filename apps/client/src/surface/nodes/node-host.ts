@@ -54,7 +54,8 @@ function hostOfNode(node: ProjectNode): NodeHost {
         kind: node.kind === 'design' ? 'chat' : node.kind,
         title: node.title,
         titleSource: node.titleSource,
-        cwd: node.cwd,
+        // A node that runs in another project of the machine starts in that project's folder unless it names its own.
+        cwd: node.cwd ?? node.runsIn?.folder,
         command: node.command,
         resume: node.resume,
         provider: node.provider,

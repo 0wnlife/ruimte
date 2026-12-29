@@ -82,7 +82,12 @@ export async function oneWrite<Call extends AgentCall, T>(call: Call, run: (writ
 
                     const mutation = await apply(current, context);
 
-                    if (mutation.overlayFields !== undefined || mutation.bindMachines !== undefined || mutation.landed !== undefined) {
+                    if (
+                        mutation.overlayFields !== undefined ||
+                        mutation.bindMachines !== undefined ||
+                        mutation.bindProjects !== undefined ||
+                        mutation.landed !== undefined
+                    ) {
                         throw new Error('A write of several actions carries only content');
                     }
 

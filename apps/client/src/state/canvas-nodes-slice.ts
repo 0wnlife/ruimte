@@ -161,7 +161,8 @@ export function createCanvasNodesSlice(
                 url: options.url,
                 ...(options.browserOwner ? { browserOwner: options.browserOwner } : {}),
                 device: options.device,
-                cwd: options.cwd ?? host?.worktree?.path,
+                // The worktree of a group is a checkout of this project, so a node that runs in another one takes none.
+                cwd: options.cwd ?? (options.runsIn === undefined ? host?.worktree?.path : undefined),
                 command: options.command,
                 resume: options.resume,
                 provider: options.provider,
@@ -171,6 +172,7 @@ export function createCanvasNodesSlice(
                 viewId: options.viewId,
                 path: options.path,
                 ...(options.machine === undefined ? {} : { machine: options.machine }),
+                ...(options.runsIn === undefined ? {} : { runsIn: options.runsIn }),
                 ...(options.artifact === undefined ? {} : { artifact: options.artifact }),
                 ...(options.routine === undefined ? {} : { routine: options.routine })
             };

@@ -34,6 +34,7 @@ import { NodeFrame } from '@/canvas/NodeFrame';
 import { useZoomVariable } from '@/canvas/on-screen';
 import { notePointer } from '@/canvas/pointer';
 import { PortHints } from '@/canvas/PortHints';
+import { ProjectFrames } from '@/canvas/ProjectFrames';
 import { resizedRect } from '@/canvas/resize';
 import { ResizeHandles } from '@/canvas/ResizeHandles';
 import { useCanvasStacking } from '@/canvas/stacking-state';
@@ -1005,6 +1006,7 @@ export function Canvas() {
                 }}
             >
                 <div ref={worldRef} className="absolute left-0 top-0 origin-top-left">
+                    {maximizedId === null && <ProjectFrames />}
                     {drawIds.map((id) => (
                         <NodeFrame key={id} id={id} z={id === maximizedId ? overlayZ : (stacking.z[id] ?? 1)} waits={drawIds.length > NODES_AT_ONCE} />
                     ))}
