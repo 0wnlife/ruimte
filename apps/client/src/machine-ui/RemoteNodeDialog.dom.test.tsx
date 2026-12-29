@@ -238,6 +238,16 @@ describe('a new node on another machine', () => {
         expect(dialog()?.textContent).toContain(FAKE_SIMULATOR.name);
     });
 
+    test('offers the devices of the other machine itself, never one inside an environment there', async () => {
+        const inside = { environment: 'dev', title: 'Dev box', projects: ['ruimte'] };
+        there.answer('device.list', () => ({ devices: [{ ...FAKE_SIMULATOR, deviceId: 'inside-1', name: 'Pixel inside', inside }, FAKE_SIMULATOR] }) as never);
+        await openDialog('device');
+        await until(() => dialogButton('Create')?.hasAttribute('disabled') === false);
+
+        expect(dialog()?.textContent).toContain(FAKE_SIMULATOR.name);
+        expect(dialog()?.textContent).not.toContain('Pixel inside');
+    });
+
     test('closes once the node exists, however long the account takes to vouch for the link between the machines', async () => {
         const gate = Promise.withResolvers<void>();
         addressBookGate = gate.promise;
