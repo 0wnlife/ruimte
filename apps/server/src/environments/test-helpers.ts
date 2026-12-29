@@ -1,8 +1,8 @@
 import type { ChatSpawnOptions, SpawnChatProcess } from '@adecore/agents/chat';
+import type { StandingInside } from '../disk/standing-inside.ts';
 import { FakeProjectFs } from '../testing/fake-project-fs.ts';
 import type { InsideWork } from './discard-check.ts';
 import type { EnvironmentProvider, EnvironmentState } from './provider.ts';
-import type { StandingInside } from './worktree-roots.ts';
 
 type ChatProcess = ReturnType<SpawnChatProcess>;
 
@@ -123,7 +123,7 @@ export function insideAnswers(
         }
         // One answer for as many worktrees as may be asked about.
         if (script.includes('ruimte-standing')) {
-            return { stdout: `${inside.standing ?? 'gone'}\n`.repeat(500) };
+            return { stdout: `${inside.standing ?? 'stands'}\n`.repeat(500) };
         }
         if (script.includes('ruimte-stop')) {
             return { stdout: 'gone' };
@@ -148,7 +148,13 @@ export function insideAnswers(
 
 /* Projects that hold no work inside, but for what a test says. */
 export function noWork(overrides: Partial<InsideWork> = {}): InsideWork {
-    return { nameOf: async (projectId) => projectId, worktreesInside: async () => ({ looked: [], withWork: [] }), hasAgentInTurn: () => false, ...overrides };
+    return {
+        nameOf: async (projectId) => projectId,
+        worktreesInside: async () => ({ looked: [], withWork: [] }),
+        forgetGone: async () => undefined,
+        hasAgentInTurn: () => false,
+        ...overrides
+    };
 }
 
 /* A file guest over a file system in memory, which a test ends. */

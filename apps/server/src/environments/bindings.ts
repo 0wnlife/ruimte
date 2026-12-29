@@ -1,6 +1,7 @@
 import { existsSync } from 'node:fs';
 import { MAX_WORKTREES_INSIDE } from '@ruimte/contracts';
 import { z } from 'zod';
+import type { Standings } from '../disk/standing-inside.ts';
 import { JsonFileStore } from '../json-file-store.ts';
 
 // Only the environment per project: the folder is the project index's at every lookup, so a moved project is never matched by an old path.
@@ -21,7 +22,7 @@ const BindingsSchema = z.record(
 );
 type Bindings = z.infer<typeof BindingsSchema>;
 
-/* The worktrees of a repository that exist only in an environment, as git ever listed them there for a project and until they are gone. */
+/* The worktrees of a repository that exist only in an environment, from when the container said they stand there until it says they are gone. */
 export interface RememberedWorktrees {
     projectId: string;
     environment: string;
@@ -145,28 +146,30 @@ export class EnvironmentBindings {
         );
     }
 
+    worktreesOf(projectId: string, environment: string, repository: string): readonly string[] {
+        return this.bindings[projectId]?.worktreesIn?.[environment]?.[repository] ?? [];
+    }
+
     /*
-     * Takes in what git listed for one repository; `more` says these are not all. Git forgets a worktree whose folder still
-     * holds work, so one it does not list any more stays: only `forgetWorktrees` and `lostWorktrees` drop it. Answers
-     * those, and the ones that are new. Whoever calls this calls `save` after it.
+     * Takes in what git listed for one repository, by what the container says of it and of those remembered: one that stands is
+     * remembered until it is gone. What git lists is no word about that, since it forgets one whose folder still holds work.
+     * `more` says git listed more than these. Whoever calls this calls `save` after it.
      */
     listedWorktrees(
         projectId: string,
         environment: string,
         repository: string,
-        worktrees: readonly string[],
-        more: boolean
-    ): { unlisted: string[]; fresh: string[] } {
-        const binding = this.bindings[projectId];
-        const { [repository]: before = [], ...others } = binding?.worktreesIn?.[environment] ?? {};
-        const largest = binding?.moreWorktreesIn?.[environment] ?? [];
-        const unlisted = before.filter((path) => !worktrees.includes(path));
-        // Git still has the others when they do not all fit.
-        const kept = [...unlisted, ...worktrees].slice(0, MAX_WORKTREES_INSIDE);
-        const isMore = more || kept.length < unlisted.length + worktrees.length || (unlisted.length > 0 && largest.includes(repository));
+        { worktrees, standing, more }: { worktrees: readonly string[]; standing: Standings; more: boolean }
+    ): void {
+        const { [repository]: before = [], ...others } = this.bindings[projectId]?.worktreesIn?.[environment] ?? {};
+        const largest = this.bindings[projectId]?.moreWorktreesIn?.[environment] ?? [];
+        const left = before.filter((path) => standing.get(path) !== 'gone');
+        const all = [...new Set([...left, ...worktrees.filter((path) => standing.get(path) === 'stands')])];
+        const kept = all.slice(0, MAX_WORKTREES_INSIDE);
+        const isMore = more || kept.length < all.length || (largest.includes(repository) && left.some((path) => !worktrees.includes(path)));
 
         if (before.length === kept.length && before.every((path) => kept.includes(path)) && largest.includes(repository) === isMore) {
-            return { unlisted, fresh: [] };
+            return;
         }
 
         const listed =
@@ -178,26 +181,17 @@ export class EnvironmentBindings {
             listed,
             [...largest.filter((other) => other !== repository), ...(isMore ? [repository] : [])].filter((other) => other in listed)
         );
-
-        return { unlisted, fresh: kept.filter((path) => !before.includes(path)) };
     }
 
-    /* Nothing stands there any more. Whoever calls this calls `save` after it. */
-    forgetWorktrees(projectId: string, environment: string, gone: readonly string[]): void {
-        const { worktreesIn, moreWorktreesIn } = this.bindings[projectId] ?? {};
-        const largest = moreWorktreesIn?.[environment] ?? [];
-        const left = Object.entries(worktreesIn?.[environment] ?? {})
-            .map(([repository, paths]) => [repository, paths.filter((path) => !gone.includes(path))] as const)
-            .filter(([repository, paths]) => paths.length > 0 || largest.includes(repository));
+    /* Forgets those a rebuild or a removal took, and answers them. Whoever calls this calls `save` after it. */
+    lostWorktrees({ projectId, environment }: { projectId: string; environment: string }): RememberedWorktrees[] {
+        const lost = this.everyWorktreeInside().filter((each) => each.projectId === projectId && each.environment === environment);
 
-        this.keepWorktrees(projectId, environment, Object.fromEntries(left), largest);
-    }
-
-    /* A rebuild or a removal took them. Whoever calls this calls `save` after it. */
-    lostWorktrees(projectId: string, environment: string): void {
-        if (this.bindings[projectId]?.worktreesIn?.[environment] !== undefined) {
+        if (lost.length > 0) {
             this.keepWorktrees(projectId, environment, {}, []);
         }
+
+        return lost;
     }
 
     private keepWorktrees(projectId: string, environment: string, listed: Readonly<Record<string, string[]>>, largest: readonly string[]): void {

@@ -4,6 +4,7 @@ import { gitNative, gitPaths } from './executor.ts';
 import { readRepoText, repoKind } from './repo-files.ts';
 import { FIELD, GitError, git, toplevel, verifyRev } from './run.ts';
 import { resolveBase } from './status.ts';
+import { lockOf } from './worktree-lock.ts';
 
 // A branch menu nobody scrolls past this. Counted per kind, so many local branches never push every remote one out.
 const MAX_REFS_PER_KIND = 200;
@@ -20,15 +21,11 @@ export interface Listed {
     head: string | null;
     /* Who locked it, which keeps git from forgetting it: Ruimte, or a person or program whose reason stands. */
     lock: 'ruimte' | 'other' | null;
-    /* Git finds no folder of it from where it runs. Git says so of none that is locked, for which `Worktrees` looks itself. */
+    /* Git finds no folder of it from where it runs. Git says so of none that is locked, for which `Worktrees` looks. */
     prunable: boolean;
+    /* The environment git runs in did not say whether it stands there, or was not asked, as with those past the limit. */
+    unanswered: boolean;
 }
-
-// How Ruimte knows its own lock again, so locks that are out there keep this start whatever the rest says.
-const OWN_LOCK = 'Locked by Ruimte: ';
-
-/* What git answers whoever moves or removes such a worktree with git itself. Without a quote, which git would write differently in its list. */
-export const LOCK_REASON = `${OWN_LOCK}git must not forget this worktree where its folder is not found. To move or remove it with git, run git worktree unlock on it first.`;
 
 /* `worktree list --porcelain` writes a paragraph per checkout, opened by `worktree <path>`. */
 export function parseWorktreeList(output: string): Listed[] {
@@ -37,7 +34,7 @@ export function parseWorktreeList(output: string): Listed[] {
     for (const line of output.split('\n')) {
         if (line.startsWith('worktree ')) {
             const printed = line.slice('worktree '.length);
-            current = { path: gitNative(printed), printed, branch: null, head: null, lock: null, prunable: false };
+            current = { path: gitNative(printed), printed, branch: null, head: null, lock: null, prunable: false, unanswered: false };
             entries.push(current);
         } else if (current === null) {
             continue;
@@ -52,10 +49,6 @@ export function parseWorktreeList(output: string): Listed[] {
         }
     }
     return entries;
-}
-
-function lockOf(reason: string): 'ruimte' | 'other' {
-    return reason.startsWith(OWN_LOCK) ? 'ruimte' : 'other';
 }
 
 /* The git folder of a checkout: `.git` itself, or the folder a `gitdir:` line in a `.git` file names. */

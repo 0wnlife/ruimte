@@ -1,6 +1,6 @@
-import { describe, expect, it, spyOn } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, it, spyOn, type Mock } from 'bun:test';
 import { watchesFile, type FileSystemWatcher } from '@adecore/lsp';
-import { InsideGlob, insideTakes, insideWatches, MatchBudget } from './inside-glob.ts';
+import { InsideGlob, insideTakes, insideWatches, MatchBudget, MatchBurst } from './inside-glob.ts';
 
 /* What the library says of a path and a pattern, which it matches only as part of a watcher. */
 function libraryMatches(path: string, pattern: string): boolean {
@@ -94,6 +94,115 @@ describe('a pattern of a server inside', () => {
 
         expect(insideWatches(watchers.slice(0, 1), '/project', `/project/${'a'.repeat(255)}`, 2)).toBe(false);
         expect(insideWatches(watchers, '/project', `/project/${'a'.repeat(255)}`, 2)).toBe(true);
+    });
+});
+
+describe('what every new name costs once the patterns are read', () => {
+    const NAMES = Array.from({ length: 20 }, (_, i) => `/project/src/new-${i}.ts`);
+    const TYPES = [1, 2, 3] as const;
+    let taken: Mock<MatchBudget['take']>;
+
+    /* The steps the names take, each on a budget of its own as in a burst that never runs out. */
+    const stepsOver = (watchers: readonly FileSystemWatcher[]): number => {
+        taken.mockClear();
+        for (const name of NAMES) {
+            const burst = new MatchBurst();
+
+            expect(TYPES.some((type) => insideWatches(watchers, '/project', name, type, burst))).toBe(false);
+        }
+
+        // The step of a path is taken off its burst too, so every one is counted twice.
+        return taken.mock.calls.reduce((sum, [steps = 1]) => sum + steps, 0) / 2;
+    };
+    /* Reads every pattern, over as many names as the budgets for that take. */
+    const readAll = (watchers: readonly FileSystemWatcher[]): void =>
+        watchers.forEach((watcher) => insideWatches([watcher], '/project', '/project/first.ts', 1));
+
+    beforeEach(() => {
+        taken = spyOn(MatchBudget.prototype, 'take');
+    });
+
+    afterEach(() => {
+        taken.mockRestore();
+    });
+
+    it('reads the folder of a relative pattern once, however many names and kinds of change are held against it', () => {
+        let reads = 0;
+        const watchers: FileSystemWatcher[] = Array.from({ length: 5_000 }, (_, i) => ({
+            globPattern: {
+                pattern: '**/*.ts',
+                get baseUri(): string {
+                    reads++;
+
+                    return `file:///elsewhere/${i}`;
+                }
+            }
+        }));
+
+        readAll(watchers);
+        expect(reads).toBe(watchers.length);
+        // The look at each watcher, and the comparing of its folder with the path.
+        expect(stepsOver(watchers)).toBeLessThan(3 * watchers.length * NAMES.length * TYPES.length);
+        expect(reads).toBe(watchers.length);
+    });
+
+    it('counts the length of a pattern and its folder when they are read, and only then', () => {
+        const folder = `/elsewhere/${'b'.repeat(2_000)}`;
+        const watcher: FileSystemWatcher = { globPattern: { baseUri: `file://${folder}`, pattern: 'a'.repeat(1_000) } };
+
+        readAll([watcher]);
+        expect(taken.mock.calls.flatMap(([steps = 1]) => (steps > 1 ? [steps] : []))).toEqual([1_000, 1_000, folder.length + 1, folder.length + 1]);
+        expect(stepsOver([watcher])).toBe(NAMES.length * TYPES.length);
+    });
+
+    it('counts the comparing of a folder that is nearly as long as the path', () => {
+        const long = 'b'.repeat(3_200);
+        const watcher: FileSystemWatcher = { globPattern: { baseUri: `file:///project/${long}`, pattern: '*' } };
+
+        readAll([watcher]);
+        taken.mockClear();
+        expect(insideWatches([watcher], '/project', `/project/${long}c/a.ts`, 1)).toBe(false);
+        expect(taken.mock.calls.some(([steps = 1]) => steps >= 200)).toBe(true);
+    });
+
+    it('takes no memory as long as a pattern for one that fails on the first character', () => {
+        const watchers: FileSystemWatcher[] = Array.from({ length: 1_000 }, () => ({ globPattern: `x${'*a'.repeat(499)}` }));
+
+        readAll(watchers);
+
+        const { Float64Array: Doubles, Int32Array: Integers } = globalThis;
+        let allocated = 0;
+        const counting = <List extends typeof Doubles | typeof Integers>(list: List): List =>
+            new Proxy(list, {
+                construct: (target, args: [number]) => {
+                    allocated += args[0];
+
+                    return Reflect.construct(target, args) as object;
+                }
+            });
+
+        globalThis.Float64Array = counting(Doubles);
+        globalThis.Int32Array = counting(Integers);
+        try {
+            expect(new Int32Array(1)).toHaveLength(1);
+            expect(allocated).toBe(1);
+            // One look, one step to stand at the start.
+            expect(stepsOver(watchers)).toBe(2 * watchers.length * NAMES.length * TYPES.length);
+            expect(allocated).toBe(1);
+        } finally {
+            globalThis.Float64Array = Doubles;
+            globalThis.Int32Array = Integers;
+        }
+    });
+
+    it('keeps two patterns apart that are matched on the same list, the longer one after the shorter', () => {
+        const [short, long] = [new InsideGlob('*b'), new InsideGlob(`${'{a,b}'.repeat(3_000)}*`)];
+
+        expect(short.matches('ab')).toBe(true);
+        expect(long.matches('ab'.repeat(1_500))).toBe(true);
+        expect(long.matches('ab'.repeat(1_499))).toBe(false);
+        expect(short.matches('ab')).toBe(true);
+        expect(short.matches('ba')).toBe(false);
     });
 });
 

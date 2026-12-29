@@ -16,6 +16,9 @@ const PATH_STEPS = 1_000_000;
 /* And over all the paths of a burst, some tens of milliseconds, since whatever runs inside can make new files for as long as it likes. */
 const BURST_STEPS = 5_000_000;
 
+/* How many characters two paths are compared over for the time of one step. */
+const COMPARED_PER_STEP = 16;
+
 /* The steps left for one path, which also come off those of the burst it is in. */
 export class MatchBudget {
     private steps: number;
@@ -30,9 +33,9 @@ export class MatchBudget {
         return this.steps <= 0 || this.burst?.spent === true;
     }
 
-    take(): void {
-        this.steps--;
-        this.burst?.take();
+    take(steps = 1): void {
+        this.steps -= steps;
+        this.burst?.take(steps);
     }
 }
 
@@ -160,6 +163,14 @@ function stepsOf(pattern: string): Step[] | null {
     return groups.length > 0 ? null : steps;
 }
 
+/*
+ * The moment each step of a pattern was last reached, so a step counts once per character however many ways lead to it. One
+ * list for every pattern, since only one is matched at a time and no moment comes twice: a list per match would cost the
+ * length of a pattern before its first character is compared.
+ */
+let reached = new Float64Array(0);
+let moment = 0;
+
 /* One pattern, read once. */
 export class InsideGlob {
     private readonly steps: Step[] | null;
@@ -175,9 +186,11 @@ export class InsideGlob {
             return false;
         }
 
-        // The character each step was last reached before, so a step counts once per character however many ways lead to it.
-        const reached = new Int32Array(steps.length).fill(-1);
-        let standing = this.reach([0], 0, reached, budget);
+        if (reached.length < steps.length) {
+            reached = new Float64Array(2 * steps.length);
+        }
+
+        let standing = this.reach([0], budget);
 
         for (let at = 0; at < path.length && standing.length > 0; at++) {
             const char = path[at]!;
@@ -190,7 +203,7 @@ export class InsideGlob {
                     next.push(index + 1);
                 }
             }
-            standing = this.reach(next, at + 1, reached, budget);
+            standing = this.reach(next, budget);
             if (budget.spent) {
                 return true;
             }
@@ -200,18 +213,20 @@ export class InsideGlob {
     }
 
     /* Every step that takes a character, or is the end, that can be come to from these without taking one. */
-    private reach(from: number[], at: number, reached: Int32Array, budget: MatchBudget): number[] {
+    private reach(from: number[], budget: MatchBudget): number[] {
         const steps = this.steps!;
         const found: number[] = [];
+
+        moment++;
 
         while (from.length > 0) {
             const index = from.pop()!;
 
             budget.take();
-            if (reached[index] === at) {
+            if (reached[index] === moment) {
                 continue;
             }
-            reached[index] = at;
+            reached[index] = moment;
             const step = steps[index]!;
 
             if (step.kind === 'fork') {
@@ -228,10 +243,13 @@ export class InsideGlob {
 /* The patterns read so far, each for as long as what registered it stands. */
 const read = new WeakMap<object, InsideGlob>();
 
-function globOf(owner: object, pattern: string): InsideGlob {
+function globOf(owner: object, patternOf: () => string, budget?: MatchBudget): InsideGlob {
     let glob = read.get(owner);
 
     if (glob === undefined) {
+        const pattern = patternOf();
+
+        budget?.take(pattern.length);
         glob = new InsideGlob(pattern);
         read.set(owner, glob);
     }
@@ -255,10 +273,13 @@ function slashedPath(path: string): string {
     return /^[a-z]:/.test(forward) ? `${forward[0]!.toUpperCase()}${forward.slice(1)}` : forward;
 }
 
-function below(folder: string, path: string): string | null {
-    const prefix = folder.endsWith('/') ? folder : `${folder}/`;
+/* A folder as every path below it starts. */
+function startOf(folder: string): string {
+    return folder.endsWith('/') ? folder : `${folder}/`;
+}
 
-    return path.startsWith(prefix) ? path.slice(prefix.length) : null;
+function below(start: string, path: string): string | null {
+    return path.startsWith(start) ? path.slice(start.length) : null;
 }
 
 /* The folder a relative pattern is under; null for one that is no folder of this machine. */
@@ -266,13 +287,54 @@ function baseOf(base: string | { uri: string }): string | null {
     return fileUriToPath(typeof base === 'string' ? base : base.uri);
 }
 
+/* What a watcher asks for, worked out once: what it says is as long as a server likes, and every new name is held against it. */
+interface Watched {
+    /* Its pattern is held against the whole path, whatever folder it is under. */
+    absolute: boolean;
+    /* How the paths below its folder start; null for the project's own folder. */
+    start: string | null;
+    /* It is under no folder of this machine, so it asks for nothing. */
+    nowhere: boolean;
+    /* The sparing folders its pattern does not name. */
+    spares: readonly string[];
+    glob: InsideGlob;
+}
+
+const watched = new WeakMap<FileSystemWatcher, Watched>();
+
+function watchedBy(watcher: FileSystemWatcher, budget: MatchBudget): Watched {
+    const known = watched.get(watcher);
+
+    if (known !== undefined) {
+        return known;
+    }
+
+    const { globPattern } = watcher;
+    const relative = typeof globPattern !== 'string';
+    const pattern = relative ? globPattern.pattern : slashedPath(globPattern);
+    const base = relative ? baseOf(globPattern.baseUri) : null;
+    const made: Watched = {
+        absolute: pattern.startsWith('/') || DRIVE.test(pattern),
+        start: base === null ? null : startOf(slashedPath(base)),
+        nowhere: relative && base === null,
+        spares: SPARING_FOLDERS.filter((folder) => !pattern.includes(folder)),
+        glob: globOf(watcher, () => pattern, budget)
+    };
+
+    budget.take(made.start?.length ?? 0);
+    watched.set(watcher, made);
+
+    return made;
+}
+
 /* Whether a server inside asked to hear about this change: created 1, changed 2, deleted 3. What `watchesFile` answers for one on the machine. */
 export function insideWatches(watchers: readonly FileSystemWatcher[], root: string, changed: string, type: 1 | 2 | 3, burst = new MatchBurst()): boolean {
     const budget = burst.of(changed);
     const path = slashedPath(changed);
-    const inProject = below(slashedPath(root), path);
+    const inProject = below(startOf(slashedPath(root)), path);
     const place = inProject ?? path;
     const folders = new Set(place.split('/'));
+    const sparing = SPARING_FOLDERS.filter((folder) => folders.has(folder));
 
     return watchers.some((watcher) => {
         // Looking at a pattern costs something too, however little is left to match.
@@ -284,24 +346,37 @@ export function insideWatches(watchers: readonly FileSystemWatcher[], root: stri
             return false;
         }
 
-        const { globPattern } = watcher;
-        const pattern = typeof globPattern === 'string' ? slashedPath(globPattern) : globPattern.pattern;
-        const base = typeof globPattern === 'string' ? root : baseOf(globPattern.baseUri);
+        const { absolute, start, nowhere, spares, glob } = watchedBy(watcher, budget);
 
-        if (base === null) {
+        if (nowhere) {
             return false;
         }
 
-        const subject = pattern.startsWith('/') || DRIVE.test(pattern) ? path : below(slashedPath(base), path);
+        let subject: string | null = path;
 
+        if (!absolute && start === null) {
+            subject = inProject;
+        } else if (!absolute && start !== null) {
+            // A start longer than the path is no start of it, which takes no comparing.
+            budget.take(start.length > path.length ? 0 : Math.floor(start.length / COMPARED_PER_STEP));
+            subject = below(start, path);
+        }
         if (subject === null) {
             return false;
         }
 
-        const above = place.slice(0, Math.max(0, place.length - subject.length)).split('/');
-        const spared = SPARING_FOLDERS.some((folder) => folders.has(folder) && !pattern.includes(folder) && !above.includes(folder));
+        const missed = sparing.filter((folder) => spares.includes(folder));
 
-        return !spared && globOf(watcher, pattern).matches(subject, budget);
+        if (missed.length > 0) {
+            budget.take(place.length);
+            const above = place.slice(0, Math.max(0, place.length - subject.length)).split('/');
+
+            if (missed.some((folder) => !above.includes(folder))) {
+                return false;
+            }
+        }
+
+        return glob.matches(subject, budget);
     });
 }
 
@@ -309,6 +384,7 @@ export function insideWatches(watchers: readonly FileSystemWatcher[], root: stri
 export function insideTakes(filters: readonly FileOperationFilter[], uri: string, directory: boolean): boolean {
     const url = new URL(uri);
     const path = decodeURIComponent(url.pathname);
+    const lowered = path.toLowerCase();
     const budget = new MatchBudget();
 
     return filters.some(({ scheme, pattern }) => {
@@ -316,13 +392,14 @@ export function insideTakes(filters: readonly FileOperationFilter[], uri: string
             return false;
         }
 
-        return pattern.options?.ignoreCase === true
-            ? globOf(pattern, pattern.glob.toLowerCase()).matches(path.toLowerCase(), budget)
-            : globOf(pattern, pattern.glob).matches(path, budget);
+        const ignoreCase = pattern.options?.ignoreCase === true;
+        const glob = globOf(pattern, () => (ignoreCase ? pattern.glob.toLowerCase() : pattern.glob), budget);
+
+        return glob.matches(ignoreCase ? lowered : path, budget);
     });
 }
 
 /* Whether the pattern of a filter of documents takes a path. */
 export function insideFilterTakes(filter: object, pattern: string, path: string): boolean {
-    return globOf(filter, pattern).matches(path);
+    return globOf(filter, () => pattern).matches(path);
 }
