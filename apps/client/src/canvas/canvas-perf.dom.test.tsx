@@ -39,7 +39,7 @@ let canvasRenders = 0;
 function TrackedCanvas() {
     canvasRenders++;
 
-    return Canvas();
+    return Canvas({});
 }
 
 function store() {

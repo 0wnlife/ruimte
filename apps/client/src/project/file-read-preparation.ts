@@ -1,5 +1,5 @@
 import { isFileView, resolveStoredPath, type ProjectView, type SplitLayout } from '@ruimte/contracts';
-import { shownViewIdsIn } from '@/layout/split';
+import { shownViewIds, type Plane } from '@/state/document';
 import type { Tab } from '@/state/files';
 import { endpointKey } from '@/state/keys';
 import { dirnameOf } from '../paths/file-path';
@@ -18,6 +18,7 @@ interface ProjectState {
 interface DocumentState {
     views: ProjectView[];
     layout: SplitLayout | null;
+    plane: Plane | null;
     maximized: string | null;
 }
 
@@ -32,13 +33,14 @@ export function startFileReadPreparation(
     let previous: (DocumentState & { folder: string | null; endpointId: string | null; switching: boolean; tabs: readonly Tab[] }) | null = null;
     const refresh = (): void => {
         const { current, currentEndpointId: endpointId, switching } = project.getState();
-        const { views, layout, maximized } = document.getState();
+        const { views, layout, plane, maximized } = document.getState();
         const { tabs } = files.getState();
         const folder = current?.folder ?? null;
         if (
             previous &&
             previous.views === views &&
             previous.layout === layout &&
+            previous.plane === plane &&
             previous.maximized === maximized &&
             previous.tabs === tabs &&
             previous.folder === folder &&
@@ -47,10 +49,10 @@ export function startFileReadPreparation(
         ) {
             return;
         }
-        previous = { views, layout, maximized, folder, endpointId, switching, tabs };
+        previous = { views, layout, plane, maximized, folder, endpointId, switching, tabs };
         const wanted = new Map<string, { endpointId: string; path: string }>();
         if (!switching && folder !== null && endpointId !== null) {
-            const shown = new Set(maximized === null ? (layout === null ? [] : shownViewIdsIn(layout)) : [maximized]);
+            const shown = new Set(maximized === null ? shownViewIds({ layout, plane }) : [maximized]);
             const add = (path: string): void => {
                 const parent = dirnameOf(path);
                 wanted.set(endpointKey(endpointId, parent), { endpointId, path: parent });

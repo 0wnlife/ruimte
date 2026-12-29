@@ -28,6 +28,7 @@ import { gitArea } from '../handlers/git.ts';
 import { hostArea } from '../handlers/host.ts';
 import { languageArea } from '../handlers/language.ts';
 import { launchesArea } from '../handlers/launches.ts';
+import { mainCanvasArea } from '../handlers/main-canvas.ts';
 import { mergeProposalsArea } from '../handlers/merge-proposals.ts';
 import { planArea } from '../handlers/plan.ts';
 import { portsArea } from '../handlers/ports.ts';
@@ -169,6 +170,7 @@ export function daemonAreas(input: AreaInput, later: AreaLater): Area[] {
         projectFoldersArea({ folders: input.git.addedFolders, folderOf: (projectId) => store.index.folderOf(projectId), changed: () => forgetRepos() }),
         drawingArea({ store: projects.drawings }),
         diagramArea({ store: projects.diagrams }),
+        mainCanvasArea({ mainCanvases: projects.mainCanvases }),
         launchesArea({ store: launches.store, runner: launches.runner, approvals: launches.approvals, beforeStart: launches.beforeStart }),
         databaseConnectionsLifecycle(databases.connections),
         templateArea({ store: templates.store }),

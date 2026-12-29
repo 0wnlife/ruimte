@@ -12,7 +12,21 @@ import {
     type StandaloneNode
 } from '@ruimte/contracts';
 import type { StoreApi } from 'zustand';
-import { cellAt, collapseTabHosts, dropAsTab, dropView, focusedViewId, locateView, viewIdsIn, type CellAt, type SplitZone } from '@/layout/split';
+import {
+    cellAt,
+    collapseTabHosts,
+    dropAsTab,
+    dropView,
+    focusedViewId,
+    locateView,
+    showViewIn,
+    shownViewIdsIn,
+    singleLayout,
+    viewIdsIn,
+    type CellAt,
+    type ShownView,
+    type SplitZone
+} from '@/layout/split';
 import type { CanvasState } from '@/state/canvas';
 import type { DiagramState } from '@/state/diagram';
 import type { DocumentState } from '@/state/document';
@@ -26,6 +40,56 @@ export interface TrashedView {
     local: ProjectViewLocal | undefined;
     /* The grid on either side of the deletion, so an undo with nothing moved in between puts back the very same one. */
     layout: { before: SplitLayout; after: SplitLayout | null } | null;
+}
+
+/*
+ * A main canvas over the whole grid, which stays as it is under it. The document knows only its id and which canvases
+ * of this project stand on it; the machine keeps the rest (`state/main-canvases.ts`).
+ */
+export interface Plane {
+    id: string;
+    members: readonly string[];
+    /* The canvas a person works in, or null while the main canvas itself has the keyboard. */
+    focused: string | null;
+}
+
+/* What showing a view did, with the main canvas that made way for it, so the way back leads there again. */
+export interface ShownInGrid extends ShownView {
+    plane: Plane | null;
+}
+
+/* The plane with the members that are still canvases of the project. */
+export function planeWithin(plane: Plane | null, views: readonly ProjectView[]): Plane | null {
+    if (plane === null) {
+        return null;
+    }
+
+    const canvases = new Set(views.filter(isCanvasView).map((view) => view.id));
+    const members = plane.members.filter((id) => canvases.has(id));
+
+    if (members.length === plane.members.length) {
+        return plane;
+    }
+
+    return { ...plane, members, focused: plane.focused !== null && canvases.has(plane.focused) ? plane.focused : null };
+}
+
+/* The view with the focus, which is none while a main canvas itself has it. */
+export function focusedIdOf(state: Pick<DocumentState, 'layout' | 'plane'>): string | null {
+    if (state.plane !== null) {
+        return state.plane.focused;
+    }
+
+    return state.layout === null ? null : focusedViewId(state.layout);
+}
+
+/* The views a person has in front of them: those of the main canvas while one is up, else the front tab of every cell. */
+export function shownViewIds(state: Pick<DocumentState, 'layout' | 'plane'>): readonly string[] {
+    if (state.plane !== null) {
+        return state.plane.members;
+    }
+
+    return state.layout === null ? [] : shownViewIdsIn(state.layout);
 }
 
 /* What a view list holds of the trashed views: the list without them, and their copies as the list has them now. */
@@ -117,6 +181,26 @@ export function openEditors(
     peers.diagrams.focus(focus);
 }
 
+/* Every view that has an editor: all of the grid, background tabs included, and the canvases of the main canvas over it. */
+export function openViewIds(state: Pick<DocumentState, 'layout' | 'plane'>): string[] {
+    return [...new Set([...(state.layout === null ? [] : viewIdsIn(state.layout)), ...(state.plane?.members ?? [])])];
+}
+
+/*
+ * A canvas on a main canvas looks through the camera of the main canvas; in a cell it looks again at what it did there.
+ * It waits for the size of that cell, which its editor learns only once it is drawn there.
+ */
+function restoreCameras(viewIds: readonly string[], viewLocal: Record<string, ProjectViewLocal>, peers: DocumentPeers): void {
+    for (const viewId of viewIds) {
+        const store = peers.canvases.peek(viewId);
+
+        if (store !== null) {
+            const view = viewLocal[viewId]?.camera ?? null;
+            store.setState({ pendingCamera: view === null ? { kind: 'fit' } : { kind: 'view', view } });
+        }
+    }
+}
+
 /* Where a view on screen stands. A drawing and a diagram keep their camera in their own editor, a canvas in its own. */
 export function localOfView(view: ProjectView, peers: DocumentPeers): ProjectViewLocal {
     if (isDrawingView(view)) {
@@ -158,16 +242,18 @@ export function settledOn(
     views: ProjectView[],
     viewLocal: Record<string, ProjectViewLocal>,
     layout: SplitLayout | null,
-    was: Pick<DocumentState, 'lastCanvasViewId'>
-): Pick<DocumentState, 'views' | 'viewLocal' | 'layout' | 'emptyLayout' | 'activeViewId' | 'lastCanvasViewId' | 'bodyFocused'> {
+    was: Pick<DocumentState, 'lastCanvasViewId'>,
+    plane: Plane | null = null
+): Pick<DocumentState, 'views' | 'viewLocal' | 'layout' | 'plane' | 'emptyLayout' | 'activeViewId' | 'lastCanvasViewId' | 'bodyFocused'> {
     layout = collapseTabHosts(layout);
-    const activeViewId = layout === null ? null : focusedViewId(layout);
+    const activeViewId = focusedIdOf({ layout, plane });
     const active = cellViewOf({ views }, activeViewId);
     const canvas = active !== null && isCanvasView(active);
     return {
         views,
         viewLocal,
         layout,
+        plane,
         emptyLayout: layout === null,
         activeViewId,
         lastCanvasViewId: canvas ? activeViewId : was.lastCanvasViewId,
@@ -201,6 +287,29 @@ export function isHeldInCell(viewId: string | null): boolean {
     return viewId !== null && heldInCell(viewId);
 }
 
+/*
+ * Shows a view in the grid, which takes the place of a main canvas over it. Null when there is nothing to go back to: the
+ * view was in front already, or the grid was empty.
+ */
+export function showInGrid({ get, commit }: Pick<DocumentKit, 'get' | 'commit'>, id: string, newTab = false): ShownInGrid | null {
+    const { layout, plane } = get();
+    const moved = layout === null ? null : showViewIn(layout, id, { newTab: newTab || isHeldInCell(focusedViewId(layout)) });
+
+    if (moved !== null) {
+        commit(moved.layout);
+
+        return { ...moved, plane };
+    }
+
+    const next = layout ?? singleLayout(id);
+
+    if (layout === null || plane !== null) {
+        commit(next);
+    }
+
+    return plane === null ? null : { layout: next, at: next.focus, replaced: null, from: next.focus, plane };
+}
+
 /* A view into a cell's zone. One that would take the place of a held view becomes a tab beside it. */
 export function dropBesideHeld(layout: SplitLayout, viewId: string, at: CellAt, zone: SplitZone): SplitLayout {
     const target = cellAt(layout, at);
@@ -217,7 +326,8 @@ export interface DocumentKit {
     set: StoreApi<DocumentState>['setState'];
     get: () => DocumentState;
     peers: DocumentPeers;
-    commit(layout: SplitLayout | null): void;
+    /* Without a `plane` the grid is what a person sees next, so a main canvas over it makes way. */
+    commit(layout: SplitLayout | null, plane?: Plane | null): void;
     change(move: (layout: SplitLayout) => SplitLayout | null): void;
     write(views: ProjectView[] | null): void;
 }
@@ -228,20 +338,22 @@ export function createDocumentKit(set: DocumentKit['set'], get: DocumentKit['get
      * cell that is about to close may be holding edits and a camera that are only in that editor;
      * then the layout moves and the editors are opened and let go of to match it.
      */
-    const commit = (layout: SplitLayout | null): void => {
+    const commit = (layout: SplitLayout | null, plane: Plane | null = null): void => {
         const state = get();
         const views = state.exportViews();
         const viewLocal = { ...state.viewLocal, ...state.exportLocal().views };
-        const settled = settledOn(views, viewLocal, layout, state);
+        const settled = settledOn(views, viewLocal, layout, state, plane);
         set({ ...settled, maximized: null });
-        openEditors(views, viewLocal, settled.layout === null ? [] : viewIdsIn(settled.layout), settled.activeViewId, peers);
+        openEditors(views, viewLocal, openViewIds(settled), settled.activeViewId, peers);
+        restoreCameras(state.plane?.members.filter((id) => plane?.members.includes(id) !== true) ?? [], viewLocal, peers);
     };
 
     const change = (move: (layout: SplitLayout) => SplitLayout | null): void => {
         const { layout } = get();
         const next = layout === null ? layout : move(layout);
+        // A cell or a tab that closes under a main canvas does not take the main canvas away.
         if (next !== layout) {
-            commit(next);
+            commit(next, get().plane);
         }
     };
 

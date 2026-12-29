@@ -1,7 +1,7 @@
 import { UNDO_MS } from '@adecore/ui';
 import i18next from 'i18next';
-import { viewIdsIn, type ShownView } from '@/layout/split';
-import { useDocument, type DocumentState } from '@/state/document';
+import { viewIdsIn } from '@/layout/split';
+import { useDocument, type DocumentState, type ShownInGrid } from '@/state/document';
 import { useToasts } from '@/state/toasts';
 
 /* One card per window, so a newer show replaces the one before and only its way back is on offer. */
@@ -18,11 +18,11 @@ let stopWatch: (() => void) | null = null;
 
 /* What the grid shows, without the sizes: dragging a divider leaves a way back as true as it was. */
 function gridOf(state: DocumentState): string {
-    return `${state.activeViewId}|${state.layout === null ? '' : viewIdsIn(state.layout).join(',')}`;
+    return `${state.plane?.id ?? ''}|${state.activeViewId}|${state.layout === null ? '' : viewIdsIn(state.layout).join(',')}`;
 }
 
 /* A way back out of a show describes the grid right after it, so moving a view by hand makes it stale. */
-export function backOffer(shown: Omit<ShownView, 'layout'>): ShowOffer {
+export function backOffer(shown: Omit<ShownInGrid, 'layout'>): ShowOffer {
     const after = gridOf(useDocument.getState());
 
     return {

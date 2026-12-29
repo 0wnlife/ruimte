@@ -54,8 +54,10 @@ describe('useCanvasPrompts', () => {
             }
         ]);
 
+        const canvases = [editor];
+
         function Probe() {
-            const { prompts } = useCanvasPrompts();
+            const { prompts } = useCanvasPrompts(canvases);
 
             return <p>{prompts.map((entry) => `${entry.id}:${entry.title}`).join(',')}</p>;
         }

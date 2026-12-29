@@ -20,6 +20,7 @@ import { GIT_BEHAVIORS } from '@/git/commands';
 import { languagePaletteRows } from '@/language/commands';
 import { PROBLEMS_BEHAVIORS } from '@/language/problems-commands';
 import { afterSettlePaletteRows, beforeStartPaletteRows, LAUNCH_BEHAVIORS, launchPaletteRows } from '@/launches/commands';
+import { combinePaletteRows, MAIN_CANVAS_BEHAVIORS } from '@/main-canvas/commands';
 import { OUTPUT_BEHAVIORS } from '@/output/commands';
 import { PROCESS_BEHAVIORS } from '@/processes/commands';
 import { ROUTINE_BEHAVIORS } from '@/routines/commands';
@@ -59,6 +60,7 @@ export function installWorkspaceCommands(replacing: boolean = import.meta.hot !=
         GIT_BEHAVIORS,
         GRID_BEHAVIORS,
         LAUNCH_BEHAVIORS,
+        MAIN_CANVAS_BEHAVIORS,
         OUTPUT_BEHAVIORS,
         PROBLEMS_BEHAVIORS,
         PROCESS_BEHAVIORS,
@@ -74,6 +76,7 @@ export function installWorkspaceCommands(replacing: boolean = import.meta.hot !=
     registerPaletteRows({
         language: languagePaletteRows,
         agents: agentPaletteRows,
+        'main-canvases': combinePaletteRows,
         'node-moves': nodeMovePaletteRows,
         layouts: layoutPaletteRows,
         launches: launchPaletteRows,

@@ -17,13 +17,13 @@ import {
 } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { createViewAction, placeViewOnCanvasAction } from '@/action-port/person-actions';
+import { createViewAction } from '@/action-port/person-actions';
 import { useDeviceList, useDevices } from '@/clients/devices/state';
 import { AndroidMark } from '@/devices/AndroidMark';
 import { controlDevice } from '@/devices/control';
 import { deviceStateText, unavailableNotes } from '@/devices/device-text';
 import { DeviceControls, DeviceSurface } from '@/devices/DeviceBody';
-import { canvasInReach } from '@/state/canvas-target';
+import { createOnCanvas } from '@/project/on-canvas';
 import { useEndpointId } from '@/state/current-endpoint';
 import { useDocument } from '@/state/document';
 import { useEndpointLabel } from '@/state/endpoints';
@@ -86,15 +86,7 @@ function openDeviceView(device: DeviceInfo): void {
 }
 
 async function addDeviceToCanvas(device: DeviceInfo): Promise<void> {
-    // Chosen before the view is made, since the new view opens over the focused cell, a canvas there too.
-    const target = canvasInReach(useDocument.getState());
-    if (target === null) {
-        return;
-    }
-    const id = await createViewAction('device', { device: deviceReferenceOf(device) });
-    if (id !== null) {
-        placeViewOnCanvasAction(id, target.id);
-    }
+    await createOnCanvas(() => createViewAction('device', { device: deviceReferenceOf(device) }));
 }
 
 /*

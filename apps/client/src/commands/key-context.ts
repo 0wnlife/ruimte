@@ -2,16 +2,19 @@ import { isInFloatingLayer } from '@adecore/ui';
 import { isCanvasView } from '@ruimte/contracts';
 import { cellAt, isTabHost } from '@/layout/split';
 import type { CanvasState } from '@/state/canvas';
-import { activeViewOf, useDocument } from '@/state/document';
+import { activeViewOf, gridOnScreen, useDocument } from '@/state/document';
 import { useUi } from '@/state/ui';
 import { isInNodeBody } from '@/surface/canvas/node-body';
 import { isTypingTarget } from '@/surface/canvas/typing-target';
 
-/* The canvas keeps its own keys to itself while a view that is no canvas has the focus; a loose view is one, and is no project view. */
+/*
+ * The canvas keeps its own keys to itself while something that is no canvas has the focus: a view of another kind, a loose
+ * view, which is no project view, or a main canvas a person works on as a whole.
+ */
 export function onNonCanvasView(): boolean {
     const state = useDocument.getState();
     if (state.activeViewId === null) {
-        return false;
+        return state.plane !== null;
     }
     const view = activeViewOf(state);
 
@@ -20,7 +23,7 @@ export function onNonCanvasView(): boolean {
 
 /* The tab in front of the focused cell when that cell is a tab host, else null. */
 export function focusedHostTab(): string | null {
-    const { layout } = useDocument.getState();
+    const layout = gridOnScreen(useDocument.getState());
     const cell = layout === null ? null : cellAt(layout, layout.focus);
 
     return cell !== null && isTabHost(cell) ? cell.viewId : null;

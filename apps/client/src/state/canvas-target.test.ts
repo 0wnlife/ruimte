@@ -18,16 +18,20 @@ function layout(columns: string[][], focus = { column: 0, cell: 0 }): SplitLayou
 
 describe('canvasInReach', () => {
     test('the canvas in the focused cell wins', () => {
-        expect(canvasInReach({ views, layout: layout([['release'], ['sketches']], { column: 1, cell: 0 }), lastCanvasViewId: 'main' })?.id).toBe('sketches');
+        expect(canvasInReach({ views, plane: null, layout: layout([['release'], ['sketches']], { column: 1, cell: 0 }), lastCanvasViewId: 'main' })?.id).toBe(
+            'sketches'
+        );
     });
 
     test('a canvas in another cell wins over the one up last that is off screen', () => {
-        expect(canvasInReach({ views, layout: layout([['shell'], ['release']]), lastCanvasViewId: 'main' })?.id).toBe('release');
+        expect(canvasInReach({ views, plane: null, layout: layout([['shell'], ['release']]), lastCanvasViewId: 'main' })?.id).toBe('release');
     });
 
     test('of several canvases on screen beside the focused cell, the one up last wins', () => {
-        expect(canvasInReach({ views, layout: layout([['shell'], ['release'], ['sketches']]), lastCanvasViewId: 'sketches' })?.id).toBe('sketches');
-        expect(canvasInReach({ views, layout: layout([['shell'], ['release'], ['sketches']]), lastCanvasViewId: 'main' })?.id).toBe('release');
+        expect(canvasInReach({ views, plane: null, layout: layout([['shell'], ['release'], ['sketches']]), lastCanvasViewId: 'sketches' })?.id).toBe(
+            'sketches'
+        );
+        expect(canvasInReach({ views, plane: null, layout: layout([['shell'], ['release'], ['sketches']]), lastCanvasViewId: 'main' })?.id).toBe('release');
     });
 
     test('a canvas in a background tab is not on screen', () => {
@@ -38,15 +42,17 @@ describe('canvasInReach', () => {
             ],
             focus: { column: 0, cell: 0 }
         };
-        expect(canvasInReach({ views, layout: tabbed, lastCanvasViewId: 'main' })?.id).toBe('main');
+        expect(canvasInReach({ views, plane: null, layout: tabbed, lastCanvasViewId: 'main' })?.id).toBe('main');
     });
 
     test('with no canvas on screen the one up last wins, else the first there is', () => {
-        expect(canvasInReach({ views, layout: layout([['shell']]), lastCanvasViewId: 'release' })?.id).toBe('release');
-        expect(canvasInReach({ views, layout: null, lastCanvasViewId: null })?.id).toBe('main');
+        expect(canvasInReach({ views, plane: null, layout: layout([['shell']]), lastCanvasViewId: 'release' })?.id).toBe('release');
+        expect(canvasInReach({ views, plane: null, layout: null, lastCanvasViewId: null })?.id).toBe('main');
     });
 
     test('a project without a canvas has none', () => {
-        expect(canvasInReach({ views: views.filter((view) => view.kind !== 'canvas'), layout: layout([['shell']]), lastCanvasViewId: null })).toBeNull();
+        expect(
+            canvasInReach({ views: views.filter((view) => view.kind !== 'canvas'), plane: null, layout: layout([['shell']]), lastCanvasViewId: null })
+        ).toBeNull();
     });
 });

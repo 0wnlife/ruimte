@@ -3,11 +3,12 @@ import type { PromptSubject } from '@adecore/agents-react/prompts';
 import { useChats } from '@adecore/agents-react/state';
 import { nodeChats } from '@ruimte/contracts';
 import { useEffect, useState } from 'react';
+import type { StoreApi } from 'zustand';
 import { canvasPrompts, samePrompts, type CanvasPrompt } from '@/attention/canvas-prompts';
 import { computerApprovalsOf, useComputer } from '@/computer/computer';
 import { proposalsOf, useProposals } from '@/proposals/proposals';
 import { secretRequestsOf, useSecrets } from '@/secrets/secrets';
-import { useCanvasStore, type CanvasNode } from '@/state/canvas';
+import type { CanvasNode, CanvasState } from '@/state/canvas';
 import { subscribeChatThreads } from '@/state/chats';
 import { useEndpointId } from '@/state/current-endpoint';
 import { endpointKey, endpointOfNode } from '@/state/keys';
@@ -75,11 +76,11 @@ function promptNodesChanged(before: Readonly<Record<string, CanvasNode>>, next: 
 }
 
 /*
- * The prompts of the canvas in this cell. It subscribes rather than selecting: every streamed word
+ * The prompts of these canvases as one stack, the project's own cards once. The list of canvases has to be the same one
+ * from render to render, or every feed starts again. It subscribes rather than selecting: every streamed word
  * changes the chats store, and the stack should only hear about a prompt that came or went.
  */
-export function useCanvasPrompts(): StackPrompts {
-    const canvasStore = useCanvasStore();
+export function useCanvasPrompts(canvases: readonly StoreApi<CanvasState>[]): StackPrompts {
     const endpointId = useEndpointId();
     // The project's own cards show on each of its canvases; a canvas outside a project has none.
     const projectId = useProject((s) => s.current?.projectId ?? null);
@@ -88,9 +89,10 @@ export function useCanvasPrompts(): StackPrompts {
     useEffect(() => {
         const feeds = new Map<string, ChatPromptFeed>();
         const descendants = new Map<string, readonly PromptSubject[]>();
+        const allNodes = (): CanvasNode[] => canvases.flatMap((canvas) => Object.values(canvas.getState().nodes));
         const update = (): void => {
-            const nodes = Object.values(canvasStore.getState().nodes);
-            // The cards of every machine a node on this canvas runs on: a card belongs to the node that asks, wherever that runs.
+            const nodes = allNodes();
+            // The cards of every machine a node here runs on: a card belongs to the node that asks, wherever that runs.
             const machines = [...new Set([endpointId, ...nodes.map((node) => endpointOfNode(node, endpointId))])];
             const next = canvasPrompts({
                 nodes,
@@ -116,7 +118,7 @@ export function useCanvasPrompts(): StackPrompts {
         };
         const reconcile = (): void => {
             const active = new Set<string>();
-            for (const node of Object.values(canvasStore.getState().nodes)) {
+            for (const node of allNodes()) {
                 const machine = endpointOfNode(node, endpointId);
                 // Every chat a node holds, a design node's later ones included.
                 for (const chat of nodeChats(node)) {
@@ -144,13 +146,13 @@ export function useCanvasPrompts(): StackPrompts {
         reconcile();
         const unsubscribe = [
             // Moving the camera, changing selection, or dragging a node changes no prompt.
-            canvasStore.subscribe((state, previous) => {
-                if (!promptNodesChanged(previous.nodes, state.nodes)) {
-                    return;
-                }
-
-                reconcile();
-            }),
+            ...canvases.map((canvas) =>
+                canvas.subscribe((state, previous) => {
+                    if (promptNodesChanged(previous.nodes, state.nodes)) {
+                        reconcile();
+                    }
+                })
+            ),
             subscribeChatThreads(update),
             useSessions.subscribe(update),
             useComputer.subscribe(update),
@@ -169,7 +171,7 @@ export function useCanvasPrompts(): StackPrompts {
                 off();
             }
         };
-    }, [canvasStore, endpointId, projectId]);
+    }, [canvases, endpointId, projectId]);
 
     return prompts;
 }

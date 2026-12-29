@@ -17,7 +17,7 @@ import { closeTab, collapseTabHosts, locateView, singleLayout } from '@/layout/s
 import { basenameOf } from '@/paths/file-path';
 import { nextId } from '@/state/canvas';
 import type { DocumentState } from '@/state/document';
-import type { DocumentKit } from '@/state/document-model';
+import { planeWithin, type DocumentKit } from '@/state/document-model';
 
 export function createDocumentViewsSlice({
     set,
@@ -71,8 +71,9 @@ export function createDocumentViewsSlice({
             viewLocal,
             ...(trash ? { trashed: [...state.trashed, { view: removed, index: at, local, layout: stood }] } : { edits: state.edits + 1 })
         });
-        if (stood !== null) {
-            commit(stood.after);
+        const plane = planeWithin(state.plane, views);
+        if (stood !== null || plane !== state.plane) {
+            commit(stood === null ? state.layout : stood.after, plane);
         }
         return true;
     };
@@ -215,9 +216,10 @@ export function createDocumentViewsSlice({
             if (entry.layout === null) {
                 return true;
             }
-            if (get().layout === entry.layout.after) {
-                commit(entry.layout.before);
-            } else {
+            const { layout, plane } = get();
+            if (layout === entry.layout.after) {
+                commit(entry.layout.before, plane);
+            } else if (plane === null) {
                 get().setActiveView(id);
             }
             return true;

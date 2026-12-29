@@ -495,6 +495,11 @@ export function maximizedNodeOf(s: Pick<CanvasState, 'maximizedId' | 'nodes' | '
     return s.maximizedId !== null && s.nodes[s.maximizedId] !== undefined && !s.hidden.has(s.maximizedId) ? s.maximizedId : null;
 }
 
+/* Whether two fingers and a pinch may move the camera. A maximized node stays where it is, so a camera moving behind it would only be lost. */
+export function cameraLocksOf(s: Pick<CanvasState, 'maximizedId' | 'nodes' | 'hidden' | 'locks'>): { pan: boolean; zoom: boolean } {
+    return maximizedNodeOf(s) === null ? s.locks : { pan: true, zoom: true };
+}
+
 export function zoomNodeTargetOf(state: Pick<CanvasState, 'nodes' | 'hidden' | 'bodyFocusId' | 'selection'>): string | null {
     const id = state.bodyFocusId ?? (state.selection.length === 1 ? state.selection[0]! : null);
     return id !== null && state.nodes[id] !== undefined && !state.hidden.has(id) ? id : null;

@@ -2,7 +2,7 @@ import { messageOf } from '@adecore/ui';
 import { isShownCanvasView, type RoutineEntry } from '@ruimte/contracts';
 import i18next from 'i18next';
 import { createNodeAction } from '@/action-port/person-actions';
-import { showView } from '@/project/views';
+import { showInPlace } from '@/project/views';
 import { refreshRoutines } from '@/routines/routine-list';
 import { canvasSettled } from '@/state/canvas';
 import { useDocument } from '@/state/document';
@@ -68,7 +68,7 @@ export async function showRoutineOnCanvas(entry: RoutineEntry): Promise<void> {
         return;
     }
     leaveRoutines();
-    showView(viewId);
+    showInPlace(viewId);
     if (!(await canvasSettled(viewId))) {
         return;
     }

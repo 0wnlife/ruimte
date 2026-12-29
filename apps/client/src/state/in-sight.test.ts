@@ -17,6 +17,7 @@ describe('what a person has in sight of a design', () => {
     const workspace: SightWorkspace = {
         views: [canvasView, designView],
         layout: layout('canvas', 'design-view'),
+        plane: null,
         canvasOf: (viewId) =>
             viewId === 'canvas'
                 ? {

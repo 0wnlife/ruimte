@@ -34,6 +34,7 @@ function context(patch: Partial<MenuContext> = {}): MenuContext {
     return {
         host: 'desktop',
         apple: true,
+        mainCanvas: null,
         workspace: true,
         folder: true,
         fileManager: 'Finder',

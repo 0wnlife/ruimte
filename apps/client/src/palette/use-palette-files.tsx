@@ -8,7 +8,7 @@ import { createViewAction } from '@/action-port/person-actions';
 import { groupBySection, type Entry, type PaletteContext, type PaletteModeView } from '@/palette/palette-entries';
 import { PaletteEntryItem } from '@/palette/PaletteEntryItem';
 import { basenameOf } from '@/paths/file-path';
-import { showFileOnCanvas } from '@/project/views';
+import { showFileOnCanvas } from '@/project/on-canvas';
 import { shownFolderOf, useProject } from '@/state/project';
 import { useUi } from '@/state/ui';
 

@@ -12,7 +12,7 @@ import {
     PanelRight,
     X
 } from 'lucide-react';
-import { desktop, severalCells, hosted } from '@/commands/conditions';
+import { closesInWindow, desktop, severalCells, hosted } from '@/commands/conditions';
 import { type CommandSpec } from '@/commands/types';
 
 export const GRID_COMMANDS = {
@@ -34,9 +34,9 @@ export const GRID_COMMANDS = {
             menu: 'file',
             group: 'close',
             order: 30,
-            when: (context) => context.workspace && (context.cells > 0 || !desktop(context)),
-            enabled: (context) => (context.cells > 0 ? undefined : false),
-            showsShortcut: (context) => context.cells > 0 && !hosted(context)
+            when: (context) => context.workspace && (closesInWindow(context) || !desktop(context)),
+            enabled: (context) => (closesInWindow(context) ? undefined : false),
+            showsShortcut: (context) => closesInWindow(context) && !hosted(context)
         }
     },
     'cell-close-others': {

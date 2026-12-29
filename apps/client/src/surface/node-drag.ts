@@ -204,7 +204,10 @@ const CHIP_LOOK =
     'pointer-events-none fixed left-0 top-0 max-w-60 truncate rounded-md border border-border bg-surface-raised px-2 py-1 text-xs text-text shadow-lg ' +
     'data-[refused]:text-text-faint data-[refused]:opacity-70';
 
-/* A cell's box in the coordinates of its grid, which is where the one drop preview is drawn. */
+/*
+ * A cell's box in the coordinates of its grid, which is where the one drop preview is drawn. A canvas on a main canvas fills
+ * all of it, so there its frame is the box.
+ */
 function previewCell(cell: HTMLElement): void {
     const grid = cell.closest('[data-split-grid]')?.getBoundingClientRect();
 
@@ -212,7 +215,7 @@ function previewCell(cell: HTMLElement): void {
         return;
     }
 
-    const box = cell.getBoundingClientRect();
+    const box = (cell.querySelector('[data-canvas-frame]') ?? cell).getBoundingClientRect();
 
     showDropPreview(
         rectDropPreview({

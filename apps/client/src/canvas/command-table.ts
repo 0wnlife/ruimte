@@ -74,7 +74,7 @@ export const CANVAS_COMMANDS = {
         icon: Focus,
         binds: 'workspace',
         palette: true,
-        menu: { menu: 'view', group: 'zoom', order: 20, when: zoomable }
+        menu: { menu: 'view', group: 'zoom', order: 20, when: zoomable, enabled: (context) => context.mainCanvas !== 'focused' }
     },
     'zoom-node': {
         key: 'zoomToNode',

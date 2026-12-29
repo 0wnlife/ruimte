@@ -1,5 +1,5 @@
 import { ChatError } from '@adecore/agents/chat';
-import { chatIsWorking } from '@ruimte/contracts';
+import { chatIsWorking, isShownCanvasView } from '@ruimte/contracts';
 import { StartClaims } from '../agent-calls/start-claims.ts';
 import { bestEffort } from '../best-effort.ts';
 import type { MachineHome } from '../disk/machine-home.ts';
@@ -8,6 +8,7 @@ import { HeldDesignPages } from '../fs/held-design-pages.ts';
 import { isTrackedPath } from '../git/ignore.ts';
 import { DiagramStore } from '../projects/diagram-store.ts';
 import { DrawingStore } from '../projects/drawing-store.ts';
+import { MainCanvasStore } from '../projects/main-canvas-store.ts';
 import { projectOverlays } from '../projects/overlays.ts';
 import type { ProjectLinks, ProjectStore } from '../projects/project-store.ts';
 import { commandsSet } from '../sessions/command-approvals.ts';
@@ -28,6 +29,7 @@ export interface ProjectsBundle {
     startClaims: StartClaims;
     drawings: DrawingStore;
     diagrams: DiagramStore;
+    mainCanvases: MainCanvasStore;
     /* The design pages built for clients, held until their bytes went out. */
     designPages: HeldDesignPages;
     /*
@@ -149,5 +151,14 @@ export async function wireProjects({ home, machineId, machineHome, stores, agent
     await startClaims.load();
     const drawings = new DrawingStore(store);
     const diagrams = new DiagramStore(store);
-    return { store, startClaims, drawings, diagrams, designPages: new HeldDesignPages(), endSession };
+    const mainCanvases = new MainCanvasStore({ home, isCanvas: (projectId, viewId) => canStandOnMainCanvas(store, projectId, viewId) });
+
+    return { store, startClaims, drawings, diagrams, mainCanvases, designPages: new HeldDesignPages(), endSession };
+}
+
+/* The Chats project shows no canvases, and a hidden one was never put anywhere by a person. */
+function canStandOnMainCanvas(store: ProjectStore, projectId: string, viewId: string): boolean {
+    const view = store.index.viewsOf(projectId)?.find((candidate) => candidate.id === viewId);
+
+    return view !== undefined && isShownCanvasView(view) && store.index.folderOf(projectId) !== store.scratchFolder;
 }

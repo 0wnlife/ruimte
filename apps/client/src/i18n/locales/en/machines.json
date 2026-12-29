@@ -149,6 +149,7 @@
                 "place": "Place screenshot on canvas",
                 "noCanvas": "Open a canvas first.",
                 "placeUnsupported": "Screenshots of a device on another machine cannot go in this project.",
+                "projectLeft": "Another project was opened meanwhile, so the screenshot was not placed.",
                 "failed": "Could not take the screenshot",
                 "record": "Screen recording",
                 "start": "Record",

@@ -277,7 +277,9 @@ export function createDocumentNodesSlice({
             reloadShownCanvas(peers, next, canvasViewId);
             set({ views: next, viewLocal, edits: state.edits + 1 });
             const layout = state.layout === null ? null : layoutWithCanvasFor(state.layout, viewId, canvasViewId);
-            if (layout !== null) {
+            if (state.plane?.members.includes(canvasViewId) === true) {
+                commit(layout ?? state.layout, { ...state.plane, focused: canvasViewId });
+            } else if (layout !== null) {
                 commit(layout);
             } else {
                 get().setActiveView(canvasViewId);

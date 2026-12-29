@@ -1,6 +1,7 @@
 import { isInFloatingLayer, ContextMenu } from '@adecore/ui';
 import type { ProjectCanvasLine } from '@ruimte/contracts';
 import type { NodeSide } from '@ruimte/contracts';
+import clsx from 'clsx';
 import {
     useEffect,
     useLayoutEffect,
@@ -9,12 +10,13 @@ import {
     useSyncExternalStore,
     type MouseEvent as ReactMouseEvent,
     type PointerEvent as ReactPointerEvent,
+    type ReactNode,
     type RefObject
 } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import { createTextAction } from '@/action-port/person-actions';
 import { gapOffsets, type EditableGap } from '@/canvas-model/editable-gaps';
-import { groundPlacement, snapToGrid, toWorld, type Camera, type Point, type Rect } from '@/canvas-model/math';
+import { containsPoint, groundPlacement, snapToGrid, toWorld, type Camera, type Point, type Rect } from '@/canvas-model/math';
 import { resizedSelection } from '@/canvas-model/selection-resize';
 import { AlignmentGuides, type GuidedGesture } from '@/canvas/AlignmentGuides';
 import { boxScreenRect, boxWorldRect, startBoxSelection, type BoxSelection } from '@/canvas/box-selection';
@@ -41,17 +43,20 @@ import { resizedText } from '@/canvas/text-resize';
 import { TextElementView } from '@/canvas/TextElementView';
 import { TextToolbar } from '@/canvas/TextToolbar';
 import { NODES_AT_ONCE } from '@/canvas/turns';
+import { nodeTakesWheel } from '@/canvas/wheel-owner';
 import { CanvasLayers, CanvasNodeLayers } from '@/extensions/ContributedSlots';
 import { SelectionBar } from '@/extensions/SlotSurfaces';
 import { pinScroll } from '@/layout/pin-scroll';
-import { showFileOnCanvas } from '@/project/views';
-import { isNodeActive, maximizedNodeOf, useCanvas, useCanvasCamera, useCanvasStore, type CanvasState } from '@/state/canvas';
+import { frameOf } from '@/main-canvas/frames';
+import { contentOfEditor } from '@/main-canvas/members';
+import { showFileOnCanvas } from '@/project/on-canvas';
+import { cameraLocksOf, isNodeActive, maximizedNodeOf, useCanvas, useCanvasCamera, useCanvasStore, type CanvasState } from '@/state/canvas';
 import { useEndpointId } from '@/state/current-endpoint';
 import { canLink } from '@/state/edge-lines';
 import { defaultNodeSize } from '@/state/node-size';
 import { carriesFiles, carriesPaths, dropEffectFor, dropPoints, droppedPaths } from '@/surface/canvas/drop';
 import { finderPaths } from '@/surface/canvas/finder-drop';
-import { cardHolds, derivedCardOf, derivedOwnerOf } from '@/surface/canvas/node-body';
+import { derivedCardOf, derivedOwnerOf } from '@/surface/canvas/node-body';
 import { isSpaceDown, subscribeSpacePan } from '@/surface/canvas/space-pan';
 import { useWheelCamera } from '@/surface/canvas/use-wheel-camera';
 import { CellOverlay } from '@/surface/CellOverlay';
@@ -60,7 +65,8 @@ import { gridTakesPath } from '@/surface/view-drag';
 type Gesture =
     | { kind: 'pan'; last: Point }
     | ({ kind: 'box' } & BoxSelection)
-    | { kind: 'move'; start: Point; applied: Point; moved: boolean }
+    /* `home` is the frame of the canvas when the move began, on a main canvas; null for a canvas by itself, whose edge is the surface's. */
+    | { kind: 'move'; start: Point; applied: Point; moved: boolean; home: Rect | null }
     | { kind: 'gap'; gap: EditableGap; start: Point; moved: boolean }
     | { kind: 'text-resize'; textId: string; start: Point; x: number; width: number; side: 'left' | 'right'; moved: boolean }
     | { kind: 'link'; from: string; fromSide?: NodeSide }
@@ -142,8 +148,17 @@ function linkTargetUnder(clientX: number, clientY: number): { id: string; side?:
 
 function linkTargetAt(state: CanvasState, from: string, clientX: number, clientY: number): string | null {
     const id = linkTargetUnder(clientX, clientY)?.id ?? null;
-    // A target that would take no line says nothing either.
-    return id !== null && state.nodes[id]?.collapsed !== true && canLink(state.edges, from, id) ? id : null;
+    // A target that would take no line says nothing either, and neither does a node of another canvas on the same main canvas.
+    return id !== null && state.nodes[id] !== undefined && !state.nodes[id].collapsed && canLink(state.edges, from, id) ? id : null;
+}
+
+/* Whether another canvas on the same main canvas lies under the pointer, also below what is being dragged. */
+function otherCanvasUnder(viewId: string | null, clientX: number, clientY: number): boolean {
+    return document.elementsFromPoint(clientX, clientY).some((element) => {
+        const cell = element.closest<HTMLElement>('[data-split-cell]');
+
+        return cell !== null && cell.dataset.viewId !== viewId;
+    });
 }
 
 function blurActive(): void {
@@ -202,7 +217,12 @@ function selectPressed(s: CanvasState, id: string, additive: boolean): boolean {
     return false;
 }
 
-export function Canvas() {
+/*
+ * A canvas in a cell, or with a `frame` one of the canvases on a main canvas. There it fills the main canvas and lets every
+ * press outside its frame and its nodes through, and the main canvas owns the camera, the ground and the wheel.
+ */
+export function Canvas({ frame }: { frame?: ReactNode }) {
+    const framed = frame !== undefined;
     /* The editor of this cell. Everything below a render (an effect, a gesture, a menu) goes through
        it, because the cell this canvas is drawn in is not always the cell that has the focus. */
     const canvasStore = useCanvasStore();
@@ -270,13 +290,15 @@ export function Canvas() {
             if (!root || !world) {
                 return;
             }
-            if (camera.zoom !== lastZoom) {
+            if (!framed && camera.zoom !== lastZoom) {
                 lastZoom = camera.zoom;
                 const { backgroundSize, backgroundImage } = groundPlacement(camera);
                 root.style.backgroundSize = backgroundSize;
                 root.style.backgroundImage = backgroundImage;
             }
-            root.style.backgroundPosition = `${camera.x}px ${camera.y}px`;
+            if (!framed) {
+                root.style.backgroundPosition = `${camera.x}px ${camera.y}px`;
+            }
             const transform = `translate(${camera.x}px, ${camera.y}px) scale(${camera.zoom})`;
             world.style.transform = transform;
             lifted?.effect.setKeyframes([{ transform }, { transform }]);
@@ -323,7 +345,7 @@ export function Canvas() {
             unsubscribe();
             lift(false);
         };
-    }, [canvasStore]);
+    }, [canvasStore, framed]);
 
     useEffect(() => {
         const cancel = (): void => {
@@ -390,12 +412,8 @@ export function Canvas() {
     }, [canvasStore]);
 
     const flushWheel = useWheelCamera(rootRef, canvasStore, {
-        // The maximized node stays where it is, so a camera moving behind it would only be lost.
-        locks: () => {
-            const s = canvasStore.getState();
-            return maximizedNodeOf(s) === null ? s.locks : { pan: true, zoom: true };
-        },
-        ownsWheel: () => isSpaceDown() || gestureRef.current?.kind === 'pan' || gestureRef.current?.kind === 'box',
+        locks: () => cameraLocksOf(canvasStore.getState()),
+        ownsWheel: () => !framed && (isSpaceDown() || gestureRef.current?.kind === 'pan' || gestureRef.current?.kind === 'box'),
         onPan: (active) => {
             wheelPanning.current = active;
             canvasStore.getState().setPanning(active || gestureRef.current?.kind === 'pan');
@@ -404,17 +422,7 @@ export function Canvas() {
            camera's. A pinch over a page that owns the pointer goes nowhere: Chromium applies the page
            scale only in the top-most widget, never in a `<webview>` guest, and the canvas never sees
            the event. Two fingers over a node nobody is working in pan the canvas. */
-        defer: (e, zooming) => {
-            // A card beside a node takes the wheel only while it is the one holding its node's focus.
-            const cardId = derivedCardOf(e.target);
-            if (cardId !== null) {
-                return !zooming && cardHolds(canvasStore.getState(), cardId);
-            }
-            const ownerId =
-                derivedOwnerOf(e.target) ?? (e.target as HTMLElement).closest('[data-node-body]')?.closest('[data-node-id]')?.getAttribute('data-node-id');
-            const s = canvasStore.getState();
-            return !zooming && ownerId !== null && ownerId !== undefined && (isNodeActive(s.bodyFocusId, ownerId) || maximizedNodeOf(s) === ownerId);
-        }
+        defer: (e, zooming) => framed || (!zooming && nodeTakesWheel(canvasStore.getState(), e.target))
     });
 
     const screenPoint = (e: { clientX: number; clientY: number }): Point => {
@@ -445,7 +453,8 @@ export function Canvas() {
     };
 
     const startMove = (point: Point, e: ReactPointerEvent): void => {
-        startGesture({ kind: 'move', start: point, applied: { x: 0, y: 0 }, moved: false }, e);
+        const home = framed ? frameOf(contentOfEditor(canvasStore.getState())) : null;
+        startGesture({ kind: 'move', start: point, applied: { x: 0, y: 0 }, moved: false, home }, e);
     };
 
     /*
@@ -464,6 +473,18 @@ export function Canvas() {
         s.setGesturing(false);
         s.takeBackMove();
         carrySelection(canvasStore, grabbed, { pointerId, clientX: e.clientX, clientY: e.clientY }, (pointer) => resumeMove(grabbed, pointerId, pointer));
+    };
+
+    /*
+     * The viewport measures the edge of a canvas in a cell. On a main canvas the frame grows with what is dragged, so there
+     * a move leaves only where it reaches another canvas, outside the frame it began in.
+     */
+    const isPastEdge = ({ home }: Extract<Gesture, { kind: 'move' }>, s: CanvasState, point: Point, e: ReactPointerEvent): boolean => {
+        if (point.x < 0 || point.y < 0 || point.x > s.viewport.w || point.y > s.viewport.h) {
+            return true;
+        }
+
+        return home !== null && !containsPoint(home, toWorld(s.camera, point)) && otherCanvasUnder(s.viewId, e.clientX, e.clientY);
     };
 
     /* One step of a move: the selection goes to where the pointer has it now. The total offset is snapped, not each delta, so positions stay on the grid throughout the drag. */
@@ -514,7 +535,8 @@ export function Canvas() {
             kind: 'move',
             start: { x: grabbed.x * camera.zoom + camera.x, y: grabbed.y * camera.zoom + camera.y },
             applied: { x: 0, y: 0 },
-            moved: false
+            moved: false,
+            home: framed ? frameOf(contentOfEditor(canvasStore.getState())) : null
         };
 
         gestureRef.current = resumed;
@@ -772,8 +794,8 @@ export function Canvas() {
                 if (s.locks.move) {
                     break;
                 }
-                // The pointer is captured once the move began, so the canvas still hears it past its own edge, which the viewport measures.
-                if (g.moved && (point.x < 0 || point.y < 0 || point.x > s.viewport.w || point.y > s.viewport.h) && selectionCanLeave(s.viewId)) {
+                // The pointer is captured once the move began, so the canvas still hears it past its own edge.
+                if (g.moved && isPastEdge(g, s, point, e) && selectionCanLeave(s.viewId)) {
                     carryOff(g, e);
                     break;
                 }
@@ -929,9 +951,11 @@ export function Canvas() {
         if (paths.length === 0) {
             return;
         }
-        const points = dropPoints(toWorld(canvasStore.getState().camera, screenPoint(e)), paths.length, dropStep());
+        // The drop names no focus, so the canvas under the pointer says itself that it takes the files.
+        const { camera, viewId: onto } = canvasStore.getState();
+        const points = dropPoints(toWorld(camera, screenPoint(e)), paths.length, dropStep());
         for (const [index, path] of paths.entries()) {
-            void showFileOnCanvas(path, points[index]!);
+            void showFileOnCanvas(path, points[index]!, onto ?? undefined);
         }
     };
 
@@ -977,7 +1001,7 @@ export function Canvas() {
                 render={<div />}
                 ref={rootRef}
                 data-surface="canvas"
-                className="canvas-ground relative h-full w-full touch-none overflow-hidden"
+                className={framed ? 'pointer-events-none absolute inset-0 touch-none' : 'canvas-ground relative h-full w-full touch-none overflow-hidden'}
                 style={{
                     cursor: aiming ? 'crosshair' : panning ? 'grabbing' : panLocked ? undefined : spaceDown ? 'grab' : undefined
                 }}
@@ -1004,7 +1028,8 @@ export function Canvas() {
                     menuPoint.current = toWorld(s.camera, screenPoint(e));
                 }}
             >
-                <div ref={worldRef} className="absolute left-0 top-0 origin-top-left">
+                <div ref={worldRef} className={clsx('absolute left-0 top-0 origin-top-left', framed && 'pointer-events-auto')}>
+                    {frame}
                     {drawIds.map((id) => (
                         <NodeFrame key={id} id={id} z={id === maximizedId ? overlayZ : (stacking.z[id] ?? 1)} waits={drawIds.length > NODES_AT_ONCE} />
                     ))}
@@ -1032,7 +1057,7 @@ export function Canvas() {
                         </div>
                     )}
                 </div>
-                <EmptyCanvas empty={order.length === 0 && textIds.length === 0 && !hasLines} />
+                {!framed && <EmptyCanvas empty={order.length === 0 && textIds.length === 0 && !hasLines} />}
                 {lineTool !== null && maximizedId === null && <CanvasLineTool onDraftChange={setLineDraft} />}
                 {/* Over the pages, which the canvas itself cannot draw over. */}
                 <CellOverlay slot="view">
@@ -1042,8 +1067,9 @@ export function Canvas() {
                     {maximizedId === null && <CanvasLineToolbar />}
                     {maximizedId === null && <CanvasLayers place="screen" z={0} />}
                     {maximizedId === null && <SelectionBar />}
-                    <Minimap />
-                    {dropping && <div className="pointer-events-none absolute inset-0 rounded-lg ring-2 ring-accent ring-inset" aria-hidden />}
+                    {!framed && <Minimap />}
+                    {/* The frame is the edge a person drops into there, and a ring around the main canvas would name every canvas on it. */}
+                    {dropping && !framed && <div className="pointer-events-none absolute inset-0 rounded-lg ring-2 ring-accent ring-inset" aria-hidden />}
                     {box && (
                         <div
                             className="pointer-events-none absolute rounded-sm border border-accent bg-accent/10"

@@ -1,0 +1,64 @@
+import { EmptySchema } from '@adecore/agent-contracts/protocol';
+import { z } from 'zod';
+import { ProjectIdSchema } from './project.ts';
+
+/* A canvas by itself does not need a main canvas, so one with fewer members does not exist. */
+export const MAIN_CANVAS_MIN_MEMBERS = 2;
+export const MAIN_CANVAS_MAX_MEMBERS = 50;
+
+/* A canvas on a main canvas. A view id alone names no canvas, since two projects may each have one called `main`. */
+export const MainCanvasMemberSchema = z.looseObject({
+    projectId: ProjectIdSchema,
+    viewId: z.string().min(1).max(256),
+    // Where the canvas's own origin lies on the main canvas.
+    x: z.number(),
+    y: z.number()
+});
+export type MainCanvasMember = z.infer<typeof MainCanvasMemberSchema>;
+
+/* What a person decides about a main canvas. */
+export const MainCanvasContentSchema = z.looseObject({
+    // Absent until a person gives one; a client then names it after its members.
+    name: z.string().trim().min(1).max(200).optional(),
+    // In the order they joined.
+    members: z.array(MainCanvasMemberSchema).min(MAIN_CANVAS_MIN_MEMBERS).max(MAIN_CANVAS_MAX_MEMBERS)
+});
+export type MainCanvasContent = z.infer<typeof MainCanvasContentSchema>;
+
+export const MainCanvasIdSchema = z.string().min(1).max(256);
+
+/*
+ * Several canvases a person put on one plane. It has no project of its own and the machine keeps it: no
+ * project file names it, and each canvas stays in the file it is stored in.
+ */
+export const MainCanvasSchema = MainCanvasContentSchema.extend({
+    id: MainCanvasIdSchema,
+    // Goes up with every change; a change against another rev is refused (`rev-conflict`).
+    rev: z.number().int().positive()
+});
+export type MainCanvas = z.infer<typeof MainCanvasSchema>;
+
+export const MainCanvasListSchema = z.object({ mainCanvases: z.array(MainCanvasSchema) });
+
+/* One main canvas as it has to become. A null `baseRev` makes a new one, a null `content` takes it apart. */
+export const MainCanvasChangeSchema = z.union([
+    z.object({ id: MainCanvasIdSchema, baseRev: z.null(), content: MainCanvasContentSchema }),
+    z.object({ id: MainCanvasIdSchema, baseRev: z.number().int().positive(), content: MainCanvasContentSchema.nullable() })
+]);
+export type MainCanvasChange = z.infer<typeof MainCanvasChangeSchema>;
+
+export const MainCanvasSavePayloadSchema = z.object({
+    // All of them or none, so a canvas that goes from one main canvas to another is never in both or in neither.
+    changes: z.array(MainCanvasChangeSchema).min(1).max(20)
+});
+
+export const MAIN_CANVAS_REQUEST_SCHEMAS = {
+    'canvas.mainCanvases': { payload: EmptySchema, result: MainCanvasListSchema },
+    // Answers every main canvas as it stands after the save.
+    'canvas.saveMainCanvases': { payload: MainCanvasSavePayloadSchema, result: MainCanvasListSchema }
+} as const;
+
+export const MAIN_CANVAS_EVENT_SCHEMAS = {
+    // Every main canvas of the machine, to every client, after each save.
+    'canvas.mainCanvasesChanged': MainCanvasListSchema
+} as const;

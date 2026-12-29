@@ -136,6 +136,26 @@ Bring the pointer back over the canvas you started on and the items move there a
 
 <Note>A `#` that points at a node still reaches it on its new canvas. A `#` that points at a whole canvas reads what is on that canvas now.</Note>
 
+## Combine canvases on a main canvas
+
+A canvas has one project attached. A main canvas holds several canvases and has no project of its own. Use one to see and work on canvases together, each in its own frame, with one zoom.
+
+To combine two canvases, drag one from the sidebar or a tab onto the middle of the other. Near the edge it opens beside the other one, as any view does. You can also right-click a canvas and choose **Combine with**.
+
+| To | Do this |
+| --- | --- |
+| Add another canvas | Drop it on the main canvas or on its row in the sidebar |
+| Work on one canvas | Click it. Its frame lights up and the dock is its own |
+| Work on the main canvas | Click between the frames, or press <Shortcut keys="Escape" /> until no canvas has the focus |
+| Move a canvas | Drag the name above its frame |
+| Take a canvas off | Right-click its name and choose **Remove from main canvas** |
+| Take all of them off | Right-click between the frames and choose **Take apart** |
+| Go back to the grid | Press <Shortcut keys="Mod+W" />, or open any view in the sidebar |
+
+A canvas is on one main canvas at a time, so adding it to another moves it there. When one canvas is left, the main canvas ends. Your canvases stay as they are each time, and what runs on them keeps running. A message offers **Undo** after each of these steps. While the main canvas has the focus, <Shortcut keys="Mod+Z" /> does the same.
+
+The sidebar lists your main canvases above your projects. A main canvas is named after what is on it until you choose **Rename…**. It is yours alone and never in a file you share with your team.
+
 ## The dock
 
 The dock under the canvas shows what waits and works, and holds zoom and locks. A lock stops panning, zooming, moving or resizing. Buttons and shortcuts still work while something is locked.

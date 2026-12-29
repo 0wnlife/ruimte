@@ -3,7 +3,12 @@ import type { MenuContext } from '@/commands/menu-context';
 const ZOOMABLE: readonly NonNullable<MenuContext['view']>[] = ['canvas', 'drawing', 'diagram'];
 
 export function zoomable(context: MenuContext): boolean {
-    return context.view !== null && ZOOMABLE.includes(context.view);
+    return context.mainCanvas === 'focused' || (context.view !== null && ZOOMABLE.includes(context.view));
+}
+
+/* The close command has something to close in the window: the main canvas on screen, else the cell with the focus. */
+export function closesInWindow(context: MenuContext): boolean {
+    return context.mainCanvas !== null || context.cells > 0;
 }
 
 export function worktreeChat(context: MenuContext): boolean {
@@ -16,6 +21,11 @@ export function desktop(context: MenuContext): boolean {
 
 export function onCanvas(context: MenuContext): boolean {
     return context.view === 'canvas';
+}
+
+/* On a canvas, or on a main canvas whether or not a canvas on it has the focus. */
+export function onSomeCanvas(context: MenuContext): boolean {
+    return context.mainCanvas !== null || onCanvas(context);
 }
 
 export function severalCells(context: MenuContext): boolean {

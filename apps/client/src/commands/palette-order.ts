@@ -1,5 +1,5 @@
 /* The rows a feature makes once per thing it holds, each kept at its own place in the order below. */
-export type PaletteSlot = 'language' | 'agents' | 'node-moves' | 'layouts' | 'launches' | 'before-start' | 'after-settle';
+export type PaletteSlot = 'language' | 'agents' | 'main-canvases' | 'node-moves' | 'layouts' | 'launches' | 'before-start' | 'after-settle';
 
 type PaletteOrderEntry = string | { readonly rows: PaletteSlot };
 
@@ -69,6 +69,10 @@ export const PALETTE_ORDER: readonly PaletteOrderEntry[] = [
     'view-promote',
     'view-demote',
     { rows: 'agents' },
+    { rows: 'main-canvases' },
+    'main-canvas-remove',
+    'main-canvas-rename',
+    'main-canvas-take-apart',
     { rows: 'node-moves' },
     'add-terminal',
     'add-chat',

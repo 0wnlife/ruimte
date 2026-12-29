@@ -1,8 +1,7 @@
 import { isCanvasView, type ProjectView } from '@ruimte/contracts';
 import { useSyncExternalStore } from 'react';
-import { viewIdsIn } from '@/layout/split';
 import { defaultCanvases, type CanvasNode } from '@/state/canvas';
-import { useDocument } from '@/state/document';
+import { openViewIds, useDocument } from '@/state/document';
 import { memoByIdentity } from '@/state/identity-memo';
 import { nodesOfView, type NodesOfView } from '@/state/view-nodes';
 
@@ -68,7 +67,7 @@ export function readProjectSource(): ProjectSource {
     const next: ProjectSource = {
         views: document.views,
         activeViewId: document.activeViewId,
-        openViewIds: document.layout === null ? [] : viewIdsIn(document.layout),
+        openViewIds: openViewIds(document),
         nodes,
         nodesOf: (view) => nodes[view.id] ?? []
     };
@@ -80,7 +79,12 @@ export function readProjectSource(): ProjectSource {
 
 export function subscribeProjectSource(listener: () => void): () => void {
     const offDocument = useDocument.subscribe((state, previous) => {
-        if (state.views !== previous.views || state.layout !== previous.layout || state.activeViewId !== previous.activeViewId) {
+        if (
+            state.views !== previous.views ||
+            state.layout !== previous.layout ||
+            state.plane !== previous.plane ||
+            state.activeViewId !== previous.activeViewId
+        ) {
             listener();
         }
     });

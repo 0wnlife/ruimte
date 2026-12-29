@@ -4,7 +4,9 @@ import { ensureDatabaseConnections } from '@/database/connections';
 import { startNewDesignChats } from '@/design/new-chats';
 import { startPageReload } from '@/launches/page-reload';
 import { startLaunchWatch } from '@/launches/watch';
+import { startMainCanvas } from '@/main-canvas/sync';
 import { workspaceEffects } from '@/registry/workspace-effects';
+import { watchMainCanvases } from '@/state/main-canvases';
 import { machineAnswers } from '@/transport/features';
 import { pool } from '@/transport/index';
 import { startViewWindows } from '@/view-windows/start';
@@ -20,6 +22,16 @@ export function installWorkspaceEffects(): void {
         { id: 'page-reload', mounted: () => startPageReload() },
         { id: 'new-design-chats', mounted: () => startNewDesignChats() },
         { id: 'view-windows', mounted: () => startViewWindows() },
+        // Only a workspace shows main canvases, so the start screen's chunk does without them.
+        {
+            id: 'main-canvas-list',
+            mounted: () =>
+                watchEveryMachine((endpointId, transport) =>
+                    watchMainCanvases(endpointId, transport, () => machineAnswers(pool.statusOf(endpointId), 'canvas.mainCanvases'))
+                )
+        },
+        // After the windows, which say where a canvas stands.
+        { id: 'main-canvas', mounted: () => startMainCanvas() },
         // Only a chat in a workspace offers Ruimte's skills, so the start screen's chunk does without them.
         {
             id: 'host-skills',

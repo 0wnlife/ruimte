@@ -27,7 +27,7 @@ export function bringPromptToFront(nodeId: string): void {
 }
 
 interface PromptFoldStore {
-    /* The canvases whose stack is folded into a bar, by view id. One client's, in memory only: a reload opens every card. */
+    /* The stacks folded into a bar, by the canvas or main canvas they stand on. One client's, in memory only: a reload opens every card. */
     folded: ReadonlySet<string>;
     fold(viewId: string): void;
     open(viewId: string): void;
@@ -92,9 +92,16 @@ export function registerPromptStack(viewId: string): () => void {
 /* Where the keyboard was before the shortcut took it to a card, so Escape can hand it back there. */
 let returnFocus: HTMLElement | null = null;
 
-/* Puts the keyboard on the front card of the focused canvas, opening a folded stack first. False when that canvas has no prompt. */
+/* The stack the keyboard goes to: the one of the main canvas on screen, which holds the prompts of all its canvases, else the focused canvas's. */
+export function promptStackInReach(): string | null {
+    const { plane, activeViewId } = useDocument.getState();
+
+    return plane?.id ?? activeViewId;
+}
+
+/* Puts the keyboard on the front card in reach, opening a folded stack first. False when nothing asks there. */
 export function focusPromptStack(): boolean {
-    const viewId = useDocument.getState().activeViewId;
+    const viewId = promptStackInReach();
     if (viewId === null) {
         return false;
     }

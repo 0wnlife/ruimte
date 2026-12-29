@@ -3,10 +3,9 @@ import { browserDisplayTitle } from '@/browser/title';
 import type { CaptureAim } from '@/capture/types';
 import { useBrowser } from '@/clients/browser/registry';
 import { cellElement } from '@/layout/cell-rects';
-import { shownViewIdsIn } from '@/layout/split';
 import { liveCanvas, maximizedNodeOf, type CanvasState } from '@/state/canvas';
 import { currentEndpointId } from '@/state/current-endpoint';
-import { useDocument } from '@/state/document';
+import { shownViewIds, useDocument } from '@/state/document';
 import { useFiles } from '@/state/files';
 import { endpointKey } from '@/state/keys';
 import { useProject } from '@/state/project';
@@ -49,9 +48,7 @@ export interface AimWorld {
 export const liveWorld: AimWorld = {
     windowSize: () => ({ width: window.innerWidth, height: window.innerHeight }),
     cells: () => {
-        const { layout } = useDocument.getState();
-
-        return (layout === null ? [] : shownViewIdsIn(layout)).flatMap((viewId) => {
+        return shownViewIds(useDocument.getState()).flatMap((viewId) => {
             const element = cellElement(viewId);
 
             if (element === null) {

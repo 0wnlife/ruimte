@@ -1,14 +1,14 @@
-import { shownViewIdsIn } from '@/layout/split';
 import { defaultCanvases, focusedCanvas, liveCanvas, type CanvasState } from '@/state/canvas';
-import { useDocument, type DocumentState } from '@/state/document';
+import { shownViewIds, useDocument, type DocumentState } from '@/state/document';
 import { extensionKeyOf } from '@/state/extension-registry';
 import { useFiles } from '@/state/files';
 
-type Shown = Pick<DocumentState, 'views' | 'activeViewId' | 'layout'>;
+type Shown = Pick<DocumentState, 'views' | 'activeViewId' | 'layout' | 'plane'>;
 
 // Every cell of the grid is on screen, not only the one with the focus.
-function shownViews({ views, activeViewId, layout }: Shown): Shown['views'] {
-    const shownIds = new Set([...(layout === null ? [] : shownViewIdsIn(layout)), ...(activeViewId === null ? [] : [activeViewId])]);
+function shownViews(state: Shown): Shown['views'] {
+    const { views, activeViewId } = state;
+    const shownIds = new Set([...shownViewIds(state), ...(activeViewId === null ? [] : [activeViewId])]);
 
     return views.filter((view) => shownIds.has(view.id));
 }

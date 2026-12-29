@@ -6,9 +6,10 @@ import { deleteSelectionAsking } from '@/canvas/delete-selection';
 import { cancelCanvasGesture } from '@/canvas/gesture-cancel';
 import { pointerInWorld } from '@/canvas/pointer';
 import type { KeyHandler } from '@/commands/behavior';
-import { keyboardOnCanvas, onNonCanvasView } from '@/commands/key-context';
+import { keyboardOnCanvas, keyFree, onNonCanvasView } from '@/commands/key-context';
 import { isPlainEscape, type WorkspaceKeys } from '@/commands/workspace-keys';
 import { cellElement } from '@/layout/cell-rects';
+import { focusedPlane } from '@/main-canvas/camera';
 import { focusedCanvas, type CanvasState } from '@/state/canvas';
 import { activeViewOf, useDocument } from '@/state/document';
 import { setGapModifierDown } from '@/surface/canvas/gap-modifier';
@@ -28,6 +29,10 @@ function escapeCanvas(canvas: CanvasState): void {
     } else if (canvas.editingTextId) {
         canvas.setEditingText(null);
     } else if (canvas.bodyFocusId === null) {
+        // On a main canvas the step after that is out of the canvas itself.
+        if (canvas.selection.length === 0) {
+            useDocument.getState().focusMember(null);
+        }
         canvas.clearSelection();
     }
     /* Escape steps out of the content and leaves the node selected, since a press on its
@@ -157,8 +162,28 @@ export function canvasKeys(): WorkspaceKeys {
     };
 }
 
+/* The zoom a key asks for from this one, in whole steps of ten percent; null for any other key. */
+function zoomAfterKey(key: string, zoom: number): number | null {
+    const steps: Record<string, number> = { '=': 10, '+': 10, '-': -10 };
+    const step = steps[key];
+
+    return step === undefined ? null : Math.round(zoom * 100 + step) / 100;
+}
+
 /* The keys of the canvas under the keyboard that belong to no row: Enter into a node, Delete, select all and the zoom steps. */
 export const CANVAS_KEY_HANDLERS: readonly KeyHandler[] = [
+    // A main canvas a person works on as a whole has a camera and nothing on it to select.
+    ({ event }) => {
+        const plane = focusedPlane()?.getState();
+        const zoom = plane === undefined || isTypingTarget(event.target) || !keyFree(event.target) ? null : zoomAfterKey(event.key, plane.camera.zoom);
+        if (plane === undefined || zoom === null) {
+            return false;
+        }
+        event.preventDefault();
+        plane.zoomTo(zoom);
+
+        return true;
+    },
     (press) => {
         const canvas = focusedCanvas().getState();
         const event = press.event;
@@ -196,15 +221,10 @@ export const CANVAS_KEY_HANDLERS: readonly KeyHandler[] = [
             return true;
         }
         // With the command key a browser would zoom its whole page as well.
-        if (event.key === '=' || event.key === '+') {
+        const zoom = zoomAfterKey(event.key, canvas.camera.zoom);
+        if (zoom !== null) {
             event.preventDefault();
-            canvas.zoomTo(Math.round(canvas.camera.zoom * 100 + 10) / 100);
-
-            return true;
-        }
-        if (event.key === '-') {
-            event.preventDefault();
-            canvas.zoomTo(Math.round(canvas.camera.zoom * 100 - 10) / 100);
+            canvas.zoomTo(zoom);
 
             return true;
         }

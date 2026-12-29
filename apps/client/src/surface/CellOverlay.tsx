@@ -1,9 +1,8 @@
 import { useContext, useLayoutEffect, useMemo, useRef, useSyncExternalStore, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { cellElement, subscribeCells } from '@/layout/cell-rects';
-import { shownViewIdsIn } from '@/layout/split';
 import { createListeners } from '@/listeners';
-import { useDocument } from '@/state/document';
+import { shownViewIds, useDocument } from '@/state/document';
 import { CellViewContext } from '@/state/workspace-stores';
 import { DropPreview } from '@/surface/DropPreview';
 import { focusCellOfView } from '@/surface/guest-focus';
@@ -62,8 +61,10 @@ function OverlayBox({ viewId }: { readonly viewId: string }) {
 
 export function CellOverlayLayer() {
     const layout = useDocument((s) => s.layout);
+    const plane = useDocument((s) => s.plane);
     // Kept by hand: an effect depends on it.
-    const ids = useMemo(() => (layout === null ? [] : shownViewIdsIn(layout)), [layout]);
+    // A main canvas has a box of its own over those of its canvases, for what belongs to no one canvas.
+    const ids = useMemo(() => [...shownViewIds({ layout, plane }), ...(plane === null ? [] : [plane.id])], [layout, plane]);
     const root = useRef<HTMLDivElement>(null);
 
     useLayoutEffect(() => {

@@ -15,9 +15,8 @@ import type { Translate } from '@/i18n/translate';
 import { chosenLaunch, EMPTY_DOCUMENT, launchViews, worktreeRunKey, type LaunchView } from '@/launches/model';
 import { originOf } from '@/launches/page-launch';
 import { useLaunches, type LaunchOwner } from '@/launches/state';
-import { shownViewIdsIn } from '@/layout/split';
 import { revealNode } from '@/project/views';
-import { hasActiveCanvas, useDocument } from '@/state/document';
+import { hasActiveCanvas, shownViewIds, useDocument } from '@/state/document';
 import { endpointKey } from '@/state/keys';
 import { launchApprovalPromptId } from '@/state/launch-approvals';
 import { defaultProjectStore } from '@/state/project';
@@ -78,10 +77,10 @@ interface StartOptions {
 
 /* Whether a canvas of the project stands in this window, whose prompt stack shows the project's cards. */
 function promptStackShown(): boolean {
-    const { views, layout, maximized } = useDocument.getState();
-    const shown = maximized !== null ? [maximized] : layout === null ? [] : shownViewIdsIn(layout);
+    const state = useDocument.getState();
+    const shown = state.maximized !== null ? [state.maximized] : shownViewIds(state);
 
-    return views.some((view) => shown.includes(view.id) && isCanvasView(view));
+    return state.views.some((view) => shown.includes(view.id) && isCanvasView(view));
 }
 
 /*

@@ -10,9 +10,8 @@ import { RENDER_DISTANCE_ZOOM, rendersAtZoom } from '@/canvas-model/render-dista
 import { browserRegistry, useBrowser } from '@/clients/browser/registry';
 import { isDesktop } from '@/desktop/bridge';
 import { cellElement, subscribeCells } from '@/layout/cell-rects';
-import { shownViewIdsIn } from '@/layout/split';
 import { defaultCanvases, GROUP_HEADER_PX, isNodeActive, liveCanvas, maximizedNodeOf, subscribeCanvases, type CanvasState } from '@/state/canvas';
-import { useDocument } from '@/state/document';
+import { shownViewIds, useDocument } from '@/state/document';
 import { splitKey } from '@/state/keys';
 import { useSettings } from '@/state/settings';
 import { isSpaceDown, subscribeSpacePan } from '@/surface/canvas/space-pan';
@@ -32,12 +31,6 @@ function pageViewOf(nodeId: string, open: readonly string[]): { viewId: string; 
     }
     // A browser of its own is one page over a whole cell, and the node is the view.
     return open.includes(nodeId) ? { viewId: nodeId, onCanvas: false } : null;
-}
-
-/* Only the view in front of each cell has a place; a page in a background tab stays parked, hidden, with its session. */
-function shownViewIds(): readonly string[] {
-    const { layout } = useDocument.getState();
-    return layout === null ? [] : shownViewIdsIn(layout);
 }
 
 interface Covering {
@@ -181,7 +174,7 @@ function DesktopWebviewParking() {
             if (!box) {
                 return;
             }
-            const open = shownViewIds();
+            const open = shownViewIds(useDocument.getState());
             const distance = useSettings.getState().canvasRenderDistance;
             const now = performance.now();
             let nextWake: number | null = null;
@@ -352,12 +345,12 @@ function DesktopWebviewParking() {
             const input = createGuestCanvasInput(
                 nodeId,
                 () => {
-                    const view = pageViewOf(nodeId, shownViewIds());
+                    const view = pageViewOf(nodeId, shownViewIds(useDocument.getState()));
                     return view?.onCanvas ? (defaultCanvases.peek(view.viewId) ?? null) : null;
                 },
                 () => {
                     element.blur();
-                    const view = pageViewOf(nodeId, shownViewIds());
+                    const view = pageViewOf(nodeId, shownViewIds(useDocument.getState()));
                     if (view !== null) {
                         cellElement(view.viewId)?.querySelector<HTMLElement>('[data-canvas-surface]')?.focus({ preventScroll: true });
                     }
@@ -444,7 +437,7 @@ function DesktopWebviewParking() {
             }
             offs.push(
                 watchGuestFocus(element, () => {
-                    const view = pageViewOf(splitKey(key).id, shownViewIds());
+                    const view = pageViewOf(splitKey(key).id, shownViewIds(useDocument.getState()));
                     if (view !== null) {
                         focusCellOfView(view.viewId);
                     }

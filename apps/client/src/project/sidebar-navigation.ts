@@ -2,7 +2,7 @@ import { useSubagentView, type SubagentTrail } from '@adecore/agents-react/chat'
 import { isDrawnChatView } from '@ruimte/contracts';
 import i18next from 'i18next';
 import { ignoreRefusal, perform } from '@/action-port/perform';
-import { revealNode, showView } from '@/project/views';
+import { revealNode, showInPlace, showView } from '@/project/views';
 import { useDocument, viewOfNode } from '@/state/document';
 import { showDrawnChat } from '@/state/drawn-chat-shows';
 import { endpointKey } from '@/state/keys';
@@ -55,7 +55,12 @@ export const openSidebarTarget = sidebarNavigator({
         if (isDrawnChatView(view) && showDrawnChat(view.drawnBy, view.id)) {
             return;
         }
-        showView(target.viewId);
+        // A canvas picked by itself opens by itself; what is on it is found where it stands.
+        if (target.nodeId || target.subagent) {
+            showInPlace(target.viewId);
+        } else {
+            showView(target.viewId);
+        }
         if (target.subagent) {
             showInChat(target.endpointId, target.viewId, [target.subagent]);
         }

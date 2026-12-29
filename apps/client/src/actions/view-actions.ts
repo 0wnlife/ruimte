@@ -447,7 +447,9 @@ export function viewActions(document: StoreApi<DocumentState>, reach: ViewReach)
             if (target === null) {
                 throw new ActionRefusal('no-canvas', 'This project has no canvas to show the view on.');
             }
-            state.showView(target.id);
+            if (!state.focusMember(target.id)) {
+                state.showView(target.id);
+            }
             const { canvas } = canvasOnScreen(document, target.id);
             const nodeId = canvas.addNode(view.kind, centerWorld(canvas), { title: view.name, viewId });
             if (nodeId === null) {

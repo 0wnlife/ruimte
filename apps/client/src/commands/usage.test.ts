@@ -25,7 +25,10 @@ const UNCOUNTED_ROWS = [
     'chat-turn-next',
     'capture-record',
     'capture-screenshot',
-    'capture-stop'
+    'capture-stop',
+    'main-canvas-remove',
+    'main-canvas-rename',
+    'main-canvas-take-apart'
 ];
 
 describe('commandUsageName', () => {

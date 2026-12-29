@@ -1,5 +1,5 @@
 import { canSplit, cellAt, isTabHost } from '@/layout/split';
-import { useDocument } from '@/state/document';
+import { gridOnScreen, useDocument } from '@/state/document';
 
 interface FocusedHost {
     /* The tab in front. */
@@ -12,7 +12,7 @@ interface FocusedHost {
 
 /* The focused cell as a host of tabs, or null when it is none. */
 export function focusedHost(): FocusedHost | null {
-    const { layout } = useDocument.getState();
+    const layout = gridOnScreen(useDocument.getState());
     const cell = layout === null ? null : cellAt(layout, layout.focus);
     if (layout === null || cell === null || !isTabHost(cell)) {
         return null;

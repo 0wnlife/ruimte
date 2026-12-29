@@ -1,14 +1,5 @@
 import { offerDraft } from '@adecore/agents-react/chat';
-import {
-    designOfChat,
-    isCanvasView,
-    isDrawnChatView,
-    isOpenableView,
-    sessionNodesOfView,
-    type AgentKind,
-    type ProjectView,
-    storedPathOf
-} from '@ruimte/contracts';
+import { designOfChat, isDrawnChatView, isOpenableView, sessionNodesOfView, type AgentKind, type ProjectView, storedPathOf } from '@ruimte/contracts';
 import i18next from 'i18next';
 import {
     createNodeAction,
@@ -24,7 +15,7 @@ import {
     showViewOnCanvasAction
 } from '@/action-port/person-actions';
 import { askBeforeEndingAgents } from '@/agents/end-children';
-import { GRID, type Point } from '@/canvas-model/math';
+import { GRID } from '@/canvas-model/math';
 import { basenameOf } from '@/paths/file-path';
 import { renamingView, viewDialog } from '@/project/dialogs';
 import { filesOfView } from '@/project/view-deletion';
@@ -59,6 +50,17 @@ export function showView(id: string, options: { newTab?: boolean } = {}): void {
         return;
     }
     focusViewAction(id);
+}
+
+/*
+ * Brings a view in front to work on something in it. A canvas on the main canvas on screen takes the focus there; only
+ * picking the canvas itself opens it alone.
+ */
+export function showInPlace(id: string): void {
+    leaveRoutines();
+    if (!useDocument.getState().focusMember(id)) {
+        showView(id);
+    }
 }
 
 /*
@@ -101,7 +103,7 @@ export function revealNode(id: string): void {
         return;
     }
     if (view && view.id !== activeViewId) {
-        showView(view.id);
+        showInPlace(view.id);
     }
     const viewId = view?.id ?? activeViewId;
     if (viewId !== null) {
@@ -187,33 +189,6 @@ export async function askAgentAboutDiagram(viewId: string): Promise<string | nul
     offerDraft(chat, i18next.t('project:diagram.draft', { name: view.name ?? viewId, viewId }));
     focusNodeAction(canvasViewId, chat);
     return chat;
-}
-
-export function canvasForNode(): string | null {
-    const { views, activeViewId, lastCanvasViewId } = useDocument.getState();
-    const active = views.find((view) => view.id === activeViewId);
-    if (active && isCanvasView(active)) {
-        return active.id;
-    }
-    return lastCanvasViewId ?? views.find(isCanvasView)?.id ?? null;
-}
-
-/*
- * A file as a node on the canvas. The path may be absolute on the daemon's machine or already stored.
- * `at` is the node's middle in world units; without it the node lands near the middle of the view and
- * the camera travels to it.
- */
-export async function showFileOnCanvas(path: string, at?: Point): Promise<string | null> {
-    const canvasViewId = canvasForNode();
-    if (canvasViewId === null) {
-        return null;
-    }
-    showView(canvasViewId);
-    const id = await createNodeAction('file', { path, ...(at === undefined ? {} : { at }) });
-    if (id !== null && at === undefined) {
-        focusNodeAction(canvasViewId, id);
-    }
-    return id;
 }
 
 export async function newFileViewsAfter(paths: readonly string[], after: string | null): Promise<void> {

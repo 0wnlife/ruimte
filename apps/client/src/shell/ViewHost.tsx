@@ -6,6 +6,7 @@ import { Canvas } from '@/canvas/Canvas';
 import { FileViewer } from '@/files/FileViewer';
 import { newChatOn } from '@/project/new-chat';
 import { viewKindRegistry } from '@/registry/view-kinds';
+import { MainCanvasPlane } from '@/shell/MainCanvasPlane';
 import { ProjectStartScreen } from '@/shell/ProjectStartScreen';
 import { SplitGrid } from '@/shell/SplitGrid';
 import { useDiagram } from '@/state/diagram';
@@ -101,13 +102,22 @@ function ChatsStart() {
 }
 
 export function ViewHost() {
-    const { t } = useTranslation('shell');
+    const { t } = useTranslation(['shell', 'canvas']);
     /* The layout answers this, not the list of views: a project whose only cell holds the files has
        no view of its own and still has something on screen. */
     const empty = useDocument((s) => s.layout === null);
     const projectId = useProject((s) => s.current?.projectId);
     const scratch = useProject((s) => isScratchProject(s.current));
     const closed = useDocument((s) => s.emptyLayout);
+    const planeId = useDocument((s) => s.plane?.id ?? null);
+    // Before the grid is asked anything, which keeps its layout under a main canvas and may well have none.
+    if (planeId !== null) {
+        return (
+            <ErrorBoundary key={planeId} label={t('canvas:mainCanvas.failed')} resetKeys={[planeId]}>
+                <MainCanvasPlane id={planeId} />
+            </ErrorBoundary>
+        );
+    }
     // An auxiliary window without a view waits for one or is about to close, and starts nothing of the project.
     if (empty && auxWindowId() !== null) {
         return <AuxPending />;

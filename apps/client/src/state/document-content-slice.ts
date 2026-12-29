@@ -1,9 +1,9 @@
 import { withFlags, isCanvasView } from '@ruimte/contracts';
 import { migrateFilesCell, NO_LOOSE } from '@/layout/legacy-files-cell';
-import { cleanLayout, focusedViewId, layoutOf, locateView, openableViewIds, viewIdsIn } from '@/layout/split';
+import { cleanLayout, focusedViewId, layoutOf, locateView, openableViewIds } from '@/layout/split';
 import { forgetCameraHistories } from '@/state/camera-history';
 import type { DocumentState } from '@/state/document';
-import { localOfView, looseIdsOf, openEditors, settledOn, splitTrash, type DocumentKit } from '@/state/document-model';
+import { localOfView, looseIdsOf, openEditors, openViewIds, planeWithin, settledOn, splitTrash, type DocumentKit } from '@/state/document-model';
 
 export function createDocumentContentSlice({
     set,
@@ -27,7 +27,8 @@ export function createDocumentContentSlice({
             const stored = local ?? { activeViewId: null, layout: undefined };
             // A file written before views could stand side by side reads as one cell on the view it named.
             const layout = layoutOf(state.reloading ? stored : migrateFilesCell(stored, loose), views, standing);
-            const settled = settledOn(views, viewLocal, layout, { lastCanvasViewId: views.find(isCanvasView)?.id ?? null });
+            const plane = state.reloading ? planeWithin(state.plane, views) : null;
+            const settled = settledOn(views, viewLocal, layout, { lastCanvasViewId: views.find(isCanvasView)?.id ?? null }, plane);
             set({
                 ...settled,
                 emptyLayout: local?.emptyLayout === true,
@@ -46,7 +47,7 @@ export function createDocumentContentSlice({
             if (!state.reloading) {
                 forgetCameraHistories();
             }
-            openEditors(views, viewLocal, layout === null ? [] : viewIdsIn(layout), settled.activeViewId, peers);
+            openEditors(views, viewLocal, openViewIds(settled), settled.activeViewId, peers);
             set({ loading: false });
         },
 
@@ -92,9 +93,10 @@ export function createDocumentContentSlice({
                     lastCanvasViewId: gone.some((view) => view.id === state.lastCanvasViewId) ? (views.find(isCanvasView)?.id ?? null) : state.lastCanvasViewId
                 }));
                 const { layout } = get();
+                const plane = planeWithin(before.plane, views);
 
-                if (layout !== null && gone.some((view) => locateView(layout, view.id) !== null)) {
-                    commit(cleanLayout(layout, openableViewIds(views), loose));
+                if (plane !== before.plane || (layout !== null && gone.some((view) => locateView(layout, view.id) !== null))) {
+                    commit(layout === null ? null : cleanLayout(layout, openableViewIds(views), loose), plane);
                     // Emptied by another writer, not by the person, so the Chats project may open its first chat again.
                     set({ emptyLayout: false });
                 }
@@ -131,7 +133,7 @@ export function createDocumentContentSlice({
         },
 
         exportLocal() {
-            const { viewLocal, views, layout, emptyLayout } = get();
+            const { viewLocal, views, layout, plane, emptyLayout } = get();
             const open = new Set([
                 ...peers.canvases.live().map(([viewId]) => viewId),
                 ...peers.drawings.live().map(([viewId]) => viewId),
@@ -140,7 +142,9 @@ export function createDocumentContentSlice({
             const next = { ...viewLocal };
             // The editor of a view that was just deleted lives until the grid lets go of it, and has nothing left to say.
             for (const view of views.filter((each) => open.has(each.id))) {
-                next[view.id] = localOfView(view, peers);
+                const local = localOfView(view, peers);
+                // A canvas on a main canvas is seen through a camera that is not its own, so what it looked at in a cell stays.
+                next[view.id] = plane?.members.includes(view.id) === true ? { ...local, camera: viewLocal[view.id]?.camera ?? null } : local;
             }
             return {
                 activeViewId: layout === null ? null : focusedViewId(layout),
