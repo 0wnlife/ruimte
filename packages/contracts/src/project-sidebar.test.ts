@@ -123,6 +123,14 @@ test('a chat an extension draws goes apart from the views, with the extension th
     expect(projectSidebarDrawn([drawn, plain], []).map((row) => [row.id, row.drawnBy, row.self?.id])).toEqual([['drawn', 'acme.chat', 'drawn']]);
 });
 
+test('what stands on a main canvas itself goes apart from the views, with its main canvas', () => {
+    const chat = { id: 'asks', kind: 'chat' as const, title: 'Asks', x: 0, y: 0, w: 10, h: 10 };
+    const ground: ProjectView = { id: 'ground', kind: 'canvas', name: 'Main canvas', nodes: [chat], texts: [], edges: [], layouts: [], mainCanvas: 'm' };
+
+    expect(projectSidebarViews([ground], [])).toEqual([]);
+    expect(projectSidebarDrawn([ground], []).map((row) => [row.id, row.mainCanvas, row.nodes.map(({ id }) => id)])).toEqual([['ground', 'm', ['asks']]]);
+});
+
 test('the open project builds its rows from the same head and session node as the machine does', () => {
     const chat: ProjectView = {
         id: 'chat',

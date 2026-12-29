@@ -18238,8 +18238,9 @@ public struct ProjectSidebarView: Codable, Sendable, Equatable {
     public let `itself`: ProjectSidebarNode?
     public let `design`: Bool?
     public let `drawnBy`: String?
+    public let `mainCanvas`: String?
 
-    public init(`id`: String, `name`: String, `titleSource`: ProjectSidebarViewTitleSource? = nil, `kind`: ProjectSidebarViewKind, `icon`: MachineIcon?, `image`: ProjectSidebarViewImage? = nil, `provider`: String?, `path`: String?, `shared`: Bool, `flag`: String? = nil, `nodes`: [ProjectSidebarNode], `itself`: ProjectSidebarNode?, `design`: Bool? = nil, `drawnBy`: String? = nil) {
+    public init(`id`: String, `name`: String, `titleSource`: ProjectSidebarViewTitleSource? = nil, `kind`: ProjectSidebarViewKind, `icon`: MachineIcon?, `image`: ProjectSidebarViewImage? = nil, `provider`: String?, `path`: String?, `shared`: Bool, `flag`: String? = nil, `nodes`: [ProjectSidebarNode], `itself`: ProjectSidebarNode?, `design`: Bool? = nil, `drawnBy`: String? = nil, `mainCanvas`: String? = nil) {
         self.`id` = `id`
         self.`name` = `name`
         self.`titleSource` = `titleSource`
@@ -18254,6 +18255,7 @@ public struct ProjectSidebarView: Codable, Sendable, Equatable {
         self.`itself` = `itself`
         self.`design` = `design`
         self.`drawnBy` = `drawnBy`
+        self.`mainCanvas` = `mainCanvas`
     }
 
     public init(from decoder: Decoder) throws {
@@ -18272,6 +18274,7 @@ public struct ProjectSidebarView: Codable, Sendable, Equatable {
         `itself` = try container.decode(ProjectSidebarNode?.self, forKey: .`itself`)
         `design` = try container.decodeIfPresent(Bool.self, forKey: .`design`)
         `drawnBy` = try container.decodeIfPresent(String.self, forKey: .`drawnBy`)
+        `mainCanvas` = try container.decodeIfPresent(String.self, forKey: .`mainCanvas`)
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -18290,6 +18293,7 @@ public struct ProjectSidebarView: Codable, Sendable, Equatable {
         try container.encode(`itself`, forKey: .`itself`)
         try container.encodeIfPresent(`design`, forKey: .`design`)
         try container.encodeIfPresent(`drawnBy`, forKey: .`drawnBy`)
+        try container.encodeIfPresent(`mainCanvas`, forKey: .`mainCanvas`)
     }
 
     private enum CodingKeys: String, CodingKey {
@@ -18307,6 +18311,7 @@ public struct ProjectSidebarView: Codable, Sendable, Equatable {
         case `itself` = "self"
         case `design` = "design"
         case `drawnBy` = "drawnBy"
+        case `mainCanvas` = "mainCanvas"
     }
 }
 

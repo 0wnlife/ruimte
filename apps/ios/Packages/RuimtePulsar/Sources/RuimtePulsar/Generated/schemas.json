@@ -88372,6 +88372,9 @@
                       },
                       "drawnBy": {
                         "type": "string"
+                      },
+                      "mainCanvas": {
+                        "type": "string"
                       }
                     },
                     "required": [
@@ -89060,6 +89063,9 @@
                     "type": "boolean"
                   },
                   "drawnBy": {
+                    "type": "string"
+                  },
+                  "mainCanvas": {
                     "type": "string"
                   }
                 },
@@ -123903,6 +123909,9 @@
             },
             "drawnBy": {
               "type": "string"
+            },
+            "mainCanvas": {
+              "type": "string"
             }
           },
           "required": [
@@ -124586,6 +124595,9 @@
               "type": "boolean"
             },
             "drawnBy": {
+              "type": "string"
+            },
+            "mainCanvas": {
               "type": "string"
             }
           },

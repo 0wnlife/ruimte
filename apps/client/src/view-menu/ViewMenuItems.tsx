@@ -1,7 +1,7 @@
 import { BookmarkSubmenu } from '@adecore/agents-react/chat/ui';
 import { useChatRow, useProviders } from '@adecore/agents-react/state';
 import { Icon, Kbd, KEY_SHORTCUTS, Menu, Tooltip } from '@adecore/ui';
-import { canShareView, chatIsWorking, isCanvasView, isEmptyChatView, type ProjectView, resolveStoredPath } from '@ruimte/contracts';
+import { canShareView, chatIsWorking, isEmptyChatView, isShownCanvasView, type ProjectView, resolveStoredPath } from '@ruimte/contracts';
 import {
     ArrowRightToLine,
     Copy,
@@ -66,7 +66,7 @@ export function ViewMenuItems({ viewId, kind, onSidebar = false }: ViewMenuItems
     /* Sharing is offered whether or not the folder is a repository: finding that out would start a
        git watch, which opening a menu has no business doing. */
     const shareRefusal = useDatabaseViewShareRefusal(view);
-    const hasCanvas = useDocument((state) => state.views.some(isCanvasView));
+    const hasCanvas = useDocument((state) => state.views.some(isShownCanvasView));
     const onCanvas = useDocument(hasActiveCanvas);
     const folder = useProject((state) => state.current?.folder ?? null);
     const scratch = useProject((state) => isScratchProject(state.current));

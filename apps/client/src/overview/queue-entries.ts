@@ -2,7 +2,7 @@ import type { AgentStores } from '@/sidebar/agent-node';
 import { nodeWorking } from '@/state/agent-work';
 import { attentionGroupsOf } from '@/state/attention';
 import { compareWaits } from '@/state/waiting';
-import { agentsIn, idsOf, waitOf, waitsForPerson, type SidebarNode, type SidebarProject } from '@/surface/sidebar-rows';
+import { agentsIn, idsOf, isReachable, waitOf, waitsForPerson, type SidebarNode, type SidebarProject } from '@/surface/sidebar-rows';
 import type { SidebarTarget } from '@/surface/sidebar-target';
 
 /* The most urgent first, and every agent in one group only. */
@@ -66,13 +66,13 @@ export function queueEntries(projects: readonly QueueProject[], live: LiveAgents
 
         return agents.flatMap(({ node, view }): QueueEntry[] => {
             // A hidden canvas is no place of the project, so its nodes count nowhere.
-            const group = view?.hidden && view.kind === 'canvas' ? null : queueGroupOf(node, listed, endpointId, live);
+            const group = view !== null && view.kind === 'canvas' && !isReachable(view) ? null : queueGroupOf(node, listed, endpointId, live);
 
             if (group === null) {
                 return [];
             }
 
-            const opens = view === null || !view.hidden || view.drawnBy !== undefined;
+            const opens = view === null || isReachable(view);
             const target = { endpointId, projectId, viewId: view?.id ?? '', nodeId: node.id, ...(node.run ? { run: node.run } : {}) };
 
             return [{ key: `${key}:${node.id}`, group, node, endpointId, place, target: opens ? target : null }];

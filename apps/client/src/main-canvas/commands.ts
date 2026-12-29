@@ -1,3 +1,4 @@
+import { isShownCanvasView } from '@ruimte/contracts';
 import i18next from 'i18next';
 import { defineBehaviors, type Command } from '@/commands/behavior';
 import type { CommandMoment } from '@/commands/moment';
@@ -50,7 +51,7 @@ export const MAIN_CANVAS_BEHAVIORS = defineBehaviors({
 export function combinePaletteRows(moment: CommandMoment): Command[] {
     const view = moment.onCanvas && offersMainCanvases() ? moment.activeView : null;
     const projectId = useProject.getState().current?.projectId;
-    if (view === null || projectId === undefined) {
+    if (view === null || !isShownCanvasView(view) || projectId === undefined) {
         return [];
     }
     const mainCanvases = mainCanvasesOf(useMainCanvases.getState(), moment.endpointId);

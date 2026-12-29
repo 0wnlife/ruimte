@@ -91,6 +91,8 @@ export interface SidebarView {
     hidden?: boolean;
     /* The extension that draws this chat itself: no row in the list, but a question of it waits under "Needs you". */
     drawnBy?: string;
+    /* The main canvas whose own nodes this canvas holds: no row either, and a question of one of them waits under "Needs you" too. */
+    mainCanvas?: string;
     /* An extension's view, which opens though its kind is `unknown`. */
     extension?: boolean;
     /* The sub-agents of a chat, listed under it; absent while it has none or a person keeps them out of the list. */
@@ -182,7 +184,7 @@ export interface SidebarProject {
     activeViewId: string | null;
     /* Every view the grid has on screen, the active one among them. */
     openViewIds: readonly string[];
-    /* The chats an extension draws in a project of another window, which the machine sends apart from `views`. */
+    /* The chats an extension draws and what stands on a main canvas itself, in a project of another window, which the machine sends apart from `views`. */
     drawn?: SidebarView[];
     /* The runs of its routines that go on or failed unseen. They stand in no view, so only "Needs you" and the attention queue show them. */
     runs?: SidebarNode[];
@@ -318,13 +320,18 @@ export function waitOf(node: SidebarNode): Pick<WaitDetails, 'kind' | 'since'> |
     return node.wait;
 }
 
+/* Whether a person gets to what a view holds: from its row, or by going where it is drawn. */
+export function isReachable(view: SidebarView): boolean {
+    return !view.hidden || view.drawnBy !== undefined || view.mainCanvas !== undefined;
+}
+
 /* What waits for you first, then the views in project order, with the nodes of an open canvas under it. */
 export function buildSidebar({ project, expandedIds, order }: SidebarInput, listId = 'views'): SidebarSection[] {
     const sections: SidebarSection[] = [];
     const agents = agentsIn(project);
     const listed = idsOf(agents);
     const waiting = agents
-        .filter(({ node, view }) => (!view?.hidden || view.drawnBy !== undefined) && !node.snoozedUntil && waitsForPerson(node, listed))
+        .filter(({ node, view }) => (view === null || isReachable(view)) && !node.snoozedUntil && waitsForPerson(node, listed))
         .map(({ node, view, ownView }): SidebarNodeRow => ({
             type: 'node',
             rowId: `needs:${node.id}`,

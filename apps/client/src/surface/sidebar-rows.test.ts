@@ -406,6 +406,21 @@ describe('a chat nobody wrote in yet', () => {
     });
 });
 
+test('a node on a main canvas itself waits under "Needs you" while the list leaves its canvas out', () => {
+    const own: SidebarView = {
+        ...standalone('ground', null),
+        kind: 'canvas',
+        self: null,
+        nodes: [standalone('asks', 'needs-you').self!],
+        hidden: true,
+        mainCanvas: 'both'
+    };
+    const sections = buildSidebar({ project: { views: [standalone('first'), own], activeViewId: null, openViewIds: [] }, expandedIds: new Set() });
+
+    expect(sections[0]!.rows.map((row) => row.rowId)).toEqual(['needs:asks']);
+    expect(sections[1]!.rows.map((row) => row.rowId)).toEqual(['view:first']);
+});
+
 describe('a chat an extension draws', () => {
     const drawn = (id: string, status: AgentStatus | null): SidebarView => ({ ...standalone(id, status), hidden: true, drawnBy: 'ruimte.plans' });
 
