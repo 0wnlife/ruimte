@@ -2,6 +2,7 @@ import { mkdir, mkdtemp, open, rm } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { bestEffort } from '../best-effort.ts';
 import { hostFs } from './host-fs.ts';
+import { isOnMachine } from './inside-path.ts';
 import { isSegment } from './paths.ts';
 import { READ_CHUNK, type ProjectFs } from './project-fs.ts';
 
@@ -29,6 +30,16 @@ export interface CopyOutRules {
     links: 'refuse' | 'skip';
     /* The error a refusal throws, in the words of whoever asked for the copy. */
     refuse(message: string): Error;
+    /*
+     * Makes room for this many bytes before they are written, or throws. Without it only the limits above count, for a copy
+     * that is gone again at once.
+     */
+    claim?(bytes: number): Promise<void>;
+    /*
+     * Judges a file or folder of this machine that the environment shows, by its real path, and throws for one that stays out
+     * of the copy. Without it nothing of this machine is copied.
+     */
+    judgeOwn?(path: string): Promise<void>;
     /* The prefix of the folder of its own each copy gets in `temp`. */
     prefix: string;
 }
@@ -60,9 +71,24 @@ function targetIn(parent: string, name: string, rules: CopyOutRules): string {
     return target;
 }
 
+/*
+ * Refuses what is this machine's own, shown inside, unless the caller judges it: it needs no copy, and one would lie outside the machine's rules for it,
+ * which keep its keys and its state to itself. `real` is past every link.
+ */
+async function refuseOwn(fs: ProjectFs, real: string, rules: CopyOutRules): Promise<void> {
+    if (!isOnMachine(fs, real)) {
+        return;
+    }
+    if (rules.judgeOwn === undefined) {
+        throw rules.refuse(`${real} is a file or folder of this machine, so it is not copied out of an environment`);
+    }
+    await rules.judgeOwn(real);
+}
+
 async function copyFile(fs: ProjectFs, from: string, to: string, rules: CopyOutRules, budget: CopyBudget): Promise<void> {
     const { size, mode } = await fs.stat(from);
     spend(rules, budget, size, from);
+    await rules.claim?.(size);
     // Only the permission bits a reader needs (an executable), never a set-id bit.
     const file = await open(to, 'wx', mode & 0o755);
     try {
@@ -88,6 +114,7 @@ async function copyFolder(fs: ProjectFs, from: string, to: string, rules: CopyOu
     for (const entry of await fs.names(from, { whole: true })) {
         const target = targetIn(to, entry.name, rules);
         const source = fs.path.join(from, entry.name);
+        await refuseOwn(fs, source, rules);
         if (entry.kind === 'directory') {
             spend(rules, budget, 0, source);
             await copyFolder(fs, source, target, rules, budget);
@@ -104,7 +131,8 @@ async function copyFolder(fs: ProjectFs, from: string, to: string, rules: CopyOu
 /*
  * Copies a file or a folder from inside an environment, entry by entry through its `ProjectFs`, to a folder of its own
  * in `temp` on the machine, for what reads only the machine's disk. `real` is the path inside as the caller judged it
- * there. The copy keeps the name, whose extension says what it is.
+ * there. The copy keeps the name, whose extension says what it is. What an environment shows of this machine is refused
+ * unless `judgeOwn` lets it through.
  */
 export async function copyOut(fs: ProjectFs, real: string, temp: string, rules: CopyOutRules): Promise<CopiedOut> {
     const folder = await mkdtemp(join(temp, rules.prefix));
@@ -113,11 +141,14 @@ export async function copyOut(fs: ProjectFs, real: string, temp: string, rules: 
     let path: string;
     try {
         path = targetIn(folder, fs.path.basename(real), rules);
-        const kind = (await fs.stat(real)).kind;
+        // A link leads elsewhere by its real path, and may lead somewhere else than when the caller judged it.
+        const from = await fs.realpath(real);
+        await refuseOwn(fs, from, rules);
+        const kind = (await fs.stat(from)).kind;
         if (kind === 'directory') {
-            await copyFolder(fs, real, path, rules, budget);
+            await copyFolder(fs, from, path, rules, budget);
         } else if (kind === 'file') {
-            await copyFile(fs, real, path, rules, budget);
+            await copyFile(fs, from, path, rules, budget);
         } else {
             throw rules.refuse(`${real} is no file or folder`);
         }

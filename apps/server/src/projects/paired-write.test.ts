@@ -1,5 +1,6 @@
-import { beforeEach, describe, expect, test } from 'bun:test';
-import { mkdir, readFile, symlink, writeFile } from 'node:fs/promises';
+import { beforeEach, describe, expect, spyOn, test } from 'bun:test';
+import { renameSync, symlinkSync } from 'node:fs';
+import { lstat, mkdir, readdir, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { fileExists } from '@adecore/utils/fs';
 import { tempHomes } from '../temp-home-test-helpers.ts';
@@ -112,5 +113,42 @@ describe('paired write', () => {
 
         await expect(recoverPaired(linkedIntent, { root, paths: [first, linkedFile] })).rejects.toBeInstanceOf(PairedWriteStuck);
         expect(await readFile(linkedFile, 'utf8')).toBe('own-0');
+    });
+
+    test('a folder that becomes a link during the recovery leads no write elsewhere', async () => {
+        const elsewhere = await newHome();
+        await writeFile(join(elsewhere, 'own.json'), 'own-0');
+        await expect(writePaired(intent, files(), failingOn(3))).rejects.toThrow('Injected write failure');
+
+        const parse = JSON.parse;
+        // The intent passed by then, and the files it names are still to be read and written.
+        const swapping = spyOn(JSON, 'parse').mockImplementationOnce((text: string) => {
+            renameSync(join(root, 'private'), join(root, 'was-private'));
+            symlinkSync(elsewhere, join(root, 'private'), 'junction');
+
+            return parse(text);
+        });
+
+        try {
+            await expect(recoverPaired(intent, { root, paths: [first, second] })).rejects.toBeInstanceOf(PairedWriteStuck);
+        } finally {
+            swapping.mockRestore();
+        }
+
+        expect(await readdir(elsewhere)).toEqual(['own.json']);
+        expect(await readFile(join(elsewhere, 'own.json'), 'utf8')).toBe('own-0');
+    });
+
+    test('a file of the recovery that is a link is neither read nor written', async () => {
+        const elsewhere = join(await newHome(), 'own.json');
+        await writeFile(elsewhere, 'own-0');
+        await expect(writePaired(intent, files(), failingOn(3))).rejects.toThrow('Injected write failure');
+        await rm(second);
+        await symlink(elsewhere, second);
+
+        await expect(recoverPaired(intent, { root, paths: [first, second] })).rejects.toBeInstanceOf(PairedWriteStuck);
+
+        expect(await readFile(elsewhere, 'utf8')).toBe('own-0');
+        expect((await lstat(second)).isSymbolicLink()).toBe(true);
     });
 });

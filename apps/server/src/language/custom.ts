@@ -271,6 +271,10 @@ function replaced(servers: StoredServer[], server: CustomLanguageServer): Stored
         : [...servers, stored];
 }
 
+export function runsFor(server: CustomLanguageServer, folder: string): boolean {
+    return server.projects === undefined || server.projects.includes(folder);
+}
+
 /* What a server of a person's own runs: one process, named by its id on the wire. */
 export function customProfile(server: CustomLanguageServer): KindProfile {
     return {

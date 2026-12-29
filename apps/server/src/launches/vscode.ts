@@ -5,7 +5,7 @@ import { isRecord } from '@adecore/utils/record';
 import type { LaunchConfigEnv } from '@ruimte/contracts';
 import { toPosix } from '../disk/posix-path.ts';
 import { shellQuote } from '../shell-quote.ts';
-import { kindOfScript, PlaceUnknown, unsupported, type Built, type SpellPath } from './detect.ts';
+import { kindOfScript, unsupported, type Built, type SpellPath } from './detect.ts';
 
 /*
  * The node launch configurations of a `.vscode/launch.json`. Only what a launch can say is read: a
@@ -184,7 +184,7 @@ export function readVscodeLaunch(text: string, root: string, folder: string, spe
         try {
             return build(configuration, name, root, folder, spell);
         } catch (error) {
-            if (error instanceof Unsupported || error instanceof PlaceUnknown) {
+            if (error instanceof Unsupported) {
                 return unsupported(name, typeof configuration.type === 'string' ? configuration.type : 'launch', error.message);
             }
             throw error;

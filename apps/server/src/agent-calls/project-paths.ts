@@ -1,4 +1,4 @@
-import { lstat, readdir } from 'node:fs/promises';
+import { constants, lstat, open, readdir, stat, type FileHandle } from 'node:fs/promises';
 import { join, relative, resolve } from 'node:path';
 import { ToolRefusal } from '@adecore/agents/context';
 import { isWithin } from '@adecore/utils/path';
@@ -42,6 +42,26 @@ export async function outsidePath(resolved: string, real: string): Promise<strin
     );
 
     return link ? `${resolved} leads to ${real}, which is` : `${resolved} is`;
+}
+
+/*
+ * The real path of what the handle has open, read off the descriptor, so a link swapped in after the
+ * open changes nothing. Windows has no `/dev/fd`: there the named path must still be the open file.
+ */
+export async function openedPath(handle: FileHandle, resolved: string): Promise<string | null> {
+    if (process.platform !== 'win32') {
+        return realOrNull(`/dev/fd/${handle.fd}`);
+    }
+
+    const real = await realOrNull(resolved);
+
+    if (real === null) {
+        return null;
+    }
+
+    const [opened, named] = await Promise.all([handle.stat(), stat(real)]);
+
+    return opened.dev === named.dev && opened.ino === named.ino ? real : null;
 }
 
 /*
@@ -220,10 +240,29 @@ async function insideFile(rule: InsideRule, folder: string, path: string, worktr
     return inside;
 }
 
-async function readInsideFile(rule: InsideRule, folder: string, path: string, worktreePaths: (folder: string) => Promise<string[]>): Promise<string> {
-    const { real, inside } = await insideFile(rule, folder, path, worktreePaths);
+/*
+ * The text of a file on this machine that passed as `real`. A process that writes in the project can put a link in its way
+ * after the check, so what is read is the file that was opened, and only when that is still the one that passed.
+ */
+async function readChecked(rule: InsideRule, resolved: string, real: string): Promise<string> {
+    // Nonblocking, so a fifo planted under the name opens without waiting for a writer, and is then refused.
+    const handle = await open(real, constants.O_RDONLY | (constants.O_NONBLOCK ?? 0)).catch(() => null);
 
-    return inside === null ? await Bun.file(real).text() : new TextDecoder().decode(await readAll(inside.fs, real, MAX_INSIDE_TEXT_BYTES));
+    try {
+        if (handle === null || !(await handle.stat()).isFile() || (await openedPath(handle, real)) !== real) {
+            throw new ToolRefusal(rule.badCode, `${resolved} changed while it was read; try again`);
+        }
+
+        return await handle.readFile('utf8');
+    } finally {
+        await handle?.close();
+    }
+}
+
+async function readInsideFile(rule: InsideRule, folder: string, path: string, worktreePaths: (folder: string) => Promise<string[]>): Promise<string> {
+    const { resolved, real, inside } = await insideFile(rule, folder, path, worktreePaths);
+
+    return inside === null ? await readChecked(rule, resolved, real) : new TextDecoder().decode(await readAll(inside.fs, real, MAX_INSIDE_TEXT_BYTES));
 }
 
 /* A file of the project or of a worktree of it, as the path a caller gave resolves; a link that leads out of them is refused. */

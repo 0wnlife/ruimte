@@ -6,7 +6,7 @@ import type { PlaceKey } from '../disk/place-key.ts';
 import type { FsBurst, ProjectFs, Unwatch } from '../disk/project-fs.ts';
 import type { WorkPlaces } from '../environments/work-places.ts';
 import type { SessionSink } from '../wire.ts';
-import { InsideError, judgeFolder, type InsidePlaces } from './inside-place.ts';
+import { InsideError, judgeFolder, namesOpenBelow, type InsidePlaces } from './inside-place.ts';
 import { forgetInsideListings } from './inside-search.ts';
 
 /* One folder a client wants to hear of, from its request until it lets go, whether or not its environment is there. */
@@ -20,6 +20,12 @@ interface Wish {
     tries: number;
     /* Whether its project's place moved while the watch still ran, so the next end is followed by a try of its own. */
     moved: boolean;
+}
+
+/* Where a wish is watched, and which names below its folder are told of. */
+interface Reached {
+    fs: ProjectFs;
+    isOpen(relative: string): boolean;
 }
 
 export interface InsideWatcherDeps {
@@ -99,7 +105,8 @@ export class InsideWatcher {
     /* Whether this try started the watch; another one, or a client that let go, may have come first. */
     private async open(wish: Wish): Promise<boolean> {
         const attempt = ++wish.tries;
-        const fs = await this.reach(wish);
+        const reached = await this.reach(wish);
+        const { fs } = reached;
 
         if (!this.isWanted(wish) || wish.tries !== attempt) {
             return false;
@@ -114,7 +121,7 @@ export class InsideWatcher {
             {
                 onChange: (burst) => {
                     forgetInsideListings(fs.place);
-                    this.tell(wish, fs, burst);
+                    this.tell(wish, reached, burst);
                 },
                 onEnd: () => {
                     if (wish.stop !== stop) {
@@ -123,7 +130,7 @@ export class InsideWatcher {
                     wish.stop = null;
                     forgetInsideListings(fs.place);
                     // What changed since is not known.
-                    this.tell(wish, fs, { kind: 'overflow' });
+                    this.tell(wish, reached, { kind: 'overflow' });
                     if (wish.moved) {
                         void this.reopen(wish);
                     }
@@ -136,7 +143,7 @@ export class InsideWatcher {
         return true;
     }
 
-    private async reach({ clientId, root }: Wish): Promise<ProjectFs> {
+    private async reach({ clientId, root }: Wish): Promise<Reached> {
         const place = await this.places.heldPlaceOf(clientId, root);
 
         if (place === null) {
@@ -150,7 +157,7 @@ export class InsideWatcher {
             throw new InsideError('bad-path', `That is a folder of this machine, which is watched under its own path: ${real}`);
         }
 
-        return place.fs;
+        return { fs: place.fs, isOpen: await namesOpenBelow(place, real) };
     }
 
     private placeMoved(key: PlaceKey): void {
@@ -179,8 +186,15 @@ export class InsideWatcher {
         }
     }
 
-    private tell({ clientId, root }: Wish, { path: paths }: Pick<ProjectFs, 'path'>, burst: FsBurst): void {
-        const changed = burst.kind === 'paths' ? burst.changes.map(({ path }) => paths.resolve(root, path)) : [root];
+    private tell({ clientId, root }: Wish, { fs: { path: paths }, isOpen }: Reached, burst: FsBurst): void {
+        const changed =
+            burst.kind === 'paths' ? burst.changes.map(({ path }) => paths.resolve(root, path)).filter((path) => isOpen(paths.relative(root, path))) : [root];
+
+        // Only the machine's own state changed, which is no news of this folder.
+        if (changed.length === 0) {
+            return;
+        }
+
         const folders = [...new Set(changed.map((path) => (path === root ? root : paths.dirname(path))))].sort();
 
         this.sinks.to(clientId, {

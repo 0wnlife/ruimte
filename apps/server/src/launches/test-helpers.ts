@@ -2,6 +2,7 @@ import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { FakeWatch } from '@adecore/agents/testing';
 import type { CommandApprovals } from '../sessions/command-approvals.ts';
+import { DESCRIBED_ON_MACHINE } from './spelling.ts';
 import { LaunchStore, type WorktreeTaskChoices } from './store.ts';
 
 /** The tasks chosen for worktrees, by project, kept in `chosen`. */
@@ -26,7 +27,11 @@ export function launchStoreFor(
     options: Partial<ConstructorParameters<typeof LaunchStore>[0]> = {}
 ): LaunchStore {
     return new LaunchStore({
-        projects: { folderOf: (projectId) => (projectId === 'p1' ? folder : null), worktreePaths: () => Promise.resolve([]) },
+        projects: {
+            folderOf: (projectId) => (projectId === 'p1' ? folder : null),
+            worktreePaths: () => Promise.resolve([]),
+            describedIn: () => Promise.resolve(DESCRIBED_ON_MACHINE)
+        },
         approvals,
         afterSettle: choicesIn(),
         beforeStart: choicesIn(),

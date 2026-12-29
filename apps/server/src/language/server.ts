@@ -21,6 +21,8 @@ import {
     type DocumentDiagnosticReport,
     type FileSystemWatcher,
     type LspDocument,
+    type LspSessionOptions,
+    type LspTransport,
     type MessageActionItem,
     type ProgressParams,
     type PublishDiagnosticsParams,
@@ -126,6 +128,23 @@ export interface LanguageServerHooks {
     showDocument(server: LanguageServer, profile: ComponentProfile, params: ShowDocumentParams): Promise<ShowDocumentResult>;
 }
 
+/* How the file patterns a server gives are matched, which depends on who wrote the server. */
+export interface ServerPatterns {
+    session(transport: LspTransport, options: LspSessionOptions): LspSession;
+    /* Whether a change of a file is one the server asked to hear about. */
+    watches: typeof watchesFile;
+}
+
+/* The library's own, which makes a regular expression of a pattern: for a server this machine runs. */
+export const MACHINE_PATTERNS: ServerPatterns = {
+    session: (transport, options) => new LspSession(transport, options),
+    watches: watchesFile
+};
+
+// A server that opens progress without ending it, or reports on files that are not there, costs memory only up to these.
+const MAX_PROGRESS = 1_000;
+const MAX_WORKSPACE_FILES = 20_000;
+
 export interface LanguageServerOptions {
     kind: LanguageServerId;
     /* What the kind runs: the catalog's, or the profile made of a server of a person's own. */
@@ -143,6 +162,7 @@ export interface LanguageServerOptions {
     beforeSpawn?: () => Promise<void>;
     runtime: LanguageRuntime;
     spawn: SpawnLanguageProcess;
+    patterns: ServerPatterns;
     clock?: Timers;
     /* The time in milliseconds, which only the decision to start a crashed process again reads. */
     now?: () => number;
@@ -389,8 +409,19 @@ export class LanguageServer {
         return ready.length === 0 ? undefined : Object.fromEntries(ready.map((component) => [component.profile.name, component.session.capabilities]));
     }
 
-    /* What the processes registered to hear about when files change on disk. */
-    watchedFiles(): FileSystemWatcher[] {
+    /* Whether a process registered to hear about files that change on disk. */
+    watchesFiles(): boolean {
+        return this.watchers().length > 0;
+    }
+
+    /* Whether a process asked to hear about any change of this file. */
+    watches(path: string): boolean {
+        const watchers = this.watchers();
+
+        return ([1, 2, 3] as const).some((type) => this.options.patterns.watches(watchers, this.options.folder, path, type));
+    }
+
+    private watchers(): FileSystemWatcher[] {
         return this.components.filter((component) => component.session.state === 'ready').flatMap((component) => component.session.watchedFiles());
     }
 
@@ -402,7 +433,7 @@ export class LanguageServer {
                     return;
                 }
                 const watchers = component.session.watchedFiles();
-                const named = changes.filter((change) => watchesFile(watchers, this.options.folder, change.path, change.type));
+                const named = changes.filter((change) => this.options.patterns.watches(watchers, this.options.folder, change.path, change.type));
                 if (named.length === 0) {
                     return;
                 }
@@ -635,6 +666,10 @@ export class LanguageServer {
                     touched.set(item.uri, 'unchanged');
                 }
 
+                return;
+            }
+
+            if (!component.workspace.has(item.uri) && component.workspace.size >= MAX_WORKSPACE_FILES) {
                 return;
             }
 
@@ -1194,7 +1229,7 @@ export class LanguageServer {
         );
         const rootUri = pathToFileUri(this.options.folder);
         const configuration = configurationOf(profile, context);
-        const session = new LspSession(child.transport, {
+        const session = this.options.patterns.session(child.transport, {
             rootUri,
             workspaceFolders: [{ uri: rootUri, name: basename(this.options.folder) }],
             initializationOptions: initializationOptionsOf(this.options.profile, profile, context),
@@ -1310,7 +1345,7 @@ export class LanguageServer {
     private progressed(component: Component, params: ProgressParams): void {
         const kind = (params.value as { kind?: string } | null)?.kind;
         const before = this.state;
-        if (kind === 'begin') {
+        if (kind === 'begin' && component.progress.size < MAX_PROGRESS) {
             component.progress.add(params.token);
         } else if (kind === 'end') {
             component.progress.delete(params.token);

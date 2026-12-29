@@ -670,6 +670,10 @@ export function componentServes(component: ComponentProfile, languageId: string,
 
 export const CATALOG_KINDS = Object.keys(KIND_PROFILES) as CatalogKind[];
 
+export function isCatalogKind(id: LanguageServerId): id is CatalogKind {
+    return id in KIND_PROFILES;
+}
+
 function catalog(): [CatalogKind, KindProfile][] {
     return Object.entries(KIND_PROFILES) as [CatalogKind, KindProfile][];
 }

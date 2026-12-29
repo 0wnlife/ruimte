@@ -271,6 +271,7 @@ describe.skipIf(!runnable)('the refactors of the PHP server of Ruimte', () => {
     test('renaming a file in the tree brings its namespace and the references along before the file moves', async () => {
         const order: string[] = [];
         const edited = await host.renameFiles('c1', 'p1', join(project, 'src/Models/User.php'), join(project, 'src/Domain/User.php'), true, {
+            refusal: async () => null,
             move: async () => {
                 order.push('move');
                 await mkdir(join(project, 'src/Domain'), { recursive: true });

@@ -11,7 +11,15 @@ import {
 } from '@adecore/lsp';
 import { provideInsideFolders, refuseStartInside, startRefusal } from '../disk/machine-start.ts';
 import { KIND_PROFILES, type CatalogKind, type ProjectSqlSettings } from './profiles.ts';
-import { INITIALIZE_TIMEOUT_MS, LanguageServer, STABLE_AFTER_MS, type LanguageServerHooks, type LanguageServerOptions, type SharedDocument } from './server.ts';
+import {
+    INITIALIZE_TIMEOUT_MS,
+    LanguageServer,
+    MACHINE_PATTERNS,
+    STABLE_AFTER_MS,
+    type LanguageServerHooks,
+    type LanguageServerOptions,
+    type SharedDocument
+} from './server.ts';
 import { fakeSpawner, ManualClock, settle, type FakeSpawner } from './test-fakes.ts';
 
 const runtime = { command: '/ruimte', env: { BUN_BE_BUN: '1' } };
@@ -97,6 +105,7 @@ function rig(kind: CatalogKind, spawner = fakeSpawner(), overrides: Partial<Lang
         now: () => time.now,
         files: filesOf(),
         realPath: async (path) => path,
+        patterns: MACHINE_PATTERNS,
         hooks,
         ...overrides
     });

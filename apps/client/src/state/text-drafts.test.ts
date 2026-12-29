@@ -14,6 +14,7 @@ interface Write {
     path: string;
     text: string;
     expectedMtime: number;
+    editOf: string | null;
     answer: ReturnType<typeof Promise.withResolvers<FsWriteResult>>;
 }
 
@@ -23,13 +24,16 @@ class FakeLink implements DraftLink {
     disk: { text: string; mtime: number } = { text: 'one', mtime: 1 };
     reopened = 0;
 
-    read(): Promise<FsReadResult> {
+    readonly reads: (string | null)[] = [];
+
+    read(_path: string, editOf: string | null): Promise<FsReadResult> {
+        this.reads.push(editOf);
         return Promise.resolve({ kind: 'text', text: this.disk.text, encoding: 'utf-8', size: this.disk.text.length, mtime: this.disk.mtime });
     }
 
-    write(path: string, text: string, expectedMtime: number): Promise<FsWriteResult> {
+    write(path: string, text: string, expectedMtime: number, editOf: string | null): Promise<FsWriteResult> {
         const answer = Promise.withResolvers<FsWriteResult>();
-        this.writes.push({ path, text, expectedMtime, answer });
+        this.writes.push({ path, text, expectedMtime, editOf, answer });
         return answer.promise;
     }
 
@@ -437,6 +441,81 @@ describe('text that did not reach the disk', () => {
         await turnOver();
         expect(link.writes).toHaveLength(0);
         expect(draft()).toMatchObject({ text: 'mine', problem: { kind: 'changed' } });
+    });
+
+    describe('with an edit of a language server in it', () => {
+        const EDITED = 'mine and theirs';
+        const serverEdits = (text: string): Promise<void> => drafts.asEditOf(MACHINE, [PATH], 'p1', async () => drafts.edit(MACHINE, PATH, text));
+        const saved = () => link.writes.map(({ text, editOf }) => [text, editOf]);
+
+        test('is saved whole as that edit until it is on disk once, also by a later page, and then as the own text again', async () => {
+            drafts.edit(MACHINE, PATH, 'mine');
+            await serverEdits(EDITED);
+            jest.advanceTimersByTime(AUTOSAVE_DELAY_MS);
+            await turnOver();
+            drafts.edit(MACHINE, PATH, `${EDITED}, typed`);
+            await link.refuse('environment-not-ready');
+            jest.advanceTimersByTime(AUTOSAVE_DELAY_MS);
+            await turnOver();
+            expect(draft()).toMatchObject({ text: `${EDITED}, typed`, disk: 'one' });
+            await link.refuse('environment-not-ready');
+            expect(saved()).toEqual([
+                [EDITED, 'p1'],
+                [`${EDITED}, typed`, 'p1']
+            ]);
+
+            nextPage();
+            releaseSurface = drafts.hold(MACHINE, PATH);
+            await turnOver();
+            expect(saved()).toEqual([[`${EDITED}, typed`, 'p1']]);
+            // Typed while the save was out, so it was never in the text of the server.
+            drafts.edit(MACHINE, PATH, 'after');
+            await link.land(2);
+            jest.advanceTimersByTime(AUTOSAVE_DELAY_MS);
+            await turnOver();
+            expect(saved().at(-1)).toEqual(['after', null]);
+        });
+
+        test('that came in while a save was out is still that edit in the save after it', async () => {
+            drafts.edit(MACHINE, PATH, 'mine');
+            void drafts.save(MACHINE, PATH);
+            await turnOver();
+            await serverEdits(EDITED);
+            await link.land(2);
+
+            expect(saved()).toEqual([
+                ['mine', null],
+                [EDITED, 'p1']
+            ]);
+        });
+
+        test('is read again as that edit, and is the own text once it was let go or undone', async () => {
+            await serverEdits(EDITED);
+            void drafts.overwrite(MACHINE, PATH);
+            await turnOver();
+            expect(link.reads).toEqual(['p1']);
+
+            drafts.discard(MACHINE, PATH);
+            await link.refuse('stale');
+            drafts.discard(MACHINE, PATH);
+            drafts.edit(MACHINE, PATH, 'mine');
+            void drafts.save(MACHINE, PATH);
+            await turnOver();
+            expect(saved().at(-1)).toEqual(['mine', null]);
+        });
+
+        test('waits for the project to be open again after the link came back', async () => {
+            await serverEdits(EDITED);
+            void drafts.save(MACHINE, PATH);
+            await turnOver();
+            await link.refuse('not-held');
+
+            expect(link.reopened).toBe(1);
+            expect(saved()).toEqual([
+                [EDITED, 'p1'],
+                [EDITED, 'p1']
+            ]);
+        });
     });
 
     test('typed a moment before the page goes is written by the next one', async () => {

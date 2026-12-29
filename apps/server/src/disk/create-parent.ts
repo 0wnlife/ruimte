@@ -1,11 +1,18 @@
 import { dlopen, FFIType, read, type Pointer } from 'bun:ffi';
-import { closeSync, constants, fstatSync, mkdirSync, openSync, realpathSync, statSync, type Stats } from 'node:fs';
+import { closeSync, constants, fstatSync, fsyncSync, lstatSync, mkdirSync, openSync, realpathSync, rmSync, statSync, type Stats } from 'node:fs';
 import { join, parse, relative, sep } from 'node:path';
 import { getSystemErrorName } from 'node:util';
+import { replaceSync } from '@adecore/utils/fs';
 
 interface CreateParent {
     open(name: string, flags: number, mode: number): number;
     mkdir(name: string): Stats;
+    /* Puts the entry `from` in place of `to`, both in this folder; a link under `to` is replaced and never followed. */
+    rename(from: string, to: string): void;
+    /* Takes a file or a link away; one that is not there is fine. */
+    remove(name: string): void;
+    /* The names as they are now survive a crash. */
+    sync(): void;
 }
 
 function failure(code: string, path: string): NodeJS.ErrnoException {
@@ -28,6 +35,8 @@ function posix() {
     const { symbols } = dlopen(library, {
         [openName]: { args: [FFIType.i32, FFIType.ptr, FFIType.i32, FFIType.u32], returns: FFIType.i32 },
         mkdirat: { args: [FFIType.i32, FFIType.ptr, FFIType.u32], returns: FFIType.i32 },
+        renameat: { args: [FFIType.i32, FFIType.ptr, FFIType.i32, FFIType.ptr], returns: FFIType.i32 },
+        unlinkat: { args: [FFIType.i32, FFIType.ptr, FFIType.i32], returns: FFIType.i32 },
         [errnoName]: { args: [], returns: FFIType.ptr }
     });
 
@@ -44,7 +53,9 @@ function posix() {
     return {
         open: (parent: number, name: string, flags: number, mode: number) =>
             check(symbols[openName]!(parent, Buffer.from(`${name}\0`), flags, mode) as number, name),
-        mkdir: (parent: number, name: string) => check(symbols.mkdirat(parent, Buffer.from(`${name}\0`), 0o777), name)
+        mkdir: (parent: number, name: string) => check(symbols.mkdirat(parent, Buffer.from(`${name}\0`), 0o777), name),
+        rename: (parent: number, from: string, to: string) => check(symbols.renameat(parent, Buffer.from(`${from}\0`), parent, Buffer.from(`${to}\0`)), to),
+        remove: (parent: number, name: string) => check(symbols.unlinkat(parent, Buffer.from(`${name}\0`), 0), name)
     };
 }
 
@@ -102,7 +113,20 @@ function withPosixParent<T>(base: string, expected: Stats, parts: string[], run:
                 } finally {
                     closeSync(created);
                 }
-            }
+            },
+            rename: (from, to) => {
+                native.rename(parent, from, to);
+            },
+            remove: (name) => {
+                try {
+                    native.remove(parent, name);
+                } catch (error) {
+                    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
+                        throw error;
+                    }
+                }
+            },
+            sync: () => fsyncSync(parent)
         });
     } finally {
         for (const descriptor of handles.reverse()) {
@@ -178,14 +202,27 @@ function withWindowsParent<T>(base: string, expected: Stats, parts: string[], ru
         }
 
         return run({
-            open: (name, flags, mode) => openSync(join(current, name), flags, mode),
+            open: (name, flags, mode) => {
+                const path = join(current, name);
+
+                // Windows has no `O_NOFOLLOW`, so a link under the name is looked for first.
+                if (lstatSync(path, { throwIfNoEntry: false })?.isSymbolicLink() === true) {
+                    throw failure('ELOOP', path);
+                }
+
+                return openSync(path, flags, mode);
+            },
             mkdir: (name) => {
                 const path = join(current, name);
                 mkdirSync(path);
                 hold(path);
 
                 return statSync(path);
-            }
+            },
+            rename: (from, to) => replaceSync(join(current, from), join(current, to)),
+            remove: (name) => rmSync(join(current, name), { force: true }),
+            // A folder cannot be synced there.
+            sync: () => undefined
         });
     } finally {
         for (const handle of handles.reverse()) {

@@ -3,6 +3,7 @@ import { homedir } from 'node:os';
 import { join, resolve, sep } from 'node:path';
 import { INSIDE_PATH_FOLDER, insideOnlyPath, type InsideOnlyPath } from '@ruimte/contracts';
 import type { PlaceKey } from './place-key.ts';
+import type { ProjectFs } from './project-fs.ts';
 
 /*
  * The one place that writes and reads the paths of folders that exist only inside an environment (`insideOnlyPath`). They
@@ -22,6 +23,14 @@ export function insideOnlyFrom(place: PlaceKey, names: readonly string[]): strin
 /* The path inside a path stands for, `..` taken out first so it cannot lead to another one; null for a path of the machine. */
 export function readInsideOnly(path: string): InsideOnlyPath | null {
     return insideOnlyPath(resolve(path));
+}
+
+/*
+ * Whether a real path of a file system is one of this machine: all of its own, and what lies in a folder of it that an
+ * environment shows, however deep below a folder that exists only inside.
+ */
+export function isOnMachine(fs: Pick<ProjectFs, 'place' | 'toProgram' | 'fromProgram'>, real: string): boolean {
+    return fs.place.kind === 'machine' || (fs.place.kind === 'mounted' && readInsideOnly(fs.fromProgram(fs.toProgram(real))) === null);
 }
 
 /*

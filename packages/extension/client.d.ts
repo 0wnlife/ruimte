@@ -826,8 +826,9 @@ export const environments: {
     /** Binds the project in front to one of this extension's environments by its id (the `id` of defineEnvironment), or back to the machine with null. */
     bind(id: string | null): Promise<Result<void>>;
     /**
-     * Only for a project bound to one of this extension's environments; the outcome arrives in useStatus. Ruimte asks the
-     * person before a `rebuild` or `remove`, which discards what is inside, and answers `refused` when they say no.
+     * Only for a project bound to one of this extension's environments; the outcome arrives in useStatus. A `rebuild`
+     * or `remove` discards what is inside: it answers `refused` with the reason while work there would be lost or cannot be
+     * checked, and otherwise Ruimte asks the person first and answers `refused` when they say no.
      */
     control(action: 'start' | 'stop' | 'restart' | 'rebuild' | 'remove'): Promise<Result<void>>;
     /** Installs an agent CLI inside, as the environment dialog does. */

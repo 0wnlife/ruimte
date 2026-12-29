@@ -2431,6 +2431,10 @@ export function clientApiFor(extension: LoadedExtension, live: () => boolean = (
                     if (manages) {
                         assertEnvironments(scope.link, 'environment.manage');
 
+                        if (losses.discardRefused !== undefined) {
+                            throw new Refused('refused', losses.discardRefused);
+                        }
+
                         const asked = await askHost({
                             title: i18next.t(`shell:environment.${action}.title`, { environment: environmentTitle(scope.endpointId, environment) }),
                             body: i18next.t(`shell:extensions.manageEnvironment.${action}`, {

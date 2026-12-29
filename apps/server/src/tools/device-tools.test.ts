@@ -593,6 +593,16 @@ describe('the tools of a device', () => {
             ).toStartWith('done\tmedia\t');
             expect((await run('device_media', { device: 'phone-1', paths: [join(another, 'x.png')] }))[0]).toStartWith('refused\tdevice-path-refused\t');
             expect(backend.actions).toHaveLength(1);
+
+            // An agent inside an environment means the temp folder it has there.
+            const inside = fakeInsideProject('app', project, {});
+
+            try {
+                expect((await run('device_media', { device: 'phone-1', paths: [join(temp, 'c.png')] }))[0]).toStartWith('refused\tdevice-path-refused\t');
+                expect((await run('device_media', { device: 'phone-1', paths: [join(attachments, 'a.png')] }))[0]).toStartWith('done\tmedia\t');
+            } finally {
+                inside.stop();
+            }
         } finally {
             await rm(temp, { recursive: true, force: true });
         }
@@ -636,7 +646,8 @@ describe('the devices of an agent whose project runs inside an environment', () 
 
         return {
             projects: {
-                locate: (id: string) => (id.startsWith('chat-') ? { projectId, folder, canvasId: 'main' } : null),
+                locate: (id: string) =>
+                    id.startsWith('chat-') ? { projectId, folder: projectId === 'p1' ? folder : join(home, projectId), canvasId: 'main' } : null,
                 read: async () => content(),
                 machineOfNode: () => null
             },

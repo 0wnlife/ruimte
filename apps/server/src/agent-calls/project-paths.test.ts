@@ -1,5 +1,5 @@
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } from 'bun:test';
-import { mkdir, mkdtemp, realpath, rm, symlink, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, realpath, rename, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { ProjectContent } from '@ruimte/contracts';
@@ -49,6 +49,46 @@ describe('checkDevicePath', () => {
 
         expect(await checkDevicePath(alias, 'clip.mp4', noWorktrees)).toMatchObject({ real: join(project, 'clip.mp4'), shared: join(alias, 'clip.mp4') });
         expect(await checkDevicePath(outside, join(project, 'clip.mp4'), async () => [alias])).toMatchObject({ shared: join(alias, 'clip.mp4') });
+    });
+});
+
+describe('readPromptFile', () => {
+    let root: string;
+    let project: string;
+    let worktree: string;
+
+    beforeEach(async () => {
+        root = await realpath(await mkdtemp(join(tmpdir(), 'ruimte-prompt-file-')));
+        project = join(root, 'project');
+        worktree = join(root, 'worktree');
+        await mkdir(project);
+        await mkdir(join(worktree, 'notes'), { recursive: true });
+        await mkdir(join(root, 'outside'));
+        await writeFile(join(worktree, 'notes', 'prompt.md'), 'do this');
+        await writeFile(join(root, 'outside', 'prompt.md'), 'secret');
+    });
+
+    afterEach(async () => {
+        await rm(root, { recursive: true, force: true });
+    });
+
+    test('reads a file of a worktree, also through a link that stays inside', async () => {
+        await symlink(join(worktree, 'notes', 'prompt.md'), join(worktree, 'alias.md'));
+
+        expect(await readPromptFile(project, join(worktree, 'notes', 'prompt.md'), async () => [worktree])).toBe('do this');
+        expect(await readPromptFile(project, join(worktree, 'alias.md'), async () => [worktree])).toBe('do this');
+    });
+
+    test('gives nothing of a file that a link put in the way of the one that passed', async () => {
+        // The worktrees are asked for once the file was found, so the link comes between the check and the read.
+        const swapping = async (): Promise<string[]> => {
+            await rename(join(worktree, 'notes'), join(worktree, 'was-notes'));
+            await symlink(join(root, 'outside'), join(worktree, 'notes'), 'junction');
+
+            return [worktree];
+        };
+
+        await expect(readPromptFile(project, join(worktree, 'notes', 'prompt.md'), swapping)).rejects.toMatchObject({ code: 'bad-prompt-file' });
     });
 });
 
@@ -158,6 +198,18 @@ describe('a folder that exists only inside an environment', () => {
         expect(await checkPath(project, join(project, 'src', 'own.md'), noWorktrees)).toBe(join(project, 'src', 'own.md'));
         // A project of the machine keeps a file from anywhere.
         expect(await checkPath(join(root, 'other'), elsewhere, noWorktrees)).toBe(elsewhere);
+    });
+
+    test('a relative path that leaves the project folder is the file there inside, not the one beside it here', async () => {
+        await writeFile(join(root, 'notes.md'), 'of the machine');
+        await expect(checkPath(project, '../notes.md', noWorktrees)).rejects.toMatchObject({ code: 'bad-path' });
+        expect(await checkPath(project, '../app.worktrees/fix/prompt.md', noWorktrees)).toBe(app.at(`${FIX}/prompt.md`));
+        expect(await checkCwd(project, '../app.worktrees/fix', noWorktrees)).toBe(app.at(FIX));
+        // A project of the machine keeps the one beside it.
+        expect(await checkPath(join(root, 'other'), '../notes.md', noWorktrees)).toBe(join(root, 'notes.md'));
+
+        app.refuse('Box is stopped');
+        await expect(checkPath(project, '../notes.md', noWorktrees)).rejects.toMatchObject({ code: 'environment-not-ready' });
     });
 
     test('a path that only the environment could tell is refused with why it cannot be asked', async () => {

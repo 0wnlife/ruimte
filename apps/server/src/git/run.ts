@@ -8,6 +8,7 @@ import {
     gitPaths,
     gitWithin,
     MACHINE_GIT,
+    notStarted,
     realOfGit,
     type GitExecutor,
     type GitOptions,
@@ -25,6 +26,8 @@ export type GitErrorCode =
     | 'worktree-refused'
     | 'worktree-locked'
     | 'worktree-missing'
+    // It stands where git does not reach it from here: on the machine, or inside another environment.
+    | 'worktree-elsewhere'
     | 'worktree-busy'
     | 'worktree-taken'
     | 'no-branch'
@@ -202,6 +205,16 @@ export async function toplevel(cwd: string): Promise<string> {
         throw new GitError('not-a-repo', `${cwd} is not inside a git repository`);
     }
     return top;
+}
+
+/*
+ * Whether git says that a folder is in no repository, or is not there to find one. Its exit code alone does not tell: it is
+ * the same for a repository git refuses or cannot read.
+ */
+export async function isOutsideRepository(folder: string): Promise<boolean> {
+    const { code, stderr } = await runGit(['rev-parse', '--git-dir'], folder, { env: { LC_ALL: 'C' } });
+
+    return code !== 0 && (stderr === notStarted('git') || /not a git repository/i.test(stderr));
 }
 
 /*

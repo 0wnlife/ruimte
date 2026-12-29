@@ -269,7 +269,7 @@ export class DatabaseConnectionStore {
 
     private async recover(folder: string): Promise<void> {
         try {
-            await recoverPaired(pendingPathIn(folder), { root: folder, paths: Object.values(sidePathsIn(folder, DATABASES_FILE)) }, this.io);
+            await recoverPaired(pendingPathIn(folder), { root: folder, paths: Object.values(sidePathsIn(folder, DATABASES_FILE)) });
         } catch (e) {
             if (e instanceof PairedWriteStuck) {
                 throw new DatabaseConnectionError('connections-invalid', e.message);

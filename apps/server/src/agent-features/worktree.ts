@@ -16,6 +16,10 @@ export const worktreeFeature = defineAgentFeature({
     toolkit: worktreeToolkit,
     actions: worktreeActions,
     host: ({ git }) => ({
-        worktrees: folderService(worktreeHost(git.worktrees, git.merges, git.mergeProposals, git.sets, git.tests), ['list', 'diff', 'setOf'])
+        worktrees: folderService(worktreeHost(git.worktrees, git.merges, git.mergeProposals, git.sets, git.tests), {
+            byFolder: ['list', 'diff', 'setOf'],
+            // They only ask services that run by their folder themselves.
+            onMachine: ['merge', 'hooks', 'predict', 'propose']
+        })
     })
 });

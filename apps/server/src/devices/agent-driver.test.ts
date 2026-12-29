@@ -80,9 +80,14 @@ describe('DeviceDriver', () => {
     });
 
     test('a caller named like a path still hands files only from its own folders', () => {
-        const folders = driver.pathFolders('..', true).filter((folder) => folder.startsWith(home));
+        const folders = driver.pathFolders('..', { inside: false }).filter((folder) => folder.startsWith(home));
 
         expect(folders).toEqual([join(home, 'attachments', '%2E%2E'), join(home, 'chats', '...visuals')]);
+    });
+
+    test('a caller inside an environment hands no file from the temp folder of this machine', () => {
+        expect(driver.pathFolders('chat-1', { inside: false })).toContain('/tmp');
+        expect(driver.pathFolders('chat-1', { inside: true })).toEqual([join(home, 'attachments', 'chat-1'), join(home, 'chats', 'chat-1.visuals')]);
     });
 
     test('writes a shot under the home folder and counts later coordinates in its pixels', async () => {

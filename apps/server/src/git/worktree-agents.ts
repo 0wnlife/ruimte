@@ -1,4 +1,7 @@
+import { posix } from 'node:path';
 import type { ChatInfo, GitRepo, SessionInfo } from '@ruimte/contracts';
+import { readInsideOnly } from '../disk/inside-path.ts';
+import { isInside } from '../disk/paths.ts';
 import { withinLimit } from '../timers.ts';
 import { gitWithin, realOfGit } from './executor.ts';
 import { cachedRepos } from './repo-cache.ts';
@@ -7,6 +10,8 @@ import type { WorktreeAgent, WorktreeAgents } from './worktree-merge.ts';
 interface WorktreeAgentSources {
     chats(): readonly ChatInfo[];
     sessions(): readonly SessionInfo[];
+    /* Whether two paths that exist only inside are of one environment, whichever project each is named after. */
+    sharesEnvironment(left: string, right: string): boolean;
     /* Stops a node the way a person stopping it does, ending the agents it opened as well. */
     stopNode(nodeId: string, reason: string): Promise<void>;
 }
@@ -44,6 +49,13 @@ function everyAgent({ chats, sessions }: AgentLists): FoundAgent[] {
     ];
 }
 
+/* Whether a folder lies in a worktree. Two projects of one environment each have a name of their own for a folder that exists only there. */
+function isWorkingIn({ sharesEnvironment }: Pick<WorktreeAgentSources, 'sharesEnvironment'>, worktree: string, cwd: string): boolean {
+    const [inside, from] = [readInsideOnly(worktree), readInsideOnly(cwd)];
+
+    return gitWithin(worktree, cwd) || (inside !== null && from !== null && isInside(posix, inside.path, from.path) && sharesEnvironment(worktree, cwd));
+}
+
 /*
  * The chats and terminals working in a worktree, as the daemon sees them: every one whose folder is
  * inside it, and the node the worktree was made for wherever its folder is now.
@@ -52,11 +64,16 @@ export function worktreeAgents(sources: WorktreeAgentSources): WorktreeAgents {
     return {
         in(path, nodeId) {
             return everyAgent(sources)
-                .filter((agent) => agent.nodeId === nodeId || gitWithin(path, agent.cwd))
+                .filter((agent) => agent.nodeId === nodeId || isWorkingIn(sources, path, agent.cwd))
                 .map((agent) => ({ nodeId: agent.nodeId, working: agent.working, live: agent.live }));
         },
         stop: (nodeId) => sources.stopNode(nodeId, STOP_REASON)
     };
+}
+
+/* Every agent in a turn, one that waits for the person included. */
+export function agentsInTurn(sources: AgentLists): { nodeId: string; cwd: string }[] {
+    return everyAgent(sources).filter((agent) => agent.working || agent.waiting);
 }
 
 /*
@@ -78,7 +95,7 @@ export async function agentsWorkingIn(
         return new Set(paths.map((path, index) => (found[index]?.status === 'fulfilled' ? (found[index].value ?? path) : path)));
     };
 
-    const working = everyAgent(sources).filter((agent) => agent.working || agent.waiting);
+    const working = agentsInTurn(sources);
     const [asked, ...lists] = await Promise.all([
         sameSpelling(checkouts),
         ...working.map(async ({ cwd }) => {

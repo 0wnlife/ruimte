@@ -297,6 +297,28 @@ describe('ProjectStore', () => {
         expect((await store.list()).map((project) => project.projectId)).not.toContain(second.summary.projectId);
     });
 
+    test('deleting a project forgets the environment it runs in, also when that fails, and a folder that is only missing does not', async () => {
+        const forgotten: string[] = [];
+        links.environments = { forget: (id) => void forgotten.push(id) };
+        const away = join(root, 'away');
+        await mkdir(away);
+        const missing = (await store.openProject({ folder: away })).summary.projectId;
+        await rm(away, { recursive: true });
+        expect(await store.forgetMissingFolders()).toEqual([missing]);
+        expect(forgotten).toEqual([]);
+
+        const { projectId } = (await store.openProject({ folder })).summary;
+        links.environments = {
+            forget: (id) => {
+                forgotten.push(id);
+                throw new Error('disk full');
+            }
+        };
+        await store.delete(projectId, false);
+        expect(forgotten).toEqual([projectId]);
+        expect((await store.list()).map((project) => project.projectId)).not.toContain(projectId);
+    });
+
     test('deleting a project has its schema snapshots forgotten, closing it does not', async () => {
         const forgotten: string[] = [];
         links.databases = { closeProject: () => undefined, forgetProject: async (id) => void forgotten.push(id) };

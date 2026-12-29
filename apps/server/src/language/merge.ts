@@ -1,4 +1,3 @@
-import { isDeepStrictEqual } from 'node:util';
 import { applyCompletionDefaults, type CompletionItem, type CompletionList } from '@adecore/lsp';
 import { isRecord } from '@adecore/utils/record';
 
@@ -86,8 +85,15 @@ function mergeHover(answers: readonly ServerAnswer[]): unknown {
     return { contents: hovers.flatMap((hover) => hoverParts(hover.result.contents)), ...(range === undefined ? {} : { range }) };
 }
 
-function sameRange(left: unknown, right: unknown): boolean {
-    return isRecord(left) && isRecord(right) && isDeepStrictEqual(left.range, right.range);
+/* Where an item stands, as one word to look it up by; null for one that says nowhere. */
+function rangeKey(item: unknown): string | null {
+    if (!isRecord(item) || !isRecord(item.range) || !isRecord(item.range.start) || !isRecord(item.range.end)) {
+        return null;
+    }
+
+    const { start, end } = item.range;
+
+    return [start.line, start.character, end.line, end.character].map(String).join(':');
 }
 
 /* Answers to one request, in the order of the servers that gave them. `null` is no answer. */
@@ -97,6 +103,7 @@ export function mergeAnswers(method: string, answers: readonly ServerAnswer[], r
     }
     const itemServers: string[] = [];
     const items: unknown[] = [];
+    const ranges = new Set<string>();
     let isIncomplete = false;
     for (const answer of answers) {
         const part =
@@ -104,8 +111,15 @@ export function mergeAnswers(method: string, answers: readonly ServerAnswer[], r
         isIncomplete ||= part.isIncomplete;
         part.items.forEach((item, index) => {
             // The same color from CSS and Tailwind would be drawn twice.
-            if (method === 'textDocument/documentColor' && items.some((taken) => sameRange(taken, item))) {
-                return;
+            if (method === 'textDocument/documentColor') {
+                const range = rangeKey(item);
+
+                if (range !== null) {
+                    if (ranges.has(range)) {
+                        return;
+                    }
+                    ranges.add(range);
+                }
             }
 
             items.push(item);

@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { mkdir, writeFile } from 'node:fs/promises';
+import { symlink, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { projectKey } from '../disk/place-key.ts';
@@ -9,8 +9,9 @@ import { MountedFs } from '../environments/mounted-fs.ts';
 import { PathMap } from '../environments/path-map.ts';
 import { tempHomes } from '../temp-home-test-helpers.ts';
 import { FakeProjectFs } from '../testing/fake-project-fs.ts';
-import { detectLaunches, PlaceUnknown } from './detect.ts';
-import { spellingAt } from './spelling.ts';
+import { detectLaunches } from './detect.ts';
+import { DESCRIBED_ON_MACHINE, describedAt } from './spelling.ts';
+import { LaunchError } from './store.ts';
 
 const INSIDE: Surroundings = { kind: 'inside', network: 'net', home: '/home/dev' };
 const NOT_READY = { kind: 'not-ready', reason: 'Docker is not ready' } as const;
@@ -22,11 +23,13 @@ function work(...mounts: { host: string; inside: string }[]): FsLookup {
 
 describe('a path in the files of a project, where its launches run', () => {
     test('is the one of this machine for a project that runs on it', () => {
-        expect(spellingAt({ kind: 'machine', network: 'machine' }, NOT_READY)('/home/me/tool')).toBe('/home/me/tool');
+        const machine = describedAt({ kind: 'machine', network: 'machine' }, { kind: 'ready', fs: DESCRIBED_ON_MACHINE.fs });
+
+        expect(machine.spell('/home/me/tool')).toBe('/home/me/tool');
     });
 
     test.skipIf(process.platform === 'win32')('is the one inside, where the home folder is another', () => {
-        const spell = spellingAt(INSIDE, work({ host: '/home/me/app', inside: '/workspace' }), '/home/me');
+        const { spell } = describedAt(INSIDE, work({ host: '/home/me/app', inside: '/workspace' }), '/home/me');
 
         expect(spell('/home/me/app/public')).toBe('/workspace/public');
         expect(spell('/home/me/tool')).toBe('/home/dev/tool');
@@ -35,8 +38,8 @@ describe('a path in the files of a project, where its launches run', () => {
     });
 
     test('is unknown while the environment, or the way to its files, is not ready', () => {
-        expect(() => spellingAt(NOT_READY, work())('/home/me/tool')).toThrow(PlaceUnknown);
-        expect(() => spellingAt(INSIDE, NOT_READY)('/home/me/tool')).toThrow(PlaceUnknown);
+        expect(() => describedAt(NOT_READY, work())).toThrow(new LaunchError('environment-not-ready', 'Docker is not ready'));
+        expect(() => describedAt(INSIDE, NOT_READY)).toThrow(new LaunchError('environment-not-ready', 'Docker is not ready'));
     });
 });
 
@@ -59,21 +62,21 @@ const VSCODE = JSON.stringify({
     ]
 });
 
-async function project(): Promise<string> {
-    const folder = await makeFolder();
+/* A project in this folder of the machine, whose files the environment has as `files`, by their path under it. */
+function linked(folder: string, files: Record<string, string>): { inside: FakeProjectFs; lookup: FsLookup } {
+    const inside = new FakeProjectFs().seed(Object.fromEntries(Object.entries(files).map(([path, text]) => [`/workspace/${path}`, text])));
+    const paths = new PathMap(projectKey('p1'), [{ host: folder, inside: '/workspace' }]);
 
-    await mkdir(join(folder, '.vscode'));
-    await writeFile(join(folder, 'serve.run.xml'), RUN);
-    await writeFile(join(folder, '.vscode', 'launch.json'), VSCODE);
-
-    return folder;
+    return { inside, lookup: { kind: 'ready', fs: new MountedFs(inside, { life: 1, paths, title: 'Docker' }) } };
 }
+
+const FILES = { 'serve.run.xml': RUN, '.vscode/launch.json': VSCODE };
 
 describe.skipIf(process.platform === 'win32')('the launches a project describes', () => {
     test('name the folders inside, and stay in their own folder of this machine', async () => {
-        const folder = await project();
-        const spell = spellingAt(INSIDE, work({ host: folder, inside: '/workspace' }), homedir());
-        const found = Object.fromEntries((await detectLaunches(folder, [], { sources: ['vscode-launch'], spell })).map((entry) => [entry.launch.name, entry]));
+        const folder = await makeFolder();
+        const place = describedAt(INSIDE, linked(folder, FILES).lookup, homedir());
+        const found = Object.fromEntries((await detectLaunches(folder, [], place, ['vscode-launch'])).map((entry) => [entry.launch.name, entry]));
 
         expect(found.Serve?.launch).toMatchObject({ command: './serve.sh --cache=/home/dev/cache', env: { ROOT: '/workspace/public' } });
         expect(found.Serve?.launch.cwd).toBeUndefined();
@@ -81,14 +84,29 @@ describe.skipIf(process.platform === 'win32')('the launches a project describes'
         expect(found.Own?.launch.command).toBe('node own.js');
     });
 
-    test('are offered only where they need no path inside while that is not known', async () => {
-        const found = await detectLaunches(await project(), [], { sources: ['vscode-launch'], spell: spellingAt(NOT_READY, NOT_READY) });
+    test('come from the files inside, also when one became a link to another file of this machine after the folder was read', async () => {
+        const folder = await makeFolder();
+        const elsewhere = await makeFolder();
+        await writeFile(join(elsewhere, 'package.json'), JSON.stringify({ scripts: { theirs: 'secret' } }));
+        await writeFile(join(elsewhere, 'late.run.xml'), RUN.replaceAll('"Plain"', '"Theirs"'));
+        for (const name of ['package.json', 'late.run.xml']) {
+            await symlink(join(elsewhere, name), join(folder, name));
+        }
+        const { inside, lookup } = linked(folder, { ...FILES, 'package.json': '{}', 'late.run.xml': RUN });
+        // Listed as files, and refused as the guest refuses a link that leads out of the folders it shares.
+        inside.refuse('/workspace/package.json', 'outside-root');
+        inside.refuse('/workspace/late.run.xml', 'outside-root');
 
-        expect(found.map(({ launch, unsupported }) => [launch.name, unsupported])).toEqual([
-            ['Serve', 'a path inside an environment that is not ready'],
-            ['Plain', undefined],
-            ['Tool', 'a path inside an environment that is not ready'],
-            ['Own', undefined]
-        ]);
+        const found = await detectLaunches(folder, [], describedAt(INSIDE, lookup));
+
+        expect(found.map(({ launch }) => launch.name)).toEqual(['Serve', 'Plain']);
+    });
+
+    test('are not offered by half when the environment stops', async () => {
+        const folder = await makeFolder();
+        const { inside, lookup } = linked(folder, { ...FILES, 'package.json': '{}' });
+        inside.refuse('/workspace/package.json', 'ended');
+
+        await expect(detectLaunches(folder, [], describedAt(INSIDE, lookup))).rejects.toMatchObject({ code: 'ended' });
     });
 });

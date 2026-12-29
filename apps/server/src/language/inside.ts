@@ -91,6 +91,11 @@ export function insideSql({ sql, unbound }: ProjectSqlSettings, toInside: (path:
     return { sql: { ...top, overrides: shown }, unbound };
 }
 
+/* The name a kind is called by inside; null for one that does not run there. */
+export function insideProgram(kind: CatalogKind): string | null {
+    return INSIDE_PROGRAMS[kind]?.program ?? null;
+}
+
 /* What every kind that runs inside wants there, which one look finds at once. */
 export function catalogPrograms(): WantedProgram[] {
     return (Object.keys(INSIDE_PROGRAMS) as CatalogKind[]).flatMap((server) => {
@@ -188,6 +193,11 @@ export interface LanguageInside {
     fsOf(projectId: string): ProjectFs;
     /* The main checkout and the worktrees of agents of the repository a folder of the project is in, through git inside. */
     agentWorktrees(projectId: string, folder: string): Promise<{ main: string; paths: string[] } | null>;
+    /*
+     * Why these files may not be changed for a server of the project, by where each really leads inside; null when all may.
+     * A rejection with the reason while that cannot be asked.
+     */
+    changeRefusal(projectId: string, paths: readonly string[]): Promise<string | null>;
     /* Makes the environment ready if it runs, and says how to run a program there; throws the reason when it cannot. */
     exec(projectId: string, folder: string): Promise<InsideExec>;
     /* Hears the key of a place that became ready or stopped being so, or whose project was linked or unlinked; answers how to stop hearing. */
@@ -201,6 +211,9 @@ export const NO_ENVIRONMENTS: LanguageInside = {
         throw new Error('This machine has no environments');
     },
     agentWorktrees: async () => null,
+    changeRefusal: async () => {
+        throw new Error('This machine has no environments');
+    },
     exec: async () => {
         throw new Error('This machine has no environments');
     },

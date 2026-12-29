@@ -73,6 +73,22 @@ describe('a file of a folder an environment shares with this machine, for a devi
         expect(await readdir(temp)).toEqual([]);
     });
 
+    test('is refused as a bundle that holds what this machine keeps for itself', async () => {
+        const { fs } = workOn(new FakeProjectFs().seed({ [`${INSIDE_SHOWN}/Atlas.app/Atlas`]: 'binary', [`${INSIDE_SHOWN}/Atlas.app/home/local.key`]: 'KEY' }));
+        const refuse = async (path: string): Promise<void> => {
+            if (path === `${INSIDE_FOLDER}/Atlas.app/home`) {
+                throw new Error('closed');
+            }
+        };
+
+        await expect(copySharedForDevice({ fs, path: `${INSIDE_FOLDER}/Atlas.app` }, refuse, temp)).rejects.toThrow('closed');
+        expect(await readdir(temp)).toEqual([]);
+
+        const copy = await copySharedForDevice({ fs, path: `${INSIDE_FOLDER}/Atlas.app` }, open, temp);
+        expect(await readFile(join(copy.path, 'Atlas'), 'utf8')).toBe('binary');
+        await copy.remove();
+    });
+
     test('is refused where a link in it leads to what this machine keeps for itself', async () => {
         const { fs } = workOn(
             new FakeProjectFs().seed({ [`${INSIDE_SHOWN}/home/local.key`]: 'KEY' }).link(`${INSIDE_SHOWN}/app.apk`, `${INSIDE_SHOWN}/home/local.key`)

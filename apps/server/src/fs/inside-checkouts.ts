@@ -30,7 +30,8 @@ export async function holdsWorktree(fs: ProjectFs, root: string, entry: string):
         if (folders.length > SEARCHED_FOLDERS || (await isCheckout(fs, folder))) {
             return true;
         }
-        for (const { name, kind } of await fs.names(folder)) {
+        // Every name, since a worktree under one this machine cannot spell would go along unseen.
+        for (const { name, kind } of await fs.names(folder, { whole: true })) {
             if (kind === 'directory') {
                 folders.push(fs.path.join(folder, name));
             }

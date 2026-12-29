@@ -323,7 +323,7 @@ export async function wireAgents({
         observers: seams.observers
     });
     const attachments = new AttachmentStore(config.home);
-    const checkpoints = folderService(seams.git.checkpoints(config.home, machineHome), ['take', 'diff', 'settle', 'head', 'exists', 'restore']);
+    const checkpoints = folderService(seams.git.checkpoints(config.home, machineHome), { byFolder: ['take', 'diff', 'settle', 'head', 'exists', 'restore'] });
     const plans = new PlanStore(config.home, { now: () => clock.now() });
     const bookmarks = new BookmarkStore(config.home);
     const visuals = new VisualStore(config.home, attachments);

@@ -240,11 +240,11 @@ export class DeviceDriver {
     }
 
     /*
-     * Where beside the project an agent may hand a device a file from: its chat's own folders and, for one that works on
-     * this machine, the system's temporary ones. The temporary folder of an agent inside an environment is another one.
+     * Where beside the project an agent may hand a device a file from: its chat's own folders and the system's temporary ones.
+     * One that works inside an environment has a temp folder of its own there, so this machine's is none of them.
      */
-    pathFolders(caller: string, onMachine: boolean): string[] {
-        return [...chatFolders(this.home, caller), ...(onMachine ? this.tempFolders : [])];
+    pathFolders(caller: string, { inside }: { inside: boolean }): string[] {
+        return [...chatFolders(this.home, caller), ...(inside ? [] : this.tempFolders)];
     }
 
     find(reference: DeviceReference, projectId: string): Promise<DeviceInfo | null> {

@@ -1,4 +1,5 @@
 import { CodedError } from '@adecore/agents';
+import type { EnvironmentManageAction } from '@ruimte/contracts';
 import type { Area } from '../area.ts';
 import { bestEffort } from '../best-effort.ts';
 import { ClientSinks } from '../client-sinks.ts';
@@ -12,12 +13,10 @@ interface EnvironmentDeps {
     folderOf(projectId: string): string | null;
     /* The clients that have the project open, the only ones its environment's news reaches, as with `project.changed`. */
     holdersOf(projectId: string): string[];
-    /* Has git list the worktrees of every repository in a project folder, which the environments hear. */
-    listWorktrees(folder: string): Promise<unknown>;
 }
 
 /* Lists, binds, starts and stops the environments a project's terminals and agents run in (`src/environments`). */
-export function environmentArea({ environments, folderOf, holdersOf, listWorktrees }: EnvironmentDeps): Area {
+export function environmentArea({ environments, folderOf, holdersOf }: EnvironmentDeps): Area {
     const sinks = new ClientSinks();
 
     environments.onChange((status) => {
@@ -46,17 +45,9 @@ export function environmentArea({ environments, folderOf, holdersOf, listWorktre
             }));
             // Any client may ask: opening a terminal makes an environment ready too, so status holds back nothing more.
             dispatcher.register('environment.status', async ({ projectId, worktrees }) => {
-                const { folder } = targetOf(projectId);
-                const status = await environments.status(projectId);
+                const project = targetOf(projectId).projectId;
 
-                if (worktrees !== true || !status.ready) {
-                    return status;
-                }
-
-                // An agent inside may have made one with git itself since. What was known counts when git cannot say.
-                await bestEffort('Listing the worktrees inside an environment', listWorktrees(folder));
-
-                return environments.withLosses(status);
+                return worktrees === true ? await environments.beforeDiscard(project) : await environments.status(project);
             });
             // Only the owner: unbinding runs a project on the machine again, and a client elsewhere must not decide that.
             dispatcher.register(
@@ -70,16 +61,29 @@ export function environmentArea({ environments, folderOf, holdersOf, listWorktre
                 },
                 { owner: true }
             );
-            dispatcher.register('environment.control', ({ projectId, action }) => controlOf(boundOf(projectId), projectId, action), { owner: true });
-            // Only the owner, as a control: a rebuild or a removal discards what is inside.
             dispatcher.register(
-                'environment.manage',
-                ({ projectId, environment, action }) => {
+                'environment.control',
+                ({ projectId, action }) => {
                     const bound = boundOf(projectId);
 
-                    assertSame(bound, environment);
+                    assertControllable(projectId);
 
-                    return controlOf(bound, projectId, action);
+                    return answerFor(projectId, bound, action, environments.control(projectId, action));
+                },
+                { owner: true }
+            );
+            // Only the owner, as a control: a rebuild or a removal discards what is inside. Refused while that holds work, whoever asks and however the question was answered.
+            dispatcher.register(
+                'environment.manage',
+                async ({ projectId, environment, action }) => {
+                    assertManageable(projectId, environment, action);
+
+                    const checked = await environments.checkDiscard(projectId);
+
+                    // The check took a while, in which another client may have come first.
+                    assertManageable(projectId, environment, action);
+
+                    return answerFor(projectId, environment, action, environments.discard(checked, action));
                 },
                 { owner: true }
             );
@@ -114,19 +118,27 @@ export function environmentArea({ environments, folderOf, holdersOf, listWorktre
         }
     }
 
-    function controlOf(environment: string, projectId: string, action: EnvironmentAction): EnvironmentStatus {
-        // Answered here, since the request answers before the control runs and could not take a refusal back.
+    // Answered before the control runs, since the request answers at once and could not take a refusal back.
+    function assertControllable(projectId: string): void {
         if (!environments.serves(projectId)) {
             throw new CodedError('environment-not-running', 'The extension of this environment is not running');
-        }
-        if ((action === 'rebuild' || action === 'remove') && !environments.offers(projectId, action)) {
-            throw new CodedError('environment-action-unsupported', `This environment cannot ${action === 'rebuild' ? 'be rebuilt' : 'be removed'} from Ruimte`);
         }
         if (environments.isControlling(projectId)) {
             throw new CodedError('environment-busy', 'The environment is already starting or stopping');
         }
-        // Its end comes as `environment.changed`: a start may build an image for longer than a request waits.
-        void bestEffort(`Environment ${action}`, environments.control(projectId, action));
+    }
+
+    function assertManageable(projectId: string, environment: string, action: EnvironmentManageAction): void {
+        assertSame(boundOf(projectId), environment);
+        assertControllable(projectId);
+        if (!environments.offers(projectId, action)) {
+            throw new CodedError('environment-action-unsupported', `This environment cannot ${action === 'rebuild' ? 'be rebuilt' : 'be removed'} from Ruimte`);
+        }
+    }
+
+    /* What a control under way answers. Its end comes as `environment.changed`: a start may build an image for longer than a request waits. */
+    function answerFor(projectId: string, environment: string, action: EnvironmentAction, running: Promise<EnvironmentStatus>): EnvironmentStatus {
+        void bestEffort(`Environment ${action}`, running);
 
         return environments.controllingStatus(projectId, environment, action);
     }

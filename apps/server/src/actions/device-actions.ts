@@ -8,6 +8,7 @@ import { refuseOtherMachine } from '../canvas/remote-node.ts';
 import type { DeviceActionBody } from '../devices/agent-driver.ts';
 import type { DeviceDriveHost } from '../devices/agent-host.ts';
 import { copyOutForDevice, type CopiedOut } from '../devices/inside-files.ts';
+import { runsInside } from '../fs/inside-lookup.ts';
 import type { ServerActionContext } from './context.ts';
 
 const NO_DEVICES = 'This machine has no simulator, emulator or phone right now; the person brings one';
@@ -155,7 +156,7 @@ async function withDevicePaths<T>(
     paths: readonly string[],
     act: (checked: string[]) => Promise<T>
 ): Promise<T> {
-    const also = driverOf(host).pathFolders(caller, host.remote?.worksOnMachine(place.projectId) !== false);
+    const also = driverOf(host).pathFolders(caller, { inside: runsInside(place.folder) });
     const checked = await Promise.all(paths.map((path) => checkDevicePath(place.folder, path, (folder) => host.checkouts.paths(folder), also)));
 
     if (device.inside !== undefined) {

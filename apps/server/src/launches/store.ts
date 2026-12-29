@@ -28,6 +28,7 @@ import {
     type LaunchesSharedFile
 } from '@ruimte/contracts';
 import { ClientSinks } from '../client-sinks.ts';
+import { isUnanswered } from '../disk/fs-error.ts';
 import { toPosix } from '../disk/posix-path.ts';
 import { errorText } from '../error-text.ts';
 import { cachedRepos, counterpartOf } from '../git/machine.ts';
@@ -53,7 +54,7 @@ import {
 } from '../projects/project-files.ts';
 import type { ProjectWriteIO } from '../projects/project-write.ts';
 import type { SessionSink } from '../wire.ts';
-import { detectLaunches, type SpellPath } from './detect.ts';
+import { detectLaunches, type DescribedPlace } from './detect.ts';
 
 const LAUNCHES_FILE = 'launches.json';
 const PENDING_FILE = 'pending-launches.json';
@@ -105,8 +106,8 @@ interface LaunchProjects {
     folderOf(projectId: string): string | null;
     /* The worktrees of the repository the folder is in, which a launch may run in as an agent's cwd may. */
     worktreePaths(folder: string): Promise<string[]>;
-    /* How a path in the project's files reads where its launches run; absent where that is this machine. */
-    spellingOf?(projectId: string): Promise<SpellPath>;
+    /* Where the project's own files are read and its launches run. Refused with `environment-not-ready` while nobody can read them there. */
+    describedIn(projectId: string): Promise<DescribedPlace>;
 }
 
 /* What the store needs of the approvals: `CommandApprovals`, keyed on a launch instead of a node. */
@@ -558,7 +559,7 @@ export class LaunchStore {
     /* Finishes a save that was cut off between its two files. */
     private async recover(folder: string): Promise<void> {
         try {
-            await recoverPaired(pendingPathIn(folder), { root: folder, paths: Object.values(sidePathsIn(folder, LAUNCHES_FILE)) }, this.io);
+            await recoverPaired(pendingPathIn(folder), { root: folder, paths: Object.values(sidePathsIn(folder, LAUNCHES_FILE)) });
         } catch (e) {
             if (e instanceof PairedWriteStuck) {
                 throw new LaunchError('launches-invalid', e.message);
@@ -763,12 +764,22 @@ export class LaunchStore {
         if (folder === null) {
             throw new LaunchError('project-not-found', `No project ${projectId} on this machine`);
         }
+        const place = await this.projects.describedIn(projectId);
         const { repos } = await cachedRepos(folder).catch(() => ({ repos: [] }));
-        return detectLaunches(
-            folder,
-            repos.map((repo) => repo.path),
-            { sources, spell: await this.projects.spellingOf?.(projectId) }
-        );
+        try {
+            return await detectLaunches(
+                folder,
+                repos.map((repo) => repo.path),
+                place,
+                sources
+            );
+        } catch (e) {
+            // Half a list would read as the whole one.
+            if (isUnanswered(e)) {
+                throw new LaunchError('environment-not-ready', errorText(e));
+            }
+            throw e;
+        }
     }
 
     resolve(projectId: string, launchId: string): Promise<ResolvedLaunch> {

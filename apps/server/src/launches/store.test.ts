@@ -8,6 +8,7 @@ import type { LaunchConfig, LaunchConfigEntry } from '@ruimte/contracts';
 import { PROJECT_WRITE_IO } from '../projects/project-write.ts';
 import { CommandApprovals } from '../sessions/command-approvals.ts';
 import type { SessionEvent } from '../wire.ts';
+import { DESCRIBED_ON_MACHINE } from './spelling.ts';
 import { launchDigest, type LaunchStore } from './store.ts';
 import { choicesIn, editLaunchOnDisk, launchStoreFor } from './test-helpers.ts';
 
@@ -134,7 +135,11 @@ describe('LaunchStore', () => {
 
     test('a folder that may be in a worktree nobody can read now is refused with that', async () => {
         const away = launchStoreFor(folder, approvals, fake, {
-            projects: { folderOf: () => folder, worktreePaths: () => Promise.reject(new Error('Box is stopped')) }
+            projects: {
+                folderOf: () => folder,
+                worktreePaths: () => Promise.reject(new Error('Box is stopped')),
+                describedIn: () => Promise.resolve(DESCRIBED_ON_MACHINE)
+            }
         });
 
         await expect(away.save('p1', 0, [{ ...tests, cwd: '/worktrees/fix' }])).rejects.toThrow('cannot be read now: Box is stopped');

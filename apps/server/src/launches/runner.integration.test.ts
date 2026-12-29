@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
-import { mkdtemp, realpath, rm } from 'node:fs/promises';
+import { mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { LaunchStatus } from '@ruimte/contracts';
@@ -11,8 +11,10 @@ import { CommandApprovals } from '../sessions/command-approvals.ts';
 import { SessionManager } from '../sessions/manager.ts';
 import { OPEN_BOUNDS } from '../sessions/open-bounds-test-helpers.ts';
 import { testPath, waitFor } from '../sessions/test-helpers.ts';
+import { FakeProjectFs } from '../testing/fake-project-fs.ts';
 import { LaunchRunner } from './runner.ts';
 import { managerSessions } from './sessions.ts';
+import { DESCRIBED_ON_MACHINE } from './spelling.ts';
 import { LaunchStore } from './store.ts';
 import { choicesIn } from './test-helpers.ts';
 
@@ -36,7 +38,7 @@ beforeEach(async () => {
     const approvals = new CommandApprovals(join(root, 'home'));
     await approvals.load();
     store = new LaunchStore({
-        projects: { folderOf: () => root, worktreePaths: () => Promise.resolve([]) },
+        projects: { folderOf: () => root, worktreePaths: () => Promise.resolve([]), describedIn: () => Promise.resolve(DESCRIBED_ON_MACHINE) },
         approvals,
         afterSettle: choicesIn(),
         beforeStart: choicesIn()
@@ -78,4 +80,19 @@ describe('a launch in a real shell', () => {
         await waitFor(() => lastOf('serve')?.state === 'exited', 'the server to stop', 10_000);
         expect(lastOf('serve')?.stopped).toBe(true);
     });
+});
+
+// The checkouts of the folder come from a real git.
+test('what a project describes is not answered from this machine while its environment is away', async () => {
+    await writeFile(join(root, 'package.json'), JSON.stringify({ scripts: { dev: 'vite' } }));
+    const fs = new FakeProjectFs();
+    fs.refuse(root, 'ended');
+    const away = new LaunchStore({
+        projects: { folderOf: () => root, worktreePaths: () => Promise.resolve([]), describedIn: () => Promise.resolve({ fs, spell: (path) => path }) },
+        approvals: new CommandApprovals(join(root, 'home')),
+        afterSettle: choicesIn(),
+        beforeStart: choicesIn()
+    });
+
+    await expect(away.detect('p1')).rejects.toMatchObject({ code: 'environment-not-ready' });
 });

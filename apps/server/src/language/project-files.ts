@@ -4,7 +4,7 @@ import { SYSTEM_WATCH, type WatchSeams } from '@adecore/agents';
 import { fileExists } from '@adecore/utils/fs';
 import { LANGUAGE_ERROR_CODES } from '@ruimte/contracts';
 import { bestEffort } from '../best-effort.ts';
-import { orAbsent, orUnseen, ProjectFsError } from '../disk/fs-error.ts';
+import { isUnanswered, orAbsent, orUnseen, ProjectFsError } from '../disk/fs-error.ts';
 import { directoryWatcherOf } from '../disk/fs-watcher.ts';
 import { readInsideOnly } from '../disk/inside-path.ts';
 import { isDirectory } from '../disk/is-directory.ts';
@@ -35,7 +35,7 @@ export interface FileWatching {
 export interface ProjectFiles {
     /* Why the servers cannot run now; null while they can. */
     notReady(): string | null;
-    /* The text of a file, or null when it cannot be read. */
+    /* The text of a file, or null when it cannot be read; a rejection when the files cannot be asked at all. */
     read(path: string): Promise<string | null>;
     exists(path: string): Promise<boolean>;
     isFolder(path: string): Promise<boolean>;
@@ -132,14 +132,15 @@ export class MachineFiles implements ProjectFiles {
     }
 }
 
-/* The most of a file that exists only inside that is read as text, such as one an edit plans against. */
+/* The most of a file of a project inside that is read as text, such as one an edit plans against. */
 const INSIDE_TEXT_MAX = 16 * 1024 * 1024;
 
 /*
- * The files of a project that is linked to an environment. Its folder is this machine's, so its files are read, watched and
- * judged here; its servers and its git run inside, so nothing about them is asked of the machine. A worktree may exist only
- * inside: each path says so itself (`readInsideOnly`), and goes through the project's file system there. While that is not
- * ready, such a path cannot be asked about, which is never the same as nothing being there.
+ * The files of a project that is linked to an environment. Its folder is this machine's, so it is watched and judged here;
+ * its servers and its git run inside, so nothing about them is asked of the machine. What a file says is read inside all the
+ * same, since a process there can put a link, a pipe or a device under any name in that folder, also between a look and the
+ * read. A worktree may exist only inside: each path says so itself (`readInsideOnly`), and goes through the project's file
+ * system there. While that is not ready, such a path cannot be asked about, which is never the same as nothing being there.
  */
 export class LinkedFiles extends MachineFiles {
     private readonly inside: LanguageInside;
@@ -175,14 +176,17 @@ export class LinkedFiles extends MachineFiles {
     }
 
     override async read(path: string): Promise<string | null> {
-        if (readInsideOnly(path) === null) {
-            return await super.read(path);
-        }
-
         try {
             return new TextDecoder().decode(await readAll(this.fs(), path, INSIDE_TEXT_MAX));
-        } catch {
-            return null;
+        } catch (error) {
+            if (isUnanswered(error)) {
+                throw new LanguageError(LANGUAGE_ERROR_CODES.unavailable, errorText(error));
+            }
+            if (error instanceof ProjectFsError) {
+                return null;
+            }
+
+            throw error;
         }
     }
 

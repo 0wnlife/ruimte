@@ -1,11 +1,11 @@
 import { afterEach, beforeEach, describe, expect, jest, test } from 'bun:test';
 import { mkdir, mkdtemp, readdir, readFile, rm, utimes, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import { ANSWER_TIMEOUT_MS } from '@ruimte/contracts';
 import { projectKey, type PlaceKey } from '../disk/place-key.ts';
 import { FakeProjectFs } from '../testing/fake-project-fs.ts';
-import { INSIDE_COPY_KEEP_MS, InsideCopies } from './inside-copies.ts';
+import { INSIDE_COPY_KEEP_MS, INSIDE_COPY_MAX_BYTES, INSIDE_COPY_SAFE_MS, InsideCopies } from './inside-copies.ts';
 
 const FOLDER = '/workspaces/app';
 const NOW = Date.UTC(2026, 11, 1, 12);
@@ -25,6 +25,15 @@ afterEach(async () => {
 
 function copies(maxTotalBytes?: number): InsideCopies {
     return new InsideCopies({ temp, now: () => now, maxTotalBytes });
+}
+
+function folderOf(copy: string): string {
+    return basename(dirname(copy));
+}
+
+/* The folders of the finished copies on the disk, and of no other. */
+async function finished(): Promise<string[]> {
+    return (await readdir(temp)).sort();
 }
 
 function inside(project: string, files: Record<string, string>): FakeProjectFs {
@@ -147,9 +156,9 @@ describe('copies of files inside an environment on the machine', () => {
         expect((await readdir(temp)).sort()).toEqual([dirname(b).slice(temp.length + 1), 'someone-else'].sort());
     });
 
-    test('all copies together stay under a limit: the ones longest out of use go first, never the one just made', async () => {
-        await leftBehind('ruimte-inside-copy-earlier-run', 1000, '12345');
-        const fs = inside('one', { [`${FOLDER}/a.md`]: '12345', [`${FOLDER}/b.md`]: '12345', [`${FOLDER}/large.md`]: '12345678901234567890' });
+    test('all copies together stay under a limit: the ones longest out of use make room for a new one', async () => {
+        await leftBehind('ruimte-inside-copy-earlier-run', INSIDE_COPY_SAFE_MS + 1000, '12345');
+        const fs = inside('one', { [`${FOLDER}/a.md`]: '12345', [`${FOLDER}/b.md`]: '12345', [`${FOLDER}/large.md`]: '123456789012' });
         const kept = copies(12);
 
         const a = await kept.copy(fs, `${FOLDER}/a.md`);
@@ -157,11 +166,78 @@ describe('copies of files inside an environment on the machine', () => {
 
         now += 1000;
         const b = await kept.copy(fs, `${FOLDER}/b.md`);
-        expect((await readdir(temp)).sort()).toEqual([a, b].map((path) => dirname(path).slice(temp.length + 1)).sort());
+        expect(await finished()).toEqual([a, b].map(folderOf).sort());
 
-        now += 1000;
+        now += INSIDE_COPY_SAFE_MS + 1000;
         const large = await kept.copy(fs, `${FOLDER}/large.md`);
-        expect(await readdir(temp)).toEqual([dirname(large).slice(temp.length + 1)]);
+        expect(await finished()).toEqual([folderOf(large)]);
+    });
+
+    test('a copy handed out a moment ago never makes room: the new one is refused with a reason', async () => {
+        const fs = inside('one', { [`${FOLDER}/a.md`]: '12345', [`${FOLDER}/b.md`]: '12345', [`${FOLDER}/c.md`]: '12345' });
+        const kept = copies(12);
+        const a = await kept.copy(fs, `${FOLDER}/a.md`);
+        const b = await kept.copy(fs, `${FOLDER}/b.md`);
+
+        await expect(kept.copy(fs, `${FOLDER}/c.md`)).rejects.toMatchObject({ code: 'copy-refused', message: expect.stringContaining('no room for another') });
+        expect(await kept.copy(fs, `${FOLDER}/a.md`)).toBe(a);
+        expect(await kept.copy(fs, `${FOLDER}/b.md`)).toBe(b);
+
+        // Asked for again just now, so only the other one goes.
+        now += INSIDE_COPY_SAFE_MS;
+        await kept.copy(fs, `${FOLDER}/a.md`);
+        const c = await kept.copy(fs, `${FOLDER}/c.md`);
+        expect(await finished()).toEqual([a, c].map(folderOf).sort());
+    });
+
+    test('copies made side by side share the limit while they are made, files and folders alike', async () => {
+        const names = ['a', 'b', 'c', 'd', 'e'];
+        const fs = inside(
+            'one',
+            Object.fromEntries(
+                names.flatMap((name) => [
+                    [`${FOLDER}/${name}.md`, '12345'],
+                    [`${FOLDER}/${name}/x.md`, '12345']
+                ])
+            )
+        );
+        const reading = held(fs);
+        const kept = copies(12);
+
+        for (const paths of [names.map((name) => `${FOLDER}/${name}.md`), names.map((name) => `${FOLDER}/${name}`)]) {
+            const all = Promise.allSettled(paths.map((path) => kept.copy(fs, path)));
+
+            reading.open();
+            const settled = await all;
+
+            expect(settled.filter(({ status }) => status === 'fulfilled')).toHaveLength(2);
+            expect(reading.reads).toHaveLength(2);
+            expect(await finished()).toHaveLength(2);
+            reading.reads.length = 0;
+            now += INSIDE_COPY_SAFE_MS + 1;
+        }
+    });
+
+    test('what a failed copy claimed is free again', async () => {
+        const fs = inside('one', { [`${FOLDER}/a.md`]: '1234567890', [`${FOLDER}/b.md`]: '1234567890' });
+        const read = fs.read.bind(fs);
+        const kept = copies(12);
+
+        fs.read = async () => new Uint8Array();
+        await expect(kept.copy(fs, `${FOLDER}/a.md`)).rejects.toMatchObject({ code: 'copy-refused' });
+        fs.read = read;
+
+        expect(await readFile(await kept.copy(fs, `${FOLDER}/b.md`), 'utf8')).toBe('1234567890');
+    });
+
+    test('a client only ever lowers what one copy may weigh', async () => {
+        const fs = inside('one', { [`${FOLDER}/a.md`]: 'a' });
+        const reading = held(fs);
+        const stat = fs.stat.bind(fs);
+
+        fs.stat = async (path) => ({ ...(await stat(path)), size: INSIDE_COPY_MAX_BYTES + 1 });
+        await expect(copies().copy(fs, `${FOLDER}/a.md`, { maxBytes: 1e12 })).rejects.toMatchObject({ code: 'copy-refused' });
+        expect(reading.reads).toEqual([]);
     });
 
     test('a sweep takes what is past its day, also a copy left unfinished and one of a file an agent handed a tool or a device', async () => {

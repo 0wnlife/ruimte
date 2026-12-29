@@ -48,10 +48,15 @@ export async function insidePlaceAt(path: string): Promise<InsidePlace | null> {
     throw failure;
 }
 
-/* What a path stands for that an agent of the project in `folder` names. */
-export function namedInside(folder: string, path: string): NamedPath {
+/* Whether the project in `folder` runs inside an environment, whose temp folder and other files are not this machine's. */
+export function runsInside(folder: string): boolean {
+    return [...known].some((places) => places.runsInside(folder));
+}
+
+/* What a path stands for that an agent of the project in `folder` names, a relative one from `cwd`, the project's folder without it. */
+export function namedInside(folder: string, path: string, cwd = folder): NamedPath {
     for (const places of known) {
-        const named = places.nameOf(folder, path);
+        const named = places.nameOf(folder, path, cwd);
 
         if (named.kind !== 'here') {
             return named;
@@ -73,6 +78,13 @@ export async function liesIn(folders: readonly string[], path: string): Promise<
     const [real, ...reals] = await Promise.all([path, ...folders].map(realOfNearest));
 
     return reals.some((folder) => isWithin(folder, real!));
+}
+
+/* The paths among these that lie in one of the folders (`liesIn`). */
+export async function onlyIn(folders: readonly string[], paths: readonly string[]): Promise<string[]> {
+    const found = await Promise.all(paths.map(async (path) => ((await liesIn(folders, path)) ? [path] : [])));
+
+    return found.flat();
 }
 
 /* Where the worktrees of the project in `folder` go that exist only inside; none while nothing of it runs there. */

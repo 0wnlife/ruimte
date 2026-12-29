@@ -1039,6 +1039,39 @@ describe('commands', () => {
         expect((await running).result).toEqual({ applied: { applied: false, failureReason: 'Not open' } });
     });
 
+    it('lets a server have so many edits and questions wait for a client, and answers the next at once', async () => {
+        const { host, server, events } = await runningServer();
+        const answered: unknown[] = [];
+        const { promise: ended, resolve: end } = Promise.withResolvers<void>();
+        const askOften = (method: string, params: object): void => {
+            for (let i = 0; i < 51; i++) {
+                void server.request(method, params).then(
+                    (answer) => answered.push(answer),
+                    () => undefined
+                );
+            }
+        };
+        server.handle('workspace/executeCommand', async () => {
+            askOften('workspace/applyEdit', { edit });
+            askOften('window/showMessageRequest', { type: 2, message: 'Sure?', actions: [{ title: 'Yes' }] });
+            await ended;
+        });
+
+        const running = host.command('client-1', { projectId: 'p1', path: 'src/a.ts', command: 'fix.all' });
+        // More messages than one settle carries over.
+        for (let i = 0; i < 20; i++) {
+            await settle();
+        }
+
+        expect(kinds(events['client-1'], 'language.edit')).toHaveLength(50);
+        expect(kinds(events['client-1'], 'language.message')).toHaveLength(50);
+        expect(answered).toHaveLength(2);
+        expect(answered).toContainEqual({ applied: false, failureReason: 'The client still has other edits to answer' });
+        expect(answered).toContain(null);
+        end();
+        await running;
+    });
+
     it('refuses an edit while no command runs, and one the client leaves unanswered', async () => {
         const { host, server, clock, events } = await runningServer();
         expect(await server.request('workspace/applyEdit', { edit })).toMatchObject({ applied: false });
@@ -1523,8 +1556,14 @@ function importEdit(path: string, text: string) {
 function recordingFile() {
     const calls: string[] = [];
     const written: Array<{ path: string; text: string }> = [];
+    const refusals: { asked: string[][]; answer: () => Promise<string | null> } = { asked: [], answer: async () => null };
     const file = {
         move: async () => void calls.push('move'),
+        refusal: (paths: readonly string[]) => {
+            refusals.asked.push([...paths]);
+
+            return refusals.answer();
+        },
         write: async (path: string, text: string) => {
             calls.push('write');
             written.push({ path, text });
@@ -1537,7 +1576,7 @@ function recordingFile() {
         delete: async (path: string) => void calls.push(`delete ${path}`)
     };
 
-    return { calls, written, file };
+    return { calls, written, refusals, file };
 }
 
 describe('files that move', () => {
@@ -1554,6 +1593,26 @@ describe('files that move', () => {
     }
 
     const importEdits = () => ({ documentChanges: [importEdit(join(WORK, 'src/a.ts'), './c'), importEdit(join(WORK, 'src/b.ts'), './c')] });
+
+    it('leaves out an edit that reaches where it may not before any editor or file takes a step of it, and still moves', async () => {
+        const { host, calls, refusals, file, events } = await moveRig(importEdits);
+        refusals.answer = async () => 'outside the project';
+
+        expect(await host.renameFiles('client-1', 'p1', aToC.from, aToC.to, true, file)).toEqual([]);
+
+        expect(refusals.asked).toEqual([[join(WORK, 'src/b.ts')]]);
+        expect(calls).toEqual(['move']);
+        expect(kinds(events['client-1'], 'language.edit')).toEqual([]);
+        expect((await host.log('p1', 'typescript')).some((line) => line.text.includes('outside the project'))).toBe(true);
+    });
+
+    it('moves nothing when nobody can tell whether an edit may be made', async () => {
+        const { host, calls, refusals, file } = await moveRig(importEdits);
+        refusals.answer = () => Promise.reject(new Error('Box is stopped'));
+
+        await expect(host.renameFiles('client-1', 'p1', aToC.from, aToC.to, true, file)).rejects.toThrow('Box is stopped');
+        expect(calls).toEqual([]);
+    });
 
     it('makes what a server would change before the move, in the open editor and in the file nobody has open, and tells it afterwards', async () => {
         const { host, server, calls, written, file, events } = await moveRig(importEdits);

@@ -11,6 +11,7 @@ let root = '';
 let folder = '';
 let asked: { action: string; path: string; position?: { line: number; column: number } }[] = [];
 let pulled = true;
+let sqlMissing: { missing?: string } = {};
 let host: AgentHost;
 
 const SERVERS = [{ kind: 'sql-native', state: 'ready' }];
@@ -124,7 +125,8 @@ beforeEach(async () => {
             snapshot: '/home/snap/shop.json',
             takenAt: '2026-10-07T09:00:00.000Z',
             command: 'sql-language-server check --dialect mariadb --version 11.4.2-MariaDB --schema /home/snap/shop.json /repo/db/report.sql',
-            installed: false
+            installed: false,
+            ...sqlMissing
         })
     };
     host = {
@@ -219,6 +221,9 @@ describe('language tools', () => {
             'check\tsql-language-server check --dialect mariadb --version 11.4.2-MariaDB --schema /home/snap/shop.json /repo/db/report.sql',
             'note\tThe SQL server is not installed on this machine, so the command is not there yet; a person installs it in the app'
         ]);
+        sqlMissing = { missing: 'sql-language-server is not installed in Box' };
+        expect((await file('sql', 'db/report.sql')).at(-1)).toBe('note\tsql-language-server is not installed in Box');
+        sqlMissing = {};
     });
 
     test('a path outside the project folder or its worktrees is refused, a link out of it too', async () => {
