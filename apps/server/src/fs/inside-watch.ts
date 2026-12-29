@@ -31,9 +31,6 @@ export class InsideWatcher {
         const key = `${place.projectId}\0${root}`;
         const own = this.watches.get(clientId) ?? new Map<string, InsideWatch>();
 
-        if (own.has(key)) {
-            return;
-        }
         this.watches.set(clientId, own);
 
         const stop = place.fs.watch(root, { recursive: true }, (paths) => {
@@ -49,6 +46,8 @@ export class InsideWatcher {
             });
         });
 
+        // The one before may be on a file guest that ended, which hears nothing any more and does not say so.
+        own.get(key)?.stop();
         own.set(key, { projectId: place.projectId, root, stop });
     }
 

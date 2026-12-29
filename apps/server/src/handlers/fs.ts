@@ -199,7 +199,7 @@ function registerRequests(
     });
 
     dispatcher.register('fs.list', async (payload, client) => {
-        const place = await inside.heldPlaceOf(client.id, payload.projectId);
+        const place = await inside.heldPlaceOf(client.id, payload.projectId, payload.within);
         if (place !== null) {
             return listInside(place, payload.path, { depth: payload.depth, hidden: payload.hidden });
         }
@@ -212,7 +212,7 @@ function registerRequests(
     dispatcher.register(
         'fs.read',
         async (payload, client) => {
-            const place = await inside.heldPlaceOf(client.id, payload.projectId);
+            const place = await inside.heldPlaceOf(client.id, payload.projectId, payload.within);
             if (place !== null) {
                 await reads.take(client);
 
@@ -241,7 +241,7 @@ function registerRequests(
     dispatcher.register(
         'fs.write',
         async (payload, client) => {
-            const place = await inside.heldPlaceOf(client.id, payload.projectId);
+            const place = await inside.heldPlaceOf(client.id, payload.projectId, payload.within);
             // Inside an environment no language server runs, so none hears of the save.
             if (place !== null) {
                 return writeInside(place, payload.path, payload.text, payload.expectedMtime);
@@ -258,7 +258,7 @@ function registerRequests(
     );
 
     dispatcher.register('fs.readBytes', async (payload, client) => {
-        const place = await inside.heldPlaceOf(client.id, payload.projectId);
+        const place = await inside.heldPlaceOf(client.id, payload.projectId, payload.within);
 
         if (place !== null) {
             const { bytes, ...header } = await readBytesInside(place, payload);
@@ -352,7 +352,7 @@ function registerRequests(
     });
 
     dispatcher.register('fs.create', async (payload, client) => {
-        const place = await inside.heldPlaceOf(client.id, payload.projectId);
+        const place = await inside.heldPlaceOf(client.id, payload.projectId, payload.within);
         if (place !== null) {
             return createInside(place, payload);
         }
@@ -433,10 +433,13 @@ function registerRequests(
         return {};
     });
 
-    dispatcher.register('fs.unwatch', (payload, client) => {
+    dispatcher.register('fs.unwatch', async ({ projectId, path }, client) => {
         // A watch inside is the project's; the same path on the machine is another folder and keeps its watch.
-        if (payload.projectId === undefined || !insideWatcher.unwatch(client.id, payload.projectId, payload.path)) {
-            watcher.unwatch(client.id, payload.path);
+        if (projectId !== undefined && insideWatcher.unwatch(client.id, projectId, path)) {
+            return {};
+        }
+        if (projectId === undefined || (await inside.onMachine(projectId))) {
+            watcher.unwatch(client.id, path);
         }
         return {};
     });

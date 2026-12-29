@@ -20,9 +20,11 @@ export interface InsidePlace {
      * the repository's worktree root too, as the guest's jail has them for this project.
      */
     roots: string[];
+    /* The one folder a request keeps to besides, with its links resolved; null for a request that names none. */
+    within: string | null;
 }
 
-type InsideErrorCode = 'outside-project' | 'environment-not-ready' | 'not-held' | 'bad-path' | 'git-state' | 'ruimte-state';
+type InsideErrorCode = 'outside-project' | 'project-not-found' | 'environment-not-ready' | 'not-held' | 'bad-path' | 'git-state' | 'ruimte-state';
 
 export class InsideError extends CodedError<InsideErrorCode> {}
 
@@ -39,10 +41,18 @@ export interface InsidePlacesDeps {
 }
 
 export interface InsidePlaces {
-    /* The place of a project inside, or null when the request names none or a project on the machine, whose rules stay as they are. */
+    /*
+     * The place of a project inside, or null when the request names none or a project on the machine, whose rules stay as
+     * they are. A project this machine does not know is refused: its paths may be of an environment it lived in.
+     */
     placeOf(projectId: string | undefined): Promise<InsidePlace | null>;
-    /* The same, and only for a client that has the project open, as a save on the machine keeps to the projects a client holds. */
-    heldPlaceOf(clientId: string, projectId: string | undefined): Promise<InsidePlace | null>;
+    /*
+     * The same, and only for a client that has the project open, as a save on the machine keeps to the projects a client
+     * holds. `within` is the folder of the project the request keeps to, past every link.
+     */
+    heldPlaceOf(clientId: string, projectId: string | undefined, within?: string): Promise<InsidePlace | null>;
+    /* Whether a project is one of the machine's own folders; false for one inside and one this machine does not know. */
+    onMachine(projectId: string): Promise<boolean>;
 }
 
 export function insidePlaces(deps: InsidePlacesDeps): InsidePlaces {
@@ -54,6 +64,10 @@ export function insidePlaces(deps: InsidePlacesDeps): InsidePlaces {
         const location = deps.locationOf(projectId);
 
         if (location === null) {
+            if ((await deps.folderOf(projectId)) === null) {
+                throw new InsideError('project-not-found', 'That project is not known on this machine');
+            }
+
             return null;
         }
 
@@ -71,30 +85,31 @@ export function insidePlaces(deps: InsidePlacesDeps): InsidePlaces {
         const folder = await deps.folderOf(projectId);
 
         if (folder === null) {
-            throw new InsideError('environment-not-ready', 'That project is not known on this machine');
+            throw new InsideError('project-not-found', 'That project is not known on this machine');
         }
 
         const resolved = posix.resolve(folder);
 
-        return { projectId, fs, folder: resolved, roots: [resolved, ...(await insideWorktreeRootsOf(fs, resolved, deps.worktreeRootOf))] };
+        return { projectId, fs, folder: resolved, roots: [resolved, ...(await insideWorktreeRootsOf(fs, resolved, deps.worktreeRootOf))], within: null };
     };
 
     return {
         placeOf,
-        heldPlaceOf: async (clientId, projectId) => {
+        onMachine: async (projectId) => deps.locationOf(projectId) === null && (await deps.folderOf(projectId)) !== null,
+        heldPlaceOf: async (clientId, projectId, within) => {
             const place = await placeOf(projectId);
 
             if (place !== null && !deps.holdersOf(place.projectId).includes(clientId)) {
                 throw new InsideError('not-held', 'That project is not open here');
             }
 
-            return place;
+            return place === null || within === undefined ? place : keptWithin(place, within);
         }
     };
 }
 
 /* Machine places only: a request that names no project inside. */
-export const NO_INSIDE: InsidePlaces = { placeOf: async () => null, heldPlaceOf: async () => null };
+export const NO_INSIDE: InsidePlaces = { placeOf: async () => null, heldPlaceOf: async () => null, onMachine: async () => true };
 
 export function withinPosix(root: string, path: string): boolean {
     return path === root || path.startsWith(root.endsWith('/') ? root : `${root}/`);
@@ -171,12 +186,33 @@ export function rootIn(roots: readonly string[], real: string, named: string): s
     return root;
 }
 
+/* The root of a place a real path lies in, or a refusal: outside the project, or outside the folder the request keeps to. */
+async function rootOfPlace(place: InsidePlace, real: string, named: string): Promise<string> {
+    const root = rootIn(await realRootsOf(place), real, named);
+
+    if (place.within !== null) {
+        rootIn([place.within], real, named);
+    }
+
+    return root;
+}
+
+/* The place for a request that keeps to one folder of the project, itself judged against the project's roots. */
+async function keptWithin(place: InsidePlace, within: string): Promise<InsidePlace> {
+    const asked = insidePath(within);
+    const { real } = await realInside(place.fs, asked, false);
+
+    await rootOfPlace(place, real, asked);
+
+    return { ...place, within: real };
+}
+
 /* Refuses a path that lands outside the project's folder and its worktrees; answers where it lands. */
 export async function judgeRead(place: InsidePlace, path: string): Promise<string> {
     const asked = insidePath(path);
     const { real } = await realInside(place.fs, asked, false);
 
-    rootIn(await realRootsOf(place), real, asked);
+    await rootOfPlace(place, real, asked);
 
     return asked;
 }
@@ -188,7 +224,7 @@ export async function judgeRead(place: InsidePlace, path: string): Promise<strin
 export async function judgeChange(place: InsidePlace, path: string, verb: string, keepLink = true): Promise<{ real: string; root: string; exists: boolean }> {
     const asked = insidePath(path);
     const { real, exists } = await realInside(place.fs, asked, keepLink);
-    const root = rootIn(await realRootsOf(place), real, asked);
+    const root = await rootOfPlace(place, real, asked);
     const refused = stateRefusal(posix.relative(root, real).split('/'), asked, verb);
 
     if (refused !== null) {

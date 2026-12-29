@@ -1,11 +1,11 @@
-import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test';
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { FakeWatch } from '@adecore/agents/testing';
 import type { ServerFrame } from '@ruimte/contracts';
 import { MachineHome } from '../disk/machine-home.ts';
-import type { SpawnResult } from '../disk/project-fs.ts';
+import { ProjectFsError, type SpawnResult } from '../disk/project-fs.ts';
 import { Dispatcher } from '../dispatcher.ts';
 import { insideWorktreeRoot, LocationNotReady } from '../environments/location.ts';
 import { handleFsFileRequest } from '../fs/file-route.ts';
@@ -53,6 +53,7 @@ let guest: FakeProjectFs;
 let dispatcher: Dispatcher;
 let events: SessionEvent[];
 let holders: string[];
+let machineWatcher: FolderWatcher;
 let machineFolder: string;
 
 function setUp(ripgrep = true, language: FsDeps['language'] = NO_LANGUAGE_SERVERS): void {
@@ -70,16 +71,17 @@ function setUp(ripgrep = true, language: FsDeps['language'] = NO_LANGUAGE_SERVER
         locationOf: (projectId) => (projectId === 'inside' ? LOCATION : null),
         fsAt: () => guest,
         worktreeRootOf: (_place, path) => insideWorktreeRoot(path),
-        folderOf: async (projectId) => (projectId === 'inside' ? FOLDER : machineFolder),
+        folderOf: async (projectId) => (projectId === 'inside' ? FOLDER : projectId === 'machine' ? machineFolder : null),
         holdersOf: () => holders
     });
     const insideWatcher = new InsideWatcher();
     const machineHome = new MachineHome(join(machineFolder, 'home'));
 
     insideWatcher.subscribe('client', (event) => events.push(event));
+    machineWatcher = new FolderWatcher('linux', new FakeWatch(), 0);
     dispatcher = new Dispatcher();
     fsArea({
-        watcher: new FolderWatcher('linux', new FakeWatch(), 0),
+        watcher: machineWatcher,
         inside,
         insideWatcher,
         boundaryOf: async () => ({ folders: [machineFolder], worktreesOf: async () => [], worktreesRoot: join(machineFolder, 'worktrees') }),
@@ -220,6 +222,77 @@ describe('a project inside an environment', () => {
         expect(guest.text(trashed[0]!.path)).toBe('made');
     });
 
+    test('keeps what is deleted or replaced in a worktree root in the trash of that root', async () => {
+        const worktree = `${insideWorktreeRoot(FOLDER)}/fix`;
+        const trash = `${insideWorktreeRoot(FOLDER)}/.ruimte/private/trash`;
+        guest.seed({ [`${worktree}/gone.txt`]: 'gone', [`${worktree}/old.txt`]: 'old', [`${worktree}/new.txt`]: 'new' });
+
+        expect(await ask('fs.delete', { path: `${worktree}/gone.txt` })).toMatchObject({ ok: true });
+        expect(await ask('fs.rename', { path: `${worktree}/new.txt`, to: `${worktree}/old.txt`, overwrite: true })).toMatchObject({ ok: true });
+
+        const trashed = (await guest.list(trash, { depth: 2 })).filter((entry) => entry.kind === 'file');
+        expect(trashed.map((entry) => guest.text(entry.path)).sort()).toEqual(['gone', 'old']);
+        expect(guest.exists(`${FOLDER}/.ruimte/private/trash`)).toBe(false);
+    });
+
+    test('keeps a list, a read, a save and a new file to the folder the request names', async () => {
+        const within = `${FOLDER}/src`;
+        const read = (await ask('fs.read', { path: `${FOLDER}/README.md` })) as { result: { mtime: number } };
+        const refused = { ok: false, error: { code: 'outside-project' } };
+
+        expect(await ask('fs.list', { path: FOLDER, within })).toMatchObject(refused);
+        expect(await ask('fs.read', { path: `${FOLDER}/README.md`, within })).toMatchObject(refused);
+        expect(await ask('fs.write', { path: `${FOLDER}/README.md`, text: 'x', expectedMtime: read.result.mtime, within })).toMatchObject(refused);
+        expect(await ask('fs.create', { path: `${FOLDER}/new.md`, kind: 'file', within })).toMatchObject(refused);
+        expect(await ask('fs.read', { path: '/etc/secret', within: '/etc' })).toMatchObject(refused);
+        expect(await ask('fs.list', { path: within, within })).toMatchObject({ ok: true });
+        expect(await ask('fs.read', { path: `${within}/main.ts`, within })).toMatchObject({ ok: true });
+    });
+
+    test('refuses a project this machine does not know, also for a path that is there on the machine', async () => {
+        const file = join(machineFolder, 'notes.md');
+        await writeFile(file, 'on the machine');
+
+        expect(await ask('fs.read', { path: file, projectId: 'forgotten' })).toMatchObject({ ok: false, error: { code: 'project-not-found' } });
+    });
+
+    test('says that the guest failed, never that a file is binary or not there', async () => {
+        const path = `${FOLDER}/README.md`;
+        const ended = { ok: false, error: { code: 'ended' } };
+        const reading = guest.read.bind(guest);
+
+        // The head of the file is read, and the guest ends before the rest.
+        let reads = 0;
+        guest.read = async (asked, options) => {
+            if (++reads > 1) {
+                throw new ProjectFsError('ended', 'the file guest ended');
+            }
+            return reading(asked, options);
+        };
+        expect(await ask('fs.read', { path })).toMatchObject(ended);
+
+        const looking = guest.lstat.bind(guest);
+        guest.read = reading;
+        guest.lstat = async (asked) => {
+            if (asked === path) {
+                throw new ProjectFsError('ended', 'the file guest ended');
+            }
+            return looking(asked);
+        };
+        expect(await ask('fs.write', { path, text: 'new', expectedMtime: 0 })).toMatchObject(ended);
+    });
+
+    test('leaves no half file behind when a new file cannot be written whole', async () => {
+        const writing = guest.write.bind(guest);
+        guest.write = async (path, bytes, options) => {
+            await writing(path, bytes.subarray(0, 1), options);
+            throw new ProjectFsError('failed', 'the disk is full');
+        };
+
+        expect(await ask('fs.create', { path: `${FOLDER}/docs/new.md`, kind: 'file', text: 'made' })).toMatchObject({ ok: false, error: { code: 'failed' } });
+        expect(await guest.list(`${FOLDER}/docs`)).toEqual([]);
+    });
+
     test('never deletes the project folder itself', async () => {
         expect(await ask('fs.delete', { path: FOLDER })).toMatchObject({ ok: false, error: { code: 'project-root' } });
     });
@@ -239,14 +312,17 @@ describe('a project inside an environment', () => {
         expect(guest.spawned.some((run) => run.argv[0] === 'rg')).toBe(true);
     });
 
-    test('greps text without ripgrep by walking through the guest, but no regular expression', async () => {
+    test('greps text without ripgrep by walking through the guest, a regular expression too', async () => {
         setUp(false);
 
         expect(await ask('fs.grep', { cwd: FOLDER, query: 'greeting' })).toMatchObject({
             ok: true,
             result: { files: 1, matches: [{ path: 'src/main.ts', line: 1 }] }
         });
-        expect(await ask('fs.grep', { cwd: FOLDER, query: 'gree.ing', regex: true })).toMatchObject({ ok: false, error: { code: 'invalid-query' } });
+        expect(await ask('fs.grep', { cwd: FOLDER, query: 'gree.ing', regex: true })).toMatchObject({
+            ok: true,
+            result: { files: 1, matches: [{ path: 'src/main.ts', line: 1 }] }
+        });
     });
 
     test('locates a path an agent wrote, relative to its folder', async () => {
@@ -265,6 +341,31 @@ describe('a project inside an environment', () => {
         expect(await ask('fs.unwatch', { path: FOLDER })).toMatchObject({ ok: true });
         guest.touch(`${FOLDER}/README.md`);
         expect(events).toHaveLength(1);
+    });
+
+    test('watching again hears a guest that took over from one that ended', async () => {
+        const watching = guest.watch.bind(guest);
+        const stopped: string[] = [];
+        // The first guest ended: its watch hears nothing any more.
+        guest.watch = () => () => stopped.push('first');
+        await ask('fs.watch', { path: FOLDER });
+        guest.watch = watching;
+        expect(await ask('fs.watch', { path: FOLDER })).toMatchObject({ ok: true });
+        guest.touch(`${FOLDER}/src/main.ts`);
+
+        expect(events).toHaveLength(1);
+        expect(stopped).toEqual(['first']);
+    });
+
+    test('letting go of a watch inside never ends the one on the same path of the machine', async () => {
+        const released = spyOn(machineWatcher, 'unwatch');
+
+        // Nothing inside is watched, as after a restart of the instance.
+        expect(await ask('fs.unwatch', { path: FOLDER })).toMatchObject({ ok: true });
+        expect(await ask('fs.unwatch', { path: FOLDER, projectId: 'forgotten' })).toMatchObject({ ok: true });
+        expect(released).not.toHaveBeenCalled();
+        expect(await ask('fs.unwatch', { path: machineFolder, projectId: 'machine' })).toMatchObject({ ok: true });
+        expect(released).toHaveBeenCalledTimes(1);
     });
 
     test('serves the bytes of a file through bytes.read', async () => {
