@@ -12,8 +12,8 @@ const ROWS = 32;
  */
 export function managerSessions(manager: SessionManager, foregroundGroup: (pid: number) => Promise<number | null>): LaunchSessions {
     return {
-        create: async ({ sessionId, cwd, exec, env }) => {
-            await manager.create({ sessionId, cwd, exec, env, fresh: true, cols: COLS, rows: ROWS });
+        create: async ({ sessionId, projectId, cwd, exec, env }) => {
+            await manager.create({ sessionId, projectId, cwd, exec, env, fresh: true, cols: COLS, rows: ROWS });
         },
         interrupt: (sessionId) => {
             if (manager.get(sessionId)?.exited === false) {
@@ -25,6 +25,13 @@ export function managerSessions(manager: SessionManager, foregroundGroup: (pid: 
             if (!session || session.exited) {
                 return;
             }
+            // What runs in the terminal here is the way in, and ending that first would leave the command inside behind.
+            if (session.runsInside) {
+                manager.signal(sessionId, signal);
+
+                return;
+            }
+
             const group = await foregroundGroup(session.pid);
 
             // A restart reuses the session id, so only signal the session whose group we looked up.

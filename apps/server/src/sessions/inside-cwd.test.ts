@@ -1,4 +1,5 @@
 import { expect, test } from 'bun:test';
+import { Terminal } from '@xterm/headless';
 import { hostPath } from '../environments/boot.ts';
 import { cwdRewriter } from './inside-cwd.ts';
 
@@ -32,14 +33,71 @@ test('a report split over pieces is held back until it ends, and the rest goes w
     expect(rewrite.take('\x1b]')).toBe('');
     expect(rewrite.take('0;title\x07')).toBe('\x1b]0;title\x07');
     expect(rewrite.take('three\x1b]7;file://')).toBe('three');
-    expect(rewrite.rest()).toBe('\x1b]7;file://');
+    // What comes on the same screen next could end it, so it does not go out half.
     expect(rewrite.rest()).toBe('');
+    expect(rewrite.take('\x1b]0')).toBe('');
+    expect(rewrite.rest()).toBe('\x1b]0');
 });
 
-test('a report too long for a cwd goes on as it came, without holding the stream', () => {
+test('a report too long for a cwd becomes unknown, and the rest of it never shows', () => {
     const rewrite = rewriter();
-    const long = `\x1b]7;file://localhost/${'x'.repeat(9000)}`;
 
-    expect(rewrite.take(long)).toBe(long);
-    expect(rewrite.take('\x07')).toBe('\x07');
+    expect(rewrite.take(`\x1b]7;file://localhost/${'x'.repeat(9000)}`)).toBe('\x1b]7;unknown\x07');
+    expect(rewrite.take('more')).toBe('');
+    expect(rewrite.take('\x07$ ')).toBe('$ ');
+    expect(rewrite.take(`\x1b]7;file://localhost/${'x'.repeat(9000)}\x07$ `)).toBe('\x1b]7;unknown\x07$ ');
+});
+
+/* Every way to write a cwd report that the terminal's own parser takes. */
+const FORMS = [
+    '\x1b]7;file:///etc\x07',
+    '\x1b]07;file:///etc\x07',
+    '\x1b]0\x0007;file:///etc\x07',
+    '\x1b\n]7;file:///etc\x07',
+    '\x1b\x7f]7;file:///etc\x07',
+    '\x9d7;file:///etc\x07',
+    '\x1b]7;file:///e\ntc\x07',
+    '\x1b]7;file:///etc\x9c',
+    '\x1b]7;file:///etc\x1b[0m',
+    '\x1b]7;file:///nowhere\x9d7;file:///etc\x07',
+    '\x1b]0;title\x1b]7;file:///etc\x07',
+    '\x1bP1$r\x1b]7;file:///etc\x07',
+    `\x1b${'\0'.repeat(9000)}]7;file:///etc\x07`
+];
+
+test('no form of a report the terminal takes brings a folder here past the mapping', async () => {
+    const tracked = async (text: string): Promise<string[]> => {
+        const terminal = new Terminal({ allowProposedApi: true });
+        const reports: string[] = [];
+
+        terminal.parser.registerOscHandler(7, (data) => {
+            reports.push(data);
+
+            return true;
+        });
+        await new Promise<void>((done) => terminal.write(text, done));
+        terminal.dispose();
+
+        return reports;
+    };
+
+    for (const form of FORMS) {
+        // The terminal does take it, so the form is a real one.
+        expect(await tracked(form)).toContain('file:///etc');
+
+        const whole = rewriter();
+        const pieces = rewriter();
+
+        expect((await tracked(whole.take(form) + whole.rest())).filter((data) => data !== 'unknown')).toEqual([]);
+        expect((await tracked([...form].map((char) => pieces.take(char)).join('') + pieces.rest())).filter((data) => data !== 'unknown')).toEqual([]);
+    }
+});
+
+test('other sequences pass as they came', () => {
+    const rewrite = rewriter();
+    const text = '\x1b[31mred\x1b[0m \x1b]70;x\x07 \x1b]77;x\x07 \x1b]8;;https://example.com\x1b\\link\x1b]8;;\x1b\\';
+
+    expect(rewrite.take(text) + rewrite.rest()).toBe(text);
+    // One that is broken off does nothing in a terminal, so nothing of it goes on.
+    expect(rewrite.take('a\x1b]7;file:///x\x18b')).toBe('a\x18b');
 });

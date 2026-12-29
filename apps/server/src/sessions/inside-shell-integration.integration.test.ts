@@ -4,7 +4,8 @@ import { Socket } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { Environments, type EnvironmentProvider } from '../environments/environments.ts';
+import { Environments } from '../environments/environments.ts';
+import type { EnvironmentProvider } from '../environments/provider.ts';
 import { BunPtyAdapter } from '../pty/bun-pty.ts';
 import { SessionManager } from './manager.ts';
 import { OPEN_BOUNDS } from './open-bounds-test-helpers.ts';
@@ -46,6 +47,8 @@ function provider(id: string, mounts: { host: string; inside: string }[]): Envir
 const bound = new Environments({
     connect: () => new Socket(),
     folderOf: (projectId) => (projectId === 'b1' ? hostFolder : null),
+    projectsHolding: () => [],
+    hasProjectsInside: () => false,
     machineEnv: { PATH, HOME: insideHome, SHELL: '/bin/sh' },
     log: () => undefined
 });
@@ -102,7 +105,7 @@ describe.skipIf(process.platform === 'win32' || Bun.which('node') === null)('the
     test.skipIf(zsh === null)('a zsh inside loads the integration from its home there and its cwd reaches the client as the folder here', async () => {
         const { manager, output } = await managerWith(zsh!);
 
-        await manager.create({ sessionId: 'node-1', cwd: hostFolder, cols: 100, rows: 24 });
+        await manager.create({ sessionId: 'node-1', projectId: 'b1', cwd: hostFolder, cols: 100, rows: 24 });
         await manager.attach('node-1', 'person', 100, 24);
         await waitFor(() => output().includes(hostMarker(hostFolder)), 'the shell reporting its folder here').catch(() => {
             throw new Error(JSON.stringify(output()));
@@ -118,7 +121,7 @@ describe.skipIf(process.platform === 'win32' || Bun.which('node') === null)('the
         // A second terminal finds the folder written once, and no half-written one stays beside it.
         const shells = join(insideHome, '.cache', 'ruimte', 'shell');
         const written = await readdir(shells);
-        await manager.create({ sessionId: 'node-2', cwd: join(hostFolder, 'sub'), cols: 100, rows: 24 });
+        await manager.create({ sessionId: 'node-2', projectId: 'b1', cwd: join(hostFolder, 'sub'), cols: 100, rows: 24 });
         await manager.attach('node-2', 'person', 100, 24);
         await waitFor(() => output().split(hostMarker(join(hostFolder, 'sub'))).length > 2, 'the second terminal reporting its folder here');
         expect(written).toHaveLength(1);
@@ -130,7 +133,7 @@ describe.skipIf(process.platform === 'win32' || Bun.which('node') === null)('the
     test.skipIf(bash === null)('a bash inside gets the cwd hook from its home there and its cwd reaches the client as the folder here', async () => {
         const { manager, output } = await managerWith(bash!);
 
-        await manager.create({ sessionId: 'node-bash', cwd: hostFolder, cols: 100, rows: 24 });
+        await manager.create({ sessionId: 'node-bash', projectId: 'b1', cwd: hostFolder, cols: 100, rows: 24 });
         await manager.attach('node-bash', 'person', 100, 24);
         await waitFor(() => output().includes(hostMarker(hostFolder)), 'the shell reporting its folder here').catch(() => {
             throw new Error(JSON.stringify(output()));
@@ -151,7 +154,7 @@ describe.skipIf(process.platform === 'win32' || Bun.which('node') === null)('the
     test.skipIf(zsh === null)('a zsh of a bound folder loads the integration inside and its cwd there reaches the client as the folder here', async () => {
         const { manager, output } = await managerWith(zsh!);
 
-        await manager.create({ sessionId: 'node-bound', cwd: hostFolder, cols: 100, rows: 24 });
+        await manager.create({ sessionId: 'node-bound', projectId: 'b1', cwd: hostFolder, cols: 100, rows: 24 });
         await manager.attach('node-bound', 'person', 100, 24);
         await waitFor(() => output().includes(hostMarker(hostFolder)), 'the shell reporting its folder here').catch(() => {
             throw new Error(JSON.stringify(output()));
@@ -172,7 +175,7 @@ describe.skipIf(process.platform === 'win32' || Bun.which('node') === null)('the
     test('a shell the integration has no rules for starts without it inside, as on the machine', async () => {
         const { manager, output } = await managerWith('/bin/sh');
 
-        await manager.create({ sessionId: 'node-3', cwd: hostFolder, cols: 100, rows: 24 });
+        await manager.create({ sessionId: 'node-3', projectId: 'b1', cwd: hostFolder, cols: 100, rows: 24 });
         await manager.attach('node-3', 'person', 100, 24);
         manager.write('node-3', 'printf "[%s|%s]\\n" "${ZDOTDIR-}" "$(pwd)"\r', 'person');
         await waitFor(() => output().includes(`[|${mountedFolder}]`), 'the shell starting in its folder inside').catch(() => {

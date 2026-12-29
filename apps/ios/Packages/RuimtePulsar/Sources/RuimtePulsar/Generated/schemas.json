@@ -50784,6 +50784,9 @@
       "ready": {
         "type": "boolean"
       },
+      "busy": {
+        "type": "boolean"
+      },
       "detail": {
         "type": "string",
         "maxLength": 4000
@@ -50907,6 +50910,9 @@
         ]
       },
       "ready": {
+        "type": "boolean"
+      },
+      "busy": {
         "type": "boolean"
       },
       "detail": {
@@ -51035,6 +51041,9 @@
         ]
       },
       "ready": {
+        "type": "boolean"
+      },
+      "busy": {
         "type": "boolean"
       },
       "detail": {
@@ -51238,6 +51247,9 @@
       "ready": {
         "type": "boolean"
       },
+      "busy": {
+        "type": "boolean"
+      },
       "detail": {
         "type": "string",
         "maxLength": 4000
@@ -51352,6 +51364,9 @@
         ]
       },
       "ready": {
+        "type": "boolean"
+      },
+      "busy": {
         "type": "boolean"
       },
       "detail": {
@@ -94292,6 +94307,11 @@
       },
       "endsWithClient": {
         "type": "boolean"
+      },
+      "projectId": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 256
       }
     },
     "required": [
@@ -113331,6 +113351,9 @@
         ]
       },
       "ready": {
+        "type": "boolean"
+      },
+      "busy": {
         "type": "boolean"
       },
       "detail": {

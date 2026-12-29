@@ -50,11 +50,14 @@ export function providedActions(endpointId: string, environment: string | null):
 
 /*
  * What a person may ask of the environment now. Nothing while the project runs on the machine, and nothing
- * while it starts or stops, apart from stopping a start, since a second ask would race the first. An unknown state
- * offers every way out. A rebuild or removal only where its provider has one (`provided`).
+ * while it stops or a start of Ruimte's own runs, since the machine takes one ask at a time. An unknown state offers every
+ * way out. A rebuild or removal only where its provider has one (`provided`).
  */
 export function offeredActions(status: EnvironmentStatus | null, provided: ReadonlySet<EnvironmentManageAction> = new Set()): ReadonlySet<EnvironmentAction> {
     if (status === null || status.environment === null) {
+        return new Set();
+    }
+    if (status.busy === true) {
         return new Set();
     }
     const settled = (actions: EnvironmentAction[]): ReadonlySet<EnvironmentAction> => new Set([...actions, ...provided]);

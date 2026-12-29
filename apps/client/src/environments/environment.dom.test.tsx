@@ -3,6 +3,7 @@ import type { EnvironmentStatus, RequestType } from '@ruimte/contracts';
 import { REQUEST_SCHEMAS } from '@ruimte/contracts';
 import { act } from 'react';
 import { environmentDialog, manageEnvironmentDialog } from '@/environments/dialogs';
+import { useEnvironments } from '@/environments/state';
 import { useToasts } from '@/state/toasts';
 import { useUi } from '@/state/ui';
 import { clickOn, mount, until, type Mounted } from '../../testing/dom';
@@ -234,4 +235,14 @@ test('a provider without a rebuild or removal offers neither', async () => {
     await searchPalette();
     await until(() => labels().some((label) => label.startsWith('Environment: Restart')));
     expect(labels().some((label) => label.startsWith('Environment: Rebuild') || label.startsWith('Environment: Remove'))).toBe(false);
+});
+
+test('what a machine said of its environments goes with the machine', async () => {
+    status = { projectId: PROJECT, environment: 'docker/container', state: 'running', ready: true };
+    await open();
+    await until(() => Object.keys(useEnvironments.getState().statuses).length === 1);
+
+    await act(async () => workspace.close());
+
+    expect(useEnvironments.getState().statuses).toEqual({});
 });

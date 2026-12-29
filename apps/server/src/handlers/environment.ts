@@ -2,7 +2,8 @@ import { CodedError } from '@adecore/agents';
 import type { Area } from '../area.ts';
 import { bestEffort } from '../best-effort.ts';
 import { ClientSinks } from '../client-sinks.ts';
-import { controlState, type EnvironmentAction, type Environments, type EnvironmentStatus, type EnvironmentTarget } from '../environments/environments.ts';
+import type { Environments } from '../environments/environments.ts';
+import { controlState, type EnvironmentAction, type EnvironmentStatus, type EnvironmentTarget } from '../environments/provider.ts';
 import { errorText } from '../error-text.ts';
 
 interface EnvironmentDeps {
@@ -117,6 +118,6 @@ export function environmentArea({ environments, folderOf, holdersOf }: Environme
         // Its end comes as `environment.changed`: a start may build an image for longer than a request waits.
         void bestEffort(`Environment ${action}`, environments.control(projectId, action));
 
-        return { projectId, environment, state: controlState(action), ready: false };
+        return { projectId, environment, state: controlState(action), ready: false, busy: true };
     }
 }

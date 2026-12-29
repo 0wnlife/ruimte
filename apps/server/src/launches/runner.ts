@@ -21,7 +21,7 @@ export const STOP_WAIT_MS = 10_000;
 
 /* The sessions a launch runs in: `SessionManager`, with the signals a stop needs. */
 export interface LaunchSessions {
-    create(options: { sessionId: string; cwd: string; exec: string; env: Record<string, string> }): Promise<void>;
+    create(options: { sessionId: string; projectId: string; cwd: string; exec: string; env: Record<string, string> }): Promise<void>;
     /* Ctrl+C, typed into the terminal, so it reaches whatever holds its foreground. */
     interrupt(sessionId: string): void;
     signal(sessionId: string, signal: 'SIGTERM' | 'SIGKILL'): Promise<void>;
@@ -656,7 +656,7 @@ export class LaunchRunner {
         // In the map before the shell exists, since a command that is not found exits at once.
         this.runs.set(sessionId, run);
         try {
-            await this.sessions.create({ sessionId, cwd: resolved.cwd, exec: resolved.command, env });
+            await this.sessions.create({ sessionId, projectId: resolved.projectId, cwd: resolved.cwd, exec: resolved.command, env });
         } catch (e) {
             this.runs.delete(sessionId);
             markExited();

@@ -6,6 +6,8 @@ import { ToolRefusal } from '@adecore/agents/context';
 import { isNotFound } from '@adecore/utils/errors';
 import {
     ANSWER_TIMEOUT_MS,
+    type EnvironmentManageAction,
+    EnvironmentStateSchema,
     EXTENSION_API_VERSION,
     type ExtensionActionName,
     type ExtensionInfo,
@@ -15,7 +17,7 @@ import {
 import { z } from 'zod';
 import { bestEffort } from '../best-effort.ts';
 import { ClientSinks } from '../client-sinks.ts';
-import type { EnvironmentManageAction, EnvironmentProvider, EnvironmentProviders, EnvironmentTarget } from '../environments/environments.ts';
+import type { EnvironmentProvider, EnvironmentProviders, EnvironmentTarget } from '../environments/provider.ts';
 import { errorText } from '../error-text.ts';
 import { bunRuntime } from '../language/runtime.ts';
 import type { SessionSink } from '../wire.ts';
@@ -80,7 +82,7 @@ const MountsSchema = z.array(
 );
 
 const EnvironmentStatusSchema = z.object({
-    state: z.enum(['stopped', 'starting', 'running', 'stopping', 'failed', 'unknown']),
+    state: EnvironmentStateSchema,
     detail: z.string().optional()
 });
 
