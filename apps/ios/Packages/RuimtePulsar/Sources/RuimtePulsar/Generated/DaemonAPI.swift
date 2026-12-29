@@ -44,6 +44,7 @@ public enum WireRequest: String, CaseIterable, Sendable {
     case `browserResize` = "browser.resize"
     case `bytesRead` = "bytes.read"
     case `canvasMainCanvases` = "canvas.mainCanvases"
+    case `canvasMakeGround` = "canvas.makeGround"
     case `canvasSaveMainCanvases` = "canvas.saveMainCanvases"
     case `chatAddBookmark` = "chat.addBookmark"
     case `chatAnswer` = "chat.answer"

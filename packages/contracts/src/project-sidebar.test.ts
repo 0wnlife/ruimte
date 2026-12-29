@@ -96,10 +96,11 @@ test('a chat nobody wrote in yet is not listed', () => {
     expect(projectSidebarViews(views, []).map((view) => view.id)).toEqual(['written']);
 });
 
-test('a hidden view, such as a canvas kept for another machine, is not listed, and no view picker opens it', () => {
+test('a hidden view, such as a canvas kept for another machine or the ground of a main canvas, is not listed, and no view picker opens it', () => {
     const views: ProjectView[] = [
         { id: 'visible', kind: 'canvas', name: 'Main', nodes: [], texts: [], edges: [], layouts: [] },
-        { id: 'peer-a', kind: 'canvas', name: 'MacBook Pro', nodes: [], texts: [], edges: [], layouts: [], hidden: true }
+        { id: 'peer-a', kind: 'canvas', name: 'MacBook Pro', nodes: [], texts: [], edges: [], layouts: [], hidden: true },
+        { id: 'ground', kind: 'canvas', name: 'Main canvas', nodes: [], texts: [], edges: [], layouts: [], mainCanvas: 'm' }
     ];
     expect(projectSidebarViews(views, []).map((view) => view.id)).toEqual(['visible']);
     expect(views.filter(isOpenableView).map((view) => view.id)).toEqual(['visible']);

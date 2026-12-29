@@ -1,6 +1,6 @@
 import { EmptySchema } from '@adecore/agent-contracts/protocol';
 import { z } from 'zod';
-import { ProjectIdSchema } from './project.ts';
+import { isDesignPath, ProjectIdSchema, type ProjectNode } from './project.ts';
 
 /* A canvas by itself does not need a main canvas, so one with fewer members does not exist. */
 export const MAIN_CANVAS_MIN_MEMBERS = 2;
@@ -27,6 +27,10 @@ export type MainCanvasContent = z.infer<typeof MainCanvasContentSchema>;
 
 export const MainCanvasIdSchema = z.string().min(1).max(256);
 
+/* The canvas that holds the nodes a person put on the main canvas itself, in the machine's Chats project (`isGroundView`). */
+export const MainCanvasGroundSchema = z.object({ projectId: ProjectIdSchema, viewId: z.string().min(1).max(256) });
+export type MainCanvasGround = z.infer<typeof MainCanvasGroundSchema>;
+
 /*
  * Several canvases a person put on one plane. It has no project of its own and the machine keeps it: no
  * project file names it, and each canvas stays in the file it is stored in.
@@ -34,7 +38,9 @@ export const MainCanvasIdSchema = z.string().min(1).max(256);
 export const MainCanvasSchema = MainCanvasContentSchema.extend({
     id: MainCanvasIdSchema,
     // Goes up with every change; a change against another rev is refused (`rev-conflict`).
-    rev: z.number().int().positive()
+    rev: z.number().int().positive(),
+    // Absent until the first node goes on the main canvas itself. Only the machine sets it, so a save that names one changes nothing.
+    ground: MainCanvasGroundSchema.optional()
 });
 export type MainCanvas = z.infer<typeof MainCanvasSchema>;
 
@@ -52,10 +58,21 @@ export const MainCanvasSavePayloadSchema = z.object({
     changes: z.array(MainCanvasChangeSchema).min(1).max(20)
 });
 
+/*
+ * Whether a node of the main canvas itself goes on in Chats when the main canvas ends; any other closes. The machine that
+ * ends it and the confirmation that names what closes both ask this.
+ */
+export function outlivesMainCanvas(node: Pick<ProjectNode, 'kind' | 'path'>): boolean {
+    // A design is the chats that work on its folder, so one without a folder has nothing to go on with.
+    return node.kind === 'chat' || (node.kind === 'design' && node.path !== undefined && isDesignPath(node.path));
+}
+
 export const MAIN_CANVAS_REQUEST_SCHEMAS = {
     'canvas.mainCanvases': { payload: EmptySchema, result: MainCanvasListSchema },
     // Answers every main canvas as it stands after the save.
-    'canvas.saveMainCanvases': { payload: MainCanvasSavePayloadSchema, result: MainCanvasListSchema }
+    'canvas.saveMainCanvases': { payload: MainCanvasSavePayloadSchema, result: MainCanvasListSchema },
+    // Makes the ground of a main canvas when it has none. Answers every main canvas, this one with its `ground`.
+    'canvas.makeGround': { payload: z.object({ id: MainCanvasIdSchema }), result: MainCanvasListSchema }
 } as const;
 
 export const MAIN_CANVAS_EVENT_SCHEMAS = {

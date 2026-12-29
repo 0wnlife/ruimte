@@ -20194,8 +20194,9 @@ public struct StoredCanvasView: Codable, Sendable, Equatable {
     public let `lines`: [StoredCanvasViewLinesItem]?
     public let `hidden`: Bool?
     public let `iconImage`: StoredCanvasViewIconImage?
+    public let `mainCanvas`: String?
 
-    public init(`id`: String, `name`: String, `titleSource`: StoredCanvasViewTitleSource? = nil, `icon`: MachineIcon? = nil, `createdBy`: String? = nil, `kind`: String = "canvas", `nodes`: [StoredNode], `texts`: [StoredCanvasViewTextsItem], `edges`: [StoredCanvasViewEdgesItem], `layouts`: [StoredCanvasViewLayoutsItem], `lines`: [StoredCanvasViewLinesItem]? = nil, `hidden`: Bool? = nil, `iconImage`: StoredCanvasViewIconImage? = nil) {
+    public init(`id`: String, `name`: String, `titleSource`: StoredCanvasViewTitleSource? = nil, `icon`: MachineIcon? = nil, `createdBy`: String? = nil, `kind`: String = "canvas", `nodes`: [StoredNode], `texts`: [StoredCanvasViewTextsItem], `edges`: [StoredCanvasViewEdgesItem], `layouts`: [StoredCanvasViewLayoutsItem], `lines`: [StoredCanvasViewLinesItem]? = nil, `hidden`: Bool? = nil, `iconImage`: StoredCanvasViewIconImage? = nil, `mainCanvas`: String? = nil) {
         self.`id` = `id`
         self.`name` = `name`
         self.`titleSource` = `titleSource`
@@ -20209,6 +20210,7 @@ public struct StoredCanvasView: Codable, Sendable, Equatable {
         self.`lines` = `lines`
         self.`hidden` = `hidden`
         self.`iconImage` = `iconImage`
+        self.`mainCanvas` = `mainCanvas`
     }
 
     public init(from decoder: Decoder) throws {
@@ -20226,6 +20228,7 @@ public struct StoredCanvasView: Codable, Sendable, Equatable {
         `lines` = try container.decodeIfPresent([StoredCanvasViewLinesItem].self, forKey: .`lines`)
         `hidden` = try container.decodeIfPresent(Bool.self, forKey: .`hidden`)
         `iconImage` = try container.decodeIfPresent(StoredCanvasViewIconImage.self, forKey: .`iconImage`)
+        `mainCanvas` = try container.decodeIfPresent(String.self, forKey: .`mainCanvas`)
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -20243,6 +20246,7 @@ public struct StoredCanvasView: Codable, Sendable, Equatable {
         try container.encodeIfPresent(`lines`, forKey: .`lines`)
         try container.encodeIfPresent(`hidden`, forKey: .`hidden`)
         try container.encodeIfPresent(`iconImage`, forKey: .`iconImage`)
+        try container.encodeIfPresent(`mainCanvas`, forKey: .`mainCanvas`)
     }
 
     private enum CodingKeys: String, CodingKey {
@@ -20259,6 +20263,7 @@ public struct StoredCanvasView: Codable, Sendable, Equatable {
         case `lines` = "lines"
         case `hidden` = "hidden"
         case `iconImage` = "iconImage"
+        case `mainCanvas` = "mainCanvas"
     }
 }
 
