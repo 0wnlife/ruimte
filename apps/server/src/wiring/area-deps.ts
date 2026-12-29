@@ -10,6 +10,8 @@ import { ChatImageFiles } from '../chat/image-files.ts';
 import { chatsLocatedIn, chatsOfViews, chatThreadsOf, ProjectChatSearch } from '../chat/project-search.ts';
 import { storedHiddenChats } from '../chat/stored-hidden-chats.ts';
 import { hostFs } from '../disk/host-fs.ts';
+import { InsideCopies } from '../fs/inside-copies.ts';
+import { InsideWatcher } from '../fs/inside-watch.ts';
 import { readServedFile } from '../fs/read.ts';
 import { worktreeListsOnce, type WriteBoundary } from '../fs/write.ts';
 import type { ArchiveDeps } from '../handlers/archive.ts';
@@ -34,6 +36,7 @@ import { PrepareTerminal, shellSyntax } from '../sessions/prepare-terminal.ts';
 import { realTimers } from '../timers.ts';
 import { VERSION } from '../version.ts';
 import type { DaemonBundles } from './bundles.ts';
+import { insidePlacesOf } from './inside-places.ts';
 import type { Later } from './later.ts';
 import { projectSearch } from './project-search.ts';
 import type { DaemonRuntime } from './runtime.ts';
@@ -294,6 +297,7 @@ export function remoteDeps({ runtime, machine, stores, projects, work, remote }:
 export function fsDeps(input: AreaInput): FsDeps {
     return {
         watcher: input.git.folders,
+        inside: { places: insidePlacesOf(input), watcher: new InsideWatcher(), copies: new InsideCopies() },
         boundaryOf: boundaryOf(input),
         machineHome: input.machine.machineHome,
         language: input.language.host,
@@ -305,8 +309,11 @@ export function archiveDeps(input: AreaInput): ArchiveDeps {
     return { boundaryOf: boundaryOf(input), machineHome: input.machine.machineHome, language: input.language.host };
 }
 
-export function bytesDeps({ agents, projects, git, artifacts, machine }: AreaInput): BytesDeps {
+export function bytesDeps(input: AreaInput): BytesDeps {
+    const { agents, projects, git, artifacts, machine } = input;
+
     return {
+        inside: insidePlacesOf(input),
         sources: {
             attachment: (chatId, id) => agents.chatManager.findAttachment(chatId, id),
             projectIcon: (projectId, theme) => projects.store.iconFile(projectId, theme),

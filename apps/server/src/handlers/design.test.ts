@@ -14,7 +14,7 @@ import { Dispatcher } from '../dispatcher.ts';
 import { HeldDesignPages } from '../fs/held-design-pages.ts';
 import { bytesArea } from './bytes.ts';
 import { designArea } from './design.ts';
-import { askOnce, byteSourcesWith, HOME_WITHOUT_STATE } from './test-helpers.ts';
+import { askOnce, byteSourcesWith, HOME_WITHOUT_STATE, NOTHING_INSIDE } from './test-helpers.ts';
 
 const PNG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d]);
 const VIEWS: ProjectView[] = [{ kind: 'design', id: 'onboarding', name: 'Onboarding', node: {}, path: 'onboarding' }];
@@ -58,7 +58,8 @@ beforeEach(async () => {
             designPage: (clientId, pageId) => pages.bytesOf(clientId, pageId),
             designPageSent: (clientId, pageId, offset, length) => pages.sent(clientId, pageId, offset, length)
         }),
-        machineHome: HOME_WITHOUT_STATE
+        machineHome: HOME_WITHOUT_STATE,
+        inside: NOTHING_INSIDE
     }).handlers?.(dispatcher);
 });
 

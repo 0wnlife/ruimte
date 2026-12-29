@@ -385,6 +385,7 @@ export async function wireDaemon({ runtime, launcher, seams, shutdown }: WireInp
             serve({
                 requestStop,
                 extensions: extensions.host,
+                environments,
                 runtime,
                 machine,
                 stores,
