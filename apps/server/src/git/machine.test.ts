@@ -17,6 +17,8 @@ const IN_PLACE = new Set([
     'handlers/git.ts',
     'hosts/providers/github/github-provider.ts',
     'provenance/file-versions.ts',
+    'provenance/commit-history.ts',
+    'provenance/commit-origins.ts',
     'provenance/provenance-service.ts',
     'wiring/agents.ts',
     'wiring/git.ts'

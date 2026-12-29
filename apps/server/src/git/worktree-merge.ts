@@ -449,16 +449,17 @@ export class WorktreeMerge {
 
         let removal: Pick<WorktreeMergeResult, 'removed' | 'branchDeleted' | 'kept'> = {};
         if (payload.remove === true) {
-            const still = this.agents.in(entry.path, record?.nodeId).filter((agent) => agent.live);
-            if (still.length > 0) {
-                removal = { removed: false, kept: `${plural(still.length, 'agent still runs', 'agents still run')} in it.` };
-            } else {
-                try {
+            // The merge is done by now, so whatever stands in the way of the removal only keeps the worktree.
+            try {
+                const still = this.agents.in(entry.path, record?.nodeId).filter((agent) => agent.live);
+                if (still.length > 0) {
+                    removal = { removed: false, kept: `${plural(still.length, 'agent still runs', 'agents still run')} in it.` };
+                } else {
                     const removed = await this.worktrees.removeHeld(main, entry.path, { mergedInto: into });
                     removal = { removed: true, branchDeleted: removed.branchDeleted };
-                } catch (e) {
-                    removal = { removed: false, kept: errorText(e) };
                 }
+            } catch (e) {
+                removal = { removed: false, kept: errorText(e) };
             }
         }
         this.worktrees.announce(main);

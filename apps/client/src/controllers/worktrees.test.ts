@@ -60,3 +60,21 @@ describe('WorktreeLists.refreshCounts', () => {
         expect(calls).toHaveLength(1);
     });
 });
+
+test('a list of the machine asks again for its own worktrees, not for those of a project inside an environment', () => {
+    const { transport, calls } = fakeTransport();
+    let changed: (payload: { repo: string; projectId?: string }) => void = () => undefined;
+    transport.on = (event, handler) => {
+        if (event === 'git.worktrees') {
+            changed = handler as typeof changed;
+        }
+
+        return () => undefined;
+    };
+    new WorktreeLists().hold(transport, 'machine', '/repo', false);
+
+    changed({ repo: '/repo', projectId: 'inside' });
+    expect(calls).toHaveLength(1);
+    changed({ repo: '/repo' });
+    expect(calls).toHaveLength(2);
+});

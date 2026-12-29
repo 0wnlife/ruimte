@@ -5,7 +5,6 @@ import { dirname, isAbsolute, parse, posix, resolve } from 'node:path';
 import { isWithin } from '@adecore/utils/path';
 import { homeFolder } from '@ruimte/service/home';
 import { realOfNearest, realOrSelf } from '../disk/real-path.ts';
-import { folderKey } from './checkpoints.ts';
 
 type WorktreeRootCheck = { root: string } | { refusal: 'root-refused' | 'not-a-folder'; message: string };
 
@@ -65,11 +64,10 @@ export async function checkWorktreeRoot(path: string, home: string, userHome: st
 }
 
 /*
- * Where the worktrees of a repository inside an environment go: below `root` when a person chose one for that
- * environment (named like the machine's, so two repositories of one name stay apart), else beside the repository as
+ * Where the worktrees of a repository inside an environment go: beside the repository as
  * `<its folder>/worktree/<its name>`, so they stay on the same volume and inside the environment's jail. POSIX, as
  * every path inside is; the branch's folder goes below it.
  */
-export function insideWorktreeFolder(main: string, root: string | null = null): string {
-    return root === null ? posix.join(posix.dirname(main), 'worktree', posix.basename(main)) : posix.join(root, folderKey(main));
+export function insideWorktreeFolder(main: string): string {
+    return posix.join(posix.dirname(main), 'worktree', posix.basename(main));
 }

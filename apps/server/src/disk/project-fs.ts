@@ -151,8 +151,6 @@ export interface ProjectFs {
     /* A new folder for temporary files that only this user reads. The caller removes it (`withScratch`). */
     scratch(): Promise<string>;
     watch(root: string, options: { recursive: boolean }, listener: WatchListener): Unwatch;
-    /* Whether something accepts a connection there within `timeoutMs`, asked from where the files are. */
-    connect(host: string, port: number, options: { timeoutMs: number }): Promise<boolean>;
     /* Runs a program and tells its output as it comes. */
     run(argv: readonly string[], options: RunOptions): Promise<RunResult>;
     /* `run` for a program whose output is wanted whole. */

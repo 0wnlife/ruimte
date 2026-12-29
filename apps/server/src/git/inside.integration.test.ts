@@ -10,6 +10,7 @@ import type { ProjectFs } from '../disk/project-fs.ts';
 import { startGuestFs, type GuestFs } from '../environments/guest-client.ts';
 import { GitActions } from './actions.ts';
 import { folderKey } from './checkpoints.ts';
+import { abortOperation } from './conflict.ts';
 import { diffCheckout } from './diff.ts';
 import { gitExecutorOn, onGit, type GitExecutor } from './executor.ts';
 import { runGit, streamGit } from './run.ts';
@@ -56,6 +57,8 @@ for (const name of places) {
         let worktrees: Worktrees;
         let merges: WorktreeMerge;
         let worktree: string;
+        /* What whoever notes the merges heard. */
+        const noted: string[] = [];
         const inside = <T>(work: () => Promise<T>): Promise<T> => onGit(git, work);
 
         test('reads the status of a change', async () => {
@@ -63,6 +66,14 @@ for (const name of places) {
             git = gitExecutorOn(await placeOf(name));
             worktrees = new Worktrees(join(base, `${name}-home`), NO_WORKTREE_AGENTS);
             merges = new WorktreeMerge(worktrees, NO_WORKTREE_AGENTS);
+            merges.provideNotes({
+                done: async ({ branch }) => {
+                    noted.push(`done ${branch}`);
+                },
+                waits: ({ branch }) => {
+                    noted.push(`waits ${branch}`);
+                }
+            });
             await writeFile(join(repo, 'two.txt'), 'two\n');
 
             const status = await inside(() => readStatusAt(repo));
@@ -99,8 +110,21 @@ for (const name of places) {
         });
 
         test('adds a worktree beside the repository and lists it', async () => {
+            const told: unknown[] = [];
+            const stop = worktrees.subscribe('c1', (event) => told.push(event.payload));
+            worktrees.provideProjects((environment) => (environment === projectKey('guest') ? ['atlas', 'web'] : []));
             const { worktree: made } = await inside(() => worktrees.add(repo, 'feature'));
+            stop();
             worktree = made.path;
+            // Every project of the environment by its name, so none takes it for a repository of the machine.
+            expect(told).toEqual(
+                name === 'host'
+                    ? [{ repo }]
+                    : [
+                          { repo, projectId: 'atlas' },
+                          { repo, projectId: 'web' }
+                      ]
+            );
 
             // The machine's own file system keeps the machine's worktree folder; inside, they go beside the repository.
             expect(worktree).toBe(name === 'host' ? join(worktrees.root, folderKey(repo), 'feature') : join(folder, 'worktree', 'app', 'feature'));
@@ -120,6 +144,24 @@ for (const name of places) {
 
             expect(merged.into).toBe('main');
             expect((await gitIn(repo, ['show', 'main:src/three.txt'])).trim()).toBe('three');
+            expect(noted).toEqual(['done feature']);
+        });
+
+        test('tells that a merge waits for a person', async () => {
+            const { worktree: made } = await inside(() => worktrees.add(repo, 'clash'));
+            await writeFile(join(made.path, 'one.txt'), 'theirs\n');
+            await writeFile(join(repo, 'one.txt'), 'ours\n');
+            await gitIn(repo, ['commit', '--quiet', '--all', '--message', 'ours']);
+            noted.length = 0;
+
+            const merged = await inside(() =>
+                merges.merge({ repo, path: made.path, actionId: 'clash', strategy: 'merge', commitFirst: true, subject: 'theirs' }, () => undefined)
+            );
+
+            expect(merged.conflicts).toEqual(['one.txt']);
+            expect(noted).toEqual(['waits clash']);
+            await inside(() => abortOperation(repo));
+            await inside(() => worktrees.remove(repo, made.path, { force: true }));
         });
 
         test('removes the worktree and its branch', async () => {

@@ -82,6 +82,7 @@ import {
     type AreaLater
 } from './area-deps.ts';
 import { devicesLifecycle } from './devices.ts';
+import { gitPlaceOf } from './inside-places.ts';
 import { maintenanceLifecycle } from './maintenance.ts';
 import { networkLifecycle } from './network.ts';
 import { powerLifecycle } from './power.ts';
@@ -192,7 +193,12 @@ export function daemonAreas(input: AreaInput, later: AreaLater): Area[] {
         }),
         languageArea({ host: language.host }),
         editorAssistArea({ model: language.editorAssist }),
-        provenanceArea({ provenance: language.provenance, origins: language.origins, machineHome: machine.machineHome }),
+        provenanceArea({
+            provenance: language.provenance,
+            origins: language.origins,
+            machineHome: machine.machineHome,
+            placeOf: gitPlaceOf(input.environments.environments)
+        }),
         fsArea(fsDeps(input)),
         archiveArea(archiveDeps(input)),
         bytesArea(bytesDeps(input)),

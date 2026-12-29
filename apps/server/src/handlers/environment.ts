@@ -4,7 +4,7 @@ import { bestEffort } from '../best-effort.ts';
 import { ClientSinks } from '../client-sinks.ts';
 import type { Environments } from '../environments/environments.ts';
 import { LocationNotReady } from '../environments/location.ts';
-import { controlState, type EnvironmentAction, type EnvironmentStatus, type EnvironmentTarget } from '../environments/provider.ts';
+import type { EnvironmentAction, EnvironmentStatus, EnvironmentTarget } from '../environments/provider.ts';
 import { errorText } from '../error-text.ts';
 
 interface EnvironmentDeps {
@@ -86,11 +86,7 @@ export function environmentArea({ environments, folderOf, holdersOf }: Environme
                 ({ projectId, environment, kind }) => {
                     assertSame(boundOf(projectId), environment);
 
-                    try {
-                        return environments.install(projectId, kind);
-                    } catch (e) {
-                        throw e instanceof CodedError ? e : new CodedError('environment-not-ready', errorText(e));
-                    }
+                    return environments.install(projectId, kind);
                 },
                 { owner: true }
             );
@@ -153,15 +149,6 @@ export function environmentArea({ environments, folderOf, holdersOf }: Environme
         // Its end comes as `environment.changed`: a start may build an image for longer than a request waits.
         void bestEffort(`Environment ${action}`, environments.control(projectId, action));
 
-        const location = environments.locationOf(projectId);
-
-        return {
-            projectId,
-            environment,
-            state: controlState(action),
-            ready: false,
-            busy: true,
-            ...(location === null ? {} : { location: { ...location } })
-        };
+        return environments.controllingStatus(projectId, environment, action);
     }
 }

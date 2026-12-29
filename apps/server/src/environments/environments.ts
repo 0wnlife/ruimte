@@ -2,6 +2,7 @@ import { realpathSync } from 'node:fs';
 import type { Socket } from 'node:net';
 import { posix } from 'node:path';
 import { spawnChatProcess, type SpawnChatProcess } from '@adecore/agents/chat';
+import { isWithin } from '@adecore/utils/path';
 import { ANSWER_TIMEOUT_MS, type EnvironmentManageAction } from '@ruimte/contracts';
 import { bestEffort } from '../best-effort.ts';
 import { projectKey, type PlaceKey } from '../disk/place-key.ts';
@@ -276,6 +277,18 @@ export class Environments implements InstanceHost {
         return this.units.locationOf(projectId);
     }
 
+    /* The instance the files of a project are in; null for a folder on the machine, bound or not. */
+    placeOf(projectId: string): PlaceKey | null {
+        const location = this.locationOf(projectId);
+
+        return location === null ? null : this.units.at(location).key;
+    }
+
+    /* The projects that live in an instance. */
+    projectsIn(place: PlaceKey): string[] {
+        return this.units.livingIn(place).map((project) => project.projectId);
+    }
+
     /* A person's choice; null runs the project on the machine again. Processes already running stay where they are. */
     async bind(projectId: string, environment: string | null): Promise<EnvironmentStatus> {
         if (this.locationOf(projectId) !== null) {
@@ -288,6 +301,7 @@ export class Environments implements InstanceHost {
         if (environment !== null) {
             this.insideGrew();
         }
+        this.installs.stop(projectKey(projectId));
         this.invalidate(projectKey(projectId));
         this.work.moved(projectKey(projectId));
 
@@ -310,6 +324,7 @@ export class Environments implements InstanceHost {
         if (this.controlling.has(control)) {
             throw new Error(`${provider.title} is already starting or stopping`);
         }
+        this.installs.stop(unit.key);
         this.invalidate(unit.key);
         this.controlling.set(control, action);
         this.announce(unit, controllingStatus(action));
@@ -522,11 +537,19 @@ export class Environments implements InstanceHost {
      * The real path is taken once, now, and kept beside the given one: the environment goes on with the folder it mounted,
      * while a process inside can point a link on the way there elsewhere.
      */
-    private showed(unit: Unit, mounts: readonly Mount[]): void {
+    private showed(unit: Unit, { shares }: EnvironmentTarget, mounts: readonly Mount[]): void {
         const writable = mounts.filter((mount) => mount.as === undefined).flatMap(({ host }) => [host, realOf(host)]);
 
         if (unit.kind === 'bound' ? this.bindings.showed(unit.projectId, writable) : this.instanceMounts.showed(unit.key, writable)) {
             this.insideGrew();
+        }
+        const copied = mounts.some((mount) => mount.as === 'copy' && shares.some((share) => isWithin(mount.host, share.host)));
+
+        if (unit.kind === 'bound') {
+            // Of the one that was asked: its answer may land after the project was bound elsewhere.
+            this.bindings.showedAccounts(unit.projectId, unit.environment, copied);
+        } else {
+            this.instanceMounts.showedAccounts(unit.key, copied);
         }
         // After the news: a write that fails ends the preparation, and what runs in a new folder has to stop all the same.
         (unit.kind === 'bound' ? this.bindings : this.instanceMounts).save();
@@ -673,7 +696,7 @@ export class Environments implements InstanceHost {
         const prepared = await this.preparer.prepare(
             provider,
             target,
-            (mounts) => this.showed(unit, mounts),
+            (mounts) => this.showed(unit, target, mounts),
             (lease, reason) => {
                 if (this.prepared.get(unit.key)?.relay === lease) {
                     this.lose(unit, reason);
@@ -777,10 +800,12 @@ export class Environments implements InstanceHost {
         return this.generations.get(key) ?? 0;
     }
 
-    /* What a bind or a control does first: whatever was ready or under way about the unit is no longer true. */
+    /*
+     * What a bind or a control does first: whatever was ready or under way about the unit is no longer true. An install is
+     * left alone: a status that failed says nothing about the installer inside, and only a bind and a control end it.
+     */
     private invalidate(key: PlaceKey): void {
         this.generations.set(key, this.generationOf(key) + 1);
-        this.installs.stop(key);
         this.drop(key);
     }
 
@@ -802,10 +827,18 @@ export class Environments implements InstanceHost {
                 kind: cli.kind,
                 title: cli.title,
                 installed: placement.clis.has(cli.executable),
-                installable: cli.install !== null
+                installable: this.agents.installLineOf(cli) !== null
             })),
             ...(install === undefined ? {} : { install })
         };
+    }
+
+    /* What a control under way is announced as, and what its request answers. */
+    controllingStatus(projectId: string, environment: string, action: EnvironmentAction): EnvironmentStatus {
+        const unit = this.units.of(projectId);
+        const status = controllingStatus(action);
+
+        return unit === null ? { projectId, environment, ...status } : this.statusFor(unit, projectId, status);
     }
 
     /* The placements of providers that are gone or were defined again, which may run a different exec than the one prepared. */
@@ -855,6 +888,10 @@ export class Environments implements InstanceHost {
     private statusFor(unit: Unit, projectId: string, status: UnitStatus): EnvironmentStatus {
         const told: EnvironmentStatus = { projectId, environment: unit.environment, ...status };
 
+        // What a person has to know before the environment is rebuilt or removed, in any state.
+        if (this.accountsCopied(unit)) {
+            told.accountsCopied = true;
+        }
         if (unit.kind === 'bound') {
             return told;
         }
@@ -863,6 +900,10 @@ export class Environments implements InstanceHost {
         const lives = status.ready ? this.livesAt(unit.key, projectId) : null;
 
         return lives !== null && 'missing' in lives ? { ...told, ready: false, detail: `${lives.missing} is not inside ${this.titleOf(unit)}` } : told;
+    }
+
+    private accountsCopied(unit: Unit): boolean {
+        return unit.kind === 'instance' ? this.instanceMounts.accountsCopied(unit.key) : this.bindings.accountsCopied(unit.projectId, unit.environment);
     }
 
     private titleOf(unit: Unit): string {

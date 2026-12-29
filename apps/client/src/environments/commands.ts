@@ -29,11 +29,12 @@ function offers(action: EnvironmentAction): (moment: CommandMoment) => boolean {
 /* Asks first: a rebuild and a removal both take what was installed inside with them. */
 function askToManage(action: EnvironmentManageAction): void {
     const owner = environmentProject();
-    const environment = owner === null ? null : (environmentStatusOf(owner.endpointId, owner.projectId)?.environment ?? null);
-    if (owner === null || environment === null) {
+    const status = owner === null ? null : environmentStatusOf(owner.endpointId, owner.projectId);
+    if (owner === null || status === null || status.environment === null) {
         return;
     }
-    manageEnvironmentDialog.set({ owner, environment, title: environmentTitle(owner.endpointId, environment), action });
+    const { environment, accountsCopied = false } = status;
+    manageEnvironmentDialog.set({ owner, environment, title: environmentTitle(owner.endpointId, environment), action, accountsCopied });
 }
 
 export const ENVIRONMENT_BEHAVIORS = defineBehaviors({

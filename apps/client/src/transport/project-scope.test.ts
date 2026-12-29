@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, test } from 'bun:test';
 import { REQUEST_SCHEMAS, type ProjectSummary } from '@ruimte/contracts';
 import { useProject } from '@/state/project';
-import { insideProjectIdFor, isOwnFsChange, onMachineDisk, scopeRequest } from './project-scope';
+import { insideProjectIdFor, isOwnFsChange, isOwnGitEvent, onMachineDisk, scopeRequest } from './project-scope';
 
 const ALL = { features: Object.keys(REQUEST_SCHEMAS) };
 const OLDER = { features: ['fs.list'] };
@@ -123,6 +123,12 @@ describe('requests of a project inside an environment', () => {
         expect(scopeRequest('machine-a', ALL, 'fs.browse', { partialPath: '/Users/me/' })).toEqual({ partialPath: '/Users/me/' });
     });
 
+    test('ask which chats its commits came from there', () => {
+        openProject(LOCATION);
+        const payload = { cwd: '/workspaces/atlas', hashes: [] };
+        expect(scopeRequest('machine-a', ALL, 'provenance.commits', payload)).toEqual({ ...payload, projectId: 'p1' });
+    });
+
     test('hand its checkout to another machine from there', () => {
         openProject(LOCATION);
         const payload = { path: '/workspaces/atlas', from: 'files', haves: [], name: 'Handoff' } as const;
@@ -138,6 +144,7 @@ describe('requests of a project inside an environment', () => {
         // Another machine's watch is about its own disk.
         expect(isOwnFsChange('machine-b', {})).toBe(true);
         expect(isOwnFsChange('machine-b', { projectId: 'p1' })).toBe(false);
+        expect([isOwnGitEvent('machine-a', { projectId: 'p1' }), isOwnGitEvent('machine-a', {})]).toEqual([true, false]);
     });
 });
 
@@ -145,6 +152,8 @@ test('a project on the machine takes only the watch events of the machine itself
     openProject(undefined);
     expect(isOwnFsChange('machine-a', {})).toBe(true);
     expect(isOwnFsChange('machine-a', { projectId: 'p1' })).toBe(false);
+    // Also when its git runs in an environment it is bound to: its paths are the machine's.
+    expect([isOwnGitEvent('machine-a', {}), isOwnGitEvent('machine-a', { projectId: 'p1' })]).toEqual([true, false]);
 });
 
 test('a project on the machine sends exactly what it was given', () => {

@@ -3,7 +3,11 @@ import { z } from 'zod';
 import { JsonFileStore } from '../json-file-store.ts';
 
 // Only the environment per project: the folder is the project index's at every lookup, so a moved project is never matched by an old path.
-const BindingsSchema = z.record(z.string(), z.object({ environment: z.string(), folders: z.array(z.string()).optional() }));
+const BindingsSchema = z.record(
+    z.string(),
+    // Null for a project on the machine, kept only for what is still known of the environments it was in.
+    z.object({ environment: z.string().nullable(), folders: z.array(z.string()).optional(), accountsCopiedIn: z.array(z.string()).optional() })
+);
 type Bindings = z.infer<typeof BindingsSchema>;
 
 /*
@@ -15,7 +19,7 @@ export class EnvironmentBindings {
     readonly unreadable: string | null;
     private readonly store: JsonFileStore<Bindings>;
     private bindings: Bindings;
-    /* The file lacks folders that were seen since, as after a write that failed. */
+    /* The file lacks what was seen since, as after a write that failed. */
     private unwritten = false;
 
     constructor(path: string | undefined) {
@@ -49,7 +53,7 @@ export class EnvironmentBindings {
         const binding = this.bindings[projectId];
         const all = new Set([...(binding?.folders ?? []), ...folders]);
 
-        if (this.unreadable !== null || binding === undefined || all.size === (binding.folders?.length ?? 0)) {
+        if (this.unreadable !== null || binding === undefined || binding.environment === null || all.size === (binding.folders?.length ?? 0)) {
             return false;
         }
 
@@ -59,7 +63,27 @@ export class EnvironmentBindings {
         return true;
     }
 
-    /* Writes the folders the file does not have yet, also those an earlier write failed on. */
+    /* Whether that environment was last seen with the account folders as a copy, so the CLIs keep their conversations only inside. */
+    accountsCopied(projectId: string, environment: string): boolean {
+        return this.bindings[projectId]?.accountsCopiedIn?.includes(environment) === true;
+    }
+
+    /*
+     * Kept, since a person is asked about a removal while the environment is stopped and shows nothing. Per environment and
+     * past a bind elsewhere, since the copies stay in the one it left. Whoever calls this calls `save` after it.
+     */
+    showedAccounts(projectId: string, environment: string, copied: boolean): void {
+        if (this.unreadable !== null || copied === this.accountsCopied(projectId, environment)) {
+            return;
+        }
+        const binding = this.bindings[projectId] ?? { environment: null };
+        const others = (binding.accountsCopiedIn ?? []).filter((id) => id !== environment);
+
+        this.bindings = { ...this.bindings, [projectId]: { ...binding, accountsCopiedIn: copied ? [...others, environment] : others } };
+        this.unwritten = true;
+    }
+
+    /* Writes what the file does not have yet, also what an earlier write failed on. */
     save(): void {
         if (this.unwritten) {
             this.write(this.bindings);
@@ -67,7 +91,7 @@ export class EnvironmentBindings {
     }
 
     projects(): string[] {
-        return Object.keys(this.bindings);
+        return Object.keys(this.bindings).filter((projectId) => this.of(projectId) !== null);
     }
 
     /* Null runs the project on the machine again. A choice that cannot be written down is not made. */
@@ -77,7 +101,13 @@ export class EnvironmentBindings {
         }
         const { [projectId]: before, ...others } = this.bindings;
 
-        this.write(environment === null ? others : { ...others, [projectId]: { ...before, environment } });
+        if (environment !== null) {
+            this.write({ ...others, [projectId]: { ...before, environment } });
+        } else {
+            const { accountsCopiedIn = [] } = before ?? {};
+
+            this.write(accountsCopiedIn.length === 0 ? others : { ...others, [projectId]: { environment, accountsCopiedIn } });
+        }
     }
 
     private write(bindings: Bindings): void {

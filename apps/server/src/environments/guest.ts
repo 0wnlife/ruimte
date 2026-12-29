@@ -83,7 +83,6 @@ function relay() {
 
 function files() {
     const fs = require('node:fs');
-    const net = require('node:net');
     const os = require('node:os');
     const path = require('node:path');
     const childProcess = require('node:child_process');
@@ -356,26 +355,24 @@ function files() {
         return null;
     }
 
-    function connect(args) {
-        return new Promise((done) => {
-            const socket = net.connect({ host: String(args.host), port: Number(args.port) });
-            const finish = (accepted) => { socket.destroy(); done(accepted); };
-            socket.setTimeout(Number(args.timeoutMs), () => finish(false));
-            socket.once('connect', () => finish(true));
-            socket.once('error', () => finish(false));
-        });
-    }
-
     // A program, its output told as it comes in frames { o, s, d } of the call's id. A limit is kept here: past it the
     // rest is dropped where it is written, or the program is ended.
     function run(args, q) {
         const group = process.platform !== 'win32';
         const cwd = (() => { try { return real(args.cwd); } catch (error) { if (absent(error)) throw fail('not-started', args.cwd + ' is not there'); throw error; } })();
         const argv = args.argv.map(String);
-        const child = childProcess.spawn(argv[0], argv.slice(1), { cwd, env: { ...process.env, ...(args.env || {}) }, stdio: ['pipe', 'pipe', 'pipe'], detached: group });
+        const notStarted = (error) => fail('not-started', argv[0] + ' could not be started: ' + error.message);
         let resolve;
         let reject;
         const ended = new Promise((done, failed) => { resolve = done; reject = failed; });
+        let child;
+        try {
+            child = childProcess.spawn(argv[0], argv.slice(1), { cwd, env: { ...process.env, ...(args.env || {}) }, stdio: ['pipe', 'pipe', 'pipe'], detached: group });
+        } catch (error) { throw notStarted(error); }
+        // First of all, since an error nobody listens to ends this process and every call with it.
+        child.on('error', (error) => { if (!child.pid) reject(notStarted(error)); });
+        // Without file descriptors left there is no stdio, and why comes in the error.
+        if (!child.stdin || !child.stdout || !child.stderr) return ended;
         const inputClosed = new Promise((done) => child.stdin.once('close', done));
         let failure = null;
         let truncated = false;
@@ -408,7 +405,6 @@ function files() {
         tell('stdout', args.stdout);
         tell('stderr', args.stderr);
         if (typeof args.timeoutMs === 'number') timer = setTimeout(() => { failure = failure || fail('timeout', argv[0] + ' did not end within ' + args.timeoutMs + ' ms'); stop(); }, args.timeoutMs);
-        child.on('error', (error) => { if (!child.pid) reject(fail('not-started', argv[0] + ' could not be started: ' + error.message)); });
         child.on('close', (code) => {
             if (failure) reject(failure);
             // A program a signal ended has the code a shell gives it.
@@ -538,7 +534,6 @@ function files() {
         delete: (args) => { const target = removable(args.p); if (fs.lstatSync(target).isDirectory()) fs.rmdirSync(target); else fs.unlinkSync(target); return null; },
         deleteTree,
         scratch,
-        connect,
         run,
         feed,
         kill,
@@ -566,12 +561,18 @@ function files() {
         for (const folder of scratches) { try { fs.rmSync(folder, { recursive: true, force: true }); } catch {} }
         process.exit(0);
     };
-    process.stdin.on('end', () => {
+    let leaving = false;
+    const end = () => {
+        if (leaving) return;
+        leaving = true;
         if (runs.size === 0) { leave(); return; }
         // Git removes its lock files on this, and nobody is left to wait for more.
         for (const run of runs.values()) run.signal('SIGTERM');
         setTimeout(leave, PIPES_GRACE_MS);
-    });
+    };
+    process.stdin.on('end', end);
+    // An exec that hands its signals on ends this process too, and what it started would go on without it.
+    for (const name of ['SIGTERM', 'SIGHUP']) process.on(name, end);
     // Nobody reads anymore, which the end of the input says too.
     process.stdout.on('error', () => {});
     send({ ready: true, platform: process.platform });

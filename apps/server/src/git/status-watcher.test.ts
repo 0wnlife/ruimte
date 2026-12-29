@@ -5,6 +5,7 @@ import { ProjectFsError } from '../disk/fs-error.ts';
 import { hostFs } from '../disk/host-fs.ts';
 import { projectKey } from '../disk/place-key.ts';
 import type { FsLookup } from '../disk/project-fs.ts';
+import { MountedFs } from '../environments/mounted-fs.ts';
 import { FakeProjectFs } from '../testing/fake-project-fs.ts';
 import { answer, scriptedGit } from '../testing/scripted-git.ts';
 import type { SessionEvent } from '../wire.ts';
@@ -81,6 +82,43 @@ describe('the status watcher inside an environment', () => {
         expect(events.map((event) => event.event)).toEqual(['git.status', 'git.changed']);
         expect(events[1]!.payload).toEqual({ cwd: ROOT, changedPaths: [`${ROOT}/a.ts`] });
         expect(() => currentGit()).toThrow();
+    });
+
+    test('names the project a watch was asked for, the last one of two at the same folder', async () => {
+        const fs = environment();
+        const { watcher, events, settle } = watcherOf();
+        const told = async (): Promise<unknown[]> => {
+            events.length = 0;
+            fs.touch(`${ROOT}/a.ts`);
+            await settle();
+
+            return events.map((event) => [event.event, (event.payload as { projectId?: string }).projectId]);
+        };
+
+        const both = (projectId: string | undefined): unknown[] => [
+            ['git.status', projectId],
+            ['git.changed', projectId]
+        ];
+
+        await onGit(gitExecutorOn(fs), () => watcher.watch('c1', ROOT, undefined, 'atlas'));
+        expect(await told()).toEqual(both('atlas'));
+        await onGit(gitExecutorOn(fs), () => watcher.watch('c1', ROOT, undefined, 'web'));
+        expect(await told()).toEqual(both('web'));
+        await onGit(gitExecutorOn(fs), () => watcher.watch('c1', ROOT));
+        expect(await told()).toEqual(both(undefined));
+    });
+
+    test('names no project for a folder of this machine whose git runs inside, since its path is one of the machine', async () => {
+        const inside = environment();
+        const fs = new MountedFs(inside, { id: projectKey('one'), life: 1, mounts: [{ host: ROOT, inside: ROOT }], title: 'Box' });
+        const { watcher, events, settle } = watcherOf();
+
+        await onGit(gitExecutorOn(fs), () => watcher.watch('c1', ROOT, undefined, 'atlas'));
+        inside.touch(`${ROOT}/a.ts`);
+        await settle();
+
+        expect(events.map((event) => event.event)).toEqual(['git.status', 'git.changed']);
+        expect(events.every((event) => !('projectId' in event.payload))).toBe(true);
     });
 
     test('tells its clients when the watch ended, and is not live until it could watch again', async () => {

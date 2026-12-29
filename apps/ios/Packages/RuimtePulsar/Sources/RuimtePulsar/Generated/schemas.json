@@ -50903,6 +50903,9 @@
           "environment",
           "instance"
         ]
+      },
+      "accountsCopied": {
+        "type": "boolean"
       }
     },
     "required": [
@@ -51127,6 +51130,9 @@
           "environment",
           "instance"
         ]
+      },
+      "accountsCopied": {
+        "type": "boolean"
       }
     },
     "required": [
@@ -51277,6 +51283,9 @@
           "environment",
           "instance"
         ]
+      },
+      "accountsCopied": {
+        "type": "boolean"
       }
     },
     "required": [
@@ -51549,6 +51558,9 @@
           "environment",
           "instance"
         ]
+      },
+      "accountsCopied": {
+        "type": "boolean"
       }
     },
     "required": [
@@ -51687,6 +51699,9 @@
           "environment",
           "instance"
         ]
+      },
+      "accountsCopied": {
+        "type": "boolean"
       }
     },
     "required": [
@@ -90425,6 +90440,10 @@
           "type": "string",
           "pattern": "^[0-9a-f]{40,64}$"
         }
+      },
+      "projectId": {
+        "type": "string",
+        "minLength": 1
       }
     },
     "required": [
@@ -114717,6 +114736,9 @@
           "environment",
           "instance"
         ]
+      },
+      "accountsCopied": {
+        "type": "boolean"
       }
     },
     "required": [
@@ -114821,6 +114843,9 @@
     "type": "object",
     "properties": {
       "cwd": {
+        "type": "string"
+      },
+      "projectId": {
         "type": "string"
       },
       "changedPaths": {
@@ -115090,6 +115115,9 @@
       "cwd": {
         "type": "string"
       },
+      "projectId": {
+        "type": "string"
+      },
       "status": {
         "type": "object",
         "properties": {
@@ -115232,6 +115260,9 @@
     "type": "object",
     "properties": {
       "repo": {
+        "type": "string"
+      },
+      "projectId": {
         "type": "string"
       }
     },

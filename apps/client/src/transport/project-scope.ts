@@ -1,4 +1,4 @@
-import { REQUEST_SCHEMAS, type FsChangedEvent, type RequestType } from '@ruimte/contracts';
+import { REQUEST_SCHEMAS, type FsChangedEvent, type GitChangedEvent, type GitStatusEvent, type GitWorktreesEvent, type RequestType } from '@ruimte/contracts';
 import { insideRootsOf, isInsideRoots } from '@/paths/project-platform';
 import { useProject } from '@/state/project';
 import type { ConnectionState } from '../transport-api/transport';
@@ -18,6 +18,10 @@ import { machineAnswers } from './features';
 
 // The fields a file or git request names its place by.
 const PATH_FIELDS = ['path', 'cwd', 'folder', 'repo'] as const;
+
+// The requests that name a place by its path alone: whole areas, and single ones of others.
+const SCOPED_AREAS = ['fs.', 'git.', 'archive.'] as const;
+const SCOPED_REQUESTS: ReadonlySet<RequestType> = new Set<RequestType>(['bytes.read', 'provenance.commits']);
 
 // Requests that name absolute folders in a `paths` list; elsewhere `paths` are relative to a `cwd`.
 const LISTED_PATHS: ReadonlySet<RequestType> = new Set<RequestType>(['git.identity', 'git.workingAgents']);
@@ -44,16 +48,25 @@ function insideProject(endpointId: string, connection: Pick<ConnectionState, 'fe
 }
 
 /*
- * Whether an `fs.changed` from a machine is about the files a window shows of it: a watch inside the open project's
- * environment carries that project's id, and one on the machine's own disk none, so two folders at the same path, one
- * inside and one on the machine, never wake each other's readers.
+ * Whether an event from a machine that names a path is about what a window shows of it: one from inside the open
+ * project's environment carries that project's id, and one of the machine's own disk none, so two folders at the same
+ * path, one inside and one on the machine, never wake each other's readers.
  */
-export function isOwnFsChange(endpointId: string, payload: Pick<FsChangedEvent, 'projectId'>): boolean {
+function isOwnEvent(endpointId: string, payload: { projectId?: string | undefined }): boolean {
     const { current, currentEndpointId } = useProject.getState();
     if (current !== null && current.location !== undefined && currentEndpointId === endpointId) {
         return payload.projectId === current.projectId;
     }
     return payload.projectId === undefined;
+}
+
+export function isOwnFsChange(endpointId: string, payload: Pick<FsChangedEvent, 'projectId'>): boolean {
+    return isOwnEvent(endpointId, payload);
+}
+
+/* The same for `git.status`, `git.changed` and `git.worktrees`. */
+export function isOwnGitEvent(endpointId: string, payload: Pick<GitStatusEvent | GitChangedEvent | GitWorktreesEvent, 'projectId'>): boolean {
+    return isOwnEvent(endpointId, payload);
 }
 
 function takesProjectId(type: RequestType): boolean {
@@ -80,7 +93,7 @@ export function insideProjectIdFor(endpointId: string, connection: Pick<Connecti
 
 /* The payload as it goes to the machine, with the open project's id when that lives inside an environment. */
 export function scopeRequest(endpointId: string, connection: Pick<ConnectionState, 'features'> | undefined, type: RequestType, payload: unknown): unknown {
-    if (!type.startsWith('fs.') && !type.startsWith('git.') && !type.startsWith('archive.') && type !== 'bytes.read') {
+    if (!SCOPED_AREAS.some((area) => type.startsWith(area)) && !SCOPED_REQUESTS.has(type)) {
         return payload;
     }
     if (payload === null || typeof payload !== 'object') {

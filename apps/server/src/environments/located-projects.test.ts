@@ -168,6 +168,36 @@ describe('a project that lives inside an instance', () => {
         }
     });
 
+    test('says that the accounts are inside as a copy, also of a stopped instance after a restart', async () => {
+        const root = await realpath(await mkdtemp(join(tmpdir(), 'ruimte-instance-copies-')));
+
+        try {
+            const options = { mountsPath: join(root, 'environment-mounts.json') };
+            const start = (as?: 'copy'): void => {
+                environments.dispose();
+                setUp(insideAnswers(), options);
+                const mounts = (target: EnvironmentTarget) =>
+                    Promise.resolve(target.shares.map((share) => ({ ...share, ...(as === undefined ? {} : { as }) })));
+
+                withProviders(provider(state, { mounts, network: () => Promise.resolve('host') }));
+                environments.useAgents({ clis: () => [], installLine: () => null, accountFolders: () => [{ kind: 'claude', folder: root }] });
+            };
+
+            start('copy');
+            expect(await environments.status('in1')).toMatchObject({ ready: true, accountsCopied: true });
+
+            state.value = 'stopped';
+            start('copy');
+            expect(await environments.status('in1')).toMatchObject({ state: 'stopped', accountsCopied: true });
+
+            state.value = 'running';
+            start();
+            expect((await environments.status('in1')).accountsCopied).toBeUndefined();
+        } finally {
+            await rm(root, { recursive: true, force: true });
+        }
+    });
+
     test('runs its processes inside at its own path, its exec client on the machine', async () => {
         expect(await environments.status('in1')).toMatchObject({ projectId: 'in1', environment: 'docker/container', ready: true, location });
         expect(targets.at(-1)).toMatchObject({ instance: 'box', folder: '/workspaces/app', projectId: 'in1' });

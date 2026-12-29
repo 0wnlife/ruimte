@@ -8325,27 +8325,32 @@ public enum GitOperationKind: String, CaseIterable, Codable, Sendable, Equatable
 
 public struct GitStatusEvent: Codable, Sendable, Equatable {
     public let `cwd`: String
+    public let `projectId`: String?
     public let `status`: GitStatus
 
-    public init(`cwd`: String, `status`: GitStatus) {
+    public init(`cwd`: String, `projectId`: String? = nil, `status`: GitStatus) {
         self.`cwd` = `cwd`
+        self.`projectId` = `projectId`
         self.`status` = `status`
     }
 
     public init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         `cwd` = try container.decode(String.self, forKey: .`cwd`)
+        `projectId` = try container.decodeIfPresent(String.self, forKey: .`projectId`)
         `status` = try container.decode(GitStatus.self, forKey: .`status`)
     }
 
     public func encode(to encoder: Encoder) throws {
         var container = encoder.container(keyedBy: CodingKeys.self)
         try container.encode(`cwd`, forKey: .`cwd`)
+        try container.encodeIfPresent(`projectId`, forKey: .`projectId`)
         try container.encode(`status`, forKey: .`status`)
     }
 
     private enum CodingKeys: String, CodingKey {
         case `cwd` = "cwd"
+        case `projectId` = "projectId"
         case `status` = "status"
     }
 }

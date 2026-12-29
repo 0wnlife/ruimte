@@ -214,10 +214,6 @@ export class GuestFs implements ProjectFs {
         return this.watches.watch(root, options, listener);
     }
 
-    connect(host: string, port: number, { timeoutMs }: { timeoutMs: number }): Promise<boolean> {
-        return this.link.call('connect', { host, port, timeoutMs }, RESULTS.accepted, { timeoutMs: timeoutMs + GUEST_OP_TIMEOUT_MS });
-    }
-
     run(argv: readonly string[], options: RunOptions): Promise<RunResult> {
         return this.runs.run(argv, options);
     }

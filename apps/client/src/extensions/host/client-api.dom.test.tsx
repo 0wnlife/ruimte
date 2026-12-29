@@ -464,7 +464,7 @@ describe('the client API', () => {
     function inEnvironment() {
         const machine = new FakeMachine();
         const { extension, api } = loaded({ 'environments.provide': 'Runs projects in a box' });
-        const status = { projectId: PROJECT.projectId, environment: 'acme.probe/box', state: 'running' as const, ready: true };
+        const status = { projectId: PROJECT.projectId, environment: 'acme.probe/box', state: 'running' as const, ready: true, accountsCopied: true };
 
         machine.answer('environment.status', () => status);
         machine.answer('environment.list', () => ({ environments: [], fitting: [] }));
@@ -486,6 +486,7 @@ describe('the client API', () => {
 
         expect(request?.title).toBe(`${action === 'rebuild' ? 'Rebuild' : 'Remove'} acme.probe/box?`);
         expect(request?.body).toStartWith(`Probe asks to ${action} it. The terminals and agents running inside end`);
+        expect(request?.body).toEndWith('Agents may also lose the conversations they keep inside.');
         expect(request?.danger).toBe(true);
 
         request?.answer(null);

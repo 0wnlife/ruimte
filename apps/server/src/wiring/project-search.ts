@@ -1,6 +1,7 @@
 import { join } from 'node:path';
 import { homeFolder } from '@ruimte/service/home';
 import { chatsLocatedIn, chatsOfViews, chatThreadsOf } from '../chat/project-search.ts';
+import { inFolder } from '../git/folder-place.ts';
 import { cachedRepos } from '../git/machine.ts';
 import { openerOf } from '../opener.ts';
 import { artifactSource } from '../search/artifact-source.ts';
@@ -59,7 +60,7 @@ export function projectSearch(
                     return project === null ? [] : (await cachedRepos(project)).repos;
                 },
                 chatsOf: async (cwd, hashes) => {
-                    const known = await language.origins.certainChats(cwd, hashes);
+                    const known = await inFolder(cwd, () => language.origins.certainChats(cwd, hashes));
 
                     return new Map([...known].map(([hash, chats]) => [hash, chats.map((chat) => index.titleFor(chat.chatId) || chat.title)]));
                 }

@@ -1661,6 +1661,7 @@
             "confirm": "Verwijderen",
             "failed": "De omgeving kon niet verwijderd worden."
         },
+        "conversations": "Agents kunnen ook de gesprekken kwijtraken die ze in de omgeving bewaren.",
         "clis": "Agent-CLI's binnen",
         "installed": "Geïnstalleerd",
         "install": "Installeren",

@@ -9,7 +9,7 @@
 - Provenance ends where git blame begins: a line HEAD holds unchanged is dropped, whoever wrote it. Never keep a run to show it next to a commit.
 - A run is a place, mapped through every change by line hashes, one id across its pieces. Replaced lines lose their run.
 - Only files inside the project folder count, and every request is held to that folder and `MachineHome`. A written path is compared on its real path and kept under the folder as the project was opened, since a CLI may report the real path of a project opened through a symlink. A write through a symlink in the project belongs to the file it leads to, and to nothing when that is outside. A worktree chat's files are not the project's.
-- For a project that lives inside an environment (`fsOf`) every read of a file, its checkout and its versions runs there: its files through the project's `ProjectFs`, git under `onGit` with that port, paths in POSIX. Only the records stay on the machine. A file counts as gone only when the guest says it is not there, never while the instance cannot answer, and an instance that is not ready notes nothing.
+- For a project that lives inside an environment (`gitOf`) every read of a file, its checkout and its versions runs there: its files through the project's `ProjectFs`, git under `onGit` with that port, paths in POSIX. Only the records stay on the machine. A file counts as gone only when the guest says it is not there, never while the instance cannot answer, and an instance that is not ready notes nothing.
 - Bounds: runs past 30 days, gone files and forgotten projects (`forget`) are dropped; 300 records per project, 500 runs per file; `before` up to 200 lines or 16 KB, left out above that, never cut.
 - Nothing here changes a file or schedules work on a clock.
 
@@ -18,9 +18,10 @@
 By Bas's choice the machine keeps a register from commit to chat and turn (December 27, 2026): `commit-register.ts`, one file per repository under `$RUIMTE_HOME/commit-chats`. The rule above stands beside it. The register holds hashes, chats and turns and never a line of code, and no commit gets a trailer or other attribution.
 
 - Three things write it (`commit-origins.ts`): a commit of the git panel, from the provenance of the staged files, read before the commit ends it; a worktree merge, from the `nodeId` in the worktree register; and a turn in which HEAD moved.
+- It is kept per place: a repository inside an environment has a file of its own beside one at the same path on the machine, and is asked about with `projectId` in `provenance.commits`. A folder bound to an environment keeps the machine's. Whoever calls `CommitOrigins` sets where git runs. A turn inside is not noted, since it has no checkpoint.
 - A commit of the panel and a merge wait for their note, so it is there before the worktree goes. A failure is logged and holds up neither.
 - A turn is certain of a commit only when the CLI reported a write to every file in it before it was made. Any other commit made in that checkout during the turn is possible, and more than one chat can be. What a pull, a fast-forward or a switch brought in is no turn's: the checkout's own reflog tells.
 - A certain chat takes the place of possible ones. A turn never adds to what the panel or a merge noted.
 - A rebase and an amend carry what was known to the new hash.
-- Bounds: 2000 commits per repository, the oldest noted first to go. The file of a repository that is gone is cleared 30 days after its last note, since a disk that is not attached looks the same.
+- Bounds: 2000 commits per repository, the oldest noted first to go. The file of a repository that is gone is cleared 30 days after its last note, since a disk that is not attached looks the same. That of a repository inside is never cleared, since the machine cannot see whether it is gone.
 - A node that is no chat, a terminal for one, is never named.

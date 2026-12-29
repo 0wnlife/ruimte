@@ -1,7 +1,6 @@
 import type { GitFoundCommit } from '@ruimte/contracts';
-import { nullUnlessInside } from '../disk/machine-start.ts';
 import { cachedRepos } from './repo-cache.ts';
-import { READ_ONLY_GIT, READ_TIMEOUT_MS, runGit, toplevel } from './run.ts';
+import { READ_ONLY_GIT, READ_TIMEOUT_MS, runGit, toplevel, whenGitFails } from './run.ts';
 
 // A partial clone would ask its remote for an object it lacks, and a chat full of hashes asks for many.
 const LOCAL_GIT = { ...READ_ONLY_GIT, GIT_NO_LAZY_FETCH: '1' };
@@ -43,7 +42,7 @@ async function commitsIn(cwd: string, asked: readonly string[]): Promise<Map<str
  * It reads what is on this disk alone and never a remote.
  */
 export async function findCommits(cwd: string, folder: string | undefined, hashes: readonly string[]): Promise<GitFoundCommit[]> {
-    const own = await toplevel(cwd).catch(nullUnlessInside);
+    const own = await toplevel(cwd).catch(whenGitFails(null));
     const repos = folder === undefined ? [] : (await cachedRepos(folder)).repos.map((repo) => repo.path);
     const found = new Map<string, GitFoundCommit>();
 

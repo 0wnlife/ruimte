@@ -26,7 +26,7 @@ type Roots = z.infer<typeof RootsSchema>;
  * `$RUIMTE_HOME/environment-worktrees.json`, so worktrees made earlier are found again after a restart: beside the folder
  * (`insideWorktreeRoot`) when the user processes run as may make it there or it already holds something, else under that
  * user's home inside, since a folder such as `/workspaces` is often the system's. A folder not decided yet goes beside
- * it. A person's own worktree folder inside (`Worktrees.rootsInside`) still wins over either.
+ * it.
  */
 export class InsideWorktreeRoots {
     private readonly store: JsonFileStore<Roots>;

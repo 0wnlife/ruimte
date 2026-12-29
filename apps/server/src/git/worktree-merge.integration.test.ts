@@ -180,6 +180,26 @@ describe('WorktreeMerge', () => {
         }
     );
 
+    test('a merge that is done is reported as one, also when nobody can tell whether an agent stands in the worktree', async () => {
+        const path = await lexer();
+        const phases: string[] = [];
+        // The first ask comes before the merge, the second before the removal.
+        agents.in = () => {
+            agents.asked += 1;
+            if (agents.asked > 1) {
+                throw new GitError('agent-working', 'an agent that cannot be placed');
+            }
+            return [];
+        };
+
+        const result = await merges.merge(payload(path, { remove: true }), (phase) => phases.push(phase));
+
+        expect(result).toMatchObject({ into: 'main', removed: false, kept: 'an agent that cannot be placed' });
+        expect(phases.at(-1)).toBe('done');
+        expect(await fileExists(join(repo, 'lexer.txt'))).toBe(true);
+        expect(await fileExists(path)).toBe(true);
+    });
+
     test('without remove the worktree stays, and uncommitted work without commitFirst is refused', async () => {
         const path = await lexer();
         await writeFile(join(path, 'loose.txt'), 'x\n');
