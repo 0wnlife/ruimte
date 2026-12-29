@@ -36,6 +36,22 @@ export function frameOfMember(member: MainCanvasMember): Rect {
     return shifted(frameOf(here ? contentOfCanvas(member.viewId) : null), member);
 }
 
+/*
+ * The frames of the canvases of the open project as they are now, for a change that is worked out in its turn: another
+ * project may be on screen by then. A canvas that is not among them gets the least one.
+ */
+export function framesNow(): (member: MainCanvasMember) => Rect {
+    const projectId = useProject.getState().current?.projectId;
+    const frames = new Map(
+        useDocument
+            .getState()
+            .views.filter(isCanvasView)
+            .map(({ id }) => [id, frameOf(contentOfCanvas(id))])
+    );
+
+    return (member) => shifted((member.projectId === projectId ? frames.get(member.viewId) : undefined) ?? frameOf(null), member);
+}
+
 /* What this window draws of a member: its canvas, or a card that says why not. */
 export type MemberStand = 'here' | 'elsewhere' | 'gone' | 'other-project';
 
