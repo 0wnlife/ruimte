@@ -1,4 +1,5 @@
-import type { EnvironmentInfo, EnvironmentStatus } from '@ruimte/contracts';
+import type { EnvironmentInfo, EnvironmentManageAction, EnvironmentStatus } from '@ruimte/contracts';
+import i18next from 'i18next';
 import { create } from 'zustand';
 import { dropEndpoint, endpointKey } from '@/state/keys';
 
@@ -8,17 +9,25 @@ import { dropEndpoint, endpointKey } from '@/state/keys';
  */
 interface EnvironmentsState {
     statuses: Record<string, EnvironmentStatus>;
+    // The environments each machine last listed, by endpoint id, for what each one's provider can do beyond start and stop.
+    listed: Record<string, EnvironmentInfo[]>;
     setStatus(endpointId: string, status: EnvironmentStatus): void;
+    setListed(endpointId: string, environments: EnvironmentInfo[]): void;
     forget(endpointId: string): void;
 }
 
 export const useEnvironments = create<EnvironmentsState>((set, get) => ({
     statuses: {},
+    listed: {},
     setStatus(endpointId, status) {
         set({ statuses: { ...get().statuses, [endpointKey(endpointId, status.projectId)]: status } });
     },
+    setListed(endpointId, environments) {
+        set({ listed: { ...get().listed, [endpointId]: environments } });
+    },
     forget(endpointId) {
-        set({ statuses: dropEndpoint(get().statuses, endpointId) });
+        const listed = Object.fromEntries(Object.entries(get().listed).filter(([id]) => id !== endpointId));
+        set({ statuses: dropEndpoint(get().statuses, endpointId), listed });
     }
 }));
 
@@ -26,32 +35,53 @@ export function environmentStatusOf(endpointId: string, projectId: string): Envi
     return useEnvironments.getState().statuses[endpointKey(endpointId, projectId)] ?? null;
 }
 
-export type EnvironmentAction = 'start' | 'stop' | 'restart';
+/* The name a person reads: the title its provider gave, or its id where the machine did not list it. */
+export function environmentTitle(endpointId: string, environment: string): string {
+    return useEnvironments.getState().listed[endpointId]?.find((each) => each.id === environment)?.title ?? environment;
+}
+
+/* What a rebuild or removal costs, for the question before it; `accountsCopied` as the machine said it of the environment. */
+export function manageWarning(action: EnvironmentManageAction, accountsCopied: boolean): string {
+    const lost = i18next.t(`shell:environment.${action}.description`);
+
+    return accountsCopied ? `${lost} ${i18next.t('shell:environment.conversations')}` : lost;
+}
+
+export type EnvironmentControlAction = 'start' | 'stop' | 'restart';
+export type EnvironmentAction = EnvironmentControlAction | EnvironmentManageAction;
+
+/* What the provider of an environment the machine listed can do beyond start and stop; nothing for one it did not list. */
+export function providedActions(endpointId: string, environment: string | null): ReadonlySet<EnvironmentManageAction> {
+    const info = environment === null ? undefined : useEnvironments.getState().listed[endpointId]?.find((each) => each.id === environment);
+    return new Set(info?.actions ?? []);
+}
 
 /*
  * What a person may ask of the environment now. Nothing while the project runs on the machine, and nothing
- * while it stops or a start of Ruimte's own runs, since the machine takes one ask at a time. An unknown state offers every way out.
+ * while it stops or a start of Ruimte's own runs, since the machine takes one ask at a time. An unknown state offers every
+ * way out. A rebuild or removal only where its provider has one (`provided`).
  */
-export function offeredActions(status: EnvironmentStatus | null): ReadonlySet<EnvironmentAction> {
+export function offeredActions(status: EnvironmentStatus | null, provided: ReadonlySet<EnvironmentManageAction> = new Set()): ReadonlySet<EnvironmentAction> {
     if (status === null || status.environment === null) {
         return new Set();
     }
     if (status.busy === true) {
         return new Set();
     }
+    const settled = (actions: EnvironmentAction[]): ReadonlySet<EnvironmentAction> => new Set([...actions, ...provided]);
     switch (status.state) {
         case 'stopped':
-            return new Set(['start']);
+            return settled(['start']);
         case 'starting':
             return new Set(['stop']);
         case 'running':
-            return new Set(['stop', 'restart']);
+            return settled(['stop', 'restart']);
         case 'stopping':
             return new Set();
         case 'failed':
-            return new Set(['start', 'restart']);
+            return settled(['start', 'restart']);
         case 'unknown':
-            return new Set(['start', 'stop', 'restart']);
+            return settled(['start', 'stop', 'restart']);
     }
 }
 

@@ -35,6 +35,7 @@ import {
     type ExtensionActionInput,
     type ExtensionActionName,
     type ExtensionActionOutput,
+    type EnvironmentStatus,
     type ExtensionDatabaseValue,
     type ExtensionErrorCode,
     type ExtensionManifest,
@@ -54,6 +55,8 @@ import { clipboardTypesMissing, NO_CLIPBOARD, writeClipboardItem } from '@/clipb
 import { folderWatches } from '@/controllers/fs-watch';
 import { databaseConnections } from '@/database/connections';
 import { desktop, type DesktopBridge } from '@/desktop/bridge';
+import { receiveStatus } from '@/environments/actions';
+import { environmentTitle, manageWarning, useEnvironments } from '@/environments/state';
 import { runAction, trackRun, useActionRuns } from '@/extensions/action-runs';
 import { assertShortcut } from '@/extensions/action-shortcuts';
 import { useAgentOf, useSubagentsOf } from '@/extensions/agent-hooks';
@@ -877,6 +880,28 @@ function grantsSettingsSection(extension: LoadedExtension): boolean {
     return extension.builtIn === true;
 }
 
+const ENVIRONMENT_CONTROLS: ReadonlySet<string> = new Set(['start', 'stop', 'restart', 'rebuild', 'remove']);
+
+/* An environment's status as an extension reads it, without the project it is of: that is always the one in front. */
+function environmentViewOf({ environment, state, ready, detail, clis, install, accountsCopied }: EnvironmentStatus): PublicClient.EnvironmentView {
+    return {
+        environment,
+        state,
+        ready,
+        ...(detail === undefined ? {} : { detail }),
+        ...(clis === undefined ? {} : { clis }),
+        ...(install === undefined ? {} : { install }),
+        ...(accountsCopied === undefined ? {} : { accountsCopied })
+    };
+}
+
+/* Environments are newer than 0.18.0, so an older machine is never asked. */
+function assertEnvironments(link: Transport, request: 'environment.status' | 'environment.manage' | 'environment.install'): void {
+    if (!machineAnswers(link.connection, request)) {
+        throw new Refused('unavailable', 'This machine cannot run a project in an environment');
+    }
+}
+
 const ARRANGE_GAP = 40;
 const NEW_NODE_SIZE = { width: 420, height: 300 };
 
@@ -885,7 +910,10 @@ function hasPermission(extension: LoadedExtension, permission: string): boolean 
 }
 
 /* A hook has no Result to answer, so a missing permission fails the surface that draws it. */
-function hookPermission(extension: LoadedExtension, hook: 'useAgents' | 'useAgent' | 'useSubagents' | 'useUsageLimits' | 'Chat'): void {
+function hookPermission(
+    extension: LoadedExtension,
+    hook: 'useAgents' | 'useAgent' | 'useSubagents' | 'useUsageLimits' | 'Chat' | 'environments.useStatus'
+): void {
     const permission = extensionCallPermission(hook);
 
     if (permission !== null && !hasPermission(extension, permission)) {
@@ -1257,6 +1285,30 @@ export function clientApiFor(extension: LoadedExtension, live: () => boolean = (
                     })
             ])
         ) as MachineCalls<Name>;
+    /* How the environment of the project in front is; refuses another extension's, which only a person moves it away from. */
+    const bindingInFront = async (scope: CallScope, projectId: string): Promise<EnvironmentStatus> => {
+        assertEnvironments(scope.link, 'environment.status');
+
+        const status = await scope.link.request('environment.status', { projectId });
+
+        stillOn(scope)();
+
+        if (status.environment !== null && !status.environment.startsWith(`${id}/`)) {
+            throw new Refused('refused', `The project in front runs in ${status.environment}, an environment of another extension`);
+        }
+
+        return status;
+    };
+    /* As `bindingInFront`, and refuses a project on the machine too, which has nothing of this extension's to drive. */
+    const ownEnvironment = async (scope: CallScope, projectId: string): Promise<{ environment: string; accountsCopied: boolean }> => {
+        const { environment, accountsCopied = false } = await bindingInFront(scope, projectId);
+
+        if (environment === null) {
+            throw new Refused('refused', 'The project in front runs on the machine, in no environment of this extension');
+        }
+
+        return { environment, accountsCopied };
+    };
     /* A slot names its icon by a word; what a host draws is the icon itself. */
     const slotsOf = (slots: PublicSlots): SlotEntry['slots'] =>
         Object.fromEntries(
@@ -2306,6 +2358,112 @@ export function clientApiFor(extension: LoadedExtension, live: () => boolean = (
             send: (chatId: string, text: string) =>
                 settle('chats.send', async () => {
                     await callScope().link.request('chat.send', { chatId, text });
+                })
+        },
+        environments: {
+            useStatus(): PublicClient.EnvironmentView | null {
+                hookPermission(useExtension(), 'environments.useStatus');
+
+                const { transport, endpointId } = useFocusedMachine();
+                const projectId = useProject((state) => state.current?.projectId ?? null);
+                const status = useEnvironments((state) => (projectId === null ? undefined : state.statuses[endpointKey(endpointId, projectId)]));
+
+                useEffect(() => {
+                    if (projectId === null || !machineAnswers(transport.connection, 'environment.status')) {
+                        return;
+                    }
+
+                    let current = true;
+                    // The same store Run, Environment reads, so the menu and the extension never disagree.
+                    const take = (next: EnvironmentStatus): void => {
+                        if (current && next.projectId === projectId) {
+                            receiveStatus(endpointId, next);
+                        }
+                    };
+
+                    void fireAndForget('environment.status', transport.request('environment.status', { projectId }).then(take));
+
+                    const stop = transport.on('environment.changed', take);
+
+                    return () => {
+                        current = false;
+                        stop();
+                    };
+                }, [transport, endpointId, projectId]);
+
+                return status === undefined ? null : environmentViewOf(status);
+            },
+            bind: (environment: string | null) =>
+                settle('environments.bind', async () => {
+                    if (environment !== null && typeof environment !== 'string') {
+                        throw new TypeError('environments.bind: the id of an environment, or null');
+                    }
+
+                    const scope = callScope();
+                    const projectId = currentProjectId();
+
+                    // An id is this extension's own; one with a slash would name another extension's environment.
+                    if (environment !== null && (environment === '' || environment.includes('/'))) {
+                        throw new Refused('not-found', `${extension.manifest.name} defines no environment ${environment}`);
+                    }
+
+                    await bindingInFront(scope, projectId);
+
+                    const status = await scope.link.request('environment.bind', {
+                        projectId,
+                        environment: environment === null ? null : `${id}/${environment}`
+                    });
+
+                    receiveStatus(scope.endpointId, status);
+                }),
+            control: (action: 'start' | 'stop' | 'restart' | 'rebuild' | 'remove') =>
+                settle('environments.control', async () => {
+                    if (!ENVIRONMENT_CONTROLS.has(action)) {
+                        throw new TypeError(`environments.control: ${String(action)} is none of start, stop, restart, rebuild and remove`);
+                    }
+
+                    const scope = callScope();
+                    const projectId = currentProjectId();
+
+                    const { environment, accountsCopied } = await ownEnvironment(scope, projectId);
+
+                    if (action === 'rebuild' || action === 'remove') {
+                        assertEnvironments(scope.link, 'environment.manage');
+
+                        const asked = await askHost({
+                            title: i18next.t(`shell:environment.${action}.title`, { environment: environmentTitle(scope.endpointId, environment) }),
+                            body: i18next.t(`shell:extensions.manageEnvironment.${action}`, {
+                                extension: extension.manifest.name,
+                                lost: manageWarning(action, accountsCopied)
+                            }),
+                            danger: true
+                        });
+
+                        // The question may have stood for a while; a yes for a project or load that went counts for nothing.
+                        stillOn(scope)();
+
+                        if (asked === null) {
+                            throw new Refused('refused', 'The person kept the environment as it is');
+                        }
+
+                        receiveStatus(scope.endpointId, await scope.link.request('environment.manage', { projectId, environment, action }));
+                    } else {
+                        receiveStatus(scope.endpointId, await scope.link.request('environment.control', { projectId, action }));
+                    }
+                }),
+            install: (kind: string) =>
+                settle('environments.install', async () => {
+                    if (typeof kind !== 'string' || kind === '') {
+                        throw new TypeError('environments.install: the kind of an agent CLI, such as claude');
+                    }
+
+                    const scope = callScope();
+                    const projectId = currentProjectId();
+
+                    const { environment } = await ownEnvironment(scope, projectId);
+
+                    assertEnvironments(scope.link, 'environment.install');
+                    receiveStatus(scope.endpointId, await scope.link.request('environment.install', { projectId, environment, kind }));
                 })
         },
         views: {

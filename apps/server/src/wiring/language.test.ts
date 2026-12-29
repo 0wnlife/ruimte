@@ -18,6 +18,7 @@ const STOPPED: EnvironmentProvider = {
     title: 'Box',
     description: '',
     joinsArguments: false,
+    actions: [],
     network: () => Promise.resolve('host'),
     detect: () => Promise.resolve(true),
     status: () => Promise.resolve({ state: 'stopped' }),

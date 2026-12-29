@@ -270,28 +270,30 @@ describe('ExtensionHost', () => {
         expect(heard).toHaveLength(2);
     });
 
-    test('the machine asks an environment with the shares it chose', async () => {
+    test('an environment lists the rebuild and removal it defines, and the machine asks them with the shares it chose', async () => {
         const hosted = hostWith({ permissions: { 'environments.provide': 'Runs projects in a box' } });
         const child = await runningChild(hosted, (ready) => {
-            ready.say({ type: 'environment', name: 'box', title: 'Box', description: '', network: 'isolated', joinsArguments: false });
+            ready.say({ type: 'environment', name: 'box', title: 'Box', description: '', network: 'isolated', joinsArguments: false, actions: ['remove'] });
+            ready.say({ type: 'environment', name: 'plain', title: 'Plain', description: '', network: 'isolated', joinsArguments: false });
         });
 
-        await until(() => hosted.host.environments().length === 1);
+        await until(() => hosted.host.environments().length === 2);
 
-        const [box] = hosted.host.environments();
+        const [box, plain] = hosted.host.environments();
 
-        expect(box).toMatchObject({ id: 'acme.builds/box' });
+        expect(box).toMatchObject({ id: 'acme.builds/box', actions: ['remove'] });
+        expect(plain).toMatchObject({ id: 'acme.builds/plain', actions: [] });
 
         const share = { host: 'C:\\Users\\bas\\claude', inside: '/ruimte/accounts/claude-0123456789ab' };
-        const stopping = box!.control({ projectId: 'p1', folder: '/work/app', shares: [share] }, 'stop');
+        const removal = box!.control({ projectId: 'p1', folder: '/work/app', shares: [share] }, 'remove');
 
         await until(() => child.told.some((message) => message.type === 'environment'));
 
         const asked = child.told.find((message) => message.type === 'environment') as unknown as { id: number; method: string; args: unknown[] };
 
-        expect(asked).toMatchObject({ method: 'stop', args: [{ project: { id: 'p1' }, folder: '/work/app', shares: [share] }] });
+        expect(asked).toMatchObject({ method: 'remove', args: [{ project: { id: 'p1' }, folder: '/work/app', shares: [share] }] });
         child.say({ type: 'result', id: asked.id });
-        await stopping;
+        await removal;
     });
 
     test('a mount says how it is there in a word this machine knows, and any other word says nothing', async () => {

@@ -1008,6 +1008,8 @@
             "environmentStart": "Environment: Start",
             "environmentStop": "Environment: Stop",
             "environmentRestart": "Environment: Restart",
+            "environmentRebuild": "Environment: Rebuild…",
+            "environmentRemove": "Environment: Remove…",
             "captureRecord": "Take a screenshot or recording of Ruimte",
             "captureScreenshot": "Take a screenshot of Ruimte",
             "captureStop": "Stop recording"
@@ -1417,6 +1419,8 @@
         "environmentStart": "Start Environment",
         "environmentStop": "Stop Environment",
         "environmentRestart": "Restart Environment",
+        "environmentRebuild": "Rebuild Environment…",
+        "environmentRemove": "Remove Environment…",
         "captureRecord": "Screenshot or Recording…",
         "captureScreenshot": "Take Screenshot…",
         "captureStop": "Stop Recording"
@@ -1615,6 +1619,10 @@
             "body_one": "{{extension}} asks to remove it.",
             "body_other": "{{extension}} asks to remove them."
         },
+        "manageEnvironment": {
+            "rebuild": "{{extension}} asks to rebuild it. {{lost}}",
+            "remove": "{{extension}} asks to remove it. {{lost}}"
+        },
         "stopRun": "Stop {{title}}"
     },
     "environment": {
@@ -1635,7 +1643,26 @@
             "start": "The environment could not start",
             "stop": "The environment could not stop",
             "restart": "The environment could not restart"
-        }
+        },
+        "rebuild": {
+            "title": "Rebuild {{environment}}?",
+            "description": "The terminals and agents running inside end, and everything inside the environment goes, such as installed tools and files outside the project folder. The environment is then built again from its configuration. The project folder stays.",
+            "confirm": "Rebuild",
+            "failed": "The environment could not be rebuilt."
+        },
+        "remove": {
+            "title": "Remove {{environment}}?",
+            "description": "The terminals and agents running inside end, and everything inside the environment goes, such as installed tools and files outside the project folder. The project folder and the environment's configuration stay, so a start creates it again.",
+            "confirm": "Remove",
+            "failed": "The environment could not be removed."
+        },
+        "conversations": "Agents may also lose the conversations they keep inside.",
+        "clis": "Agent CLIs inside",
+        "installed": "Installed",
+        "install": "Install",
+        "installing": "Installing…",
+        "installInImage": "Not installed. Add it to the image.",
+        "installFailed": "{{cli}} could not be installed"
     },
     "capture": {
         "rail": {

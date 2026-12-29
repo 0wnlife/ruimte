@@ -328,6 +328,13 @@ clientContract(async (permissions, seed = {}) => {
 
         return {};
     });
+    // The environment the machine says the project is bound to, which it binds and drives as it is asked.
+    const environment = { projectId: SEED.project.id, ...(seed.environment ?? { environment: null, state: 'stopped' as const, ready: false }) };
+    answer('environment.status', () => environment);
+    answer('environment.bind', ({ environment: bound }) => ({ ...environment, environment: bound }));
+    answer('environment.control', () => ({ ...environment, state: 'starting', ready: false }));
+    answer('environment.manage', () => ({ ...environment, state: 'starting', ready: false }));
+    answer('environment.install', ({ kind }) => ({ ...environment, install: { kind, state: 'installing' } }));
     disconnect = connectFakeMachine(machine);
     // A person says yes to what the extension asks, as a test host answers by default.
     stopAnswering?.();

@@ -325,7 +325,7 @@ export class TestHost {
         }
     }
 
-    hookPermission(hook: 'useAgents' | 'useAgent' | 'useSubagents' | 'useUsageLimits' | 'Chat' | 'FileDocument'): void {
+    hookPermission(hook: 'useAgents' | 'useAgent' | 'useSubagents' | 'useUsageLimits' | 'Chat' | 'FileDocument' | 'environments.useStatus'): void {
         const permission = extensionCallPermission(hook);
 
         if (permission !== null && !this.permissions.has(permission)) {
@@ -392,6 +392,32 @@ export class TestHost {
         }
 
         throw new TestRefusal('unavailable', `Nothing answers ${path} in this test. Give it under answers`);
+    }
+
+    /*
+     * The environment of the project in front, null on the machine, refused as the client host refuses another
+     * extension's. What the machine says the binding is stands in as `answers['environments.status']`.
+     */
+    bindingInFront(): string | null {
+        this.projectId();
+
+        const environment = this.answers['environments.status']?.environment ?? null;
+
+        if (environment !== null && !environment.startsWith(`${this.id}/`)) {
+            throw new TestRefusal('refused', `The project in front runs in ${environment}, an environment of another extension`);
+        }
+
+        return environment;
+    }
+
+    ownEnvironment(): string {
+        const environment = this.bindingInFront();
+
+        if (environment === null) {
+            throw new TestRefusal('refused', 'The project in front runs on the machine, in no environment of this extension');
+        }
+
+        return environment;
     }
 
     projectId(): string {

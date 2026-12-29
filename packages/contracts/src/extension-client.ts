@@ -76,6 +76,11 @@ export const EXTENSION_CLIENT_PERMISSIONS: Readonly<Record<string, string>> = {
     // It opens the chat when it is not running, so it starts an agent as `agents.start` does.
     Chat: 'agents.start',
     FileDocument: 'files.read',
+    // Only the provider of an environment drives it; the calls refuse an environment of another extension.
+    'environments.useStatus': 'environments.provide',
+    'environments.bind': 'environments.provide',
+    'environments.control': 'environments.provide',
+    'environments.install': 'environments.provide',
     ...Object.fromEntries(Object.entries(EXTENSION_ACTIONS).map(([action, permission]) => [extensionActionCall(action), permission]))
 };
 

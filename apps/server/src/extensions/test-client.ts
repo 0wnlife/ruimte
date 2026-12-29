@@ -196,6 +196,16 @@ function removeBody(count: number, name: string): string {
     return count === 1 ? `${name} asks to remove it.` : `${name} asks to remove them.`;
 }
 
+function manageBody(action: 'rebuild' | 'remove', name: string, accountsCopied: boolean): string {
+    const conversations = accountsCopied ? ' Agents may also lose the conversations they keep inside.' : '';
+    const lost =
+        'The terminals and agents running inside end, and everything inside the environment goes, such as installed tools and files outside the project folder.';
+
+    return action === 'rebuild'
+        ? `${name} asks to rebuild it. ${lost} The environment is then built again from its configuration. The project folder stays.${conversations}`
+        : `${name} asks to remove it. ${lost} The project folder and the environment's configuration stay, so a start creates it again.${conversations}`;
+}
+
 /* A method of `server/` answers as `useServer` reads it: the value as JSON, `failed` for a throw, `not-found` for none. */
 async function serverCall(host: TestHost, method: string, args: unknown[]): Promise<Result<unknown>> {
     const server = host.answers.server;
@@ -1117,6 +1127,57 @@ export function clientApi(host: TestHost) {
             send: (chatId: string, text: string) =>
                 host.settle('chats.send', [chatId, text], async () => {
                     await host.scripted<void>('chats.send', [chatId, text]);
+                })
+        },
+        environments: {
+            useStatus(): PublicClient.EnvironmentView | null {
+                host.hookPermission('environments.useStatus');
+
+                return host.project === null ? null : (host.answers['environments.status'] ?? null);
+            },
+            bind: (environment: string | null) =>
+                host.settle('environments.bind', [environment], async () => {
+                    if (environment !== null && typeof environment !== 'string') {
+                        throw new TypeError('environments.bind: the id of an environment, or null');
+                    }
+
+                    host.projectId();
+
+                    if (environment !== null && (environment === '' || environment.includes('/'))) {
+                        throw new TestRefusal('not-found', `${host.name} defines no environment ${environment}`);
+                    }
+
+                    host.bindingInFront();
+                    await host.scripted<void>('environments.bind', [environment]);
+                }),
+            control: (action: 'start' | 'stop' | 'restart' | 'rebuild' | 'remove') =>
+                host.settle('environments.control', [action], async () => {
+                    if (!['start', 'stop', 'restart', 'rebuild', 'remove'].includes(action)) {
+                        throw new TypeError(`environments.control: ${String(action)} is none of start, stop, restart, rebuild and remove`);
+                    }
+
+                    const environment = host.ownEnvironment();
+
+                    // A person confirms what discards everything inside, as from Run, Environment.
+                    if (action === 'rebuild' || action === 'remove') {
+                        const title = `${action === 'rebuild' ? 'Rebuild' : 'Remove'} ${environment}?`;
+                        const body = manageBody(action, host.name, host.answers['environments.status']?.accountsCopied === true);
+
+                        if (!host.ask('confirm', title, ask(host.answers.confirm, { title, body }, true), body)) {
+                            throw new TestRefusal('refused', 'The person kept the environment as it is');
+                        }
+                    }
+
+                    await host.scripted<void>('environments.control', [action]);
+                }),
+            install: (kind: string) =>
+                host.settle('environments.install', [kind], async () => {
+                    if (typeof kind !== 'string' || kind === '') {
+                        throw new TypeError('environments.install: the kind of an agent CLI, such as claude');
+                    }
+
+                    host.ownEnvironment();
+                    await host.scripted<void>('environments.install', [kind]);
                 })
         },
         views: {

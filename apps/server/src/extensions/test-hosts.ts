@@ -197,7 +197,11 @@ const ANSWERS = Object.keys({
     'database.query': true,
     'context.read': true,
     'machine.run': true,
-    'usage.limits': true
+    'usage.limits': true,
+    'environments.status': true,
+    'environments.bind': true,
+    'environments.control': true,
+    'environments.install': true
 } satisfies Record<keyof PublicTesting.TestHostAnswers, true>);
 
 /* A key the test host would never read fails the test at once, rather than leave it on answers nobody gave. */

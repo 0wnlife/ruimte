@@ -99,6 +99,11 @@ clientContract(async (permissions, seed = {}) => {
         ...(seed.providers === undefined ? {} : { providers: seed.providers }),
         answers: {
             ...(seed.server === undefined ? {} : { server: seed.server }),
+            // The machine binds and drives an environment as it is asked; the refusals are the host's own.
+            'environments.status': seed.environment ?? null,
+            'environments.bind': () => undefined,
+            'environments.control': () => undefined,
+            'environments.install': () => undefined,
             ...(seed.dialogs === undefined ? {} : { saveFile: seed.dialogs.save, pickFile: seed.dialogs.pick }),
             ...(seed.printer === undefined && seed.htmlDocument === undefined ? {} : { render: printerOf(seed.printer, seed.htmlDocument) }),
             ...(seed.printer === undefined ? {} : { print: dialogOf(seed.printer) }),
@@ -225,4 +230,24 @@ describe('a test host', () => {
         await server.call('keep', 'count', 5);
         await screen.until(() => screen.text() === 'count 5');
     });
+});
+
+test('a person who keeps their environment ends a rebuild and a removal before the machine is asked', async () => {
+    const asked: string[] = [];
+    const host = await createTestHost({
+        manifest: { permissions: { 'environments.provide': 'Runs projects in a box' } },
+        answers: {
+            confirm: false,
+            'environments.status': { environment: 'poc.contract/box', state: 'running', ready: true },
+            'environments.control': (action) => {
+                asked.push(action);
+            }
+        }
+    });
+
+    expect(await client.environments.control('rebuild')).toMatchObject({ ok: false, error: { code: 'refused' } });
+    expect(await client.environments.control('remove')).toMatchObject({ ok: false, error: { code: 'refused' } });
+    expect(await client.environments.control('stop')).toMatchObject({ ok: true });
+    expect(asked).toEqual(['stop']);
+    expect(host.dialogs.map((dialog) => dialog.title)).toEqual(['Rebuild poc.contract/box?', 'Remove poc.contract/box?']);
 });

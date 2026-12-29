@@ -1,4 +1,4 @@
-import { environmentProject, isFailedToast, machineHasEnvironments, receiveStatus } from '@/environments/actions';
+import { environmentProject, isFailedToast, machineHasEnvironments, receiveStatus, refreshListed } from '@/environments/actions';
 import { useEnvironments } from '@/environments/state';
 import { endpointKey } from '@/state/keys';
 import { defaultProjectStore } from '@/state/project';
@@ -15,7 +15,11 @@ function readStatus(endpointId: string, projectId: string): void {
         'environment.status',
         transportFor(endpointId)
             ?.request('environment.status', { projectId })
-            .then((status) => receiveStatus(endpointId, status))
+            .then((status) => {
+                receiveStatus(endpointId, status);
+                // A fresh look also asks what its provider can do now: the extension may have changed since.
+                refreshListed({ endpointId, projectId }, status.environment, true);
+            })
     );
 }
 

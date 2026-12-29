@@ -6,6 +6,7 @@ import { ToolRefusal } from '@adecore/agents/context';
 import { isNotFound } from '@adecore/utils/errors';
 import {
     ANSWER_TIMEOUT_MS,
+    type EnvironmentManageAction,
     EnvironmentStateSchema,
     EXTENSION_API_VERSION,
     type ExtensionActionName,
@@ -58,7 +59,12 @@ const ProtocolMessageSchema = z.discriminatedUnion('type', [
         title: z.string().min(1).max(256),
         description: z.string().max(2000),
         network: z.enum(['isolated', 'host', 'ask']),
-        joinsArguments: z.boolean()
+        joinsArguments: z.boolean(),
+        // Which of `rebuild` and `remove` the definition has.
+        actions: z
+            .array(z.enum(['rebuild', 'remove']))
+            .max(2)
+            .optional()
     }),
     z.object({ type: z.literal('ready') }),
     z.object({ type: z.literal('subscribe'), name: z.string() }),
@@ -209,6 +215,7 @@ interface EnvironmentDefinition {
     // `ask`: the extension decides it per project, through a call of its own.
     network: 'isolated' | 'host' | 'ask';
     joinsArguments: boolean;
+    actions: readonly EnvironmentManageAction[];
 }
 
 /*
@@ -955,7 +962,8 @@ export class ExtensionHost implements EnvironmentProviders {
                     title: message.title,
                     description: message.description,
                     network: message.network,
-                    joinsArguments: message.joinsArguments
+                    joinsArguments: message.joinsArguments,
+                    actions: [...new Set(message.actions ?? [])]
                 });
                 this.environmentsChanged();
             }

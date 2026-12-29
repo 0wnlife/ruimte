@@ -84,6 +84,10 @@ var EXTENSION_CLIENT_PERMISSIONS = {
   useUsageLimits: "usage.read",
   Chat: "agents.start",
   FileDocument: "files.read",
+  "environments.useStatus": "environments.provide",
+  "environments.bind": "environments.provide",
+  "environments.control": "environments.provide",
+  "environments.install": "environments.provide",
   ...Object.fromEntries(Object.entries(EXTENSION_ACTIONS).map(([action, permission]) => [extensionActionCall(action), permission]))
 };
 var EXTENSION_FILE_MAX_BYTES = 32 * 1024 * 1024;
@@ -120,6 +124,16 @@ async function runEnvironmentMethod(environment, method, args) {
       return await environment.start(target);
     case "stop":
       return await environment.stop(target);
+    case "rebuild":
+      if (environment.rebuild === undefined) {
+        throw new MissingHandler(`${environment.id} has no rebuild`);
+      }
+      return await environment.rebuild(target);
+    case "remove":
+      if (environment.remove === undefined) {
+        throw new MissingHandler(`${environment.id} has no remove`);
+      }
+      return await environment.remove(target);
     case "restart":
       if (environment.restart !== undefined) {
         return await environment.restart(target);
@@ -232,7 +246,8 @@ function createServerApi(options) {
         title: environment.title,
         description: environment.description ?? "",
         network: typeof environment.network === "function" ? "ask" : environment.network ?? "isolated",
-        joinsArguments: environment.joinsArguments === true
+        joinsArguments: environment.joinsArguments === true,
+        actions: [...environment.rebuild === undefined ? [] : ["rebuild"], ...environment.remove === undefined ? [] : ["remove"]]
       });
     },
     schedule(task) {

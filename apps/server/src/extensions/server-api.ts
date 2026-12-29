@@ -28,6 +28,7 @@ export type ServerMessage =
           description: string;
           network: 'isolated' | 'host' | 'ask';
           joinsArguments: boolean;
+          actions: ('rebuild' | 'remove')[];
       }
     | { type: 'subscribe'; name: string }
     | { type: 'emit'; name: string; payload: unknown };
@@ -77,6 +78,18 @@ async function runEnvironmentMethod(environment: EnvironmentDefinition, method: 
             return await environment.start(target);
         case 'stop':
             return await environment.stop(target);
+        case 'rebuild':
+            if (environment.rebuild === undefined) {
+                throw new MissingHandler(`${environment.id} has no rebuild`);
+            }
+
+            return await environment.rebuild(target);
+        case 'remove':
+            if (environment.remove === undefined) {
+                throw new MissingHandler(`${environment.id} has no remove`);
+            }
+
+            return await environment.remove(target);
         case 'restart':
             if (environment.restart !== undefined) {
                 return await environment.restart(target);
@@ -218,7 +231,9 @@ export function createServerApi(options: ServerApiOptions): ServerCore {
                 title: environment.title,
                 description: environment.description ?? '',
                 network: typeof environment.network === 'function' ? 'ask' : (environment.network ?? 'isolated'),
-                joinsArguments: environment.joinsArguments === true
+                joinsArguments: environment.joinsArguments === true,
+                // Only what it defines, so the machine never offers a person an action that would answer `not-found`.
+                actions: [...(environment.rebuild === undefined ? [] : ['rebuild' as const]), ...(environment.remove === undefined ? [] : ['remove' as const])]
             });
         },
         schedule(task: { id: string; every: string; run(): unknown }): void {

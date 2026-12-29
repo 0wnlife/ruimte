@@ -6,6 +6,7 @@ import { provideInsideFolders } from '../disk/machine-start.ts';
 import { Environments } from '../environments/environments.ts';
 import type { EnvironmentAgents, EnvironmentProviders } from '../environments/provider.ts';
 import type { ChatPlaces } from '../providers/chat-places.ts';
+import { installLineInside } from '../providers/install-line.ts';
 import { withRuimteMcp } from '../ruimte-mcp.ts';
 import type { DaemonBundles } from './bundles.ts';
 import type { Later } from './later.ts';
@@ -76,11 +77,11 @@ function whileWiring<Value>(read: () => Value, before: Value): Value {
 }
 
 /*
- * The CLIs and accounts an environment signs in with, read from the providers and their accounts at every
- * use, so an account added since counts at the next start: each
- * CLI's executable and the folders Ruimte keeps each account's sign-in in.
+ * The CLIs and accounts an environment signs in and installs from, read from the providers and their accounts at every
+ * use, so an account added since counts at the next start: each CLI's install line inside (`installLineInside`) and the
+ * folders Ruimte keeps each account's sign-in in.
  */
-export function environmentAgents({ providers, accounts }: Pick<ProvidersBundle, 'providers' | 'accounts'>): EnvironmentAgents {
+export function environmentAgents({ providers, accounts, versions }: Pick<ProvidersBundle, 'providers' | 'accounts' | 'versions'>): EnvironmentAgents {
     const kinds = Object.keys(CLI_EXECUTABLES) as (keyof typeof CLI_EXECUTABLES)[];
 
     return {
@@ -96,6 +97,11 @@ export function environmentAgents({ providers, accounts }: Pick<ProvidersBundle,
                     home: provider.home === undefined ? null : { env: provider.home.env, folder, loginEnv: provider.home.loginEnv }
                 };
             }),
+        installLine: (asked) => {
+            const kind = kinds.find((known) => known === asked);
+
+            return kind === undefined ? null : installLineInside(providers.get(kind).install?.commands, () => versions.npmPackageOf(kind));
+        },
         accountFolders: () => {
             const folders: { kind: string; folder: string }[] = [];
 

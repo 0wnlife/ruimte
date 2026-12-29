@@ -3,7 +3,7 @@ import type { Area } from '../area.ts';
 import { bestEffort } from '../best-effort.ts';
 import { ClientSinks } from '../client-sinks.ts';
 import type { Environments } from '../environments/environments.ts';
-import { controlState, type EnvironmentAction, type EnvironmentStatus, type EnvironmentTarget } from '../environments/provider.ts';
+import type { EnvironmentAction, EnvironmentStatus, EnvironmentTarget } from '../environments/provider.ts';
 import { errorText } from '../error-text.ts';
 
 interface EnvironmentDeps {
@@ -56,20 +56,57 @@ export function environmentArea({ environments, folderOf, holdersOf }: Environme
                 },
                 { owner: true }
             );
-            dispatcher.register('environment.control', controlOf, { owner: true });
+            dispatcher.register('environment.control', ({ projectId, action }) => controlOf(boundOf(projectId), projectId, action), { owner: true });
+            // Only the owner, as a control: a rebuild or a removal discards what is inside.
+            dispatcher.register(
+                'environment.manage',
+                ({ projectId, environment, action }) => {
+                    const bound = boundOf(projectId);
+
+                    assertSame(bound, environment);
+
+                    return controlOf(bound, projectId, action);
+                },
+                { owner: true }
+            );
+            // Only the owner: it runs an installer from the network inside, as the user programs run as there.
+            dispatcher.register(
+                'environment.install',
+                ({ projectId, environment, kind }) => {
+                    assertSame(boundOf(projectId), environment);
+
+                    return environments.install(projectId, kind);
+                },
+                { owner: true }
+            );
         },
         stop: [{ phase: 'halt', label: 'Ending the relays into environments', run: () => environments.dispose() }]
     };
 
-    function controlOf({ projectId, action }: { projectId: string; action: EnvironmentAction }): EnvironmentStatus {
+    function boundOf(projectId: string): string {
         const environment = environments.bindingOf(targetOf(projectId).projectId);
 
         if (environment === null) {
-            throw new CodedError('environment-not-bound', 'This project runs on the machine, with no environment to start or stop');
+            throw new CodedError('environment-not-bound', 'This project runs on the machine, in no environment');
         }
+
+        return environment;
+    }
+
+    // Another client may have bound the project elsewhere while the person read the question.
+    function assertSame(bound: string, asked: string): void {
+        if (bound !== asked) {
+            throw new CodedError('environment-changed', `This project runs in ${bound} now, no longer in ${asked}`);
+        }
+    }
+
+    function controlOf(environment: string, projectId: string, action: EnvironmentAction): EnvironmentStatus {
         // Answered here, since the request answers before the control runs and could not take a refusal back.
         if (!environments.serves(projectId)) {
             throw new CodedError('environment-not-running', 'The extension of this environment is not running');
+        }
+        if ((action === 'rebuild' || action === 'remove') && !environments.offers(projectId, action)) {
+            throw new CodedError('environment-action-unsupported', `This environment cannot ${action === 'rebuild' ? 'be rebuilt' : 'be removed'} from Ruimte`);
         }
         if (environments.isControlling(projectId)) {
             throw new CodedError('environment-busy', 'The environment is already starting or stopping');
@@ -77,6 +114,6 @@ export function environmentArea({ environments, folderOf, holdersOf }: Environme
         // Its end comes as `environment.changed`: a start may build an image for longer than a request waits.
         void bestEffort(`Environment ${action}`, environments.control(projectId, action));
 
-        return { projectId, environment, state: controlState(action), ready: false, busy: true };
+        return environments.controllingStatus(projectId, environment, action);
     }
 }

@@ -1,16 +1,19 @@
 import { realpathSync } from 'node:fs';
 import type { Socket } from 'node:net';
 import { spawnChatProcess, type SpawnChatProcess } from '@adecore/agents/chat';
-import { ANSWER_TIMEOUT_MS, MAX_ENVIRONMENT_DETAIL } from '@ruimte/contracts';
+import { isWithin } from '@adecore/utils/path';
+import { ANSWER_TIMEOUT_MS, type EnvironmentManageAction } from '@ruimte/contracts';
 import { bestEffort } from '../best-effort.ts';
 import { projectKey } from '../disk/place-key.ts';
 import { errorText } from '../error-text.ts';
 import { AgentsInside } from './agents-inside.ts';
 import { EnvironmentBindings } from './bindings.ts';
 import type { Mount } from './boot.ts';
+import { shortDetail } from './bounded-output.ts';
 import { ChatStarts } from './chat-starts.ts';
 import { InsideRunner } from './inside-runner.ts';
 import { InsideStarts, type InsideTerminal, type TerminalStart } from './inside-starts.ts';
+import { EnvironmentInstalls } from './installs.ts';
 import { PlaceResolver, type PlacedStart } from './place-resolver.ts';
 import type { PlaceLookup } from './placement.ts';
 import { EnvironmentPreparer, type Prepared } from './preparer.ts';
@@ -70,6 +73,7 @@ export class Environments {
     private readonly starts: InsideStarts;
     private readonly preparer: EnvironmentPreparer;
     private readonly places: PlaceResolver;
+    private readonly installs: EnvironmentInstalls;
     private readonly prepared = new Map<string, Prepared>();
     private readonly refreshing = new Map<string, { generation: number; done: Promise<EnvironmentStatus> }>();
     private readonly generations = new Map<string, number>();
@@ -96,6 +100,29 @@ export class Environments {
             failure: (projectId) => this.failures.get(projectId),
             title: (environment) => this.provider(environment)?.title ?? environment,
             projectsInside: () => options.hasProjectsInside()
+        });
+        this.installs = new EnvironmentInstalls(runner, this.agents, {
+            settled: async (projectId) => {
+                await this.refreshing.get(projectId)?.done;
+
+                return this.prepared.get(projectId)?.placement;
+            },
+            replace: (projectId, placement, next) => {
+                const prepared = this.prepared.get(projectId);
+
+                if (prepared?.placement !== placement) {
+                    return false;
+                }
+                prepared.placement = next;
+
+                return true;
+            },
+            changed: (projectId) => {
+                // One that is not ready has a status of its own, and its reason stands.
+                if (this.prepared.has(projectId)) {
+                    this.announce(this.readyStatus(projectId));
+                }
+            }
         });
         this.chats = new ChatStarts(
             {
@@ -140,8 +167,8 @@ export class Environments {
         };
     }
 
-    list(): { id: string; title: string; description: string }[] {
-        return (this.source?.environments() ?? []).map(({ id, title, description }) => ({ id, title, description }));
+    list(): { id: string; title: string; description: string; actions: EnvironmentManageAction[] }[] {
+        return (this.source?.environments() ?? []).map(({ id, title, description, actions }) => ({ id, title, description, actions: [...actions] }));
     }
 
     /* The environments that say they fit a project's folder, for a picker to offer first. */
@@ -167,6 +194,7 @@ export class Environments {
         if (environment !== null) {
             this.insideGrew();
         }
+        this.installs.stop(projectId);
         this.invalidate(projectId);
 
         return await this.refresh(projectId);
@@ -179,11 +207,15 @@ export class Environments {
         if (provider === null || target === null) {
             throw new Error('This project runs on the machine, with no environment to start or stop');
         }
+        if ((action === 'rebuild' || action === 'remove') && !provider.actions.includes(action)) {
+            throw new Error(`${provider.title} cannot ${action} itself`);
+        }
         const control = controlKey(projectId, provider.id);
 
         if (this.controlling.has(control)) {
             throw new Error(`${provider.title} is already starting or stopping`);
         }
+        this.installs.stop(projectId);
         this.invalidate(projectId);
         this.controlling.set(control, action);
         this.announce(this.controllingStatus(projectId, provider.id, action));
@@ -202,11 +234,24 @@ export class Environments {
             if (failure !== null) {
                 this.announce(failure);
 
-                return failure;
+                return this.withCopies(failure);
             }
         }
 
         return await this.refresh(projectId);
+    }
+
+    /*
+     * Installs a CLI in the project's ready environment with its provider's own install line, as the user programs run as
+     * there. It answers at once; how it ended comes as `environment.changed`, with the CLIs found inside afterwards.
+     */
+    install(projectId: string, kind: string): EnvironmentStatus {
+        this.installs.start(projectId, kind, this.prepared.get(projectId)?.placement);
+        const status = this.readyStatus(projectId);
+
+        this.announce(status);
+
+        return this.withCopies(status);
     }
 
     /* Asks the provider and, when it runs, makes it ready: one at a time per project and generation, every caller sharing it. */
@@ -218,11 +263,13 @@ export class Environments {
             return running.done;
         }
 
-        const done = this.refreshNow(projectId, generation).finally(() => {
-            if (this.refreshing.get(projectId)?.done === done) {
-                this.refreshing.delete(projectId);
-            }
-        });
+        const done = this.refreshNow(projectId, generation)
+            .then((status) => this.withCopies(status))
+            .finally(() => {
+                if (this.refreshing.get(projectId)?.done === done) {
+                    this.refreshing.delete(projectId);
+                }
+            });
 
         this.refreshing.set(projectId, { generation, done });
 
@@ -237,6 +284,11 @@ export class Environments {
     /* Whether a running extension defines the project's environment, which a start or stop needs. */
     serves(projectId: string): boolean {
         return this.boundProvider(projectId) !== null;
+    }
+
+    /* Whether the provider of the project's environment can do this beyond start and stop. */
+    offers(projectId: string, action: EnvironmentManageAction): boolean {
+        return this.boundProvider(projectId)?.actions.includes(action) ?? false;
     }
 
     isControlling(projectId: string): boolean {
@@ -335,12 +387,18 @@ export class Environments {
      * The real path is taken once, now, and kept beside the given one: the environment goes on with the folder it mounted,
      * while a process inside can point a link on the way there elsewhere.
      */
-    private showed(projectId: string, mounts: readonly Mount[]): void {
+    private showed({ projectId, shares }: EnvironmentTarget, environment: string, mounts: readonly Mount[]): void {
         const writable = mounts.filter((mount) => mount.as === undefined).flatMap(({ host }) => [host, realOf(host)]);
 
         if (this.bindings.showed(projectId, writable)) {
             this.insideGrew();
         }
+        // Of the one that was asked: its answer may land after the project was bound elsewhere.
+        this.bindings.showedAccounts(
+            projectId,
+            environment,
+            mounts.some((mount) => mount.as === 'copy' && shares.some((share) => isWithin(mount.host, share.host)))
+        );
         // After the news: a write that fails ends the preparation, and what runs in a new folder has to stop all the same.
         this.bindings.save();
     }
@@ -352,6 +410,7 @@ export class Environments {
 
     /* Ends every relay; the environments themselves keep running, as a person left them. */
     dispose(): void {
+        this.installs.dispose();
         for (const projectId of [...this.prepared.keys()]) {
             this.drop(projectId);
         }
@@ -432,7 +491,7 @@ export class Environments {
             const prepared = await this.preparer.prepare(
                 provider,
                 target,
-                (mounts) => this.showed(projectId, mounts),
+                (mounts) => this.showed(target, provider.id, mounts),
                 (lease, reason) => {
                     if (this.prepared.get(projectId)?.relay !== lease) {
                         return;
@@ -484,14 +543,26 @@ export class Environments {
         return this.generations.get(projectId) ?? 0;
     }
 
-    /* What a bind or a control does first: whatever was ready or under way about the project is no longer true. */
+    /*
+     * Whatever was ready or being made ready for the project is no longer true. An install is left alone: a status that failed
+     * says nothing about the installer inside, and only a bind and a control end it.
+     */
     private invalidate(projectId: string): void {
         this.generations.set(projectId, this.generationOf(projectId) + 1);
         this.drop(projectId);
     }
 
+    /* With what a person has to know before the environment is rebuilt or removed, in any state. */
+    private withCopies(status: EnvironmentStatus): EnvironmentStatus {
+        const { projectId, environment } = status;
+        const copied = environment !== null && this.bindings.accountsCopied(projectId, environment);
+
+        return copied ? { ...status, accountsCopied: true } : status;
+    }
+
     private readyStatus(projectId: string): EnvironmentStatus {
         const placement = this.prepared.get(projectId)?.placement;
+        const install = this.installs.of(projectId);
         const status: EnvironmentStatus = { projectId, environment: this.bindingOf(projectId), state: 'running', ready: true };
 
         if (placement === undefined) {
@@ -501,11 +572,21 @@ export class Environments {
             status.detail = `${placement.title} does not show this machine's account folders, so the CLIs inside use their own sign-in. Recreate it to share them.`;
         }
 
-        return status;
+        return {
+            ...status,
+            clis: this.agents.clis().map((cli) => ({
+                kind: cli.kind,
+                title: cli.title,
+                installed: placement.clis.has(cli.executable),
+                installable: this.agents.installLineOf(cli) !== null
+            })),
+            ...(install === undefined ? {} : { install })
+        };
     }
 
-    private controllingStatus(projectId: string, environment: string, action: EnvironmentAction): EnvironmentStatus {
-        return { projectId, environment, state: controlState(action), ready: false, busy: true };
+    /* What a control under way is announced as, and what its request answers. */
+    controllingStatus(projectId: string, environment: string, action: EnvironmentAction): EnvironmentStatus {
+        return this.withCopies({ projectId, environment, state: controlState(action), ready: false, busy: true });
     }
 
     /* The placements of providers that are gone or were defined again, which may run a different exec than the one prepared. */
@@ -535,8 +616,10 @@ export class Environments {
         } else {
             this.failures.delete(status.projectId);
         }
+        const told = this.withCopies(status);
+
         for (const listener of this.listeners) {
-            listener(status);
+            listener(told);
         }
     }
 }
@@ -551,11 +634,6 @@ function realOf(folder: string): string {
 
 function controlKey(projectId: string, environment: string): string {
     return `${projectId}\0${environment}`;
-}
-
-/* The end of a reason, where a failed build or command says why, within what the wire carries. */
-function shortDetail(detail: string): string {
-    return detail.length <= MAX_ENVIRONMENT_DETAIL ? detail : `...${detail.slice(3 - MAX_ENVIRONMENT_DETAIL)}`;
 }
 
 function failed(projectId: string, environment: string | null, reason: unknown): EnvironmentStatus {

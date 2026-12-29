@@ -85,6 +85,10 @@ export interface WorldSeed {
     streamStart?: 'held';
     /* The agents the machine can start. */
     providers?: { id: string; name: string }[];
+    /* What is on screen of the canvas in front, at 100%; 1280 by 800 from its origin by default. */
+    visible?: Client.CanvasArea;
+    /* The environment the machine says the project in front is bound to; on the machine by default. */
+    environment?: Client.EnvironmentView;
     /*
      * The save and open dialogs of the desktop app, answered as the person does: where they save, the file they pick, or
      * null for a canceled dialog. Without them the world has no dialog to save or pick with, as in a browser.
@@ -197,6 +201,9 @@ const CALLS: Readonly<Record<string, (api: typeof Client) => unknown>> = {
     'canvas.group': (api) => api.canvas.group([REF]),
     'canvas.link': (api) => api.canvas.link(REF, REF),
     'canvas.unlink': (api) => api.canvas.unlink(REF, REF),
+    'environments.bind': (api) => api.environments.bind('box'),
+    'environments.control': (api) => api.environments.control('start'),
+    'environments.install': (api) => api.environments.install('claude'),
     'launches.list': (api) => api.launches.list(),
     'launches.read': (api) => api.launches.read({ launch: 'web' }),
     'launches.start': (api) => api.launches.start({ launch: 'web' }),
@@ -221,7 +228,7 @@ const CALLS: Readonly<Record<string, (api: typeof Client) => unknown>> = {
     'devices.tap': (api) => api.devices.tap({ node: REF, x: 1, y: 1 }),
     'devices.launch': (api) => api.devices.launch({ node: REF, app: 'app.ruimte' })
 };
-const HOOKS = new Set(['useAgents', 'useAgent', 'useSubagents', 'useUsageLimits', 'Chat', 'FileDocument']);
+const HOOKS = new Set(['useAgents', 'useAgent', 'useSubagents', 'useUsageLimits', 'Chat', 'FileDocument', 'environments.useStatus']);
 
 export function clientContract(open: OpenClientWorld): void {
     describe('the client contract', () => {
@@ -928,6 +935,49 @@ export function clientContract(open: OpenClientWorld): void {
             await screen.until(() => screen.text() !== '');
 
             expect(screen.text()).toBe('codex Codex');
+        });
+
+        test('refuses an environment of another extension, and reads the one of the project in front', async () => {
+            const provide = { 'environments.provide': 'Runs projects in a box' };
+            const other = await open(provide, { environment: { environment: 'other.ext/box', state: 'running', ready: true } });
+            const elsewhere = 'The project in front runs in other.ext/box, an environment of another extension';
+
+            expect(await other.api.environments.bind('other.ext/box')).toStrictEqual({
+                ok: false,
+                error: { code: 'not-found', message: `${NAME} defines no environment other.ext/box` }
+            });
+            expect(await other.api.environments.bind('box')).toStrictEqual({ ok: false, error: { code: 'refused', message: elsewhere } });
+            expect(await other.api.environments.bind(null)).toStrictEqual({ ok: false, error: { code: 'refused', message: elsewhere } });
+            expect(await other.api.environments.control('remove')).toStrictEqual({ ok: false, error: { code: 'refused', message: elsewhere } });
+
+            const { api, createElement: h } = other;
+            const Status = () => {
+                const status = api.environments.useStatus();
+
+                return h('p', null, status === null ? 'none' : `${status.environment} ${status.state}`);
+            };
+            const screen = await other.render(Status);
+
+            await screen.until(() => screen.text() === 'other.ext/box running');
+        });
+
+        test('drives an environment of its own, and binds a project on the machine to one', async () => {
+            const provide = { 'environments.provide': 'Runs projects in a box' };
+            const machine = await open(provide);
+            const onMachine = 'The project in front runs on the machine, in no environment of this extension';
+
+            expect(await machine.api.environments.control('start')).toStrictEqual({ ok: false, error: { code: 'refused', message: onMachine } });
+            expect(await machine.api.environments.install('claude')).toStrictEqual({ ok: false, error: { code: 'refused', message: onMachine } });
+            expect(await machine.api.environments.bind('box')).toStrictEqual({ ok: true, value: undefined });
+        });
+
+        test('asks before a rebuild, installs in and unbinds an environment of its own', async () => {
+            const provide = { 'environments.provide': 'Runs projects in a box' };
+            const own = await open(provide, { environment: { environment: 'poc.contract/box', state: 'running', ready: true } });
+
+            expect(await own.api.environments.control('rebuild')).toStrictEqual({ ok: true, value: undefined });
+            expect(await own.api.environments.install('claude')).toStrictEqual({ ok: true, value: undefined });
+            expect(await own.api.environments.bind(null)).toStrictEqual({ ok: true, value: undefined });
         });
 
         test('reads a chat it started in a view of its own', async () => {
