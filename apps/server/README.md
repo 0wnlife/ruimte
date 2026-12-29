@@ -189,6 +189,7 @@ $RUIMTE_HOME/
     peers/<hash>/                  0700, the same two folders per peer machine, so no machine reaches another's bundles; cleared at start
   peer-worktrees/                  folders made from another machine's work, recorded as untrusted (src/peer/CLAUDE.md)
   oneshot/                         the empty folder a one-shot CLI run in an untrusted folder works in
+  git-runs/                        the settings git gets in place of a repository's own while a process in an environment can write it, a folder per run (src/git/CLAUDE.md)
   hidden-agents/<id>.json          agents a chat view started outside the canvas, with their placement and a design agent's folder
   agent-sessions/<chatId>.json     the CLI sessions of a chat and who opened it, so `agent.usage` finds what an agent used after its chat was cleaned up
   skills/                          the skills Ruimte ships, a `ruimte-<name>/` folder each, compared and rewritten at every start
