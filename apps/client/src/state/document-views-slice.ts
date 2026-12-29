@@ -216,9 +216,10 @@ export function createDocumentViewsSlice({
             if (entry.layout === null) {
                 return true;
             }
-            if (get().layout === entry.layout.after) {
-                commit(entry.layout.before);
-            } else {
+            const { layout, plane } = get();
+            if (layout === entry.layout.after) {
+                commit(entry.layout.before, plane);
+            } else if (plane === null) {
                 get().setActiveView(id);
             }
             return true;

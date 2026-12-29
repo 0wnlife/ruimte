@@ -57,12 +57,10 @@ export function showView(id: string, options: { newTab?: boolean } = {}): void {
  * picking the canvas itself opens it alone.
  */
 export function showInPlace(id: string): void {
-    if (useDocument.getState().plane?.members.includes(id) === true) {
-        leaveRoutines();
-        useDocument.getState().focusMember(id);
-        return;
+    leaveRoutines();
+    if (!useDocument.getState().focusMember(id)) {
+        showView(id);
     }
-    showView(id);
 }
 
 /*

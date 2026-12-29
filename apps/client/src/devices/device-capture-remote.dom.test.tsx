@@ -2,10 +2,9 @@ import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import { REQUEST_SCHEMAS, type RequestType } from '@ruimte/contracts';
 import { act } from 'react';
 import { swapPeerLinker } from '@/clients/project/peer-linker';
-import { useDocument } from '@/state/document';
 import { LOCAL_ENDPOINT_ID, useEndpoints } from '@/state/endpoints';
 import { serverInfoOf, useServers } from '@/state/server';
-import { phoneCanvas } from '../../testing/device-dom';
+import { filesOnCanvas, phoneCanvas } from '../../testing/device-dom';
 import { clickOn, mount, until, type Mounted } from '../../testing/dom';
 import { button, buttonWithText } from '../../testing/dom-helpers';
 import { answerDevices, FAKE_SIMULATOR, type FakeDevices } from '../../testing/fake-devices';
@@ -50,16 +49,16 @@ afterEach(async () => {
 });
 
 describe('a screenshot of a device on another machine', () => {
-    test('is kept on the machine of the project before a view of it goes on the canvas', async () => {
+    test('is kept on the machine of the project before it goes on the canvas', async () => {
         here.answer('device.importCapture', () => ({ path: '/home-a/.ruimte/device-captures/phone-2.png', width: 1206, height: 2622 }));
 
         await clickOn(button('Place screenshot on canvas'));
-        await until(() => useDocument.getState().views.some((view) => view.kind === 'file'));
+        await until(() => filesOnCanvas().length > 0);
 
         expect(there.requests('device.capture')).toHaveLength(1);
         expect(devices.read).toEqual([`/home/.ruimte/device-captures/${FAKE_SIMULATOR.deviceId}-1.png`]);
         expect(here.requests('device.importCapture')).toEqual([{ deviceId: FAKE_SIMULATOR.deviceId, data: btoa(String.fromCharCode(0x89, 0x50, 0x4e, 0x47)) }]);
-        expect(useDocument.getState().views.find((view) => view.kind === 'file')).toMatchObject({ path: '/home-a/.ruimte/device-captures/phone-2.png' });
+        expect(filesOnCanvas()).toEqual(['/home-a/.ruimte/device-captures/phone-2.png']);
     });
 
     test('is refused with a reason when the machine of the project cannot keep it', async () => {
@@ -69,7 +68,7 @@ describe('a screenshot of a device on another machine', () => {
         await until(() => document.body.textContent?.includes('Screenshots of a device on another machine cannot go in this project') === true);
 
         expect(here.requests('device.importCapture')).toEqual([]);
-        expect(useDocument.getState().views.some((view) => view.kind === 'file')).toBe(false);
+        expect(filesOnCanvas()).toEqual([]);
     });
 });
 

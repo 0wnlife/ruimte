@@ -62,7 +62,8 @@ export function createDocumentTabsSlice({
         replaceViewKey(from, to) {
             const state = get();
             if (state.layout !== null && locateView(state.layout, from) !== null) {
-                commit(replaceViewId(state.layout, from, to));
+                // The same tab under another key, so a main canvas over the grid stays.
+                commit(replaceViewId(state.layout, from, to), state.plane);
             }
         },
 

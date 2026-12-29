@@ -1,15 +1,18 @@
 import { DEVICE_IMPORT_CAPTURE_MAX_BYTES, type DeviceCaptureResult, type DeviceInfo } from '@ruimte/contracts';
 import i18next from 'i18next';
-import { createViewAction } from '@/action-port/person-actions';
 import { base64Of } from '@/base64';
 import { captureFileName } from '@/capture/capture-file';
 import { recordingKey, useDevices } from '@/clients/devices/state';
 import { downloadBlob } from '@/download';
-import { createOnCanvas } from '@/project/on-canvas';
+import { showFileOnCanvas } from '@/project/on-canvas';
+import { canvasInReach } from '@/state/canvas-target';
+import { useDocument } from '@/state/document';
+import { currentProjectKey } from '@/state/project';
+import { useToasts } from '@/state/toasts';
 import { isConnectionError } from '@/transport-api/transport';
 import { machineAnswers } from '@/transport/features';
 import { readMachineFile } from '@/transport/machine-url';
-import { deviceClientFor } from '@/workspace/connections';
+import { deviceClientFor, type Workspace } from '@/workspace/connections';
 import { windowWorkspace } from '@/workspace/window';
 
 const SCREENSHOT_MAX_BYTES = 64 * 1024 * 1024;
@@ -44,20 +47,29 @@ export async function saveScreenshot(endpointId: string, device: Device): Promis
 
 /* False when no canvas is in reach to put it on. */
 export async function placeScreenshotOnCanvas(endpointId: string, device: Device): Promise<boolean> {
-    return createOnCanvas(async () => {
-        const capture = await requireClient(endpointId).capture(device);
-        const path = await onWorkspaceMachine(endpointId, device, capture);
+    if (canvasInReach(useDocument.getState()) === null) {
+        return false;
+    }
+    const project = currentProjectKey();
+    const workspace = windowWorkspace();
+    const capture = await requireClient(endpointId).capture(device);
+    const path = await onWorkspaceMachine(workspace, endpointId, device, capture);
+    // The file is on the machine of the project the person took it for, which the one open now may not reach.
+    if (currentProjectKey() !== project) {
+        // A toast, since the panel that would show the reason went with that project.
+        useToasts.getState().show({ kind: 'error', title: i18next.t('machines:device.tools.capture.projectLeft') });
 
-        return createViewAction('file', { path, name: captureFileName(device.name, new Date(), 'png') });
-    });
+        return true;
+    }
+
+    return (await showFileOnCanvas(path)) !== null;
 }
 
 /*
- * The path of the capture kept on the machine of the open project, which is where a file view reads, and
+ * The path of the capture kept on the machine of the open project, which is where a file node reads, and
  * where no sweep of passing captures reaches it. A device of another machine took it there.
  */
-async function onWorkspaceMachine(endpointId: string, device: Device, capture: DeviceCaptureResult): Promise<string> {
-    const workspace = windowWorkspace();
+async function onWorkspaceMachine(workspace: Workspace | null, endpointId: string, device: Device, capture: DeviceCaptureResult): Promise<string> {
     if (workspace === null) {
         return capture.path;
     }

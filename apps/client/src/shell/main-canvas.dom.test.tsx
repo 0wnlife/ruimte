@@ -1,17 +1,23 @@
-import { afterEach, beforeEach, expect, test } from 'bun:test';
-import type { MainCanvas, ProjectCanvasView, ProjectNode } from '@ruimte/contracts';
+import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
+import { deviceReferenceOf, type MainCanvas, type ProjectCanvasView, type ProjectNode } from '@ruimte/contracts';
 import { act } from 'react';
+import { createViewAction } from '@/action-port/person-actions';
+import { combineCanvases, joinMainCanvas } from '@/main-canvas/actions';
 import { planeOf } from '@/main-canvas/camera';
 import { shownMainCanvas } from '@/main-canvas/shown';
+import { createOnCanvas } from '@/project/on-canvas';
 import { startShowViewWatch } from '@/project/show-view-watch';
 import { revealNode } from '@/project/views';
 import { defaultCanvases } from '@/state/canvas';
+import { useDocument } from '@/state/document';
+import { useProject } from '@/state/project';
 import { useSettings } from '@/state/settings';
 import { writePathsDrag } from '@/surface/canvas/drop';
 import { TransportError } from '@/transport-api/transport';
 import { menuItem, openCanvasPage, openContextMenu, type CanvasPage } from '../../testing/canvas-page';
 import { clickOn, MOD, openSubmenu, pressKey, until } from '../../testing/dom';
 import { button, buttonWithText, everything } from '../../testing/dom-helpers';
+import { FAKE_SIMULATOR } from '../../testing/fake-devices';
 import { FakeMachine } from '../../testing/fake-machine';
 import { FAKE_PROJECT } from '../../testing/fake-workspace';
 import { keepMainCanvases, type KeptMainCanvases } from '../../testing/main-canvases';
@@ -455,4 +461,128 @@ test('a project opens on the main canvas it had on screen', async () => {
     canvas = await openCanvasPage(machine, VIEWS, (host) => host.querySelector('[data-main-canvas-ground]') !== null);
 
     expect(onMainCanvas()).toEqual(['shop', 'api']);
+});
+
+test('two canvases combined with one before the machine answered stand on one main canvas with it', async () => {
+    await open();
+
+    await act(async () => {
+        await Promise.all([combineCanvases('shop', 'api'), combineCanvases('shop', 'docs')]);
+    });
+
+    expect(membersKept()).toEqual([['shop', 'api', 'docs']]);
+    expect(new Set(kept.list()[0]!.members.map(({ x, y }) => `${x},${y}`)).size).toBe(3);
+});
+
+test('a canvas keeps clear of the ones on the main canvas when another project is on screen by its turn', async () => {
+    const wide = canvasView('api', 'Api');
+    machine = new FakeMachine();
+    kept = keepMainCanvases(machine, [orders()]);
+    canvas = await openCanvasPage(
+        machine,
+        [VIEWS[0]!, { ...wide, nodes: [{ ...wide.nodes[0]!, w: 3000 }] }, VIEWS[2]!],
+        (host) => host.querySelector('[data-sidebar-row^="main-canvas:"]') !== null
+    );
+
+    await act(async () => {
+        const joined = joinMainCanvas('both', 'docs');
+        useProject.setState({ current: { ...useProject.getState().current!, projectId: 'project-next' } });
+        await joined;
+    });
+
+    const [, api, docs] = kept.list()[0]!.members;
+    expect(docs!.x).toBeGreaterThan(api!.x + 3000);
+});
+
+test('the undo key leaves the steps of a main canvas that is not on screen alone', async () => {
+    const pair = (id: string, viewIds: string[]): MainCanvas => ({
+        id,
+        rev: 1,
+        name: id,
+        members: viewIds.map((viewId, index) => ({ projectId: FAKE_PROJECT.projectId, viewId, x: index * 1000, y: 0 }))
+    });
+    machine = new FakeMachine();
+    kept = keepMainCanvases(machine, [pair('first', ['shop', 'api']), pair('second', ['docs', 'notes'])]);
+    canvas = await openCanvasPage(
+        machine,
+        [...VIEWS, canvasView('notes', 'Notes')],
+        (host) => host.querySelector('[data-sidebar-row^="main-canvas:"]') !== null
+    );
+    const rowOf = (id: string): HTMLElement => canvas.page.host.querySelector<HTMLElement>(`[data-sidebar-row="main-canvas:${id}"]`)!;
+    await clickOn(rowOf('first'));
+    await until(() => onMainCanvas().includes('api'));
+    await dragFrame('api', { x: 400, y: 0 });
+    await until(() => kept.list().some(({ rev }) => rev === 2));
+    const moved = kept.list();
+
+    await clickOn(rowOf('second'));
+    await until(() => onMainCanvas().includes('docs'));
+    await press(ground());
+    await pressKey(document.body, 'z', MOD);
+    expect(kept.list()).toEqual(moved);
+
+    await clickOn(rowOf('first'));
+    await until(() => onMainCanvas().includes('api'));
+    await press(ground());
+    await pressKey(document.body, 'z', MOD);
+    await until(() => kept.list() !== moved);
+    expect(kept.list().find(({ id }) => id === 'first')!.members[1]!.x).toBe(1000);
+});
+
+test('the dock of the main canvas stands over the pages on it', async () => {
+    await openBoth();
+
+    expect(button('Fit everything')!.closest('[data-canvas-overlay]')).not.toBeNull();
+});
+
+describe('a view made for the canvas in reach', () => {
+    /* `meanwhile` runs between making the view and placing it. */
+    async function place(meanwhile: () => void = () => undefined): Promise<void> {
+        await act(async () => {
+            await createOnCanvas(async () => {
+                const id = await createViewAction('device', { device: deviceReferenceOf(FAKE_SIMULATOR) });
+                meanwhile();
+
+                return id;
+            });
+        });
+    }
+
+    test('goes where the person looks on the main canvas, which comes back', async () => {
+        await openBoth();
+        await press(nodeOf('api'));
+        await act(async () => planeOf('both').getState().panBy(-4000, -3000));
+        const { center } = defaultCanvases.peek('api')!.getState().viewCamera()!;
+
+        await place();
+
+        const node = useDocument
+            .getState()
+            .exportViews()
+            .flatMap((view) => (view.kind === 'canvas' && view.id === 'api' ? view.nodes : []))
+            .find((candidate) => candidate.kind === 'device')!;
+        expect(onMainCanvas()).toEqual(['shop', 'api']);
+        expect(focusedMember()).toBe('api');
+        expect(Math.abs(node.x + node.w / 2 - center.x)).toBeLessThan(40);
+        expect(Math.abs(node.y + node.h / 2 - center.y)).toBeLessThan(40);
+    });
+
+    test('leaves the main canvas away when another project was opened meanwhile', async () => {
+        await openBoth();
+        await press(nodeOf('api'));
+
+        await place(() => useProject.setState({ current: { ...useProject.getState().current!, projectId: 'project-next' } }));
+
+        expect(useDocument.getState().plane).toBeNull();
+        expect(useDocument.getState().views.some((view) => view.kind === 'device')).toBe(true);
+    });
+
+    test('leaves the main canvas away when the person opened something else meanwhile', async () => {
+        await openBoth();
+        await press(nodeOf('api'));
+
+        await place(() => useDocument.getState().setActiveView('docs'));
+
+        expect(onMainCanvas()).toEqual([]);
+    });
 });

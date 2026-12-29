@@ -121,11 +121,12 @@ export interface DocumentState {
      * that is up. Opening a view, whoever does it, brings the grid back.
      */
     showPlane(id: string, members: readonly string[]): void;
-    /* The canvas of the main canvas a person works in; null is the main canvas itself. The one left behind keeps no selection. */
-    focusMember(viewId: string | null): void;
+    /*
+     * The canvas of the main canvas a person works in; null is the main canvas itself. The one left behind keeps no
+     * selection. False for a view that is not on the main canvas on screen, which only the grid can show.
+     */
+    focusMember(viewId: string | null): boolean;
     leavePlane(): void;
-    /* Brings a view in front where it stands: a canvas of the main canvas on screen takes the focus there, any other view is shown in the grid. */
-    showInPlace(id: string): void;
     /* The same as `setActiveView`, for a view someone else asked for: it answers what moved, so a toast can put it back.
        Null when nothing moved, which is a view this document does not have or the one already in front.
        A main canvas that made way is part of what moved. */

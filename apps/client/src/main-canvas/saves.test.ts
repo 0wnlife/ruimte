@@ -51,16 +51,16 @@ beforeEach(() => {
 
 test('a step the machine will never take is let go, so the next undo reaches the one before it', async () => {
     const { saves, list, refuse } = machine('here');
-    await saves.save((all) => place(all, BACK, { x: 900, y: 0 }), FROM);
-    await saves.save((all) => place(all, BACK, { x: 1200, y: 0 }), FROM);
+    await saves.save((all) => place(all, 'both', BACK, { x: 900, y: 0 }), FROM);
+    await saves.save((all) => place(all, 'both', BACK, { x: 1200, y: 0 }), FROM);
 
     refuse('canvas-not-found');
-    expect(await saves.move('undo')).toBeNull();
+    expect(await saves.move('undo', { on: 'both' })).toBeNull();
     expect(useToasts.getState().toasts.at(-1)?.title).toBe('Could not undo this step');
 
     // The step before it was made on another place of the canvas, so it is overtaken and goes as well.
     refuse(null);
-    expect(await saves.move('undo')).toBeNull();
+    expect(await saves.move('undo', { on: 'both' })).toBeNull();
     expect(list()[0]!.members[1]!.x).toBe(1200);
 });
 
@@ -69,16 +69,19 @@ test('a step that did not reach the machine can be taken back later', async () =
     await saves.save((all) => takeApart(all, 'both'), FROM);
 
     refuse('disconnected');
-    expect(await saves.move('undo')).toBeNull();
+    expect(await saves.move('undo', { on: 'both' })).toBeNull();
 
     refuse(null);
-    expect(await saves.move('undo')).not.toBeNull();
+    expect(await saves.move('undo', { on: 'both' })).not.toBeNull();
     expect(list().map(({ id }) => id)).toEqual(['both']);
 });
 
 test('two moves in a row are saved one after the other', async () => {
     const { saves, list } = machine('here');
-    await Promise.all([saves.save((all) => place(all, BACK, { x: 900, y: 0 }), FROM), saves.save((all) => place(all, BACK, { x: 1200, y: 0 }), FROM)]);
+    await Promise.all([
+        saves.save((all) => place(all, 'both', BACK, { x: 900, y: 0 }), FROM),
+        saves.save((all) => place(all, 'both', BACK, { x: 1200, y: 0 }), FROM)
+    ]);
 
     expect(list()[0]).toMatchObject({ rev: 3, members: [{ x: 0 }, { x: 1200 }] });
 });

@@ -67,10 +67,17 @@ describe('a canvas of a main canvas', () => {
     });
 
     test('leaves, and moves only when it goes somewhere else', () => {
-        expect(leave([PAIR], A)).toEqual([{ id: 'pair', baseRev: 3, content: null }]);
-        expect(leave([PAIR], C)).toBeNull();
-        expect(place([PAIR], B, { x: 0, y: 0 })).toBeNull();
-        expect(place([PAIR], B, { x: 800, y: 40 })).toEqual([{ id: 'pair', baseRev: 3, content: { members: [A, { ...B, x: 800, y: 40 }] } }]);
+        expect(leave([PAIR], 'pair', A)).toEqual([{ id: 'pair', baseRev: 3, content: null }]);
+        expect(leave([PAIR], 'pair', C)).toBeNull();
+        expect(place([PAIR], 'pair', B, { x: 0, y: 0 })).toBeNull();
+        expect(place([PAIR], 'pair', B, { x: 800, y: 40 })).toEqual([{ id: 'pair', baseRev: 3, content: { members: [A, { ...B, x: 800, y: 40 }] } }]);
+    });
+
+    test('leaves alone a canvas that went to another main canvas meanwhile', () => {
+        const moved = [mainCanvas('pair', [A, C]), mainCanvas('other', [B, member('d')])];
+
+        expect(leave(moved, 'pair', B)).toBeNull();
+        expect(place(moved, 'pair', B, { x: 800, y: 40 })).toBeNull();
     });
 });
 
@@ -107,7 +114,7 @@ describe('taking a step back', () => {
 
     test('is refused once someone else changed the main canvas, or took one of its canvases', () => {
         const before = [PAIR];
-        const changes = place(before, B, { x: 800, y: 0 })!;
+        const changes = place(before, 'pair', B, { x: 800, y: 0 })!;
         const step = stepOf(before, changes);
         const renamed = saved(saved(before, changes), rename(saved(before, changes), 'pair', 'Launch')!);
         expect(undoing(renamed, step)).toBeNull();
