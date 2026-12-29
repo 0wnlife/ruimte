@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { refuseDesignStart } from '../agent-calls/design-agent.ts';
-import { agentHostFixture, type CanvasFixture, TOKENS } from './agent-host-fixture-test-helpers.ts';
+import { agentHostFixture, box, type CanvasFixture, madeId, TOKENS } from './agent-host-fixture-test-helpers.ts';
 
 let fx: CanvasFixture;
 
@@ -129,6 +129,38 @@ describe('a design agent of a chat node on a canvas', () => {
         expect(fx.store.hiddenAgents.get(nodeId!)).toMatchObject({ openedBy: 'chat-node', design: '.ruimte/private/designs/onboarding-screens' });
         expect(fx.tasks.get(taskId!)).toMatchObject({ parentId: 'chat-node', childId: nodeId });
         expect(fx.lineage.startedBy(nodeId!)).toBe('chat-node');
+    });
+});
+
+describe('a design agent of a chat on a main canvas itself', () => {
+    afterEach(() => {
+        delete TOKENS.itself;
+        delete TOKENS.designer;
+    });
+
+    test('works in a folder of its own, with its design folder named by an absolute path, and so does what it hides', async () => {
+        const { projectId } = await fx.openGround('m', [box('chat-itself', 0, 0, { kind: 'chat', title: 'Lead' })]);
+        TOKENS.itself = 'chat-itself';
+        const id = await madeId(fx.invoke('agent_start', DESIGN_START, 'itself'));
+        const own = join(fx.store.scratchFolder, id);
+        const design = '.ruimte/private/designs/onboarding-screens';
+
+        expect(fx.started.map(({ nodeId, cwd }) => [nodeId, cwd])).toEqual([[id, own]]);
+        expect(fx.store.hiddenAgents.get(id)).toMatchObject({ projectId, design, node: { cwd: own } });
+        expect(fx.held[0]!.brief).toContain(`\`${join(fx.store.scratchFolder, design)}\``);
+        expect(fx.held[0]!.brief).toContain('End with the absolute path of every page you made, the one');
+
+        TOKENS.designer = id;
+        const helper = await madeId(fx.invoke('agent_start', { cli: 'claude', prompt: 'Find photos' }, 'designer'));
+        expect(fx.started[1]).toMatchObject({ nodeId: helper, cwd: join(fx.store.scratchFolder, helper) });
+    });
+
+    test('of a chat in Chats itself starts where it always did', async () => {
+        await fx.openGround('m', []);
+        TOKENS.itself = 'chat-kept';
+        await fx.invoke('agent_start', DESIGN_START, 'itself');
+
+        expect(fx.started).toMatchObject([{ cwd: fx.store.scratchFolder }]);
     });
 });
 

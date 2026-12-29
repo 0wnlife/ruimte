@@ -1,4 +1,5 @@
 import { randomBytes } from 'node:crypto';
+import { join } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { CodedError } from '@adecore/agents';
 import { ToolRefusal } from '@adecore/agents/context';
@@ -39,7 +40,7 @@ import { bestEffort } from '../best-effort.ts';
 import { agentNode, groupLines, grownGroup, readsOf } from '../canvas/agent-nodes.ts';
 import { OPENING_OFF_CANVAS, canvasFor, canvasLines } from '../canvas/canvases.ts';
 import { MAX_CANVAS_NODES, NEW_NODE, canvasFull, newNode, nodeLines, nodesNamed, withoutNodes } from '../canvas/nodes.ts';
-import { ownFolderOn } from '../canvas/own-folder.ts';
+import { ownFolderBeside, ownFolderOn } from '../canvas/own-folder.ts';
 import { groupMembers, placeFree, placeInGroup, placeTeam } from '../canvas/placement.ts';
 import { designTaskNote } from '../context/context-note.ts';
 import { errorText } from '../error-text.ts';
@@ -655,7 +656,10 @@ const startAgentNow: StartHandler = async (input, call) => {
                 taken.push(fresh);
                 return fresh;
             };
-            const startsIn = cwd ?? (remote === null ? ownFolderOn(canvas, place.folder, id) : undefined);
+            const opener = { id: caller.caller, canvasId: place.canvasId, hiddenCwd: host.hiddenAgents?.get(caller.caller)?.node.cwd };
+            const ownFolder = hidden ? ownFolderBeside(content, opener, place.folder, id) : ownFolderOn(canvas, place.folder, id);
+            const isInOwnFolder = cwd === undefined && remote === null && ownFolder !== undefined;
+            const startsIn = isInOwnFolder ? ownFolder : cwd;
             const node = agentNode({
                 id,
                 chat,
@@ -751,10 +755,16 @@ const startAgentNow: StartHandler = async (input, call) => {
                 }
                 if (prompt !== null) {
                     const task: FirstPrompt = input.task == null ? { prompt } : taskFirstPrompt(prompt, chat);
+                    // Absolute where the agent starts outside the project folder itself, since a relative path would lead elsewhere there.
                     const first: FirstPrompt =
                         designFolder === undefined
                             ? task
-                            : { ...task, brief: [task.brief, designTaskNote(designFolder)].filter((part) => part !== undefined).join(' ') };
+                            : {
+                                  ...task,
+                                  brief: [task.brief, designTaskNote(isInOwnFolder ? join(place.folder, designFolder) : designFolder)]
+                                      .filter((part) => part !== undefined)
+                                      .join(' ')
+                              };
                     await host.starts.holdPrompt(place.projectId, id, first.prompt, first.brief);
                     context.stillAllowed?.();
                 }

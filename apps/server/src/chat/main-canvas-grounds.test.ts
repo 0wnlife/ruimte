@@ -235,3 +235,18 @@ test('a node of a ground starts in a folder of its own, made when it starts', as
     expect(await isDirectory(join(store.scratchFolder, chat))).toBe(false);
     expect((await viewsOf({ projectId, viewId })).map((view) => view.id)).toContain(viewId);
 });
+
+test('a hidden design agent opened from a ground gets its own folder and its design folder, and reaches no more', async () => {
+    const { projectId } = await grounds.make('m');
+    const own = join(store.scratchFolder, 'designer');
+    const design = '.ruimte/private/designs/board';
+    await store.hiddenAgents.put({ projectId, openedBy: 'plan', node: { ...FRAME, kind: 'chat', id: 'designer', title: 'Designer', cwd: own }, design });
+
+    await grounds.prepareFolder('designer', own);
+
+    expect(await isDirectory(own)).toBe(true);
+    expect(await isDirectory(join(store.scratchFolder, design))).toBe(true);
+    expect(grounds.grantedBeside('designer', own)).toEqual([join(store.scratchFolder, design)]);
+    expect(grounds.grantedBeside('designer', store.scratchFolder)).toEqual([]);
+    expect(grounds.grantedBeside('plan', join(store.scratchFolder, 'plan'))).toEqual([]);
+});

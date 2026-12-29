@@ -1,3 +1,4 @@
+import { existsSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { cleanTitle } from '@adecore/agents';
 import { AttachmentStore, BookmarkStore, ChatCore, ChatStore, ClaudeTitleReader, VisualStore } from '@adecore/agents/chat';
@@ -433,12 +434,20 @@ export async function wireAgents({ runtime, identity, stores, providers, compute
 
                 const set = git.worktrees.sets.holdingKnown(cwd);
 
-                return grantedFolders(
+                const added = grantedFolders(
                     git.addedFolders.of(place.projectId),
                     place.folder,
                     cwd,
                     set === null ? null : { path: set.path, members: set.record.members }
                 );
+
+                // Claude Code refuses to start with a folder that is not there, such as one a person deleted.
+                const beside = later
+                    .projects()
+                    .grounds.grantedBeside(chatId, cwd)
+                    .filter((granted) => existsSync(granted));
+
+                return [...added, ...beside];
             },
             databases: (chatId) => {
                 const folder = index().locate(chatId)?.folder;

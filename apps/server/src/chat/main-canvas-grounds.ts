@@ -143,15 +143,16 @@ export class MainCanvasGrounds {
     /*
      * Makes every ground whose main canvas is not among these an ordinary canvas of Chats, and answers the others by their
      * main canvas. Nothing on it closes: the list may be short because its file could not be read, and then nobody asked.
+     * Null when Chats itself could not be read, which says nothing about the grounds in it.
      */
-    async release(mainCanvasIds: ReadonlySet<string>): Promise<ReadonlyMap<string, MainCanvasGround>> {
+    async release(mainCanvasIds: ReadonlySet<string>): Promise<ReadonlyMap<string, MainCanvasGround> | null> {
         const { store } = this.deps;
         const projectId = this.chats();
-        const grounds = projectId === null ? [] : (store.index.viewsOf(projectId) ?? []).filter(isGroundView);
-
-        if (projectId === null || grounds.length === 0) {
-            return new Map();
+        if (projectId === null) {
+            return (await store.hasProjectIn(store.scratchFolder)) ? null : new Map();
         }
+
+        const grounds = (store.index.viewsOf(projectId) ?? []).filter(isGroundView);
 
         const isGone = (view: ProjectView): boolean => isGroundView(view) && !mainCanvasIds.has(view.mainCanvas);
 
@@ -166,19 +167,32 @@ export class MainCanvasGrounds {
     }
 
     /*
-     * Makes the folder of its own a chat or terminal on a ground starts in (`ownFolderOn`). A client names it for a node a
+     * Makes the folder of its own a chat or terminal on a ground starts in (`ownFolderOn`), or a hidden agent opened from
+     * there with the design folder it writes in. A client names it for a node a
      * person adds, since that starts before the machine hears of the node. Any other folder is left as it is.
      */
     async prepareFolder(nodeId: string, cwd: string): Promise<void> {
         const { store } = this.deps;
         const place = store.locate(nodeId);
 
-        if (isOwnFolder(store.scratchFolder, nodeId, cwd) && (place === null || place.canvasId !== null)) {
+        if (isOwnFolder(store.scratchFolder, nodeId, cwd) && place?.standing !== 'view') {
             await mkdir(cwd, { recursive: true });
+
+            for (const folder of this.grantedBeside(nodeId, cwd)) {
+                await mkdir(folder, { recursive: true });
+            }
         }
     }
 
-    /* The Chats project; null while this machine has none, and so no ground either. */
+    /* What a chat that works in a folder of its own may reach outside it: the folder of its design, which lies beside it in Chats. */
+    grantedBeside(chatId: string, cwd: string): string[] {
+        const { store } = this.deps;
+        const design = isOwnFolder(store.scratchFolder, chatId, cwd) ? store.index.designFolderOfChat(chatId) : null;
+
+        return design === null ? [] : [design];
+    }
+
+    /* The Chats project; null while this machine has none or could not read it. */
     private chats(): string | null {
         return this.deps.store.index.projectOfFolder(this.deps.store.scratchFolder);
     }
