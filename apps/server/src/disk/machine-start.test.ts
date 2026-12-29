@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import { mkdir, mkdtemp, realpath, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { ifInside, nullUnlessInside, provideInsideFolders, refuseStartInside, RunsInsideError, startRefusal } from './machine-start.ts';
+import { ifInside, nullUnlessInside, provideInsideFolders, refuseStartInside, RunsInsideError, startRefusal, writtenOnTheWay } from './machine-start.ts';
 
 let root: string;
 let folders: string[] | null;
@@ -121,6 +121,24 @@ describe('where a program may start on the machine', () => {
 
         folders = null;
         expect(await startRefusal(at('other'))).toContain('cannot tell');
+    });
+});
+
+describe('what a process inside can swap on the way to a path', () => {
+    test('is found in the folder and through a link to it, and the folder itself is not in it', async () => {
+        await symlink(at('app', 'src'), at('link'));
+
+        expect(await writtenOnTheWay(at('app', 'src'))).toBe(at('app'));
+        expect(await writtenOnTheWay(at('link', 'file'))).toBe(at('app'));
+        expect(await writtenOnTheWay(at('app'))).toBeNull();
+        expect(await writtenOnTheWay(at('other'))).toBeNull();
+    });
+
+    test.skipIf(process.platform !== 'darwin')('is found however the path is spelled on a disk that ignores case', async () => {
+        await symlink(at('other'), at('app', 'out'));
+
+        expect(await writtenOnTheWay(at('APP', 'src'))).toBe(at('app'));
+        expect(await writtenOnTheWay(at('APP', 'out', 'HEAD'))).toBe(at('app'));
     });
 });
 

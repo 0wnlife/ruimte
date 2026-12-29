@@ -1,8 +1,8 @@
-import { constants } from 'node:fs';
-import { lstat, open, readlink, stat } from 'node:fs/promises';
-import { dirname, isAbsolute, join, parse, resolve, sep } from 'node:path';
+import { lstat, readlink, stat } from 'node:fs/promises';
+import { basename, dirname, isAbsolute, join, parse, resolve, sep } from 'node:path';
 import { CodedError } from '@adecore/agents';
 import { isBelow, isWithin } from '@adecore/utils/path';
+import { readPlainFile } from './plain-file.ts';
 import { realOfNearest, realOrNull } from './real-path.ts';
 
 /*
@@ -75,34 +75,15 @@ class Unreadable extends Error {}
  * a plain file is read, and no more of it than a path takes.
  */
 async function folderNamedIn(file: string, word: string): Promise<string> {
-    // Windows has no such flag and no pipe by a path like this one.
-    const handle = await open(file, constants.O_RDONLY | (constants.O_NONBLOCK ?? 0)).catch(() => null);
+    const line = (await readPlainFile(file, MAX_POINTER_BYTES))?.trim() ?? '';
+    const named = line.startsWith(word) ? line.slice(word.length).trim() : '';
+    const real = named === '' ? null : await realOrNull(resolve(dirname(file), named));
 
-    if (handle === null) {
+    if (real === null) {
         throw new Unreadable();
     }
 
-    try {
-        const { size } = await handle.stat().then((found) => (found.isFile() ? found : { size: Infinity }));
-
-        if (size > MAX_POINTER_BYTES) {
-            throw new Unreadable();
-        }
-
-        const text = Buffer.alloc(size);
-        await handle.read(text, 0, size, 0);
-        const line = text.toString('utf8').trim();
-        const named = line.startsWith(word) ? line.slice(word.length).trim() : '';
-        const real = named === '' ? null : await realOrNull(resolve(dirname(file), named));
-
-        if (real === null) {
-            throw new Unreadable();
-        }
-
-        return real;
-    } finally {
-        await handle.close();
-    }
+    return real;
 }
 
 async function isThere(path: string): Promise<boolean> {
@@ -159,7 +140,8 @@ const MAX_LINKS = 40;
 
 /*
  * Every folder and link the system passes on its way to a path, by its real place. A link in a folder a process inside can
- * write leads wherever that process says at that moment, so where it leads now tells nothing.
+ * write leads wherever that process says at that moment, so where it leads now tells nothing. Each is also given as the
+ * disk spells the folder it is in, which is not how it was typed on a disk that ignores case.
  */
 async function passedOnTheWay(path: string): Promise<string[]> {
     const passed: string[] = [];
@@ -190,7 +172,9 @@ async function passedOnTheWay(path: string): Promise<string[]> {
         current = start;
     }
 
-    return passed;
+    const spelled = await Promise.all(passed.map(async (place) => join(await realOfNearest(dirname(place)), basename(place))));
+
+    return [...new Set([...passed, ...spelled])];
 }
 
 /*
