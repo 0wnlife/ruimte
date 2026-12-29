@@ -11,6 +11,7 @@ const IN_PLACE = new Set([
     'agent-calls/worktree.ts',
     'chat/fork.ts',
     'chat/ui-links.ts',
+    'environments/mounted-fs.test.ts',
     'fs/inside-files.ts',
     'fs/inside-search.ts',
     'handlers/git.ts',
