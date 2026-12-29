@@ -152,6 +152,7 @@ class TestMachine {
     private readonly answers: Answers;
     private readonly subscriptions = new Set<string>();
     private readonly tools = new Map<string, boolean>();
+    private readonly environments = new Map<string, boolean>();
     private readonly scheduled: Scheduled[] = [];
     private readonly sends: SendLimit;
     private now = 0;
@@ -233,6 +234,16 @@ class TestMachine {
         return typeof answer === 'string' ? answer : JSON.stringify(answer);
     }
 
+    async runEnvironment(id: string, method: string, args: unknown[]): Promise<unknown> {
+        if (this.environments.get(id) !== true) {
+            const missing = `No environment ${this.id}/${id}`;
+
+            throw new Error(this.environments.has(id) ? `${missing}. defineEnvironment needs the permission environments.provide in manifest.json` : missing);
+        }
+
+        return wire(await this.core.runEnvironment(id, method, wire(args) as unknown[]));
+    }
+
     private said(message: ServerMessage): void {
         if (message.type === 'emit') {
             // Without a payload it sends none, as over the pipe; a client hears undefined.
@@ -240,6 +251,8 @@ class TestMachine {
         } else if (message.type === 'tool') {
             // The machine lists a tool only with the permission, and says nothing of one without it.
             this.tools.set(message.name, this.permissions.has('agents.tools'));
+        } else if (message.type === 'environment') {
+            this.environments.set(message.name, this.permissions.has('environments.provide'));
         } else {
             const reason = eventRefusal(message.name, this.permissions);
 
@@ -401,6 +414,28 @@ export async function createTestServer<Api>(options: PublicTesting.TestServerOpt
         languageServers: machine.languageServers,
         logs: machine.logs,
         tool: (id) => ({ run: (input = {}, context = {}) => machine.runTool(id, input, context.caller ?? 'test') }),
+        environment: (id) => {
+            // The machine always says which folders it shares; a test that names none shares nothing.
+            const call = (method: string, target: PublicTesting.TestEnvironmentTarget, ...args: unknown[]) =>
+                machine.runEnvironment(id, method, [{ ...target, shares: target.shares ?? [] }, ...args]);
+
+            return {
+                detect: async (target) => (await call('detect', target)) === true,
+                status: async (target) => (await call('status', target)) as { state: string; detail?: string },
+                start: async (target) => {
+                    await call('start', target);
+                },
+                stop: async (target) => {
+                    await call('stop', target);
+                },
+                restart: async (target) => {
+                    await call('restart', target);
+                },
+                exec: async (target, options) => (await call('exec', target, options)) as string[],
+                mounts: async (target) => (await call('mounts', target)) as { host: string; inside: string }[],
+                network: async (target) => (await call('network', target)) as 'isolated' | 'host'
+            };
+        },
         nodeContext: async (nodeType, data) => wire(await machine.core.readNodeContext(nodeType, wire(data)))
     };
 

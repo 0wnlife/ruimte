@@ -43,9 +43,11 @@ export function permissionsOf(manifest: Pick<ExtensionManifest, 'permissions'> |
     return new Set(Object.keys(manifest?.permissions ?? {}));
 }
 
-/* A tool only exists once its process said so, and an agent cannot ask for what it does not see. */
+/* A tool or an environment only exists once its process said so, and nothing can ask for what it does not see. */
 export function startsWithMachine(manifest: Pick<ExtensionManifest, 'autostart' | 'permissions'>): boolean {
-    return manifest.autostart === true || permissionsOf(manifest).has('agents.tools');
+    const permissions = permissionsOf(manifest);
+
+    return manifest.autostart === true || permissions.has('agents.tools') || permissions.has('environments.provide');
 }
 
 export function eventRefusal(name: string, permissions: ReadonlySet<string>): string | null {
@@ -132,6 +134,7 @@ export class SendLimit {
 }
 
 export const SCHEDULE_NEEDS_CLOCK = 'schedule needs the permission clock in manifest.json';
+export const ENVIRONMENT_NEEDS_PERMISSION = 'defineEnvironment needs the permission environments.provide in manifest.json';
 
 const UNITS: Readonly<Record<string, number>> = { s: 1000, m: 60_000, h: 3_600_000 };
 const MIN_EVERY_MS = 10_000;

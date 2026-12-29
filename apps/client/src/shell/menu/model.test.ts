@@ -73,6 +73,9 @@ function context(patch: Partial<MenuContext> = {}): MenuContext {
         chosenLaunch: null,
         beforeStart: { tasks: [], chosen: null },
         afterSettle: { tasks: [], chosen: null },
+        environments: false,
+        environmentActions: new Set(),
+        environmentBound: false,
         capture: { screenshot: false, video: false, recording: false },
         releaseNotes: true,
         safeModeRestart: false,
@@ -534,6 +537,18 @@ describe('the menus', () => {
         const spec = menuModel(context({ afterSettle: { tasks: [{ id: 'tests', name: 'Run tests' }], chosen: 'tests' } }));
         expect(find(spec, `${AFTER_SETTLE_PREFIX}tests`)).toMatchObject({ label: 'Run tests', checked: true, radio: true });
         expect(find(spec, 'launches-after-settle-off')).toMatchObject({ label: 'Run Nothing', checked: false });
+    });
+
+    test('Run offers an environment only where the machine knows them, and its start, stop and restart only once bound', () => {
+        const ids = (patch: Partial<MenuContext>): string[] =>
+            menu(menuModel(context(patch)), 'Run').flatMap((node) => (node.kind === 'command' && node.id.startsWith('environment-') ? [node.id] : []));
+        expect(ids({})).toEqual([]);
+        expect(ids({ environments: true })).toEqual(['environment-choose']);
+        const spec = menuModel(context({ environments: true, environmentBound: true, environmentActions: new Set(['stop', 'restart'] as const) }));
+        expect(find(spec, 'environment-choose')).toMatchObject({ label: 'Choose Environment…' });
+        expect(offered(spec, 'environment-start').enabled).toBe(false);
+        expect(offered(spec, 'environment-stop').enabled).toBe(true);
+        expect(offered(spec, 'environment-restart').enabled).toBe(true);
     });
 
     test('Run offers the tasks that may prepare a new worktree, with the one that does checked', () => {

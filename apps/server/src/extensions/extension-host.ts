@@ -1,7 +1,7 @@
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { appendFile, mkdir, readFile, rename, writeFile } from 'node:fs/promises';
-import { dirname, join } from 'node:path';
+import { dirname, isAbsolute, join } from 'node:path';
 import { ToolRefusal } from '@adecore/agents/context';
 import { isNotFound } from '@adecore/utils/errors';
 import {
@@ -15,6 +15,7 @@ import {
 import { z } from 'zod';
 import { bestEffort } from '../best-effort.ts';
 import { ClientSinks } from '../client-sinks.ts';
+import type { EnvironmentProvider, EnvironmentProviders, EnvironmentTarget } from '../environments/environments.ts';
 import { errorText } from '../error-text.ts';
 import { bunRuntime } from '../language/runtime.ts';
 import type { SessionSink } from '../wire.ts';
@@ -49,12 +50,34 @@ function refuse(refusal: Refusal | null): void {
 const ProtocolMessageSchema = z.discriminatedUnion('type', [
     z.object({ type: z.literal('ask'), id: z.number(), method: z.string(), args: z.array(z.unknown()) }),
     z.object({ type: z.literal('tool'), name: z.string(), description: z.string(), parameters: z.unknown().optional() }),
+    z.object({
+        type: z.literal('environment'),
+        name: z.string().min(1).max(64),
+        // The bounds of `EnvironmentInfoSchema`, so what an extension says always fits the wire.
+        title: z.string().min(1).max(256),
+        description: z.string().max(2000),
+        network: z.enum(['isolated', 'host', 'ask']),
+        joinsArguments: z.boolean()
+    }),
     z.object({ type: z.literal('ready') }),
     z.object({ type: z.literal('subscribe'), name: z.string() }),
     z.object({ type: z.literal('emit'), name: z.string(), payload: z.unknown().optional() }),
     z.object({ type: z.literal('result'), id: z.number(), result: z.unknown().optional(), error: z.string().optional(), code: z.string().optional() })
 ]);
 type ProtocolMessage = z.infer<typeof ProtocolMessageSchema>;
+
+// Absolute on both sides: a relative path would be read against wherever the daemon or the exec happens to stand.
+const MountsSchema = z.array(
+    z.object({
+        host: z.string().refine(isAbsolute, 'a mount names an absolute host path'),
+        inside: z.string().startsWith('/', 'a mount names an absolute path inside')
+    })
+);
+
+const EnvironmentStatusSchema = z.object({
+    state: z.enum(['stopped', 'starting', 'running', 'stopping', 'failed', 'unknown']),
+    detail: z.string().optional()
+});
 
 function protocolMessage(line: string): ProtocolMessage | null {
     let value: unknown;
@@ -173,6 +196,18 @@ const NODE_FILES: ExtensionHostFiles = {
     append: (file, text) => appendFile(file, text)
 };
 
+// Starting an environment may build an image first, which takes far longer than any other answer of an extension.
+const ENVIRONMENT_CONTROL_TIMEOUT_MS = 30 * 60_000;
+
+interface EnvironmentDefinition {
+    instance: number;
+    title: string;
+    description: string;
+    // `ask`: the extension decides it per project, through a call of its own.
+    network: 'isolated' | 'host' | 'ask';
+    joinsArguments: boolean;
+}
+
 /*
  * Runs each extension's `server/` as a process of its own, as the person who runs the machine: a crash
  * stays out of the daemon and its sessions. It starts on the first call, or with the machine for
@@ -181,13 +216,18 @@ const NODE_FILES: ExtensionHostFiles = {
  * Stopping one is the host's to do, unlike a person's own processes: it started this one and nothing
  * else depends on it.
  */
-export class ExtensionHost {
+export class ExtensionHost implements EnvironmentProviders {
     private readonly running = new Map<string, Running>();
     private readonly starting = new Map<string, Starting>();
     private readonly storageWrites = new Map<string, Promise<unknown>>();
     private readonly crashes = new Map<string, number>();
     private readonly sinks = new ClientSinks();
     private readonly tools = new Map<string, { description: string; parameters: unknown }>();
+    // Keyed `<extension>/<id>`, like a tool, and only while its process runs.
+    private readonly environmentDefinitions = new Map<string, EnvironmentDefinition>();
+    private readonly environmentListeners = new Set<() => void>();
+    // Numbers every definition, so the machine tells one defined again from the one it prepared.
+    private environmentInstances = 0;
     private readonly lifecycles = new Map<string, Promise<void>>();
     // Moves with every stop, so a start that read the store before one knows to read it again.
     private readonly generations = new Map<string, number>();
@@ -597,6 +637,49 @@ export class ExtensionHost {
         return typeof answer === 'string' ? answer : JSON.stringify(answer);
     }
 
+    environments(): readonly EnvironmentProvider[] {
+        return [...this.environmentDefinitions.entries()].map(([key, definition]) => this.environmentProvider(key, definition));
+    }
+
+    onEnvironmentsChanged(listener: () => void): () => void {
+        this.environmentListeners.add(listener);
+
+        return () => {
+            this.environmentListeners.delete(listener);
+        };
+    }
+
+    /* An environment as the machine uses it: every call a call of the extension's own `defineEnvironment`. */
+    private environmentProvider(key: string, definition: EnvironmentDefinition): EnvironmentProvider {
+        const call = async (method: string, target: EnvironmentTarget, args: unknown[] = [], timeoutMs = ANSWER_TIMEOUT_MS): Promise<unknown> => {
+            const slash = key.indexOf('/');
+            const running = await this.runningFor(key.slice(0, slash));
+            const asked = { project: { id: target.projectId }, folder: target.folder, shares: target.shares.map(({ host, inside }) => ({ host, inside })) };
+
+            return await this.send(running, { type: 'environment', name: key.slice(slash + 1), method, args: [asked, ...args] }, `${key} ${method}`, timeoutMs);
+        };
+        const { network, ...shown } = definition;
+
+        return {
+            id: key,
+            ...shown,
+            network: async (target) => (network === 'ask' ? z.enum(['isolated', 'host']).parse(await call('network', target)) : network),
+            detect: async (target) => (await call('detect', target)) === true,
+            status: async (target) => EnvironmentStatusSchema.parse(await call('status', target)),
+            control: async (target, action) => {
+                await call(action, target, [], ENVIRONMENT_CONTROL_TIMEOUT_MS);
+            },
+            exec: async (target, options) => z.array(z.string()).parse(await call('exec', target, [options])),
+            mounts: async (target) => MountsSchema.parse(await call('mounts', target))
+        };
+    }
+
+    private environmentsChanged(): void {
+        for (const listener of this.environmentListeners) {
+            listener();
+        }
+    }
+
     /* What a client of an extension in development says. Nothing keeps it for one that is installed. */
     async appendDevLog(id: string, text: string): Promise<void> {
         const extension = await this.options.store.get(id);
@@ -622,6 +705,15 @@ export class ExtensionHost {
             if (tool.startsWith(`${id}/`)) {
                 this.tools.delete(tool);
             }
+        }
+
+        const environments = [...this.environmentDefinitions.keys()].filter((key) => key.startsWith(`${id}/`));
+
+        for (const key of environments) {
+            this.environmentDefinitions.delete(key);
+        }
+        if (environments.length > 0) {
+            this.environmentsChanged();
         }
     }
 
@@ -852,6 +944,18 @@ export class ExtensionHost {
             if (running.permissions.has('agents.tools')) {
                 this.tools.set(`${id}/${message.name}`, { description: message.description, parameters: message.parameters });
             }
+        } else if (message.type === 'environment') {
+            if (running.permissions.has('environments.provide')) {
+                this.environmentInstances += 1;
+                this.environmentDefinitions.set(`${id}/${message.name}`, {
+                    instance: this.environmentInstances,
+                    title: message.title,
+                    description: message.description,
+                    network: message.network,
+                    joinsArguments: message.joinsArguments
+                });
+                this.environmentsChanged();
+            }
         } else if (message.type === 'ready') {
             // Loading proves nothing: one that loads and dies on every call would never count three in a row.
             markReady();
@@ -1007,7 +1111,7 @@ export class ExtensionHost {
         return (run as (...values: unknown[]) => Promise<unknown>)(...args);
     }
 
-    private send(running: Running, message: object, label: string): Promise<unknown> {
+    private send(running: Running, message: object, label: string, timeoutMs = ANSWER_TIMEOUT_MS): Promise<unknown> {
         const id = running.nextCall;
 
         running.nextCall += 1;
@@ -1016,7 +1120,7 @@ export class ExtensionHost {
             const timer = setTimeout(() => {
                 running.pending.delete(id);
                 reject(new ExtensionRefusal('timeout', `${label} did not answer in time`));
-            }, ANSWER_TIMEOUT_MS);
+            }, timeoutMs);
 
             running.pending.set(id, { resolve, reject, timer });
             running.child.stdin.write(`${JSON.stringify({ ...message, id })}\n`);

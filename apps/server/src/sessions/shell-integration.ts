@@ -1,6 +1,7 @@
 import { mkdir } from 'node:fs/promises';
 import { join, basename } from 'node:path';
 import { writeAtomic } from '@adecore/utils/fs';
+import type { ShellIntegration } from '../environments/boot.ts';
 import { shellName } from '../pty/pty.ts';
 
 export type ShellEnvironment = (shell: string, env: Record<string, string>) => void;
@@ -138,14 +139,16 @@ const BASH_OUTPUT_CWD = String.raw`() {
 }`.replaceAll('\\${', '${');
 
 /*
- * The shim leaves startup files and prompts intact. Bash only reports its cwd, and only on Windows for
- * now, where Git Bash is every terminal's shell. Other shells have no verified editor channel.
+ * The shim leaves startup files and prompts intact. Bash only reports its cwd, on the machine only on Windows
+ * for now, where Git Bash is every terminal's shell, and inside an environment (`INSIDE_SHELL_INTEGRATION`).
+ * Other shells have no verified editor channel.
  */
 export async function prepareShellIntegration(home: string, platform: string = process.platform): Promise<ShellEnvironment> {
     const zshDirectory = join(home, 'shell-integration', 'zsh');
     await mkdir(zshDirectory, { recursive: true, mode: 0o700 });
     await writeAtomic(join(zshDirectory, '.zshenv'), ZSH_INIT, 0o600);
     return (shell, env) => {
+        // The same rules as `INSIDE_SHELL_INTEGRATION`, which a shell inside an environment gets.
         if (basename(shell) === 'zsh') {
             env.RUIMTE_USER_ZDOTDIR = env.ZDOTDIR ?? '';
             env.ZDOTDIR = zshDirectory;
@@ -156,3 +159,23 @@ export async function prepareShellIntegration(home: string, platform: string = p
         }
     };
 }
+
+/*
+ * The integration of a login shell inside an environment, whose files the machine cannot hand it: they go inside
+ * (`~/.cache/ruimte/shell/<hash>`) and the boot script points the shell at them with these lines, by the same rules as
+ * `prepareShellIntegration`. Bash, the login shell of most images, reports its cwd as Git Bash does on Windows: `sh`
+ * cannot export a `BASH_FUNC_` name, so `env` hands the function over, and a shell without `env` or the file starts
+ * as it is. The editor channel is a socket on the machine that nothing inside reaches, so its hook finds none and stays out.
+ */
+export const INSIDE_SHELL_INTEGRATION: ShellIntegration = {
+    files: { 'zsh/.zshenv': ZSH_INIT, 'bash/output-cwd': BASH_OUTPUT_CWD },
+    setup: [
+        'case ${ruimte_shell##*/} in',
+        '    zsh) RUIMTE_USER_ZDOTDIR=${ZDOTDIR-}; ZDOTDIR=$ruimte_integration/zsh; export RUIMTE_USER_ZDOTDIR ZDOTDIR ;;',
+        '    bash) if [ -r "$ruimte_integration/bash/output-cwd" ] && command -v env >/dev/null 2>&1; then',
+        '        PROMPT_COMMAND="_ruimte_output_cwd${PROMPT_COMMAND:+;$PROMPT_COMMAND}"; export PROMPT_COMMAND',
+        '        exec env "BASH_FUNC__ruimte_output_cwd%%=$(cat "$ruimte_integration/bash/output-cwd")" "$ruimte_shell" -l',
+        '    fi ;;',
+        'esac'
+    ].join('\n')
+};

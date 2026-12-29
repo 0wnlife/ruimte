@@ -4,7 +4,7 @@
  * pipes and files (`server-runtime.ts`); `createTestServer` hands in memory and a clock a test turns.
  */
 import type * as PublicServer from '../../../../packages/extension/server';
-import { everyMs, SCHEDULE_NEEDS_CLOCK } from './policy.ts';
+import { ENVIRONMENT_NEEDS_PERMISSION, everyMs, SCHEDULE_NEEDS_CLOCK } from './policy.ts';
 
 type Result<Value> = PublicServer.Result<Value>;
 
@@ -21,6 +21,14 @@ interface ServerClock {
 
 export type ServerMessage =
     | { type: 'tool'; name: string; description: string; parameters: unknown }
+    | {
+          type: 'environment';
+          name: string;
+          title: string;
+          description: string;
+          network: 'isolated' | 'host' | 'ask';
+          joinsArguments: boolean;
+      }
     | { type: 'subscribe'; name: string }
     | { type: 'emit'; name: string; payload: unknown };
 
@@ -46,11 +54,46 @@ export class MissingHandler extends Error {}
 export interface ServerCore {
     server: typeof PublicServer;
     runTool(name: string, input: unknown, context: { caller: string }): unknown;
+    runEnvironment(name: string, method: string, args: unknown[]): unknown;
     readNodeContext(nodeType: string, data: unknown): unknown;
     deliver(name: string, payload: unknown): void;
 }
 
 type Listener = (payload: unknown) => void;
+
+type EnvironmentDefinition = Parameters<typeof PublicServer.defineEnvironment>[0];
+type EnvironmentTarget = PublicServer.EnvironmentTarget;
+
+/* One call of the machine on an environment: `restart` falls back to a stop and a start, and `detect` to no. */
+async function runEnvironmentMethod(environment: EnvironmentDefinition, method: string, args: unknown[]): Promise<unknown> {
+    const target = args[0] as EnvironmentTarget;
+
+    switch (method) {
+        case 'detect':
+            return (await environment.detect?.(target)) ?? false;
+        case 'status':
+            return await environment.status(target);
+        case 'start':
+            return await environment.start(target);
+        case 'stop':
+            return await environment.stop(target);
+        case 'restart':
+            if (environment.restart !== undefined) {
+                return await environment.restart(target);
+            }
+            await environment.stop(target);
+
+            return await environment.start(target);
+        case 'exec':
+            return await environment.exec(target, args[1] as { tty: boolean });
+        case 'mounts':
+            return await environment.mounts(target);
+        case 'network':
+            return typeof environment.network === 'function' ? await environment.network(target) : (environment.network ?? 'isolated');
+        default:
+            throw new MissingHandler(`No environment method ${method}`);
+    }
+}
 
 interface Ref {
     id: string;
@@ -96,6 +139,7 @@ export function createServerApi(options: ServerApiOptions): ServerCore {
     const listeners = new Map<string, Set<Listener>>();
     const tools = new Map<string, { run(input: unknown, context: { caller: string }): unknown }>();
     const nodeContexts = new Map<string, (node: { data: unknown }) => unknown>();
+    const environments = new Map<string, EnvironmentDefinition>();
     const typed = <Value>(method: string, args: unknown[]) => ask(method, args) as Promise<Result<Value>>;
 
     const server = {
@@ -162,6 +206,21 @@ export function createServerApi(options: ServerApiOptions): ServerCore {
             tools.set(tool.id, tool as { run(input: unknown, context: { caller: string }): unknown });
             send({ type: 'tool', name: tool.id, description: tool.description, parameters: tool.parameters ?? { type: 'object', properties: {} } });
         },
+        defineEnvironment(environment: EnvironmentDefinition): void {
+            // As `schedule` does: a provider the machine would never list should fail where its author sees it.
+            if (!permissions.has('environments.provide')) {
+                throw new Error(ENVIRONMENT_NEEDS_PERMISSION);
+            }
+            environments.set(environment.id, environment);
+            send({
+                type: 'environment',
+                name: environment.id,
+                title: environment.title,
+                description: environment.description ?? '',
+                network: typeof environment.network === 'function' ? 'ask' : (environment.network ?? 'isolated'),
+                joinsArguments: environment.joinsArguments === true
+            });
+        },
         schedule(task: { id: string; every: string; run(): unknown }): void {
             if (!permissions.has('clock')) {
                 throw new Error(SCHEDULE_NEEDS_CLOCK);
@@ -217,6 +276,15 @@ export function createServerApi(options: ServerApiOptions): ServerCore {
             }
 
             return tool.run(input, context);
+        },
+        runEnvironment(name, method, args) {
+            const environment = environments.get(name);
+
+            if (environment === undefined) {
+                throw new MissingHandler(`No environment ${name}`);
+            }
+
+            return runEnvironmentMethod(environment, method, args);
         },
         readNodeContext: (nodeType, data) => nodeContexts.get(nodeType)?.({ data }) ?? [],
         deliver(name, payload) {

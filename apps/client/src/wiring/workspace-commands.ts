@@ -14,6 +14,7 @@ import { DEVICE_BEHAVIORS } from '@/devices/commands';
 import { DIAGRAM_BEHAVIORS } from '@/diagram/commands';
 import { dictationKeys } from '@/dictation/workspace-keys';
 import { DRAWING_BEHAVIORS } from '@/drawing/commands';
+import { ENVIRONMENT_BEHAVIORS } from '@/environments/commands';
 import { FILE_BEHAVIORS } from '@/files/commands';
 import { FIND_BEHAVIORS } from '@/find/commands';
 import { GIT_BEHAVIORS } from '@/git/commands';
@@ -54,6 +55,7 @@ export function installWorkspaceCommands(replacing: boolean = import.meta.hot !=
         DEVICE_BEHAVIORS,
         DIAGRAM_BEHAVIORS,
         DRAWING_BEHAVIORS,
+        ENVIRONMENT_BEHAVIORS,
         FILE_BEHAVIORS,
         FIND_BEHAVIORS,
         GIT_BEHAVIORS,

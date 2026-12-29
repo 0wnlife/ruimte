@@ -11,6 +11,7 @@ import { Unicode11Addon } from '@xterm/addon-unicode11';
 import { Terminal } from '@xterm/headless';
 import { shellName, type PtyAdapter, type PtyProcess } from '../pty/pty.ts';
 import { fitScreen } from './fit-screen.ts';
+import { cwdRewriter, type CwdRewriter } from './inside-cwd.ts';
 import { ScreenSerializer } from './screen-serializer.ts';
 import { openShellEditor } from './shell-editor.ts';
 import { ShellPrompt } from './shell-prompt.ts';
@@ -46,6 +47,18 @@ function dimmed(text: string): string {
         .join('');
 }
 
+export type InsideSignal = 'INT' | 'HUP' | 'TERM' | 'KILL';
+
+export interface InsideProcess {
+    /*
+     * The folder on the machine a path inside stands for, through the environment's mounts; null when none shows it.
+     */
+    hostPath(path: string): string | null;
+    stop(signal: InsideSignal): void;
+    // The process inside ended, so nothing can signal another process that takes its pid.
+    ended(): void;
+}
+
 interface SessionOptions {
     id: string;
     shell: string;
@@ -66,6 +79,8 @@ interface SessionOptions {
     // Shown dimmed above the first prompt, for what the shell cannot tell on its own (the linked context).
     motd?: string;
     hookToken: string;
+    // Set for a session inside an environment, whose exec client passes no signal on: what reaches the process there.
+    inside?: InsideProcess;
     deliver(clientId: string, data: string): void;
     /* A screen was taken for this client, so whatever it still holds back of this session's output is in it. */
     screenTaken(clientId: string): void;
@@ -137,13 +152,17 @@ export class Session {
     private flushTimer: ReturnType<typeof setTimeout> | null = null;
     private lastOutputAt: number | null = null;
     private killTimer: ReturnType<typeof setTimeout> | null = null;
+    private readonly inside: InsideProcess | null;
     // Bytes of one UTF-8 character can straddle two PTY reads; the streaming decoder keeps the tail.
     private readonly decoder = new TextDecoder('utf-8', { fatal: false });
+    // The cwd a shell inside reports, rewritten to the folder here before the screen or a client reads it.
+    private readonly cwdRewriter: CwdRewriter | null;
 
     constructor(options: SessionOptions) {
         this.shell = shellName(options.shell);
         this.plainShell = ['sh', 'bash', 'zsh'].includes(this.shell) && options.args.every((arg) => ['-l', '-i'].includes(arg)) && !options.command;
         this.id = options.id;
+        this.inside = options.inside ?? null;
         this.cwd = options.cwd;
         this.cols = options.cols;
         this.rows = options.rows;
@@ -168,6 +187,8 @@ export class Session {
         this.terminal.unicode.activeVersion = '11';
         keepTerminalRows(this.terminal);
         this.serializer = new ScreenSerializer(this.terminal);
+        const inside = this.inside;
+        this.cwdRewriter = inside === null ? null : cwdRewriter((path) => inside.hostPath(path));
         this.outputCwd = trackTerminalCwd(this.terminal, process.platform);
         if (options.restoredScreen !== undefined) {
             this.terminal.write(options.restoredScreen + '\r\n\x1b]7;unknown\x07' + RESTORED_MARKER, () => {
@@ -205,6 +226,11 @@ export class Session {
             // The line waits in the tty until the shell reads input, however long its profile takes.
             this.pty.write(long ? `eval "$${START_LINE_ENV}"\n` : `${command}\n`);
         }
+    }
+
+    /* Whether this session runs inside an environment, where a transcript the host cannot see may still exist. */
+    get runsInside(): boolean {
+        return this.inside !== null;
     }
 
     get exited(): boolean {
@@ -427,6 +453,7 @@ export class Session {
 
     signal(signal: 'SIGINT' | 'SIGTERM' | 'SIGKILL'): void {
         if (!this.exited) {
+            this.inside?.stop(signal === 'SIGINT' ? 'INT' : signal === 'SIGTERM' ? 'TERM' : 'KILL');
             this.pty.kill(signal);
         }
     }
@@ -436,11 +463,13 @@ export class Session {
         if (this.exited) {
             return;
         }
+        this.inside?.stop('HUP');
         this.pty.kill('SIGHUP');
         if (this.killTimer === null) {
             this.killTimer = setTimeout(() => {
                 this.killTimer = null;
                 if (!this.exited) {
+                    this.inside?.stop('KILL');
                     this.pty.kill('SIGKILL');
                 }
             }, KILL_ESCALATION_MS);
@@ -564,7 +593,8 @@ export class Session {
     }
 
     private receive(bytes: Uint8Array): void {
-        const text = this.decoder.decode(bytes, { stream: true });
+        const decoded = this.decoder.decode(bytes, { stream: true });
+        const text = this.cwdRewriter === null ? decoded : this.cwdRewriter.take(decoded);
         if (text !== '') {
             this.append(text);
         }
@@ -575,6 +605,11 @@ export class Session {
             return;
         }
         this.exitCode = exitCode;
+        const held = this.cwdRewriter?.rest() ?? '';
+        if (held !== '') {
+            this.append(held);
+        }
+        this.inside?.ended();
         this.shellPrompt.dispose();
         this.changes += 1;
         this.clearTimers();

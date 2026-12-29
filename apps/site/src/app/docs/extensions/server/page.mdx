@@ -127,6 +127,35 @@ if (!added.ok) {
 
 It shows in Settings like one the person added and starts without asking, since installing the extension was the approval. Calling it again with the same name changes it, and removing the extension removes it, unless the person edited it.
 
+## Environments
+
+With `environments.provide`, an extension adds a place where a project runs: a container, a VM, another host. A person binds a project to it in Ruimte, and from then on every terminal, terminal agent and chat of that project starts inside it. A stopped environment starts nothing on the machine instead.
+
+```ts
+defineEnvironment({
+    id: 'container',
+    title: 'Docker',
+    async status(target) {
+        return {
+            state: (await isRunning(target.folder)) ? 'running' : 'stopped'
+        };
+    },
+    start: (target) => run(['docker', 'start', nameOf(target.folder)]),
+    stop: (target) => run(['docker', 'stop', nameOf(target.folder)]),
+    exec: (target, { tty }) => ['docker', 'exec', '-i', ...(tty ? ['-t'] : []), nameOf(target.folder)],
+    mounts: (target) => [
+        {
+            host: target.folder,
+            inside: '/workspaces/app'
+        }
+    ]
+});
+```
+
+The extension answers only what it alone knows: whether the environment runs, how to start and stop it, the command that runs a program inside, and which folders of the machine are visible there. Ruimte does the rest the same for every environment. It hands the variables over without putting them on a command line, maps paths, puts its hooks in the agents' folders inside, reaches the machine from inside, and stops what it started. The project's folder has to be shared with the inside. There, Ruimte needs `sh` with `base64`, `mktemp`, `cat`, `rm`, `mkdir` and `dirname`, `curl` for the agents' status, and `node` or `bun` to reach the machine, unless `network` is `host`; it checks for them and says what is missing. `network` can be a function, to decide per project. Set `joinsArguments` when `exec` hands the rest to a shell as one string, as `ssh host` does. `start` may take minutes, and a throw shows as failed, with its message.
+
+`target.shares` lists the folders where Ruimte keeps the sign-in of each agent CLI account on this machine. Each comes with `host`, the folder on this machine, and `inside`, a POSIX path Ruimte chose for it, such as `/ruimte/accounts/claude-1a2b3c4d5e6f`, the same at every call. An environment that can bind folders binds each `host` at its `inside` when it creates itself, such as with `--mount type=bind,source=<host>,target=<inside>`, and lists it in `mounts`. Ruimte then points every CLI inside at its account's folder, so it is signed in as it is on the machine, also when the machine runs Windows. One that cannot leaves them out, and the CLIs inside use their own sign-in. Ruimte starts no chat or terminal agent whose CLI is not there, saying why.
+
 ## Logging
 
 `log.info` and `log.error` write to the extension's log, which `ruimte extension logs` prints. While `ruimte extension dev` runs, `console.*` goes to your terminal as well.

@@ -1,0 +1,356 @@
+import { createHash } from 'node:crypto';
+import { isAbsolute, join, posix, relative, sep } from 'node:path';
+
+/* A host folder an environment shows inside, and where. */
+export interface Mount {
+    host: string;
+    inside: string;
+}
+
+/*
+ * What every process Ruimte starts in an environment runs first, as `sh -c BOOT_SCRIPT ruimte <env> <pidfile> <cwd> [argv...]`.
+ * It takes the variables in without putting a value on a command line, notes its pid so a stop can reach it from outside
+ * the exec, enters the folder and becomes the process. Without argv it becomes the login shell of the user inside.
+ * `<env>` is `stdin` (one base64 line, for a process whose stdin is a pipe) or `file:<path>` (written before, for a
+ * terminal, whose tty would echo the line back).
+ */
+export const BOOT_SCRIPT = [
+    'mode=$1; pidfile=$2; dir=$3; shift 3',
+    'case $mode in',
+    '    stdin) IFS= read -r ruimte_env && eval "$(printf %s "$ruimte_env" | base64 -d)" ;;',
+    '    file:*) ruimte_env=${mode#file:}; . "$ruimte_env"; rm -f "$ruimte_env" ;;',
+    'esac',
+    'unset ruimte_env mode',
+    'printf %s "$$" > "$pidfile"',
+    'cd "$dir" || { printf "Ruimte: %s is not there inside this environment\\n" "$dir" >&2; exit 1; }',
+    'ruimte_shell=${SHELL:-$(getent passwd "$(id -un)" 2>/dev/null | cut -d: -f7)}',
+    'ruimte_shell=${ruimte_shell:-/bin/sh}',
+    // The lines that point the login shell at Ruimte's shell integration, whose files `INTEGRATION_SCRIPT` put inside.
+    'if [ "$1" = "--shell-integration" ]; then ruimte_integration=$2; eval "$3"; shift 3; fi',
+    'if [ "$#" -eq 0 ]; then exec "$ruimte_shell" -l; fi',
+    'if [ "$1" = "--shell-command" ]; then exec "$ruimte_shell" -l -i -c "$2"; fi',
+    'exec "$@"'
+].join('\n');
+
+/*
+ * A shell integration a login shell inside loads, as the machine has it: its files, by POSIX path relative to the folder
+ * they go in, and the POSIX `sh` lines the boot script runs just before it becomes the login shell, with `$ruimte_shell`
+ * that shell and `$ruimte_integration` the folder inside that holds the files. Which shell gets what is the lines' own.
+ */
+export interface ShellIntegration {
+    files: Readonly<Record<string, string>>;
+    setup: string;
+}
+
+// What a process inside is, beside the program it runs: its login shell, or a command that shell runs.
+export type BootRun = { kind: 'shell'; integration?: ShellIntegration } | { kind: 'shell-command'; command: string } | { kind: 'argv'; argv: string[] };
+
+/* `integrationFolder` is where `INTEGRATION_SCRIPT` put the files of the run's integration inside; without one the shell starts without it. */
+export function bootArgs(env: 'stdin' | { file: string }, pidFile: string, cwd: string, run: BootRun, integrationFolder: string | null = null): string[] {
+    const mode = env === 'stdin' ? 'stdin' : `file:${env.file}`;
+    const integration =
+        run.kind === 'shell' && run.integration !== undefined && integrationFolder !== null
+            ? ['--shell-integration', integrationFolder, run.integration.setup]
+            : [];
+    const tail = run.kind === 'shell' ? integration : run.kind === 'shell-command' ? ['--shell-command', run.command] : run.argv;
+
+    return ['sh', '-c', BOOT_SCRIPT, 'ruimte', mode, pidFile, cwd, ...tail];
+}
+
+/* The line that stops what BOOT_SCRIPT noted, from a second exec: a stop of the exec client never reaches inside on its own. */
+export function stopArgs(pidFile: string, signal: 'INT' | 'HUP' | 'TERM' | 'KILL'): string[] {
+    return ['sh', '-c', `[ -f "$1" ] && kill -${signal} "$(cat "$1")" 2>/dev/null; [ "${signal}" = KILL ] && rm -f "$1"; exit 0`, 'ruimte-stop', pidFile];
+}
+
+/* Removes a file Ruimte left inside: a pid file once its process ended, a variable file whose terminal never started. */
+export function removeArgs(...paths: string[]): string[] {
+    return ['sh', '-c', 'rm -f "$@"', 'ruimte-remove', ...paths];
+}
+
+/*
+ * Puts the files of a shell integration inside, as `sh -c INTEGRATION_SCRIPT ruimte <hash> [relative path...]` with one
+ * base64 line per file on stdin, and prints the folder that holds them: `~/.cache/ruimte/shell/<hash>`, named by the
+ * content, so it is written once per content. The files are written in a folder beside it that a rename makes whole at
+ * once; a terminal that made the same folder first wins, and the copy of the one that lost goes.
+ */
+export const INTEGRATION_SCRIPT = [
+    'root="$HOME/.cache/ruimte/shell"; folder="$root/$1"; shift',
+    'if [ ! -d "$folder" ]; then',
+    '    mkdir -p "$root" && writing=$(mktemp -d "$root/.writing.XXXXXX") || exit 1',
+    '    for file in "$@"; do',
+    '        IFS= read -r line && mkdir -p "$writing/$(dirname "$file")" && printf %s "$line" | base64 -d > "$writing/$file" || { rm -rf "$writing"; exit 1; }',
+    '    done',
+    '    chmod -R go-rwx "$writing"',
+    // A folder made beside this one in the meantime takes this one into it, which goes again.
+    '    mv "$writing" "$folder" 2>/dev/null',
+    '    rm -rf "$writing" "$folder/${writing##*/}"',
+    'fi',
+    'printf %s "$folder"'
+].join('\n');
+
+/* The arguments and stdin of `INTEGRATION_SCRIPT` for an integration's files. */
+export function integrationArgs(integration: ShellIntegration): { argv: string[]; input: string } {
+    const files = Object.entries(integration.files).sort(([left], [right]) => (left < right ? -1 : left > right ? 1 : 0));
+    const hash = createHash('sha256').update(JSON.stringify(files)).digest('hex').slice(0, 16);
+
+    return {
+        argv: ['sh', '-c', INTEGRATION_SCRIPT, 'ruimte', hash, ...files.map(([path]) => path)],
+        input: files.map(([, content]) => `${Buffer.from(content).toString('base64')}\n`).join('')
+    };
+}
+
+const NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
+
+function shellQuote(value: string): string {
+    return `'${value.replaceAll("'", `'\\''`)}'`;
+}
+
+/*
+ * The whole command that runs `argv` inside: the exec prefix, then the arguments as they are, or quoted into one
+ * command line for a prefix that hands the rest to a shell as one string, as `ssh host` does.
+ */
+export function insideCommand(prefix: readonly string[], argv: readonly string[], joinsArguments: boolean): string[] {
+    return joinsArguments ? [...prefix, argv.map(shellQuote).join(' ')] : [...prefix, ...argv];
+}
+
+// Where the pid and variable files go inside, the one folder every POSIX system has, so a stop finds what a start wrote.
+export const INSIDE_TEMP = '/tmp';
+
+/* A pid file of one process inside, by an id of the machine's. */
+export function pidFileOf(id: string): string {
+    return `${INSIDE_TEMP}/ruimte-${id.replace(/[^A-Za-z0-9_-]/g, '_')}.pid`;
+}
+
+/*
+ * Run once an environment runs, as `sh -c PREPARE_SCRIPT ruimte <relay|host> [cli executable...]`. It prints five lines:
+ * the home folder; what Ruimte needs there and does not find; the PATH a login shell of the user inside has, with
+ * `~/.local/bin`, where a CLI's own installer puts it, behind it; which of the CLIs that PATH finds; and which network
+ * it runs in (`networkOf`). `$1` is `relay` when Ruimte has to reach the machine through a JavaScript runtime inside.
+ *
+ * The network is the kernel's boot id with the network namespace, or with the host name where the namespace cannot be
+ * read, so two placements that reach one container through different execs know they share its loopback. Without a
+ * boot id it is empty: a namespace number alone repeats on every other kernel.
+ */
+export const PREPARE_SCRIPT = [
+    'printf "%s\\n" "$HOME"',
+    "missing=''",
+    'for tool in base64 mktemp cat rm mkdir dirname; do command -v "$tool" >/dev/null 2>&1 || missing="$missing $tool"; done',
+    'if [ "$1" = relay ] && ! command -v node >/dev/null 2>&1 && ! command -v bun >/dev/null 2>&1; then missing="$missing node-or-bun"; fi',
+    'command -v curl >/dev/null 2>&1 || missing="$missing curl"',
+    'printf "%s\\n" "$missing"',
+    'shift',
+    'ruimte_shell=${SHELL:-$(getent passwd "$(id -un)" 2>/dev/null | cut -d: -f7)}',
+    'ruimte_shell=${ruimte_shell:-/bin/sh}',
+    // A login shell may print a banner, so the PATH comes on a line of its own that is looked for. The pattern opens
+    // with `(`: bash 3.2, macOS's `sh`, ends a command substitution at a bare `pattern)` and fails the whole script.
+    'login_path=$("$ruimte_shell" -l -c \'printf "\\nruimte-path=%s\\n" "$PATH"\' </dev/null 2>/dev/null | while IFS= read -r line; do case $line in (ruimte-path=*) printf %s "${line#ruimte-path=}" ;; esac; done)',
+    'login_path=${login_path:-$PATH}',
+    'case ":$login_path:" in *":$HOME/.local/bin:"*) ;; *) login_path="$login_path:$HOME/.local/bin" ;; esac',
+    'printf "%s\\n" "$login_path"',
+    "found=''",
+    'for cli in "$@"; do (PATH=$login_path; command -v "$cli") >/dev/null 2>&1 && found="$found $cli"; done',
+    'printf "%s\\n" "$found"',
+    'ruimte_boot=$(cat /proc/sys/kernel/random/boot_id 2>/dev/null)',
+    'ruimte_net=$(readlink /proc/self/ns/net 2>/dev/null)',
+    '[ -z "$ruimte_net" ] && ruimte_name=$(uname -n 2>/dev/null) && [ -n "$ruimte_name" ] && ruimte_net="uts:$ruimte_name"',
+    'if [ -n "$ruimte_boot" ] && [ -n "$ruimte_net" ]; then printf "%s/%s" "$ruimte_boot" "$ruimte_net"; fi',
+    'exit 0'
+].join('\n');
+
+/* What `PREPARE_SCRIPT` printed, line by line; a line it did not print reads as empty, and an empty network as none. */
+export function preparedOf(printed: string): { home: string; missing: string[]; path: string; found: string[]; network: string | null } {
+    const [home = '', missing = '', path = '', found = '', network = ''] = printed.split('\n');
+    const words = (line: string) =>
+        line
+            .trim()
+            .split(/\s+/)
+            .filter((word) => word !== '');
+
+    return { home: home.trim(), missing: words(missing), path: path.trim(), found: words(found), network: network.trim() === '' ? null : network.trim() };
+}
+
+// Where the account folders the machine shares go inside, one folder of Ruimte's own on any POSIX system.
+export const SHARES_INSIDE = '/ruimte/accounts';
+
+/*
+ * Where a shared account folder goes inside: the same for the same folder at every start, so an environment created
+ * once keeps finding it, and a POSIX path whatever the machine's own is, since a Windows path means nothing in a Linux
+ * container. The kind keeps it readable; the hash of the host path keeps two accounts of one CLI apart.
+ */
+export function shareInside(kind: string, host: string): string {
+    const name = kind.toLowerCase().replace(/[^a-z0-9-]/g, '-') || 'account';
+    const hash = createHash('sha256').update(host).digest('hex').slice(0, 12);
+
+    return `${SHARES_INSIDE}/${name}-${hash}`;
+}
+
+/* The config folder variable of a CLI and its sign-in variables, as the provider describes them; `folder` is its default account's. */
+export interface CliHome {
+    env: string;
+    folder: string | null;
+    loginEnv: readonly string[];
+}
+
+/*
+ * What signs a CLI inside in the way Ruimte's accounts sign it in on the machine: the account's config folder, in the
+ * CLI's variable, as its path inside (the default account's folder too, which the machine leaves to the CLI), and the
+ * sign-in variables the launch carries. A folder no mount shows stays out, so the CLI inside falls back on its own sign-in.
+ */
+export function signInEnv(env: Readonly<Record<string, string | undefined>>, homes: readonly CliHome[], mounts: readonly Mount[]): Record<string, string> {
+    const signIn: Record<string, string> = {};
+
+    for (const home of homes) {
+        const folder = env[home.env] ?? home.folder;
+        const inside = folder === null || folder === undefined || !isAbsolute(folder) ? null : insidePath(folder, mounts);
+
+        if (inside !== null) {
+            signIn[home.env] = inside;
+        }
+        for (const name of home.loginEnv) {
+            const value = env[name];
+
+            if (value !== undefined && value !== '') {
+                signIn[name] = value;
+            }
+        }
+    }
+
+    return signIn;
+}
+
+/* The variables as lines `sh` reads with `.` or `eval`; a name that is no shell name is left out. */
+export function exportScript(env: Readonly<Record<string, string>>): string {
+    return Object.entries(env)
+        .filter(([name]) => NAME.test(name))
+        .map(([name, value]) => `export ${name}=${shellQuote(value)}\n`)
+        .join('');
+}
+
+export function stdinLine(env: Readonly<Record<string, string>>): string {
+    return `${Buffer.from(exportScript(env)).toString('base64')}\n`;
+}
+
+/* Whether `path` is `folder` or under it; a name that only starts with two dots, such as `..cache`, is under it. */
+export function isWithin(folder: string, path: string): boolean {
+    const rest = relative(folder, path);
+
+    return rest !== '..' && !rest.startsWith(`..${sep}`) && !isAbsolute(rest);
+}
+
+/* A host path inside the environment, by the longest mount that holds it; null for a path no mount shows. */
+export function insidePath(path: string, mounts: readonly Mount[]): string | null {
+    let best: { mount: Mount; rest: string } | null = null;
+
+    for (const mount of mounts) {
+        if (!isWithin(mount.host, path)) {
+            continue;
+        }
+
+        const rest = relative(mount.host, path);
+        if (best === null || mount.host.length > best.mount.host.length) {
+            best = { mount, rest };
+        }
+    }
+
+    if (best === null) {
+        return null;
+    }
+
+    return best.rest === '' ? best.mount.inside : posix.join(best.mount.inside, ...best.rest.split(sep));
+}
+
+/*
+ * A POSIX path inside the environment on the machine, by the longest mount that shows it: the reverse of `insidePath`.
+ * Null for a path no mount shows, which then stays unknown rather than standing for a folder here it is not.
+ */
+export function hostPath(path: string, mounts: readonly Mount[]): string | null {
+    if (!path.startsWith('/')) {
+        return null;
+    }
+
+    const normalized = posix.normalize(path);
+    let best: { mount: Mount; rest: string } | null = null;
+
+    for (const mount of mounts) {
+        const rest = posix.relative(mount.inside, normalized);
+
+        if (rest === '..' || rest.startsWith('../') || posix.isAbsolute(rest)) {
+            continue;
+        }
+
+        if (best === null || mount.inside.length > best.mount.inside.length) {
+            best = { mount, rest };
+        }
+    }
+
+    if (best === null) {
+        return null;
+    }
+
+    return best.rest === '' ? best.mount.host : join(best.mount.host, ...best.rest.split('/'));
+}
+
+/* An argument with a host path in it, alone or after `=`, as the environment sees it; anything else as it was. */
+export function insideArg(arg: string, mounts: readonly Mount[]): string {
+    const equals = arg.indexOf('=');
+    const [head, path] = equals > 0 && isAbsolute(arg.slice(equals + 1)) ? [arg.slice(0, equals + 1), arg.slice(equals + 1)] : ['', arg];
+
+    if (!isAbsolute(path)) {
+        return arg;
+    }
+
+    const mapped = insidePath(path, mounts);
+
+    return mapped === null ? arg : `${head}${mapped}`;
+}
+
+// The machine's own: what the user inside has instead, and never a value of the host's.
+const HOST_ONLY = new Set([
+    'PATH',
+    'HOME',
+    'USER',
+    'LOGNAME',
+    'SHELL',
+    'PWD',
+    'OLDPWD',
+    'TMPDIR',
+    'TMP',
+    'TEMP',
+    'HOSTNAME',
+    'XDG_RUNTIME_DIR',
+    'SSH_AUTH_SOCK',
+    'DISPLAY'
+]);
+// What a terminal needs to draw, whatever the machine's own environment holds.
+const ALWAYS = new Set(['TERM', 'COLORTERM', 'LANG', 'LC_ALL', 'LC_CTYPE']);
+
+/*
+ * What of a launch's variables goes inside: what the launch added or changed on top of the machine's own, and what a
+ * terminal needs. A value that is a host path goes as its path inside, or not at all when no mount shows it: a CLI's
+ * config folder under `$RUIMTE_HOME` would otherwise point at a folder that is not there, where the CLI inside has its own.
+ */
+export function forwardedEnv(
+    env: Readonly<Record<string, string | undefined>>,
+    machine: Readonly<Record<string, string | undefined>>,
+    mounts: readonly Mount[]
+): Record<string, string> {
+    const forwarded: Record<string, string> = {};
+
+    for (const [name, value] of Object.entries(env)) {
+        if (value === undefined || HOST_ONLY.has(name) || (!ALWAYS.has(name) && machine[name] === value)) {
+            continue;
+        }
+        if (!isAbsolute(value)) {
+            forwarded[name] = value;
+            continue;
+        }
+
+        const mapped = insidePath(value, mounts);
+
+        if (mapped !== null) {
+            forwarded[name] = mapped;
+        }
+    }
+
+    return forwarded;
+}

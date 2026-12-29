@@ -1,5 +1,5 @@
 import type { CodexClientInfo } from '@adecore/agents/chat';
-import { copilotUsageDirectory, createClaudeProvider, createCodexProvider, type ChatProvider } from '@adecore/agents/providers';
+import { copilotUsageDirectory, createClaudeProvider, createCodexProvider, type ChatProvider, type LaunchDecorator } from '@adecore/agents/providers';
 import type { AgentKind } from '@ruimte/contracts';
 import { withRuimteMcp } from '../ruimte-mcp.ts';
 import { VERSION } from '../version.ts';
@@ -21,6 +21,8 @@ interface ProviderContext {
     readonly claudeApi: AnthropicClaudeApiService;
     // What starts a CLI when it is not the one on the path (a test's fake), and how Codex's `--help` is read.
     readonly commands: ProviderCommands;
+    // What the daemon adds to every launch of a CLI: Ruimte's MCP server, and where its project's environment runs it.
+    readonly launch: LaunchDecorator;
     provider(kind: AgentKind): ChatProvider;
 }
 
@@ -45,15 +47,15 @@ const ROWS: readonly ProviderRow[] = [
     {
         kind: 'claude',
         modelFeed: true,
-        create: ({ commands }) => createClaudeProvider({ launch: withRuimteMcp, ...(commands.claude ? { command: commands.claude } : {}) })
+        create: ({ commands, launch }) => createClaudeProvider({ launch, ...(commands.claude ? { command: commands.claude } : {}) })
     },
     {
         kind: 'codex',
         modelFeed: true,
-        create: ({ commands }) =>
+        create: ({ commands, launch }) =>
             createCodexProvider({
                 client: RUIMTE_CODEX_CLIENT,
-                launch: withRuimteMcp,
+                launch,
                 ...(commands.codex ? { command: commands.codex } : {}),
                 ...(commands.codexHelp ? { help: commands.codexHelp } : {})
             })
@@ -61,17 +63,24 @@ const ROWS: readonly ProviderRow[] = [
     {
         kind: 'antigravity',
         modelFeed: true,
-        create: (context) => createAntigravityProvider(catalogStoreOf(context, 'antigravity'), context.home)
+        create: (context) => createAntigravityProvider(catalogStoreOf(context, 'antigravity'), context.home, context.launch)
     },
     {
         kind: 'copilot',
         modelFeed: true,
         create: (context) =>
-            createCopilotProvider(catalogStoreOf(context, 'copilot'), context.home === undefined ? undefined : copilotUsageDirectory(context.home))
+            createCopilotProvider(
+                catalogStoreOf(context, 'copilot'),
+                context.home === undefined ? undefined : copilotUsageDirectory(context.home),
+                context.launch
+            )
     },
-    { kind: 'grok', modelFeed: true, create: (context) => createGrokProvider(catalogStoreOf(context, 'grok')) },
+    { kind: 'grok', modelFeed: true, create: (context) => createGrokProvider(catalogStoreOf(context, 'grok'), context.launch) },
     { kind: 'nanogpt', create: (context) => createNanoGptProvider(context.nanogpt) },
-    { kind: 'anthropic-claude-api', create: (context) => createAnthropicClaudeApiProvider(context.claudeApi, context.provider('claude')) }
+    {
+        kind: 'anthropic-claude-api',
+        create: (context) => createAnthropicClaudeApiProvider(context.claudeApi, context.provider('claude'), { launch: context.launch })
+    }
 ];
 
 function catalogStoreOf(context: ProviderContext, kind: AgentKind) {
@@ -94,6 +103,7 @@ export function modelFeedKinds(): AgentKind[] {
 interface ProviderTableOptions {
     home?: string;
     commands?: ProviderCommands;
+    launch?: LaunchDecorator;
 }
 
 interface ProviderSet {
@@ -111,6 +121,7 @@ export function createProviders(options: ProviderTableOptions = {}): ProviderSet
     const context: ProviderContext = {
         home: options.home,
         commands: options.commands ?? {},
+        launch: options.launch ?? withRuimteMcp,
         nanogpt,
         get claudeApi() {
             // Its options come from Claude Code's catalog, so it is made once that provider is.

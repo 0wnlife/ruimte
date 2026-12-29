@@ -22,6 +22,7 @@ import { directArea } from '../handlers/direct.ts';
 import { draftArea } from '../handlers/draft.ts';
 import { drawingArea } from '../handlers/drawing.ts';
 import { editorAssistArea } from '../handlers/editor-assist.ts';
+import { environmentArea } from '../handlers/environment.ts';
 import { extensionsArea } from '../handlers/extensions.ts';
 import { fsArea } from '../handlers/fs.ts';
 import { gitArea } from '../handlers/git.ts';
@@ -136,6 +137,11 @@ export function daemonAreas(input: AreaInput, later: AreaLater): Area[] {
         agentServersArea(),
         agentRegistryArea({ agents: providers.registryAgents, versions: providers.versions }),
         snoozeArea({ snoozes: work.snoozes, locate: (nodeId) => store.index.locate(nodeId) }),
+        environmentArea({
+            environments: input.environments.environments,
+            folderOf: (projectId) => store.index.folderOf(projectId),
+            holdersOf: (projectId) => store.holdersOf(projectId)
+        }),
         draftArea({ drafts: work.drafts, deviceOf: deviceNames(input) }),
         skillArea({ skills: () => agents.skills.list() }),
         activityArea({ activity: work.activity }),

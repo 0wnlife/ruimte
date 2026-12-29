@@ -23,6 +23,7 @@ import { chatMover } from './wiring/chat-move.ts';
 import { wireClients } from './wiring/clients.ts';
 import { wireDatabases } from './wiring/databases.ts';
 import { createComputer, wireDevices } from './wiring/devices.ts';
+import { environmentAgents, wireEnvironments } from './wiring/environments.ts';
 import { wireExtensions } from './wiring/extensions.ts';
 import { wireGit } from './wiring/git.ts';
 import type { HttpInput } from './wiring/http.ts';
@@ -89,6 +90,7 @@ export async function wireDaemon({ runtime, launcher, seams, shutdown }: WireInp
     provide('actions', createServerActions(AGENT_FEATURES));
     const catalog = buildCatalog(AGENT_TOOLKITS);
     const extensions = provide('extensions', wireExtensions(home, later));
+    const environments = provide('environments', wireEnvironments(home, extensions.host, seams, later));
 
     const machineModel = seams.machine.model();
     const machine = provide('machine', await wireMachine(config, later));
@@ -97,8 +99,22 @@ export async function wireDaemon({ runtime, launcher, seams, shutdown }: WireInp
     const stores = provide('stores', await loadAgentStores(home, seams.clock));
     const computer = provide('computer', createComputer(runtime, stores.computerStore, stores.lifecycle, later));
     const stats = provide('stats', await wireUsageStats(home, identity, machine.auth, launcher));
-    const providers = provide('providers', await wireProviders(config, () => computer.start(), stats.flush, seams));
-    const agents = provide('agents', await wireAgents({ runtime, identity, stores, providers, computer, machineHome: machine.machineHome, seams, later }));
+    const providers = provide('providers', await wireProviders(config, () => computer.start(), stats.flush, seams, environments.launch));
+    environments.environments.useAgents(environmentAgents(providers));
+    const agents = provide(
+        'agents',
+        await wireAgents({
+            runtime,
+            identity,
+            stores,
+            providers,
+            environments: environments.environments,
+            computer,
+            machineHome: machine.machineHome,
+            seams,
+            later
+        })
+    );
     const projects = provide('projects', await wireProjects({ home, machineId: identity.id, machineHome: machine.machineHome, stores, agents, seams, later }));
     const templates = provide('templates', wireTemplates(home, projects));
     seams.redactions.projects(projects.store);
@@ -270,6 +286,7 @@ export async function wireDaemon({ runtime, launcher, seams, shutdown }: WireInp
         machine,
         stores,
         stats,
+        environments,
         providers,
         computer,
         agents,
@@ -344,6 +361,7 @@ export async function wireDaemon({ runtime, launcher, seams, shutdown }: WireInp
         dispatcher,
         start: async ({ port, requestStop, serve }) => {
             servedPort = port;
+            environments.environments.serving(port);
             noteMoment('daemon.boot', 'wired');
             void extensions.host.startAutostarted();
             // Only from here on has the identity everything its announce describes; a CLI found sooner took the daemon down.

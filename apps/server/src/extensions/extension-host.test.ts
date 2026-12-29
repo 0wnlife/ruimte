@@ -270,6 +270,30 @@ describe('ExtensionHost', () => {
         expect(heard).toHaveLength(2);
     });
 
+    test('the machine asks an environment with the shares it chose', async () => {
+        const hosted = hostWith({ permissions: { 'environments.provide': 'Runs projects in a box' } });
+        const child = await runningChild(hosted, (ready) => {
+            ready.say({ type: 'environment', name: 'box', title: 'Box', description: '', network: 'isolated', joinsArguments: false });
+        });
+
+        await until(() => hosted.host.environments().length === 1);
+
+        const [box] = hosted.host.environments();
+
+        expect(box).toMatchObject({ id: 'acme.builds/box' });
+
+        const share = { host: 'C:\\Users\\bas\\claude', inside: '/ruimte/accounts/claude-0123456789ab' };
+        const stopping = box!.control({ projectId: 'p1', folder: '/work/app', shares: [share] }, 'stop');
+
+        await until(() => child.told.some((message) => message.type === 'environment'));
+
+        const asked = child.told.find((message) => message.type === 'environment') as unknown as { id: number; method: string; args: unknown[] };
+
+        expect(asked).toMatchObject({ method: 'stop', args: [{ project: { id: 'p1' }, folder: '/work/app', shares: [share] }] });
+        child.say({ type: 'result', id: asked.id });
+        await stopping;
+    });
+
     test('turning it off takes its language servers away, and turning it on starts it to add them again', async () => {
         const removed: string[] = [];
         const { host, children } = hostWith(

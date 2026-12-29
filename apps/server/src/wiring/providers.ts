@@ -1,4 +1,4 @@
-import { cliExecutable, type ProviderAccountsService } from '@adecore/agents/providers';
+import { cliExecutable, type LaunchDecorator, type ProviderAccountsService } from '@adecore/agents/providers';
 import type { AgentKind } from '@ruimte/contracts';
 import { ownsSettings } from '../agents/install.ts';
 import { AgentIntegrations } from '../agents/integrations.ts';
@@ -15,6 +15,11 @@ import { ProviderRegistry } from '../providers/registry.ts';
 import { refreshOnSignIn } from '../providers/sign-in-watch.ts';
 import { modelFeedKinds } from '../providers/table.ts';
 import type { DaemonSeams } from './seams.ts';
+
+/* The name each agent CLI Ruimte drives is started by. */
+export const CLI_EXECUTABLES = { claude: 'claude', codex: 'codex', antigravity: 'agy', grok: 'grok', copilot: 'copilot' } as const satisfies Partial<
+    Record<AgentKind, string>
+>;
 
 /* The agent CLIs of this machine, their accounts and what a person allowed in their settings. */
 export interface ProvidersBundle {
@@ -42,10 +47,12 @@ export async function wireProviders(
     config: ServerConfig,
     alongside: () => Promise<void>,
     fetched: () => void,
-    seams: Pick<DaemonSeams, 'providers' | 'accounts'>
+    seams: Pick<DaemonSeams, 'providers' | 'accounts'>,
+    launch: LaunchDecorator
 ): Promise<ProvidersBundle> {
     const providers = new ProviderRegistry({
         home: config.home,
+        launch,
         ...(seams.providers.codexHelp === null ? {} : { commands: { codexHelp: seams.providers.codexHelp } }),
         ...(seams.providers.detect === null ? {} : { detect: seams.providers.detect }),
         onList: () => {
@@ -99,7 +106,7 @@ export async function wireProviders(
     // At the start, so a list the vendor changed while the machine was off is in the first picker.
     void refreshModels();
     const registry = new AcpRegistry({ home: config.home });
-    const registryAgents = new RegistryAgents({ home: config.home, registry, providers });
+    const registryAgents = new RegistryAgents({ home: config.home, registry, providers, launch });
     registryAgents.load();
     const ownInstall = (kind: AgentKind): OwnInstall | null => {
         const agent = registryAgents.installed().find((candidate) => candidate.kind === kind);
@@ -119,7 +126,7 @@ export async function wireProviders(
         };
     };
     const versions = new CliVersions({
-        executables: { claude: 'claude', codex: 'codex', antigravity: 'agy', grok: 'grok', copilot: 'copilot' },
+        executables: CLI_EXECUTABLES,
         own: ownInstall,
         ownKinds: () => registryAgents.installed().map((agent) => agent.kind),
         providers

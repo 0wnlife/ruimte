@@ -25,6 +25,7 @@ import { DIRECT_REQUEST_SCHEMAS, DIRECT_EVENT_SCHEMAS } from './direct.ts';
 import { DRAFT_REQUEST_SCHEMAS, DRAFT_EVENT_SCHEMAS } from './draft.ts';
 import { DRAWING_HOST_REQUEST_SCHEMAS, DRAWING_HOST_EVENT_SCHEMAS } from './drawing-host.ts';
 import { EDITOR_ASSIST_REQUEST_SCHEMAS, EDITOR_ASSIST_EVENT_SCHEMAS } from './editor-assist.ts';
+import { ENVIRONMENT_EVENT_SCHEMAS, ENVIRONMENT_REQUEST_SCHEMAS } from './environment.ts';
 import { EXTENSION_EVENT_SCHEMAS, EXTENSION_REQUEST_SCHEMAS } from './extension.ts';
 import { FS_REQUEST_SCHEMAS, FS_EVENT_SCHEMAS } from './fs.ts';
 import { GIT_REQUEST_SCHEMAS, GIT_EVENT_SCHEMAS } from './git.ts';
@@ -178,6 +179,7 @@ export * from './session-status.ts';
 export * from './slug.ts';
 export * from './skill.ts';
 export * from './snooze.ts';
+export * from './environment.ts';
 export * from './activity.ts';
 export * from './language-patterns.ts';
 export * from './stored-path.ts';
@@ -214,6 +216,7 @@ export const REQUEST_SCHEMAS = {
     ...PEER_REQUEST_SCHEMAS,
     ...REMOTE_REQUEST_SCHEMAS,
     ...SNOOZE_REQUEST_SCHEMAS,
+    ...ENVIRONMENT_REQUEST_SCHEMAS,
     ...SKILL_REQUEST_SCHEMAS,
     ...ACTIVITY_REQUEST_SCHEMAS,
     ...TERMINAL_PREPARE_REQUEST_SCHEMAS,
@@ -284,6 +287,7 @@ export const EVENT_SCHEMAS = {
     ...PEER_EVENT_SCHEMAS,
     ...REMOTE_EVENT_SCHEMAS,
     ...SNOOZE_EVENT_SCHEMAS,
+    ...ENVIRONMENT_EVENT_SCHEMAS,
     ...ACTIVITY_EVENT_SCHEMAS,
     ...BROWSER_EVENT_SCHEMAS,
     ...DEVICE_EVENT_SCHEMAS,

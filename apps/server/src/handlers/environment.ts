@@ -1,0 +1,81 @@
+import { CodedError } from '@adecore/agents';
+import type { Area } from '../area.ts';
+import { bestEffort } from '../best-effort.ts';
+import { ClientSinks } from '../client-sinks.ts';
+import { controlState, type EnvironmentAction, type Environments, type EnvironmentStatus, type EnvironmentTarget } from '../environments/environments.ts';
+import { errorText } from '../error-text.ts';
+
+interface EnvironmentDeps {
+    environments: Environments;
+    /* The folder of a project of this machine; null for one it does not know. */
+    folderOf(projectId: string): string | null;
+    /* The clients that have the project open, the only ones its environment's news reaches, as with `project.changed`. */
+    holdersOf(projectId: string): string[];
+}
+
+/* Lists, binds, starts and stops the environments a project's terminals and agents run in (`src/environments`). */
+export function environmentArea({ environments, folderOf, holdersOf }: EnvironmentDeps): Area {
+    const sinks = new ClientSinks();
+
+    environments.onChange((status) => {
+        for (const clientId of holdersOf(status.projectId)) {
+            sinks.to(clientId, { event: 'environment.changed', payload: status });
+        }
+    });
+
+    const targetOf = (projectId: string): Omit<EnvironmentTarget, 'shares'> => {
+        const folder = folderOf(projectId);
+
+        if (folder === null) {
+            throw new CodedError('project-not-found', `No project ${projectId} on this machine`);
+        }
+
+        return { projectId, folder };
+    };
+
+    return {
+        name: 'environment',
+        sources: [sinks],
+        handlers: (dispatcher) => {
+            dispatcher.register('environment.list', async ({ projectId }) => ({
+                environments: environments.list(),
+                fitting: await environments.detect(targetOf(projectId))
+            }));
+            // Any client may ask: opening a terminal makes an environment ready too, so status holds back nothing more.
+            dispatcher.register('environment.status', ({ projectId }) => environments.status(targetOf(projectId).projectId));
+            // Only the owner: unbinding runs a project on the machine again, and a client elsewhere must not decide that.
+            dispatcher.register(
+                'environment.bind',
+                async ({ projectId, environment }) => {
+                    try {
+                        return await environments.bind(targetOf(projectId).projectId, environment);
+                    } catch (e) {
+                        throw e instanceof CodedError ? e : new CodedError('environment-not-found', errorText(e));
+                    }
+                },
+                { owner: true }
+            );
+            dispatcher.register('environment.control', controlOf, { owner: true });
+        },
+        stop: [{ phase: 'halt', label: 'Ending the relays into environments', run: () => environments.dispose() }]
+    };
+
+    function controlOf({ projectId, action }: { projectId: string; action: EnvironmentAction }): EnvironmentStatus {
+        const environment = environments.bindingOf(targetOf(projectId).projectId);
+
+        if (environment === null) {
+            throw new CodedError('environment-not-bound', 'This project runs on the machine, with no environment to start or stop');
+        }
+        // Answered here, since the request answers before the control runs and could not take a refusal back.
+        if (!environments.serves(projectId)) {
+            throw new CodedError('environment-not-running', 'The extension of this environment is not running');
+        }
+        if (environments.isControlling(projectId)) {
+            throw new CodedError('environment-busy', 'The environment is already starting or stopping');
+        }
+        // Its end comes as `environment.changed`: a start may build an image for longer than a request waits.
+        void bestEffort(`Environment ${action}`, environments.control(projectId, action));
+
+        return { projectId, environment, state: controlState(action), ready: false };
+    }
+}

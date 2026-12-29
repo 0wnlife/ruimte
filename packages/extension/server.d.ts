@@ -50,6 +50,69 @@ export function defineAgentTool<Input extends object = { [key: string]: Json | u
     run(input: Input, context: { caller: string }): string | Promise<string>;
 }): void;
 
+/** A project an environment is asked about, and the folder it is in on this machine. */
+export interface EnvironmentTarget {
+    project: ProjectRef;
+    folder: string;
+    /**
+     * The config folders of the agent CLIs' accounts on this machine, as Ruimte manages them: `host` on this machine, and
+     * `inside` the POSIX path Ruimte chose for it, the same for the same folder at every call, such as
+     * `/ruimte/accounts/claude-1a2b3c4d5e6f`. An environment that can bind folders binds each `host` at its `inside` when
+     * it creates itself and lists them in `mounts`, so a CLI there signs in as that account does here; Ruimte points the
+     * CLI at it. One that cannot leaves them out, and the CLIs inside use their own sign-in. Absent from a machine before
+     * this field.
+     */
+    shares?: { host: string; inside: string }[];
+}
+
+/** Where an environment is. `unknown` when it cannot tell; a throw from `status` shows as `failed` with its message. */
+export type EnvironmentState = 'stopped' | 'starting' | 'running' | 'stopping' | 'failed' | 'unknown';
+
+/**
+ * Needs `environments.provide`. A place where a project's terminals and agents run instead of on this machine, such as a
+ * container. A person binds a project to it in Ruimte, and from then on every terminal, terminal agent and chat of that
+ * project starts through `exec`, in the folder `mounts` shows for it, or does not start while it is not running. Ruimte
+ * itself hands the variables over without putting them on a command line, reaches the machine from inside, puts its
+ * hooks in the CLIs' folders there and stops what it started. Having it starts `server/` with the machine.
+ *
+ * The project's folder has to be shared with the inside (`mounts`), since agents work on its files there. Inside,
+ * Ruimte needs a POSIX `sh` with `base64`, `mktemp`, `cat`, `rm`, `mkdir` and `dirname`; `curl` for the agents' status hooks; and, unless
+ * `network` is `host`, `node` or `bun` for its way back to the machine. It checks for them once the environment
+ * runs, and shows the environment as failed with what is missing.
+ *
+ * A throw from `start`, `stop` or `restart` shows as `failed`, with its message. `start` may take minutes.
+ */
+export function defineEnvironment(environment: {
+    id: string;
+    title: string;
+    description?: string;
+    /**
+     * `host` when processes inside share this machine's loopback (a container on the host network); `isolated` by default.
+     * A function decides it per project, asked each time the environment becomes ready.
+     */
+    network?: 'isolated' | 'host' | ((target: EnvironmentTarget) => 'isolated' | 'host' | Promise<'isolated' | 'host'>);
+    /**
+     * Set when `exec` hands the rest of the command line to a shell as one string, as `ssh host` does: Ruimte then
+     * quotes the command it runs inside into one argument. Without it each argument has to reach inside as it is, as
+     * `docker exec`, `podman exec` and `kubectl exec` do.
+     */
+    joinsArguments?: boolean;
+    /** Whether it fits a project, such as one with `.devcontainer/devcontainer.json`, so Ruimte offers it first. */
+    detect?(target: EnvironmentTarget): boolean | Promise<boolean>;
+    status(target: EnvironmentTarget): Promise<{ state: EnvironmentState; detail?: string }>;
+    start(target: EnvironmentTarget): Promise<void>;
+    stop(target: EnvironmentTarget): Promise<void>;
+    /** Stop, then start, when absent. */
+    restart?(target: EnvironmentTarget): Promise<void>;
+    /**
+     * The command that runs a program inside, which Ruimte puts in front of `sh -c ...`, such as
+     * `['docker', 'exec', '-i', '-t', 'my-container']`. With `tty` the program gets a terminal; without it stdin and stdout are pipes.
+     */
+    exec(target: EnvironmentTarget, options: { tty: boolean }): string[] | Promise<string[]>;
+    /** The folders of this machine that are inside, and where. The project's folder has to be among them. */
+    mounts(target: EnvironmentTarget): { host: string; inside: string }[] | Promise<{ host: string; inside: string }[]>;
+}): void;
+
 /** Needs the permission `clock`. Runs on this process's own clock: `every` is like 30s, 5m or 1h, of at least 10 seconds and at most 596 hours. */
 export function schedule(task: { id: string; every: string; run(): void | Promise<void> }): void;
 

@@ -1,4 +1,4 @@
-import { ModelCatalog, ProviderRegistry as AgentProviderRegistry, type ChatProvider, type CliDetection } from '@adecore/agents/providers';
+import { ModelCatalog, ProviderRegistry as AgentProviderRegistry, type ChatProvider, type CliDetection, type LaunchDecorator } from '@adecore/agents/providers';
 import { pickerGroupsOf, type AgentKind, type ModelSelection, type ProviderInfo } from '@ruimte/contracts';
 import type { AnthropicClaudeApiService } from './anthropic-claude-api-service.ts';
 import type { NanoGptService } from './nanogpt-service.ts';
@@ -26,6 +26,8 @@ interface ProviderRegistryOptions {
     home?: string;
     // What starts Claude Code and Codex when it is not the one on the path, and how Codex's help is read: a test's fakes.
     commands?: ProviderCommands;
+    // What the daemon adds to every launch of a CLI; Ruimte's MCP server alone without it.
+    launch?: LaunchDecorator;
 }
 
 /* What the daemon knows about each agent CLI and API provider. */
@@ -38,7 +40,8 @@ export class ProviderRegistry extends AgentProviderRegistry {
     constructor(options: ProviderRegistryOptions = {}) {
         const table = createProviders({
             ...(options.home === undefined ? {} : { home: options.home }),
-            ...(options.commands === undefined ? {} : { commands: options.commands })
+            ...(options.commands === undefined ? {} : { commands: options.commands }),
+            ...(options.launch === undefined ? {} : { launch: options.launch })
         });
 
         super({ providers: options.providers ?? table.providers, ...(options.detect ? { detect: options.detect } : {}) });

@@ -55,6 +55,7 @@ export const EXTENSION_PERMISSIONS: readonly string[] = [
     'agents.start',
     'agents.status',
     'agents.tools',
+    'environments.provide',
     'usage.read',
     'clock'
 ];
