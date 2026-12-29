@@ -135,7 +135,6 @@ describe.skipIf(process.platform === 'win32' || Bun.which('node') === null)('a l
             connect: () => new Socket(),
             folderOf: () => appPath,
             projectsHolding: () => [],
-            hasProjectsInside: () => false,
             machineEnv: { PATH: process.env.PATH ?? '/usr/bin:/bin', HOME: insideHome, SHELL: '/bin/sh' },
             log: () => undefined
         });

@@ -52,8 +52,6 @@ export interface EnvironmentsOptions {
     folderOf(projectId: string): string | null;
     // The projects that hold a node, a chat or a view now.
     projectsHolding(nodeId: string): readonly string[];
-    // Whether a project of this machine lives inside an environment, so a start whose project is not known may be one of its.
-    hasProjectsInside(): boolean;
     // The machine's own variables, which a launch's are compared to so only what it added goes inside.
     machineEnv: Readonly<Record<string, string | undefined>>;
     log(message: string): void;
@@ -116,8 +114,7 @@ export class Environments {
         this.places = new PlaceResolver(this.bindings, {
             prepared: (projectId) => this.prepared.get(projectId)?.placement,
             failure: (projectId) => this.failures.get(projectId),
-            title: (environment) => this.provider(environment)?.title ?? environment,
-            projectsInside: () => options.hasProjectsInside()
+            title: (environment) => this.provider(environment)?.title ?? environment
         });
         this.work = new WorkPlaces({
             unreadable: this.bindings.unreadable,

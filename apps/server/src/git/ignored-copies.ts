@@ -8,7 +8,7 @@ import { RunsInsideError } from '../disk/machine-start.ts';
 import { toPosix } from '../disk/posix-path.ts';
 import { errorText } from '../error-text.ts';
 import { JsonFileStore } from '../json-file-store.ts';
-import { currentGit, gitInside, gitPaths, gitWithin, realOfGit } from './executor.ts';
+import { currentGit, gitPaths, gitWithin, realOfGit } from './executor.ts';
 import { ignoredPaths, listIgnoredFiles } from './ignored.ts';
 import { makeRepoFolder, realOfNearestGit } from './repo-files.ts';
 import { whenGitFails } from './run.ts';
@@ -240,12 +240,8 @@ export class IgnoredCopies {
         return (await realOfGit(folder)) ?? folder;
     }
 
-    /* Tells a path of Ruimte's own on this machine; inside an environment there is none, whatever the path says. */
+    /* Tells a path of Ruimte's own on this machine. */
     private async machineState(): Promise<(path: string) => boolean> {
-        if (gitInside()) {
-            return () => false;
-        }
-
         const policy = await this.options.machineHome.policy();
 
         return (path) => isMachineStatePath(policy, path);
