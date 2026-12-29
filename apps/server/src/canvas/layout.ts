@@ -124,21 +124,18 @@ function framesAround(nodes: readonly ProjectNode[], id: string): Set<string> {
  * Where a frame of `size` goes on a side of the anchor. Beside a node the call named it stands right
  * there, whatever is there already. Beside the caller it walks on in that direction past what is in
  * the way, since an agent that adds three nodes means a row; the frames around the caller are no
- * obstacle, and neither is `leaving`, which is what the call itself is moving.
+ * obstacle, and neither is `leaving`, which is what the call itself is moving. `around` is what stands
+ * between the nodes and is none of them, which nothing lands on, whatever the call named.
  */
 export function sideSpot(
     canvas: ProjectCanvasView,
     anchor: ProjectNode,
     size: { w: number; h: number },
     side: PlacementSide,
-    options: { gap?: number | null; walk: boolean; leaving?: ReadonlySet<string> }
+    options: { gap?: number | null; walk: boolean; around: readonly Rect[]; leaving?: ReadonlySet<string> }
 ): Rect {
     const gap = options.gap ?? PLACEMENT_GAP;
     const spot = rectBeside(anchor, size, side, gap);
-
-    if (!options.walk) {
-        return spot;
-    }
 
     const skipped = new Set([
         anchor.id,
@@ -146,24 +143,24 @@ export function sideSpot(
         ...hiddenIds(canvas.nodes, canvasGroupItems(canvas)),
         ...(options.leaving ?? [])
     ]);
-    const obstacles = canvas.nodes.filter((node) => !skipped.has(node.id));
+    const obstacles: Rect[] = [...(options.walk ? canvas.nodes.filter((node) => !skipped.has(node.id)) : []), ...options.around];
 
     for (;;) {
-        const blocking = obstacles.filter((node) => rectsWithin(spot, node, gap));
+        const blocking = obstacles.filter((rect) => rectsWithin(spot, rect, gap));
 
         if (blocking.length === 0) {
             return spot;
         }
 
-        // Rounded away from what is in the way, since a fractional edge rounded toward it leaves the spot blocked by the same node.
+        // Rounded away from what is in the way, since a fractional edge rounded toward it leaves the spot blocked by the same frame.
         if (side === 'right') {
-            spot.x = Math.ceil(Math.max(...blocking.map((node) => node.x + node.w)) + gap);
+            spot.x = Math.ceil(Math.max(...blocking.map((rect) => rect.x + rect.w)) + gap);
         } else if (side === 'left') {
-            spot.x = Math.floor(Math.floor(Math.min(...blocking.map((node) => node.x))) - gap - size.w);
+            spot.x = Math.floor(Math.floor(Math.min(...blocking.map((rect) => rect.x))) - gap - size.w);
         } else if (side === 'below') {
-            spot.y = Math.ceil(Math.max(...blocking.map((node) => node.y + node.h)) + gap);
+            spot.y = Math.ceil(Math.max(...blocking.map((rect) => rect.y + rect.h)) + gap);
         } else {
-            spot.y = Math.floor(Math.floor(Math.min(...blocking.map((node) => node.y))) - gap - size.h);
+            spot.y = Math.floor(Math.floor(Math.min(...blocking.map((rect) => rect.y))) - gap - size.h);
         }
     }
 }

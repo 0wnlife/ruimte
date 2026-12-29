@@ -177,7 +177,8 @@ export interface CanvasState extends CameraSlice {
         patch: Partial<Pick<CanvasNode, 'url' | 'cwd' | 'command' | 'resume' | 'body' | 'provider' | 'artifact' | 'chats'>>,
         undoable?: boolean
     ): void;
-    duplicateNode(id: string): void;
+    /* `homeFolder` is the one a copy gets a folder of its own in, when the source has one there. */
+    duplicateNode(id: string, homeFolder?: string): void;
     /* Null with no view under the canvas, since nothing in the project file could hold such a node. */
     addNode(kind: NodeKind, at: Point, options?: AddNodeOptions): string | null;
     addExtensionNode(

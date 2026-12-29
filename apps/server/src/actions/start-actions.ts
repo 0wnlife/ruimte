@@ -1,4 +1,5 @@
 import { randomBytes } from 'node:crypto';
+import { join } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { CodedError } from '@adecore/agents';
 import { ToolRefusal } from '@adecore/agents/context';
@@ -9,7 +10,6 @@ import {
     isCanvasView,
     isDesignView,
     joinGroupUnder,
-    rectBeside,
     withMemberIds,
     withView,
     type AgentKind,
@@ -39,6 +39,7 @@ import { bestEffort } from '../best-effort.ts';
 import { agentNode, groupLines, grownGroup, readsOf } from '../canvas/agent-nodes.ts';
 import { OPENING_OFF_CANVAS, canvasFor, canvasLines } from '../canvas/canvases.ts';
 import { MAX_CANVAS_NODES, NEW_NODE, canvasFull, newNode, nodeLines, nodesNamed, withoutNodes } from '../canvas/nodes.ts';
+import { ownFolderBeside, ownFolderOn } from '../canvas/own-folder.ts';
 import { groupMembers, placeFree, placeInGroup, placeTeam } from '../canvas/placement.ts';
 import { designTaskNote } from '../context/context-note.ts';
 import { errorText } from '../error-text.ts';
@@ -622,8 +623,11 @@ const startAgentNow: StartHandler = async (input, call) => {
             const kindName = chat ? ('chat' as const) : ('terminal' as const);
             const size = host.machine.nodeSize(kindName);
             const self = canvas?.nodes.find((node) => node.id === caller.caller) ?? null;
-            const inGroup = group && canvas ? placeInGroup(group, groupMembers(group, canvas.nodes), size) : null;
-            const rect = inGroup?.rect ?? (anchor ? rectBeside(anchor, size, 'right') : canvas ? placeFree(canvas.nodes, size, self) : { x: 0, y: 0, ...size });
+            const around = canvas ? host.mainCanvases.framesAround(place.projectId, canvas.id) : [];
+            const inGroup = group && canvas ? placeInGroup(group, [...groupMembers(group, canvas.nodes), ...around], size) : null;
+            const rect =
+                inGroup?.rect ??
+                (anchor ? placeFree(around, size, anchor) : canvas ? placeFree([...canvas.nodes, ...around], size, self) : { x: 0, y: 0, ...size });
 
             if (dryRun) {
                 return {
@@ -654,6 +658,10 @@ const startAgentNow: StartHandler = async (input, call) => {
                 taken.push(fresh);
                 return fresh;
             };
+            const opener = { id: caller.caller, canvasId: place.canvasId, hiddenCwd: host.hiddenAgents?.get(caller.caller)?.node.cwd };
+            const ownFolder = hidden ? ownFolderBeside(content, opener, place.folder, id) : ownFolderOn(canvas, place.folder, id);
+            const isInOwnFolder = cwd === undefined && remote === null && ownFolder !== undefined;
+            const startsIn = isInOwnFolder ? ownFolder : cwd;
             const node = agentNode({
                 id,
                 chat,
@@ -661,7 +669,7 @@ const startAgentNow: StartHandler = async (input, call) => {
                 kindName: provider.name,
                 title: input.title ?? input.task ?? undefined,
                 rect,
-                cwd,
+                cwd: startsIn,
                 account,
                 ...(runtimeMode === undefined ? {} : { runtimeMode })
             });
@@ -749,10 +757,16 @@ const startAgentNow: StartHandler = async (input, call) => {
                 }
                 if (prompt !== null) {
                     const task: FirstPrompt = input.task == null ? { prompt } : taskFirstPrompt(prompt, chat);
+                    // Absolute where the agent starts outside the project folder itself, since a relative path would lead elsewhere there.
                     const first: FirstPrompt =
                         designFolder === undefined
                             ? task
-                            : { ...task, brief: [task.brief, designTaskNote(designFolder)].filter((part) => part !== undefined).join(' ') };
+                            : {
+                                  ...task,
+                                  brief: [task.brief, designTaskNote(isInOwnFolder ? join(place.folder, designFolder) : designFolder)]
+                                      .filter((part) => part !== undefined)
+                                      .join(' ')
+                              };
                     await host.starts.holdPrompt(place.projectId, id, first.prompt, first.brief);
                     context.stillAllowed?.();
                 }
@@ -763,7 +777,7 @@ const startAgentNow: StartHandler = async (input, call) => {
                     node: kindName,
                     provider: kind,
                     ...(selection ? { selection } : {}),
-                    cwd: cwd ?? place.folder,
+                    cwd: startsIn ?? place.folder,
                     ...(runtimeMode === undefined ? {} : { runtimeMode }),
                     ceiling,
                     ...(account === undefined ? {} : { account })
@@ -939,7 +953,8 @@ async function startTeam(...[input, call]: Parameters<TeamHandler>): Promise<Awa
             const read = canvas ? nodesNamed(content, canvas, readIds, { cannot: 'no line can run from it into the agents this opens' }) : [];
             const layout = placeTeam(roles.map((role) => host.machine.nodeSize(kindOf(host.starts, role))));
             const self = canvas?.nodes.find((node) => node.id === caller.caller) ?? null;
-            const origin = canvas ? placeFree(canvas.nodes, layout.frame, self) : { x: 0, y: 0, ...layout.frame };
+            const around = canvas ? host.mainCanvases.framesAround(place.projectId, canvas.id) : [];
+            const origin = canvas ? placeFree([...canvas.nodes, ...around], layout.frame, self) : { x: 0, y: 0, ...layout.frame };
 
             if (dryRun) {
                 // The role rather than a placeholder every row would share: the plan is what to read before anything is made.
@@ -973,6 +988,7 @@ async function startTeam(...[input, call]: Parameters<TeamHandler>): Promise<Awa
             const groupId = mint('group');
             const group: ProjectNode = { id: groupId, kind: 'group', title: input.label, ...origin };
             const nodes: ProjectNode[] = canvas ? [group] : [];
+            const startsIn: Array<string | undefined> = [];
             const edges: ProjectEdge[] = [];
             const output: ActionOutput<'team.start'> = {
                 group: canvas ? { nodeId: groupId, title: input.label, viewId: canvas.id } : null,
@@ -984,6 +1000,8 @@ async function startTeam(...[input, call]: Parameters<TeamHandler>): Promise<Awa
                 const chat = kindOf(host.starts, role) === 'chat';
                 const rect = layout.rects[index]!;
                 const id = mint(chat ? 'chat' : 'terminal');
+                const roleCwd = roleCwds[index] ?? (remote === null ? ownFolderOn(canvas, place.folder, id) : undefined);
+                startsIn.push(roleCwd);
                 nodes.push(
                     agentNode({
                         id,
@@ -992,7 +1010,7 @@ async function startTeam(...[input, call]: Parameters<TeamHandler>): Promise<Awa
                         kindName: host.starts.provider(role.provider).name,
                         title: role.title,
                         rect: { ...rect, x: origin.x + rect.x, y: origin.y + rect.y },
-                        cwd: roleCwds[index],
+                        cwd: roleCwd,
                         account: accounts[index],
                         ...(modes[index] === undefined ? {} : { runtimeMode: modes[index] })
                     })
@@ -1093,7 +1111,7 @@ async function startTeam(...[input, call]: Parameters<TeamHandler>): Promise<Awa
                         node: made.kind,
                         provider: made.provider,
                         ...(selections[index] ? { selection: selections[index] } : {}),
-                        cwd: roleCwds[index] ?? place.folder,
+                        cwd: startsIn[index] ?? place.folder,
                         ...(modes[index] === undefined ? {} : { runtimeMode: modes[index] }),
                         ceiling,
                         ...(accounts[index] === undefined ? {} : { account: accounts[index] })

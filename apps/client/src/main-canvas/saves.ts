@@ -1,8 +1,9 @@
 import type { MainCanvas, MainCanvasChange } from '@ruimte/contracts';
 import i18next from 'i18next';
+import { confirmEnding } from '@/main-canvas/ending';
 import { MainCanvasHistory, type HistoryMove, type MadeStep, type StepChoice } from '@/main-canvas/history';
 import { stepOf } from '@/main-canvas/rules';
-import { mainCanvasesOf, saveMainCanvases, useMainCanvases } from '@/state/main-canvases';
+import { mainCanvasesOf, makeGround, saveMainCanvases, useMainCanvases } from '@/state/main-canvases';
 import { toastFailure, useToasts } from '@/state/toasts';
 import { TransportError, type Transport } from '@/transport-api/transport';
 
@@ -46,7 +47,9 @@ export class MainCanvasSaves {
             }
 
             try {
-                await saveMainCanvases(this.endpointId, this.transport, changes);
+                if (!(await this.send(changes))) {
+                    return null;
+                }
             } catch (e) {
                 toastFailure(i18next.t('canvas:mainCanvas.saveFailed'), e);
 
@@ -75,7 +78,9 @@ export class MainCanvasSaves {
             }
 
             try {
-                await saveMainCanvases(this.endpointId, this.transport, taken.changes);
+                if (!(await this.send(taken.changes))) {
+                    return null;
+                }
             } catch (e) {
                 if (refusedForGood(e)) {
                     this.history.drop(taken.step);
@@ -90,6 +95,46 @@ export class MainCanvasSaves {
 
             return taken.step;
         });
+    }
+
+    /* Gives a main canvas its ground, after the saves before it. False when it has none, which is said here. */
+    makeGround(id: string): Promise<boolean> {
+        return this.inTurn(async () => {
+            try {
+                await makeGround(this.endpointId, this.transport, id);
+            } catch (e) {
+                toastFailure(i18next.t('canvas:mainCanvas.addFailed'), e);
+
+                return false;
+            }
+
+            return true;
+        });
+    }
+
+    /*
+     * Saves these changes once the person confirmed what they end, which an undo or a redo may do too. Asks again when
+     * something was put there meanwhile. False when a main canvas stays because of that question.
+     */
+    private async send(changes: readonly MainCanvasChange[]): Promise<boolean> {
+        for (let isRetry = false; ; isRetry = true) {
+            const confirmed = await confirmEnding(this.endpointId, this.transport, this.list(), changes);
+
+            if (confirmed === null) {
+                return false;
+            }
+
+            try {
+                await saveMainCanvases(this.endpointId, this.transport, confirmed.changes);
+
+                return true;
+            } catch (e) {
+                // Another round without a question would only repeat the same save.
+                if (!(e instanceof TransportError) || e.code !== 'ground-changed' || (isRetry && !confirmed.asked)) {
+                    throw e;
+                }
+            }
+        }
     }
 
     private inTurn<Result>(run: () => Promise<Result>): Promise<Result> {

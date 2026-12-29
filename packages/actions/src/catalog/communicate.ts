@@ -120,7 +120,8 @@ export const COMMUNICATE_ACTIONS = {
     },
     'agent.notify': {
         title: 'Notify an agent',
-        description: 'Sends a message to the agent in another node, along a line that runs from you into it, which gives a chat between turns a turn on it.',
+        description:
+            'Sends a message to the agent in another terminal or chat, which gives a chat between turns a turn on it. Where you stand decides who you may write to first; an answer always goes through.',
         effect: 'external',
         domain: 'communicate',
         actors: PERSON_AND_AGENT,

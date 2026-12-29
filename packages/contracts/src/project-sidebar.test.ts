@@ -96,10 +96,11 @@ test('a chat nobody wrote in yet is not listed', () => {
     expect(projectSidebarViews(views, []).map((view) => view.id)).toEqual(['written']);
 });
 
-test('a hidden view, such as a canvas kept for another machine, is not listed, and no view picker opens it', () => {
+test('a hidden view, such as a canvas kept for another machine or the ground of a main canvas, is not listed, and no view picker opens it', () => {
     const views: ProjectView[] = [
         { id: 'visible', kind: 'canvas', name: 'Main', nodes: [], texts: [], edges: [], layouts: [] },
-        { id: 'peer-a', kind: 'canvas', name: 'MacBook Pro', nodes: [], texts: [], edges: [], layouts: [], hidden: true }
+        { id: 'peer-a', kind: 'canvas', name: 'MacBook Pro', nodes: [], texts: [], edges: [], layouts: [], hidden: true },
+        { id: 'ground', kind: 'canvas', name: 'Main canvas', nodes: [], texts: [], edges: [], layouts: [], mainCanvas: 'm' }
     ];
     expect(projectSidebarViews(views, []).map((view) => view.id)).toEqual(['visible']);
     expect(views.filter(isOpenableView).map((view) => view.id)).toEqual(['visible']);
@@ -120,6 +121,14 @@ test('a chat an extension draws goes apart from the views, with the extension th
     const plain: ProjectView = { id: 'plain', kind: 'chat', name: 'Plain', node: {} };
 
     expect(projectSidebarDrawn([drawn, plain], []).map((row) => [row.id, row.drawnBy, row.self?.id])).toEqual([['drawn', 'acme.chat', 'drawn']]);
+});
+
+test('what stands on a main canvas itself goes apart from the views, with its main canvas', () => {
+    const chat = { id: 'asks', kind: 'chat' as const, title: 'Asks', x: 0, y: 0, w: 10, h: 10 };
+    const ground: ProjectView = { id: 'ground', kind: 'canvas', name: 'Main canvas', nodes: [chat], texts: [], edges: [], layouts: [], mainCanvas: 'm' };
+
+    expect(projectSidebarViews([ground], [])).toEqual([]);
+    expect(projectSidebarDrawn([ground], []).map((row) => [row.id, row.mainCanvas, row.nodes.map(({ id }) => id)])).toEqual([['ground', 'm', ['asks']]]);
 });
 
 test('the open project builds its rows from the same head and session node as the machine does', () => {

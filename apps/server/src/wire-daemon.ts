@@ -114,6 +114,7 @@ export async function wireDaemon({ runtime, launcher, seams, shutdown }: WireInp
     const routines = provide('routines', await wireRoutines({ home, machineId: identity.id, stores, agents, projects, launches, artifacts }));
     // Before the socket answers, so an agent whose project nobody opened since the restart still reads its links.
     await projects.store.warmIndex();
+    await bestEffort('Finding the nodes of main canvases that are gone', projects.mainCanvases.settleGrounds());
     const git = provide(
         'git',
         wireGit(

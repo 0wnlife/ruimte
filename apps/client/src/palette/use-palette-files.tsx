@@ -8,7 +8,7 @@ import { createViewAction } from '@/action-port/person-actions';
 import { groupBySection, type Entry, type PaletteContext, type PaletteModeView } from '@/palette/palette-entries';
 import { PaletteEntryItem } from '@/palette/PaletteEntryItem';
 import { basenameOf } from '@/paths/file-path';
-import { showFileOnCanvas } from '@/project/on-canvas';
+import { showFileOnCanvas, showFilesOnGround } from '@/project/on-canvas';
 import { placeInFront } from '@/state/places';
 import { shownFolderOf, useProject } from '@/state/project';
 import { useUi } from '@/state/ui';
@@ -67,6 +67,10 @@ export function usePaletteFiles(context: PaletteContext, { skip, picking }: { sk
         const absolute = absoluteOf(folder, path);
         if (filePick?.kind === 'node') {
             void showFileOnCanvas(absolute, placeInFront(), { at: filePick.at });
+            return;
+        }
+        if (filePick?.kind === 'mainCanvas') {
+            void showFilesOnGround([absolute], filePick.at);
             return;
         }
         if (filePick?.kind === 'view') {

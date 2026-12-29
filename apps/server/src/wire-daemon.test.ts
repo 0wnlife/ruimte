@@ -1,8 +1,15 @@
 import { describe, expect, spyOn, test } from 'bun:test';
+import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { ManualClock } from '@adecore/agents/testing';
+import { emptyCanvasView, isUnlistedView } from '@ruimte/contracts';
 import { runStop } from './area.ts';
+import { ensureScratchProject } from './chat/scratch-project.ts';
+import { projectOverlays } from './projects/overlays.ts';
+import { OUTSIDE_CHECKOUT, projectLinks } from './projects/project-file-test-helpers.ts';
+import { ProjectStore } from './projects/project-store.ts';
 import { tempHomes } from './temp-home-test-helpers.ts';
+import { chatNode } from './testing/canvas-content.ts';
 import { testRuntime, testSeams } from './testing/test-seams.ts';
 import { wireDaemon } from './wire-daemon.ts';
 
@@ -72,6 +79,7 @@ describe('wireDaemon', () => {
                 'launches',
                 'lineage',
                 'machine',
+                'mainCanvases',
                 'messages',
                 'planLimits',
                 'plans',
@@ -86,6 +94,7 @@ describe('wireDaemon', () => {
                 'snoozes',
                 'startClaims',
                 'starts',
+                'talk',
                 'tasks',
                 'templates',
                 'terminals',
@@ -244,6 +253,57 @@ describe('wireDaemon', () => {
                 'Closing direct channels'
             ];
             expect(ran.filter((label) => watched.includes(label))).toEqual(watched);
+        } finally {
+            await wired.stop();
+        }
+    });
+});
+
+describe('at the start of the machine', () => {
+    /* A home whose Chats holds a chat on the main canvas `both` itself, as a machine that stopped left it. */
+    async function homeWithGround(): Promise<{ home: string; chats: string; ground: { projectId: string; viewId: string } }> {
+        const home = join(await homeOf(), 'home');
+        const store = new ProjectStore(home, projectLinks(), projectOverlays(home));
+        const { projectId } = await ensureScratchProject(store, OUTSIDE_CHECKOUT.insideCheckout);
+        const view = { ...emptyCanvasView('ground', 'Main canvas'), nodes: [chatNode('chat-itself', 'Lead', 0)], mainCanvas: 'both' };
+        await store.mutate(projectId, (content) => ({ content: { ...content, views: [view] }, result: null }));
+        store.closeAll();
+
+        return { home, chats: store.scratchFolder, ground: { projectId, viewId: 'ground' } };
+    }
+
+    async function wiredOver(home: string) {
+        const seams = testSeams({ home, clock: new ManualClock() });
+
+        return await wireDaemon({ runtime: testRuntime(home), launcher: 'standalone', seams, shutdown: async () => undefined });
+    }
+
+    test('a canvas in Chats whose main canvas is gone is shown again, with what stands on it', async () => {
+        const { home, ground } = await homeWithGround();
+        await writeFile(join(home, 'main-canvases.json'), 'not json');
+        const wired = await wiredOver(home);
+
+        try {
+            const { views } = await wired.bundles.projects.store.read(ground.projectId);
+            expect(views).toMatchObject([{ id: 'ground', nodes: [{ id: 'chat-itself' }] }]);
+            expect(views.some((view) => isUnlistedView(view))).toBe(false);
+        } finally {
+            await wired.stop();
+        }
+    });
+
+    test('a main canvas keeps its canvas in Chats while the file of Chats cannot be read', async () => {
+        const { home, chats, ground } = await homeWithGround();
+        const members = ['a', 'b'].map((viewId) => ({ projectId: 'shop', viewId, x: 0, y: 0 }));
+        const kept = [{ id: 'both', rev: 3, members, ground }];
+        const file = join(home, 'main-canvases.json');
+        await writeFile(file, JSON.stringify({ mainCanvases: kept }));
+        await writeFile(join(chats, '.ruimte', 'private', 'project.json'), 'not json');
+        const wired = await wiredOver(home);
+
+        try {
+            expect(wired.bundles.projects.mainCanvases.list()).toEqual(kept);
+            expect(JSON.parse(await readFile(file, 'utf8'))).toEqual({ mainCanvases: kept });
         } finally {
             await wired.stop();
         }

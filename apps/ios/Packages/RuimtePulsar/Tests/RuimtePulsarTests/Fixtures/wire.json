@@ -123,6 +123,7 @@
     "browser.resize",
     "bytes.read",
     "canvas.mainCanvases",
+    "canvas.makeGround",
     "canvas.saveMainCanvases",
     "chat.addBookmark",
     "chat.answer",

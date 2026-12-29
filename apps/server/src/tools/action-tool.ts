@@ -6,7 +6,7 @@ import { PROJECT_WRITES } from '../actions/revision.ts';
 import { placeOf, type AgentCall } from '../agent-calls/host.ts';
 import { OFF_CANVAS, canvasLines } from '../canvas/canvases.ts';
 import type { IndexedPlace } from '../projects/project-index.ts';
-import { defineTool, REVISION_INPUT, type Tool, type ToolCaller, type ToolSpec } from './tool.ts';
+import { defineTool, REVISION_INPUT, type Tool, type ToolCall, type ToolCaller, type ToolSpec } from './tool.ts';
 
 /* What the daemon's registry answers when a handler failed outright rather than refused. */
 const FAILURES: ReadonlySet<string> = new Set(['action-failed', 'invalid-output']);
@@ -23,13 +23,23 @@ export function linesOf(details: unknown): string[] {
  * Runs an action for the agent behind this call and hands back its output, or throws a refusal under
  * the action's own code, or a plain error for a handler that broke.
  */
-export async function runAction<Name extends ActionName>(call: ToolCaller, name: Name, input: ActionInput<Name>, dryRun = false): Promise<ActionOutput<Name>> {
+export async function runAction<Name extends ActionName>(
+    call: ToolCaller & Pick<ToolCall, 'project'>,
+    name: Name,
+    input: ActionInput<Name>,
+    dryRun = false
+): Promise<ActionOutput<Name>> {
     // A client elsewhere stands in no project of its own, so there is no origin: the place is the project its credential reached.
     const origin = call.reached === undefined || call.external !== undefined ? undefined : placeOf({ caller: call.caller, host: call.host });
     const actionCall =
         call.external === undefined
             ? serverActionCall(call.host, placeOf(call), call.caller, dryRun, call.expectedRevision, origin)
             : externalActionCall(call.host, placeOf(call), call.external, dryRun, call.expectedRevision);
+
+    if (call.project !== undefined) {
+        actionCall.context.project = call.project;
+    }
+
     const result = await call.actions.execute(name, input, actionCall);
 
     if (result.status === 'needs_confirmation') {

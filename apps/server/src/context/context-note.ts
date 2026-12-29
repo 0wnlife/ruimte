@@ -1,3 +1,4 @@
+import { isAbsolute } from 'node:path';
 import { uiSessionNote } from '@adecore/intelligent-ui/text';
 import { DESIGN_ASSET_MAX_BYTES, DESIGN_PAGE_MAX_BYTES, type ContextSource } from '@ruimte/contracts';
 import { MAX_AGENT_DEPTH, MAX_TEAM_DEPTH } from '../agent-calls/depth.ts';
@@ -337,6 +338,9 @@ const MIB = 1024 * 1024;
  * beside it while it works, so it asks nothing until the person writes to it.
  */
 export function designTaskNote(path: string): string {
+    const named = isAbsolute(path) ? 'the absolute path' : 'the path';
+    const base = isAbsolute(path) ? '' : ', relative to the project folder';
+
     return [
         `You are a designer making a design in the folder \`${path}\` for the chat that started you. Its brief answers what a designer would ask, so ask nothing: settle what it leaves open yourself and state your assumptions on the page. That chat shows a card of your task with each page you write.`,
         `From the card the person opens the design, sees each page beside your own thread and may write to you there. They also ${DESIGN_CRAFT.answers}`,
@@ -350,7 +354,7 @@ export function designTaskNote(path: string): string {
         `A page with what it carries stays under ${DESIGN_PAGE_MAX_BYTES / MIB} MiB, and an asset under ${DESIGN_ASSET_MAX_BYTES / MIB} MiB.`,
         'Never show a page with `visual_show`; the card shows your pages.',
         DESIGN_CRAFT.check,
-        'End with the path of every page you made, relative to the project folder, the one to look at first named first.'
+        `End with ${named} of every page you made${base}, the one to look at first named first.`
     ].join(' ');
 }
 

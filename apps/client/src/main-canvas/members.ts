@@ -1,8 +1,8 @@
-import { contentRect, isCanvasView, type MainCanvas, type MainCanvasMember } from '@ruimte/contracts';
+import { canvasFrame, contentRect, isCanvasView, isGroundView, shiftedFrame, type MainCanvas, type MainCanvasMember } from '@ruimte/contracts';
 import type { Rect } from '@/canvas-model/math';
-import { frameOf, shifted } from '@/main-canvas/frames';
 import type { CanvasRef } from '@/main-canvas/rules';
 import { loadedCanvas, type CanvasState } from '@/state/canvas';
+import { mainCanvasesOf, useMainCanvases } from '@/state/main-canvases';
 import { placeOf, projectIdIn, viewsByProjectNow } from '@/state/places';
 import { isOwnElsewhere } from '@/state/view-homes';
 import { defaultWorkspaceStores } from '@/state/workspace';
@@ -39,21 +39,62 @@ export function contentOfCanvas({ projectId, viewId }: CanvasRef): CanvasContent
 
 /* The frame of a canvas on its main canvas. A canvas this window has no content of gets the least one. */
 export function frameOfMember(member: MainCanvasMember): Rect {
-    return shifted(frameOf(contentOfCanvas(member)), member);
+    return shiftedFrame(canvasFrame(contentOfCanvas(member)), member);
+}
+
+/* What stands on the main canvas itself, each by its own box: between two of them there may be room for a canvas. */
+function boxesOf({ nodes, texts, lines }: CanvasContent): Rect[] {
+    return [
+        ...nodes.map(({ x, y, w, h }) => ({ x, y, w, h })),
+        ...texts.flatMap((text) => contentRect({ nodes: [], texts: [text], lines: [] }) ?? []),
+        ...(lines ?? []).flatMap((line) => contentRect({ nodes: [], texts: [], lines: [line] }) ?? [])
+    ];
 }
 
 /*
- * The frames of the canvases on this page as they are now, for a change that is worked out in its turn: another project
- * may be on screen by then. A canvas that is not among them gets the least one.
+ * The room every main canvas has taken as it is now, for a change that is worked out in its turn: another project may be on
+ * screen by then. A canvas that is not on this page gets the least frame.
  */
-export function framesNow(): (member: MainCanvasMember) => Rect {
-    const frames = new Map(
+export function roomNow(): (mainCanvas: Pick<MainCanvas, 'members' | 'ground'>) => Rect[] {
+    const contents = new Map(
         [...viewsByProjectNow()].flatMap(([projectId, views]) =>
-            views.filter(isCanvasView).map(({ id: viewId }) => [canvasKeyOf({ projectId, viewId }), frameOf(contentOfCanvas({ projectId, viewId }))] as const)
+            views.filter(isCanvasView).map(({ id: viewId }) => [canvasKeyOf({ projectId, viewId }), contentOfCanvas({ projectId, viewId })] as const)
         )
     );
 
-    return (member) => shifted(frames.get(canvasKeyOf(member)) ?? frameOf(null), member);
+    return ({ members, ground }) => {
+        const own = ground === undefined ? null : (contents.get(canvasKeyOf(ground)) ?? null);
+
+        return [
+            ...members.map((member) => shiftedFrame(canvasFrame(contents.get(canvasKeyOf(member)) ?? null), member)),
+            ...(own === null ? [] : boxesOf(own))
+        ];
+    };
+}
+
+/* What a main canvas shows on this page: the frames of its canvases, and what stands on it itself. */
+export function boundsOfMainCanvas({ members, ground }: Pick<MainCanvas, 'members' | 'ground'>): Rect[] {
+    const content = ground === undefined ? null : contentOfCanvas(ground);
+    const own = content === null ? null : contentRect(content);
+
+    return [...members.map(frameOfMember), ...(own === null ? [] : [own])];
+}
+
+/*
+ * The frames of the canvases around a canvas that holds what stands on the main canvas itself, in its own coordinates,
+ * which are those of the main canvas. None around any other canvas.
+ */
+export function framesAround(viewId: string, stores: WorkspaceStores): Rect[] {
+    const view = stores.document.getState().views.find((candidate) => candidate.id === viewId);
+    const endpointId = stores.project.getState().currentEndpointId;
+
+    if (view === undefined || !isGroundView(view) || endpointId === null) {
+        return [];
+    }
+
+    const mainCanvas = mainCanvasesOf(useMainCanvases.getState(), endpointId).find(({ id }) => id === view.mainCanvas);
+
+    return mainCanvas?.members.map(frameOfMember) ?? [];
 }
 
 /* What this window draws of a canvas whose project is open here: the canvas, or a card that says why not. */
@@ -73,9 +114,10 @@ export function isCanvasElsewhere({ projectId, viewId }: CanvasRef): boolean {
     return placeOf(projectId) === defaultWorkspaceStores && isOwnElsewhere(viewId);
 }
 
-/* The canvases of a main canvas a project on this page has an editor for. */
-export function viewIdsHere(mainCanvas: Pick<MainCanvas, 'members'>, stores: WorkspaceStores): string[] {
+/* The canvases of a main canvas a project on this page has an editor for, the one with what stands on the main canvas itself among them. */
+export function viewIdsHere({ members, ground }: Pick<MainCanvas, 'members' | 'ground'>, stores: WorkspaceStores): string[] {
     const projectId = projectIdIn(stores);
+    const canvases: readonly CanvasRef[] = ground === undefined ? members : [...members, ground];
 
-    return mainCanvas.members.filter((member) => member.projectId === projectId && standOf(member.viewId, stores) === 'here').map((member) => member.viewId);
+    return canvases.filter((canvas) => canvas.projectId === projectId && standOf(canvas.viewId, stores) === 'here').map(({ viewId }) => viewId);
 }

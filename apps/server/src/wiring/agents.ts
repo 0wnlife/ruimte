@@ -1,9 +1,13 @@
+import { existsSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { cleanTitle } from '@adecore/agents';
 import { AttachmentStore, BookmarkStore, ChatCore, ChatStore, ClaudeTitleReader, VisualStore } from '@adecore/agents/chat';
 import { AgentLineageStore, NoticeNotes, NoticeStore, TaskStore, restartBackgroundLimits, unshownNotes, type Clock } from '@adecore/agents/coordination';
 import { homeFolder } from '@ruimte/service/home';
+import { MessageSenders } from '../agent-calls/message-senders.ts';
 import { PendingPromptStore } from '../agent-calls/pending-prompts.ts';
+import { talkReference } from '../agent-calls/talk-reference.ts';
+import type { TalkHost } from '../agent-calls/talk.ts';
 import { AgentStore } from '../agents/agent-store.ts';
 import { CodexTitleReader } from '../agents/codex-title.ts';
 import type { Area } from '../area.ts';
@@ -35,7 +39,7 @@ import { grantedFolders } from '../projects/added-folders.ts';
 import { projectAccountChooser } from '../projects/project-accounts.ts';
 import { standsOffCanvas } from '../projects/project-index.ts';
 import { ProjectProposals } from '../projects/project-proposals.ts';
-import { referenced } from '../projects/references.ts';
+import { referenced, referencedIds, type Reference } from '../projects/references.ts';
 import { scratchFolderOf } from '../projects/scratch-folder.ts';
 import { UntrustedFolders } from '../projects/untrusted.ts';
 import { defaultClaudeMemoryFolder } from '../providers/claude-memory.ts';
@@ -54,6 +58,7 @@ import { withSkillTitlesRead } from '../skills/skill-note.ts';
 import { wakefulClock } from '../timers.ts';
 import { agentBounds } from './agent-bounds.ts';
 import { wakeForWaitingMessages } from './agent-messages.ts';
+import { agentTalk } from './agent-talk.ts';
 import type { DaemonBundles } from './bundles.ts';
 import { cardPorts } from './card-ports.ts';
 import type { Later } from './later.ts';
@@ -75,6 +80,8 @@ export interface AgentStores {
     prompts: PendingPromptStore;
     lineage: AgentLineageStore;
     notices: NoticeStore;
+    /* Who sent a message to whom, which lets the receiver answer wherever the sender stands. */
+    messageSenders: MessageSenders;
     outbox: OutboxStore;
     tasks: TaskStore;
     commandApprovals: CommandApprovals;
@@ -91,6 +98,7 @@ export async function loadAgentStores(home: string, clock: Clock): Promise<Agent
     const prompts = new PendingPromptStore(home);
     const lineage = new AgentLineageStore(home);
     const notices = new NoticeStore(home, () => clock.now());
+    const messageSenders = new MessageSenders(home);
     const outbox = new OutboxStore(home);
     const tasks = new TaskStore(home);
     const commandApprovals = new CommandApprovals(home);
@@ -103,6 +111,7 @@ export async function loadAgentStores(home: string, clock: Clock): Promise<Agent
         prompts.load(),
         lineage.load(),
         notices.load(),
+        messageSenders.load(),
         outbox.load().then(async () => {
             await restartBackgroundLimits(outbox, clock.now());
             await restartConnectPeers(outbox, clock.now());
@@ -120,6 +129,7 @@ export async function loadAgentStores(home: string, clock: Clock): Promise<Agent
         prompts,
         lineage,
         notices,
+        messageSenders,
         outbox,
         tasks,
         commandApprovals,
@@ -153,6 +163,8 @@ export interface AgentsBundle {
     chats: ChatCore;
     chatManager: ChatManager;
     context: ContextStore;
+    /* What the rule about who may message whom asks. */
+    talk: TalkHost;
     outboxLink: OutboxLink;
     checkpoints: Checkpoints;
     plans: PlanStore;
@@ -194,7 +206,8 @@ export async function wireAgents({ runtime, identity, stores, providers, compute
         startedBy: (nodeId) => lineage.startedBy(nodeId),
         madeByAgent: (nodeId) => lineage.madeBy(nodeId) !== null,
         folderOf,
-        worktreePaths: (folder) => later.git().checkouts.paths(folder)
+        worktreePaths: (folder) => later.git().checkouts.paths(folder),
+        prepareFolder: (nodeId, cwd) => later.projects().grounds.prepareFolder(nodeId, cwd)
     });
     const untrusted = new UntrustedFolders({
         lineage,
@@ -322,6 +335,21 @@ export async function wireAgents({ runtime, identity, stores, providers, compute
             later.work().tasks.coordinator.messagesSettled(chatId);
         })
     );
+    const talk = agentTalk({
+        projects: () => later.projects(),
+        referencedIds: (chatId) => referencedIds(chats.get(chatId)?.thread.list() ?? []),
+        senders: stores.messageSenders
+    });
+    const referenceOf = (chatId: string, id: string): Reference | null => {
+        const own = talk.standing(chatId)?.projectId;
+        const beside = index().referenceBeside(chatId, id, own);
+        const reaches = identity.reachOpenProjects;
+        // Chats is no project an agent reads in, whatever the switch says.
+        const reads = (projectId: string): boolean => reaches && index().folderOf(projectId) !== scratchFolderOf(config.home);
+        const found = beside === null ? index().referencesElsewhere(chatId, id, own) : [beside];
+
+        return talkReference({ projects: later.projects().store, lineage, talk }, chatId, found, reaches, reads);
+    };
     const chatManager: ChatManager = new ChatManager({
         providers: providers.providers,
         intelligentUi: ruimteUiSources({
@@ -406,12 +434,20 @@ export async function wireAgents({ runtime, identity, stores, providers, compute
 
                 const set = git.worktrees.sets.holdingKnown(cwd);
 
-                return grantedFolders(
+                const added = grantedFolders(
                     git.addedFolders.of(place.projectId),
                     place.folder,
                     cwd,
                     set === null ? null : { path: set.path, members: set.record.members }
                 );
+
+                // Claude Code refuses to start with a folder that is not there, such as one a person deleted.
+                const beside = later
+                    .projects()
+                    .grounds.grantedBeside(chatId, cwd)
+                    .filter((granted) => existsSync(granted));
+
+                return [...added, ...beside];
             },
             databases: (chatId) => {
                 const folder = index().locate(chatId)?.folder;
@@ -426,10 +462,7 @@ export async function wireAgents({ runtime, identity, stores, providers, compute
                 return place !== null && later.projects().store.holdsFolder(clientId, place.folder);
             },
             contextSources: (chatId) => context.list(chatId),
-            reference: (chatId, id) =>
-                later.artifacts().reference(chatId, id) ??
-                index().referenceBeside(chatId, id) ??
-                (identity.reachOpenProjects ? index().referenceElsewhere(chatId, id) : null),
+            reference: (chatId, id) => later.artifacts().reference(chatId, id) ?? referenceOf(chatId, id),
             standalone: (chatId) => standsOffCanvas(index().locate(chatId)),
             inlineChat: (chatId) => index().isHiddenChat(chatId),
             design: (chatId) => index().designOf(chatId),
@@ -476,6 +509,7 @@ export async function wireAgents({ runtime, identity, stores, providers, compute
         chats,
         chatManager,
         context,
+        talk,
         outboxLink,
         checkpoints,
         plans,

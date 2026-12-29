@@ -392,6 +392,7 @@ export const START_SCREEN_MODULES: readonly string[] = [
     'state/flag-color.ts',
     'state/front.ts',
     'state/git.ts',
+    'state/ground.ts',
     'state/identity-memo.ts',
     'state/in-sight.ts',
     'state/kept-drafts.ts',

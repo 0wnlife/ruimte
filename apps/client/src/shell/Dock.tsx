@@ -123,7 +123,7 @@ export function Dock({ onHiddenChange }: { onHiddenChange?: (hidden: boolean) =>
                     <Menu.Item onClick={() => canvasStore.getState().setLineTool('line')}>
                         <Icon icon={Minus} size={14} /> {t('drawing:tools.line')}
                     </Menu.Item>
-                    <Menu.Item onClick={() => createTextAction()}>
+                    <Menu.Item onClick={() => void createTextAction()}>
                         <Icon icon={Type} size={14} /> {t('nodeKinds.text')} <Menu.Hint>{t('dock.doubleClick')}</Menu.Hint>
                     </Menu.Item>
                 </Menu.Popup>

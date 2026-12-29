@@ -170,7 +170,7 @@ export function useSidebarGroups(enabled: boolean, active: SidebarProject, expan
                                       ? subagentsUnder(view, { chats, sessions, tasks: tasks[endpoint.id], endpointId: endpoint.id, foldedChats })
                                       : {})
                               })),
-                              drawn: drawn.map((view) => ({ ...view, nodes: [], self: view.self ? node(view.self) : null, hidden: true }))
+                              drawn: drawn.map((view) => ({ ...view, nodes: view.nodes.map(node), self: view.self ? node(view.self) : null, hidden: true }))
                           }
                 });
             }

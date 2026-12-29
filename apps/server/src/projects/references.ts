@@ -2,9 +2,11 @@ import {
     artifactOfReference,
     canvasContextSources,
     designOfChat,
+    isAgentKind,
     isCanvasView,
     isDatabaseView,
     isDesignView,
+    isGroundView,
     isUnlistedView,
     nodeChats,
     resolveStoredPath,
@@ -58,6 +60,11 @@ export interface Reference {
     };
     /* The other project it stands in; its commands then take `project`, which checks the reach at every call. */
     project?: string;
+    /* The projects besides `project` that hold it too, where the message to it goes to the one the agent then names. */
+    alsoIn?: string[];
+    /* Set where the reference opens no read, or no message to the chat or terminal it names, for whoever it is given to (`talkReference`). */
+    unreadable?: true;
+    unmessageable?: true;
 }
 
 function viewSource(view: ProjectView, folder: string | null): ContextSource | null {
@@ -198,19 +205,26 @@ export function artifactReference(
     };
 }
 
-/* What a `#` from another project may point at here: the views a sidebar lists, each with the nodes on it that have something to read. */
+/*
+ * What a `#` from another project may point at here: the views a sidebar lists, each with the nodes on it that have
+ * something to read, and of what stands on a main canvas itself the terminals and chats, which a message may go to.
+ */
 export function referablesOfViews(
     views: readonly ProjectView[],
     folder: string | null
 ): Array<{ id: string; name: string; kind: string; canvas?: { id: string; name: string } }> {
     return views.flatMap((view) => {
-        if (isUnlistedView(view)) {
+        const isGround = isGroundView(view);
+
+        if (isUnlistedView(view) && !isGround) {
             return [];
         }
 
-        const own = resolveReference(views, view.id, folder);
+        const own = isGround ? null : resolveReference(views, view.id, folder);
         const standing = isCanvasView(view) ? view.nodes.filter((node) => node.machine === undefined) : [];
-        const nodes = isCanvasView(view) ? standing.flatMap((node) => nodeReference(view, node.id, folder) ?? []) : [];
+        const nodes = isCanvasView(view)
+            ? standing.flatMap((node) => nodeReference(view, node.id, folder) ?? []).filter(({ kind }) => !isGround || isAgentKind(kind))
+            : [];
         // A reference to a design reads as its chats, but a person picks it by the mark of a design.
         return [...(own === null ? [] : [own]), ...nodes].map(({ id, name, kind, canvas, design }) => ({
             id,
@@ -239,17 +253,17 @@ function command(tool: string, args: string): string {
 
 /* What the agent may do besides reading, as a reference gives it: what a line gives, and for a canvas adding nodes. */
 function writeCommand(reference: Reference): string | null {
-    const { id, kind, canvas, design } = reference;
+    const { id, kind, canvas, design, unmessageable } = reference;
     if (design !== undefined) {
         const start = command('agent_start', `cli ${design.cli ?? '<cli>'} view ${id} prompt P`);
-        return `start a new chat in it with ${start}, and \`task T\` when you need its result; link the person to that chat by the id the start answers, not to the design · message its first chat with ${command('notify', id)}`;
+        return `start a new chat in it with ${start}, and \`task T\` when you need its result; link the person to that chat by the id the start answers, not to the design${unmessageable === true ? '' : ` · message its first chat with ${command('notify', id)}`}`;
     }
     switch (kind) {
         case 'note':
             return `write with ${command('node_edit', id)}`;
         case 'chat':
         case 'terminal':
-            return `message it with ${command('notify', id)}`;
+            return unmessageable === true ? null : `message it with ${command('notify', id)}`;
         case 'diagram':
             return `write with ${command('view_diagram', reference.sources[0]?.id ?? id)}`;
         case 'drawing': {
@@ -270,10 +284,15 @@ function writeCommand(reference: Reference): string | null {
 
 /* In another project only what `project` crosses with: reading, and a message to a terminal or a chat. */
 function crossingLine(reference: Reference, what: string, project: string): string {
-    const read = command('context_read', `${reference.id} project ${project}`);
-    const write =
-        reference.kind === 'chat' || reference.kind === 'terminal' ? ` · message it with ${command('notify', `${reference.id} project ${project}`)}` : '';
-    return `- ${JSON.stringify(reference.name)} (${what} in project ${project}): ${read}${write}`;
+    const agent = reference.kind === 'chat' || reference.kind === 'terminal';
+    const projects = [project, ...(reference.alsoIn ?? [])];
+    // With more than one project left, `notify` asks which is meant, so the note does not pick one for it.
+    const target = projects.length > 1 ? reference.id : `${reference.id} project ${project}`;
+    const commands = [
+        ...(reference.unreadable === true ? [] : projects.map((each) => command('context_read', `${reference.id} project ${each}`))),
+        ...(agent && reference.unmessageable !== true ? [`message it with ${command('notify', target)}`] : [])
+    ];
+    return `- ${JSON.stringify(reference.name)} (${what} in project ${projects.join(' or ')}): ${commands.join(' · ')}${reference.unreadable === true ? ', since you cannot read it' : ''}`;
 }
 
 function artifactLine(name: string, { artifactId, versionId, number, missing, latest }: NonNullable<Reference['artifact']>): string {
@@ -312,6 +331,17 @@ function linkText(name: string): string {
     return name.replace(/[[\]\s]+/g, ' ').trim();
 }
 
+/* What to do with the tool calls beside the references, some of which may only be messaged. */
+function readHint(references: readonly Reference[]): string {
+    const unreadable = references.filter((reference) => reference.unreadable === true).length;
+
+    if (unreadable === 0) {
+        return ' Read each with the tool call beside it before you answer.';
+    }
+
+    return unreadable === references.length ? '' : ' Read each that has `context_read` beside it before you answer.';
+}
+
 /* What the agent is told in front of a message that points at views and nodes: where they are, never what they hold. */
 export function referenceNote(references: readonly Reference[]): string | null {
     if (references.length === 0) {
@@ -322,7 +352,7 @@ export function referenceNote(references: readonly Reference[]): string | null {
     const what = references.some((reference) => reference.artifact !== undefined) ? 'views, nodes or Output' : 'views and nodes';
 
     return [
-        `The person referenced ${what}${references.some((reference) => reference.project !== undefined) ? '' : ' of this project'} in this message. Read each with the tool call beside it before you answer.`,
+        `The person referenced ${what}${references.some((reference) => reference.project !== undefined) ? '' : ' of this project'} in this message.${readHint(references)}`,
         ...references.map(referenceLine),
         ...(linked === undefined
             ? []

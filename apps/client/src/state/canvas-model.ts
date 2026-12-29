@@ -63,6 +63,8 @@ export interface AddNodeOptions {
     /* Devices only: the portable simulator identity this machine resolves locally. */
     device?: DeviceReference;
     cwd?: string;
+    /* The folder a node without a `cwd` gets one of its own in, named after it. */
+    homeFolder?: string;
     command?: string;
     resume?: string;
     provider?: AgentKind;

@@ -18,6 +18,7 @@ import {
     ProjectDocumentSchema,
     UNKNOWN_KIND,
     duplicateIdIn,
+    isAgentKind,
     isCanvasView,
     isDividerView,
     mergeFiles,
@@ -54,6 +55,7 @@ import { errorText } from '../error-text.ts';
 import type { SessionEvent, SessionSink } from '../wire.ts';
 import { moveDesignFolders, settleDesignFolders, takenDesignFolders, type DesignAtWork } from './design-folders.ts';
 import { folderToOpen } from './folder-to-open.ts';
+import { withKeptGroundMarks, withoutGroundMarks } from './ground-marks.ts';
 import type { HiddenAgentStore } from './hidden-agents.ts';
 import { splitLegacy, type LoadedFiles, type TrackedProbe } from './legacy-split.ts';
 import type { ProjectOverlays } from './overlays.ts';
@@ -580,11 +582,12 @@ export class ProjectStore {
     /*
      * What a `#` may point at in each open project. Read from the files as the sidebar is, since the index
      * misses a project with no shared file until someone opens it. Such a project is indexed here, or a
-     * message that points into it would find nothing behind the id it picked.
+     * message that points into it would find nothing behind the id it picked. `agentsOnly` keeps the terminals
+     * and chats, which is what a `#` opens there while agents may not reach all open projects; of Chats never more.
      */
-    async referables(): Promise<ProjectReferablesResult> {
+    async referables(agentsOnly: boolean): Promise<ProjectReferablesResult> {
         const entries = await this.registry.load();
-        const summaries = (await this.list()).filter((summary) => summary.closedAt == null && summary.scratch !== true);
+        const summaries = (await this.list()).filter((summary) => summary.closedAt == null);
         const projects = await Promise.all(
             summaries.map(async (project) => {
                 const entry = entries.find((candidate) => candidate.projectId === project.projectId);
@@ -596,7 +599,10 @@ export class ProjectStore {
                         await this.indexRead(entry, documentOf(content, rev, shared));
                     }
 
-                    return { project, items: referablesOfViews(content.views, project.folder) };
+                    const items = referablesOfViews(content.views, project.folder);
+                    const agents = agentsOnly || project.scratch === true;
+
+                    return { project, items: agents ? items.filter(({ kind }) => isAgentKind(kind)) : items };
                 } catch {
                     // One missing or newer project must not hide the other projects on this machine.
                     return { project, items: [] };
@@ -804,7 +810,7 @@ export class ProjectStore {
     private async saveUnlocked(
         projectId: string,
         baseRev: number,
-        content: ProjectContent,
+        sent: ProjectContent,
         shared: readonly string[] | undefined,
         origin: string | null
     ): Promise<number> {
@@ -812,13 +818,14 @@ export class ProjectStore {
         if (baseRev !== state.rev) {
             throw new ProjectError('rev-conflict', `The canvas is at rev ${state.rev}, the save was based on ${baseRev}`);
         }
-        const duplicate = duplicateIdIn(content.views);
+        const duplicate = duplicateIdIn(sent.views);
         if (duplicate) {
             throw new ProjectError('project-invalid', `The save would give two things the id "${duplicate}"`);
         }
         await this.refuseOverOutsideEdit(state);
         // What the machine held until now; a project it has open is always indexed.
         const before = this.index.viewsOf(projectId) ?? [];
+        const content = withKeptGroundMarks(sent, before);
         /* Only a person's save moves a view between the two files. A payload without a list leaves
            the folder as it is, which is what an older client and every other writer amount to. */
         const ids = [...(shared ?? state.shared)];
@@ -885,7 +892,8 @@ export class ProjectStore {
                     this.publish(state.entry);
                 }
             },
-            origin
+            // The sender has it otherwise than it was saved, so it hears of this one too.
+            content === sent ? origin : null
         );
         return document.rev;
     }
@@ -957,6 +965,11 @@ export class ProjectStore {
     /* The document as it stands, open or not, in its daemon-side form; a copy, so a caller may change it. */
     read(projectId: string): Promise<ProjectContent> {
         return this.locked(projectId, async () => structuredClone((await this.currentOf(projectId)).content));
+    }
+
+    /* Whether this machine knows a project in this folder, also one whose file it cannot read, which the index then leaves out. */
+    async hasProjectIn(folder: string): Promise<boolean> {
+        return (await this.registry.load()).some((entry) => entry.folder === folder);
     }
 
     /* The rev of the document, which a caller that decided on it names again with its write. */
@@ -1417,6 +1430,16 @@ export class ProjectStore {
         const entry = await this.registry.entry(projectId).catch(() => null);
 
         return entry?.closedAt != null;
+    }
+
+    /* Whether this machine has the project in its list, one it could not read included. */
+    isListed(projectId: string): boolean {
+        return this.registry.peek(projectId) !== undefined;
+    }
+
+    /* Whether this project is outside Recent, for whoever words something without waiting. */
+    isOutsideRecent(projectId: string): boolean {
+        return this.registry.peek(projectId)?.closedAt == null;
     }
 
     /* The last look of a wake before it opens a turn, so it awaits nothing: `isClosed` for a wake that `runWake` counts. */
@@ -1940,7 +1963,9 @@ export class ProjectStore {
      * other machines hidden, which no file says.
      */
     private fromDisk<T extends ProjectContent>(projectId: string, content: T, folder: string): T {
-        return withHiddenCanvases(fromPortable(content, folder), this.peers.canvasIdsOf(projectId));
+        const read = fromPortable(content, folder);
+
+        return withHiddenCanvases(folder === this.scratchFolder ? read : withoutGroundMarks(read), this.peers.canvasIdsOf(projectId));
     }
 
     /* A client reads the machine of a node off the document; the daemon keeps it apart from what it indexes. */

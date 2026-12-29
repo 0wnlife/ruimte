@@ -1,5 +1,6 @@
 import {
     isCanvasView,
+    isShownCanvasView,
     isDiagramView,
     isDrawingView,
     isOpenableView,
@@ -255,7 +256,7 @@ export function settledOn(
         plane,
         emptyLayout: layout === null,
         activeViewId,
-        lastCanvasViewId: canvas ? activeViewId : was.lastCanvasViewId,
+        lastCanvasViewId: canvas && isShownCanvasView(active) ? activeViewId : was.lastCanvasViewId,
         /* A view of its own has no canvas to fall back to, so the keyboard starts inside its body.
            A loose view is not in the list, and is no canvas either. */
         bodyFocused: activeViewId !== null && !canvas

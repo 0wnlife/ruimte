@@ -105,6 +105,11 @@ export class ProjectRegistry {
         return entryIn(await this.load(), projectId);
     }
 
+    /* The entry as last read, without waiting; undefined for an unknown project and before the first read. */
+    peek(projectId: string): RegistryEntry | undefined {
+        return this.entries?.find((entry) => entry.projectId === projectId);
+    }
+
     /* Calls back after every change that was written, for what keeps a view of the whole list. */
     onUpdate(listener: () => void): void {
         this.updated.add(listener);

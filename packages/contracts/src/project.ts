@@ -842,7 +842,9 @@ export const ProjectCanvasViewSchema = ViewBaseSchema.extend({
     lines: z.array(ProjectCanvasLineSchema).optional(),
     // A canvas a machine keeps for the nodes another machine runs here: no list or tab shows it. The daemon lays it over the document and never writes it to a project file.
     hidden: z.boolean().optional(),
-    ...VIEW_ICON_IMAGE
+    ...VIEW_ICON_IMAGE,
+    // The main canvas whose own nodes these are (`isGroundView`). Only the machine sets it, on a canvas of its Chats project.
+    mainCanvas: z.string().min(1).max(256).optional()
 });
 export type ProjectCanvasView = z.infer<typeof ProjectCanvasViewSchema>;
 
@@ -1322,8 +1324,21 @@ export function isHiddenCanvasView(view: ProjectView): view is ProjectCanvasView
     return view.kind === 'canvas' && view.hidden === true;
 }
 
+/*
+ * The ground of a main canvas: the canvas that holds what a person put on the main canvas itself. It is drawn there and
+ * nowhere else, so no list or search finds it. Only a `#` names the terminals and chats on it, since a message may go to them.
+ */
+export function isGroundView(view: ProjectView): view is ProjectCanvasView & { mainCanvas: string } {
+    return view.kind === 'canvas' && view.mainCanvas !== undefined;
+}
+
+/* A canvas that no list of a project's canvases has. */
+export function isUnlistedCanvasView(view: ProjectView): view is ProjectCanvasView {
+    return isHiddenCanvasView(view) || isGroundView(view);
+}
+
 export function isShownCanvasView(view: ProjectView): view is ProjectCanvasView {
-    return isCanvasView(view) && !isHiddenCanvasView(view);
+    return isCanvasView(view) && !isUnlistedCanvasView(view);
 }
 
 /*
@@ -1333,7 +1348,7 @@ export function isShownCanvasView(view: ProjectView): view is ProjectCanvasView 
 export function isUnlistedView(view: ProjectView, draws?: (extensionId: string) => boolean): boolean {
     const drawn = view.kind === 'chat' && view.drawnBy !== undefined && (draws?.(view.drawnBy) ?? true);
 
-    return drawn || isEmptyChatView(view) || isHiddenView(view);
+    return drawn || isEmptyChatView(view) || isHiddenView(view) || isGroundView(view);
 }
 
 /* A chat an extension draws itself: listed nowhere, but no inline edit, so it keeps everything an ordinary chat has. */
@@ -1350,7 +1365,7 @@ export function isExtensionView(view: ProjectView): boolean {
 }
 
 export function isOpenableView(view: ProjectView): boolean {
-    return !isDividerView(view) && (view.kind !== UNKNOWN_KIND || isExtensionView(view)) && !isHiddenView(view);
+    return !isDividerView(view) && (view.kind !== UNKNOWN_KIND || isExtensionView(view)) && !isHiddenView(view) && !isGroundView(view);
 }
 
 function storedViewOf(view: ProjectView): unknown {

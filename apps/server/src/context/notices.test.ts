@@ -59,7 +59,7 @@ describe('the words of a message', () => {
         const notice = (from: string, fromTitle: string): Notice => ({ ...left('hi'), from, fromTitle, createdAt: 0 });
         expect(messageLabel([notice('term-1', 'shell')])).toBe('Message from shell');
         expect(messageLabel([notice('term-1', 'shell'), notice('term-3', ''), notice('term-1', 'shell')])).toBe('Messages from shell, node term-3');
-        expect(messageText(2, [notice('term-1', 'shell'), notice('term-3', '')], null)).toStartWith('2 agents of this project sent you the messages above.');
+        expect(messageText(2, [notice('term-1', 'shell'), notice('term-3', '')], null)).toStartWith('2 other agents sent you the messages above.');
         expect(messageText(1, [notice('term-1', 'shell')], null)).toContain('Messages wake a chat up to 30 times an hour');
     });
 
@@ -68,7 +68,7 @@ describe('the words of a message', () => {
         const external = notice('external-cred-1', 'MCP · claude.ai');
         expect(messageText(1, [external], null)).toStartWith(`The person's external MCP client "MCP · claude.ai" sent you the message above.`);
         expect(messageText(2, [notice('term-1', 'shell'), external], null)).toStartWith(
-            `Another agent of this project and the person's external MCP client "MCP · claude.ai" sent you the messages above.`
+            `Another agent and the person's external MCP client "MCP · claude.ai" sent you the messages above.`
         );
     });
 });

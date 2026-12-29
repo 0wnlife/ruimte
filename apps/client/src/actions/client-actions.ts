@@ -25,6 +25,7 @@ import { sessionActions, sessionTitle, type SessionMachine } from '@/actions/ses
 import { terminalPrepareActions } from '@/actions/terminal-prepare-actions';
 import { viewActions, type ViewImages } from '@/actions/view-actions';
 import { designFoldersOnDisk } from '@/design/design-read';
+import { framesAround } from '@/main-canvas/members';
 import { liveViewDeletion, type ViewDeletionMachine } from '@/project/view-deletion';
 import { currentEndpointId } from '@/state/current-endpoint';
 import { endpointKey } from '@/state/keys';
@@ -128,7 +129,7 @@ export function createClientActionRegistry(stores: WorkspaceStores, machine: Par
         ...projectActions(stores, projects),
         ...machineActions(machineReach),
         ...launchActions(launches),
-        ...canvasActions(stores, { providers, viewDeletion, saving }),
+        ...canvasActions(stores, { providers, viewDeletion, saving, around: (viewId) => framesAround(viewId, stores) }),
         ...viewActions(stores, { providers, viewDeletion, copyViewContent, designFolders, viewImages }),
         ...layoutActions(stores),
         'target.resolve': (input) => ({ output: resolveTarget(stores, input) }),

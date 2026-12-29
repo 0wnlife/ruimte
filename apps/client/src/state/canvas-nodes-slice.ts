@@ -1,5 +1,6 @@
 import { DEFAULT_TITLES, emptyCanvasGroupIds, groupFrame, isUnknownNode, nodeColorPatch, withMemberIds } from '@ruimte/contracts';
 import { centerWorld, containsPoint, snapToGrid } from '@/canvas-model/math';
+import { folderIn } from '@/paths/machine-path';
 import { arrangedPlacement, arrangeGroupMembers } from '@/state/arrange-group';
 import type { CanvasState } from '@/state/canvas';
 import { withoutStep } from '@/state/canvas-history';
@@ -69,7 +70,7 @@ export function createCanvasNodesSlice(
                 return undoable ? { nodes, ...remember(s) } : withoutStep(s, { nodes });
             });
         },
-        duplicateNode(id) {
+        duplicateNode(id, homeFolder) {
             const source = get().nodes[id];
             // What a newer Ruimte's node holds may be tied to its id (a session, a file), so a copy of it is not this version's to make.
             // A design's later chats and its folder are its own, so a copy would share both.
@@ -84,6 +85,7 @@ export function createCanvasNodesSlice(
                 x: source.x + 32,
                 y: source.y + 32,
                 resume: undefined,
+                ...(homeFolder !== undefined && source.cwd === folderIn(homeFolder, id) ? { cwd: folderIn(homeFolder, copyId) } : {}),
                 ...(source.kind === 'group' ? withMemberIds({}, []) : {})
             };
             set((s) => ({
@@ -161,7 +163,7 @@ export function createCanvasNodesSlice(
                 url: options.url,
                 ...(options.browserOwner ? { browserOwner: options.browserOwner } : {}),
                 device: options.device,
-                cwd: options.cwd ?? host?.worktree?.path,
+                cwd: options.cwd ?? host?.worktree?.path ?? (options.homeFolder === undefined ? undefined : folderIn(options.homeFolder, id)),
                 command: options.command,
                 resume: options.resume,
                 provider: options.provider,

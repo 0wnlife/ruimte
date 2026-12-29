@@ -1,7 +1,7 @@
 import { CodedError } from '@adecore/agents';
 import { ToolRefusal } from '@adecore/agents/context';
 import type { ActionHandlers } from '@ruimte/actions';
-import { canvasContextSources, isHiddenCanvasView, type ContextSource } from '@ruimte/contracts';
+import { canvasContextSources, isUnlistedCanvasView, type ContextSource } from '@ruimte/contracts';
 import { snoozedAt } from '../agent-calls/host.ts';
 import { ownChatsRefusal } from '../agent-calls/reach.ts';
 import { arrangedCanvas, canvasHolding, isChatView, notOnView, viewRequired } from '../canvas/chat-view.ts';
@@ -46,7 +46,7 @@ async function arrangedSource({ host, place }: ServerActionContext, caller: stri
  */
 async function reachedReference({ host, place }: ServerActionContext, sourceId: string): Promise<Reference> {
     const content = await host.projects.read(place.projectId);
-    const views = content.views.filter((view) => !isHiddenCanvasView(view));
+    const views = content.views.filter((view) => !isUnlistedCanvasView(view));
     const reference = resolveReference(views, sourceId, place.folder);
     if (reference === null) {
         throw new ContextRefusal('unknown-source', `${sourceId} is no view, node or text of ${place.projectId}`);
@@ -61,7 +61,7 @@ async function reachedReference({ host, place }: ServerActionContext, sourceId: 
  */
 async function externalSource({ host, place }: ServerActionContext, sourceId: string): Promise<ContextSource | null> {
     const content = await host.projects.read(place.projectId);
-    const views = content.views.filter((view) => !isHiddenCanvasView(view));
+    const views = content.views.filter((view) => !isUnlistedCanvasView(view));
     const reference = resolveReference(views, sourceId, place.folder);
 
     if (reference === null || !EXTERNAL_KINDS.has(reference.kind)) {
@@ -85,7 +85,7 @@ async function ownProjectChat({ host }: ServerActionContext, caller: string, sou
         return null;
     }
 
-    const views = (await host.projects.read(own.projectId)).views.filter((view) => !isHiddenCanvasView(view));
+    const views = (await host.projects.read(own.projectId)).views.filter((view) => !isUnlistedCanvasView(view));
     const reference = resolveReference(views, sourceId, own.folder);
 
     if (reference === null || reference.kind !== 'chat') {

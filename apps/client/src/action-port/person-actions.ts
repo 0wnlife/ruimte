@@ -28,7 +28,8 @@ import type { AgentSession } from '@/state/agent-availability';
 import { focusedCanvas, type CanvasState, type Locks } from '@/state/canvas';
 import { activeViewId, activeViewOf, useDocument, viewOfNode } from '@/state/document';
 import { lastFlagColor, rememberFlagColor } from '@/state/flag-color';
-import { placeOfCanvas } from '@/state/places';
+import { addsToGround, openGround } from '@/state/ground';
+import { placeInFront, placeOfCanvas } from '@/state/places';
 import { backOffer, showMoveToast } from '@/state/show-toast';
 import { useToasts } from '@/state/toasts';
 import { nodesOfViewIn } from '@/state/view-nodes';
@@ -304,7 +305,7 @@ export function fitAction(viewId: string | null): void {
 }
 
 interface CreateNodeOptions extends AgentSession {
-    /* The canvas it goes on, when that is not the one in the focused cell. */
+    /* The canvas it goes on. Without one it is the one in the focused cell, else the main canvas on screen itself. */
     viewId?: string | null;
     title?: string;
     /* Notes only: the body it starts with. */
@@ -329,6 +330,10 @@ interface CreateNodeOptions extends AgentSession {
 
 /* On the canvas on screen, at `at` or in free space near the middle of what it shows. Resolves the new node's id. */
 export async function createNodeAction(kind: CreatableNodeKind, options: CreateNodeOptions, place: WorkspaceStores): Promise<string | null> {
+    if (options.viewId === undefined && addsToGround()) {
+        const ground = await openGround();
+        return ground === null ? null : createNodeAction(kind, { ...options, viewId: ground.viewId }, ground.stores);
+    }
     const viewId = options.viewId ?? place.document.getState().activeViewId;
     if (viewId === null) {
         return null;
@@ -363,10 +368,12 @@ export async function linkNodesAction(viewId: string, from: string, to: string, 
 }
 
 /* Empty and open for typing, the way a double-click on the canvas starts one. */
-export function createTextAction(at: Point | null = null): void {
-    const viewId = activeViewId();
-    if (viewId !== null) {
-        void perform('canvasText.create', { viewId, text: null, at }).catch(ignoreRefusal);
+export async function createTextAction(at: Point | null = null): Promise<void> {
+    const place = placeInFront();
+    const inUse = place.document.getState().activeViewId;
+    const target = addsToGround() ? await openGround() : inUse === null ? null : { stores: place, viewId: inUse };
+    if (target !== null) {
+        await perform('canvasText.create', { viewId: target.viewId, text: null, at }, { place: target.stores }).catch(ignoreRefusal);
     }
 }
 

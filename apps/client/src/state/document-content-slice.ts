@@ -1,4 +1,4 @@
-import { withFlags, isCanvasView } from '@ruimte/contracts';
+import { isCanvasView, isShownCanvasView, withFlags } from '@ruimte/contracts';
 import { migrateFilesCell, NO_LOOSE } from '@/layout/legacy-files-cell';
 import { cleanLayout, focusedViewId, layoutOf, locateView, openableViewIds } from '@/layout/split';
 import { forgetCameraHistories } from '@/state/camera-history';
@@ -28,7 +28,7 @@ export function createDocumentContentSlice({
             // A file written before views could stand side by side reads as one cell on the view it named.
             const layout = layoutOf(state.reloading ? stored : migrateFilesCell(stored, loose), views, standing);
             const plane = state.reloading ? planeWithin(state.plane, views) : null;
-            const settled = settledOn(views, viewLocal, layout, { lastCanvasViewId: views.find(isCanvasView)?.id ?? null }, plane);
+            const settled = settledOn(views, viewLocal, layout, { lastCanvasViewId: views.find(isShownCanvasView)?.id ?? null }, plane);
             set({
                 ...settled,
                 emptyLayout: local?.emptyLayout === true,
@@ -90,7 +90,9 @@ export function createDocumentContentSlice({
             if (gone.length > 0) {
                 set((state) => ({
                     viewLocal: Object.fromEntries(Object.entries(state.viewLocal).filter(([viewId]) => kept.has(viewId))),
-                    lastCanvasViewId: gone.some((view) => view.id === state.lastCanvasViewId) ? (views.find(isCanvasView)?.id ?? null) : state.lastCanvasViewId
+                    lastCanvasViewId: gone.some((view) => view.id === state.lastCanvasViewId)
+                        ? (views.find(isShownCanvasView)?.id ?? null)
+                        : state.lastCanvasViewId
                 }));
                 const { layout } = get();
                 const plane = planeWithin(before.plane, views);

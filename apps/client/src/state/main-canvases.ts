@@ -76,6 +76,12 @@ export function watchMainCanvases(endpointId: string, transport: Transport, answ
     };
 }
 
+/* Has the machine make the canvas that holds what stands on this main canvas itself, unless it has one. */
+export async function makeGround(endpointId: string, transport: Transport, id: string): Promise<void> {
+    const { mainCanvases } = await transport.request('canvas.makeGround', { id });
+    useMainCanvases.getState().receive(endpointId, mainCanvases);
+}
+
 /* Saves all changes or none. A change someone else made first is refused with `rev-conflict`, and the list here then follows by event. */
 export async function saveMainCanvases(endpointId: string, transport: Transport, changes: MainCanvasChange[]): Promise<readonly MainCanvas[]> {
     const { mainCanvases } = await transport.request('canvas.saveMainCanvases', { changes });

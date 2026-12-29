@@ -3,14 +3,21 @@ import { REFERENCE_ICONS, type Referable, type ReferableKind, type Referables } 
 import {
     artifactOfReference,
     artifactReferenceId,
+    canvasesOn,
     canvasTextName,
     designNodeChats,
+    isAgentKind,
     isCanvasView,
     isChatNode,
     isDividerView,
     isExternalActor,
+    isGroundView,
+    isSameCanvas,
     isUnlistedView,
+    mainCanvasUnder,
     type ArtifactSummary,
+    type MainCanvas,
+    type MainCanvasGround,
     type ProjectNode,
     type ProjectReferablesResult,
     type ProjectText,
@@ -27,8 +34,10 @@ import { showInProject } from '@/project/open';
 import { readProjectSource, subscribeProjectSource, type ProjectSource } from '@/project/project-source';
 import { revealNode, showInPlace } from '@/project/views';
 import { loadedCanvas, type TextElement } from '@/state/canvas';
+import { showGround } from '@/state/ground';
 import { memoByIdentity } from '@/state/identity-memo';
 import { isThisMachine } from '@/state/local-machine';
+import { mainCanvasesOf, useMainCanvases } from '@/state/main-canvases';
 import { projectIdIn, placeOf, placeInFront } from '@/state/places';
 import { useProject } from '@/state/project';
 import { useServers } from '@/state/server';
@@ -126,20 +135,30 @@ function nodeReferables(node: ReferableNode, group: Referable['group'], above: T
     return node.kind === 'design' ? [own, ...laterDesignChats({ id: node.id, name: node.title, chats: node.chats }, group, above)] : [own];
 }
 
+const NO_CANVASES: ReadonlySet<string> = new Set();
+
+/* The canvas a chat stands on. A later chat of a design node is no node of its own, so it is the one its design stands on. */
+function canvasOfChat(views: readonly ProjectView[], nodesOf: NodesOfView<ReferableNode>, chatId: string): ProjectView | undefined {
+    return views.find((view) => isCanvasView(view) && view.hidden !== true && nodesOf(view).some((node) => holdsChat(node, chatId)));
+}
+
 /*
  * What a message of `chatId` may point at with `#`: the nodes and texts of the canvas it is a node of,
  * then the views in sidebar order, never the chat itself. Two of one name and kind are told apart by
- * the canvas the node stands on.
+ * the canvas the node stands on. `besides` are the other canvases of its main canvas, whose terminals and
+ * chats it may message once pointed at them. Of what stands on a main canvas itself another chat is offered no more
+ * than those, since it is on no canvas of the project.
  */
 export function projectReferables(
     views: readonly ProjectView[],
     nodesOf: NodesOfView<ReferableNode>,
     textsOf: TextsOfView,
     chatId: string,
-    draws?: (extensionId: string) => boolean
+    draws?: (extensionId: string) => boolean,
+    besides: (canvasId: string) => ReadonlySet<string> = () => NO_CANVASES
 ): Referable[] {
-    // A later chat of a design node is no node of its own, so the canvas is the one its design stands on.
-    const canvas = views.find((view) => isCanvasView(view) && !isUnlistedView(view) && nodesOf(view).some((node) => holdsChat(node, chatId)));
+    const canvas = canvasOfChat(views, nodesOf, chatId);
+    const beside = canvas === undefined ? NO_CANVASES : besides(canvas.id);
     const onCanvas: Referable[] =
         canvas === undefined
             ? []
@@ -152,13 +171,15 @@ export function projectReferables(
     const taken = new Set([chatId, ...onCanvas.map((item) => item.id)]);
     // A chat view stands on no canvas, so it reaches a node through the canvas that node stands on.
     const nodesUnder = (view: ProjectView): Referable[] => {
-        if (canvas !== undefined || chatId === '' || !isCanvasView(view) || isUnlistedView(view)) {
+        if ((canvas !== undefined && !beside.has(view.id)) || chatId === '' || !isCanvasView(view) || view.hidden === true) {
             return [];
         }
 
         const trail = [{ id: view.id, name: view.name, kind: 'canvas' as const }];
 
-        return nodesOf(view).flatMap((node) => nodeReferables(node, 'views', trail));
+        const items = nodesOf(view).flatMap((node) => nodeReferables(node, 'views', trail));
+
+        return canvas === undefined && !isGroundView(view) ? items : items.filter(({ kind }) => isAgentKind(kind));
     };
     const offered = views.flatMap((view) => {
         const own = viewReferable(view, draws);
@@ -186,6 +207,38 @@ export function projectReferables(
     );
 }
 
+/* Where a chat stands, as far as it decides what a `#` opens for it in another project. */
+interface ChatStanding {
+    /* It stands on no canvas, so it messages any terminal or chat a person points it at. */
+    loose: boolean;
+    /* Every canvas of the main canvas it stands on, the one with the nodes of the main canvas itself included; none for a canvas by itself. */
+    canvases: readonly MainCanvasGround[];
+    /* The machine lets agents reach all open projects, which also opens reading there. */
+    reachesAll: boolean;
+}
+
+/*
+ * What of the other projects a chat may point at. Chats is there for a loose chat alone: an agent reads
+ * nothing in it, and a chat on a canvas messages nobody there but what stands on its main canvas itself.
+ */
+export function referablesElsewhere(reached: readonly ReachedProject[], { loose, canvases, reachesAll }: ChatStanding): readonly ReachedProject[] {
+    return reached.flatMap((entry) => {
+        const { project, items } = entry;
+
+        if (loose || (reachesAll && project.scratch !== true)) {
+            return [entry];
+        }
+
+        const beside = items.filter(({ kind, canvas }) => {
+            const on = canvas === undefined ? null : { projectId: project.projectId, viewId: canvas.id };
+
+            return isAgentKind(kind) && on !== null && canvases.some((other) => isSameCanvas(other, on));
+        });
+
+        return beside.length === 0 ? [] : [{ project, items: beside }];
+    });
+}
+
 /*
  * The other open projects under a heading each, behind the chat's own project, which keeps the first
  * place. Nothing changes while there is no other project to tell it apart from.
@@ -195,7 +248,7 @@ export function withReachedProjects(
     own: { projectId: string; name: string } | null,
     reached: readonly ReachedProject[]
 ): readonly Referable[] {
-    const others = reached.filter(({ project }) => project.projectId !== own?.projectId && project.scratch !== true);
+    const others = reached.filter(({ project }) => project.projectId !== own?.projectId);
 
     if (others.length === 0 || own === null) {
         return items;
@@ -278,7 +331,17 @@ interface ReferablesRead {
     readonly texts: readonly (readonly ProjectText[])[];
     readonly chatId: string;
     readonly draws: (extensionId: string) => boolean;
+    readonly canvasesBeside: CanvasesBeside;
+    readonly found: ProjectReferables;
+}
+
+/* Every canvas of the main canvas that a canvas of the open project stands on. */
+type CanvasesBeside = (canvasId: string) => readonly MainCanvasGround[];
+
+interface ProjectReferables {
     readonly items: readonly Referable[];
+    /* The canvas the chat stands on; null for none. */
+    readonly canvasId: string | null;
 }
 
 /*
@@ -286,11 +349,16 @@ interface ReferablesRead {
  * tells every frame of a drag, which changes neither. A change that leaves every item as it was,
  * such as a node's status, hands back the list a composer already has.
  */
-function useProjectReferables(chatId: string, draws: (extensionId: string) => boolean): readonly Referable[] {
+function useProjectReferables(
+    chatId: string,
+    draws: (extensionId: string) => boolean,
+    projectId: string | undefined,
+    canvasesBeside: CanvasesBeside
+): ProjectReferables {
     const stores = useProjectStores();
     const textsOf = (view: ProjectView) => textsOfView(view, stores.canvases);
     const last = useRef<ReferablesRead | null>(null);
-    const snapshot = (): readonly Referable[] => {
+    const snapshot = (): ProjectReferables => {
         const source = readProjectSource(stores);
         const texts = source.views.map(textsOf);
         const known = last.current;
@@ -300,17 +368,25 @@ function useProjectReferables(chatId: string, draws: (extensionId: string) => bo
             known.source === source &&
             known.chatId === chatId &&
             known.draws === draws &&
+            known.canvasesBeside === canvasesBeside &&
             known.texts.every((list, at) => sameTexts(list, texts[at]))
         ) {
-            return known.items;
+            return known.found;
         }
 
-        const next = projectReferables(source.views, source.nodesOf, textsOf, chatId, draws);
-        const items = known !== null && sameReferables(known.items, next) ? known.items : next;
+        const besides = (canvasId: string): ReadonlySet<string> =>
+            new Set(
+                canvasesBeside(canvasId)
+                    .filter((canvas) => canvas.projectId === projectId && canvas.viewId !== canvasId)
+                    .map((canvas) => canvas.viewId)
+            );
+        const items = projectReferables(source.views, source.nodesOf, textsOf, chatId, draws, besides);
+        const canvasId = canvasOfChat(source.views, source.nodesOf, chatId)?.id ?? null;
+        const found = known !== null && known.found.canvasId === canvasId && sameReferables(known.found.items, items) ? known.found : { items, canvasId };
 
-        last.current = { source, texts, chatId, draws, items };
+        last.current = { source, texts, chatId, draws, canvasesBeside, found };
 
-        return items;
+        return found;
     };
 
     return useSyncExternalStore((listener) => subscribeProjectSource(listener, stores), snapshot);
@@ -364,6 +440,18 @@ export function openReference(endpointId: string, id: string): void {
 
     // Another window is told of a view, so a node there comes up as its canvas.
     const viewId = elsewhere.items.find((item) => item.id === id)?.canvas?.id ?? id;
+    const ground = showGround({ endpointId, projectId: elsewhere.project.projectId, viewId });
+
+    // What stands on a main canvas itself is found there, not in Chats.
+    if (ground !== null) {
+        void ground.then((open) => {
+            if (open !== null) {
+                openHere(id, open.stores);
+            }
+        });
+        return;
+    }
+
     void showInProject(endpointId, elsewhere.project.projectId, viewId, () => openHere(id, defaultWorkspaceStores));
 }
 
@@ -406,16 +494,49 @@ function useOutputReferables(endpointId: string, projectId: string | undefined):
     return outputReferables(list?.artifacts ?? NO_ARTIFACTS);
 }
 
+const NONE_BESIDE: readonly MainCanvasGround[] = [];
+
+/* One reader per list the machine sent and project, so a composer reads its list again only once one of them changed. */
+const readersOf = memoByIdentity((mainCanvases: readonly MainCanvas[]) => {
+    const readers = new Map<string, CanvasesBeside>();
+
+    return (projectId: string): CanvasesBeside => {
+        const read = (canvasId: string): readonly MainCanvasGround[] => {
+            const mainCanvas = mainCanvasUnder(mainCanvases, { projectId, viewId: canvasId });
+
+            return mainCanvas === null ? NONE_BESIDE : canvasesOn(mainCanvas);
+        };
+        const reader = readers.get(projectId) ?? read;
+
+        readers.set(projectId, reader);
+
+        return reader;
+    };
+});
+
+function canvasesBesideOf(mainCanvases: readonly MainCanvas[], projectId: string | undefined): CanvasesBeside {
+    return readersOf(mainCanvases)(projectId ?? '');
+}
+
 /* The open project's views, nodes and Output for a chat's `#`; a machine from before `viewReferences` is offered its chats only. */
 export function useReferables(endpointId: string, chatId: string): Referables {
     const draws = useChatDrawers();
-    const items = useProjectReferables(chatId, draws);
-    const chatsOnly = useServers((s) => s.byEndpoint[endpointId]?.viewReferences !== true);
     const own = useProject((s) => s.current);
+    const mainCanvases = useMainCanvases((s) => mainCanvasesOf(s, endpointId));
+    const canvasesBeside = canvasesBesideOf(mainCanvases, own?.projectId);
+    const { items, canvasId } = useProjectReferables(chatId, draws, own?.projectId, canvasesBeside);
+    const chatsOnly = useServers((s) => s.byEndpoint[endpointId]?.viewReferences !== true);
+    const reachesAll = useServers((s) => s.byEndpoint[endpointId]?.reachOpenProjects === true);
     const reached = useReachedProjects(endpointId);
     const output = useOutputReferables(endpointId, own?.projectId);
     const fromExtensions = useExtensionReferables();
     const inProject = output.length === 0 ? items : [...items, ...output];
 
-    return { items: [...withReachedProjects(inProject, own, reached), ...fromExtensions], chatsOnly };
+    const elsewhere = referablesElsewhere(reached, {
+        loose: chatId !== '' && canvasId === null,
+        canvases: canvasId === null ? NONE_BESIDE : canvasesBeside(canvasId),
+        reachesAll
+    });
+
+    return { items: [...withReachedProjects(inProject, own, elsewhere), ...fromExtensions], chatsOnly };
 }

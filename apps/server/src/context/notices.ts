@@ -14,12 +14,12 @@ export function noticeNote(notice: Notice): string {
     return `${notice.fromTitle === '' ? `Node ${notice.from}` : notice.fromTitle} sent a message: ${notice.text}`;
 }
 
-/* Who sent the messages above: agents of this project, or the person's external MCP client by the name it signs with. */
+/* Who sent the messages above: other agents, of this project or not, or the person's external MCP client by the name it signs with. */
 function senders(count: number, notices: readonly Notice[]): string {
     const external = notices.filter((notice) => isExternalActor(notice.from));
     const agents = count - external.length;
     const above = count === 1 ? 'the message above' : 'the messages above';
-    const fromAgents = agents === 1 ? 'Another agent of this project' : `${agents} agents of this project`;
+    const fromAgents = agents === 1 ? 'Another agent' : `${agents} other agents`;
 
     if (external.length === 0) {
         return `${fromAgents} sent you ${above}`;

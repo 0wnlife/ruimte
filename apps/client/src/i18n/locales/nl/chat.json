@@ -113,8 +113,9 @@
         "refused": {
             "self-notify": "Dat is deze chat zelf",
             "not-an-agent": "Daar draait geen agent",
-            "unknown-node": "Die terminal of chat bestaat niet",
-            "node-on-other-machine": "Die staat op een andere machine"
+            "unknown-node": "Geen terminal of chat die een bericht kan krijgen",
+            "node-on-other-machine": "Die staat op een andere machine",
+            "not-on-your-canvas": "Die staat niet op het canvas van deze chat"
         }
     },
     "drafts": {

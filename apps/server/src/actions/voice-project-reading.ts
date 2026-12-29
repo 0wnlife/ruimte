@@ -2,7 +2,7 @@ import {
     isCanvasView,
     isChatHostView,
     viewChats,
-    isHiddenCanvasView,
+    isUnlistedCanvasView,
     isOpenableView,
     type ProjectCanvasView,
     type ProjectContent,
@@ -81,7 +81,7 @@ export function voicePlace(index: Pick<ProjectIndex, 'folderOf' | 'viewsOf'>, pr
     if (folder === null) {
         return null;
     }
-    const canvases = (index.viewsOf(projectId) ?? []).filter(isCanvasView).filter((view): boolean => !isHiddenCanvasView(view));
+    const canvases = (index.viewsOf(projectId) ?? []).filter(isCanvasView).filter((view): boolean => !isUnlistedCanvasView(view));
     const canvas = canvases.find((view) => view.id === viewId) ?? canvases[0] ?? null;
     return { projectId, folder, standing: 'outside', canvasId: canvas?.id ?? null };
 }

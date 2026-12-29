@@ -5,6 +5,7 @@ import { ignoreRefusal, perform } from '@/action-port/perform';
 import { revealNode, showInPlace, showView } from '@/project/views';
 import { viewOfNode } from '@/state/document';
 import { showDrawnChat } from '@/state/drawn-chat-shows';
+import { showGround } from '@/state/ground';
 import { endpointKey } from '@/state/keys';
 import { placeOf } from '@/state/places';
 import { useProject } from '@/state/project';
@@ -48,8 +49,19 @@ function focusOnMainCanvas({ endpointId, projectId, viewId, nodeId, subagent }: 
     );
 }
 
+async function openTarget(target: SidebarTarget): Promise<'done' | 'failed'> {
+    if (focusOnMainCanvas(target)) {
+        return 'done';
+    }
+
+    // What stands on a main canvas itself is found there, not in the project that holds it.
+    const ground = showGround(target);
+
+    return ground === null ? openProject(target.endpointId, target.projectId) : (await ground) === null ? 'failed' : 'done';
+}
+
 export const openSidebarTarget = sidebarNavigator({
-    open: (target) => (focusOnMainCanvas(target) ? Promise.resolve('done') : openProject(target.endpointId, target.projectId)),
+    open: openTarget,
     current: currentProject,
     reveal(target) {
         if (target.run) {

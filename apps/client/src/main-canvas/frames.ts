@@ -1,28 +1,8 @@
-import { contentRect, type ProjectCanvasView } from '@ruimte/contracts';
+import { shiftedFrame } from '@ruimte/contracts';
 import { GRID, intersects, snapToGrid, type Point, type Rect } from '@/canvas-model/math';
-
-/* The room around what a canvas holds, and the least size of its frame, which is what an empty canvas gets. */
-const MARGIN = 48;
-const LEAST = { w: 480, h: 320 };
 
 /* The room between two frames, which also holds the title over the lower one. */
 const GAP = 96;
-
-/* The frame of a canvas in its own coordinates: around everything on it, so it grows with the canvas and nothing stores its size. */
-export function frameOf(content: Pick<ProjectCanvasView, 'nodes' | 'texts' | 'lines'> | null): Rect {
-    const rect = content === null ? null : contentRect(content);
-
-    if (rect === null) {
-        return { x: 0, y: 0, ...LEAST };
-    }
-
-    return { x: rect.x - MARGIN, y: rect.y - MARGIN, w: Math.max(LEAST.w, rect.w + MARGIN * 2), h: Math.max(LEAST.h, rect.h + MARGIN * 2) };
-}
-
-/* The same frame where the canvas stands on the main canvas. */
-export function shifted(frame: Rect, by: Point): Rect {
-    return { ...frame, x: frame.x + by.x, y: frame.y + by.y };
-}
 
 /* The place that puts the middle of the frame on the point. */
 export function centeredOn(frame: Rect, point: Point): Point {
@@ -53,7 +33,7 @@ function grown(rect: Rect): Rect {
  */
 export function placeBeside(frame: Rect, wanted: Point, others: readonly Rect[]): Point {
     const taken = others.map(grown);
-    const clear = (at: Point): boolean => !taken.some((other) => intersects(shifted(frame, at), other));
+    const clear = (at: Point): boolean => !taken.some((other) => intersects(shiftedFrame(frame, at), other));
     const start = { x: snapToGrid(wanted.x), y: snapToGrid(wanted.y) };
 
     if (clear(start)) {

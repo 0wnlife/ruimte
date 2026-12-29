@@ -1,3 +1,4 @@
+import { mainCanvasFrames } from '../canvas/main-canvas-frames.ts';
 import { agentMessages } from '../wiring/agent-messages.ts';
 import { defineAgentFeature } from './feature.ts';
 
@@ -15,6 +16,7 @@ export const coreFeature = defineAgentFeature({
         endSession: projects.endSession,
         messages: agentMessages({
             notices: stores.notices,
+            senders: stores.messageSenders,
             sessions: agents.sessions,
             chats: agents.chats,
             projects: store,
@@ -23,6 +25,8 @@ export const coreFeature = defineAgentFeature({
             giverOf: (chatId) => stores.tasks.openFor(chatId)?.parentId ?? null,
             steerMessages: () => identity.steerMessages
         }),
+        talk: agents.talk,
+        mainCanvases: mainCanvasFrames({ mainCanvases: projects.mainCanvases, index: store.index }),
         snoozes: work.snoozes
     })
 });

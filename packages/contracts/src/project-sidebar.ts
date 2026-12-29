@@ -8,6 +8,7 @@ import {
     isChatHostView,
     isDesignView,
     isDrawnChatView,
+    isGroundView,
     isSessionView,
     isUnlistedView,
     designNodeChats,
@@ -52,7 +53,9 @@ export const ProjectSidebarViewSchema = z.object({
     // A design, which goes as an unknown row since the kinds are a closed list; absent from a daemon from before designs.
     design: z.boolean().optional(),
     // The extension that draws this chat itself; set only on a row of `drawn`.
-    drawnBy: z.string().optional()
+    drawnBy: z.string().optional(),
+    // The main canvas whose own nodes this canvas holds; set only on a row of `drawn`.
+    mainCanvas: z.string().optional()
 });
 
 export const ProjectSidebarResultSchema = z.object({
@@ -60,7 +63,7 @@ export const ProjectSidebarResultSchema = z.object({
         z.object({
             summary: ProjectSummarySchema,
             views: z.array(ProjectSidebarViewSchema).nullable(),
-            // The chats an extension draws, out of `views` so an older client lists none of them; only "Needs you" shows them.
+            // What no list of views has, out of `views` so an older client lists none of it; only "Needs you" shows it.
             drawn: z.array(ProjectSidebarViewSchema).optional()
         })
     )
@@ -131,9 +134,15 @@ export function projectSidebarViews(views: readonly ProjectView[], shared: reado
     return views.filter((view): boolean => !isUnlistedView(view)).map((view) => sidebarRow(view, shared, flags));
 }
 
-/* The chats an extension draws itself, with a question of theirs under "Needs you" though the list leaves them out. */
+/* The chats an extension draws itself and what stands on a main canvas itself, with a question of theirs under "Needs you" though the list leaves them out. */
 export function projectSidebarDrawn(views: readonly ProjectView[], shared: readonly string[], flags?: ProjectFlags): ProjectSidebarView[] {
-    return views.filter(isDrawnChatView).map((view) => ({ ...sidebarRow(view, shared, flags), drawnBy: view.drawnBy }));
+    return views.flatMap((view): ProjectSidebarView[] => {
+        if (isDrawnChatView(view)) {
+            return [{ ...sidebarRow(view, shared, flags), drawnBy: view.drawnBy }];
+        }
+
+        return isGroundView(view) ? [{ ...sidebarRow(view, shared, flags), mainCanvas: view.mainCanvas }] : [];
+    });
 }
 
 function sidebarRow(view: ProjectView, shared: readonly string[], flags?: ProjectFlags): ProjectSidebarView {

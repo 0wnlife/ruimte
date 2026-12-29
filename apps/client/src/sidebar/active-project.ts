@@ -3,6 +3,7 @@ import {
     isDesignView,
     isDrawnChatView,
     isExtensionView,
+    isGroundView,
     isUnlistedView,
     projectSidebarRowHead,
     projectSidebarSelf,
@@ -102,6 +103,7 @@ export function useActiveProject(stores: AgentStores): SidebarProject {
                         : own,
                 hidden: isUnlistedView(view, draws),
                 ...(isDrawnChatView(view) && draws(view.drawnBy) ? { drawnBy: view.drawnBy } : {}),
+                ...(isGroundView(view) ? { mainCanvas: view.mainCanvas } : {}),
                 ...(isExtensionView(view) ? { extension: true } : {}),
                 ...(listsSubagents ? subagentsUnder(view, { chats, sessions, tasks: tasks[endpointId], endpointId, foldedChats }) : {})
             };

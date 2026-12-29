@@ -1,19 +1,9 @@
 import { describe, expect, test } from 'bun:test';
+import { shiftedFrame } from '@ruimte/contracts';
 import { intersects } from '@/canvas-model/math';
-import { terminalNode } from '../../testing/project-fixtures';
-import { besideAll, frameOf, placeBeside, shifted } from './frames.ts';
+import { besideAll, placeBeside } from './frames.ts';
 
 const FRAME = { x: 0, y: 0, w: 480, h: 320 };
-
-describe('the frame of a canvas', () => {
-    test('stands around what the canvas holds, and has a size of its own when it holds nothing', () => {
-        const node = { ...terminalNode('one', 100, 200), w: 900, h: 600 };
-
-        expect(frameOf({ nodes: [node], texts: [], lines: [] })).toEqual({ x: 52, y: 152, w: 996, h: 696 });
-        expect(frameOf({ nodes: [], texts: [], lines: [] })).toEqual(FRAME);
-        expect(frameOf(null)).toEqual(FRAME);
-    });
-});
 
 describe('a canvas that joins', () => {
     test('stands where it was dropped when there is room, on the grid', () => {
@@ -28,14 +18,14 @@ describe('a canvas that joins', () => {
 
     test('covers none of several frames, also when its own origin is not its corner', () => {
         const frame = { x: -130, y: 70, w: 700, h: 500 };
-        const others = [FRAME, shifted(FRAME, { x: 600, y: 0 }), shifted(FRAME, { x: 0, y: 440 })];
+        const others = [FRAME, shiftedFrame(FRAME, { x: 600, y: 0 }), shiftedFrame(FRAME, { x: 0, y: 440 })];
         const at = placeBeside(frame, { x: 300, y: 100 }, others);
 
-        expect(others.some((other) => intersects(shifted(frame, at), other))).toBe(false);
+        expect(others.some((other) => intersects(shiftedFrame(frame, at), other))).toBe(false);
     });
 
     test('goes to the right of everything without a pointer to say where', () => {
-        expect(besideAll(FRAME, [FRAME, shifted(FRAME, { x: 600, y: 0 })])).toEqual({ x: 1176, y: 0 });
+        expect(besideAll(FRAME, [FRAME, shiftedFrame(FRAME, { x: 600, y: 0 })])).toEqual({ x: 1176, y: 0 });
         expect(besideAll(FRAME, [])).toEqual({ x: 0, y: 0 });
     });
 });

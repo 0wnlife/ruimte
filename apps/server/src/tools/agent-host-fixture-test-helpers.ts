@@ -5,12 +5,14 @@ import { AgentLineageStore, TaskStore, type Notice } from '@adecore/agents/coord
 import type { ChatProvider } from '@adecore/agents/providers';
 import { isWithin } from '@adecore/utils/path';
 import {
+    emptyCanvasView,
     nodeSizeOf,
     type AgentKind,
     type BrowserDriveAction,
     type BrowserPageState,
     type PageErrorCounts,
     type GitRepo,
+    type MainCanvas,
     type ModelSelection,
     type NodeSizes,
     type ProjectCanvasView,
@@ -26,9 +28,12 @@ import {
     type WorktreeSet
 } from '@ruimte/contracts';
 import type { AgentStart, AgentHost, NoticeDelivery } from '../agent-calls/host.ts';
+import { MessageSenders, placesIn } from '../agent-calls/message-senders.ts';
 import { projectReach } from '../agent-calls/reach.ts';
 import { StartClaims } from '../agent-calls/start-claims.ts';
 import { ArtifactError } from '../artifacts/artifact-names.ts';
+import { mainCanvasFrames } from '../canvas/main-canvas-frames.ts';
+import { ensureScratchProject } from '../chat/scratch-project.ts';
 import { ManualTimers } from '../computer/computer-test-helpers.ts';
 import { DatabaseAccessStore } from '../database/agent-access.ts';
 import { AgentDatabases } from '../database/agent-databases.ts';
@@ -40,12 +45,13 @@ import { freeBranch } from '../git/worktrees.ts';
 import { DiagramStore } from '../projects/diagram-store.ts';
 import { DrawingStore } from '../projects/drawing-store.ts';
 import { projectOverlays } from '../projects/overlays.ts';
-import { documentOnDisk, projectLinks, UNSYNCED_WRITE_IO } from '../projects/project-file-test-helpers.ts';
+import { documentOnDisk, OUTSIDE_CHECKOUT, projectLinks, UNSYNCED_WRITE_IO } from '../projects/project-file-test-helpers.ts';
 import { ProjectStore } from '../projects/project-store.ts';
 import { resolveReference, resolveReferences, type Reference } from '../projects/references.ts';
 import { ProviderRegistry } from '../providers/registry.ts';
 import type { SessionEvent } from '../wire.ts';
 import { composeHost, type HostSource } from '../wiring/agent-host.ts';
+import { agentTalk } from '../wiring/agent-talk.ts';
 import { toolAnswer, toolCall } from './tool-test-helpers.ts';
 
 /* What a test turns between the fakes and the machine, fresh for every fixture. */
@@ -213,6 +219,10 @@ class CanvasFixture {
     readonly elsewhere = new Set<string>();
     /* What a person pointed each caller at with `#`, as the thread of its chat would hold it. */
     readonly pointed: Record<string, Reference[]> = {};
+    /* The ids behind those, and any a person pointed at in another project. */
+    readonly hashed: Record<string, string[]> = {};
+    mainCanvases: MainCanvas[] = [];
+    readonly messageSenders: MessageSenders;
     readonly root: string;
     readonly folder: string;
     readonly outside: string;
@@ -235,6 +245,7 @@ class CanvasFixture {
         this.worktree = join(root, 'worktree');
         this.shotPath = join(root, 'home', 'screenshots', 'page.png');
         this.startClaims = new StartClaims(join(root, 'home'));
+        this.messageSenders = new MessageSenders(join(root, 'home'));
         this.devices = new DeviceDriver({
             home: root,
             manager: new DeviceManager([new RecordingBackend()]),
@@ -304,6 +315,15 @@ class CanvasFixture {
         await rm(this.root, { recursive: true, force: true });
     }
 
+    /* Keeps that `senderId` wrote to the receiver, as a delivered message does. */
+    async wrote(senderId: string, receiver: { id: string; projectId: string }): Promise<void> {
+        const from = this.store.index.locate(senderId);
+
+        if (from !== null) {
+            await this.messageSenders.add(receiver, { id: senderId, projectId: from.projectId }, placesIn(this.store));
+        }
+    }
+
     /* The host of the tools over these fakes; a new one for every call, so it reads the knobs as they stand then. */
     host(): AgentHost {
         return composeHost(PARTS, this);
@@ -312,6 +332,18 @@ class CanvasFixture {
     /* The host as `host` makes it, whose tools reach the other open projects while the knob is on. */
     reaching(): AgentHost {
         return { ...this.host(), reach: projectReach(this.store, () => this.knobs.reachOpenProjects) };
+    }
+
+    /* The canvas that holds what stands on a main canvas itself: in Chats, beside one chat of its own, `chat-kept`. */
+    async openGround(mainCanvasId: string, nodes: ProjectNode[]): Promise<{ projectId: string; viewId: string }> {
+        const { projectId } = await ensureScratchProject(this.store, OUTSIDE_CHECKOUT.insideCheckout);
+        const ground: ProjectView = { ...emptyCanvasView('ground', 'Main canvas'), nodes, mainCanvas: mainCanvasId };
+        await this.store.mutate(projectId, (current) => ({
+            content: { ...current, views: [{ kind: 'chat', id: 'chat-kept', name: 'Kept', node: {} }, ground, ...current.views] },
+            result: null
+        }));
+
+        return { projectId, viewId: ground.id };
     }
 
     /* A second open project that nobody holds any more, with a note on a canvas and a chat. */
@@ -345,6 +377,7 @@ class CanvasFixture {
     /* Points the caller at these ids as the project stands now, the way a message with `#` would. */
     async pointAt(caller: string, ids: string[]): Promise<void> {
         const views = (await this.store.read(this.projectId)).views;
+        this.hashed[caller] = ids;
         this.pointed[caller] = resolveReferences(ids, (id) => resolveReference(views, id, this.folder));
     }
 
@@ -590,9 +623,16 @@ const PARTS: readonly HostSource<CanvasFixture>[] = [
                 },
                 notify: async (notice) => {
                     fixture.notified.push(notice);
+                    await fixture.wrote(notice.from, { id: notice.targetId, projectId: notice.projectId });
                     return fixture.knobs.delivery;
                 }
-            }
+            },
+            talk: agentTalk({
+                projects: () => ({ store: fixture.store, mainCanvases: { list: () => fixture.mainCanvases } }),
+                referencedIds: (id) => fixture.hashed[id] ?? [],
+                senders: fixture.messageSenders
+            }),
+            mainCanvases: mainCanvasFrames({ mainCanvases: { list: () => fixture.mainCanvases }, index: fixture.store.index })
         })
     },
     { name: 'view', host: (fixture) => ({ diagrams: fixture.diagrams, drawings: fixture.drawings, viewImages: fixture.store }) },

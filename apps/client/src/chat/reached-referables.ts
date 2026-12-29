@@ -21,14 +21,14 @@ function remember(endpointId: string, projects: ReachedProjects): void {
     useReachedReferables.setState((state) => ({ byEndpoint: { ...state.byEndpoint, [endpointId]: projects } }));
 }
 
-/* The other open projects while the machine lets agents reach them; empty until it answered and while it does not. */
+/* The other open projects and Chats, as far as the machine lets a `#` point there; empty until it answered. */
 export function useReachedProjects(endpointId: string): ReachedProjects {
     return useReachedReferables((s) => s.byEndpoint[endpointId] ?? NONE);
 }
 
 /*
  * One machine's other open projects, asked on every fresh link, whenever it announces a change to one of
- * them and when the switch that lets agents reach them turns. Once per machine and never per chat: a row
+ * them and when the switch that lets agents reach them turns, which decides how much of each it names. Once per machine and never per chat: a row
  * that asked for itself had every row of every chat draw again on each answer. `answers` says whether the
  * machine knows the request.
  */
@@ -40,7 +40,7 @@ export function watchReachedProjects(endpointId: string, transport: Transport, a
     const refresh = (): void => {
         const current = ++generation;
 
-        if (!reaches() || !answers()) {
+        if (!answers()) {
             remember(endpointId, NONE);
 
             return;

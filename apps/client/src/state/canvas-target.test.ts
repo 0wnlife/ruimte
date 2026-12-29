@@ -50,6 +50,15 @@ describe('canvasInReach', () => {
         expect(canvasInReach({ views, plane: null, layout: null, lastCanvasViewId: null })?.id).toBe('main');
     });
 
+    test('the canvas with what stands on a main canvas itself counts only while it has the focus', () => {
+        const ground: ProjectView = { ...emptyCanvasView('ground', 'Main canvas'), mainCanvas: 'both' };
+        const plane = { id: 'both', members: ['ground'], focused: null };
+
+        expect(canvasInReach({ views: [ground], plane, layout: null, lastCanvasViewId: 'ground' })).toBeNull();
+        expect(canvasInReach({ views: [ground, ...views], plane, layout: null, lastCanvasViewId: null })?.id).toBe('main');
+        expect(canvasInReach({ views: [ground, ...views], plane: { ...plane, focused: 'ground' }, layout: null, lastCanvasViewId: null })?.id).toBe('ground');
+    });
+
     test('a project without a canvas has none', () => {
         expect(
             canvasInReach({ views: views.filter((view) => view.kind !== 'canvas'), plane: null, layout: layout([['shell']]), lastCanvasViewId: null })

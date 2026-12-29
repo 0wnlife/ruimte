@@ -15,7 +15,7 @@ import type { IndexedPlace } from '../projects/project-index.ts';
 import { createAntigravityProvider } from '../providers/acp-providers.ts';
 import { createProviders } from '../providers/table.ts';
 import { voiceCaller } from '../voice/voice-fakes.ts';
-import { agentHostFixture, type CanvasFixture, content, madeId, TOKENS } from './agent-host-fixture-test-helpers.ts';
+import { agentHostFixture, box, type CanvasFixture, content, madeId, TOKENS } from './agent-host-fixture-test-helpers.ts';
 import { MAX_ROLES, ROLES_SHAPE } from './agent-tools.ts';
 
 let fx: CanvasFixture;
@@ -1191,5 +1191,56 @@ describe('reaching another open project', () => {
         expect(fx.tasks.get(taskId!)).toMatchObject({ parentId: 'chat-1', childId: id, projectId: otherId });
         const terminal = await fx.invoke('agent_start', { cli: 'claude', project: otherId, view: 'work', task: 'Look', prompt: 'p' }, 'term', fx.reaching());
         expect(terminal.lines[0]).toStartWith('refused\tnot-a-chat-parent\t');
+    });
+});
+
+describe('started from a main canvas itself', () => {
+    let projectId: string;
+
+    beforeEach(async () => {
+        ({ projectId } = await fx.openGround('m', [box('chat-itself', 0, 0, { kind: 'chat', title: 'Lead' })]));
+        TOKENS['itself'] = 'chat-itself';
+    });
+
+    afterEach(() => {
+        delete TOKENS['itself'];
+    });
+
+    /* The folder each chat and terminal the caller made is kept with, by id. */
+    async function keptFolders(): Promise<Record<string, string | undefined>> {
+        const ground = (await fx.store.read(projectId)).views.find((view) => view.id === 'ground') as ProjectCanvasView;
+
+        return Object.fromEntries(
+            ground.nodes.filter(({ id, kind }) => id !== 'chat-itself' && (kind === 'chat' || kind === 'terminal')).map(({ id, cwd }) => [id, cwd])
+        );
+    }
+
+    function ownFolders(ids: string[]): Record<string, string> {
+        return Object.fromEntries(ids.map((id) => [id, join(fx.store.scratchFolder, id)]));
+    }
+
+    test('an agent works in a folder of its own, never in the one that holds every chat', async () => {
+        const id = await madeId(fx.invoke('agent_start', { cli: 'claude', prompt: 'build' }, 'itself'));
+
+        expect(fx.started.map(({ nodeId, cwd }) => [nodeId, cwd])).toEqual([[id, join(fx.store.scratchFolder, id)]]);
+        expect(await keptFolders()).toEqual(ownFolders([id]));
+    });
+
+    test('each agent of a team has one of its own', async () => {
+        const roles = ['Research', 'Build'].map((title) => ({ title, prompt: title, provider: 'claude' }));
+        expect((await fx.invoke('agent_team', { label: 'Team', roles: JSON.stringify(roles) }, 'itself')).status).toBe(200);
+
+        expect(fx.started).toHaveLength(2);
+        expect(Object.fromEntries(fx.started.map(({ nodeId, cwd }) => [nodeId, cwd]))).toEqual(ownFolders(fx.started.map(({ nodeId }) => nodeId)));
+        expect(await keptFolders()).toEqual(ownFolders(fx.started.map(({ nodeId }) => nodeId)));
+    });
+
+    test('so does a terminal it adds, and a note gets no folder', async () => {
+        const id = await madeId(fx.invoke('node_new', { kind: 'terminal' }, 'itself'));
+        expect((await fx.invoke('node_new', { kind: 'note' }, 'itself')).status).toBe(200);
+
+        expect(await keptFolders()).toEqual(ownFolders([id]));
+        const ground = (await fx.store.read(projectId)).views.find((view) => view.id === 'ground') as ProjectCanvasView;
+        expect(ground.nodes.find(({ kind }) => kind === 'note')).not.toHaveProperty('cwd');
     });
 });

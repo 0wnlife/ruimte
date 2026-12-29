@@ -1,8 +1,10 @@
 import i18next from 'i18next';
+import type { Point } from '@/canvas-model/math';
 import { desktop } from '@/desktop/bridge';
+import { defaultNodeSize } from '@/state/node-size';
 import { fileManagerName, serverInfoOf } from '@/state/server';
 import { useToasts } from '@/state/toasts';
-import { finderRefusal, type FinderRefusal } from '@/surface/canvas/drop';
+import { carriesPaths, dropPoints, droppedPaths, finderRefusal, type FinderRefusal } from '@/surface/canvas/drop';
 
 /* What the drop was meant to become: a node leaves the person the Files panel, a terminal only a path to type. */
 type FinderTarget = 'node' | 'terminal';
@@ -54,4 +56,17 @@ export function finderPaths(transfer: DataTransfer, endpointId: string, options:
         }
     }
     return paths;
+}
+
+/*
+ * The files a canvas gets from a drop. A drag out of the file manager is read here and not in `droppedPaths`: naming its
+ * files takes the desktop shell and the machine the project runs on, and it has to happen before the event is over.
+ */
+export function filesOfDrop(transfer: DataTransfer, endpointId: string): string[] {
+    return carriesPaths(transfer.types) ? droppedPaths(transfer) : finderPaths(transfer, endpointId);
+}
+
+/* The middles of the nodes files become where they were dropped, a node's own width and a gutter apart, so none lies over another. */
+export function spotsOfFiles(at: Point, count: number): Point[] {
+    return dropPoints(at, count, defaultNodeSize('file').w + 24);
 }

@@ -42,9 +42,8 @@ function registerRequests(dispatcher: Dispatcher, { store, scratch, inline, reac
         return {};
     });
 
-    dispatcher.register('project.referables', async () => {
-        return reachOpenProjects() ? store.referables() : { projects: [] };
-    });
+    // With the switch off a `#` still opens a message to a terminal or a chat elsewhere, and nothing more.
+    dispatcher.register('project.referables', () => store.referables(!reachOpenProjects()));
 
     dispatcher.register('project.open', async (payload, client) => {
         const opened = await store.openProject(payload);

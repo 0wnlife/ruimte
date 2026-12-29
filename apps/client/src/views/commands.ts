@@ -1,5 +1,5 @@
 import { isInFloatingLayer } from '@adecore/ui';
-import { isSessionView, isCanvasView } from '@ruimte/contracts';
+import { isSessionView, isShownCanvasView } from '@ruimte/contracts';
 import i18next from 'i18next';
 import { createViewAction, duplicateViewAction, placeViewOnCanvasAction, toggleFlagAction } from '@/action-port/person-actions';
 import { defineBehaviors, takeKey, type CommandBehavior, type KeyHandler } from '@/commands/behavior';
@@ -45,7 +45,7 @@ export const VIEW_BEHAVIORS = defineBehaviors({
         offered: (moment) => {
             const view = moment.activeView;
 
-            return moment.inWorkspace && view !== null && isSessionView(view) && moment.document.views.some(isCanvasView) && { hint: view.name ?? '' };
+            return moment.inWorkspace && view !== null && isSessionView(view) && moment.document.views.some(isShownCanvasView) && { hint: view.name ?? '' };
         }
     },
     'view-reveal': {

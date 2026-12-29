@@ -1,12 +1,12 @@
 import { ToolRefusal } from '@adecore/agents/context';
-import { isCanvasView, isHiddenCanvasView, type ProjectCanvasView, type ProjectContent } from '@ruimte/contracts';
+import { isCanvasView, isUnlistedCanvasView, type ProjectCanvasView, type ProjectContent } from '@ruimte/contracts';
 import { field, orNote } from '../agent-calls/host.ts';
 import type { IndexedPlace } from '../projects/project-index.ts';
 
 export function canvasLines(content: ProjectContent): string[] {
     return orNote(
         content.views
-            .filter((view): view is ProjectCanvasView => isCanvasView(view) && !isHiddenCanvasView(view))
+            .filter((view): view is ProjectCanvasView => isCanvasView(view) && !isUnlistedCanvasView(view))
             .map((view) => `canvas\t${view.id}\t${field(view.name)}`),
         'This project has no canvas; a node only ever lands on one'
     );
@@ -18,10 +18,11 @@ export const OFF_CANVAS = 'This session is not on a canvas; name one with view';
 export const OPENING_OFF_CANVAS =
     'A node opens on a canvas; name which one with view (view_list lists them). A line only joins two nodes of one canvas, so the edge column shows -';
 
-export function canvasNamed(content: ProjectContent, viewId: string): ProjectCanvasView {
+/* `place` is where the caller stands: what stands on a main canvas itself works on its ground, which nobody else can name. */
+export function canvasNamed(content: ProjectContent, viewId: string, place: Pick<IndexedPlace, 'canvasId'>): ProjectCanvasView {
     const named = content.views.find((candidate) => candidate.id === viewId);
     // The canvas of another machine's nodes is that machine's to draw, so it answers as one that does not exist.
-    if (!named || !isCanvasView(named) || isHiddenCanvasView(named)) {
+    if (!named || !isCanvasView(named) || named.hidden === true || (named.mainCanvas !== undefined && named.id !== place.canvasId)) {
         throw new ToolRefusal('not-a-canvas', `${viewId} is not a canvas of this project`, canvasLines(content));
     }
     return named;
@@ -33,7 +34,7 @@ export function canvasNamed(content: ProjectContent, viewId: string): ProjectCan
  */
 export function canvasFor(content: ProjectContent, place: IndexedPlace, view: string | undefined, offCanvas = OFF_CANVAS): ProjectCanvasView {
     if (view !== undefined) {
-        return canvasNamed(content, view);
+        return canvasNamed(content, view, place);
     }
     const own = place.canvasId === null ? undefined : content.views.find((candidate) => candidate.id === place.canvasId);
     if (!own || !isCanvasView(own)) {

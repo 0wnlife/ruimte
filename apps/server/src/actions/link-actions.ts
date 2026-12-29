@@ -27,7 +27,7 @@ async function deleteEdges(call: ServerActionCall, viewId: string, edgeIds: read
     const deletable = (edge: ProjectEdge): boolean => anyLine || (ownEnd(edge.from, caller) && ownEnd(edge.to, caller));
     const ids = [...new Set(edgeIds)];
     return host.projects.mutate(place.projectId, (content) => {
-        const canvas = canvasNamed(content, viewId);
+        const canvas = canvasNamed(content, viewId, place);
         const going = ids.map((edgeId) => {
             const edge = canvas.edges.find((candidate) => candidate.id === edgeId);
             if (!edge) {
@@ -60,7 +60,7 @@ async function deleteEdges(call: ServerActionCall, viewId: string, edgeIds: read
 export const linkActions: ActionHandlers<ServerActionContext> = {
     'link.list': async ({ viewId }, { context }) => {
         const revision = await context.host.projects.revision(context.place.projectId);
-        const canvas = canvasNamed(await context.host.projects.read(context.place.projectId), viewId);
+        const canvas = canvasNamed(await context.host.projects.read(context.place.projectId), viewId, context.place);
         return {
             output: {
                 viewId: canvas.id,
@@ -85,7 +85,7 @@ export const linkActions: ActionHandlers<ServerActionContext> = {
         const reads = edgeRole === undefined || edgeRole === 'context';
 
         return host.projects.mutate(place.projectId, (content) => {
-            const canvas = canvasNamed(content, viewId);
+            const canvas = canvasNamed(content, viewId, place);
             // A later chat of a design node has no node of its own, so its line starts at the design node.
             const from = start ?? lineEndOf(canvas.nodes, call.actor.id);
             const source = canvas.nodes.find((node) => node.id === from);

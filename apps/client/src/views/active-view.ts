@@ -1,6 +1,6 @@
 import { forkRefusal, lastSettledTurn } from '@adecore/agents-react/chat';
 import { useChats, providersOf } from '@adecore/agents-react/state';
-import { canShareView, chatIsWorking, isCanvasView, isEmptyChatView, type ProjectView } from '@ruimte/contracts';
+import { canShareView, chatIsWorking, isEmptyChatView, isGroundView, isShownCanvasView, type ProjectView } from '@ruimte/contracts';
 import i18next from 'i18next';
 import { databaseViewShareRefusal } from '@/database/view-sharing';
 import type { SessionHandoff } from '@/project/views';
@@ -32,11 +32,11 @@ export function nameOf(view: ProjectView): string {
     return view.name ?? i18next.t(`shell:menu.kinds.${view.kind}`);
 }
 
-/* What the view with the focus offers, read the way `ViewMenuItems` reads it for any view. */
+/* What the view with the focus offers, read the way `ViewMenuItems` reads it for any view. The canvas that holds what stands on a main canvas itself is no view a person has. */
 export function activeViewFacts(): ActiveViewFacts | null {
     const documentState = useDocument.getState();
     const view = activeViewOf(documentState);
-    if (view === null) {
+    if (view === null || isGroundView(view)) {
         return null;
     }
     const endpointId = currentEndpointId();
@@ -54,7 +54,7 @@ export function activeViewFacts(): ActiveViewFacts | null {
         kind: view.kind,
         shared,
         canShare: canShareView(view) && databaseViewShareRefusal(view) === null,
-        hasCanvas: documentState.views.some(isCanvasView),
+        hasCanvas: documentState.views.some(isShownCanvasView),
         onCanvas: hasActiveCanvas(documentState),
         offersFork: forkTurn !== null,
         asChat,

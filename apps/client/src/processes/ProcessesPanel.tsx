@@ -8,6 +8,7 @@ import { useEffect, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { ignoreRefusal, perform } from '@/action-port/perform';
 import { chatsProjects, menuProjects } from '@/clients/project/list';
+import { holdProcesses } from '@/processes/feed';
 import {
     actionLabel,
     alertActions,
@@ -92,12 +93,7 @@ function useProcessesFeed(): void {
         };
     }, [transport, endpointId]);
 
-    useEffect(
-        () => () => {
-            void fireAndForget('processes.unsubscribe', transport.request('processes.unsubscribe', {}));
-        },
-        [transport]
-    );
+    useEffect(() => holdProcesses(transport), [transport]);
 }
 
 /* The projects of this machine in the order of the project menu, the one this window shows first. */

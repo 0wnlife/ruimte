@@ -71,6 +71,7 @@ function host(): AgentHost {
             madeBy: (nodeId) => made.get(nodeId) ?? null
         } as Partial<AgentHost['lineage']> as AgentHost['lineage'],
         machine: { agentsDeleteAnyView: false, nodeSize: (kind) => NODE_SIZE[kind] },
+        mainCanvases: { framesAround: () => [] },
         messages: {
             notify: async (notice) => {
                 notices.push(notice);

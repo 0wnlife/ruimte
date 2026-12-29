@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import type { ProjectCanvasView, ProjectContent } from '@ruimte/contracts';
-import { box, agentHostFixture, content, type CanvasFixture } from './agent-host-fixture-test-helpers.ts';
+import { canvasHolding } from '../canvas/chat-view.ts';
+import { box, agentHostFixture, content, TOKENS, type CanvasFixture } from './agent-host-fixture-test-helpers.ts';
 
 let fx: CanvasFixture;
 
@@ -150,5 +151,23 @@ describe('node move', () => {
         const elsewhere = await fx.invoke('node_move', { nodes: 'note-1', to: 'main', view: 'board' }, 'chat');
         expect(elsewhere.lines[0]).toStartWith('refused\tunknown-node\tnote-1 is not on board');
         expect(elsewhere.lines).toContain('on\tnote-1\tmain\tname that canvas with view');
+    });
+
+    test('an id on a main canvas itself is not said to be there, since no agent can name that canvas', async () => {
+        const { projectId } = await fx.openGround('m', [box('own-note', 0, 0)]);
+        await fx.store.mutate(projectId, (current) => ({
+            content: { ...current, views: [...current.views, { kind: 'canvas', id: 'plain', name: 'Plain', nodes: [], texts: [], edges: [], layouts: [] }] },
+            result: null
+        }));
+        TOKENS['kept'] = 'chat-kept';
+
+        try {
+            const { status, lines } = await fx.invoke('node_move', { nodes: 'own-note', from: 'plain', to: 'plain' }, 'kept');
+            expect(status).toBe(422);
+            expect(lines.join('\n')).not.toContain('ground');
+            expect(canvasHolding(await fx.store.read(projectId), 'own-note')).toBeUndefined();
+        } finally {
+            delete TOKENS['kept'];
+        }
     });
 });

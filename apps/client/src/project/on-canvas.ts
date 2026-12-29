@@ -2,8 +2,10 @@ import { createNodeAction, focusNodeAction, placeViewOnCanvasAction } from '@/ac
 import type { Point } from '@/canvas-model/math';
 import { showInPlace } from '@/project/views';
 import { canvasInReach } from '@/state/canvas-target';
+import { openGround } from '@/state/ground';
 import { placeInFront, projectIdIn, stillHolds } from '@/state/places';
 import type { WorkspaceStores } from '@/state/workspace-stores';
+import { spotsOfFiles } from '@/surface/canvas/finder-drop';
 
 /*
  * A file as a node on the canvas. The path may be absolute on the daemon's machine or already stored.
@@ -21,6 +23,18 @@ export async function showFileOnCanvas(path: string, place: WorkspaceStores, { a
         focusNodeAction(canvasViewId, id, place);
     }
     return id;
+}
+
+/* Files as nodes on the main canvas on screen itself, the first at `at` or in free space, the others beside it. */
+export async function showFilesOnGround(paths: readonly string[], at: Point | null): Promise<void> {
+    const ground = paths.length === 0 ? null : await openGround();
+    if (ground === null) {
+        return;
+    }
+    const spots = at === null ? [] : spotsOfFiles(at, paths.length);
+    for (const [index, path] of paths.entries()) {
+        await showFileOnCanvas(path, ground.stores, { at: spots[index], onto: ground.viewId });
+    }
 }
 
 /*

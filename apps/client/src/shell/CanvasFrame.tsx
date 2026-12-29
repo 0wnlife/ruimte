@@ -1,4 +1,5 @@
 import { ContextMenu } from '@adecore/ui';
+import { canvasFrame } from '@ruimte/contracts';
 import clsx from 'clsx';
 import { useEffect, useRef, type PointerEvent as ReactPointerEvent } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -7,7 +8,6 @@ import { snapToGrid, type Point } from '@/canvas-model/math';
 import { useZoomVariable } from '@/canvas/on-screen';
 import { placeCanvas } from '@/main-canvas/actions';
 import type { PlaneState } from '@/main-canvas/camera';
-import { frameOf } from '@/main-canvas/frames';
 import { contentOfEditor } from '@/main-canvas/members';
 import type { CanvasRef } from '@/main-canvas/rules';
 import { useCanvas, useCanvasStore } from '@/state/canvas';
@@ -45,7 +45,7 @@ export function CanvasFrame({
     const nodes = useCanvas((state) => state.nodes);
     const texts = useCanvas((state) => state.texts);
     const lines = useCanvas((state) => state.lines);
-    const frame = frameOf(contentOfEditor({ nodes, texts, lines }));
+    const frame = canvasFrame(contentOfEditor({ nodes, texts, lines }));
     const frameRef = useRef<HTMLDivElement>(null);
     const dragRef = useRef<FrameDrag | null>(null);
     useZoomVariable(frameRef, canvasStore);

@@ -5,12 +5,14 @@ import {
     isCanvasView,
     isDiagramView,
     isDrawingView,
+    isGroundView,
     isSessionView,
     isUnknownNode,
     lineEndOf,
     nodeColorOf,
     nodeColorPatch,
     type ProjectNode,
+    type ProjectView,
     type ProviderInfo,
     nodeChats
 } from '@ruimte/contracts';
@@ -35,7 +37,7 @@ import {
 } from '@/actions/action-reach';
 import { crossMoveSteps, itemsMover, moveItemsActions, type WholeSaving } from '@/actions/move-items-actions';
 import { agentNodeOptions } from '@/agents/nodes';
-import { centerWorld, isMeasured, visibleRect } from '@/canvas-model/math';
+import { centerWorld, isMeasured, visibleRect, type Point, type Rect } from '@/canvas-model/math';
 import { LOCK_KEYS } from '@/canvas/locks';
 import { liesWithin, nearestFreeNodeRect } from '@/canvas/place-node';
 import { basenameOf } from '@/paths/file-path';
@@ -54,6 +56,8 @@ interface CanvasReach {
     viewDeletion: ViewDeletionMachine;
     /* The project file, for a move that is saved whole or not at all. */
     saving: WholeSaving;
+    /* What stands around a canvas on its main canvas, which a node without a place stays clear of. */
+    around(viewId: string): readonly Rect[];
 }
 
 /* A name needs no editor, so a rename also reaches a canvas on no cell, through the view the document keeps. */
@@ -65,15 +69,30 @@ function nodeToName(stores: WorkspaceStores, viewId: string, nodeId: string): Pr
     return nodesOfViewIn(stores)(view).find((node) => node.id === nodeId);
 }
 
-function addNodeInFreeSpace(canvas: CanvasState, kind: NodeKind, options: AddNodeOptions): string | null {
+/* Enough for the first words of a text, which has no size until it holds some. */
+const TEXT_ROOM = { w: 240, h: 48 };
+
+/* Where a chat or terminal gets a folder of its own: in Chats, on a main canvas itself. Undefined on any other canvas. */
+function homeFolderOn(view: ProjectView, stores: WorkspaceStores): string | undefined {
+    return isGroundView(view) ? stores.project.getState().current?.folder : undefined;
+}
+
+function addNodeInFreeSpace(canvas: CanvasState, around: readonly Rect[], kind: NodeKind, options: AddNodeOptions): string | null {
     const visible = isMeasured(canvas.viewport) ? visibleRect(canvas.camera, canvas.viewport) : undefined;
-    const placed = nearestFreeNodeRect(Object.values(canvas.nodes), defaultNodeSize(kind), centerWorld(canvas), visible);
+    const placed = nearestFreeNodeRect([...Object.values(canvas.nodes), ...around], defaultNodeSize(kind), centerWorld(canvas), visible);
     const id = canvas.addNode(kind, centerOf(placed), options);
     // With no free room in view it lands beside the rest, and the camera goes to it.
     if (id !== null && visible !== undefined && !liesWithin(visible, placed)) {
         canvas.goToNode(id);
     }
     return id;
+}
+
+/* The middle of what the canvas shows, for a text, or the nearest point to it that is not in the frame of another canvas. */
+function middleClearOf(canvas: CanvasState, around: readonly Rect[]): Point {
+    const middle = centerWorld(canvas);
+
+    return around.length === 0 ? middle : centerOf(nearestFreeNodeRect(around, TEXT_ROOM, middle));
 }
 
 /* The editor of a view on screen: a canvas, a drawing and a diagram each keep their own history and camera. */
@@ -107,7 +126,7 @@ function goingWith(canvas: CanvasState, nodeIds: readonly string[]): ProjectNode
 
 export function canvasActions(stores: WorkspaceStores, reach: CanvasReach): ActionHandlers<void> {
     const { document } = stores;
-    const { providers, viewDeletion, saving } = reach;
+    const { providers, viewDeletion, saving, around } = reach;
     const moves = crossMoveSteps(stores, saving);
     const moveItems = itemsMover(document, moves);
     return {
@@ -232,9 +251,10 @@ export function canvasActions(stores: WorkspaceStores, reach: CanvasReach): Acti
                 ...(kind === 'artifact' && artifact != null
                     ? { artifact: { id: artifact, ...(artifactVersion == null ? {} : { version: artifactVersion }) } }
                     : {}),
-                ...(kind === 'routine' && routine != null ? { routine } : {})
+                ...(kind === 'routine' && routine != null ? { routine } : {}),
+                ...(kind === 'chat' || kind === 'terminal' ? { homeFolder: homeFolderOn(view, stores) } : {})
             };
-            const nodeId = at === null ? addNodeInFreeSpace(canvas, kind, options) : canvas.addNode(kind, at, options);
+            const nodeId = at === null ? addNodeInFreeSpace(canvas, around(viewId), kind, options) : canvas.addNode(kind, at, options);
             if (!nodeId) {
                 throw new ActionRefusal('node-create-failed', `Ruimte could not create the ${kind} node.`);
             }
@@ -259,7 +279,7 @@ export function canvasActions(stores: WorkspaceStores, reach: CanvasReach): Acti
             if (!source || isUnknownNode(source) || source.kind === 'design') {
                 throw new ActionRefusal('unknown-node', `No duplicable node with id “${nodeId}” exists on this canvas.`);
             }
-            canvas.duplicateNode(nodeId);
+            canvas.duplicateNode(nodeId, homeFolderOn(view, stores));
             const copyId = canvasNow(stores, viewId).selection[0];
             const copy = copyId ? canvasNow(stores, viewId).nodes[copyId] : undefined;
             if (!copy) {
@@ -431,7 +451,7 @@ export function canvasActions(stores: WorkspaceStores, reach: CanvasReach): Acti
         },
         'canvasText.create': ({ viewId, text, at }) => {
             const { view, canvas } = canvasOnScreen(stores, viewId);
-            const textId = canvas.addText(at ?? centerWorld(canvas));
+            const textId = canvas.addText(at ?? middleClearOf(canvas, around(viewId)));
             if (text !== null) {
                 const written = canvasNow(stores, viewId);
                 written.updateText(textId, text);
