@@ -1,5 +1,5 @@
 import { expect } from 'bun:test';
-import { mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
+import { chmod, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { processAlive } from '../process-test-helpers.ts';
@@ -45,4 +45,23 @@ test('cancel ends a commit a hook holds up, the hook included', async () => {
     await expect(committing).rejects.toThrow('The action was canceled.');
     await expectProcessTerminated(pid, 'SIGTERM');
     expect((await gitIn(repo, ['rev-parse', 'HEAD'])).trim()).toBe(before);
+});
+
+test('a second cancel ends what the first one did not', async () => {
+    // It outlives git, as a program does that missed the first SIGTERM, and keeps git's pipes open.
+    const hook = join(repo, '.git', 'hooks', 'pre-commit');
+    await writeFile(hook, `#!/bin/sh\ntrap 'trap - TERM; echo survived' TERM\necho $$ > '${pidFile}'\necho waiting\nwhile :; do sleep 0.05; done\n`);
+    await chmod(hook, 0o755);
+    const actions = new GitActions();
+    const heard: string[] = [];
+    const committing = actions.run({ cwd: repo, actionId: 'commit-2', kind: 'commit', subject: 'two' }, (phase, line) => {
+        if (phase === 'commit' && (line === 'waiting' || line === 'survived')) {
+            heard.push(line);
+            actions.cancel('commit-2');
+        }
+    });
+
+    await expect(committing).rejects.toThrow('The action was canceled.');
+    expect(heard).toEqual(['waiting', 'survived']);
+    await expectProcessTerminated(Number(await readFile(pidFile, 'utf8')), 'SIGTERM');
 });
