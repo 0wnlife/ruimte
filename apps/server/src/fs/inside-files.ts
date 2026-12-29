@@ -31,6 +31,7 @@ import { cacheKey } from '../disk/fs-place.ts';
 import { moveToInsideTrash } from '../disk/inside-trash.ts';
 import { languageOf } from '../disk/language-of.ts';
 import { moveInside } from '../disk/move-inside.ts';
+import { mtimeOf } from '../disk/mtime.ts';
 import { isInside } from '../disk/paths.ts';
 import { toPosix } from '../disk/posix-path.ts';
 import { readAll, type FsStat, type ProjectFs } from '../disk/project-fs.ts';
@@ -156,7 +157,7 @@ export async function listInside(place: InsidePlace, path: string, options: { de
                     path: entryPath,
                     kind: entry.kind,
                     size: entry.kind === 'file' ? entry.size : null,
-                    mtime: Math.round(entry.mtimeMs),
+                    mtime: mtimeOf(entry),
                     hidden: visibility === 'shy',
                     ignored: false
                 });
@@ -260,7 +261,7 @@ export async function readInside(place: InsidePlace, path: string): Promise<FsRe
 
     return guarded(async () => {
         const file = await inspectInside(place.fs, asked);
-        const mtime = Math.round(file.stat.mtimeMs);
+        const mtime = mtimeOf(file.stat);
 
         if (file.mime) {
             return { kind: 'binary', mime: file.mime, size: file.stat.size, mtime };
@@ -366,7 +367,7 @@ export async function servedInside(place: InsidePlace, path: string): Promise<Gu
     return {
         mime: mime ?? SERVED_TEXT_MIME,
         size: file.stat.size,
-        mtime: Math.round(file.stat.mtimeMs),
+        mtime: mtimeOf(file.stat),
         read: (offset, length) => guarded(() => place.fs.read(asked, { offset, length }))
     };
 }
@@ -405,7 +406,7 @@ export async function writeInside(
             if (file.mime) {
                 throw new CodedError('not-text', 'That file is not text. Ruimte does not write over it.');
             }
-            if (Math.round(file.stat.mtimeMs) !== expectedMtime) {
+            if (mtimeOf(file.stat) !== expectedMtime) {
                 throw new InsideFileError('stale', 'That file changed on disk since it was read');
             }
 
@@ -419,7 +420,7 @@ export async function writeInside(
 
             const written = await fs.stat(real);
 
-            return { size: written.size, mtime: Math.round(written.mtimeMs) };
+            return { size: written.size, mtime: mtimeOf(written) };
         })
     );
 }
@@ -479,7 +480,7 @@ async function makeInside(fs: ProjectFs, real: string, bytes: Uint8Array | null,
 
     const made = await fs.stat(real);
 
-    return { size: payload.kind === 'file' ? made.size : 0, mtime: Math.round(made.mtimeMs) };
+    return { size: payload.kind === 'file' ? made.size : 0, mtime: mtimeOf(made) };
 }
 
 /* `fs.delete` inside: to the trash of the root it lies in, never the project or worktree folder itself, `.git` or `.ruimte`. */

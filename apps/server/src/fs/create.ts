@@ -5,6 +5,7 @@ import { CodedError } from '@adecore/agents';
 import { FS_READ_MAX_TEXT_BYTES, type FsCreatePayload, type FsCreateResult } from '@ruimte/contracts';
 import { bestEffort } from '../best-effort.ts';
 import { withCreateParent } from '../disk/create-parent.ts';
+import { mtimeOf } from '../disk/mtime.ts';
 import { realOrNull } from '../disk/real-path.ts';
 import { assertOpenGround, inTurnOfFile, realRoots, rootOf, type WriteBoundary } from './write.ts';
 
@@ -116,7 +117,7 @@ function replaceText(descriptor: number, bytes: Uint8Array, mode: number | undef
             ftruncateSync(descriptor, opened.size);
             writeStart(descriptor, before);
             fchmodSync(descriptor, opened.mode & 0o7777);
-            futimesSync(descriptor, opened.atime, new Date(Math.round(opened.mtimeMs)));
+            futimesSync(descriptor, opened.atime, new Date(mtimeOf(opened)));
         } catch (restoreError) {
             console.warn(`Could not put the text of ${path} back`, restoreError);
         }
@@ -179,7 +180,7 @@ export async function planCreate(payload: FsCreatePayload, boundary: WriteBounda
                     if (bytes === null) {
                         const created = directory.mkdir(basename(real));
 
-                        return { size: 0, mtime: Math.round(created.mtimeMs) };
+                        return { size: 0, mtime: mtimeOf(created) };
                     }
 
                     const descriptor = directory.open(
@@ -209,7 +210,7 @@ export async function planCreate(payload: FsCreatePayload, boundary: WriteBounda
 
                         const created = fstatSync(descriptor);
 
-                        return { size: created.size, mtime: Math.round(created.mtimeMs) };
+                        return { size: created.size, mtime: mtimeOf(created) };
                     } finally {
                         closeSync(descriptor);
                     }

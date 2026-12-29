@@ -15,6 +15,7 @@ import {
     isRuimteState,
     sniffImageMime
 } from '@ruimte/contracts';
+import { mtimeOf } from '../disk/mtime.ts';
 import { realOrNull } from '../disk/real-path.ts';
 import { unlessMissing } from '../disk/unless-missing.ts';
 
@@ -169,7 +170,7 @@ export class ChatImageFiles {
                 await rename(temporary, path);
             }
             const saved = await lstat(path);
-            return { path, size: saved.size, mtime: Math.round(saved.mtimeMs) };
+            return { path, size: saved.size, mtime: mtimeOf(saved) };
         } finally {
             this.writes.delete(path);
             await rm(temporary, { force: true });

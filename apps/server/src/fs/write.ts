@@ -6,6 +6,7 @@ import { KeyedSerializer } from '@adecore/utils/async';
 import { isWithin } from '@adecore/utils/path';
 import { FS_READ_MAX_TEXT_BYTES, isRuimteState, type FsWriteResult } from '@ruimte/contracts';
 import { bestEffort } from '../best-effort.ts';
+import { mtimeOf } from '../disk/mtime.ts';
 import { realOrNull } from '../disk/real-path.ts';
 import { ReadError, UTF8_BOM, inspect } from './read.ts';
 
@@ -229,7 +230,7 @@ export async function writeTextFile(
         try {
             const opened = await handle.stat();
             // A different inode means the name was swapped for another file after the checks above.
-            if (opened.dev !== file.dev || opened.ino !== file.ino || Math.round(opened.mtimeMs) !== expectedMtime) {
+            if (opened.dev !== file.dev || opened.ino !== file.ino || mtimeOf(opened) !== expectedMtime) {
                 throw new WriteError('stale', 'That file changed on disk since it was read');
             }
             const before = await handle.readFile();
@@ -244,11 +245,11 @@ export async function writeTextFile(
 
             let written = await handle.stat();
             // A save inside the millisecond of the read would keep the mtime, and a second save against it would pass as fresh.
-            if (Math.round(written.mtimeMs) <= expectedMtime) {
+            if (mtimeOf(written) <= expectedMtime) {
                 await handle.utimes(written.atime, new Date(expectedMtime + 1));
                 written = await handle.stat();
             }
-            return { size: written.size, mtime: Math.round(written.mtimeMs) };
+            return { size: written.size, mtime: mtimeOf(written) };
         } finally {
             await handle.close();
         }

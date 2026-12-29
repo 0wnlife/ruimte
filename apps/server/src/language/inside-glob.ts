@@ -4,18 +4,58 @@ import { fileUriToPath, type FileOperationFilter, type FileSystemWatcher } from 
  * The file patterns of a language server inside, matched here without a regular expression made of them: the server writes
  * them, and what an expression costs cannot be told by looking at it. A pattern is walked once along the path with every
  * place it may stand at kept together, so a match costs at most the length of the one times that of the other, whatever the
- * pattern is, and all the patterns together get `MATCH_STEPS` for one path. It means what `globMatch` of `@adecore/lsp` says it does: `*`, `**`, `?`, `[a-z]`, `[!a-z]` and `{a,b}`.
+ * pattern is, and all the patterns together get a budget for one path and one for a burst of them. It means what `globMatch` of `@adecore/lsp` says it does: `*`, `**`, `?`, `[a-z]`, `[!a-z]` and `{a,b}`.
  */
 
 /* A pattern no path matches: a group that never closes. An empty one would do, but the filter of a document without a pattern takes every file. */
 export const NO_FILE = '{';
 
-/* How many steps the patterns of a server may take over one path; what is not decided by then counts as asked for, since a server may ask for every file anyway. */
-const MATCH_STEPS = 1_000_000;
+/* How many steps the patterns may take over one path; what is not decided by then counts as asked for, since a server may ask for every file anyway. */
+const PATH_STEPS = 1_000_000;
 
-/* What is left of the steps for one path. */
-interface Budget {
-    steps: number;
+/* And over all the paths of a burst, some tens of milliseconds, since whatever runs inside can make new files for as long as it likes. */
+const BURST_STEPS = 5_000_000;
+
+/* The steps left for one path, which also come off those of the burst it is in. */
+export class MatchBudget {
+    private steps: number;
+    private readonly burst: MatchBudget | null;
+
+    constructor(steps = PATH_STEPS, burst: MatchBudget | null = null) {
+        this.steps = steps;
+        this.burst = burst;
+    }
+
+    get spent(): boolean {
+        return this.steps <= 0 || this.burst?.spent === true;
+    }
+
+    take(): void {
+        this.steps--;
+        this.burst?.take();
+    }
+}
+
+/* What matching may cost for the files of one burst: a budget per path, whichever server, process or kind of change asks, within one for all. */
+export class MatchBurst {
+    private readonly whole = new MatchBudget(BURST_STEPS);
+    private readonly paths = new Map<string, MatchBudget>();
+
+    /* Whether anything was matched on it, which only the patterns of a server inside are. */
+    get used(): boolean {
+        return this.paths.size > 0;
+    }
+
+    of(path: string): MatchBudget {
+        let budget = this.paths.get(path);
+
+        if (budget === undefined) {
+            budget = new MatchBudget(PATH_STEPS, this.whole);
+            this.paths.set(path, budget);
+        }
+
+        return budget;
+    }
 }
 
 /* What one place in a pattern takes: a character, any but a slash, any but the end of a line, or one of a class. */
@@ -128,7 +168,7 @@ export class InsideGlob {
         this.steps = stepsOf(pattern);
     }
 
-    matches(path: string, budget: Budget = { steps: MATCH_STEPS }): boolean {
+    matches(path: string, budget = new MatchBudget()): boolean {
         const { steps } = this;
 
         if (steps === null) {
@@ -151,7 +191,7 @@ export class InsideGlob {
                 }
             }
             standing = this.reach(next, at + 1, reached, budget);
-            if (budget.steps <= 0) {
+            if (budget.spent) {
                 return true;
             }
         }
@@ -160,14 +200,14 @@ export class InsideGlob {
     }
 
     /* Every step that takes a character, or is the end, that can be come to from these without taking one. */
-    private reach(from: number[], at: number, reached: Int32Array, budget: Budget): number[] {
+    private reach(from: number[], at: number, reached: Int32Array, budget: MatchBudget): number[] {
         const steps = this.steps!;
         const found: number[] = [];
 
         while (from.length > 0) {
             const index = from.pop()!;
 
-            budget.steps--;
+            budget.take();
             if (reached[index] === at) {
                 continue;
             }
@@ -227,14 +267,19 @@ function baseOf(base: string | { uri: string }): string | null {
 }
 
 /* Whether a server inside asked to hear about this change: created 1, changed 2, deleted 3. What `watchesFile` answers for one on the machine. */
-export function insideWatches(watchers: readonly FileSystemWatcher[], root: string, changed: string, type: 1 | 2 | 3): boolean {
+export function insideWatches(watchers: readonly FileSystemWatcher[], root: string, changed: string, type: 1 | 2 | 3, burst = new MatchBurst()): boolean {
+    const budget = burst.of(changed);
     const path = slashedPath(changed);
     const inProject = below(slashedPath(root), path);
     const place = inProject ?? path;
     const folders = new Set(place.split('/'));
-    const budget: Budget = { steps: MATCH_STEPS };
 
     return watchers.some((watcher) => {
+        // Looking at a pattern costs something too, however little is left to match.
+        budget.take();
+        if (budget.spent) {
+            return true;
+        }
         if (((watcher.kind ?? 7) & (1 << (type - 1))) === 0) {
             return false;
         }
@@ -264,7 +309,7 @@ export function insideWatches(watchers: readonly FileSystemWatcher[], root: stri
 export function insideTakes(filters: readonly FileOperationFilter[], uri: string, directory: boolean): boolean {
     const url = new URL(uri);
     const path = decodeURIComponent(url.pathname);
-    const budget: Budget = { steps: MATCH_STEPS };
+    const budget = new MatchBudget();
 
     return filters.some(({ scheme, pattern }) => {
         if ((scheme !== undefined && scheme !== url.protocol.slice(0, -1)) || (pattern.matches !== undefined && (pattern.matches === 'folder') !== directory)) {
