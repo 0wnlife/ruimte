@@ -28,7 +28,6 @@ import type { Checkpoints } from '../git/checkpoints.ts';
 import { fileChange } from '../git/diff.ts';
 import { currentGit, gitExecutorOn, gitInside, onGit } from '../git/executor.ts';
 import { readLog } from '../git/log.ts';
-import { machineService } from '../git/machine.ts';
 import { worktreePlaceOf } from '../git/worktree-place.ts';
 import { NodeLifecycle } from '../node-lifecycle.ts';
 import { OutboxStore } from '../outbox/outbox.ts';
@@ -426,7 +425,7 @@ export async function wireAgents({
         // A chat on screen keeps its thread and lets go of an idle CLI, or a canvas of chats holds a process each for as long as it is open.
         releaseProcessAfterMs: CHAT_PROCESS_IDLE_MS,
         attachments,
-        checkpoints: turnCheckpoints(machineService(checkpoints), { chats: () => chats.list(), environments }),
+        checkpoints: turnCheckpoints(checkpoints, { chats: () => chats.list(), environments }),
         contextUrl: runtime.contextUrl,
         spawn: seams.chatSpawn,
         env: seams.env,
