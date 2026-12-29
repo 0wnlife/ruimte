@@ -48,6 +48,7 @@ describe('the language servers of a project inside an environment', () => {
         // As the registry says of a project inside; the folder of the same path stays on the machine.
         spyOn(released.store, 'locationOf').mockImplementation(() => ({ ...BOX, title: 'Dev box' }));
         spyOn(released.store, 'fsOf').mockImplementation(() => fs);
+        spyOn(released.store, 'workFsOf').mockImplementation(() => fs);
         daemon = await bootTestDaemon({ home: released.home, store: released.store, clock: new ManualClock() });
         daemon.bundles.language.host.subscribe('client-1', () => undefined);
     });
@@ -108,6 +109,31 @@ describe('the language servers of a project on this machine', () => {
         await environments.environments.bind(projectId, STOPPED.id);
 
         expect(asked).toHaveBeenCalledTimes(1);
+    });
+
+    test('are those of its environment from the moment the project is linked, and of this machine again once it is not', async () => {
+        const { environments, language, git } = daemon.bundles;
+        spyOn(git.placed.worktrees, 'agentWorktrees').mockResolvedValue(null);
+        const typescript = async () => (await language.host.status(projectId)).find(({ server }) => server === 'typescript');
+        environments.environments.attach({ environments: () => [STOPPED], onEnvironmentsChanged: () => () => undefined });
+        spyOn(store, 'holdersOf').mockReturnValue(['client-1']);
+        const told = Promise.withResolvers<void>();
+        language.host.subscribe('client-1', (event) => {
+            if (event.event === 'language.status' && event.payload.status.message?.includes('Box is not ready') === true) {
+                told.resolve();
+            }
+        });
+        await language.host.open('client-1', { projectId, path: 'a.ts', languageId: 'typescript', text: '' });
+        expect(await typescript()).toMatchObject({ state: 'not-installed' });
+        expect((await typescript())?.message).toBeUndefined();
+
+        await environments.environments.bind(projectId, STOPPED.id);
+        // Told, without anyone asking.
+        await told.promise;
+        expect(await typescript()).toMatchObject({ state: 'not-installed', unavailable: true, message: expect.stringContaining('Box is not ready') });
+
+        await environments.environments.bind(projectId, null);
+        expect((await typescript())?.message).toBeUndefined();
     });
 
     test('ask again when a project comes to live in an instance that shows a folder here', async () => {

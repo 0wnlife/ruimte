@@ -7,6 +7,7 @@ import { FakeWatch } from '@adecore/agents/testing';
 import { pathToFileUri } from '@adecore/lsp';
 import { Environments } from '../environments/environments.ts';
 import type { InsideLocation } from '../environments/location.ts';
+import { locationKey } from '../environments/location.ts';
 import type { EnvironmentProvider } from '../environments/provider.ts';
 import { projectOverlays } from '../projects/overlays.ts';
 import { projectLinks } from '../projects/project-file-test-helpers.ts';
@@ -160,12 +161,19 @@ describe.skipIf(process.platform === 'win32' || Bun.which('node') === null)('a l
             inside: environmentLanguage({
                 place: (start) => located.place(start),
                 processIn: (placement, id) => located.processIn(placement, id),
-                locationOf: (id) => projects.locationOf(id),
+                homeOf: (id) => {
+                    const location = projects.locationOf(id);
+
+                    return location === null
+                        ? null
+                        : { key: locationKey(location), environment: location.environment, title: location.title, files: 'instance' };
+                },
                 fsOf: (id) => projects.fsOf(id),
+                settled: async () => undefined,
                 agentWorktrees: async () => null,
                 untrusted: { follow: async () => undefined, inFolder: () => false },
                 spawn: spawnLanguageProcess,
-                onReadyChange: (listener) => located.ready.onReadyChange(listener)
+                onChange: (listener) => located.ready.onReadyChange(listener)
             })
         });
         host = language;

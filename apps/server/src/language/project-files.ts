@@ -49,6 +49,8 @@ export interface ProjectFiles {
     startFolder(folder: string, program: string): Promise<string>;
     /* Why `program` may not start in a folder of the project, or go on in it; null when it may. */
     startRefusal(folder: string, program: string): Promise<string | null>;
+    /* A path of the project as its servers name it; throws for one their environment does not show. */
+    toProgram(path: string): string;
     /* The worktrees of agents of the repository a folder is in; null outside one, and a rejection when they cannot be read. */
     agentWorktrees(folder: string): Promise<AgentWorktrees | null>;
     /* Null while nothing can be watched there, which leaves the servers on what they read themselves. */
@@ -71,7 +73,13 @@ export interface MachineFilesOptions {
     agentWorktrees?: (folder: string) => Promise<AgentWorktrees | null>;
 }
 
-/* The files of every project on the machine. */
+/* The files of a project whose servers run inside an environment, wherever the files are. */
+export interface InsideProjectFiles extends ProjectFiles {
+    /* The file system its programs run on, refused as unavailable while its environment is not ready. */
+    fs(): ProjectFs;
+}
+
+/* The files of every project whose servers run on the machine. */
 export class MachineFiles implements ProjectFiles {
     readonly paths: PathFlavor;
     readonly list = readDirectory;
@@ -82,7 +90,7 @@ export class MachineFiles implements ProjectFiles {
         this.paths = options.machinePath ?? machinePaths;
     }
 
-    notReady(): null {
+    notReady(): string | null {
         return null;
     }
 
@@ -122,6 +130,10 @@ export class MachineFiles implements ProjectFiles {
         return startRefusal(folder, program);
     }
 
+    toProgram(path: string): string {
+        return path;
+    }
+
     async agentWorktrees(folder: string): Promise<AgentWorktrees | null> {
         return (await this.options.agentWorktrees?.(folder)) ?? null;
     }
@@ -136,22 +148,18 @@ export class MachineFiles implements ProjectFiles {
 /* The most of a file inside an environment the servers' host reads as text, such as a `package.json` or a file an edit plans against. */
 const INSIDE_TEXT_MAX = 16 * 1024 * 1024;
 
-/* The files of a project inside an environment, through its `ProjectFs`; while its instance is not ready none of this reads the machine instead. */
-export class InsideFiles implements ProjectFiles {
-    readonly paths = posix;
+/* What the environment of a project answers for its servers, the same for one that lives inside and for a linked folder. */
+class InsideWork {
     private readonly inside: LanguageInside;
     private readonly projectId: string;
     private readonly home: InsideHome;
-    private readonly options: Pick<MachineFilesOptions, 'watch'>;
 
-    constructor(inside: LanguageInside, projectId: string, home: InsideHome, options: Pick<MachineFilesOptions, 'watch'>) {
+    constructor(inside: LanguageInside, projectId: string, home: InsideHome) {
         this.inside = inside;
         this.projectId = projectId;
         this.home = home;
-        this.options = options;
     }
 
-    /* The project's file system, refused as unavailable while its instance is not ready. */
     fs(): ProjectFs {
         try {
             return this.inside.fsOf(this.projectId);
@@ -168,6 +176,76 @@ export class InsideFiles implements ProjectFiles {
         } catch (error) {
             return errorText(error);
         }
+    }
+
+    /* Keyed by the place too, so a choice for a folder whose servers run on the machine never holds for the same path inside, nor the other way. */
+    async agentWorktrees(folder: string): Promise<AgentWorktrees | null> {
+        this.fs();
+        const found = await this.inside.agentWorktrees(this.projectId, folder);
+
+        return found === null ? null : { main: `${this.home.key}:${found.main}`, paths: found.paths };
+    }
+}
+
+/*
+ * The files of a folder of this machine that is linked to an environment. They are read, watched and judged here, where they
+ * are, and every path is this machine's; its servers and its git run inside, so nothing about them is asked of the machine.
+ */
+export class LinkedFiles extends MachineFiles implements InsideProjectFiles {
+    private readonly work: InsideWork;
+
+    constructor(inside: LanguageInside, projectId: string, home: InsideHome, options: MachineFilesOptions) {
+        super(options);
+        this.work = new InsideWork(inside, projectId, home);
+    }
+
+    fs(): ProjectFs {
+        return this.work.fs();
+    }
+
+    override notReady(): string | null {
+        return this.work.notReady();
+    }
+
+    // The start happens inside, so whether one may happen in this folder on the machine is not asked.
+    override async startFolder(folder: string): Promise<string> {
+        return folder;
+    }
+
+    override async startRefusal(): Promise<null> {
+        return null;
+    }
+
+    override toProgram(path: string): string {
+        return this.fs().toProgram(path);
+    }
+
+    override agentWorktrees(folder: string): Promise<AgentWorktrees | null> {
+        return this.work.agentWorktrees(folder);
+    }
+}
+
+/* The files of a project that lives inside an environment, through its `ProjectFs`; while its instance is not ready none of this reads the machine instead. */
+export class InsideFiles implements InsideProjectFiles {
+    readonly paths = posix;
+    private readonly inside: LanguageInside;
+    private readonly projectId: string;
+    private readonly work: InsideWork;
+    private readonly options: Pick<MachineFilesOptions, 'watch'>;
+
+    constructor(inside: LanguageInside, projectId: string, home: InsideHome, options: Pick<MachineFilesOptions, 'watch'>) {
+        this.inside = inside;
+        this.projectId = projectId;
+        this.work = new InsideWork(inside, projectId, home);
+        this.options = options;
+    }
+
+    fs(): ProjectFs {
+        return this.work.fs();
+    }
+
+    notReady(): string | null {
+        return this.work.notReady();
     }
 
     async read(path: string): Promise<string | null> {
@@ -216,12 +294,12 @@ export class InsideFiles implements ProjectFiles {
         return null;
     }
 
-    /* Keyed by the instance too, so a choice for a folder of the machine never holds for the same path inside. */
-    async agentWorktrees(folder: string): Promise<AgentWorktrees | null> {
-        this.fs();
-        const found = await this.inside.agentWorktrees(this.projectId, folder);
+    toProgram(path: string): string {
+        return path;
+    }
 
-        return found === null ? null : { main: `${this.home.key}:${found.main}`, paths: found.paths };
+    agentWorktrees(folder: string): Promise<AgentWorktrees | null> {
+        return this.work.agentWorktrees(folder);
     }
 
     /* One watch on the whole tree, through the project's file system. */

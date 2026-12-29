@@ -6,10 +6,11 @@ import { KIND_PROFILES, type CatalogKind, type ComponentProfile, type KindProfil
 import type { LanguageChild, LanguageProcessSpec } from './runtime.ts';
 
 /*
- * The language servers of a project that lives inside an environment. A server Ruimte installs on the machine
- * cannot run there, so a kind runs the server the environment has on the PATH of its login shell, by its usual
- * executable name, through the environment's exec prefix like a chat's CLI. Paths in its messages are already
- * the project's paths inside, and every file Ruimte reads for it goes through the project's `ProjectFs`.
+ * The language servers of a project whose work runs inside an environment: one that lives in there, or a folder of this
+ * machine that is linked to one. A server Ruimte installs on the machine cannot run there, so a kind runs the server the
+ * environment has on the PATH of its login shell, by its usual executable name, through the environment's exec prefix like
+ * a chat's CLI. For a project that lives inside, the paths in its messages are already the project's and every file Ruimte
+ * reads for it goes through its `ProjectFs`; for a linked one both are this machine's, and `inside-paths.ts` maps them.
  */
 
 /* What a kind runs inside: its executable and arguments, and how a person gets it there. */
@@ -163,41 +164,51 @@ function insideContext(context: LaunchContext): LaunchContext {
     return context.sql ? { ...context, sql: insideSql(context.sql) } : context;
 }
 
-/* How a program runs inside the instance a project lives in, once that is ready. */
+/* How a program runs inside the environment of a project, once that is ready. */
 export interface InsideExec {
     /* The environment's title, for what a person reads. */
     title: string;
     /* Which of the servers the login PATH inside has now. */
     find(wanted: readonly WantedProgram[]): Promise<Set<LanguageServerId>>;
-    /* Starts a process inside with its cwd the folder inside, speaking over the stdio of one exec. */
+    /* Starts a process inside with its cwd the project's folder there, speaking over the stdio of one exec in the project's own paths. */
     spawn(spec: LanguageProcessSpec): LanguageChild;
 }
 
-/* The instance a project lives in, by its key and the title a person reads. */
+/* The environment the servers of a project run in. */
 export interface InsideHome {
+    /* The instance the project lives in, or the project itself for a linked folder. */
     key: PlaceKey;
+    environment: string;
+    /* What a person reads. */
     title: string;
+    /* Whose files the project's are: the instance's it lives in, or this machine's, of a folder linked to the environment. */
+    files: 'instance' | 'machine';
 }
 
-/* What the language host needs of the environments: which projects live inside, their files and how to run there. */
+/* Whether servers started in one run where the other says. A folder keeps its key when it is linked to another environment. */
+export function sameHome(one: InsideHome | null, other: InsideHome | null): boolean {
+    return one?.key === other?.key && one?.environment === other?.environment;
+}
+
+/* What the language host needs of the environments: which projects run inside, their file system there and how to run a server. */
 export interface LanguageInside {
-    /* The instance a project lives in; null for a project on the machine. */
-    locationOf(projectId: string): InsideHome | null;
-    /* The project's file system there, which throws the reason while the instance is not ready. */
+    /* Where the servers of a project run; null for this machine. */
+    homeOf(projectId: string): InsideHome | null;
+    /* The file system the project's programs run on, which throws the reason while its environment is not ready. */
     fsOf(projectId: string): ProjectFs;
-    /* The main checkout and the worktrees of agents of the repository a folder inside is in, through git there. */
+    /* The main checkout and the worktrees of agents of the repository a folder of the project is in, through git inside. */
     agentWorktrees(projectId: string, folder: string): Promise<{ main: string; paths: string[] } | null>;
-    /* Whether a path inside lies in a folder made from another machine's work, by where its links lead now. */
+    /* Whether a path of a project that lives inside lies in a folder made from another machine's work, by where its links lead now. */
     untrusted(projectId: string, path: string): Promise<boolean>;
-    /* Makes the instance ready if it runs, and says how to run a program there; throws the reason when it cannot. */
+    /* Makes the environment ready if it runs, and says how to run a program there; throws the reason when it cannot. */
     exec(projectId: string, folder: string): Promise<InsideExec>;
-    /* Hears the key of an instance that became ready or stopped being so; answers how to stop hearing. */
-    onReadyChange(listener: (key: PlaceKey) => void): () => void;
+    /* Hears the key of a place that became ready or stopped being so, or whose project was linked or unlinked; answers how to stop hearing. */
+    onChange(listener: (key: PlaceKey) => void): () => void;
 }
 
 /* A machine without environments, where every project is on the machine. */
 export const NO_ENVIRONMENTS: LanguageInside = {
-    locationOf: () => null,
+    homeOf: () => null,
     fsOf: () => {
         throw new Error('This machine has no environments');
     },
@@ -206,5 +217,5 @@ export const NO_ENVIRONMENTS: LanguageInside = {
     exec: async () => {
         throw new Error('This machine has no environments');
     },
-    onReadyChange: () => () => undefined
+    onChange: () => () => undefined
 };

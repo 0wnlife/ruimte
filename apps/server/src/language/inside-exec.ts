@@ -2,11 +2,11 @@ import type { LanguageServerId } from '@ruimte/contracts';
 import type { ProjectFs } from '../disk/project-fs.ts';
 import { bootArgs, insideCommand, insideVariables, stdinLine } from '../environments/boot.ts';
 import type { InsideProcess } from '../environments/inside-process.ts';
-import { locationKey, type InsideLocation } from '../environments/location.ts';
 import type { PlacedStart } from '../environments/place-resolver.ts';
 import type { Placement, PlaceLookup } from '../environments/placement.ts';
 import { gitExecutorOn, onGit } from '../git/executor.ts';
 import type { UntrustedFolders } from '../projects/untrusted.ts';
+import { mappedTransport } from './inside-paths.ts';
 import type { InsideExec, LanguageInside, WantedProgram } from './inside.ts';
 import type { LanguageChild, LanguageProcessSpec, SpawnLanguageProcess } from './runtime.ts';
 
@@ -30,8 +30,22 @@ export interface InsideExecDeps {
     place(start: PlacedStart): Promise<PlaceLookup>;
     /* What stops a process started inside (`Environments.processIn`). */
     processIn(placement: Placement, id: string): InsideProcess;
+    /* The file system the programs of the project run on; throws the reason while its environment is not ready. */
     fsOf(projectId: string): ProjectFs;
+    /* Settles once that file system opened or could not. The files of a linked folder open beside its environment, not before it. */
+    settled(projectId: string): Promise<unknown>;
     spawn: SpawnLanguageProcess;
+}
+
+/* The project's file system inside, never the machine's: a project that was unlinked meanwhile has nothing left to run here. */
+function insideFsOf({ fsOf }: Pick<InsideExecDeps, 'fsOf'>, projectId: string): ProjectFs {
+    const fs = fsOf(projectId);
+
+    if (fs.place.kind === 'machine') {
+        throw new Error('The project no longer runs inside an environment');
+    }
+
+    return fs;
 }
 
 /*
@@ -46,19 +60,25 @@ export async function insideExec(deps: InsideExecDeps, projectId: string, folder
         throw new Error(lookup.reason);
     }
     if (lookup.kind === 'machine') {
-        throw new Error('The project no longer lives inside an environment');
+        throw new Error('The project no longer runs inside an environment');
     }
 
+    await deps.settled(projectId);
     const { placement } = lookup;
+    const fs = insideFsOf(deps, projectId);
 
     return {
         title: placement.title,
-        find: (wanted) => findInside(deps.fsOf(projectId), lookup, wanted),
-        spawn: (spec) => spawnInside(lookup, spec, deps)
+        find: (wanted) => findInside(insideFsOf(deps, projectId), folder, placement, wanted),
+        spawn: (spec) => {
+            const child = spawnInside(lookup, spec, deps);
+
+            return fs.place.kind === 'mounted' ? { ...child, transport: mappedTransport(child.transport, fs) } : child;
+        }
     };
 }
 
-async function findInside(fs: ProjectFs, { cwd, placement }: InsideLookup, wanted: readonly WantedProgram[]): Promise<Set<LanguageServerId>> {
+async function findInside(fs: ProjectFs, cwd: string, placement: Placement, wanted: readonly WantedProgram[]): Promise<Set<LanguageServerId>> {
     const programs = wanted.map(({ program }) => program);
     const ran = await fs.spawn(['sh', '-c', FIND_PROGRAMS_SCRIPT, 'ruimte', placement.path, ...programs], { cwd, timeoutMs: LOOK_TIMEOUT_MS });
 
@@ -127,28 +147,28 @@ function spawnInside({ placement, cwd, lives }: InsideLookup, spec: LanguageProc
 }
 
 export interface EnvironmentLanguageDeps extends InsideExecDeps {
-    locationOf(projectId: string): (InsideLocation & { title: string }) | null;
+    homeOf: LanguageInside['homeOf'];
     /* The worktrees of agents of a repository, read with git on whatever executor is in effect (`onGit`). */
     agentWorktrees(folder: string): Promise<{ main: string; paths: string[] } | null>;
     untrusted: Pick<UntrustedFolders, 'follow' | 'inFolder'>;
-    onReadyChange: LanguageInside['onReadyChange'];
+    onChange: LanguageInside['onChange'];
 }
 
 /* A path that cannot be judged counts as untrusted, since a link that would tell may be what hides it. */
-async function untrustedInside({ fsOf, locationOf, untrusted }: EnvironmentLanguageDeps, projectId: string, path: string): Promise<boolean> {
-    const location = locationOf(projectId);
+async function untrustedInside({ fsOf, homeOf, untrusted }: EnvironmentLanguageDeps, projectId: string, path: string): Promise<boolean> {
+    const home = homeOf(projectId);
 
-    if (location === null) {
+    if (home === null) {
         return true;
     }
 
     let fs: ProjectFs;
 
     try {
-        fs = fsOf(projectId);
+        fs = insideFsOf({ fsOf }, projectId);
     } catch {
         // Nothing starts there now, and once it is ready every open document is judged anew.
-        return untrusted.inFolder(path, locationKey(location));
+        return untrusted.inFolder(path, home.key);
     }
 
     try {
@@ -157,21 +177,17 @@ async function untrustedInside({ fsOf, locationOf, untrusted }: EnvironmentLangu
         return true;
     }
 
-    return untrusted.inFolder(path, locationKey(location));
+    return untrusted.inFolder(path, home.key);
 }
 
-/* The language host's view of the environments: projects inside, their files and how to run a server there. */
+/* The language host's view of the environments: whose servers run inside, on which files and how one starts there. */
 export function environmentLanguage(deps: EnvironmentLanguageDeps): LanguageInside {
     return {
-        locationOf: (projectId) => {
-            const location = deps.locationOf(projectId);
-
-            return location === null ? null : { key: locationKey(location), title: location.title };
-        },
-        fsOf: (projectId) => deps.fsOf(projectId),
-        agentWorktrees: (projectId, folder) => onGit(gitExecutorOn(deps.fsOf(projectId)), () => deps.agentWorktrees(folder)),
+        homeOf: (projectId) => deps.homeOf(projectId),
+        fsOf: (projectId) => insideFsOf(deps, projectId),
+        agentWorktrees: (projectId, folder) => onGit(gitExecutorOn(insideFsOf(deps, projectId)), () => deps.agentWorktrees(folder)),
         untrusted: (projectId, path) => untrustedInside(deps, projectId, path),
         exec: (projectId, folder) => insideExec(deps, projectId, folder),
-        onReadyChange: (listener) => deps.onReadyChange(listener)
+        onChange: (listener) => deps.onChange(listener)
     };
 }

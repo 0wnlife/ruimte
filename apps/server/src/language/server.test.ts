@@ -34,6 +34,7 @@ function document(path: string, languageId: string, text: string): SharedDocumen
 function filesOf(own: Partial<LanguageServerOptions['files']> = {}): LanguageServerOptions['files'] {
     return {
         paths: machinePaths,
+        toProgram: (path) => path,
         list: async () => [],
         exists: async () => false,
         read: async () => null,

@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'bun:test';
 import { ProjectFsError } from '../disk/fs-error.ts';
+import { hostFs } from '../disk/host-fs.ts';
 import type { ProjectFs, SpawnResult } from '../disk/project-fs.ts';
 import { BOOT_SCRIPT } from '../environments/boot.ts';
 import { locationKey } from '../environments/location.ts';
@@ -59,6 +60,7 @@ function rig(lookup: PlaceLookup = LOOKUP) {
             return lookup;
         },
         fsOf: () => fs,
+        settled: async () => undefined,
         spawn: spawner.spawn,
         processIn: (_placement: Placement, id: string) => ({
             pidFile: `/tmp/ruimte-${id}.pid`,
@@ -187,6 +189,37 @@ describe('insideExec', () => {
         }
     });
 
+    it('waits for the files of a linked folder, which open beside its environment', async () => {
+        const { deps, fs } = rig();
+        let opened = false;
+        const exec = insideExec(
+            {
+                ...deps,
+                fsOf: () => {
+                    if (!opened) {
+                        throw new Error('The files inside Box are being opened');
+                    }
+
+                    return fs;
+                },
+                settled: async () => {
+                    opened = true;
+                }
+            },
+            'p1',
+            '/workspaces/app'
+        );
+
+        expect((await exec).title).toBe('Box');
+    });
+
+    it('runs nothing on this machine for a project that was unlinked meanwhile', async () => {
+        const { deps, spawner } = rig();
+
+        await expect(insideExec({ ...deps, fsOf: () => hostFs }, 'p1', '/workspaces/app')).rejects.toThrow('no longer runs inside an environment');
+        expect(spawner.processes).toEqual([]);
+    });
+
     it('refuses with the reason while the environment is not ready', async () => {
         const { deps } = rig({ kind: 'blocked', reason: 'Box is stopped' });
 
@@ -209,10 +242,10 @@ describe('whether a path inside came from another machine', () => {
         const language = environmentLanguage({
             ...rig().deps,
             fsOf,
-            locationOf: () => ({ ...BOX, title: 'Box' }),
+            homeOf: () => ({ key: locationKey(BOX), environment: BOX.environment, title: 'Box', files: 'instance' }),
             agentWorktrees: async () => null,
             untrusted,
-            onReadyChange: () => () => undefined
+            onChange: () => () => undefined
         });
 
         return (path) => language.untrusted('p1', path);

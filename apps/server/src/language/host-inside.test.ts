@@ -6,7 +6,7 @@ import { pathToFileUri } from '@adecore/lsp';
 import type { LanguageServerStatus } from '@ruimte/contracts';
 import { provideInsideFolders } from '../disk/machine-start.ts';
 import { MAX_WATCH_PATHS } from '../disk/project-fs.ts';
-import { locationKey, type ProjectFsSource } from '../environments/location.ts';
+import { locationKey } from '../environments/location.ts';
 import { tempHomes } from '../temp-home-test-helpers.ts';
 import { placeInside } from '../testing/fake-instance.ts';
 import { FakeProjectFs } from '../testing/fake-project-fs.ts';
@@ -74,7 +74,7 @@ function insideRig(
     const machineRefused: string[] = [];
     const programs = new Set(options.programs ?? ['tsgo']);
     const listeners = new Set<(status: LanguageServerStatus) => void>();
-    const readyListeners = new Set<Parameters<ProjectFsSource['onReadyChange']>[0]>();
+    const readyListeners = new Set<Parameters<LanguageInside['onChange']>[0]>();
     let isReady = options.ready !== false;
     const requireReady = (): void => {
         if (!isReady) {
@@ -114,7 +114,7 @@ function insideRig(
         }
     };
     const inside: LanguageInside = {
-        locationOf: (projectId) => (projectId === 'p1' ? { key: BOX_KEY, title: 'Box' } : null),
+        homeOf: (projectId) => (projectId === 'p1' ? { key: BOX_KEY, environment: BOX.environment, title: 'Box', files: 'instance' } : null),
         fsOf: () => {
             requireReady();
             return rig.fs;
@@ -129,7 +129,7 @@ function insideRig(
             rig.execs++;
             return exec;
         },
-        onReadyChange: (listener) => {
+        onChange: (listener) => {
             readyListeners.add(listener);
             return () => readyListeners.delete(listener);
         }

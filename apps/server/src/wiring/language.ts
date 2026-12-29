@@ -3,11 +3,14 @@ import type { AgentLineageStore } from '@adecore/agents/coordination';
 import { bestEffort } from '../best-effort.ts';
 import type { SqlAnalysis } from '../database/sql-analysis.ts';
 import type { MachineHome } from '../disk/machine-home.ts';
+import { projectKey } from '../disk/place-key.ts';
 import type { SharedWatch } from '../disk/shared-watch.ts';
 import { EditorAssistModel } from '../editor-assist/model.ts';
 import type { Environments } from '../environments/environments.ts';
+import { locationKey } from '../environments/location.ts';
 import { LanguageHost } from '../language/host.ts';
 import { environmentLanguage } from '../language/inside-exec.ts';
+import type { InsideHome } from '../language/inside.ts';
 import { NativePolicy, phpLanguageServerCheckout, sqlLanguageServerCheckout } from '../language/native.ts';
 import { spawnLanguageProcess } from '../language/runtime.ts';
 import type { ProjectStore } from '../projects/project-store.ts';
@@ -35,13 +38,26 @@ interface LanguageInput {
     machineHome: MachineHome;
     watches: SharedWatch;
     projects: ProjectStore;
-    environments: Pick<Environments, 'place' | 'processIn' | 'ready' | 'onInsideGrew' | 'projectsChanged'>;
+    environments: Pick<Environments, 'place' | 'processIn' | 'ready' | 'work' | 'linkOf' | 'onInsideGrew' | 'projectsChanged'>;
     sqlAnalysis: SqlAnalysis;
     agents: AgentsBundle;
     providers: ProvidersBundle;
     lineage: Pick<AgentLineageStore, 'madeBy'>;
     seams: Pick<DaemonSeams, 'clock' | 'language' | 'git'>;
     git: Pick<GitBundle, 'worktrees' | 'placed' | 'checkouts' | 'merges'>;
+}
+
+/* Where the servers of a project run: the instance it lives in, the environment its folder is linked to, or null for this machine. */
+function languageHomeOf(projects: Pick<ProjectStore, 'locationOf'>, environments: Pick<Environments, 'linkOf'>, projectId: string): InsideHome | null {
+    const location = projects.locationOf(projectId);
+
+    if (location !== null) {
+        return { key: locationKey(location), environment: location.environment, title: location.title, files: 'instance' };
+    }
+
+    const link = environments.linkOf(projectId);
+
+    return link === null ? null : { key: projectKey(projectId), ...link, files: 'machine' };
 }
 
 export async function wireLanguage({
@@ -71,16 +87,21 @@ export async function wireLanguage({
         sqlSettings: (projectId) => sqlAnalysis.settingsOf(projectId),
         untrusted: (path) => agents.untrusted.inFolder(path, null),
         agentWorktrees: (folder) => git.worktrees.agentWorktrees(folder),
-        // A project that lives inside an environment runs its servers there, found on its PATH, with its files through its guest.
+        // A project that lives inside an environment or is linked to one runs its servers there, found on its PATH.
         inside: environmentLanguage({
             place: (start) => environments.place(start),
             processIn: (placement, id) => environments.processIn(placement, id),
-            locationOf: (projectId) => projects.locationOf(projectId),
-            fsOf: (projectId) => projects.fsOf(projectId),
+            homeOf: (projectId) => languageHomeOf(projects, environments, projectId),
+            fsOf: (projectId) => projects.workFsOf(projectId),
+            settled: (projectId) => environments.work.of(projectId),
             agentWorktrees: (folder) => git.placed.worktrees.agentWorktrees(folder),
             untrusted: agents.untrusted,
             spawn: spawnLanguageProcess,
-            onReadyChange: (listener) => environments.ready.onReadyChange(listener)
+            onChange: (listener) => {
+                const stops = [environments.ready.onReadyChange(listener), environments.work.onMove(listener)];
+
+                return () => stops.forEach((stop) => stop());
+            }
         })
     });
     await host.load();

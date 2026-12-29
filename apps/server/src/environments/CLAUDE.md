@@ -66,7 +66,7 @@ One module holds the question whether a program may start here, `disk/machine-st
 
 The question reads files and starts nothing. While no process inside can write a folder here it costs nothing. `refuseStartInside` answers with the real folder it judged, and the program starts in that one, never in the path as asked. The reason names the folder that can be written, which may be one of another project.
 
-A program that already runs when a project is bound was started before anything inside could write there. `Environments.onInsideGrew` says that a project was bound, that an environment shows a folder more or that a project came to live in an instance that shows one (`projectsChanged`, called on every change of the registry), for whoever keeps a program that goes on reading the folder; the language servers stop on it.
+A program that already runs when a project is bound was started before anything inside could write there. `Environments.onInsideGrew` says that a project was bound, that an environment shows a folder more or that a project came to live in an instance that shows one (`projectsChanged`, called on every change of the registry), for whoever keeps a program that goes on reading the folder; the language servers that run here stop on it, those of a project that is not linked on the same folder too, and start nowhere while the folder is shown.
 
 | What | For a bound project | While its environment is not ready |
 | --- | --- | --- |
@@ -85,7 +85,7 @@ A program that already runs when a project is bound was started before anything 
 | Matching a checkout with one on another machine (`git.identity`) | inside | that path misses as `timed-out`, the others answer |
 | Fork of a chat | a worktree and the files of a turn are made inside | works in the same folder; asking for a worktree or files is refused |
 | Work with another machine: a task given or taken, a handoff, a move | refused with the reason | the same |
-| Language servers | refused: they do not start and show the reason as their failure; one that ran when the project was bound, or when its environment came to show the folder, is stopped with the reason; those of a project that lives inside run there and are not asked about | the same |
+| Language servers | inside, those its login PATH has, with paths mapped in every message; they end and start anew when the project is linked, linked elsewhere or unlinked | do not start, and say the reason |
 | Command of a routine | refused: every run asks, and fails with the reason; one under way when the project was bound runs to its end | the same |
 | One-shot CLIs: commit message, conflict help, titles, an extension's `agents.run` and `agents.stream` | start in the empty folder `$RUIMTE_HOME/oneshot` | the same |
 | MCP tools of an agent inside | reach the project's worktrees too | work; the worktrees are not among the folders they reach |

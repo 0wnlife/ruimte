@@ -264,6 +264,13 @@ export class Environments implements InstanceHost {
         return this.units.of(projectId)?.environment ?? null;
     }
 
+    /* The environment a folder of this machine is linked to, ready or not; null for one that is not and for a project that lives inside. */
+    linkOf(projectId: string): { environment: string; title: string } | null {
+        const unit = this.units.of(projectId);
+
+        return unit?.kind === 'bound' ? { environment: unit.environment, title: this.titleOf(unit) } : null;
+    }
+
     /* The instance a project lives in; null for a folder on the machine. */
     locationOf(projectId: string): InsideLocation | null {
         return this.units.locationOf(projectId);
