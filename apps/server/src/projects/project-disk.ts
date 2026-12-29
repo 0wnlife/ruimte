@@ -105,10 +105,17 @@ export async function existsIn(fs: ProjectFs, path: string): Promise<boolean> {
         return fileExists(path);
     }
 
-    return fs.lstat(path).then(
-        () => true,
-        () => false
-    );
+    try {
+        await fs.lstat(path);
+
+        return true;
+    } catch (e) {
+        // A file system that could not answer, such as an ended guest, never says that a file is gone.
+        if (missing(e) || (e instanceof ProjectFsError && e.code === 'not-a-directory')) {
+            return false;
+        }
+        throw e;
+    }
 }
 
 export async function isFolderIn(fs: ProjectFs, path: string): Promise<boolean> {

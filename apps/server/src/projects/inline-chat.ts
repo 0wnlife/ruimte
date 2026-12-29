@@ -1,4 +1,3 @@
-import { resolve } from 'node:path';
 import { CodedError } from '@adecore/agents';
 import { isWithin } from '@adecore/utils/path';
 import {
@@ -9,6 +8,7 @@ import {
     type ProjectNewInlineChatPayload,
     type ProjectNewInlineChatResult
 } from '@ruimte/contracts';
+import { pathsOf } from '../disk/path-flavor.ts';
 import type { ProjectStore } from './project-store.ts';
 import { newChatId } from './scratch-folder.ts';
 
@@ -30,7 +30,7 @@ const INLINE_CHAT_NAME = 'Inline edit';
  * that is a worktree, so a file of a worktree is changed there and not in the checkout beside it.
  */
 async function workingFolderOf(folder: string, path: string, host: InlineChatHost): Promise<string> {
-    const file = resolve(folder, path);
+    const file = pathsOf(folder).resolve(folder, path);
     if (isWithin(folder, file)) {
         return folder;
     }

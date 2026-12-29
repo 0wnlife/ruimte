@@ -1,6 +1,6 @@
-import { basename } from 'node:path';
 import { fileExists } from '@adecore/utils/fs';
 import { initialIconOf, type ProjectIcon, type ProjectNameSource, type ProjectSetIconPayload, type ProjectSummary } from '@ruimte/contracts';
+import { pathsOf } from '../disk/path-flavor.ts';
 import { hostFs, type ProjectFs } from '../disk/project-fs.ts';
 import { locationKey, type ProjectFsSource } from '../environments/location.ts';
 import { existsIn } from './project-disk.ts';
@@ -146,5 +146,5 @@ function imageIcon(icon: DerivedIcon): ProjectIcon {
 
 /* A name that still matches the folder's is the folder's, even one typed by hand: nothing on disk says otherwise. */
 function nameSourceOf(name: string, folder: string): ProjectNameSource {
-    return name === basename(folder) ? 'folder' : 'chosen';
+    return name === pathsOf(folder).basename(folder) ? 'folder' : 'chosen';
 }

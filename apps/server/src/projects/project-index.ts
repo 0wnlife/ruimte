@@ -1,4 +1,4 @@
-import { posix, resolve } from 'node:path';
+import { resolve } from 'node:path';
 import {
     chatNameOf,
     deriveProjectContextSources,
@@ -23,6 +23,7 @@ import {
     type ViewSessionNode,
     viewChats
 } from '@ruimte/contracts';
+import { pathsOf } from '../disk/path-flavor.ts';
 import type { HiddenAgentStore } from './hidden-agents.ts';
 import type { ViewSides } from './project-files.ts';
 import { resolveReference, type Reference } from './references.ts';
@@ -360,7 +361,7 @@ export class ProjectIndex {
             const found = designOfChat(project.content.views, id);
             if (found !== null) {
                 return {
-                    folder: (project.inside ? posix.resolve : resolve)(
+                    folder: pathsOf(project.folder).resolve(
                         project.folder,
                         designFolderOf(found.design, isSharedDesign(found.design, project.content.shared ?? []))
                     ),
@@ -377,7 +378,10 @@ export class ProjectIndex {
         const hidden = this.hiddenAgents.get(id);
         const project = hidden === undefined ? undefined : this.projects.get(hidden.projectId);
 
-        return this.designOf(id)?.folder ?? (project === undefined || hidden?.design === undefined ? null : resolve(project.folder, hidden.design));
+        return (
+            this.designOf(id)?.folder ??
+            (project === undefined || hidden?.design === undefined ? null : pathsOf(project.folder).resolve(project.folder, hidden.design))
+        );
     }
 
     locate(id: string): IndexedPlace | null {

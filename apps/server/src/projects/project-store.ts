@@ -50,6 +50,7 @@ import {
 import { bestEffort } from '../best-effort.ts';
 import { ClientSinks } from '../client-sinks.ts';
 import type { MachineHome } from '../disk/machine-home.ts';
+import { pathsOf } from '../disk/path-flavor.ts';
 import { hostFs, type ProjectFs } from '../disk/project-fs.ts';
 import { insideWorktreeRoot, LocationNotReady, locationKey, type InsideLocation, type ProjectFsSource } from '../environments/location.ts';
 import { errorText } from '../error-text.ts';
@@ -270,8 +271,6 @@ interface OpenProject {
     overlayFields: string[];
     // The views that live in the shared file, which is what a save has to be told to change.
     shared: string[];
-    // The file system it was opened on, which stays its own until it is let go of.
-    fs: ProjectFs;
     watcher: DirectoryWatcher | null;
     cancelSettle: (() => void) | null;
     // The burst that is settling touched an icon file, so the folder has to be read again.
@@ -410,11 +409,36 @@ export class ProjectStore {
         this.summaries.useFiles(files);
         files.onReadyChange((key) => {
             for (const entry of this.registry.cached()) {
-                if (entry.location != null && locationKey(entry.location) === key) {
-                    this.publish(entry);
+                if (entry.location == null || locationKey(entry.location) !== key) {
+                    continue;
+                }
+                this.publish(entry);
+                if (files.readyAt(entry.location)) {
+                    void bestEffort(`Reading project ${entry.projectId} again`, this.readAgain(entry));
                 }
             }
             void this.watchFolders();
+        });
+    }
+
+    /*
+     * An instance that turned ready has a new file guest, and the watchers of the one before it are deaf. So a project
+     * open here is watched anew and what changed meanwhile taken in, and one that is not is indexed, as `warmIndex`
+     * could not while nothing reached inside.
+     */
+    private async readAgain(entry: RegistryEntry): Promise<void> {
+        await this.locked(entry.projectId, async () => {
+            const state = this.open.get(entry.projectId);
+            if (state === undefined) {
+                await this.warm(entry);
+                return;
+            }
+            const path = this.documentPath(state.entry);
+            this.stopWatching(state);
+            this.startWatching(state, path);
+            state.iconTouched = true;
+            await this.reload(state, path);
+            await Promise.all(this.links.viewFiles().map((files) => files.watchAgain(entry.projectId)));
         });
     }
 
@@ -658,17 +682,14 @@ export class ProjectStore {
     }
 
     /*
-     * Whether this client has the project at `folder` on screen, inside an environment or not. The scratch project holds
-     * the folders of the chats that belong to no project, so a caller that writes into a project's files turns
-     * `refuseScratch` on.
+     * Whether this client has the project on screen, by its id: a folder on the machine and one inside an environment, or
+     * in two instances, may have the same path. The scratch project holds the folders of the chats that belong to no
+     * project, so a caller that writes into a project's files turns `refuseScratch` on.
      */
-    async holdsFolder(clientId: string, folder: string, options: { refuseScratch?: boolean } = {}): Promise<boolean> {
-        if (options.refuseScratch === true && folder === this.scratchFolder) {
-            return false;
-        }
+    holdsProject(clientId: string, projectId: string, options: { refuseScratch?: boolean } = {}): boolean {
+        const entry = this.registry.cached().find((candidate) => candidate.projectId === projectId);
 
-        const held = new Set(this.holds.projectsOf(clientId));
-        return (await this.registry.load()).some((entry) => held.has(entry.projectId) && entry.folder === folder);
+        return entry !== undefined && this.holds.has(clientId, projectId) && !(options.refuseScratch === true && entry.folder === this.scratchFolder);
     }
 
     /* What closing would do, for the confirmation that asks before it. */
@@ -974,7 +995,6 @@ export class ProjectStore {
             lastText: text,
             overlayFields: loaded.overlayFields,
             shared: loaded.shared,
-            fs,
             watcher: null,
             cancelSettle: null,
             iconTouched: false,
@@ -1086,10 +1106,11 @@ export class ProjectStore {
         const document: ProjectDocument = { version: PROJECT_VERSION, rev: state.rev + 1, ...portable, shared: ids };
         const sidesBefore: ViewSides = { views: before, shared: sharedBefore };
         const sidesAfter: ViewSides = { views: document.views, shared: ids };
-        await this.refuseTakenDesignFolders(state.fs, state.entry.folder, sidesBefore, sidesAfter);
+        const fs = this.fsOfEntry(state.entry);
+        await this.refuseTakenDesignFolders(fs, state.entry.folder, sidesBefore, sidesAfter);
         const path = this.documentPath(state.entry);
         // A person's save is the one place a view changes sides, so its image follows it before the files say it moved.
-        const placed = await placeViewIcons(path, sidesBefore, sidesAfter, toShared, state.fs);
+        const placed = await placeViewIcons(path, sidesBefore, sidesAfter, toShared, fs);
         const boundBefore = { ...this.remote.nodesOf(projectId) };
         const placedBefore = { ...this.placed.nodesOf(projectId) };
         const alive = idsOf(content);
@@ -1099,12 +1120,12 @@ export class ProjectStore {
             // A document that names a node before its binding exists would let a client start it here.
             await this.remote.bind(projectId, machinesOf(content), alive);
             await this.placed.bind(projectId, placementsOf(content), alive);
-            written = await this.writeFiles(state.fs, path, portable, ids, document.rev, moved, state.overlayFields);
+            written = await this.writeFiles(fs, path, portable, ids, document.rev, moved, state.overlayFields);
         } catch (error) {
-            await this.unplaceAfterFailedWrite(state.fs, projectId, path, placed);
+            await this.unplaceAfterFailedWrite(fs, projectId, path, placed);
 
-            // An interrupted write may still land, and its document names the nodes this save bound.
-            if (!(await existsIn(state.fs, pendingWritePathOf(path)))) {
+            // An interrupted write names the nodes this save bound.
+            if (!(await this.mayStillLand(fs, path))) {
                 await this.remote.restore(projectId, boundBefore);
                 await this.placed.restore(projectId, placedBefore);
             }
@@ -1113,8 +1134,8 @@ export class ProjectStore {
         }
 
         remember(state, written, document.rev, ids, document.views);
-        await this.letGoViewIcons(state.fs, projectId, path, sidesBefore, sidesAfter);
-        await this.followDesigns(state.fs, projectId, state.entry.folder, sidesBefore, sidesAfter);
+        await this.letGoViewIcons(fs, projectId, path, sidesBefore, sidesAfter);
+        await this.followDesigns(fs, projectId, state.entry.folder, sidesBefore, sidesAfter);
         await this.remote.prune(projectId, alive);
         await this.placed.prune(projectId, alive);
         /* Not the sender: its screen is already ahead of this document, and taking it in would undo a
@@ -1574,7 +1595,7 @@ export class ProjectStore {
             toShared
         ).catch(async (error: unknown) => {
             // An upload that did not land takes its new file away, unless an interrupted write may still name it.
-            if (made !== null && !(await existsIn(fs, pendingWritePathOf(path)))) {
+            if (made !== null && !(await this.mayStillLand(fs, path))) {
                 await removeViewIcon(path, made.side, made.variant, fs);
             }
             throw error;
@@ -1614,8 +1635,13 @@ export class ProjectStore {
     }
 
     /* A write that failed takes the image files it placed away, unless an interrupted write may still land and name them. */
+    /* Whether an interrupted write is still there to recover; a file system that cannot say counts as one that holds it. */
+    private mayStillLand(fs: ProjectFs, path: string): Promise<boolean> {
+        return existsIn(fs, pendingWritePathOf(path)).catch(() => true);
+    }
+
     private async unplaceAfterFailedWrite(fs: ProjectFs, projectId: string, path: string, placed: readonly PlacedViewIcon[]): Promise<void> {
-        if (placed.length === 0 || (await existsIn(fs, pendingWritePathOf(path)))) {
+        if (placed.length === 0 || (await this.mayStillLand(fs, path))) {
             return;
         }
         await unplaceViewIcons(path, placed, fs).catch((e: unknown) =>
@@ -1674,9 +1700,15 @@ export class ProjectStore {
         }
         this.links.databases.closeProject(projectId);
         this.links.templates.closeProject(projectId);
-        state.watcher?.close();
-        state.cancelSettle?.();
+        this.stopWatching(state);
         this.open.delete(projectId);
+    }
+
+    private stopWatching(state: OpenProject): void {
+        state.watcher?.close();
+        state.watcher = null;
+        state.cancelSettle?.();
+        state.cancelSettle = null;
     }
 
     /*
@@ -1850,7 +1882,7 @@ export class ProjectStore {
         await removeFile(fs, gitignorePathOf(path));
         await removeFile(fs, path);
         // An icon or a file a person put in `.ruimte` keeps it, and the removal of a folder that is not empty says so by failing.
-        await bestEffort('rmdir', onMachine(fs) ? rmdir(dirname(path)) : fs.delete(dirname(path)));
+        await bestEffort('rmdir', onMachine(fs) ? rmdir(dirname(path)) : fs.delete(fs.path.dirname(path)));
     }
 
     /*
@@ -1862,28 +1894,28 @@ export class ProjectStore {
     async warmIndex(): Promise<void> {
         await this.hiddenAgents.load();
         const entries = await this.registry.load();
-        await Promise.all(
-            entries.map(async (entry) => {
-                // A project in an environment that is not ready is indexed once it opens.
-                const fs = this.fsOrNull(entry);
-                const text = fs === null ? null : await textIn(fs, this.documentPath(entry)).catch(() => null);
-                if (text === null) {
-                    return;
-                }
-                const parsed = parseSharedFile(text);
+        await Promise.all(entries.map((entry) => this.warm(entry)));
+    }
 
-                if (parsed.kind !== 'ok' || this.index.has(entry.projectId)) {
-                    return;
-                }
+    private async warm(entry: RegistryEntry): Promise<void> {
+        // A project in an environment that is not ready is indexed once it is (`readAgain`).
+        const fs = this.fsOrNull(entry);
+        const text = fs === null ? null : await textIn(fs, this.documentPath(entry)).catch(() => null);
+        if (text === null) {
+            return;
+        }
+        const parsed = parseSharedFile(text);
 
-                try {
-                    const loaded = await this.loadFiles(this.documentPath(entry), entry, parsed.document, true);
-                    await this.indexRead(entry, documentOf(loaded.content, loaded.rev, loaded.shared));
-                } catch (e) {
-                    console.warn(`Project ${entry.projectId} was skipped at start:`, errorText(e));
-                }
-            })
-        );
+        if (parsed.kind !== 'ok' || this.index.has(entry.projectId)) {
+            return;
+        }
+
+        try {
+            const loaded = await this.loadFiles(this.documentPath(entry), entry, parsed.document, true);
+            await this.indexRead(entry, documentOf(loaded.content, loaded.rev, loaded.shared));
+        } catch (e) {
+            console.warn(`Project ${entry.projectId} was skipped at start:`, errorText(e));
+        }
     }
 
     /* The daemon is going down: it lets go of every project without closing any of them. */
@@ -1968,9 +2000,9 @@ export class ProjectStore {
 
     private startWatching(state: OpenProject, path: string): void {
         try {
-            const seams = watchSeamsOf(state.fs, this.seams);
+            const seams = watchSeamsOf(this.fsOfEntry(state.entry), this.seams);
             // The directory, not the file: an atomic rename replaces the inode a file watcher would hold.
-            state.watcher = seams.watch(dirname(path), { recursive: false }, (_event, filename) => {
+            state.watcher = seams.watch(pathsOf(path).dirname(path), { recursive: false }, (_event, filename) => {
                 if (filename && filename !== PROJECT_FILE && !isIconFile(filename)) {
                     return;
                 }
@@ -2002,7 +2034,7 @@ export class ProjectStore {
             this.publish(state.entry);
         }
         // A checkout can take the file away for a moment; the event that follows its return reads it.
-        const text = await textIn(state.fs, path);
+        const text = await textIn(this.fsOfEntry(state.entry), path);
         if (text === null || text === state.lastText) {
             return;
         }
@@ -2028,7 +2060,7 @@ export class ProjectStore {
         if (await this.recover(state.entry)) {
             throw new ProjectError('rev-conflict', `The interrupted save was recovered; the canvas is now at rev ${state.rev}`);
         }
-        const text = await textIn(state.fs, path);
+        const text = await textIn(this.fsOfEntry(state.entry), path);
         // A file that is gone has nothing in it to lose, and the save puts it back.
         if (text === null) {
             return;
@@ -2049,10 +2081,11 @@ export class ProjectStore {
      * rev from disk and would otherwise hand a different document out under the same number.
      */
     private async takeOutsideEdit(state: OpenProject, path: string, text: string, read: SharedFileRead): Promise<void> {
+        const fs = this.fsOfEntry(state.entry);
         const loaded = await this.loadFiles(path, state.entry, read);
         const rev = state.rev + 1;
-        const privateFile = splitContent(loaded.content, loaded.shared, rev, loaded.overlayFields, await keptOverlayOf(path, state.fs)).private;
-        await writePrivateFile(privatePathOf(path), privateFile, state.fs);
+        const privateFile = splitContent(loaded.content, loaded.shared, rev, loaded.overlayFields, await keptOverlayOf(path, fs)).private;
+        await writePrivateFile(privatePathOf(path), privateFile, fs);
         const document = documentOf(loaded.content, rev, loaded.shared);
         remember(state, text, rev, loaded.shared, document.views, loaded.overlayFields);
         state.entry = { ...state.entry, name: document.name, color: document.color, icon: document.icon ?? null };
