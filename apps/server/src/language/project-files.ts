@@ -1,14 +1,18 @@
 import { readFile } from 'node:fs/promises';
-import type { WatchSeams } from '@adecore/agents';
+import { basename, dirname, join, relative } from 'node:path';
+import { SYSTEM_WATCH, type WatchSeams } from '@adecore/agents';
 import { fileExists } from '@adecore/utils/fs';
 import { LANGUAGE_ERROR_CODES } from '@ruimte/contracts';
-import { ProjectFsError } from '../disk/fs-error.ts';
+import { bestEffort } from '../best-effort.ts';
+import { orUnseen, ProjectFsError } from '../disk/fs-error.ts';
+import { directoryWatcherOf } from '../disk/fs-watcher.ts';
+import { readInsideOnly } from '../disk/inside-path.ts';
 import { isDirectory } from '../disk/is-directory.ts';
 import { refuseStartInside, startRefusal } from '../disk/machine-start.ts';
-import type { ProjectFs } from '../disk/project-fs.ts';
+import { readAll, type ProjectFs } from '../disk/project-fs.ts';
 import { realOfNearest } from '../disk/real-path.ts';
 import { errorText } from '../error-text.ts';
-import type { StatPath } from './file-watch.ts';
+import { statPath, type StatPath } from './file-watch.ts';
 import type { InsideHome, LanguageInside } from './inside.ts';
 import { LanguageError } from './language-error.ts';
 
@@ -23,6 +27,8 @@ export interface FileWatching {
     platform?: NodeJS.Platform;
     seams?: WatchSeams;
     stat?: StatPath;
+    /* Whether a directory lies apart from every tree the platform watches in one call, so it takes a watch of its own. */
+    apart?(directory: string): boolean;
 }
 
 /* The files of a project as its language servers need them, wherever the servers run. Every path is as this machine writes it. */
@@ -106,8 +112,9 @@ export class MachineFiles implements ProjectFiles {
         return path;
     }
 
-    shows(_path: string): boolean {
-        return true;
+    // A path that exists only inside an environment is no file of a project that runs here.
+    shows(path: string): boolean {
+        return readInsideOnly(path) === null;
     }
 
     async agentWorktrees(folder: string): Promise<AgentWorktrees | null> {
@@ -119,9 +126,14 @@ export class MachineFiles implements ProjectFiles {
     }
 }
 
+/* The most of a file that exists only inside that is read as text, such as one an edit plans against. */
+const INSIDE_TEXT_MAX = 16 * 1024 * 1024;
+
 /*
  * The files of a project that is linked to an environment. Its folder is this machine's, so its files are read, watched and
- * judged here; its servers and its git run inside, so nothing about them is asked of the machine.
+ * judged here; its servers and its git run inside, so nothing about them is asked of the machine. A worktree may exist only
+ * inside: each path says so itself (`readInsideOnly`), and goes through the project's file system there. While that is not
+ * ready, such a path cannot be asked about, which is never the same as nothing being there.
  */
 export class LinkedFiles extends MachineFiles {
     private readonly inside: LanguageInside;
@@ -151,6 +163,58 @@ export class LinkedFiles extends MachineFiles {
             return null;
         } catch (error) {
             return errorText(error);
+        }
+    }
+
+    override async read(path: string): Promise<string | null> {
+        if (readInsideOnly(path) === null) {
+            return await super.read(path);
+        }
+
+        try {
+            return new TextDecoder().decode(await readAll(this.fs(), path, INSIDE_TEXT_MAX));
+        } catch {
+            return null;
+        }
+    }
+
+    override async exists(path: string): Promise<boolean> {
+        return readInsideOnly(path) === null ? await super.exists(path) : (await kindIn(this.fs(), path)) !== null;
+    }
+
+    override async isFolder(path: string): Promise<boolean> {
+        return readInsideOnly(path) === null ? await super.isFolder(path) : (await kindIn(this.fs(), path)) === 'directory';
+    }
+
+    override async real(path: string): Promise<string> {
+        if (readInsideOnly(path) === null) {
+            return await super.real(path);
+        }
+
+        const real = await orUnseen(this.fs().realpath(path));
+
+        return real ?? join(await this.real(dirname(path)), basename(path));
+    }
+
+    /*
+     * A path inside is judged as it is written and by where its links lead there. One that cannot be judged counts as another
+     * machine's work, since the link that would tell may be what hides it.
+     */
+    override async untrusted(path: string): Promise<boolean> {
+        const asWritten = await super.untrusted(path);
+
+        if (asWritten || readInsideOnly(path) === null) {
+            return asWritten;
+        }
+        if (this.notReady() !== null) {
+            // Nothing starts now, and every open document is judged again once it is ready.
+            return false;
+        }
+
+        try {
+            return await super.untrusted(await this.real(path));
+        } catch {
+            return true;
         }
     }
 
@@ -185,4 +249,46 @@ export class LinkedFiles extends MachineFiles {
 
         return found === null ? null : { main: `${this.home.key}:${found.main}`, paths: found.paths };
     }
+
+    /* The machine watches its own folders; a folder that exists only inside is watched there. */
+    override watching(): FileWatching {
+        const here = super.watching();
+        const seams = here.seams ?? SYSTEM_WATCH;
+        const stat = here.stat ?? statPath;
+
+        return {
+            ...here,
+            apart: (directory) => readInsideOnly(directory) !== null,
+            stat: async (path) => (readInsideOnly(path) === null ? await stat(path) : await kindIn(this.fs(), path)),
+            seams: {
+                schedule: seams.schedule,
+                watch: (directory, options, listener) =>
+                    readInsideOnly(directory) === null ? seams.watch(directory, options, listener) : watchInside(this.fs(), directory, listener)
+            }
+        };
+    }
+}
+
+/* What stands at a path inside, or null for nothing; a file system that cannot say so rejects. */
+async function kindIn(fs: ProjectFs, path: string): Promise<'file' | 'directory' | null> {
+    const stat = await orUnseen(fs.stat(path));
+
+    return stat === null ? null : stat.kind === 'directory' ? 'directory' : 'file';
+}
+
+/* One directory inside, watched in the shape the machine's watch has. A burst too large to name its files counts as a change of each that is there. */
+function watchInside(fs: ProjectFs, directory: string, listener: Parameters<WatchSeams['watch']>[2]): ReturnType<WatchSeams['watch']> {
+    return directoryWatcherOf(fs, directory, { recursive: false }, (burst) => {
+        if (burst.kind === 'overflow') {
+            void bestEffort(
+                'name the files of a folder inside that changed all at once',
+                fs.names(directory).then((entries) => entries.forEach(({ name }) => listener('change', name)))
+            );
+
+            return;
+        }
+        for (const { path, kind } of burst.changes) {
+            listener(kind === 'changed' ? 'change' : 'rename', relative(directory, path));
+        }
+    });
 }

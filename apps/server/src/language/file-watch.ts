@@ -13,9 +13,10 @@ export interface FileChange {
     type: 1 | 2 | 3;
 }
 
+/* What stands at a path, null for nothing. A rejection says it could not be asked, and the path is left out. */
 export type StatPath = (path: string) => Promise<'file' | 'directory' | null>;
 
-async function statPath(path: string): Promise<'file' | 'directory' | null> {
+export async function statPath(path: string): Promise<'file' | 'directory' | null> {
     try {
         return (await lstat(path)).isDirectory() ? 'directory' : 'file';
     } catch {
@@ -31,6 +32,8 @@ interface ProjectFileWatcherOptions {
     platform?: NodeJS.Platform;
     seams?: WatchSeams;
     stat?: StatPath;
+    /* Whether a directory lies apart from every tree the platform watches in one call, so it takes a watch of its own. */
+    apart?(directory: string): boolean;
 }
 
 /*
@@ -68,7 +71,7 @@ export class ProjectFileWatcher {
         this.reopened.clear();
         this.watchDirectory(this.options.folder);
 
-        if (!this.recursive) {
+        if (!this.recursive || this.options.apart?.(directory) === true) {
             this.watchDirectory(directory);
         }
     }
@@ -150,9 +153,9 @@ export class ProjectFileWatcher {
 
             await Promise.all(
                 batch.map(async ([path, renamed]) => {
-                    const found = await this.stat(path);
+                    const found = await this.stat(path).catch(() => 'unknown' as const);
 
-                    if (found === 'directory') {
+                    if (found === 'directory' || found === 'unknown') {
                         return;
                     }
 

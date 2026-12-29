@@ -50,7 +50,7 @@ One module holds the question, `disk/machine-start.ts` (`startRefusal`, `refuseS
 
 The question reads files and starts nothing. While no project is bound it costs nothing. `refuseStartInside` answers with the real folder it judged, and the program starts in that one, never in the path as asked. The reason names the folder that can be written, which may be one of another project.
 
-A program that already runs when a project is bound was started before anything inside could write there. `Environments.onInsideGrew` says that a project was bound or an environment shows a folder more, for whoever keeps a program that goes on reading the folder; the language servers stop on it.
+A program that already runs when a project is bound was started before anything inside could write there. `Environments.onInsideGrew` says that a project was bound or an environment shows a folder more, for whoever keeps a program that goes on reading the folder; the language servers that run here stop on it, those of a project that is not bound on the same folder too.
 
 | What | In such a folder |
 | --- | --- |
@@ -69,7 +69,7 @@ A program that already runs when a project is bound was started before anything 
 | Matching a checkout with one on another machine (`git.identity`) | that path misses as `timed-out`, the others answer |
 | Fork of a chat | works in the same folder; a worktree or the files of a turn are not offered, and asking for one is refused |
 | Move of a chat or its work to another machine | the part that needs git is refused with the reason |
-| Language servers | do not start, and show the reason as their failure; one that ran when the project was bound, or when its environment came to show the folder, is stopped with the reason |
+| Language servers | those of a bound project run inside (`language/CLAUDE.md`); those of a project that is not bound do not start, and show the reason as their failure; one that ran here when the folder came to be shown is stopped |
 | Command of a routine | every run asks, and fails with the reason; one under way when the project was bound runs to its end |
 | Launch before or after an agent in a worktree | refused, since the worktree needs git |
 | One-shot CLIs: commit message, conflict help, titles, an extension's `agents.run` and `agents.stream` | start in the empty folder `$RUIMTE_HOME/oneshot` |
