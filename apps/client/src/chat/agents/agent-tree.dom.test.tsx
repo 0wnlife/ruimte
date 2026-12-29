@@ -119,6 +119,8 @@ afterEach(async () => {
     await page.unmount();
     stopTasks();
     workspace.close();
+    // Files share a process, and an open task left here has a later file's chat `lead` read as delegating.
+    useTasks.setState({ byEndpoint: {} });
 });
 
 describe('the sub-agents of a chat', () => {
