@@ -2,7 +2,9 @@ import { afterAll, expect, test } from 'bun:test';
 import { chmod, lstat, mkdir, mkdtemp, readdir, readFile, rm, stat, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { bootArgs, exportScript, hooksInput, PREPARE_SCRIPT, preparedOf, stdinLine, WRITE_HOOKS_SCRIPT } from './boot.ts';
+import { spawnChatProcess } from '@adecore/agents/chat';
+import { bootArgs, exportScript, hooksInput, integrationArgs, PREPARE_SCRIPT, preparedOf, stdinLine, WRITE_HOOKS_SCRIPT } from './boot.ts';
+import { InsideRunner } from './inside-runner.ts';
 
 // The boot script is the one piece every environment runs, so a real `sh` runs it here, as `exec` would inside.
 const folder = await mkdtemp(join(tmpdir(), 'ruimte-boot-'));
@@ -38,6 +40,17 @@ test.skipIf(process.platform === 'win32')('a terminal reads its variables from a
 
     expect(await new Response(child.stdout).text()).toBe('from a file');
     expect(await Bun.file(envFile).exists()).toBe(false);
+});
+
+test.skipIf(process.platform === 'win32')('a shell integration that is inside already is found again, whatever is sent along', async () => {
+    const runner = new InsideRunner(spawnChatProcess, { PATH: process.env.PATH ?? '/usr/bin:/bin', HOME: join(folder, 'integration-home') });
+    const box = { title: 'Box', pipe: ['env'], joinsArguments: false };
+    // More than a pipe holds, so a script that ends without reading it fails the write every time.
+    const { argv, input } = integrationArgs({ files: { 'bash/hook': 'x'.repeat(1024 * 1024) }, setup: '' });
+    const first = await runner.run(box, argv, input);
+
+    expect(await runner.run(box, argv, input)).toBe(first);
+    expect(await readdir(first)).toEqual(['bash']);
 });
 
 test.skipIf(process.platform === 'win32')('a folder that is not there ends it with the reason', async () => {
