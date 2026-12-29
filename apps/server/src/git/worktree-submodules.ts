@@ -1,5 +1,6 @@
+import { gitNative, gitPaths } from './executor.ts';
 import { makeRepoFolder, removeRepoTree, repoFileExists, repoKind } from './repo-files.ts';
-import { git, GitError, gitNative, gitOrThrow, gitPaths, READ_ONLY_GIT, runGit } from './run.ts';
+import { git, GitError, gitOrThrow, READ_ONLY_GIT, runGit } from './run.ts';
 
 /*
  * Git may only clone and fetch over the local file protocol here, so a submodule commit the checkout it comes from

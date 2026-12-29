@@ -3,7 +3,7 @@ import { cp, mkdir, mkdtemp, realpath, rm, symlink, unlink, writeFile } from 'no
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { ChatInfo, GitStatus } from '@ruimte/contracts';
-import { fileChange } from '../git/diff.ts';
+import { fileChange } from '../git/machine.ts';
 import { gitIn, initRepo } from '../git/test-repo.ts';
 import { ruimteUiSources, type UiSourceHosts } from './ui-sources.ts';
 

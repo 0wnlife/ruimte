@@ -5,8 +5,9 @@ import { join } from 'node:path';
 import { AgentLineageStore, TaskStore } from '@adecore/agents/coordination';
 import { BYTES_CHUNK_MAX, isCanvasView, type PeerTaskStartPayload, type ProjectCanvasView, type ProjectContent } from '@ruimte/contracts';
 import { MachineHome } from '../../disk/machine-home.ts';
-import { BundleStore, makeBundle } from '../../git/bundles.ts';
+import { BundleStore } from '../../git/bundles.ts';
 import { Checkpoints } from '../../git/checkpoints.ts';
+import { machineService, makeBundle } from '../../git/machine.ts';
 import { gitIn, initRepo, NO_WORKTREE_AGENTS } from '../../git/test-repo.ts';
 import { Worktrees } from '../../git/worktrees.ts';
 import type { OutboxWork } from '../../outbox/outbox.ts';
@@ -58,11 +59,13 @@ beforeEach(async () => {
     bundlesForA = new BundleStore(homeB, A);
     const stores = new Map<string, BundleStore>([[A, bundlesForA]]);
     links = new PeerLinks(homeB);
-    worktreesB = new Worktrees(homeB, NO_WORKTREE_AGENTS, Date.now, () => null, {
-        branches: () => links.peerBranches(),
-        folders: () => links.worktreeFolders(),
-        untrust: (path, branch) => links.untrustFolder(path, branch)
-    });
+    worktreesB = machineService(
+        new Worktrees(homeB, NO_WORKTREE_AGENTS, Date.now, () => null, {
+            branches: () => links.peerBranches(),
+            folders: () => links.worktreeFolders(),
+            untrust: (path, branch) => links.untrustFolder(path, branch)
+        })
+    );
     await links.bind(A, 'Studio', PROJECT);
     peerTasks = new PeerTasks({
         links: {
@@ -98,7 +101,7 @@ beforeEach(async () => {
         installed: async () => ['claude'],
         providers: new ProviderRegistry(),
         exists: () => false,
-        git: () => ({ checkpoints: new Checkpoints(homeB, new MachineHome(homeB)), worktrees: worktreesB }),
+        git: () => ({ checkpoints: machineService(new Checkpoints(homeB, new MachineHome(homeB))), worktrees: worktreesB }),
         peerBundles: (machineId) => {
             const held = stores.get(machineId) ?? new BundleStore(homeB, machineId);
             stores.set(machineId, held);
@@ -119,7 +122,7 @@ afterEach(async () => {
 
 async function sendFromA(): Promise<{ bundleId: string; sha256: string }> {
     await writeFile(join(repoA, 'a.txt'), 'one, changed on A\n');
-    const checkpointsA = new Checkpoints(homeA, new MachineHome(homeA));
+    const checkpointsA = machineService(new Checkpoints(homeA, new MachineHome(homeA)));
     const storeA = new BundleStore(homeA);
     const made = await makeBundle(storeA, checkpointsA, { path: repoA, from: 'files', haves: [], name: 'Handoff' });
     const bytes = new Uint8Array(await Bun.file(storeA.pathOf(made.bundleId)).arrayBuffer());

@@ -1,9 +1,10 @@
-import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
+import { describe, expect } from 'bun:test';
 import { chmod, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { ProviderRegistry } from '../providers/registry.ts';
 import { ShortTextModels } from '../short-text/model.ts';
+import { afterAll, beforeAll, test } from '../testing/machine-test.ts';
 import { readCapabilities } from './capabilities.ts';
 import { suggestMessage } from './message.ts';
 import { resolveWithAgent } from './resolve-ai.ts';

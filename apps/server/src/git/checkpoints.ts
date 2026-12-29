@@ -1,15 +1,16 @@
 import { createHash } from 'node:crypto';
-import { mkdir, mkdtemp, rm } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { mkdir } from 'node:fs/promises';
 import { basename, join } from 'node:path';
 import { KeyedSerializer } from '@adecore/utils/async';
 import type { ChatCheckpointDiff } from '@ruimte/contracts';
 import { homeFolder } from '@ruimte/service/home';
 import type { MachineHome } from '../disk/machine-home.ts';
+import { withScratch } from '../disk/project-fs.ts';
 import { addAll } from './add-all.ts';
 import { diffTrees } from './diff.ts';
+import { currentGit, gitCacheKey, gitInside, gitPaths } from './executor.ts';
 import { copyRepoFile, gitPrinted, removeRepoFile, repoFileExists, repoKind } from './repo-files.ts';
-import { currentGit, git, GitError, gitInside, gitOrThrow, gitPaths, leavingOut, repositoryRoot, runGit, toplevel, verifyRev } from './run.ts';
+import { git, GitError, gitOrThrow, leavingOut, repositoryRoot, runGit, toplevel, verifyRev } from './run.ts';
 
 export interface CheckpointService {
     take(cwd: string): Promise<string | null>;
@@ -96,10 +97,8 @@ async function writeTree(top: string, index: string, leftOut: readonly string[])
         return await git(['write-tree'], top, { GIT_INDEX_FILE: index });
     }
 
-    const scratch = await scratchCopy(index);
-
-    try {
-        const env = { GIT_INDEX_FILE: scratch.index };
+    return await withScratch(currentGit().fs, async (scratch) => {
+        const env = { GIT_INDEX_FILE: gitPaths().join(scratch, 'index') };
 
         // Git writes no index for a checkout with nothing on disk to add.
         if (await repoFileExists(index)) {
@@ -117,28 +116,7 @@ async function writeTree(top: string, index: string, leftOut: readonly string[])
 
         // A partial clone lacks the files a sparse checkout keeps off the disk, and git would download each of them to check.
         return await git(['write-tree', '--missing-ok'], top, env);
-    } finally {
-        await scratch.remove();
-    }
-}
-
-/* The place of a throwaway copy of an index: a temporary folder of the machine, or inside an environment beside the index itself, where git there can reach it. */
-async function scratchCopy(index: string): Promise<{ index: string; remove(): Promise<void> }> {
-    if (gitInside()) {
-        const copy = `${index}.${crypto.randomUUID()}`;
-
-        return {
-            index: copy,
-            remove: async () => {
-                await removeRepoFile(copy);
-                await removeRepoFile(`${copy}.lock`);
-            }
-        };
-    }
-
-    const folder = await mkdtemp(join(tmpdir(), 'ruimte-checkpoint-'));
-
-    return { index: join(folder, 'index'), remove: () => rm(folder, { recursive: true, force: true }) };
+    });
 }
 
 function addEntries(top: string, env: Record<string, string>, entries: IndexEntries): Promise<boolean> {
@@ -278,7 +256,7 @@ export class Checkpoints implements CheckpointService {
             return null;
         }
         const leftOut = await this.leftOut(top);
-        return await queue.run(`${currentGit().fs.key}\0${index}`, async () => {
+        return await queue.run(gitCacheKey(index), async () => {
             const env = { GIT_INDEX_FILE: index };
             // Only this queue writes the index, so a lock here is one a stopped daemon left behind.
             await removeRepoFile(`${index}.lock`);

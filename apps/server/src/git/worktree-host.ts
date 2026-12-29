@@ -1,7 +1,9 @@
 import type { GitDiffResult, GitRepo, UncopiedFile, Worktree, WorktreeMergePayload, WorktreeMergeResult, WorktreeSet } from '@ruimte/contracts';
+import { orUnseen } from '../disk/fs-error.ts';
 import { diffCheckout } from './diff.ts';
+import { currentGit, gitInside, gitPaths, gitWithin, realOfGit } from './executor.ts';
 import type { MergeProposalAnswer, MergeProposalAsk, MergeProposals } from './merge-proposals.ts';
-import { GitError, gitInside, gitPaths, gitWithin, realOfGit } from './run.ts';
+import { GitError, whenGitFails } from './run.ts';
 import { mergeBaseWith } from './status.ts';
 import type { PlannedHooks, WorktreeMerge } from './worktree-merge.ts';
 import type { MadeWorktreeSet, WorktreeSets, WorktreeSetWant } from './worktree-sets.ts';
@@ -135,7 +137,7 @@ export function worktreeHost(
 /* What a tool that starts a node in a worktree reaches the machine's worktrees through. */
 export function checkoutHost(worktrees: Worktrees, sets: WorktreeSets): CheckoutHost {
     return {
-        paths: (folder) => madeWorktreePaths(worktrees, folder).catch(() => []),
+        paths: (folder) => madeWorktreePaths(worktrees, folder).catch(whenGitFails<string[]>([])),
         branches: (folder) => nullOutsideRepository(worktrees.branches(folder)),
         repos: (folder) => worktrees.repos(folder),
         checkoutOf: (folder) => nullOutsideRepository(worktrees.checkoutOf(folder)),
@@ -173,7 +175,7 @@ async function everyWorktree(worktrees: Worktrees, folder: string): Promise<Repo
     const found: RepoWorktree[] = [];
 
     for (const repo of repos) {
-        const checkout = await worktrees.checkoutOf(repo.path).catch(() => null);
+        const checkout = await nullOutsideRepository(worktrees.checkoutOf(repo.path));
 
         // A worktree a person made inside the project folder is listed as a repository too, and is one of its main checkout's.
         if (checkout === null || mains.has(checkout.main)) {
@@ -187,6 +189,12 @@ async function everyWorktree(worktrees: Worktrees, folder: string): Promise<Repo
     return found;
 }
 
+async function insideWorktreeRoot(worktrees: Worktrees, folder: string): Promise<string | null> {
+    const main = await nullOutsideRepository(worktrees.mainOf(folder));
+
+    return main === null ? null : await realOfGit(worktrees.checkoutFolder(main));
+}
+
 /*
  * The worktrees git lists that sit under the machine's worktree folder or that the daemon made, the rule a
  * save follows (`fs/write.ts`). Git takes a worktree's path from `.git/worktrees/<id>/gitdir`, a plain file in
@@ -196,17 +204,14 @@ async function madeWorktreePaths(worktrees: Worktrees, folder: string): Promise<
     const [{ listed, made: registered }, root] = await Promise.all([
         worktrees.listedAndMade(folder),
         // Inside an environment the worktrees of a repository have a folder of their own there.
-        gitInside()
-            ? worktrees.mainOf(folder).then(
-                  (main) => realOfGit(worktrees.checkoutFolder(main)),
-                  () => null
-              )
-            : realOfGit(worktrees.root)
+        gitInside() ? insideWorktreeRoot(worktrees, folder) : realOfGit(worktrees.root)
     ]);
-    const made = new Set(await Promise.all(registered.map(realOfGit)));
+    // A worktree in a folder the environment does not show is no reason to hide the others.
+    const seen = (path: string): Promise<string | null> => orUnseen(currentGit().fs.realpath(path));
+    const made = new Set(await Promise.all(registered.map(seen)));
     const kept = await Promise.all(
         listed.map(async (path) => {
-            const real = await realOfGit(path);
+            const real = await seen(path);
 
             return real !== null && ((root !== null && gitWithin(root, real)) || made.has(real)) ? path : null;
         })

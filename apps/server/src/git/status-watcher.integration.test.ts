@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test';
+import { describe, expect, spyOn } from 'bun:test';
 import { mkdir, mkdtemp, realpath, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -8,6 +8,7 @@ import type { GitChangedEvent, GitStatusEvent } from '@ruimte/contracts';
 import { MAX_CHANGED_PATHS } from '../disk/shared-watch.ts';
 import { SharedWatch } from '../disk/shared-watch.ts';
 import { FolderWatcher } from '../fs/watch.ts';
+import { afterEach, beforeEach, test } from '../testing/machine-test.ts';
 import { RepositoryRoots } from './repository-roots.ts';
 import { GitStatusWatcher } from './status-watcher.ts';
 import { forgetBase, readStatusAt } from './status.ts';

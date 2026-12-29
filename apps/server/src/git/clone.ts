@@ -66,7 +66,6 @@ export async function cloneRepository(options: CloneOptions): Promise<GitCloneRe
     const result = await (options.run ?? streamCommand)('git', ['clone', '--progress', '--', url, basename(path)], parent, {
         onLine: (line) => onProgress('fetch', line),
         onSpawn: (kill) => job.hold(kill),
-        group: true,
         ...(env === undefined ? {} : { env })
     });
     const output = `${result.stdout}${result.stderr}`.trim();

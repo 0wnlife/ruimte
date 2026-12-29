@@ -1,7 +1,8 @@
 import { cliExecutable, defaultAccountEnv, type ChatProvider } from '@adecore/agents/providers';
 import type { AgentKind } from '@ruimte/contracts';
 import type { ProviderRegistry } from '../providers/registry.ts';
-import { GitError, streamWithTimeout, type GitResult } from './run.ts';
+import { type GitResult } from './executor.ts';
+import { GitError, streamWithTimeout } from './run.ts';
 
 /* What a run asks of its CLI beyond an answer to the prompt. */
 export interface OneShotNeeds {

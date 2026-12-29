@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { join, resolve } from 'node:path';
+import machinePaths, { join, resolve } from 'node:path';
 import type { GitStatus } from '@ruimte/contracts';
 import { movesStatus, statusRefs } from './checkout-paths.ts';
 import type { GitDirs } from './run.ts';
@@ -60,7 +60,7 @@ describe('movesStatus', () => {
         ['an object', at('objects', 'ab', 'cdef')],
         ['a lock', at('refs', 'heads', 'main.lock')]
     ])('the main checkout leaves %s alone: %s', (_what, path) => {
-        expect(movesStatus(path, main, mainRefs)).toBe(false);
+        expect(movesStatus(path, main, mainRefs, machinePaths)).toBe(false);
     });
 
     test.each([
@@ -76,7 +76,7 @@ describe('movesStatus', () => {
         ['the excludes', at('info', 'exclude')],
         ['the git folder itself', common]
     ])('the main checkout reads again for %s: %s', (_what, path) => {
-        expect(movesStatus(path, main, mainRefs)).toBe(true);
+        expect(movesStatus(path, main, mainRefs, machinePaths)).toBe(true);
     });
 
     test.each([
@@ -87,7 +87,7 @@ describe('movesStatus', () => {
         ['another worktree', at('worktrees', 'other', 'index')],
         ['its own reflog', at('worktrees', 'feature', 'logs', 'HEAD')]
     ])('a linked checkout leaves %s alone: %s', (_what, path) => {
-        expect(movesStatus(path, linked, featureRefs)).toBe(false);
+        expect(movesStatus(path, linked, featureRefs, machinePaths)).toBe(false);
     });
 
     test.each([
@@ -100,11 +100,11 @@ describe('movesStatus', () => {
         ['the packed refs', at('packed-refs')],
         ['the config', at('config')]
     ])('a linked checkout reads again for %s: %s', (_what, path) => {
-        expect(movesStatus(path, linked, featureRefs)).toBe(true);
+        expect(movesStatus(path, linked, featureRefs, machinePaths)).toBe(true);
     });
 
     test('every ref counts while no status named them yet, and everything while the git folders are unknown', () => {
-        expect(movesStatus(at('refs', 'heads', 'other'), main, null)).toBe(true);
-        expect(movesStatus(at('worktrees', 'other', 'HEAD'), null, mainRefs)).toBe(true);
+        expect(movesStatus(at('refs', 'heads', 'other'), main, null, machinePaths)).toBe(true);
+        expect(movesStatus(at('worktrees', 'other', 'HEAD'), null, mainRefs, machinePaths)).toBe(true);
     });
 });

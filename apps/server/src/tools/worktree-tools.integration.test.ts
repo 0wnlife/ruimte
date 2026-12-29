@@ -6,6 +6,7 @@ import { fileExists } from '@adecore/utils/fs';
 import type { ChatTurnItem, RuntimeMode } from '@ruimte/contracts';
 import { MachineHome } from '../disk/machine-home.ts';
 import { Checkpoints } from '../git/checkpoints.ts';
+import { machineService } from '../git/machine.ts';
 import { gitIn, initRepo, repoTemplate, type RepoTemplate, NO_WORKTREE_AGENTS } from '../git/test-repo.ts';
 import { Worktrees } from '../git/worktrees.ts';
 import { projectOverlays } from '../projects/overlays.ts';
@@ -51,8 +52,8 @@ beforeEach(async () => {
         home,
         store,
         clock: new ManualClock(),
-        checkpoints: new Checkpoints(home, new MachineHome(home)),
-        worktrees: new Worktrees(home, NO_WORKTREE_AGENTS)
+        checkpoints: machineService(new Checkpoints(home, new MachineHome(home))),
+        worktrees: machineService(new Worktrees(home, NO_WORKTREE_AGENTS))
     });
 });
 
@@ -121,7 +122,7 @@ test('a worktree an agent tool makes is written down with the branch and commit 
     const lines = await invokeTool(daemon, 'chat-lead', 'agent_start', { cli: 'claude', worktree: true, title: 'Lexer' });
     const nodeId = lines[0]!.split('\t')[0]!;
 
-    const worktrees = new Worktrees(join(root, 'home'), NO_WORKTREE_AGENTS);
+    const worktrees = machineService(new Worktrees(join(root, 'home'), NO_WORKTREE_AGENTS));
     const listed = await worktrees.list(folder);
     expect(listed).toHaveLength(1);
     expect(listed[0]).toMatchObject({ branch: 'lexer', from: { branch: 'feature', commit: featureHead }, projectId, nodeId });

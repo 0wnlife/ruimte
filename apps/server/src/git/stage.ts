@@ -1,8 +1,9 @@
 import type { GitDiscardResult } from '@ruimte/contracts';
 import { conflictedFiles } from './conflict.ts';
 import { stagedRenames } from './diff.ts';
+import { gitPaths } from './executor.ts';
 import { repoKind } from './repo-files.ts';
-import { git, GitError, gitOrThrow, gitPaths, toplevel, verifyRev } from './run.ts';
+import { git, GitError, gitOrThrow, toplevel, verifyRev } from './run.ts';
 
 // Paths come from a status of ours, so they mean themselves and never a glob git would expand.
 function literal(paths: readonly string[]): string[] {

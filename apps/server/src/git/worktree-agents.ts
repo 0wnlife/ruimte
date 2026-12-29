@@ -1,18 +1,27 @@
-import { isWithin } from '@adecore/utils/path';
 import type { ChatInfo, GitRepo, SessionInfo } from '@ruimte/contracts';
+import { storedPlace } from '../disk/fs-place.ts';
 import { withinLimit } from '../timers.ts';
+import { currentGit, gitWithin, realOfGit } from './executor.ts';
 import { cachedRepos } from './repo-cache.ts';
-import { realOfGit } from './run.ts';
+import { GitError } from './run.ts';
 import type { WorktreeAgent, WorktreeAgents } from './worktree-merge.ts';
+
+/* Where the folder an agent works in is found inside an environment; `elsewhere` when nothing there shows it. */
+export type InsideFolder = { kind: 'at'; path: string } | { kind: 'elsewhere' } | { kind: 'unknown' };
 
 interface WorktreeAgentSources {
     chats(): readonly ChatInfo[];
     sessions(): readonly SessionInfo[];
+    /* The folder of an agent, which is a path on the machine, as an environment (`storedPlace`) has it. */
+    folderInside(environment: string, folder: string): InsideFolder;
     /* Stops a node the way a person stopping it does, ending the agents it opened as well. */
     stopNode(nodeId: string, reason: string): Promise<void>;
 }
 
+type AgentLists = Pick<WorktreeAgentSources, 'chats' | 'sessions' | 'folderInside'>;
+
 interface FoundAgent extends WorktreeAgent {
+    /* On the machine. */
     cwd: string;
     /* In a turn that waits for the person's answer. A finished turn reads as idle, so this one goes on where it was. */
     waiting: boolean;
@@ -24,7 +33,7 @@ const STOP_REASON = 'the worktree this agent worked in was merged or removed';
 const LOOKUP_LIMIT_MS = 3_000;
 
 /* Every chat and terminal. A chat is in a turn while it has one, a terminal while the hooks of its live agent say it runs. */
-function everyAgent({ chats, sessions }: Pick<WorktreeAgentSources, 'chats' | 'sessions'>): FoundAgent[] {
+function everyAgent({ chats, sessions }: AgentLists): FoundAgent[] {
     return [
         ...chats().map((chat) => ({
             nodeId: chat.chatId,
@@ -43,6 +52,13 @@ function everyAgent({ chats, sessions }: Pick<WorktreeAgentSources, 'chats' | 's
     ];
 }
 
+/* The folder of an agent in the place git runs in, which the paths it is held against are in too. */
+function folderHere(sources: AgentLists, cwd: string): InsideFolder {
+    const environment = storedPlace(currentGit().fs.place);
+
+    return environment === null ? { kind: 'at', path: cwd } : sources.folderInside(environment, cwd);
+}
+
 /*
  * The chats and terminals working in a worktree, as the daemon sees them: every one whose folder is
  * inside it, and the node the worktree was made for wherever its folder is now.
@@ -51,7 +67,19 @@ export function worktreeAgents(sources: WorktreeAgentSources): WorktreeAgents {
     return {
         in(path, nodeId) {
             return everyAgent(sources)
-                .filter((agent) => agent.nodeId === nodeId || isWithin(path, agent.cwd))
+                .filter((agent) => {
+                    if (agent.nodeId === nodeId) {
+                        return true;
+                    }
+
+                    const folder = folderHere(sources, agent.cwd);
+
+                    if (folder.kind === 'unknown' && agent.live) {
+                        throw new GitError('agent-working', `Ruimte cannot tell whether an agent that runs works in ${path}. Stop the agents first.`);
+                    }
+
+                    return folder.kind === 'at' && gitWithin(path, folder.path);
+                })
                 .map((agent) => ({ nodeId: agent.nodeId, working: agent.working, live: agent.live }));
         },
         stop: (nodeId) => sources.stopNode(nodeId, STOP_REASON)
@@ -64,7 +92,7 @@ export function worktreeAgents(sources: WorktreeAgentSources): WorktreeAgents {
  * worktree or a repository nested in a checkout does not count for the checkout around it.
  */
 export async function agentsWorkingIn(
-    sources: Pick<WorktreeAgentSources, 'chats' | 'sessions'>,
+    sources: AgentLists,
     checkouts: readonly string[],
     reposOf: (folder: string) => Promise<{ repos: readonly Pick<GitRepo, 'path'>[] }> = cachedRepos,
     realOf: (path: string) => Promise<string | null> = realOfGit
@@ -83,7 +111,13 @@ export async function agentsWorkingIn(
         sameSpelling(checkouts),
         ...working.map(async (agent) => {
             try {
-                const { repos } = await withinLimit(reposOf(agent.cwd), LOOKUP_LIMIT_MS, () => new Error(`Reading ${agent.cwd} takes too long.`));
+                const folder = folderHere(sources, agent.cwd);
+
+                if (folder.kind !== 'at') {
+                    return new Set<string>();
+                }
+
+                const { repos } = await withinLimit(reposOf(folder.path), LOOKUP_LIMIT_MS, () => new Error(`Reading ${agent.cwd} takes too long.`));
 
                 return await sameSpelling(repos.map((repo) => repo.path));
             } catch {

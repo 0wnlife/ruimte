@@ -1,6 +1,7 @@
-import { beforeEach, describe, expect, test } from 'bun:test';
+import { describe, expect } from 'bun:test';
 import { access, mkdir, readFile, symlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { beforeEach, test } from '../testing/machine-test.ts';
 import { compareBranches, compareCommits, readSnapshot } from './compare.ts';
 import { gitIn, initRepo, repoPerTest } from './test-repo.ts';
 

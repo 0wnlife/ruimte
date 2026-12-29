@@ -1,4 +1,5 @@
-import { gitNative, gitPaths, gitWithin, placeKey, READ_TIMEOUT_MS, realOfGit, runGit } from './run.ts';
+import { gitNative, gitPaths, gitWithin, gitCacheKey, realOfGit } from './executor.ts';
+import { READ_TIMEOUT_MS, runGit } from './run.ts';
 
 function relativeIgnorePath(path: string, cwd: string): string {
     const { isAbsolute, relative, sep } = gitPaths();
@@ -107,7 +108,7 @@ export function ignoredPaths(paths: readonly string[], cwd: string): Promise<Set
         return Promise.resolve(new Set());
     }
     // One batch per checkout on each file system: the same path on the machine and inside an environment are two checkouts.
-    const key = placeKey(cwd);
+    const key = gitCacheKey(cwd);
     let batch = waiting.get(key);
     if (batch === undefined) {
         const asked = new Set<string>();

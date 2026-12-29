@@ -1,4 +1,5 @@
-import { describe, expect, test } from 'bun:test';
+import { describe, expect } from 'bun:test';
+import { test } from '../testing/machine-test.ts';
 import { parseLog } from './log.ts';
 import { nativePath } from './native-path.ts';
 import { parseWorktreeList } from './refs.ts';

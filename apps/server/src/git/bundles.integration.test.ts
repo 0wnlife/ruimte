@@ -1,9 +1,10 @@
-import { afterAll, afterEach, beforeAll, beforeEach, expect, setDefaultTimeout, test } from 'bun:test';
+import { expect, setDefaultTimeout } from 'bun:test';
 import { chmod, mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { BYTES_CHUNK_MAX } from '@ruimte/contracts';
 import { sha256Of } from '../disk/hash.ts';
 import { MachineHome } from '../disk/machine-home.ts';
+import { afterAll, afterEach, beforeAll, beforeEach, test } from '../testing/machine-test.ts';
 import { BundleStore, fetchBundle, makeBundle } from './bundles.ts';
 import { Checkpoints } from './checkpoints.ts';
 import { listRefs } from './refs.ts';

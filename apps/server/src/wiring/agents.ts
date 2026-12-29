@@ -23,9 +23,7 @@ import type { MachineHome } from '../disk/machine-home.ts';
 import type { EndpointIdentity } from '../endpoint-id.ts';
 import type { Environments } from '../environments/environments.ts';
 import type { Checkpoints } from '../git/checkpoints.ts';
-import { fileChange } from '../git/diff.ts';
-import { readLog } from '../git/log.ts';
-import { worktreePlaceOf } from '../git/worktree-place.ts';
+import { machineService, fileChange, readLog, worktreePlaceOf } from '../git/machine.ts';
 import { NodeLifecycle } from '../node-lifecycle.ts';
 import { OutboxStore } from '../outbox/outbox.ts';
 import { agentChatOpening } from '../outbox/start-agent.ts';
@@ -322,7 +320,7 @@ export async function wireAgents({
         observers: seams.observers
     });
     const attachments = new AttachmentStore(config.home);
-    const checkpoints = seams.git.checkpoints(config.home, machineHome);
+    const checkpoints = machineService(seams.git.checkpoints(config.home, machineHome));
     const plans = new PlanStore(config.home, { now: () => clock.now() });
     const bookmarks = new BookmarkStore(config.home);
     const visuals = new VisualStore(config.home, attachments);
@@ -418,7 +416,7 @@ export async function wireAgents({
                     return [];
                 }
 
-                const set = git.worktrees.sets.holdingKnown(cwd);
+                const set = machineService(git.worktrees.sets).holdingKnown(cwd);
 
                 return grantedFolders(
                     git.addedFolders.of(place.projectId),

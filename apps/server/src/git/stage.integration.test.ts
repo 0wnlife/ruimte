@@ -1,7 +1,8 @@
-import { beforeEach, describe, expect, test } from 'bun:test';
+import { describe, expect } from 'bun:test';
 import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { fileExists } from '@adecore/utils/fs';
+import { beforeEach, test } from '../testing/machine-test.ts';
 import { discardPaths, stagePaths, unstagePaths } from './stage.ts';
 import { forgetBase, readStatusAt } from './status.ts';
 import { conflictOver, gitIn, initRepo, repoPerTest } from './test-repo.ts';

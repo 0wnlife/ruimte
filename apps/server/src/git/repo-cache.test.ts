@@ -1,6 +1,7 @@
-import { beforeEach, describe, expect, test } from 'bun:test';
+import { describe, expect } from 'bun:test';
 import { join, resolve } from 'node:path';
 import type { GitReposResult } from '@ruimte/contracts';
+import { beforeEach, test } from '../testing/machine-test.ts';
 import { REPO_CACHE_TTL_MS, RepoListCache } from './repo-cache.ts';
 
 const folder = resolve('/work/apps');

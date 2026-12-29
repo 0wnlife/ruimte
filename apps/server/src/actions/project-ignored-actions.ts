@@ -1,6 +1,6 @@
 import { ToolRefusal } from '@adecore/agents/context';
 import type { ActionHandlers } from '@ruimte/actions';
-import { listIgnoredFiles } from '../git/ignored.ts';
+import { listIgnoredFiles } from '../git/machine.ts';
 import { GitError } from '../git/run.ts';
 import type { ServerActionContext } from './context.ts';
 

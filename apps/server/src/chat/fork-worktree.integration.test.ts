@@ -7,6 +7,7 @@ import { ManualClock } from '@adecore/agents/testing';
 import type { ChatTurnItem, ProjectCanvasView } from '@ruimte/contracts';
 import { MachineHome } from '../disk/machine-home.ts';
 import { Checkpoints } from '../git/checkpoints.ts';
+import { machineService } from '../git/machine.ts';
 import { gitIn, initRepo, repoTemplate, type RepoTemplate, NO_WORKTREE_AGENTS } from '../git/test-repo.ts';
 import { Worktrees } from '../git/worktrees.ts';
 import { projectOverlays } from '../projects/overlays.ts';
@@ -44,8 +45,8 @@ beforeEach(async () => {
         home,
         store,
         clock: new ManualClock(),
-        checkpoints: new Checkpoints(home, new MachineHome(home)),
-        worktrees: new Worktrees(home, NO_WORKTREE_AGENTS)
+        checkpoints: machineService(new Checkpoints(home, new MachineHome(home))),
+        worktrees: machineService(new Worktrees(home, NO_WORKTREE_AGENTS))
     });
 });
 
@@ -112,7 +113,7 @@ test('a fork after turn 1 in a worktree holds the files after turn 1, with the i
     const canvas = (await store.read(projectId)).views[0] as ProjectCanvasView;
     expect(canvas.nodes.find((node) => node.id === nodeId)).toMatchObject({ cwd: path });
     expect(existsSync(join(daemon.chats.claudeProjectsDir, claudeProjectSlug(path), `${info.agentSessionId}.jsonl`))).toBe(true);
-    const register = await new Worktrees(home, NO_WORKTREE_AGENTS).registerOf(folder).read();
+    const register = await machineService(new Worktrees(home, NO_WORKTREE_AGENTS)).registerOf(folder).read();
     expect(register.get(path)).toMatchObject({ madeBy: 'fork', nodeId, projectId, branch: 'lexer-fork' });
 });
 

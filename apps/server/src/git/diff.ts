@@ -1,6 +1,3 @@
-import { copyFile, mkdtemp, rm } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
 import { missingSides, patchFits } from '@adecore/merge';
 import {
     applyUnifiedDiff,
@@ -14,28 +11,15 @@ import {
     type WorktreeSize
 } from '@ruimte/contracts';
 import { bestEffort } from '../best-effort.ts';
-import { readAll } from '../disk/project-fs.ts';
+import { isHidden, orAbsent, orUnseen, ProjectFsError } from '../disk/fs-error.ts';
+import { isBelow } from '../disk/paths.ts';
+import { readAll, withScratch } from '../disk/project-fs.ts';
 import { addAll } from './add-all.ts';
 import { GIT } from './bare-repository.ts';
+import { currentGit, gitPaths, gitWithin } from './executor.ts';
 import { readCommit } from './log.ts';
-import { copyRepoFile, gitPrinted, removeRepoFile } from './repo-files.ts';
-import {
-    currentGit,
-    git,
-    gitDirsOf,
-    gitInside,
-    gitPaths,
-    gitWithin,
-    leavingOut,
-    pinCommit,
-    runGit,
-    runGitBytes,
-    toplevel,
-    verifyRev,
-    GitError,
-    LEAVE_NOTHING_OUT,
-    type LeftOut
-} from './run.ts';
+import { copyRepoFile } from './repo-files.ts';
+import { git, gitDirsOf, leavingOut, pinCommit, runGit, runGitBytes, toplevel, verifyRev, GitError, LEAVE_NOTHING_OUT, type LeftOut } from './run.ts';
 import { collectSinglePatch, collectTreePatches } from './tree-patches.ts';
 
 interface DiffCaps {
@@ -230,40 +214,55 @@ async function readTreePatches(
     fileLimit: number,
     totalLimit: number
 ): Promise<Array<string | null> | null> {
+    const args = [
+        'diff',
+        ...PATCH_ARGS,
+        ...TREE_ARGS,
+        // Git config may change these prefixes, including making a content line look like a file header.
+        '--line-prefix=',
+        '--output-indicator-new=+',
+        '--output-indicator-old=-',
+        '--output-indicator-context= ',
+        from,
+        to,
+        '--',
+        ...files.map((file) => `:(literal)${file.path}`)
+    ];
+    const collect = (stdout: ReadableStream<Uint8Array>): Promise<Array<string | null> | null> =>
+        files.length === 1
+            ? collectSinglePatch(stdout, Math.min(fileLimit, totalLimit)).then((patch) => [patch])
+            : collectTreePatches(stdout, files.length, fileLimit, totalLimit);
+
+    // Read as it comes, since a patch past the caps is dropped and may be far larger than what is kept.
+    const output = new TransformStream<Uint8Array, Uint8Array>();
+    const writer = output.writable.getWriter();
+    const collected = collect(output.readable).catch(() => null);
+    let code: number;
+
+    // A reader that had enough closes the stream, and what comes after that is nobody's.
+    writer.closed.catch(() => undefined);
     try {
-        const args = [
-            'diff',
-            ...PATCH_ARGS,
-            ...TREE_ARGS,
-            // Git config may change these prefixes, including making a content line look like a file header.
-            '--line-prefix=',
-            '--output-indicator-new=+',
-            '--output-indicator-old=-',
-            '--output-indicator-context= ',
-            from,
-            to,
-            '--',
-            ...files.map((file) => `:(literal)${file.path}`)
-        ];
-        const collect = (stdout: ReadableStream<Uint8Array>): Promise<Array<string | null> | null> =>
-            files.length === 1
-                ? collectSinglePatch(stdout, Math.min(fileLimit, totalLimit)).then((patch) => [patch])
-                : collectTreePatches(stdout, files.length, fileLimit, totalLimit);
-
-        if (gitInside()) {
-            // Inside an environment the output comes back whole, and is read the same way after.
-            const result = await runGitBytes(args, top);
-
-            return result.code === 0 ? await collect(new Blob([result.stdout as Uint8Array<ArrayBuffer>]).stream()).catch(() => null) : null;
+        ({ code } = await currentGit().fs.run([...GIT, ...args], {
+            cwd: top,
+            timeoutMs: null,
+            stdout: { maxBytes: null, past: 'stop' },
+            stderr: { maxBytes: 0, past: 'discard' },
+            onOutput: (chunk) => void writer.write(chunk).catch(() => undefined)
+        }));
+    } catch (error) {
+        // More paths than the system lets one command name; the caller asks for them one at a time.
+        if (error instanceof ProjectFsError && error.code === 'not-started') {
+            return null;
         }
 
-        const child = Bun.spawn([...GIT, ...args], { cwd: top, stdin: 'ignore', stdout: 'pipe', stderr: 'ignore' });
-        const [patches, code] = await Promise.all([collect(child.stdout).catch(() => null), child.exited]);
-
-        return code === 0 ? patches : null;
-    } catch {
-        return null;
+        throw error;
+    } finally {
+        void writer.close().catch(() => undefined);
     }
+
+    const patches = await collected;
+
+    return code === 0 ? patches : null;
 }
 
 export interface DiffOptions {
@@ -386,14 +385,27 @@ async function insideCheckout(top: string, path: string): Promise<boolean> {
     }
     let folder = paths.dirname(paths.join(root, path));
     for (;;) {
-        try {
-            return gitWithin(root, await fs.realpath(folder));
-        } catch {
-            if (folder === root) {
-                return false;
-            }
-            folder = paths.dirname(folder);
+        const real = await realOrOutside(folder);
+        if (real !== null) {
+            return real !== 'outside' && gitWithin(root, real);
         }
+        if (folder === root) {
+            return false;
+        }
+        folder = paths.dirname(folder);
+    }
+}
+
+/* Where a folder leads; null when it is not there, and 'outside' when an environment does not share where it leads. */
+async function realOrOutside(folder: string): Promise<string | 'outside' | null> {
+    try {
+        return await orAbsent(currentGit().fs.realpath(folder));
+    } catch (error) {
+        if (isHidden(error)) {
+            return 'outside';
+        }
+
+        throw error;
     }
 }
 
@@ -437,21 +449,29 @@ async function cappedPatch(top: string, path: string, args: string[]): Promise<G
  * folder, is never read; a symlink itself is its target's name to git, not a text.
  */
 async function readWorktree(top: string, path: string): Promise<string | null> {
+    const { fs } = currentGit();
+    const root = await fs.realpath(top);
+    const file = fs.path.join(root, path);
+    const real = await orUnseen(fs.realpath(file));
+
+    if (real === null || !isBelow(fs.path, root, real)) {
+        return null;
+    }
+
+    const stat = await orAbsent(fs.lstat(file));
+
+    if (stat?.kind !== 'file' || stat.size > MAX_SIDE_BYTES) {
+        return null;
+    }
+
+    const bytes = await orUnseen(readAll(fs, file, MAX_SIDE_BYTES));
+
+    return bytes === null || bytes.includes(0) ? null : decoded(bytes);
+}
+
+function decoded(bytes: Uint8Array): string | null {
     try {
-        const fs = currentGit().fs;
-        const paths = gitPaths();
-        const root = await fs.realpath(top);
-        const file = paths.join(root, path);
-        const inside = paths.relative(root, await fs.realpath(file));
-        if (inside === '' || inside === '..' || inside.startsWith(`..${paths.sep}`) || paths.isAbsolute(inside)) {
-            return null;
-        }
-        const stat = await fs.lstat(file);
-        if (stat.kind !== 'file' || stat.size > MAX_SIDE_BYTES) {
-            return null;
-        }
-        const bytes = await readAll(fs, file, MAX_SIDE_BYTES);
-        return bytes.includes(0) ? null : KEEP_BOM.decode(bytes);
+        return KEEP_BOM.decode(bytes);
     } catch {
         return null;
     }
@@ -614,13 +634,13 @@ function filesResult(diff: ChatCheckpointDiff | null): GitDiffResult {
 export async function diffCheckout(cwd: string, from: string | null, leftOut: LeftOut = LEAVE_NOTHING_OUT): Promise<GitDiffResult> {
     const top = await toplevel(cwd);
     const paths = await leftOut(top);
-    const scratch = await scratchIndex(top);
-    try {
-        const index = scratch.index;
+
+    return await withScratch(currentGit().fs, async (scratch) => {
+        const index = gitPaths().join(scratch, 'index');
         const dirs = await gitDirsOf(top);
         if (dirs !== null) {
             // A checkout without an index yet starts from an empty one, and git then hashes every file.
-            await bestEffort('copyFile', scratch.copy(gitPaths().join(dirs.own, 'index')));
+            await bestEffort('copyFile', copyRepoFile(gitPaths().join(dirs.own, 'index'), index));
         }
         const env = { GIT_INDEX_FILE: index };
         if (!(await addAll(top, env, paths))) {
@@ -633,36 +653,5 @@ export async function diffCheckout(cwd: string, from: string | null, leftOut: Le
         const start = from ?? (await verifyRev('HEAD', top));
         // The copied index may already hold a tracked file of the home, so the diff leaves it out as well.
         return filesResult(await diffTrees(top, start || EMPTY_TREE, tree, '', PANEL_CAPS, paths));
-    } finally {
-        await scratch.remove();
-    }
-}
-
-/*
- * A throwaway index beside the machine's temporary files, or inside an environment beside the checkout's own
- * git files, where git there can reach it: the machine's temporary folder is not there.
- */
-async function scratchIndex(top: string): Promise<{ index: string; copy(from: string): Promise<void>; remove(): Promise<void> }> {
-    if (gitInside()) {
-        const printed = (await git(['rev-parse', '--git-path', `ruimte-diff-${crypto.randomUUID()}.index`], top))?.trim();
-        if (!printed) {
-            throw new GitError('git-failed', `Could not read the working tree of ${top}.`);
-        }
-        const index = gitPrinted(top, printed);
-        return {
-            index,
-            copy: (from) => copyRepoFile(from, index),
-            remove: async () => {
-                await removeRepoFile(index);
-                await removeRepoFile(`${index}.lock`);
-            }
-        };
-    }
-    const scratch = await mkdtemp(join(tmpdir(), 'ruimte-diff-'));
-    const index = join(scratch, 'index');
-    return {
-        index,
-        copy: (from) => copyFile(from, index),
-        remove: () => rm(scratch, { recursive: true, force: true })
-    };
+    });
 }

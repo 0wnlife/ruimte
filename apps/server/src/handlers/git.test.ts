@@ -28,6 +28,17 @@ test('git.suggestMessage asks the machine text model with the request hint, so a
     expect(replies[0]).toMatchObject({ ok: false, error: { code: 'git-failed', message: expect.stringContaining('Codex') } });
 });
 
+test('no git request falls back to the machine while the environment of its checkout is not ready', async () => {
+    const dispatcher = new Dispatcher();
+    gitArea(gitDepsWith({ placeOf: async () => ({ kind: 'not-ready', reason: 'The environment is still starting.' }) })).handlers?.(dispatcher);
+    const replies: ServerFrame[] = [];
+    const client = { id: 'phone', closed: false, send: (frame: ServerFrame) => replies.push(frame) };
+
+    await dispatcher.handle(client, JSON.stringify({ id: 'repos', type: 'git.repos', payload: { folder: '/work' } }));
+
+    expect(replies).toEqual([{ id: 'repos', ok: false, error: { code: 'not-ready', message: 'The environment is still starting.' } }]);
+});
+
 test('a status git does not finish in time is answered with why, before the client gives up on the request', async () => {
     jest.useFakeTimers();
 
