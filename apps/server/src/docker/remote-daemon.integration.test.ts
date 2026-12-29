@@ -14,6 +14,7 @@ import {
     type FsBrowseResult,
     type FsListResult,
     type GitStatus,
+    type ProjectCloseResult,
     type ProjectListResult,
     type ProjectOpenResult,
     type ProjectSaveResult,
@@ -669,6 +670,9 @@ describe.skipIf(!ENABLED)('the daemon in the Linux container', () => {
             const again = await other.request<ProjectOpenResult>('project.open', { projectId });
             expect(again.summary.closedAt).toBeNull();
             expect((await client.request<ProjectListResult>('project.list', {})).projects.find((row) => row.projectId === projectId)?.closedAt).toBeNull();
+            /* Closed here and not left to the socket: the machine drops a closed socket's holds only once it
+               notices, and a hold left over would keep the next test's close from ending anything. */
+            await other.request('project.close', { projectId });
         } finally {
             other.close();
         }
@@ -703,7 +707,8 @@ describe.skipIf(!ENABLED)('the daemon in the Linux container', () => {
         await client.request<SessionInfo>('session.create', { sessionId: onCanvas, cwd: '/work/beacon', cols: 80, rows: 24 });
         await client.request<SessionInfo>('session.create', { sessionId: loose, cwd: '/work/beacon', cols: 80, rows: 24 });
 
-        await client.request('project.close', { projectId });
+        const closed = await client.request<ProjectCloseResult>('project.close', { projectId });
+        expect(closed.otherClients).toBe(0);
         const kept = await client.request<{ sessions: SessionInfo[] }>('session.list', {});
         expect(kept.sessions.some((session) => session.sessionId === onCanvas)).toBe(false);
         // A session no node of the project stands for is nobody's to end here.
