@@ -1,5 +1,6 @@
 import { tmpdir } from 'node:os';
 import { copyOut, DEVICE_FILE_PREFIX, type CopiedOut } from '../disk/copy-out.ts';
+import { readInsideOnly } from '../disk/inside-path.ts';
 import type { ProjectFs } from '../disk/project-fs.ts';
 import { DeviceError } from './device-error.ts';
 
@@ -9,6 +10,25 @@ export type { CopiedOut } from '../disk/copy-out.ts';
 export const DEVICE_COPY_MAX_BYTES = 2 * 1024 * 1024 * 1024;
 // An app bundle has many files, but never this many.
 export const DEVICE_COPY_MAX_ENTRIES = 20_000;
+
+/*
+ * The copy a device of this machine reads instead of a file in a folder that a process inside can write. By its path here
+ * that process could put a link in its place between the check and the read, to any file of the person. `refuse` rejects a
+ * path of the machine no device may be handed.
+ */
+export async function copySharedForDevice(
+    { fs, path }: { fs: ProjectFs; path: string },
+    refuse: (path: string) => Promise<void>,
+    temp?: string
+): Promise<CopiedOut> {
+    const real = await fs.realpath(path);
+
+    if (readInsideOnly(real) === null) {
+        await refuse(real);
+    }
+
+    return await copyOutForDevice(fs, real, temp);
+}
 
 /*
  * Copies a file or an app bundle from inside an environment to a folder of its own in the machine's temporary folder,

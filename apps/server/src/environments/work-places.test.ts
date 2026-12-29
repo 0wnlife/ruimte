@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
-import { mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, realpath, rm, symlink, writeFile } from 'node:fs/promises';
 import { Socket } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -139,6 +139,7 @@ describe('the work of a project', () => {
         expect(whereOf(unreadable.work.now('other'))).toContain('cannot be read');
         expect(unreadable.work.holds(projectKey('other'))).toBe(true);
         expect(whereOf(await unreadable.work.at(other))).toContain('cannot be read');
+        await expect(unreadable.work.sharedAt(join(other, 'app.apk'))).rejects.toMatchObject({ code: 'not-ready' });
         unreadable.dispose();
     });
 
@@ -372,5 +373,49 @@ describe('a folder a request names without its project', () => {
 
         expect(whereOf(await environments.work.at(root))).toBe('mounted');
         expect(whereOf(await environments.work.at(other))).toBe('mounted');
+    });
+});
+
+describe.skipIf(process.platform === 'win32')('a file a process inside can put a link in the place of', () => {
+    test('is read through the project whose environment has it, however the path gets there', async () => {
+        await environments.bind('app', ENVIRONMENT);
+        await symlink(join(app, 'build'), join(root, 'builds'));
+        await symlink(join(root, 'secret.png'), join(app, 'swapped.png'));
+
+        // The link in the project is taken as it is written: where it leads by now is the environment's word.
+        for (const [path, known] of [
+            [join(app, 'build', 'app.apk'), join(app, 'build', 'app.apk')],
+            [join(root, 'builds', 'app.apk'), join(app, 'build', 'app.apk')],
+            [join(app, 'swapped.png'), join(app, 'swapped.png')],
+            [join(root, 'trees', 'fix', 'a.png'), join(root, 'trees', 'fix', 'a.png')]
+        ] as const) {
+            const shared = await environments.work.sharedAt(path);
+
+            expect(shared?.path).toBe(known);
+            expect(shared?.fs.place).toMatchObject({ kind: 'mounted', id: projectKey('app') });
+        }
+        expect(await environments.work.sharedAt(join(other, 'app.apk'))).toBeNull();
+    });
+
+    test('is found by its real path when the environment was given its folder through a link', async () => {
+        await symlink(app, join(root, 'alias'));
+        const aliased = makeEnvironments(() => join(root, 'alias'));
+
+        try {
+            await aliased.bind('app', ENVIRONMENT);
+
+            expect((await aliased.work.sharedAt(join(app, 'app.apk')))?.path).toBe(join(app, 'app.apk'));
+            expect((await aliased.work.sharedAt(join(root, 'alias', 'app.apk')))?.fs.toProgram(join(app, 'app.apk'))).toBe('/workspace/app.apk');
+        } finally {
+            aliased.dispose();
+        }
+    });
+
+    test('is not read from this machine while the environment is not ready', async () => {
+        state.value = 'stopped';
+        await environments.bind('app', ENVIRONMENT);
+
+        await expect(environments.work.sharedAt(join(app, 'app.apk'))).rejects.toMatchObject({ code: 'not-ready' });
+        expect(await environments.work.sharedAt(join(other, 'app.apk'))).toBeNull();
     });
 });

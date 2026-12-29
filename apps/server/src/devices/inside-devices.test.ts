@@ -175,7 +175,12 @@ describe('the device tooling inside an environment', () => {
         };
         const inside = insideDevices(() => [placeOn(fs)]);
         const judged: string[] = [];
-        const manager = new DeviceManager([], undefined, async (path) => void judged.push(path), inside);
+        const manager = new DeviceManager(
+            [],
+            undefined,
+            { refuse: async (path) => void judged.push(path), copy: () => Promise.reject(new Error('a device inside reads the file itself')) },
+            inside
+        );
         const [device] = await manager.list();
 
         await manager.action({

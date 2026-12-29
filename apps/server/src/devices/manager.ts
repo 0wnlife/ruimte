@@ -20,11 +20,12 @@ import {
     type LiveStreamFrame
 } from '@ruimte/contracts';
 import { LiveSinks, type LiveEvent, type LiveSink } from '../client-sinks.ts';
+import type { CopiedOut } from '../disk/copy-out.ts';
 import { readInsideOnly } from '../disk/inside-path.ts';
 import { FrameFanout, streamKeyOf } from '../streams/frame-fanout.ts';
 import { LiveStreamHub, type LiveFrameSource } from '../streams/live-stream.ts';
 import { DeviceError, deviceErrorOf } from './device-error.ts';
-import { actionPaths } from './device-paths.ts';
+import { actionPaths, mapActionPaths } from './device-paths.ts';
 import type { DeviceTree } from './device-tree.ts';
 
 /* How long `device_start` waits for a device to finish starting, well within the MCP request's own limit. */
@@ -145,6 +146,19 @@ export const NOTHING_INSIDE: InsideBackends = {
     closeAll: () => undefined
 };
 
+/* The rules for the paths a device is handed (`actionPaths`). */
+export interface HandedPaths {
+    /* Rejects a path a device may not be handed, such as the machine's own state. */
+    refuse(path: string): Promise<void>;
+    /*
+     * What a device of this machine reads instead of a file a process inside an environment can put another in the place of;
+     * null for a path no such process has a say in, which the device reads itself.
+     */
+    copy(path: string): Promise<CopiedOut | null>;
+}
+
+const ANY_PATH: HandedPaths = { refuse: async () => undefined, copy: async () => null };
+
 interface DeviceSession {
     clients: Set<string>;
     /* The daemon's own holders, each a viewer of the stream, since input only reaches a running source. */
@@ -169,21 +183,17 @@ export class DeviceManager {
     private readonly sinks = new LiveSinks();
     private readonly frames: FrameFanout;
 
-    private readonly refusePath: (path: string) => Promise<void>;
+    private readonly paths: HandedPaths;
+    /* The picture or video a simulator's camera shows, which its helper goes on reading. */
+    private readonly cameraCopies = new Map<string, CopiedOut>();
 
-    /* `refusePath` rejects a path a device may not be handed, such as the machine's own state. */
-    constructor(
-        backends: DeviceBackend[],
-        streams = new LiveStreamHub(),
-        refusePath: (path: string) => Promise<void> = async () => undefined,
-        inside: InsideBackends = NOTHING_INSIDE
-    ) {
+    constructor(backends: DeviceBackend[], streams = new LiveStreamHub(), paths: HandedPaths = ANY_PATH, inside: InsideBackends = NOTHING_INSIDE) {
         this.backends = new Map(backends.map((backend) => [backend.id, backend]));
         this.inside = inside;
         inside.onGone((backendIds) => this.destroyOf(backendIds));
         this.streams = streams;
         this.frames = new FrameFanout(streams, this.sinks);
-        this.refusePath = refusePath;
+        this.paths = paths;
     }
 
     subscribe(clientId: string, sink: LiveSink): () => void {
@@ -256,7 +266,9 @@ export class DeviceManager {
         }
         this.destroy(sessionKey(backendId, deviceId));
         backend.closeTree?.(deviceId);
-        return backend.shutdown(deviceId);
+        const info = await backend.shutdown(deviceId);
+        await this.keepForCamera(sessionKey(backendId, deviceId), null);
+        return info;
     }
 
     async detail(backendId: string, platform: DevicePlatform, deviceId: string): Promise<DeviceSettings> {
@@ -289,7 +301,49 @@ export class DeviceManager {
             this.destroy(sessionKey(action.backendId, action.deviceId));
             backend.closeTree?.(action.deviceId);
         }
-        return backend.action(action.deviceId, action, this.sessions.get(sessionKey(action.backendId, action.deviceId))?.source ?? null);
+        const act = (handed: DeviceAction): Promise<DeviceSettings> =>
+            backend.action!(action.deviceId, handed, this.sessions.get(sessionKey(action.backendId, action.deviceId))?.source ?? null);
+
+        return this.backends.has(backend.id) ? await this.withCopies(action, act) : await act(action);
+    }
+
+    /* The action with a copy in the place of every path that something else could stand at by the time the device reads it. */
+    private async withCopies(action: DeviceAction, act: (handed: DeviceAction) => Promise<DeviceSettings>): Promise<DeviceSettings> {
+        const copies = new Map<string, CopiedOut>();
+
+        try {
+            for (const path of actionPaths(action)) {
+                const copy = copies.has(path) ? null : await this.paths.copy(path);
+
+                if (copy !== null) {
+                    copies.set(path, copy);
+                }
+            }
+
+            const settings = await act(mapActionPaths(action, (path) => copies.get(path)?.path ?? path));
+
+            if (action.action === 'erase') {
+                await this.keepForCamera(sessionKey(action.backendId, action.deviceId), null);
+            }
+            if (action.action === 'setCamera') {
+                await this.keepForCamera(sessionKey(action.backendId, action.deviceId), action.path === undefined ? null : (copies.get(action.path) ?? null));
+                copies.clear();
+            }
+
+            return settings;
+        } finally {
+            await Promise.all([...copies.values()].map((copy) => copy.remove()));
+        }
+    }
+
+    private async keepForCamera(key: string, copy: CopiedOut | null): Promise<void> {
+        const shown = this.cameraCopies.get(key);
+
+        this.cameraCopies.delete(key);
+        if (copy !== null) {
+            this.cameraCopies.set(key, copy);
+        }
+        await shown?.remove();
     }
 
     async open(
@@ -541,6 +595,9 @@ export class DeviceManager {
         for (const backend of this.backends.values()) {
             backend.closeAll?.();
         }
+        for (const key of [...this.cameraCopies.keys()]) {
+            void this.keepForCamera(key, null);
+        }
         this.inside.closeAll();
     }
 
@@ -556,7 +613,7 @@ export class DeviceManager {
             );
         }
         try {
-            await this.refusePath(path);
+            await this.paths.refuse(path);
         } catch (error) {
             throw new DeviceError('device-path-refused', error instanceof Error ? error.message : `${path} is not handed to a device`);
         }

@@ -1,10 +1,11 @@
 import { isWithin } from '@adecore/utils/path';
+import { ProjectFsError } from '../disk/fs-error.ts';
 import { hostFs } from '../disk/host-fs.ts';
 import { insideOwnerOf, readInsideOnly } from '../disk/inside-path.ts';
-import { startPlaceOf } from '../disk/machine-start.ts';
+import { entryInto, startPlaceOf } from '../disk/machine-start.ts';
 import { projectKey, projectOfKey, type PlaceKey } from '../disk/place-key.ts';
 import { MACHINE_REACH, type PortReach } from '../disk/port-reach.ts';
-import type { FsLookup } from '../disk/project-fs.ts';
+import { readyFs, type FsLookup, type ProjectFs } from '../disk/project-fs.ts';
 import { realOfNearest } from '../disk/real-path.ts';
 import type { BoundFiles, WorktreeRoot } from './bound-files.ts';
 
@@ -14,6 +15,12 @@ export interface WritingProject {
     // Its own folder, one of `folders`; null while the machine does not know it.
     own: string | null;
     folders: readonly string[];
+}
+
+/* A file or folder as the environment that can change it has it. */
+export interface SharedPath {
+    fs: ProjectFs;
+    path: string;
 }
 
 export interface WorkHost {
@@ -111,6 +118,29 @@ export class WorkPlaces {
         const projectId = place.kind === 'inside' ? this.projectWriting(place.written, await realOfNearest(path)) : null;
 
         return projectId === null ? { kind: 'not-ready', reason: place.refusal } : await this.of(projectId);
+    }
+
+    /*
+     * How to read what a path of this machine names when a process inside can put a link in its place at any moment: through the
+     * project whose environment has it, where such a link leads to nothing else of this machine. Null when no process inside has
+     * a say in where the path leads. Throws while that, or the environment, cannot be asked.
+     */
+    async sharedAt(path: string): Promise<SharedPath | null> {
+        if (this.host.unreadable !== null) {
+            throw new ProjectFsError('not-ready', this.host.unreadable);
+        }
+
+        const entry = await entryInto(
+            this.host.writing().flatMap(({ folders }) => folders),
+            path
+        );
+        const projectId = entry === null ? null : this.projectWriting(entry.folder, entry.path);
+
+        if (entry === null || projectId === null) {
+            return null;
+        }
+
+        return { fs: readyFs(await this.of(projectId)), path: entry.path };
     }
 
     /* Where the worktrees of a project go that exist only inside; none for one on the machine or whose environment is not ready. */

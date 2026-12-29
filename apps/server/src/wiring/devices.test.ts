@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { mkdir, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { DeviceReference } from '@ruimte/contracts';
 import type { ComputerUse } from '../computer/computer-use.ts';
@@ -13,7 +13,7 @@ import type { Environments } from '../environments/environments.ts';
 import { NodeLifecycle } from '../node-lifecycle.ts';
 import { tempHomes } from '../temp-home-test-helpers.ts';
 import { FakeProjectFs } from '../testing/fake-project-fs.ts';
-import { insideRefusal, readyInsidePlaces, wireDevices } from './devices.ts';
+import { devicePaths, insideRefusal, readyInsidePlaces, wireDevices } from './devices.ts';
 import type { DaemonRuntime } from './runtime.ts';
 import type { DaemonSeams } from './seams.ts';
 
@@ -103,6 +103,32 @@ async function wired(machine: ReturnType<typeof machineWith>, ownHome?: string) 
         machine
     ).devices;
 }
+
+describe('the paths a device of this machine is handed', () => {
+    test('are read from a copy where a process inside has a say, never the state of the machine, and as they are elsewhere', async () => {
+        const home = await newHome();
+        await mkdir(join(home, 'kept'), { recursive: true });
+        await writeFile(join(home, 'local.key'), 'KEY');
+        const guest = new FakeProjectFs().seed({ '/workspaces/web/app.apk': 'APK' });
+        const { fs } = workOn(guest, 'web', '/home/dev/web', '/workspaces/web');
+        const toState = workOn(new FakeProjectFs().seed({ '/state/local.key': 'KEY' }), 'web', home, '/state').fs;
+        const paths = devicePaths(
+            {
+                work: {
+                    sharedAt: async (path) => (path.startsWith('/home/dev/web/') ? { fs, path } : path.startsWith(home) ? { fs: toState, path } : null)
+                }
+            },
+            new MachineHome(home)
+        );
+
+        const copy = await paths.copy('/home/dev/web/app.apk');
+        expect(await readFile(copy!.path, 'utf8')).toBe('APK');
+        await copy!.remove();
+        expect(await paths.copy('/home/dev/own/app.apk')).toBeNull();
+        await expect(paths.copy(join(home, 'local.key'))).rejects.toMatchObject({ code: 'machine-state' });
+        await expect(paths.refuse(join(home, 'local.key'))).rejects.toMatchObject({ code: 'machine-state' });
+    });
+});
 
 describe('the places devices are looked for in', () => {
     test('are each there once, whatever the number of projects that run in them, and another container is another place', () => {

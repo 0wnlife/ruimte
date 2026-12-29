@@ -13,10 +13,11 @@ import { DeviceError } from '../devices/device-error.ts';
 import { DeviceWatch } from '../devices/device-watch.ts';
 import { createDeviceHelperLauncher } from '../devices/helper-source.ts';
 import { InsideDevices } from '../devices/inside-devices.ts';
+import { copySharedForDevice } from '../devices/inside-files.ts';
 import { pathInside, type InsideDevicePlace, type InsideWork } from '../devices/inside-place.ts';
 import { createPhysicalBatteryReader, IosPhysicalBackend } from '../devices/ios-physical.ts';
 import { IosSimulatorBackend } from '../devices/ios-simulator.ts';
-import { DeviceManager } from '../devices/manager.ts';
+import { DeviceManager, type HandedPaths } from '../devices/manager.ts';
 import { createPhysicalStreamSourceFactory, physicalStreamHelperPath } from '../devices/physical-stream-source.ts';
 import { ScrcpyServerFile, scrcpyServerDirectory } from '../devices/scrcpy-server.ts';
 import { adbScrcpyHost, ScrcpySource } from '../devices/scrcpy-source.ts';
@@ -93,6 +94,21 @@ export interface DevicesBundle {
 }
 
 type DeviceEnvironments = Pick<Environments, 'placeNow' | 'ready' | 'work'>;
+
+/*
+ * What a device of this machine may be handed, and the copy it reads instead of a file a process inside an environment could
+ * swap for a link after the path was judged.
+ */
+export function devicePaths(environments: { work: Pick<Environments['work'], 'sharedAt'> }, machineHome: Pick<MachineHome, 'refuse'>): HandedPaths {
+    return {
+        refuse: (path) => refuseClosed(machineHome, path),
+        copy: async (path) => {
+            const shared = await environments.work.sharedAt(path);
+
+            return shared === null ? null : await copySharedForDevice(shared, (real) => machineHome.refuse(real));
+        }
+    };
+}
 
 /* The projects that are open on this machine, with their folders on it. */
 interface OpenProjects {
@@ -232,7 +248,7 @@ export function wireDevices(
               ? [android]
               : [],
         liveStreams,
-        (path) => refuseClosed(machineHome, path),
+        devicePaths(environments, machineHome),
         insideDevices
     );
     const deviceControl = new DeviceControl();
