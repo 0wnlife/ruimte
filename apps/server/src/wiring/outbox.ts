@@ -12,6 +12,7 @@ import {
     type TaskStore
 } from '@adecore/agents/coordination';
 import type { Task } from '@ruimte/contracts';
+import { placesIn, type MessageSenders } from '../agent-calls/message-senders.ts';
 import type { PendingPromptStore } from '../agent-calls/pending-prompts.ts';
 import type { ChatManager } from '../chat/chat-manager.ts';
 import { messageWords } from '../context/notices.ts';
@@ -131,6 +132,7 @@ interface OutboxWiringDeps {
     lineage: AgentLineageStore;
     prompts: PendingPromptStore;
     notices: NoticeStore;
+    messageSenders: Pick<MessageSenders, 'prune'>;
     tasks: TaskStore;
     chats: ChatCore;
     chatManager: ChatManager;
@@ -170,7 +172,7 @@ interface OutboxWiring {
  * The kinds of work the other features owe are handled where those are wired.
  */
 export function wireOutbox(deps: OutboxWiringDeps): OutboxWiring {
-    const { link, outbox, projects, lineage, prompts, notices, tasks, chats, chatManager, sessions, lifecycle } = deps;
+    const { link, outbox, projects, lineage, prompts, notices, messageSenders, tasks, chats, chatManager, sessions, lifecycle } = deps;
     const { worker } = link;
     const enqueue = (projectId: string, target: string, work: OutboxWork, notBefore?: number): Promise<void> =>
         link.enqueue(projectId, target, work, notBefore);
@@ -359,6 +361,7 @@ export function wireOutbox(deps: OutboxWiringDeps): OutboxWiring {
         }
         void lineage.prune(projectId, ids).catch((e) => failed('Pruning agent lineage failed', e));
         void notices.prune(projectId, ids).catch((e) => failed('Pruning waiting messages failed', e));
+        void messageSenders.prune(projectId, ids, placesIn(projects)).catch((e) => failed('Pruning who wrote to a gone node failed', e));
         // A parent in another project, which gave its task here with `project`, is not gone from this one.
         const kept = new Set([...ids, ...parentsElsewhere(projectId)]);
         void outbox.prune(projectId, kept).catch((e) => failed('Pruning the outbox failed', e));

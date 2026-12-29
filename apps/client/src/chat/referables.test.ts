@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import type { Referable } from '@adecore/agents-react/chat';
 import { isCanvasView, type ProjectNode, type ProjectText, type ProjectView } from '@ruimte/contracts';
-import { projectReferables, withReachedProjects } from '@/chat/referables';
+import { projectReferables, referablesElsewhere, withReachedProjects } from '@/chat/referables';
 import fixture from '../../../ios/Tests/Fixtures/view-references.json';
 
 function node(id: string, kind: ProjectNode['kind'], title: string, extra: Partial<ProjectNode> = {}): ProjectNode {
@@ -173,5 +173,61 @@ describe('references across canvases and projects', () => {
         const own = [{ id: 'board', name: 'Board', kind: 'canvas', group: 'views' }] as Referable[];
 
         expect(withReachedProjects(own, { projectId: 'mine', name: 'Mine' }, [])).toBe(own);
+    });
+});
+
+describe('what a # reaches beyond the canvas of its chat', () => {
+    const board = (id: string, nodes: ProjectNode[]) => ({ kind: 'canvas', id, name: id, nodes, texts: [], edges: [], layouts: [] }) as unknown as ProjectView;
+    const views = [
+        board('left', [node('chat-left', 'chat', 'Left')]),
+        board('right', [
+            node('chat-right', 'chat', 'Right'),
+            node('term-right', 'terminal', 'Shell'),
+            node('note-right', 'note', 'Plan'),
+            node('design-right', 'design', 'Site')
+        ]),
+        board('apart', [node('chat-apart', 'chat', 'Apart')])
+    ];
+    const ids = (besides?: (canvasId: string) => ReadonlySet<string>) =>
+        projectReferables(views, nodesOf, () => [], 'chat-left', undefined, besides).map((item) => item.id);
+
+    test('is the terminals and chats of the other canvases on its main canvas, under their canvas', () => {
+        expect(ids()).toEqual(['left', 'right', 'apart']);
+        expect(ids((canvasId) => new Set(canvasId === 'left' ? ['right'] : []))).toEqual([
+            'left',
+            'right',
+            'chat-right',
+            'term-right',
+            'design-right',
+            'apart'
+        ]);
+    });
+
+    const item = (id: string, kind: string, canvas?: string) => ({
+        id,
+        name: id,
+        kind,
+        ...(canvas === undefined ? {} : { canvas: { id: canvas, name: canvas } })
+    });
+    const reached = [
+        {
+            project: { projectId: 'api', name: 'API' },
+            items: [item('chat-api', 'chat'), item('chat-c', 'chat', 'c'), item('note-c', 'note', 'c'), item('design-c', 'design', 'c')]
+        },
+        { project: { projectId: 'chats', name: 'Chats', scratch: true }, items: [item('chat-loose', 'chat')] }
+    ] as unknown as Parameters<typeof referablesElsewhere>[0];
+    const offered = (standing: Parameters<typeof referablesElsewhere>[1]) =>
+        referablesElsewhere(reached, standing).flatMap(({ items }) => items.map(({ id }) => id));
+
+    test('is everything the machine names for a loose chat, Chats included', () => {
+        expect(offered({ loose: true, members: [], reachesAll: false })).toEqual(['chat-api', 'chat-c', 'note-c', 'design-c', 'chat-loose']);
+    });
+
+    test('is for a chat on a canvas the agents on its main canvas, and what it may read while agents reach all open projects', () => {
+        const members = [{ projectId: 'api', viewId: 'c', x: 0, y: 0 }];
+
+        expect(offered({ loose: false, members: [], reachesAll: false })).toEqual([]);
+        expect(offered({ loose: false, members, reachesAll: false })).toEqual(['chat-c', 'design-c']);
+        expect(offered({ loose: false, members, reachesAll: true })).toEqual(['chat-api', 'chat-c', 'note-c', 'design-c']);
     });
 });

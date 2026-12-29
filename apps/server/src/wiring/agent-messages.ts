@@ -1,6 +1,8 @@
 import type { ChatCore } from '@adecore/agents/chat';
 import { chatNoticeTargets, showNotices, steerNotices, type NoticeChat, type NoticeStore } from '@adecore/agents/coordination';
 import type { MessageHost } from '../agent-calls/host.ts';
+import { placesIn, type MessageSenders } from '../agent-calls/message-senders.ts';
+import { bestEffort } from '../best-effort.ts';
 import { deliverNotice, messageWords } from '../context/notices.ts';
 import { errorText } from '../error-text.ts';
 import type { OutboxWork } from '../outbox/outbox.ts';
@@ -10,9 +12,11 @@ import type { SessionManager } from '../sessions/manager.ts';
 
 interface AgentMessageDeps {
     notices: NoticeStore;
+    /* Who wrote to whom, which lets the receiver answer. */
+    senders: Pick<MessageSenders, 'add'>;
     sessions: Pick<SessionManager, 'get'>;
     chats: ChatCore;
-    projects: Pick<ProjectStore, 'index'>;
+    projects: Pick<ProjectStore, 'index' | 'isListed'>;
     enqueue(projectId: string, nodeId: string, work: OutboxWork): Promise<void>;
     push(): Pick<PushService, 'notify'>;
     /* The node whose open task this chat works on; its messages correct that task. */
@@ -81,6 +85,15 @@ export function agentMessages(deps: AgentMessageDeps): MessageHost {
                 notice,
                 correction
             );
+            // Before anything wakes the receiver, whose answer this lets through. A person's client elsewhere stands nowhere to be answered.
+            const from = projects.index.locate(notice.from);
+
+            if (from !== null) {
+                const receiver = { id: notice.targetId, projectId: notice.projectId };
+                const sender = { id: notice.from, projectId: from.projectId };
+
+                await bestEffort(`Keeping who wrote to ${notice.targetId}`, deps.senders.add(receiver, sender, placesIn(projects)));
+            }
             /* A chat shows it to a person the moment it lands. Never in the way of the answer to the
                sender: the message is in the queue by now, so the model hears it whatever a thread does. */
             await showNotices(notices, noticeChat, words, notice.targetId).catch((e) =>

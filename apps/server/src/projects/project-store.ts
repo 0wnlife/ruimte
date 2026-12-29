@@ -18,6 +18,7 @@ import {
     ProjectDocumentSchema,
     UNKNOWN_KIND,
     duplicateIdIn,
+    isAgentKind,
     isCanvasView,
     isDividerView,
     mergeFiles,
@@ -580,11 +581,12 @@ export class ProjectStore {
     /*
      * What a `#` may point at in each open project. Read from the files as the sidebar is, since the index
      * misses a project with no shared file until someone opens it. Such a project is indexed here, or a
-     * message that points into it would find nothing behind the id it picked.
+     * message that points into it would find nothing behind the id it picked. `agentsOnly` keeps the terminals
+     * and chats, which is what a `#` opens there while agents may not reach all open projects; of Chats never more.
      */
-    async referables(): Promise<ProjectReferablesResult> {
+    async referables(agentsOnly: boolean): Promise<ProjectReferablesResult> {
         const entries = await this.registry.load();
-        const summaries = (await this.list()).filter((summary) => summary.closedAt == null && summary.scratch !== true);
+        const summaries = (await this.list()).filter((summary) => summary.closedAt == null);
         const projects = await Promise.all(
             summaries.map(async (project) => {
                 const entry = entries.find((candidate) => candidate.projectId === project.projectId);
@@ -596,7 +598,10 @@ export class ProjectStore {
                         await this.indexRead(entry, documentOf(content, rev, shared));
                     }
 
-                    return { project, items: referablesOfViews(content.views, project.folder) };
+                    const items = referablesOfViews(content.views, project.folder);
+                    const agents = agentsOnly || project.scratch === true;
+
+                    return { project, items: agents ? items.filter(({ kind }) => isAgentKind(kind)) : items };
                 } catch {
                     // One missing or newer project must not hide the other projects on this machine.
                     return { project, items: [] };
@@ -1417,6 +1422,16 @@ export class ProjectStore {
         const entry = await this.registry.entry(projectId).catch(() => null);
 
         return entry?.closedAt != null;
+    }
+
+    /* Whether this machine has the project in its list, one it could not read included. */
+    isListed(projectId: string): boolean {
+        return this.registry.peek(projectId) !== undefined;
+    }
+
+    /* Whether this project is outside Recent, for whoever words something without waiting. */
+    isOutsideRecent(projectId: string): boolean {
+        return this.registry.peek(projectId)?.closedAt == null;
     }
 
     /* The last look of a wake before it opens a turn, so it awaits nothing: `isClosed` for a wake that `runWake` counts. */

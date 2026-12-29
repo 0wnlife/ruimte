@@ -32,6 +32,8 @@ export interface ToolCaller extends AgentCall {
 }
 
 export interface ToolCall extends ToolCaller {
+    /* The field `project` of a tool that judges it itself, as it came in. */
+    project?: string;
     /* Hands back a png this call wrote, which goes back as image content; a path in the answer's text never does. */
     image(path: string): void;
 }
@@ -47,11 +49,14 @@ export interface ToolSpec<Input extends z.ZodObject> extends CoreToolSpec<Input,
     audience?: Audience;
     /* The usage counter a call adds to, for a tool that replaced a tool of its own; the toolkit's name when left out. */
     counter?: string;
+    /* Set where the action judges `project` itself, since it may cross to a project with the switch off. */
+    judgesProject?: boolean;
 }
 
 export interface Tool<Input extends z.ZodObject = z.ZodObject> extends CoreTool<ToolCall, string[], Input> {
     readonly audience: Audience;
     readonly counter: string;
+    readonly judgesProject: boolean;
 }
 
 /* A format a field takes as text, which `guide` prints on demand so no schema has to carry it. */
@@ -72,7 +77,7 @@ export interface Toolkit {
     readonly guides: readonly GuideTopic[];
 }
 
-/* The `project` field of a tool that may work in another open project; `runTool` answers it, never the tool. */
+/* The `project` field of a tool that may work in another open project; `runTool` answers it, never the tool, except for one with `judgesProject`. */
 export const PROJECT_INPUT = z
     .string({ error: 'project needs the id of a project; project_list lists them' })
     .min(1, 'project needs the id of a project; project_list lists them')
@@ -127,7 +132,8 @@ export function defineTool<Input extends z.ZodObject>(toolkit: string, spec: Too
     return {
         ...defineCoreTool(toolkit, spec),
         audience: spec.audience ?? 'everyone',
-        counter: spec.counter ?? toolkit
+        counter: spec.counter ?? toolkit,
+        judgesProject: spec.judgesProject ?? false
     };
 }
 
@@ -139,7 +145,7 @@ export function defineToolkit(name: string, tools: readonly Tool[], guides: read
  * Runs a tool for the caller with its JSON input checked. `project` and a numeric `revision` are
  * answered here, so no tool reads them on its own: the first moves the call into another open project,
  * checked again at every call, the second is the revision of the project file the write was decided
- * on. Throws a `ToolRefusal` or a `ProjectError` for a refusal.
+ * on. A tool that judges `project` itself gets it as it came. Throws a `ToolRefusal` or a `ProjectError` for a refusal.
  */
 export async function runTool(tool: Tool, raw: unknown, call: ToolCaller): Promise<ToolOutcome> {
     noteActivity(`tool ${tool.name}`);
@@ -154,7 +160,7 @@ export async function runTool(tool: Tool, raw: unknown, call: ToolCaller): Promi
     const ran: ToolCall = {
         ...own,
         ...(external && call.reached !== undefined ? { reached: call.reached } : {}),
-        ...(project === undefined ? {} : { reached: await reachedPlace(call.host, call.caller, project) }),
+        ...(project === undefined ? {} : tool.judgesProject ? { project } : { reached: await reachedPlace(call.host, call.caller, project) }),
         ...(typeof revision === 'number' ? { expectedRevision: revision } : {}),
         image: (path) => {
             images.push(path);
