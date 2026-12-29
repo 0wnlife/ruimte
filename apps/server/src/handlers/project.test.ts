@@ -294,25 +294,6 @@ test('a new chat reaches a client that has the chats project open', async () => 
     ).toContain(viewId);
 });
 
-describe('a project inside an environment', () => {
-    const location = { environment: 'docker/container', instance: 'c1', title: 'web' };
-
-    test('is registered and opened at a location by a person on this machine only', async () => {
-        const clients = twoClients();
-
-        await expect(request(clients.b, 'project.register', { location, folder: '/workspaces/web' })).rejects.toThrow('Only a person on this machine');
-        await expect(request(clients.b, 'project.open', { location, folder: '/workspaces/web' })).rejects.toThrow('Only a person on this machine');
-
-        const { summary } = await request<{ summary: { projectId: string; available: boolean; location?: unknown } }>(clients.a, 'project.register', {
-            location,
-            folder: '/workspaces/web'
-        });
-        expect(summary).toMatchObject({ available: false, location });
-        // Nothing is ready on this machine, so the open says why instead of reaching for the path here.
-        await expect(request(clients.a, 'project.open', { projectId: summary.projectId })).rejects.toThrow('docker/container');
-    });
-});
-
 describe('a view image', () => {
     const png = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d]);
 

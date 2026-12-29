@@ -3,7 +3,17 @@ import { z } from 'zod';
 import { JsonFileStore } from '../json-file-store.ts';
 
 // Only the environment per project: the folder is the project index's at every lookup, so a moved project is never matched by an old path.
-const BindingsSchema = z.record(z.string(), z.object({ environment: z.string() }));
+const BindingsSchema = z.record(
+    z.string(),
+    // Null for a project on the machine, kept only for what is still known of the environments it was in.
+    z.object({
+        environment: z.string().nullable(),
+        folders: z.array(z.string()).optional(),
+        accountsCopiedIn: z.array(z.string()).optional(),
+        // By the environment they are in and the repository they are of.
+        worktreesIn: z.record(z.string(), z.record(z.string(), z.array(z.string()))).optional()
+    })
+);
 type Bindings = z.infer<typeof BindingsSchema>;
 
 /*
@@ -14,7 +24,9 @@ type Bindings = z.infer<typeof BindingsSchema>;
 export class EnvironmentBindings {
     readonly unreadable: string | null;
     private readonly store: JsonFileStore<Bindings>;
-    private readonly bindings: Bindings;
+    private bindings: Bindings;
+    /* The file lacks what was seen since, as after a write that failed. */
+    private unwritten = false;
 
     constructor(path: string | undefined) {
         this.store = new JsonFileStore(path, BindingsSchema, 'no project starts anything until it does');
@@ -31,20 +43,118 @@ export class EnvironmentBindings {
         return this.bindings[projectId]?.environment ?? null;
     }
 
-    projects(): string[] {
-        return Object.keys(this.bindings);
+    /*
+     * The folders of this machine its environments were seen to show since it was bound. They outlive a restart and the move
+     * to another environment: what a process inside wrote there stays, and one in the environment before may still run.
+     */
+    foldersOf(projectId: string): readonly string[] {
+        return this.bindings[projectId]?.folders ?? [];
     }
 
-    /* Null runs the project on the machine again. */
+    /*
+     * Answers whether one of them is new. They count from here on, written down or not: a process inside can write them
+     * already, so a disk that is full must not have git start there. Whoever calls this calls `save` after it.
+     */
+    showed(projectId: string, folders: readonly string[]): boolean {
+        const binding = this.bindings[projectId];
+        const all = new Set([...(binding?.folders ?? []), ...folders]);
+
+        if (this.unreadable !== null || binding === undefined || binding.environment === null || all.size === (binding.folders?.length ?? 0)) {
+            return false;
+        }
+
+        this.bindings = { ...this.bindings, [projectId]: { ...binding, folders: [...all] } };
+        this.unwritten = true;
+
+        return true;
+    }
+
+    /* Whether that environment was last seen with the account folders as a copy, so the CLIs keep their conversations only inside. */
+    accountsCopied(projectId: string, environment: string): boolean {
+        return this.bindings[projectId]?.accountsCopiedIn?.includes(environment) === true;
+    }
+
+    /*
+     * Kept, since a person is asked about a removal while the environment is stopped and shows nothing. Per environment and
+     * past a bind elsewhere, since the copies stay in the one it left. Whoever calls this calls `save` after it.
+     */
+    showedAccounts(projectId: string, environment: string, copied: boolean): void {
+        if (this.unreadable !== null || copied === this.accountsCopied(projectId, environment)) {
+            return;
+        }
+        const binding = this.bindings[projectId] ?? { environment: null };
+        const others = (binding.accountsCopiedIn ?? []).filter((id) => id !== environment);
+
+        this.bindings = { ...this.bindings, [projectId]: { ...binding, accountsCopiedIn: copied ? [...others, environment] : others } };
+        this.unwritten = true;
+    }
+
+    /* The worktrees that exist only in that environment, as git last listed them. */
+    worktreesInside(projectId: string, environment: string): string[] {
+        return [...new Set(Object.values(this.bindings[projectId]?.worktreesIn?.[environment] ?? {}).flat())];
+    }
+
+    /* What git listed for one repository, kept for the same question as the accounts. Whoever calls this calls `save` after it. */
+    listedWorktrees(projectId: string, environment: string, repository: string, worktrees: readonly string[]): void {
+        const { [repository]: before = [], ...others } = this.bindings[projectId]?.worktreesIn?.[environment] ?? {};
+
+        if (before.length !== worktrees.length || before.some((path, i) => path !== worktrees[i])) {
+            this.keepWorktrees(projectId, environment, worktrees.length === 0 ? others : { ...others, [repository]: [...worktrees] });
+        }
+    }
+
+    /* A rebuild or a removal took them. Whoever calls this calls `save` after it. */
+    lostWorktrees(projectId: string, environment: string): void {
+        if (this.worktreesInside(projectId, environment).length > 0) {
+            this.keepWorktrees(projectId, environment, {});
+        }
+    }
+
+    private keepWorktrees(projectId: string, environment: string, listed: Record<string, string[]>): void {
+        if (this.unreadable !== null) {
+            return;
+        }
+        const binding = this.bindings[projectId] ?? { environment: null };
+        const { [environment]: _before, ...others } = binding.worktreesIn ?? {};
+
+        this.bindings = {
+            ...this.bindings,
+            [projectId]: { ...binding, worktreesIn: Object.keys(listed).length === 0 ? others : { ...others, [environment]: listed } }
+        };
+        this.unwritten = true;
+    }
+
+    /* Writes what the file does not have yet, also what an earlier write failed on. */
+    save(): void {
+        if (this.unwritten) {
+            this.write(this.bindings);
+        }
+    }
+
+    projects(): string[] {
+        return Object.keys(this.bindings).filter((projectId) => this.of(projectId) !== null);
+    }
+
+    /* Null runs the project on the machine again. A choice that cannot be written down is not made. */
     set(projectId: string, environment: string | null): void {
         if (this.unreadable !== null) {
             throw new Error(this.unreadable);
         }
-        if (environment === null) {
-            delete this.bindings[projectId];
+        const { [projectId]: before, ...others } = this.bindings;
+
+        if (environment !== null) {
+            this.write({ ...others, [projectId]: { ...before, environment } });
         } else {
-            this.bindings[projectId] = { environment };
+            const { accountsCopiedIn = [], worktreesIn = {} } = before ?? {};
+            const known = accountsCopiedIn.length > 0 || Object.keys(worktreesIn).length > 0;
+
+            this.write(known ? { ...others, [projectId]: { environment, accountsCopiedIn, worktreesIn } } : others);
         }
-        this.store.write(this.bindings);
+    }
+
+    private write(bindings: Bindings): void {
+        this.store.write(bindings);
+        this.bindings = bindings;
+        this.unwritten = false;
     }
 }

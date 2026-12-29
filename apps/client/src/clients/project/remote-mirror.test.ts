@@ -43,7 +43,7 @@ describe('what each machine draws of a project', () => {
 
     test('a device inside an environment goes there with where it lives, so it never turns into one of that machine', () => {
         const device = { platform: 'android', kind: 'simulator', name: 'Pixel 9', runtime: 'API 36' } as const;
-        const deviceInside = { environment: 'dev', instance: 'box', device };
+        const deviceInside = { environment: 'dev', device };
         const view = canvas([{ ...node('phone', 'device', B), device, deviceInside } as CanvasNode]);
         expect(remoteMirrorsOf([view], nodesOf, SELF).get(B)!.nodes).toEqual([{ id: 'phone', kind: 'device', title: 'phone', device, deviceInside }]);
     });

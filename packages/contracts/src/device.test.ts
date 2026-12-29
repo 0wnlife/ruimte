@@ -3,6 +3,7 @@ import {
     DeviceInfoSchema,
     deviceButtons,
     deviceMatches,
+    deviceReachable,
     deviceOf,
     devicePermissions,
     deviceReferenceOf,
@@ -62,14 +63,27 @@ describe('which device a node or view shows', () => {
         state: 'booted',
         capabilities: { boot: true, shutdown: true, stream: true, input: true, screenshot: true }
     };
-    const INSIDE: DeviceInfo = { ...OWN, deviceId: 'inside', inside: { environment: 'dev', instance: 'box', title: 'Dev box' } };
+    const INSIDE: DeviceInfo = { ...OWN, deviceId: 'inside', inside: { environment: 'dev', title: 'Dev box', projects: ['atlas', 'borealis'] } };
 
     test('a device of the machine and one inside with the same name are two devices', () => {
-        expect(deviceMatches(OWN, deviceReferenceOf(OWN))).toBe(true);
-        expect(deviceMatches(INSIDE, deviceReferenceOf(INSIDE))).toBe(true);
-        expect(deviceMatches(OWN, deviceReferenceOf(INSIDE))).toBe(false);
-        expect(deviceMatches(INSIDE, deviceReferenceOf(OWN))).toBe(false);
-        expect(deviceMatches(INSIDE, { ...deviceReferenceOf(INSIDE), inside: { environment: 'dev', instance: 'other' } })).toBe(false);
+        expect(deviceMatches(OWN, deviceReferenceOf(OWN), 'atlas')).toBe(true);
+        expect(deviceMatches(OWN, deviceReferenceOf(OWN), null)).toBe(true);
+        expect(deviceMatches(INSIDE, deviceReferenceOf(INSIDE), 'atlas')).toBe(true);
+        expect(deviceMatches(OWN, deviceReferenceOf(INSIDE), 'atlas')).toBe(false);
+        expect(deviceMatches(INSIDE, deviceReferenceOf(OWN), 'atlas')).toBe(false);
+        expect(deviceMatches(INSIDE, { ...deviceReferenceOf(INSIDE), inside: { environment: 'other' } }, 'atlas')).toBe(false);
+    });
+
+    test('a device inside is one of the projects its environment holds, and of no other project with an environment of that kind', () => {
+        expect(deviceMatches(INSIDE, deviceReferenceOf(INSIDE), 'borealis')).toBe(true);
+        expect(deviceMatches(INSIDE, deviceReferenceOf(INSIDE), 'cascade')).toBe(false);
+        expect(deviceMatches(INSIDE, deviceReferenceOf(INSIDE), null)).toBe(false);
+        expect(deviceReachable(INSIDE, 'cascade')).toBe(false);
+        expect(deviceReachable(OWN, null)).toBe(true);
+    });
+
+    test('a reference carries nothing of this machine, so a project file names the same device on another', () => {
+        expect(deviceReferenceOf(INSIDE).inside).toEqual({ environment: 'dev' });
     });
 
     test('where it lives is stored beside the device, whose own keys stay the ones every version knows', () => {

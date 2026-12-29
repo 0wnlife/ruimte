@@ -31,7 +31,6 @@ const NAMED_REFINEMENTS: readonly NamedRefinement[] = [
     { name: 'peer-statement-lifetime', message: `A peer statement is valid for at most ${PEER_STATEMENT_LIFETIME_MS} ms`, phone: 'unchecked' },
     { name: 'voice-stop-target', message: 'Name the session or the start to stop, not both', phone: 'enforced' },
     { name: 'project-id-or-folder', message: 'A project id or folder is required', phone: 'enforced' },
-    { name: 'project-id-or-location', message: 'A project id or location is required', phone: 'unchecked' },
     { name: 'interval-range', message: 'to comes after from', phone: 'unchecked' },
     { name: 'cron-expression', schema: RoutineCronScheduleSchema, phone: 'unchecked' },
     { name: 'design-path', schema: ProjectDesignPathSchema, phone: 'unchecked' },

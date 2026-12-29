@@ -129,7 +129,6 @@ function heldTo(host: AgentHost, expected: number): AgentHost {
         revision: (projectId) => projects.revision(projectId),
         showView: (projectId, viewId, by) => projects.showView(projectId, viewId, by),
         machineOfNode: (nodeId) => projects.machineOfNode(nodeId),
-        ...(projects.fsOf === undefined ? {} : { fsOf: (projectId: string) => projects.fsOf!(projectId) }),
         mutate: (projectId, apply, expectedRev) => {
             const checked = first ? expected : expectedRev;
             first = false;

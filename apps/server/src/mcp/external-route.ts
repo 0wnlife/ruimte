@@ -5,10 +5,9 @@ import type { Credential } from '@ruimte/contracts';
 import type { ServerActions } from '../actions/server-actions.ts';
 import { externalActorId, type ExternalCaller } from '../agent-calls/external-caller.ts';
 import type { AgentHost } from '../agent-calls/host.ts';
-import { onProjectFs, projectFsOf } from '../agent-calls/project-place.ts';
 import { AgentFiles } from '../agent-files/files.ts';
 import type { ArtifactUploads } from '../agent-files/uploads.ts';
-import { onMachine } from '../git/executor.ts';
+import { ifInside } from '../disk/machine-start.ts';
 import { externalPlace } from '../tools/external-reach.ts';
 import type { Tool as KitTool } from '../tools/tool.ts';
 import { VERSION } from '../version.ts';
@@ -99,16 +98,9 @@ export async function callExternalTool(
                     throw new ToolRefusal('bad-arguments', `${name} works in a project; give project`);
                 }
 
-                // A project inside an environment has its files there, read through that environment's file system.
-                const fs = projectFsOf(deps.host.projects, reached.projectId);
-                if (fs.place.kind !== 'machine') {
-                    const worktrees = await onProjectFs(fs, () => deps.host.checkouts.paths(reached.folder));
-                    return AgentFiles.inside(fs, reached.folder, worktrees, deps.callerFolders?.(caller.id) ?? [], deps.shotFolders);
-                }
-
                 return AgentFiles.of(
                     reached.folder,
-                    await onMachine(() => deps.host.checkouts.paths(reached.folder)),
+                    await deps.host.checkouts.paths(reached.folder).catch(ifInside([])),
                     deps.callerFolders?.(caller.id) ?? [],
                     deps.shotFolders
                 );

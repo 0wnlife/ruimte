@@ -4,6 +4,7 @@ import type { SpawnChatProcess } from '@adecore/agents/chat';
 import { ProjectFsError } from '../disk/fs-error.ts';
 import type { FsPlace } from '../disk/fs-place.ts';
 import { isBelow, isSegment, type PathFlavor } from '../disk/paths.ts';
+import type { PortReach } from '../disk/port-reach.ts';
 import {
     collectRun,
     READ_CHUNK,
@@ -38,7 +39,7 @@ export interface GuestFsOptions extends GuestLinkOptions {
 }
 
 /* A project's files inside an environment, asked of the file guest there (`guest.ts`) over one exec (`guest-link.ts`). */
-export class GuestFs implements ProjectFs {
+export class GuestFs implements ProjectFs, PortReach {
     readonly place: FsPlace;
     /* Settles once the guest answers; rejects with why when it ends first or takes too long. */
     readonly ready: Promise<void>;
@@ -78,9 +79,17 @@ export class GuestFs implements ProjectFs {
         this.link.end('it was ended');
     }
 
-    /* Widens the folders the guest may touch, as a project opens at a new path inside; the machine never narrows them. */
+    /* Widens the folders the guest may touch, as a worktree is made in a folder only inside; the machine never narrows them. */
     async allow(roots: readonly string[]): Promise<void> {
         await this.tell('allow', { roots: [...roots] });
+    }
+
+    toProgram(path: string): string {
+        return path;
+    }
+
+    fromProgram(path: string): string {
+        return path;
     }
 
     stat(path: string): Promise<FsStat> {
@@ -206,16 +215,16 @@ export class GuestFs implements ProjectFs {
         return this.watches.watch(root, options, listener);
     }
 
-    connect(host: string, port: number, { timeoutMs }: { timeoutMs: number }): Promise<boolean> {
-        return this.link.call('connect', { host, port, timeoutMs }, RESULTS.accepted, { timeoutMs: timeoutMs + GUEST_OP_TIMEOUT_MS });
-    }
-
     run(argv: readonly string[], options: RunOptions): Promise<RunResult> {
         return this.runs.run(argv, options);
     }
 
     spawn(argv: readonly string[], options: SpawnOptions): Promise<SpawnResult> {
         return collectRun((command, program) => this.run(command, program), argv, options);
+    }
+
+    connects(host: string, port: number, timeoutMs: number): Promise<boolean> {
+        return this.link.call('connect', { host, port, timeoutMs }, RESULTS.accepted, { timeoutMs: timeoutMs + GUEST_OP_TIMEOUT_MS });
     }
 
     /* An operation with nothing to answer but that it was done. */

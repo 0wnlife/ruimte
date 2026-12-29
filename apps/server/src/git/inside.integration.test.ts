@@ -4,11 +4,13 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { spawnChatProcess } from '@adecore/agents/chat';
 import { hostFs } from '../disk/host-fs.ts';
+import { provideInsideFolders } from '../disk/machine-start.ts';
 import { projectKey } from '../disk/place-key.ts';
 import type { ProjectFs } from '../disk/project-fs.ts';
 import { startGuestFs, type GuestFs } from '../environments/guest-client.ts';
 import { GitActions } from './actions.ts';
 import { folderKey } from './checkpoints.ts';
+import { abortOperation } from './conflict.ts';
 import { diffCheckout } from './diff.ts';
 import { gitExecutorOn, onGit, type GitExecutor } from './executor.ts';
 import { runGit, streamGit } from './run.ts';
@@ -55,13 +57,29 @@ for (const name of places) {
         let worktrees: Worktrees;
         let merges: WorktreeMerge;
         let worktree: string;
+        /* What whoever notes the merges heard. */
+        const noted: string[] = [];
         const inside = <T>(work: () => Promise<T>): Promise<T> => onGit(git, work);
 
         test('reads the status of a change', async () => {
             await initRepo(repo, { 'one.txt': 'one\n' });
             git = gitExecutorOn(await placeOf(name));
-            worktrees = new Worktrees(join(base, `${name}-home`), NO_WORKTREE_AGENTS);
+            // In the folder the guest may reach, as an environment that shows the machine's worktree folder has it.
+            worktrees = new Worktrees(
+                join(base, `${name}-home`),
+                NO_WORKTREE_AGENTS,
+                () => 1,
+                () => join(folder, 'worktrees')
+            );
             merges = new WorktreeMerge(worktrees, NO_WORKTREE_AGENTS);
+            merges.provideNotes({
+                done: async ({ branch }) => {
+                    noted.push(`done ${branch}`);
+                },
+                waits: ({ branch }) => {
+                    noted.push(`waits ${branch}`);
+                }
+            });
             await writeFile(join(repo, 'two.txt'), 'two\n');
 
             const status = await inside(() => readStatusAt(repo));
@@ -81,12 +99,27 @@ for (const name of places) {
             expect((await inside(() => readStatusAt(repo))).files).toEqual([]);
         });
 
-        test('adds a worktree beside the repository and lists it', async () => {
+        test('starts in a folder a process inside can write only when it runs inside itself', async () => {
+            const stop = provideInsideFolders({ folders: () => [folder], worktreeFolders: () => [] });
+
+            try {
+                const status = inside(() => runGit(['status'], repo));
+
+                if (name === 'host') {
+                    await expect(status).rejects.toMatchObject({ code: 'runs-inside' });
+                } else {
+                    expect((await status).code).toBe(0);
+                }
+            } finally {
+                stop();
+            }
+        });
+
+        test('adds a worktree in the worktree folder and lists it', async () => {
             const { worktree: made } = await inside(() => worktrees.add(repo, 'feature'));
             worktree = made.path;
 
-            // The machine's own file system keeps the machine's worktree folder; inside, they go beside the repository.
-            expect(worktree).toBe(name === 'host' ? join(worktrees.root, folderKey(repo), 'feature') : join(folder, 'worktree', 'app', 'feature'));
+            expect(worktree).toBe(join(folder, 'worktrees', folderKey(repo), 'feature'));
             const listed = await inside(() => worktrees.list(repo, { inspect: true }));
             expect(listed.map((entry) => [entry.path, entry.branch])).toEqual([[worktree, 'feature']]);
         });
@@ -103,6 +136,24 @@ for (const name of places) {
 
             expect(merged.into).toBe('main');
             expect((await gitIn(repo, ['show', 'main:src/three.txt'])).trim()).toBe('three');
+            expect(noted).toEqual(['done feature']);
+        });
+
+        test('tells that a merge waits for a person', async () => {
+            const { worktree: made } = await inside(() => worktrees.add(repo, 'clash'));
+            await writeFile(join(made.path, 'one.txt'), 'theirs\n');
+            await writeFile(join(repo, 'one.txt'), 'ours\n');
+            await gitIn(repo, ['commit', '--quiet', '--all', '--message', 'ours']);
+            noted.length = 0;
+
+            const merged = await inside(() =>
+                merges.merge({ repo, path: made.path, actionId: 'clash', strategy: 'merge', commitFirst: true, subject: 'theirs' }, () => undefined)
+            );
+
+            expect(merged.conflicts).toEqual(['one.txt']);
+            expect(noted).toEqual(['waits clash']);
+            await inside(() => abortOperation(repo));
+            await inside(() => worktrees.remove(repo, made.path, { force: true }));
         });
 
         test('removes the worktree and its branch', async () => {

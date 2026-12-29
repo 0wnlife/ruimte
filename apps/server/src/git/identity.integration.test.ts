@@ -3,7 +3,8 @@ import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promi
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { GitIdentity } from '@ruimte/contracts';
-import { KILL_AFTER_MS } from '../disk/project-fs.ts';
+import { hostFs } from '../disk/host-fs.ts';
+import { KILL_AFTER_MS, type FsLookup } from '../disk/project-fs.ts';
 import { killQuietly, processAlive } from '../process-test-helpers.ts';
 import { afterAll, beforeAll, test } from '../testing/machine-test.ts';
 import { IdentityReader } from './identity.ts';
@@ -24,8 +25,10 @@ afterAll(async () => {
     await rm(root, { recursive: true, force: true });
 });
 
+const onThisMachine = async (): Promise<FsLookup> => ({ kind: 'ready', fs: hostFs });
+
 async function identityOf(path: string): Promise<GitIdentity> {
-    const [identity] = (await new IdentityReader().read([path])).identities;
+    const [identity] = (await new IdentityReader().read([path], onThisMachine)).identities;
     if (identity === undefined || 'error' in identity) {
         throw new Error(`${path} is not a repository`);
     }
@@ -85,7 +88,7 @@ test('a repository without a commit has nothing to compare yet', async () => {
 test('a folder outside git, and one that is not there, are not repositories', async () => {
     const plain = join(root, 'plain');
     await mkdir(plain);
-    expect((await new IdentityReader().read([plain, join(root, 'missing')])).identities).toEqual([
+    expect((await new IdentityReader().read([plain, join(root, 'missing')], onThisMachine)).identities).toEqual([
         { path: plain, error: 'not-a-repository' },
         { path: join(root, 'missing'), error: 'not-a-repository' }
     ]);
@@ -96,7 +99,7 @@ test('a folder inside a repository is not a checkout of it, but the top level is
     await initRepo(dotfiles, { rc: 'x\n' });
     const inside = join(dotfiles, 'project');
     await mkdir(inside);
-    expect((await new IdentityReader().read([dotfiles, inside])).identities).toMatchObject([
+    expect((await new IdentityReader().read([dotfiles, inside], onThisMachine)).identities).toMatchObject([
         { path: dotfiles, branch: 'main' },
         { path: inside, error: 'not-a-repository' }
     ]);
@@ -106,9 +109,9 @@ test('the root commits are kept while HEAD moves on, and the heads are not', asy
     const repo = join(root, 'moving');
     await initRepo(repo, { 'f.txt': 'f\n' });
     const reader = new IdentityReader();
-    const [before] = (await reader.read([repo])).identities as GitIdentity[];
+    const [before] = (await reader.read([repo], onThisMachine)).identities as GitIdentity[];
     await gitIn(repo, ['commit', '--quiet', '--allow-empty', '--message', 'more']);
-    const [after] = (await reader.read([repo])).identities as GitIdentity[];
+    const [after] = (await reader.read([repo], onThisMachine)).identities as GitIdentity[];
     expect(after!.rootCommits).toEqual(before!.rootCommits);
     expect(after!.heads).not.toEqual(before!.heads);
 });
@@ -118,7 +121,8 @@ test.skipIf(process.platform === 'win32')('a read of a git that hangs fails inst
     const pidFile = join(root, 'hanging.pid');
     await mkdir(bin);
     // Out of the group git is ended with, and holding its pipes, so only the limit itself can end the wait.
-    await writeFile(join(bin, 'git'), `#!/bin/sh\nset -m\n(trap '' TERM HUP; exec sleep 30) &\necho $! > '${pidFile}'\nwait\n`, { mode: 0o755 });
+    // By bash, since dash has no job control without a terminal and would leave the child in the group.
+    await writeFile(join(bin, 'git'), `#!/usr/bin/env bash\nset -m\n(trap '' TERM HUP; exec sleep 30) &\necho $! > '${pidFile}'\nwait\n`, { mode: 0o755 });
     const path = process.env.PATH;
     jest.useFakeTimers();
     let pid = NaN;

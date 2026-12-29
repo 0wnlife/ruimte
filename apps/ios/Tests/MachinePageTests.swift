@@ -827,13 +827,18 @@ final class MachinePageTests: XCTestCase {
         let inside = own.setting("deviceId", .string("inside")).setting(
             "inside",
             .object([
-                "environment": .string("docker"), "instance": .string("box"), "title": .string("Docker"),
+                "environment": .string("docker"), "title": .string("Docker"), "projects": .array([.string("atlas")]),
             ]))
         let view = DeviceViews.view(for: inside.deviceInfo, id: "device-1")
         XCTAssertNil(view["device"]?["inside"], "An older version drops a key it does not know inside `device`")
         let views = ProjectWire.stored([view])
         XCTAssertEqual(DeviceViews.existing(in: views, device: inside.deviceInfo), "device-1")
         XCTAssertNil(DeviceViews.existing(in: views, device: own.deviceInfo))
+        let reference = DeviceReference(inside.deviceInfo)
+        let devices = [own.deviceInfo, inside.deviceInfo]
+        XCTAssertEqual(DeviceView.resolve(reference, in: devices, project: "atlas")?.deviceId, "inside")
+        XCTAssertNil(DeviceView.resolve(reference, in: devices, project: "borealis"))
+        XCTAssertNil(DeviceView.resolve(reference, in: devices, project: nil))
         let renamed = view.setting("device", view["device"]?.setting("name", .string("Pixel 8")))
         XCTAssertNil(ProjectWire.stored([renamed]).first?.deviceReference?.inside)
     }

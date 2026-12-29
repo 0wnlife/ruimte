@@ -3,9 +3,8 @@ import { KeyedSerializer } from '@adecore/utils/async';
 import type { LaunchConfigKind, LaunchStartResult, LaunchState, LaunchStatus } from '@ruimte/contracts';
 import { bestEffort } from '../best-effort.ts';
 import { ClientSinks } from '../client-sinks.ts';
-import type { PlaceKey } from '../disk/place-key.ts';
+import { projectKey, type PlaceKey } from '../disk/place-key.ts';
 import { errorText } from '../error-text.ts';
-import type { PlacedWorktree } from '../git/placed-worktree.ts';
 import type { WorktreePlace } from '../git/worktree-place.ts';
 import type { WorktreePort } from '../git/worktree-ports.ts';
 import { countUsage } from '../stats/usage-stats.ts';
@@ -39,8 +38,11 @@ export interface LaunchClock {
 
 export const realClock: LaunchClock = { now: () => Date.now(), ...realTimers };
 
-// With the project, so a service of a project inside an environment is asked for there, where it listens.
+/* Whether a service of the project answers there, asked from where it runs. */
 export type LaunchProbe = (host: string, port: number, projectId: string) => Promise<boolean>;
+
+/* Where the launches of a project run now: the network their services listen on, or why nothing of it can start. */
+export type LaunchPlace = { network: string } | { notReady: string };
 
 /*
  * The environment a process starts with, from the one a launch is approved with: a secret's reference
@@ -66,18 +68,8 @@ export interface LaunchStartOptions {
     expect?: readonly LaunchPart[];
 }
 
-/* Where the launches of a project run: the disk its worktrees are on, and the network its services listen on. */
-export interface LaunchPlace {
-    /* The instance of an environment the project lives in; null for the machine. */
-    place: PlaceKey | null;
-    network: string;
-}
-
-const ON_MACHINE: LaunchPlace = { place: null, network: 'machine' };
-
 interface Run {
     projectId: string;
-    where: LaunchPlace;
     launchId: string;
     name: string;
     sessionId: string;
@@ -87,6 +79,8 @@ interface Run {
     startedAt: number;
     endedAt: number | null;
     port: number | null;
+    /* Where that port is, since the same one in two networks is two services. */
+    network: string;
     url: string | null;
     host: string | null;
     stopped: boolean;
@@ -121,13 +115,12 @@ function isLive(run: Run): boolean {
 export class LaunchRunner {
     private readonly store: LaunchStore;
     private readonly sessions: LaunchSessions;
-    // With the project, whose file system the folder is on: the machine's, or the instance's of a project inside one.
-    private readonly checkCwd: (folder: string, cwd: string, projectId: string) => Promise<unknown>;
+    private readonly checkCwd: (folder: string, cwd: string) => Promise<unknown>;
     private readonly clock: LaunchClock;
     private readonly probe: LaunchProbe;
     private readonly resolveEnv: LaunchEnvResolver;
     private readonly worktreePort: (projectId: string, worktree: string) => Promise<WorktreePort | null>;
-    private readonly whereOf: (projectId: string) => LaunchPlace;
+    private readonly placeOf: (projectId: string) => Promise<LaunchPlace>;
     private readonly holds: LaunchHolds | null;
     private readonly sinks = new ClientSinks();
     private readonly runs = new Map<string, Run>();
@@ -136,24 +129,24 @@ export class LaunchRunner {
     // Closing joins the queue behind a restart, so it must be able to interrupt the restart's wait.
     private readonly waitingForExit = new Map<string, () => void>();
     private readonly closing = new Map<string, symbol>();
-    // Opened projects whose environment was not ready, whose autostart runs once it is (`readyAgain`); Ruimte never starts one for it.
-    private readonly waitingForEnvironment = new Set<string>();
     // A close and reopen while loading the launches belongs to a different opening.
     private readonly autostarted = new Map<string, symbol>();
+    // The openings that wait for the environment of their project, which Ruimte never starts for them.
+    private readonly waitingForPlace = new Map<string, symbol>();
     private readonly stopExit: () => void;
     private closed = false;
 
     constructor(options: {
         store: LaunchStore;
         sessions: LaunchSessions;
-        checkCwd: (folder: string, cwd: string, projectId: string) => Promise<unknown>;
+        checkCwd: (folder: string, cwd: string) => Promise<unknown>;
         clock?: LaunchClock;
         probe?: LaunchProbe;
         resolveEnv?: LaunchEnvResolver;
         /* The port a run in a worktree gets; null when the project gives its worktrees none. */
         worktreePort?: (projectId: string, worktree: string) => Promise<WorktreePort | null>;
-        /* Where the project's launches run, asked for one that can start; absent in a test where every project is on the machine. */
-        whereOf?: (projectId: string) => LaunchPlace;
+        /* Where a project's launches run; absent in a test where every project runs on the machine. */
+        placeOf?: (projectId: string) => Promise<LaunchPlace>;
         /* The cards that ask a person about a held start; absent in a test that only reads the outcome. */
         holds?: LaunchHolds;
     }) {
@@ -164,7 +157,7 @@ export class LaunchRunner {
         this.probe = options.probe ?? tcpProbe;
         this.resolveEnv = options.resolveEnv ?? ((_projectId, _launchId, env) => Promise.resolve({ ...env }));
         this.worktreePort = options.worktreePort ?? (() => Promise.resolve(null));
-        this.whereOf = options.whereOf ?? (() => ON_MACHINE);
+        this.placeOf = options.placeOf ?? (() => Promise.resolve({ network: 'machine' }));
         this.holds = options.holds ?? null;
         this.stopExit = this.sessions.observeExit((sessionId, exitCode) => this.exited(sessionId, exitCode));
     }
@@ -258,13 +251,15 @@ export class LaunchRunner {
     startIn(resolved: ResolvedLaunch, worktree: string): Promise<WorktreeRun> {
         return this.queueStart(resolved.projectId, async () => {
             this.requireOpen(resolved.projectId);
-            await this.checkCwd(resolved.folder, resolved.cwd, resolved.projectId);
+            // First, since nobody can tell where the folder of a run is while the environment is not ready.
+            const network = await this.networkOf(resolved.projectId);
+            await this.checkCwd(resolved.folder, resolved.cwd);
 
             if (this.liveRun(resolved.projectId, resolved.launch.id) !== undefined) {
                 return { outcome: 'running' };
             }
 
-            const run = await this.spawn(await this.inPlace({ ...resolved, worktree }));
+            const run = await this.spawn(await this.inPlace({ ...resolved, worktree }), network);
 
             return { outcome: 'started', ended: run.exited.then(() => statusOf(run)) };
         });
@@ -308,7 +303,6 @@ export class LaunchRunner {
 
         const opening = Symbol();
         this.autostarted.set(projectId, opening);
-        this.waitingForEnvironment.delete(projectId);
 
         return this.starts.run(projectId, () => this.autostart(projectId, opening));
     }
@@ -321,23 +315,22 @@ export class LaunchRunner {
         let launches: ResolvedLaunch[];
 
         try {
-            launches = await this.store.resolveAll(projectId);
-        } catch (e) {
-            if (this.autostarted.get(projectId) !== opening) {
-                return;
-            }
+            launches = (await this.store.resolveAll(projectId)).filter((candidate) => candidate.launch.autostart === true);
 
-            if (e instanceof LaunchError && e.code === 'environment-not-ready') {
-                this.autostarted.delete(projectId);
-                this.waitingForEnvironment.add(projectId);
+            if (launches.length > 0 && 'notReady' in (await this.placeOf(projectId))) {
+                if (this.autostarted.get(projectId) === opening) {
+                    this.waitingForPlace.set(projectId, opening);
+                }
+
                 return;
             }
+        } catch (e) {
             console.error(`Reading the launches of ${projectId} failed:`, errorText(e));
 
             return;
         }
 
-        for (const resolved of launches.filter((candidate) => candidate.launch.autostart === true)) {
+        for (const resolved of launches) {
             if (this.autostarted.get(projectId) !== opening) {
                 return;
             }
@@ -356,13 +349,17 @@ export class LaunchRunner {
     }
 
     /*
-     * The environment of these projects became ready: the ones opened while it was not start their autostart launches
-     * now, once, as their opening would have.
+     * The place of a project may be ready now: when the project was opened while it was not, the launches that start with
+     * it start now, unless it still is not.
      */
-    async readyAgain(projectIds: readonly string[]): Promise<void> {
-        for (const projectId of projectIds.filter((candidate) => this.waitingForEnvironment.has(candidate))) {
-            await this.opened(projectId);
+    async placeMoved(key: PlaceKey): Promise<void> {
+        const [projectId, opening] = [...this.waitingForPlace].find(([waiting]) => projectKey(waiting) === key) ?? [];
+
+        if (projectId === undefined || opening === undefined) {
+            return;
         }
+        this.waitingForPlace.delete(projectId);
+        await this.starts.run(projectId, () => this.autostart(projectId, opening));
     }
 
     /* How many launches of a project run now, for the confirmation before closing it. */
@@ -373,7 +370,7 @@ export class LaunchRunner {
     /* The last client closed the project: its launches end with its sessions. */
     end(projectId: string): Promise<number> {
         this.autostarted.delete(projectId);
-        this.waitingForEnvironment.delete(projectId);
+        this.waitingForPlace.delete(projectId);
         this.holds?.ended(projectId);
         const closing = Symbol();
         this.closing.set(projectId, closing);
@@ -394,8 +391,8 @@ export class LaunchRunner {
     }
 
     /* A worktree is gone: what ran in it ends, and its output goes with it. */
-    async worktreeRemoved({ place, path }: PlacedWorktree): Promise<void> {
-        for (const run of [...this.runs.values()].filter((candidate) => candidate.worktree === path && candidate.where.place === place)) {
+    async worktreeRemoved(worktree: string): Promise<void> {
+        for (const run of [...this.runs.values()].filter((candidate) => candidate.worktree === worktree)) {
             // A run that failed before counts as stopped too, so no client keeps showing it for a worktree that is gone.
             run.stopped = true;
 
@@ -429,7 +426,7 @@ export class LaunchRunner {
         this.closed = true;
         this.stopExit();
         this.autostarted.clear();
-        this.waitingForEnvironment.clear();
+        this.waitingForPlace.clear();
 
         for (const cancel of this.waitingForExit.values()) {
             cancel();
@@ -470,7 +467,7 @@ export class LaunchRunner {
         const { launch, members } = await this.launchAndMembers(projectId, launchId, options.place);
 
         for (const member of members) {
-            await this.checkCwd(member.folder, member.cwd, member.projectId);
+            await this.checkCwd(member.folder, member.cwd);
         }
         const unapproved = members.filter((member) => !member.approved);
 
@@ -562,14 +559,13 @@ export class LaunchRunner {
         const members = await Promise.all(approved.map((member) => this.inPlace(member)));
         const own = new Set(members.map(sessionOfLaunch));
         const leaving = new Map<string, Run>();
-        // The same port in another environment is another service.
-        const { network } = this.whereOf(projectId);
+        const network = await this.networkOf(projectId);
         for (const member of members) {
             const holder =
                 member.port === null
                     ? undefined
                     : [...this.runs.values()].find(
-                          (run) => run.port === member.port && run.where.network === network && run.state !== 'exited' && !own.has(run.sessionId)
+                          (run) => run.port === member.port && run.network === network && run.state !== 'exited' && !own.has(run.sessionId)
                       );
             if (holder) {
                 if (options.replace !== true) {
@@ -592,7 +588,7 @@ export class LaunchRunner {
         await this.stopAll(projectId, [...leaving.values()]);
 
         for (const member of starting) {
-            await this.spawn(member);
+            await this.spawn(member, network);
         }
         return { outcome: 'started' };
     }
@@ -639,6 +635,16 @@ export class LaunchRunner {
         return { launch, members: startedMembersOf(launch, all) };
     }
 
+    private async networkOf(projectId: string): Promise<string> {
+        const place = await this.placeOf(projectId);
+
+        if ('notReady' in place) {
+            throw new LaunchError('environment-not-ready', place.notReady);
+        }
+
+        return place.network;
+    }
+
     portOf(projectId: string, worktree: string): Promise<WorktreePort | null> {
         return this.worktreePort(projectId, worktree);
     }
@@ -650,14 +656,13 @@ export class LaunchRunner {
         return port === null ? resolved : withWorktreePort(resolved, port);
     }
 
-    private async spawn(resolved: ResolvedLaunch): Promise<Run> {
+    private async spawn(resolved: ResolvedLaunch, network: string): Promise<Run> {
         const sessionId = sessionOfLaunch(resolved);
         const env = await this.resolveEnv(resolved.projectId, resolved.launch.id, resolved.env);
         this.requireOpen(resolved.projectId);
         const { promise: exited, resolve: markExited } = Promise.withResolvers<void>();
         const run: Run = {
             projectId: resolved.projectId,
-            where: this.whereOf(resolved.projectId),
             launchId: resolved.launch.id,
             name: resolved.launch.name,
             sessionId,
@@ -667,6 +672,7 @@ export class LaunchRunner {
             startedAt: this.clock.now(),
             endedAt: null,
             port: resolved.port,
+            network,
             url: resolved.url,
             // A URL holds an IPv6 address in brackets, which no socket takes.
             host: resolved.url === null ? null : (URL.parse(resolved.url)?.hostname.replace(/^\[|\]$/g, '') ?? null),
@@ -701,21 +707,12 @@ export class LaunchRunner {
         return run;
     }
 
-    /* A probe that cannot ask, since the environment of the run stopped, is asked again like one nothing answered. */
-    private async answers(run: Run): Promise<boolean> {
-        try {
-            return await this.probe(run.host ?? 'localhost', run.port!, run.projectId);
-        } catch {
-            return false;
-        }
-    }
-
     private async probeRun(run: Run): Promise<void> {
         run.cancelProbe = null;
         if (run.state !== 'starting' || this.runs.get(run.sessionId) !== run) {
             return;
         }
-        const open = await this.answers(run);
+        const open = await this.probe(run.host ?? 'localhost', run.port!, run.projectId).catch(() => false);
         if (run.state !== 'starting' || this.runs.get(run.sessionId) !== run) {
             return;
         }

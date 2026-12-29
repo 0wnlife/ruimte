@@ -442,8 +442,7 @@
         "moveTab": "Move tab",
         "cell": "Cell",
         "conversation": "Conversation",
-        "openIn": "Reveal in {{app}}",
-        "showInFiles": "Show in Files"
+        "openIn": "Reveal in {{app}}"
     },
     "share": {
         "start": "Share with team",
@@ -510,7 +509,6 @@
     "projectMenu": {
         "folderGone": "That folder is gone",
         "openIn": "Reveal in {{app}}",
-        "showInFiles": "Show in Files",
         "projectSettings": "Project settings…",
         "closeProject": "Close project",
         "projects": "Projects",
@@ -759,10 +757,7 @@
         "connectMachine": "Connect machine",
         "throughAccount": "Through your account",
         "commandPalette": "Command palette",
-        "whatsNew": "What's new",
-        "openInEnvironment": "Open in environment",
-        "openInEnvironmentHint": "A folder inside a container or another environment",
-        "notRunning": "not running"
+        "whatsNew": "What's new"
     },
     "palette": {
         "newAgent": {
@@ -1639,6 +1634,7 @@
         "listFailed": "The machine could not list its environments.",
         "onMachine": "Run on this machine",
         "onMachineDescription": "Terminals and agents start on the machine itself.",
+        "leaving": "Git runs on this machine again too, with the settings and hooks that are in the folder now. Check them if something in the environment may have changed them.",
         "fits": "Fits this project. {{description}}",
         "bindFailed": "The environment could not be chosen.",
         "unsupported": "This machine has no environments.",
@@ -1660,36 +1656,15 @@
             "confirm": "Remove",
             "failed": "The environment could not be removed."
         },
+        "worktrees": "Work that is not committed is lost in the worktrees that exist only inside: {{names}}.",
+        "worktreesAndMore": "Work that is not committed is lost in the worktrees that exist only inside: {{names}} and {{rest}} more.",
+        "conversations": "Agents may also lose the conversations they keep inside.",
         "clis": "Agent CLIs inside",
         "installed": "Installed",
         "install": "Install",
         "installing": "Installing…",
         "installInImage": "Not installed. Add it to the image.",
-        "installFailed": "{{cli}} could not be installed",
-        "notReady": "The environment did not get ready.",
-        "inside": {
-            "title": "Open in environment",
-            "description": "A project whose folder lives only inside an environment. Its terminals and agents run there.",
-            "environment": "Environment",
-            "instance": "Instance",
-            "none": "No environment on this machine lists instances a project can live in.",
-            "loadingInstances": "Looking for instances…",
-            "noInstances": "This environment has no instances yet. Create one with its own tools first.",
-            "checking": "Checking the instance…",
-            "notRunning": "This instance is not running. Type the folder of the project inside it; Ruimte starts the instance, then opens the project.",
-            "start": "Start",
-            "starting": "Starting…",
-            "startAndOpen": "Start and open",
-            "folder": "Path inside",
-            "folders": "Folders inside",
-            "loadingFolders": "Reading folders…",
-            "up": "Up",
-            "noFolders": "No folders here",
-            "truncated": "This folder holds more folders than are shown.",
-            "open": "Open",
-            "opening": "Opening…",
-            "openFailed": "The project could not be opened."
-        }
+        "installFailed": "{{cli}} could not be installed"
     },
     "capture": {
         "rail": {

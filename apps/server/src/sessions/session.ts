@@ -9,6 +9,7 @@ import {
 } from '@ruimte/contracts';
 import { Unicode11Addon } from '@xterm/addon-unicode11';
 import { Terminal } from '@xterm/headless';
+import { machineCwdOf } from '../disk/inside-path.ts';
 import type { InsideTerminal } from '../environments/inside-starts.ts';
 import { shellName, type PtyAdapter, type PtyProcess } from '../pty/pty.ts';
 import { fitScreen } from './fit-screen.ts';
@@ -37,6 +38,11 @@ const SNAPSHOT_BUSY_PASSES = 2;
 const MAX_TYPED_LINE = 1000;
 export const START_LINE_ENV = 'RUIMTE_START_LINE';
 
+/* The variable a first line goes through when it is too long to type, which the shell has to start with; none for one that is typed. */
+export function startLineVariables(line: string | undefined): Record<string, string> {
+    return line !== undefined && Buffer.byteLength(line) > MAX_TYPED_LINE ? { [START_LINE_ENV]: line } : {};
+}
+
 export const RESTORED_TEXT = '[session restored, previous shell ended]';
 const RESTORED_MARKER = `\r\n\x1b[2m${RESTORED_TEXT}\x1b[0m\r\n`;
 
@@ -49,7 +55,7 @@ function dimmed(text: string): string {
 }
 
 /* What a session needs of a terminal inside an environment. */
-export type SessionInside = Pick<InsideTerminal, 'signal' | 'stop' | 'ended' | 'hostCwd' | 'hostPath' | 'hostFile'>;
+export type SessionInside = Pick<InsideTerminal, 'signal' | 'stop' | 'ended' | 'hostPath' | 'hostFile'>;
 
 interface SessionOptions {
     id: string;
@@ -71,7 +77,8 @@ interface SessionOptions {
     // Shown dimmed above the first prompt, for what the shell cannot tell on its own (the linked context).
     motd?: string;
     hookToken: string;
-    // Set for a session inside an environment, whose exec client passes no signal on: what reaches the process there.
+    // Set for a session inside an environment, whose exec client passes no signal on: what reaches the process there. Its
+    // shell already has the `startLineVariables` of `command`, since `env` stays with the exec client.
     inside?: SessionInside;
     deliver(clientId: string, data: string): void;
     /* A screen was taken for this client, so whatever it still holds back of this session's output is in it. */
@@ -180,10 +187,9 @@ export class Session {
         this.terminal.unicode.activeVersion = '11';
         keepTerminalRows(this.terminal);
         this.serializer = new ScreenSerializer(this.terminal);
-        const hostPathOf = options.inside?.hostPath ?? null;
-        this.cwdRewriter = hostPathOf === null ? null : cwdRewriter(hostPathOf);
-        // A cwd reported from inside an environment is a POSIX path there, whatever the machine is, unless it is mapped back here.
-        this.outputCwd = trackTerminalCwd(this.terminal, options.inside && this.cwdRewriter === null ? null : process.platform);
+        const inside = this.inside;
+        this.cwdRewriter = inside === null ? null : cwdRewriter((path) => inside.hostPath(path));
+        this.outputCwd = trackTerminalCwd(this.terminal, process.platform);
         if (options.restoredScreen !== undefined) {
             this.terminal.write(options.restoredScreen + '\r\n\x1b]7;unknown\x07' + RESTORED_MARKER, () => {
                 this.restoring = false;
@@ -197,16 +203,17 @@ export class Session {
         }
 
         const command = options.command;
-        const long = command !== undefined && Buffer.byteLength(command) > MAX_TYPED_LINE;
+        const lineVariables = startLineVariables(command);
+        const long = START_LINE_ENV in lineVariables;
         const editor = options.env.RUIMTE_ZLE_INTEGRATION === '1' ? openShellEditor(options.env, this.shellPrompt) : null;
         try {
             this.pty = options.adapter.spawn({
                 shell: options.shell,
                 args: options.args,
-                cwd: options.inside?.hostCwd ?? options.cwd,
+                cwd: machineCwdOf(options.cwd),
                 cols: options.cols,
                 rows: options.rows,
-                env: long ? { ...options.env, [START_LINE_ENV]: command } : options.env
+                env: this.inside === null ? { ...options.env, ...lineVariables } : options.env
             });
         } catch (error) {
             this.shellPrompt.dispose();

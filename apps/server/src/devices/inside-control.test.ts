@@ -3,7 +3,7 @@ import type { SpawnOptions, SpawnResult } from '../disk/project-fs.ts';
 import { FakeProjectFs } from '../testing/fake-project-fs.ts';
 import { BRIDGE_SCRIPT, BURST_SCRIPT, controlInside, encodeBurst, InsideScrcpyServer, SERVER_COPY_SCRIPT, withinReplay } from './inside-control.ts';
 import type { InsideDevicePlace } from './inside-place.ts';
-import { insidePlaceOn } from './inside-test-helpers.ts';
+import { INSIDE_SHOWN, insidePlaceOn } from './inside-test-helpers.ts';
 import { encodeSetClipboard, SCRCPY_PROTOCOL_VERSION } from './scrcpy-protocol.ts';
 
 const ADB = '/opt/android-sdk/platform-tools/adb';
@@ -14,7 +14,7 @@ function result(stdout: string, code = 0, stderr = ''): SpawnResult {
 }
 
 function placeOn(fs: FakeProjectFs): InsideDevicePlace {
-    fs.seed({ '/workspaces/atlas/README.md': '' });
+    fs.seed({ [`${INSIDE_SHOWN}/README.md`]: '' });
     return insidePlaceOn(fs, { loginPath: '/usr/bin:/bin' });
 }
 

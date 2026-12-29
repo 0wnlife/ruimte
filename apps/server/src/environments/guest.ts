@@ -54,6 +54,7 @@ function relay() {
         send({ c, t: 'o' });
         sent.set(c, 0);
         socket.on('data', (data) => {
+            if (sockets.get(c) !== socket) return;
             send({ c, t: 'd', d: data.toString('base64') });
             sent.set(c, sent.get(c) + data.length);
             if (sent.get(c) >= WINDOW) socket.pause();
@@ -74,17 +75,18 @@ function relay() {
         } else if (frame.t === 'a') {
             sent.set(frame.c, Math.max(0, sent.get(frame.c) - frame.n));
             if (sent.get(frame.c) < WINDOW) socket.resume();
-        } else if (frame.t === 'e') { sockets.delete(frame.c); socket.end(); }
+        // Read on after the end, or a paused socket would never see the other side close.
+        } else if (frame.t === 'e') { sockets.delete(frame.c); socket.end(); socket.resume(); }
     }, 0);
     process.stdin.on('end', () => process.exit(0));
 }
 
 function files() {
     const fs = require('node:fs');
-    const net = require('node:net');
     const os = require('node:os');
     const path = require('node:path');
     const childProcess = require('node:child_process');
+    const net = require('node:net');
     const MAX_LINE = 4 * 1024 * 1024;
     // What an answer that is a list may take of a line, so a folder with long names is cut or paged instead of refused.
     const LIST_BYTES = 3 * 1024 * 1024;
@@ -94,6 +96,7 @@ function files() {
     const PIPES_GRACE_MS = 2000;
     const COALESCE_MS = 100;
     const POLL_MS = 2000;
+    const STREAM_START_MS = 200;
     const { O_RDONLY, O_WRONLY, O_CREAT, O_EXCL, O_APPEND } = fs.constants;
     // A pipe opened without O_NONBLOCK waits for its other end, and with it everything asked of this process.
     const O_SAFE = (fs.constants.O_NONBLOCK || 0) | (fs.constants.O_NOFOLLOW || 0);
@@ -353,26 +356,24 @@ function files() {
         return null;
     }
 
-    function connect(args) {
-        return new Promise((done) => {
-            const socket = net.connect({ host: String(args.host), port: Number(args.port) });
-            const finish = (accepted) => { socket.destroy(); done(accepted); };
-            socket.setTimeout(Number(args.timeoutMs), () => finish(false));
-            socket.once('connect', () => finish(true));
-            socket.once('error', () => finish(false));
-        });
-    }
-
     // A program, its output told as it comes in frames { o, s, d } of the call's id. A limit is kept here: past it the
     // rest is dropped where it is written, or the program is ended.
     function run(args, q) {
         const group = process.platform !== 'win32';
         const cwd = (() => { try { return real(args.cwd); } catch (error) { if (absent(error)) throw fail('not-started', args.cwd + ' is not there'); throw error; } })();
         const argv = args.argv.map(String);
-        const child = childProcess.spawn(argv[0], argv.slice(1), { cwd, env: { ...process.env, ...(args.env || {}) }, stdio: ['pipe', 'pipe', 'pipe'], detached: group });
+        const notStarted = (error) => fail('not-started', argv[0] + ' could not be started: ' + error.message);
         let resolve;
         let reject;
         const ended = new Promise((done, failed) => { resolve = done; reject = failed; });
+        let child;
+        try {
+            child = childProcess.spawn(argv[0], argv.slice(1), { cwd, env: { ...process.env, ...(args.env || {}) }, stdio: ['pipe', 'pipe', 'pipe'], detached: group });
+        } catch (error) { throw notStarted(error); }
+        // First of all, since an error nobody listens to ends this process and every call with it.
+        child.on('error', (error) => { if (!child.pid) reject(notStarted(error)); });
+        // Without file descriptors left there is no stdio, and why comes in the error.
+        if (!child.stdin || !child.stdout || !child.stderr) return ended;
         const inputClosed = new Promise((done) => child.stdin.once('close', done));
         let failure = null;
         let truncated = false;
@@ -405,7 +406,6 @@ function files() {
         tell('stdout', args.stdout);
         tell('stderr', args.stderr);
         if (typeof args.timeoutMs === 'number') timer = setTimeout(() => { failure = failure || fail('timeout', argv[0] + ' did not end within ' + args.timeoutMs + ' ms'); stop(); }, args.timeoutMs);
-        child.on('error', (error) => { if (!child.pid) reject(fail('not-started', argv[0] + ' could not be started: ' + error.message)); });
         child.on('close', (code) => {
             if (failure) reject(failure);
             // A program a signal ended has the code a shell gives it.
@@ -425,7 +425,26 @@ function files() {
         await Promise.race([run.inputClosed, new Promise((done) => { if (args.last) run.stdin.end(bytesOf(args.d), done); else run.stdin.write(bytesOf(args.d), done); })]);
         return null;
     };
+    // Whether a server listens in here, on a loopback the machine's own does not reach.
+    const connect = (args) => new Promise((done) => {
+        const socket = net.connect({ host: String(args.host), port: Number(args.port) });
+        const finish = (open) => { clearTimeout(timer); socket.destroy(); done(open); };
+        const timer = setTimeout(() => finish(false), Number(args.timeoutMs));
+        socket.once('connect', () => finish(true));
+        socket.once('error', () => finish(false));
+    });
     const kill = (args) => { const run = runs.get(Number(args.run)); if (run) run.stop(); return null; };
+
+    /*
+     * On a Mac all watchers of this process share one stream of events, which starts over whenever one joins or leaves
+     * and tells nothing of what happens until it runs. So every watch then hears that anything may have changed.
+     */
+    let restarting = null;
+    const streamRestarted = () => {
+        if (process.platform !== 'darwin') return;
+        clearTimeout(restarting);
+        restarting = setTimeout(() => { for (const held of watches.values()) held.tell(null); }, STREAM_START_MS);
+    };
 
     function watch(args) {
         const id = Number(args.id);
@@ -436,8 +455,11 @@ function files() {
         let overflow = false;
         let flush = null;
         let close = () => {};
-        const finish = () => { watches.delete(id); clearTimeout(flush); close(); };
+        const finish = () => { watches.delete(id); clearTimeout(flush); clearInterval(present); close(); };
         const end = (error) => { if (watches.has(id)) { finish(); send({ w: id, end: errorOf(error) }); } };
+        // A watcher stays silent once its folder is gone, and on a Mac about its going too.
+        const checkPresent = () => { try { fs.lstatSync(actual); } catch (error) { end(error); } };
+        const present = setInterval(checkPresent, POLL_MS);
         const at = (rel) => rel === '' ? actual : path.join(actual, rel);
         const kindNow = (rel, told) => {
             if (told !== 'moved') return told;
@@ -453,8 +475,7 @@ function files() {
                 send(overflow ? { w: id, overflow: true } : { w: id, changes });
                 pending.clear();
                 overflow = false;
-                // A watcher stays silent once its folder is gone.
-                try { fs.lstatSync(actual); } catch (error) { end(error); }
+                checkPresent();
             }, COALESCE_MS);
         };
         const poll = () => {
@@ -486,19 +507,21 @@ function files() {
             }, POLL_MS);
             close = () => clearInterval(timer);
         };
-        watches.set(id, { finish });
+        watches.set(id, { finish, tell });
         try {
             const watcher = fs.watch(actual, { recursive }, (event, filename) => tell(filename ? String(filename) : null, event === 'rename' ? 'moved' : 'changed'));
-            close = () => watcher.close();
+            close = () => { watcher.close(); streamRestarted(); };
             watcher.on('error', () => {
                 if (!watches.has(id)) return;
-                watcher.close();
+                close();
                 // What came between is not known, so it reads as everything.
                 try { poll(); tell(null); } catch (error) { end(error); }
             });
         } catch {
-            try { poll(); } catch (error) { watches.delete(id); throw error; }
+            try { poll(); } catch (error) { finish(); throw error; }
+            return null;
         }
+        streamRestarted();
         return null;
     }
 
@@ -520,10 +543,10 @@ function files() {
         delete: (args) => { const target = removable(args.p); if (fs.lstatSync(target).isDirectory()) fs.rmdirSync(target); else fs.unlinkSync(target); return null; },
         deleteTree,
         scratch,
-        connect,
         run,
         feed,
         kill,
+        connect,
         watch,
         allow: (args) => { for (const root of Array.isArray(args.roots) ? args.roots : []) { if (typeof root === 'string' && path.isAbsolute(root)) roots.push(path.resolve(root)); } return null; },
         unwatch: (args) => { const held = watches.get(Number(args.id)); if (held) held.finish(); return null; }
@@ -548,12 +571,18 @@ function files() {
         for (const folder of scratches) { try { fs.rmSync(folder, { recursive: true, force: true }); } catch {} }
         process.exit(0);
     };
-    process.stdin.on('end', () => {
+    let leaving = false;
+    const end = () => {
+        if (leaving) return;
+        leaving = true;
         if (runs.size === 0) { leave(); return; }
         // Git removes its lock files on this, and nobody is left to wait for more.
         for (const run of runs.values()) run.signal('SIGTERM');
         setTimeout(leave, PIPES_GRACE_MS);
-    });
+    };
+    process.stdin.on('end', end);
+    // An exec that hands its signals on ends this process too, and what it started would go on without it.
+    for (const name of ['SIGTERM', 'SIGHUP']) process.on(name, end);
     // Nobody reads anymore, which the end of the input says too.
     process.stdout.on('error', () => {});
     send({ ready: true, platform: process.platform });

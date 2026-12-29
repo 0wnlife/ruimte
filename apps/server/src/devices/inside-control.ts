@@ -7,7 +7,7 @@ import { newScid, SCRCPY_PROTOCOL_VERSION, ScrcpyDeviceMessageReader, VIDEO_OPEN
 /*
  * The screen server's control socket for an Android device that lives inside an environment. The server listens on
  * an abstract socket that `adb forward` exposes on the loopback where adb runs, which inside is not the machine's, so
- * a socket held open from here is out of reach. A short burst is not: one program through the instance's file guest
+ * a socket held open from here is out of reach. A short burst is not: one program through the file guest there
  * pushes the pinned server, forwards a port, starts it and has the JavaScript runtime the guest runs on write the
  * burst's control messages to that port and hand back what the device answered. That is how a device inside gets
  * what only the server gives a machine's device: text past ASCII through its clipboard, the clipboard itself, a chord
@@ -237,7 +237,7 @@ if cat >"$tmp" && mv -f "$tmp" "$target"; then printf '%s' "$target"; else rm -f
 `;
 
 /*
- * The pinned server, copied once into the home inside an instance, named by its version and its bytes, so every
+ * The pinned server, copied once into the home inside, named by its version and its bytes, so every
  * start reuses the copy and a different build never passes for it. A copy that failed is tried again at the next use.
  */
 export class InsideScrcpyServer {

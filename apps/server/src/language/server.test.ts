@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'bun:test';
-import machinePaths, { normalize } from 'node:path';
+import { normalize } from 'node:path';
 import {
     TextMirror,
     type Diagnostic,
@@ -9,6 +9,7 @@ import {
     type ShowDocumentParams,
     type ShowMessageRequestParams
 } from '@adecore/lsp';
+import { provideInsideFolders, refuseStartInside, startRefusal } from '../disk/machine-start.ts';
 import { KIND_PROFILES, type CatalogKind, type ProjectSqlSettings } from './profiles.ts';
 import { INITIALIZE_TIMEOUT_MS, LanguageServer, STABLE_AFTER_MS, type LanguageServerHooks, type LanguageServerOptions, type SharedDocument } from './server.ts';
 import { fakeSpawner, ManualClock, settle, type FakeSpawner } from './test-fakes.ts';
@@ -31,7 +32,14 @@ function document(path: string, languageId: string, text: string): SharedDocumen
 
 /* A project folder with nothing in it but what a test says. */
 function filesOf(own: Partial<LanguageServerOptions['files']> = {}): LanguageServerOptions['files'] {
-    return { paths: machinePaths, list: async () => [], exists: async () => false, read: async () => null, ...own };
+    return {
+        toProgram: (path) => path,
+        exists: async () => false,
+        read: async () => null,
+        startFolder: refuseStartInside,
+        startRefusal,
+        ...own
+    };
 }
 
 interface Rig {
@@ -785,6 +793,16 @@ describe('the sidecar of code actions beside the native TypeScript server', () =
         return { ...result, main };
     }
 
+    /* The same with a spawn of the test's own, which gets the fake one. */
+    async function startedWith(spawn: (spec: Parameters<FakeSpawner['spawn']>[0], fake: FakeSpawner['spawn']) => ReturnType<FakeSpawner['spawn']>) {
+        const spawner = fakeSpawner(capabilities, [], { typescript: { 'textDocument/codeAction': () => [] } });
+        const result = rig('typescript', spawner, { spawn: (spec) => spawn(spec, spawner.spawn) });
+        const main = document('/work/src/a.ts', 'typescript', 'let a = 1;\n');
+        result.server.attach(main);
+        await settle();
+        return { ...result, main };
+    }
+
     it('does not start with the kind, only with the first code action asked for', async () => {
         const { server, spawner, main } = await started({ 'textDocument/codeAction': () => [], 'textDocument/hover': () => ({ contents: 'native' }) });
         expect(spawner.processes.map((process) => process.name)).toEqual(['typescript']);
@@ -800,6 +818,74 @@ describe('the sidecar of code actions beside the native TypeScript server', () =
         expect(sidecar!.server.documents.get('file:///work/src/a.ts')).toEqual({ languageId: 'typescript', text: 'let a = 1;\n', version: 1 });
         expect(server.state).toBe('ready');
         expect(server.sidecars[0]!.state).toBe('ready');
+    });
+
+    it('ends both processes once a process inside an environment can write the folder, and starts neither again', async () => {
+        const { server, spawner, main } = await started({ 'textDocument/codeAction': () => [] });
+        await server.request(main, 'textDocument/codeAction', params);
+        const inside = provideInsideFolders({ folders: () => ['/work'], worktreeFolders: () => [] });
+
+        try {
+            await server.stopIfRefused();
+            expect(server.state).toBe('crashed');
+            expect(server.message).toStartWith('The typescript language server does not start here,');
+            expect(spawner.processes.map((process) => process.kills)).toEqual([['SIGTERM'], ['SIGTERM']]);
+            await server.restart();
+            expect(spawner.processes).toHaveLength(2);
+        } finally {
+            inside();
+        }
+    });
+
+    it('goes on with the native server when the process of the sidecar does not start', async () => {
+        const { server, spawner, main } = await startedWith((spec, spawn) => {
+            if (spec.args.some((arg) => arg.includes('typescript-language-server'))) {
+                throw new Error('no such program');
+            }
+
+            return spawn(spec);
+        });
+        const answer = await server.request(main, 'textDocument/codeAction', params);
+
+        expect(answer.result).toEqual([]);
+        expect(server.state).toBe('ready');
+        expect(server.sidecars[0]).toMatchObject({ state: 'crashed', message: 'The TypeScript 6 process did not start: no such program' });
+        expect(spawner.processes.map((process) => process.kills)).toEqual([[]]);
+    });
+
+    it('ends a process that a stop meets right after its start', async () => {
+        let stopping: Promise<void> | undefined;
+        const spawner = fakeSpawner(capabilities);
+        const { server } = rig('typescript', spawner, {
+            spawn: (spec) => {
+                const child = spawner.spawn(spec);
+                // The first step after the start, before whoever asked for the process has it.
+                queueMicrotask(() => {
+                    stopping = server.stop();
+                });
+
+                return child;
+            }
+        });
+        server.attach(document('/work/src/a.ts', 'typescript', 'let a = 1;\n'));
+        await settle();
+        await stopping;
+
+        expect(server.state).toBe('stopped');
+        expect(spawner.processes.map((process) => process.kills)).toEqual([['SIGTERM']]);
+    });
+
+    it('does not start the sidecar in a folder that went into an environment while the native server ran', async () => {
+        const { server, spawner, main } = await started({ 'textDocument/codeAction': () => [] });
+        const inside = provideInsideFolders({ folders: () => ['/work'], worktreeFolders: () => [] });
+
+        try {
+            await server.request(main, 'textDocument/codeAction', params).catch(() => undefined);
+            expect(spawner.processes.map((process) => process.name)).toEqual(['typescript']);
+            expect(server.state).toBe('crashed');
+        } finally {
+            inside();
+        }
     });
 
     it('merges its actions with the native ones, the native first, and drops one with the same title and kind', async () => {

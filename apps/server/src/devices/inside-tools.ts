@@ -3,7 +3,7 @@ import { DeviceError } from './device-error.ts';
 import type { InsideDevicePlace } from './inside-place.ts';
 import { spawnInside } from './inside-runners.ts';
 
-/* What an instance has for devices, each found by name and checked by what it says it is. */
+/* What an environment has for devices, each found by name and checked by what it says it is. */
 export interface InsideDeviceTools {
     android: AndroidSdk | null;
     simctl: boolean;

@@ -7,7 +7,7 @@ import { clickOn, mount, until, type Mounted } from '../../testing/dom';
 import { buttonWithText } from '../../testing/dom-helpers';
 import { answerDevices, FAKE_SIMULATOR, type FakeDevices } from '../../testing/fake-devices';
 import { FakeMachine } from '../../testing/fake-machine';
-import { openFakeWorkspace, type FakeWorkspace } from '../../testing/fake-workspace';
+import { FAKE_PROJECT, openFakeWorkspace, type FakeWorkspace } from '../../testing/fake-workspace';
 
 const PHONE: ProjectView = { kind: 'device', id: 'phone', name: FAKE_SIMULATOR.name, device: deviceReferenceOf(FAKE_SIMULATOR) };
 
@@ -119,7 +119,7 @@ describe('a device view', () => {
 });
 
 describe('a view of a device inside an environment', () => {
-    const inside = { environment: 'dev', instance: 'box', title: 'Dev box' };
+    const inside = { environment: 'dev', title: 'Dev box', projects: [FAKE_PROJECT.projectId] };
     const INSIDE_ID = 'inside-0123456789ab:phone';
 
     beforeEach(async () => {
@@ -137,13 +137,15 @@ describe('a view of a device inside an environment', () => {
         await page.renderApp();
     });
 
-    test('never opens the one of the machine with the same name, and opens its own once that is there', async () => {
+    test('never opens the one of the machine or of another project with the same name, and opens its own once that is there', async () => {
         await until(() => machine.requests('device.list').length > 0);
+        const elsewhere = { ...FAKE_SIMULATOR, deviceId: 'inside-ba9876543210:phone', inside: { ...inside, projects: ['project-borealis'] } };
+        machine.answer('device.list', () => ({ devices: [FAKE_SIMULATOR, elsewhere] }));
         await act(async () => machine.emit('device.changed', {}));
         expect(machine.requests('device.open')).toEqual([]);
 
         machine.answer('device.list', () => ({
-            devices: [FAKE_SIMULATOR, { ...FAKE_SIMULATOR, deviceId: INSIDE_ID, backendId: 'simctl-inside-0123456789ab', inside }]
+            devices: [FAKE_SIMULATOR, elsewhere, { ...FAKE_SIMULATOR, deviceId: INSIDE_ID, backendId: 'simctl-inside-0123456789ab', inside }]
         }));
         await act(async () => machine.emit('device.changed', {}));
         await until(() => machine.requests('device.open').length > 0);

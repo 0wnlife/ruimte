@@ -1,8 +1,7 @@
+import { lstat, mkdir } from 'node:fs/promises';
+import { dirname, join, relative, sep } from 'node:path';
+import { isBelow } from '@adecore/utils/path';
 import { z } from 'zod';
-import { ProjectFsError } from '../disk/fs-error.ts';
-import { hostFs } from '../disk/host-fs.ts';
-import type { FsStat, ProjectFs } from '../disk/project-fs.ts';
-import { makeFolder } from './project-disk.ts';
 import { PROJECT_WRITE_IO, textAt, writeChangedFiles, type ProjectWriteIO } from './project-write.ts';
 
 const IntentSchema = z.object({
@@ -28,29 +27,25 @@ interface PairedWriteTargets {
     readonly paths: readonly string[];
 }
 
-async function checkTargets(intentPath: string, targets: PairedWriteTargets, fs: ProjectFs): Promise<void> {
-    const { isAbsolute, join, relative, sep } = fs.path;
-
+async function checkTargets(intentPath: string, targets: PairedWriteTargets): Promise<void> {
     for (const path of [intentPath, ...targets.paths]) {
-        const below = relative(targets.root, path);
-
-        if (below === '' || below === '..' || below.startsWith(`..${sep}`) || isAbsolute(below)) {
+        if (!isBelow(targets.root, path)) {
             throw new PairedWriteStuck(`The recovery destination ${path} is outside its storage folder`);
         }
 
         let current = targets.root;
 
-        for (const part of below.split(sep)) {
+        for (const part of relative(targets.root, path).split(sep)) {
             current = join(current, part);
-            const entry = await fs.lstat(current).catch((error: unknown): FsStat | null => {
-                if (error instanceof ProjectFsError && error.code === 'not-found') {
+            const entry = await lstat(current).catch((error: NodeJS.ErrnoException) => {
+                if (error.code === 'ENOENT') {
                     return null;
                 }
 
                 throw error;
             });
 
-            if (entry?.kind === 'symlink') {
+            if (entry?.isSymbolicLink()) {
                 throw new PairedWriteStuck(
                     `The recovery destination ${path} passes through a symbolic link. Delete ${intentPath} to keep the files as they are now.`
                 );
@@ -64,13 +59,9 @@ async function apply(intentPath: string, files: readonly PairedFile[], io: Proje
     await io.remove(intentPath);
 }
 
-async function moved(
-    io: ProjectWriteIO,
-    files: readonly PairedFile[],
-    accepts: (current: string | null, file: PairedFile) => boolean
-): Promise<PairedFile | null> {
+async function moved(files: readonly PairedFile[], accepts: (current: string | null, file: PairedFile) => boolean): Promise<PairedFile | null> {
     for (const file of files) {
-        if (!accepts(await textAt(file.path, io.fs), file)) {
+        if (!accepts(await textAt(file.path), file)) {
             return file;
         }
     }
@@ -83,10 +74,9 @@ async function moved(
  * order given, so the one that carries a revision goes last.
  */
 export async function writePaired(intentPath: string, files: readonly PairedFile[], io: ProjectWriteIO = PROJECT_WRITE_IO): Promise<void> {
-    const fs = io.fs ?? hostFs;
-    await makeFolder(fs, fs.path.dirname(intentPath));
+    await mkdir(dirname(intentPath), { recursive: true });
     await io.write(intentPath, JSON.stringify({ version: 1, files }), 0o600, { durable: true });
-    if ((await moved(io, files, (current, file) => current === file.before)) !== null) {
+    if ((await moved(files, (current, file) => current === file.before)) !== null) {
         await io.remove(intentPath);
         throw new PairedWriteRaced('The files changed while you saved. Nothing was saved');
     }
@@ -95,12 +85,12 @@ export async function writePaired(intentPath: string, files: readonly PairedFile
 
 /* Finishes an interrupted `writePaired`, unless a file was edited since; then it says which intent to delete. */
 export async function recoverPaired(intentPath: string, targets: PairedWriteTargets, io: ProjectWriteIO = PROJECT_WRITE_IO): Promise<'none' | 'recovered'> {
-    const text = await textAt(intentPath, io.fs);
+    const text = await textAt(intentPath);
     if (text === null) {
         return 'none';
     }
     // Only a recovery writes, so a folder a person linked elsewhere stands in the way of nothing else.
-    await checkTargets(intentPath, targets, io.fs ?? hostFs);
+    await checkTargets(intentPath, targets);
     const { files } = IntentSchema.parse(JSON.parse(text));
     const paths = new Set(files.map((file) => file.path));
 
@@ -108,7 +98,7 @@ export async function recoverPaired(intentPath: string, targets: PairedWriteTarg
         throw new PairedWriteStuck(`The interrupted save contains an unexpected destination. Delete ${intentPath} to keep the files as they are now.`);
     }
 
-    const edited = await moved(io, files, (current, file) => current === file.before || current === file.after);
+    const edited = await moved(files, (current, file) => current === file.before || current === file.after);
     if (edited !== null) {
         throw new PairedWriteStuck(`${edited.path} changed since an interrupted save started. Delete ${intentPath} to keep the files as they are now.`);
     }

@@ -1,13 +1,14 @@
 import { afterAll, describe, expect, test } from 'bun:test';
 import { createHash } from 'node:crypto';
 import { chmod, mkdir, mkdtemp, readdir, readFile, realpath, rm, stat, symlink, writeFile } from 'node:fs/promises';
-import { connect, createServer, type AddressInfo } from 'node:net';
+import { connect, createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { spawnChatProcess } from '@adecore/agents/chat';
+import { spawnChatProcess, type SpawnChatProcess } from '@adecore/agents/chat';
 import { ProjectFsError } from '../disk/fs-error.ts';
+import { hostFs } from '../disk/host-fs.ts';
 import { projectKey } from '../disk/place-key.ts';
-import { withScratch, type FsChange } from '../disk/project-fs.ts';
+import { withScratch, type FsBurst, type FsChange } from '../disk/project-fs.ts';
 import { startGuestFs, type GuestFs } from './guest-client.ts';
 import { relayGuestArgs } from './relay.ts';
 
@@ -62,27 +63,28 @@ const runtimes = (['node', 'bun'] as const).filter((runtime) => Bun.which(runtim
 for (const runtime of runtimes) {
     describe.skipIf(process.platform === 'win32')(`the file guest under ${runtime}`, () => {
         const root = join(base, runtime);
+        const bin = join(base, `${runtime}-bin`);
         let guest: GuestFs;
+        const startGuest = (prefix: string[] = [], spawn: SpawnChatProcess = spawnChatProcess): Promise<GuestFs> =>
+            startGuestFs({
+                place: { kind: 'environment', id: projectKey(runtime), life: 1 },
+                prefix,
+                joinsArguments: false,
+                roots: [root],
+                spawn,
+                env: { PATH: bin },
+                cwd: base
+            });
 
         test('starts and answers', async () => {
             await mkdir(root);
             // Only this runtime on the PATH the guest's `sh` looks in first, so `bun` gets its own turn.
-            const bin = join(base, `${runtime}-bin`);
-
             await mkdir(bin);
             await symlink(Bun.which(runtime)!, join(bin, runtime));
             for (const tool of ['sh', 'git', 'cat', 'sleep', 'head', 'mkfifo', 'yes', 'sha256sum']) {
                 await symlink(Bun.which(tool)!, join(bin, tool));
             }
-            guest = await startGuestFs({
-                place: { kind: 'environment', id: projectKey(runtime), life: 1 },
-                prefix: [],
-                joinsArguments: false,
-                roots: [root],
-                spawn: spawnChatProcess,
-                env: { PATH: bin },
-                cwd: base
-            });
+            guest = await startGuest();
             expect(guest.path.sep).toBe('/');
         });
 
@@ -114,6 +116,17 @@ for (const runtime of runtimes) {
             await guest.delete(join(root, 'c.ts'));
             await guest.deleteTree(join(root, 'src'));
             expect(await codeOf(guest.stat(join(root, 'src')))).toBe('not-found');
+        });
+
+        test('says whether a server listens in there', async () => {
+            const server = createServer((socket) => socket.end());
+            await new Promise<void>((done) => server.listen(0, '127.0.0.1', done));
+            const address = server.address();
+            const port = typeof address === 'object' && address !== null ? address.port : 0;
+
+            expect(await guest.connects('127.0.0.1', port, 1_000)).toBe(true);
+            await new Promise((done) => server.close(done));
+            expect(await guest.connects('127.0.0.1', port, 1_000)).toBe(false);
         });
 
         test('refuses everything outside its roots, through links too', async () => {
@@ -207,18 +220,6 @@ for (const runtime of runtimes) {
             }
         });
 
-        test('knows whether something listens on a port', async () => {
-            const server = createServer();
-
-            await new Promise<void>((done) => server.listen(0, '127.0.0.1', done));
-
-            const { port } = server.address() as AddressInfo;
-
-            expect(await guest.connect('127.0.0.1', port, { timeoutMs: 2_000 })).toBe(true);
-            await new Promise((done) => server.close(done));
-            expect(await guest.connect('127.0.0.1', port, { timeoutMs: 2_000 })).toBe(false);
-        });
-
         test('reaches a folder the machine allows once it is allowed, and only then', async () => {
             expect(await codeOf(guest.read(join(outside, 'secret')))).toBe('outside-root');
             await guest.allow([outside]);
@@ -301,16 +302,27 @@ for (const runtime of runtimes) {
             const watched = join(root, 'watched');
             const seen: FsChange[] = [];
             const ends: string[] = [];
+            let overflows = 0;
 
             await guest.mkdir(watched, { recursive: true });
             guest.watch(
                 watched,
                 { recursive: true },
-                { onChange: (burst) => seen.push(...(burst.kind === 'paths' ? burst.changes : [])), onEnd: (error) => ends.push(error.code) }
+                {
+                    onChange: (burst) => {
+                        if (burst.kind === 'overflow') {
+                            overflows += 1;
+                        } else {
+                            seen.push(...burst.changes);
+                        }
+                    },
+                    onEnd: (error) => ends.push(error.code)
+                }
             );
 
-            // The watch starts with the guest's answer; a write before it would go unseen.
+            // The watch starts with the guest's answer; a write before it would go unseen. On a Mac it runs once it said that anything may have changed.
             await guest.stat(root);
+            await until(() => process.platform !== 'darwin' || overflows > 0);
             await writeFile(join(watched, 'a.txt'), 'x');
             await until(() => seen.some(({ path }) => path === join(watched, 'a.txt')));
             await rm(join(watched, 'a.txt'));
@@ -320,12 +332,141 @@ for (const runtime of runtimes) {
             expect(ends).toEqual(['not-found']);
         });
 
+        test('a program it cannot start for lack of file descriptors fails alone', async () => {
+            const few = await startGuest(['sh', '-c', 'ulimit -n 40; exec "$@"', 'sh']);
+
+            try {
+                const controller = new AbortController();
+                const runs = Array.from({ length: 30 }, () =>
+                    few.spawn(['sleep', '60'], { cwd: root, timeoutMs: null, signal: controller.signal }).then(
+                        () => 'ran',
+                        (e: unknown) => (e as ProjectFsError).code
+                    )
+                );
+                // A refusal comes at once; the ones that started end with the cancel.
+                expect(await Promise.race(runs)).toBe('not-started');
+                controller.abort();
+                expect([...new Set(await Promise.all(runs))].sort()).toEqual(['not-started', 'ran']);
+                expect((await few.stat(root)).kind).toBe('directory');
+            } finally {
+                few.end();
+            }
+        });
+
+        test.each(['SIGTERM', 'SIGHUP'] as const)('takes along what it started when %s ends it', async (signal) => {
+            let pid = 0;
+            const signaled = await startGuest([], (given) => {
+                const child = spawnChatProcess(given);
+
+                pid = child.pid;
+
+                return child;
+            });
+            const scratch = await signaled.scratch();
+            let started = '';
+            const running = codeOf(
+                signaled.run(['sh', '-c', 'trap "" TERM; sleep 60 & echo $!; wait; wait'], {
+                    cwd: root,
+                    timeoutMs: null,
+                    stdout: { maxBytes: null, past: 'stop' },
+                    stderr: { maxBytes: null, past: 'stop' },
+                    onOutput: (chunk) => {
+                        started += new TextDecoder().decode(chunk);
+                    }
+                })
+            );
+
+            await until(() => started.endsWith('\n'));
+            process.kill(pid, signal);
+            // A second one while it cleans up changes nothing.
+            process.kill(pid, signal);
+            await signaled.ended;
+            await running;
+            await until(() => !isRunning(Number(started)));
+            expect(await codeOf(hostFs.stat(scratch))).toBe('not-found');
+        });
+
         test('ends, and every call after it fails with the reason', async () => {
             guest.end();
             expect(await guest.ended).toBe('it was ended');
             expect(await codeOf(guest.stat(root))).toBe('ended');
         });
     });
+}
+
+/*
+ * `fs.watch` as a Mac has it, for a runtime to load first: one stream for all watchers, which starts over whenever one
+ * joins or leaves, tells nothing of what happens until it runs, and never that a watched folder itself went.
+ */
+const MAC_WATCH = `
+const fs = require('node:fs');
+const path = require('node:path');
+const watch = fs.watch;
+let runsAt = 0;
+const restart = () => { runsAt = Date.now() + 150; };
+Object.defineProperty(process, 'platform', { value: 'darwin' });
+fs.watch = (root, options, listener) => {
+    const real = watch(root, options, (event, name) => { if (Date.now() >= runsAt && name && fs.existsSync(root)) listener(event, name); });
+    const close = real.close.bind(real);
+    restart();
+    real.close = () => { restart(); close(); };
+    return real;
+};
+require('node:module').syncBuiltinESMExports();
+`;
+
+for (const runtime of runtimes) {
+    test.skipIf(process.platform === 'win32')(
+        `the guest under ${runtime} misses nothing on a Mac, where a watch starts late and is silent about its own folder`,
+        async () => {
+            const root = join(base, `${runtime}-mac`);
+            const preload = join(base, `${runtime}-mac.cjs`);
+            const first = join(root, 'first');
+            const second = join(root, 'second');
+            const heard: string[] = [];
+            const ends: string[] = [];
+
+            await mkdir(first, { recursive: true });
+            await mkdir(second);
+            await writeFile(preload, MAC_WATCH);
+
+            const guest = await startGuestFs({
+                place: { kind: 'environment', id: projectKey(runtime), life: 1 },
+                prefix: [],
+                joinsArguments: false,
+                roots: [root],
+                spawn: spawnChatProcess,
+                env: { PATH: join(base, `${runtime}-bin`), NODE_OPTIONS: `--require ${preload}`, BUN_OPTIONS: `--preload ${preload}` },
+                cwd: base
+            });
+            const listen = (name: string) => ({
+                onChange: (burst: FsBurst) => heard.push(...(burst.kind === 'overflow' ? [`${name} anything`] : burst.changes.map((change) => change.path))),
+                onEnd: (error: ProjectFsError) => ends.push(`${name} ${error.code}`)
+            });
+
+            try {
+                guest.watch(first, { recursive: true }, listen('first'));
+                await guest.stat(root);
+                await writeFile(join(first, 'a.txt'), 'x');
+                await until(() => heard.includes('first anything'));
+                heard.length = 0;
+
+                // The stream starts over for the second, so the first cannot tell what it missed meanwhile.
+                guest.watch(second, { recursive: true }, listen('second'));
+                await guest.stat(root);
+                await writeFile(join(first, 'b.txt'), 'x');
+                await until(() => heard.includes('first anything') && heard.includes('second anything'));
+                await writeFile(join(second, 'c.txt'), 'x');
+                await until(() => heard.includes(join(second, 'c.txt')));
+
+                await rm(second, { recursive: true });
+                await until(() => ends.length > 0);
+                expect(ends).toEqual(['second not-found']);
+            } finally {
+                guest.end();
+            }
+        }
+    );
 }
 
 test.skipIf(process.platform === 'win32' || runtimes.length === 0)('the same guest still listens in its relay role', async () => {

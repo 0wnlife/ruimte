@@ -80,7 +80,7 @@ describe('DeviceDriver', () => {
     });
 
     test('a caller named like a path still hands files only from its own folders', () => {
-        const folders = driver.pathFolders('..').filter((folder) => folder.startsWith(home));
+        const folders = driver.pathFolders('..', true).filter((folder) => folder.startsWith(home));
 
         expect(folders).toEqual([join(home, 'attachments', '%2E%2E'), join(home, 'chats', '...visuals')]);
     });

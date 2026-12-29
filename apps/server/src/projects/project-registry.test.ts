@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, spyOn, test } from 'bun:test';
 import { mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tempHomes } from '../temp-home-test-helpers.ts';
-import { entryAt, ProjectRegistry, type RegistryEntry } from './project-registry.ts';
+import { ProjectRegistry, type RegistryEntry } from './project-registry.ts';
 
 let home: string;
 
@@ -92,18 +92,5 @@ describe('ProjectRegistry', () => {
         await writeFile(join(home, 'projects.json'), JSON.stringify({ projects: [entry('a')] }));
 
         expect((await registry.load()).map((project) => project.projectId)).toEqual(['a']);
-    });
-
-    test('a location is kept with its entry, and only the same instance and path inside is that project', async () => {
-        const inside: RegistryEntry = { ...entry('a'), folder: '/workspaces/a', location: { environment: 'docker/container', instance: 'c1', title: 'web' } };
-        await new ProjectRegistry(home).update(() => [inside]);
-
-        const [read] = await new ProjectRegistry(home).load();
-        expect(read?.location).toEqual(inside.location);
-        expect(entryAt(read!, '/workspaces/a', { environment: 'docker/container', instance: 'c1' })).toBe(true);
-        expect(entryAt(read!, '/workspaces/a', { environment: 'docker/container', instance: 'c2' })).toBe(false);
-        // The same path on the machine is another project.
-        expect(entryAt(read!, '/workspaces/a', null)).toBe(false);
-        expect(entryAt({ ...entry('b'), folder: '/workspaces/a' }, '/workspaces/a', { environment: 'docker/container', instance: 'c1' })).toBe(false);
     });
 });

@@ -27,6 +27,7 @@ import { canvasInReach } from '@/state/canvas-target';
 import { useEndpointId } from '@/state/current-endpoint';
 import { useDocument } from '@/state/document';
 import { useEndpointLabel } from '@/state/endpoints';
+import { useProject } from '@/state/project';
 import { useServer } from '@/state/server';
 import { FoldChevron } from '@/surface/FoldChevron';
 import { PanelHeaderActions, PanelHeaderLeadingSlot, PanelHeaderSlot, PanelHeaderTitleHidden } from '@/surface/PanelHeaderSlot';
@@ -67,7 +68,7 @@ function groupDevices(devices: DeviceInfo[]): DeviceGroup[] {
     const groups = new Map<string, DeviceGroup>();
     for (const device of devices) {
         const active = device.kind === 'simulator' && device.state === 'booted';
-        const place = device.inside === undefined ? '' : `:${device.inside.environment}/${device.inside.instance}`;
+        const place = device.inside === undefined ? '' : `:${device.inside.environment}`;
         const key = `${active ? 'active' : 'available'}:${device.platform}:${device.kind}${place}`;
         const group = groups.get(key) ?? {
             key,
@@ -84,7 +85,8 @@ function groupDevices(devices: DeviceInfo[]): DeviceGroup[] {
 
 function openDeviceView(device: DeviceInfo): void {
     const document = useDocument.getState();
-    const existing = document.views.find((view) => view.kind === 'device' && deviceMatches(device, deviceOf(view)));
+    const projectId = useProject.getState().current?.projectId ?? null;
+    const existing = document.views.find((view) => view.kind === 'device' && deviceMatches(device, deviceOf(view), projectId));
     if (existing) {
         document.setActiveView(existing.id);
         return;
@@ -362,9 +364,11 @@ export function DevicesPanel() {
     const streamingAllowed = useServer((state) => state.streamingAllowed);
     const machineName = useEndpointLabel(endpointId) ?? t('devices.thisMachine');
     const row = useDeviceList(endpointId);
+    const projectId = useProject((state) => state.current?.projectId ?? null);
     const [selection, setSelection] = useState<{ endpointId: string; device: DeviceReference } | null>(null);
     const collapsedGroups = useDevices((state) => state.collapsedGroups);
-    const selectedDevice = selection?.endpointId === endpointId ? (row.devices.find((device) => deviceMatches(device, selection.device)) ?? null) : null;
+    const selectedDevice =
+        selection?.endpointId === endpointId ? (row.devices.find((device) => deviceMatches(device, selection.device, projectId)) ?? null) : null;
     useEffect(
         () => (connection.status === 'open' && streamingAllowed ? deviceClientFor(endpointId)?.watch() : undefined),
         [connection.status, endpointId, streamingAllowed]

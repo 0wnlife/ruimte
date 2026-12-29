@@ -3,13 +3,13 @@ import { ProjectFsError } from '../disk/fs-error.ts';
 import type { SpawnResult } from '../disk/project-fs.ts';
 import { FakeProjectFs } from '../testing/fake-project-fs.ts';
 import { bytesInside } from './inside-runners.ts';
-import { INSIDE_FOLDER, insidePlaceOn } from './inside-test-helpers.ts';
+import { INSIDE_SHOWN, insidePlaceOn } from './inside-test-helpers.ts';
 
 const MIB = 1024 * 1024;
 
 function shotOf(size: number): Promise<{ exitCode: number; stdout: Uint8Array; stderr: string }> {
     const answer: SpawnResult = { code: 0, stdout: new Uint8Array(size), stderr: '' };
-    return bytesInside(insidePlaceOn(new FakeProjectFs({ spawn: () => answer }).seed({ [`${INSIDE_FOLDER}/README.md`]: '' })))('adb', [
+    return bytesInside(insidePlaceOn(new FakeProjectFs({ spawn: () => answer }).seed({ [`${INSIDE_SHOWN}/README.md`]: '' })))('adb', [
         'exec-out',
         'screencap',
         '-p'
@@ -34,7 +34,7 @@ describe('a command inside whose output is bytes', () => {
             spawn: () => {
                 throw ended;
             }
-        }).seed({ [`${INSIDE_FOLDER}/README.md`]: '' });
+        }).seed({ [`${INSIDE_SHOWN}/README.md`]: '' });
         await expect(bytesInside(insidePlaceOn(fs))('adb', [])).rejects.toBe(ended);
     });
 });

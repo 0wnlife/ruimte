@@ -6,7 +6,7 @@ import type { InsideHome, LanguageInside, WantedProgram } from './inside.ts';
 export interface InsideProject {
     projectId: string;
     folder: string;
-    inside: InsideHome;
+    inside: Pick<InsideHome, 'title'>;
 }
 
 /* Where a server of a project inside stands, as the last look at its environment left it; `unknown` until one looked for it. */

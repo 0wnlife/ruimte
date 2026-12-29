@@ -2,7 +2,7 @@ import { CodedError } from '@adecore/agents';
 import { clipText, FS_GREP_MAX_RESULTS, PROJECT_DIR, type FsGrepMatch, type FsGrepResult } from '@ruimte/contracts';
 import { holdsMachineHome, NO_MACHINE_HOME, type MachineHomePolicy } from '../disk/machine-home.ts';
 import { escapeRegExp } from '../escape-reg-exp.ts';
-import { repositoryRoot } from '../git/machine.ts';
+import { isBelowGit } from '../git/repository-roots.ts';
 import { contextOf, lineReader, MAX_FILE_BYTES, MAX_LINE_LENGTH } from './grep-lines.ts';
 import { GrepThread, type GrepBudget } from './grep-thread.ts';
 import { listSearchableFiles } from './search.ts';
@@ -127,7 +127,7 @@ async function searchWithRipgrep(
         binary,
         '--json',
         `--max-count=${limit}`,
-        ...ripgrepFlags(options, (await repositoryRoot(cwd)) !== null),
+        ...ripgrepFlags(options, await isBelowGit(cwd)),
         '--',
         query,
         // The directory spelled out, so ripgrep never falls back to reading the query from stdin.

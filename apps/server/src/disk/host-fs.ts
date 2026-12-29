@@ -1,6 +1,5 @@
 import { constants } from 'node:fs';
 import { chmod, copyFile, link, lstat, mkdir, mkdtemp, open, readdir, realpath, rename, rm, rmdir, stat, unlink, writeFile } from 'node:fs/promises';
-import { createConnection } from 'node:net';
 import { tmpdir } from 'node:os';
 import { posix, win32 } from 'node:path';
 import { SYSTEM_WATCH, type WatchSeams } from '@adecore/agents';
@@ -8,6 +7,7 @@ import { fsErrorOf, isAbsent, isHidden, orAbsent, ProjectFsError } from './fs-er
 import { MACHINE_PLACE } from './fs-place.ts';
 import { runOnHost } from './host-run.ts';
 import { watchHost } from './host-watch.ts';
+import { refuseStartInside } from './machine-start.ts';
 import type { PathFlavor } from './paths.ts';
 import {
     collectRun,
@@ -29,7 +29,7 @@ export interface HostFsSeams {
 
 type Stats = Awaited<ReturnType<typeof lstat>>;
 
-export function kindOfStats(stats: { isFile(): boolean; isDirectory(): boolean; isSymbolicLink(): boolean }): FsKind {
+function kindOf(stats: { isFile(): boolean; isDirectory(): boolean; isSymbolicLink(): boolean }): FsKind {
     if (stats.isFile()) {
         return 'file';
     }
@@ -42,7 +42,7 @@ export function kindOfStats(stats: { isFile(): boolean; isDirectory(): boolean; 
 
 function statOf(stats: Stats): FsStat {
     return {
-        kind: kindOfStats(stats),
+        kind: kindOf(stats),
         size: Number(stats.size),
         mtimeMs: Math.floor(Number(stats.mtimeMs)),
         mode: Number(stats.mode) & 0o7777,
@@ -208,18 +208,9 @@ async function renameTo(from: string, to: string, noReplace: boolean): Promise<v
     await unlink(from);
 }
 
-function connects(host: string, port: number, timeoutMs: number): Promise<boolean> {
-    return new Promise((done) => {
-        const socket = createConnection({ host, port });
-        const finish = (accepted: boolean): void => {
-            socket.destroy();
-            done(accepted);
-        };
-
-        socket.setTimeout(timeoutMs, () => finish(false));
-        socket.once('connect', () => finish(true));
-        socket.once('error', () => finish(false));
-    });
+/* What a refused start calls the program; nothing for git, and for `gh`, which runs git itself in the folder it starts in. */
+function nameOf(paths: PathFlavor, program = ''): string | undefined {
+    return program === 'git' || program === 'gh' ? undefined : paths.basename(program);
 }
 
 /*
@@ -228,16 +219,23 @@ function connects(host: string, port: number, timeoutMs: number): Promise<boolea
  */
 export function createHostFs(seams: HostFsSeams): ProjectFs {
     const paths = seams.platform === 'win32' ? win32 : posix;
-    const run: ProjectFs['run'] = (argv, options) => guarded(() => runOnHost(argv, options));
+    const run: ProjectFs['run'] = async (argv, options) => {
+        // Outside `guarded`: a refused start is no failure of the disk, and keeps its own error.
+        const cwd = await refuseStartInside(options.cwd, nameOf(paths, argv[0]));
+
+        return await guarded(() => runOnHost(argv, { ...options, cwd }));
+    };
 
     return {
         place: MACHINE_PLACE,
         path: paths,
+        toProgram: (path) => path,
+        fromProgram: (path) => path,
         stat: (path) => guarded(async () => statOf(await stat(path))),
         lstat: (path) => guarded(async () => statOf(await lstat(path))),
         realpath: (path) => guarded(() => realpath(path)),
         read: (path, options = {}) => guarded(() => readPart(path, options)),
-        names: (dir) => guarded(async () => (await readdir(dir, { withFileTypes: true })).map((entry) => ({ name: entry.name, kind: kindOfStats(entry) }))),
+        names: (dir) => guarded(async () => (await readdir(dir, { withFileTypes: true })).map((entry) => ({ name: entry.name, kind: kindOf(entry) }))),
         list: (dir, options = {}) => guarded(() => listFolder(paths, dir, options)),
         write: (path, bytes, options) => guarded(() => writeWhole(paths, path, bytes, options)),
         mkdir: (path, options) => guarded(async () => void (await mkdir(path, options))),
@@ -247,7 +245,6 @@ export function createHostFs(seams: HostFsSeams): ProjectFs {
         deleteTree: (path) => guarded(() => rm(path, { recursive: true })),
         scratch: () => guarded(async () => await realpath(await mkdtemp(paths.join(tmpdir(), 'ruimte-')))),
         watch: (root, options, listener) => watchHost(seams.watch, paths, root, options, listener),
-        connect: (host, port, { timeoutMs }) => connects(host, port, timeoutMs),
         run,
         spawn: (argv, options) => collectRun(run, argv, options)
     };

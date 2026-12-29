@@ -1,8 +1,13 @@
 import { connect } from 'node:net';
 import { join } from 'node:path';
 import type { AgentKind } from '@ruimte/contracts';
+import { homeFolder } from '@ruimte/service/home';
+import { provideInsideFolders } from '../disk/machine-start.ts';
 import { Environments } from '../environments/environments.ts';
 import type { EnvironmentAgents, EnvironmentProviders } from '../environments/provider.ts';
+import { provideInsidePlaces } from '../fs/inside-lookup.ts';
+import { insidePlaces, type InsidePlaces } from '../fs/inside-place.ts';
+import { provideFolderPlaces } from '../git/folder-place.ts';
 import type { ChatPlaces } from '../providers/chat-places.ts';
 import { installLineInside } from '../providers/install-line.ts';
 import { withRuimteMcp } from '../ruimte-mcp.ts';
@@ -15,6 +20,8 @@ export interface EnvironmentsBundle {
     environments: Environments;
     /* What the daemon adds to every launch of a chat: Ruimte's MCP server, then where its project's environment runs it. */
     places: ChatPlaces;
+    /* How a request and a check reach the files that exist only inside the environment of a project. */
+    inside: InsidePlaces;
 }
 
 /*
@@ -25,25 +32,13 @@ export function wireEnvironments(
     home: string,
     providers: EnvironmentProviders,
     seams: Pick<DaemonSeams, 'chatSpawn' | 'env'>,
-    later: Later<Pick<DaemonBundles, 'projects'>>
+    later: Later<Pick<DaemonBundles, 'projects' | 'git'>>
 ): EnvironmentsBundle {
-    const projectsWired = (): boolean => {
-        try {
-            later.projects();
-
-            return true;
-        } catch {
-            return false;
-        }
-    };
     const environments = new Environments({
         path: join(home, 'environments.json'),
         worktreesPath: join(home, 'environment-worktrees.json'),
         // Asked at every lookup, so a moved project is found where it is now, never by the folder it had when it was bound.
         folderOf: (projectId) => later.projects().store.index.folderOf(projectId),
-        // The registry's, read at every lookup like the folder: the location of a project is its binding. Before the
-        // projects are wired no project lives anywhere yet; the refresh once the machine serves finds them.
-        located: () => (projectsWired() ? later.projects().store.locatedProjects() : []),
         projectsHolding: (nodeId) => later.projects().store.index.projectsPlacing(nodeId),
         spawn: seams.chatSpawn,
         connect: (port) => connect(port, '127.0.0.1'),
@@ -52,15 +47,48 @@ export function wireEnvironments(
     });
 
     environments.attach(providers);
+    // From the first git on: a project bound before a restart has its repository read long before a client asks.
+    environments.onDispose(provideFolderPlaces((folder) => environments.work.at(folder)));
+    environments.onDispose(
+        provideInsideFolders({
+            folders: () => (environments.hasBound() ? whileWiring(() => environments.insideFolders(), null) : []),
+            worktreeFolders: () => {
+                const own = homeFolder(home, 'worktrees');
+
+                return whileWiring(() => [own, later.git().worktrees.checkoutFolder()], [own]);
+            }
+        })
+    );
+
+    const inside = insidePlaces({
+        work: environments.work,
+        folderOf: (projectId) => later.projects().store.index.folderOf(projectId),
+        projectOfFolder: (folder) => later.projects().store.index.projectOfFolder(folder),
+        holdersOf: (projectId) => later.projects().store.holdersOf(projectId)
+    });
+
+    environments.onDispose(provideInsidePlaces(inside));
 
     return {
         environments,
+        inside,
         places: {
-            ofProcess: (launch) => environments.ofProcess(withRuimteMcp(launch)),
-            ofProtocol: (launch) => environments.ofProtocol(withRuimteMcp(launch)),
-            inDaemon: (launch) => environments.inDaemon(withRuimteMcp(launch))
+            ofProcess: (launch) => environments.chats.ofProcess(withRuimteMcp(launch)),
+            ofProtocol: (launch) => environments.chats.ofProtocol(withRuimteMcp(launch)),
+            ofMachine: (launch) => environments.chats.ofMachine(withRuimteMcp(launch)),
+            startedInside: (spawn) => environments.chats.startedInside(spawn),
+            inDaemon: (launch) => environments.chats.inDaemon(withRuimteMcp(launch))
         }
     };
+}
+
+/* What a bundle says once it is wired, and `before` until then. */
+function whileWiring<Value>(read: () => Value, before: Value): Value {
+    try {
+        return read();
+    } catch {
+        return before;
+    }
 }
 
 /*
@@ -81,10 +109,14 @@ export function environmentAgents({ providers, accounts, versions }: Pick<Provid
                     kind,
                     title: provider.name,
                     executable: CLI_EXECUTABLES[kind],
-                    install: installLineInside(provider.install?.commands, () => versions.npmPackageOf(kind)),
                     home: provider.home === undefined ? null : { env: provider.home.env, folder, loginEnv: provider.home.loginEnv }
                 };
             }),
+        installLine: (asked) => {
+            const kind = kinds.find((known) => known === asked);
+
+            return kind === undefined ? null : installLineInside(providers.get(kind).install?.commands, () => versions.npmPackageOf(kind));
+        },
         accountFolders: () => {
             const folders: { kind: string; folder: string }[] = [];
 

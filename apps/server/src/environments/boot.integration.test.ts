@@ -2,7 +2,20 @@ import { afterAll, expect, test } from 'bun:test';
 import { chmod, lstat, mkdir, mkdtemp, readdir, readFile, rm, stat, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { bootArgs, exportScript, FIND_CLIS_SCRIPT, foundClisOf, hooksInput, PREPARE_SCRIPT, preparedOf, stdinLine, WRITE_HOOKS_SCRIPT } from './boot.ts';
+import { spawnChatProcess } from '@adecore/agents/chat';
+import {
+    bootArgs,
+    exportScript,
+    FIND_CLIS_SCRIPT,
+    foundClisOf,
+    hooksInput,
+    integrationArgs,
+    PREPARE_SCRIPT,
+    preparedOf,
+    stdinLine,
+    WRITE_HOOKS_SCRIPT
+} from './boot.ts';
+import { InsideRunner } from './inside-runner.ts';
 
 // The boot script is the one piece every environment runs, so a real `sh` runs it here, as `exec` would inside.
 const folder = await mkdtemp(join(tmpdir(), 'ruimte-boot-'));
@@ -38,6 +51,17 @@ test.skipIf(process.platform === 'win32')('a terminal reads its variables from a
 
     expect(await new Response(child.stdout).text()).toBe('from a file');
     expect(await Bun.file(envFile).exists()).toBe(false);
+});
+
+test.skipIf(process.platform === 'win32')('a shell integration that is inside already is found again, whatever is sent along', async () => {
+    const runner = new InsideRunner(spawnChatProcess, { PATH: process.env.PATH ?? '/usr/bin:/bin', HOME: join(folder, 'integration-home') });
+    const box = { title: 'Box', pipe: ['env'], joinsArguments: false };
+    // More than a pipe holds, so a script that ends without reading it fails the write every time.
+    const { argv, input } = integrationArgs({ files: { 'bash/hook': 'x'.repeat(1024 * 1024) }, setup: '' });
+    const first = await runner.run(box, argv, input);
+
+    expect(await runner.run(box, argv, input)).toBe(first);
+    expect(await readdir(first)).toEqual(['bash']);
 });
 
 test.skipIf(process.platform === 'win32')('a folder that is not there ends it with the reason', async () => {
@@ -129,4 +153,29 @@ test.skipIf(process.platform === 'win32')('settings that changed since they were
     expect(await writeHooks(path, '{"a":1}\n', '{"hooks":{}}\n')).toBe('changed');
     expect(await readFile(path, 'utf8')).toBe('{"a":2}\n');
     expect(await readdir(home)).toEqual(['settings.json']);
+});
+
+test.skipIf(process.platform === 'win32')("a shell that is not there gives way to the user's own, and that to sh", async () => {
+    const bin = join(folder, 'accounts');
+    await mkdir(bin);
+    // A program in place of the user's shell, which says what it was started as.
+    await writeFile(join(bin, 'own-shell'), '#!/bin/sh\nprintf "own|%s|%s" "$1" "$SHELL"\n', { mode: 0o755 });
+
+    const startedWith = async (own: string, run: Parameters<typeof bootArgs>[3]): Promise<string> => {
+        await writeFile(join(bin, 'getent'), `#!/bin/sh\necho "me:x:1:1::/home/me:${own}"\n`, { mode: 0o755 });
+        const envFile = join(folder, 'shell.env');
+        await writeFile(envFile, exportScript({}));
+        const child = Bun.spawn(bootArgs({ file: envFile }, join(folder, 'shell.pid'), folder, run), {
+            stdin: new Blob(['printf "sh|%s" "$SHELL"\n']),
+            stdout: 'pipe',
+            stderr: 'ignore',
+            env: { PATH: `${bin}:${process.env.PATH ?? '/usr/bin:/bin'}`, HOME: folder, SHELL: '/not/here/zsh' }
+        });
+
+        return await new Response(child.stdout).text();
+    };
+
+    expect(await startedWith(join(bin, 'own-shell'), { kind: 'shell' })).toBe(`own|-l|${join(bin, 'own-shell')}`);
+    expect(await startedWith('/not/here/fish', { kind: 'shell' })).toBe('sh|/bin/sh');
+    expect(await startedWith('/not/here/fish', { kind: 'shell-command', command: 'printf "ran|%s" "$SHELL"' })).toContain('ran|/bin/sh');
 });

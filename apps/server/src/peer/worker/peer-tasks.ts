@@ -42,7 +42,7 @@ import { idTakenOutside, nodeOf, sameCanvas, stripHidden } from './peer-canvas.t
 
 export interface PeerTasksDeps {
     links: Pick<PeerLinks, 'linkOf' | 'touch' | 'placedOf' | 'setPlaced' | 'taskRecord' | 'taskRecordsOf' | 'recordTask' | 'forgetTask' | 'untrustFolder'>;
-    projects: Pick<ProjectStore, 'mutate' | 'hold' | 'letGo' | 'locationOf'> & { index: Pick<ProjectStore['index'], 'folderOf'> };
+    projects: Pick<ProjectStore, 'mutate' | 'hold' | 'letGo' | 'worksOnMachine'> & { index: Pick<ProjectStore['index'], 'folderOf'> };
     lineage: Pick<AgentLineageStore, 'put' | 'peerOf' | 'openedCount'>;
     tasks: Pick<TaskStore, 'open' | 'all' | 'get' | 'markWoken' | 'settle'>;
     outbox: Pick<OutboxStore, 'ofKind' | 'remove'>;
@@ -121,7 +121,7 @@ export class PeerTasks {
         if (folder === null) {
             throw new CodedError('project-not-found', `No project ${projectId} is on this machine`);
         }
-        if (deps.projects.locationOf(projectId) !== null) {
+        if (!deps.projects.worksOnMachine(projectId)) {
             throw new CodedError('peer-project-inside', PEER_PROJECT_INSIDE);
         }
         const held = deps.lineage.peerOf(nodeId);
@@ -415,6 +415,10 @@ export class PeerTasks {
         // An agent that worked in the project folder itself has no work of its own to carry back.
         if (folder === null || record === null || !record.worktree) {
             return null;
+        }
+        // Bound to an environment after the task started.
+        if (!deps.projects.worksOnMachine(task.projectId)) {
+            throw new CodedError('peer-project-inside', `its project is bound to an environment now. It is in ${record.cwd} there.`);
         }
         // Read from what this machine wrote down, never from the project file, which an agent with a shell can rewrite.
         const { cwd } = record;

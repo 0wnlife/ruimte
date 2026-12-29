@@ -1,6 +1,16 @@
 import { describe, expect, spyOn, test } from 'bun:test';
 import { renderTranscript } from '@adecore/agents/context';
-import type { ChatItem, ContextSource, DeviceInfo, DiagramDocument, DrawingElement, PageErrors, Plan, ProjectCanvasView } from '@ruimte/contracts';
+import {
+    deviceMatches,
+    type ChatItem,
+    type ContextSource,
+    type DeviceInfo,
+    type DiagramDocument,
+    type DrawingElement,
+    type PageErrors,
+    type Plan,
+    type ProjectCanvasView
+} from '@ruimte/contracts';
 import { serverActions } from '../actions/server-actions-test-helpers.ts';
 import type { AgentHost } from '../agent-calls/host.ts';
 import { ArtifactError } from '../artifacts/artifact-names.ts';
@@ -121,7 +131,7 @@ const store = storeWith({
         }
         return id === 'moved' ? { url: 'https://ruimte.app/now', text: null, pageErrors: null } : null;
     },
-    devices: async () => [phone],
+    device: async (_targetId, reference) => (deviceMatches(phone, reference, null) ? phone : null),
     drawingElements: async (id) => (id === 'view-1' ? drawing : null),
     // Only the agent of the project that holds it reads the diagram, which is what the daemon's reader does too.
     diagramDocument: async (targetId, id) => (targetId === 'agent' && id === 'flow-1' ? diagram : null),
@@ -202,7 +212,7 @@ describe('ContextStore', () => {
             const device = { platform: 'ios', kind: 'simulator', name: 'iPhone 17 Pro', runtime: 'iOS 26.2' } as const;
             const failing = storeWith({
                 sources: () => [{ id: 'phone', kind: 'device', title: 'iPhone 17 Pro', device }],
-                devices: () => Promise.reject(new Error('Xcode is not set up'))
+                device: () => Promise.reject(new Error('Xcode is not set up'))
             });
             const text = await textOf(failing, 'agent', 'phone');
 

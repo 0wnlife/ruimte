@@ -1,4 +1,5 @@
-import { gitNative, gitPaths, gitWithin, gitCacheKey, realOfGit } from './executor.ts';
+import { ifInside } from '../disk/machine-start.ts';
+import { gitFlavored, gitNative, gitPath, gitPaths, gitWithin, gitCacheKey, realOfGit } from './executor.ts';
 import { READ_TIMEOUT_MS, runGit } from './run.ts';
 
 function relativeIgnorePath(path: string, cwd: string): string {
@@ -21,8 +22,11 @@ function relativeIgnorePath(path: string, cwd: string): string {
  * failure, because the safe reading of "I cannot tell" is that nothing travels.
  */
 export async function isTrackedPath(path: string): Promise<boolean> {
-    const { code, stdout } = await runGit(['ls-files', '-z', '--error-unmatch', '--', path], gitPaths().dirname(path));
-    return code === 0 && stdout !== '';
+    return await runGit(['ls-files', '-z', '--error-unmatch', '--', gitPath(path)], gitPaths().dirname(path)).then(
+        ({ code, stdout }) => code === 0 && stdout !== '',
+        // A project opens also where git may not start.
+        ifInside(false)
+    );
 }
 
 /*
@@ -45,12 +49,12 @@ async function checkIgnore(asked: readonly string[], cwd: string): Promise<Set<s
         if (canonical !== null && canonical !== resolve(cwd)) {
             queries = new Map();
             for (const path of paths) {
-                const query = gitNative(relativeIgnorePath(path, cwd));
-                queries.set(query, [...(queries.get(query) ?? []), gitNative(path)]);
+                const query = gitFlavored(relativeIgnorePath(path, cwd));
+                queries.set(query, [...(queries.get(query) ?? []), gitFlavored(path)]);
             }
         }
     }
-    const input = queries ? [...queries.keys()].map((path) => (sep === '\\' ? path.replaceAll('\\', '/') : path)) : paths;
+    const input = queries ? [...queries.keys()].map((path) => (sep === '\\' ? gitPath(path).replaceAll('\\', '/') : gitPath(path))) : paths.map(gitPath);
     const { code, stdout } = await runGit(['check-ignore', '-z', '--stdin'], cwd, { stdin: `${input.join('\0')}\0`, timeoutMs: READ_TIMEOUT_MS });
     if (code > 1) {
         return new Set();

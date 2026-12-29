@@ -1,11 +1,14 @@
 import { describe, expect, it } from 'bun:test';
+import { hostFs } from '../disk/host-fs.ts';
+import { projectKey } from '../disk/place-key.ts';
 import type { SpawnResult } from '../disk/project-fs.ts';
 import { BOOT_SCRIPT } from '../environments/boot.ts';
+import { PathMap } from '../environments/path-map.ts';
 import type { PlacedStart } from '../environments/place-resolver.ts';
 import type { Placement, PlaceLookup } from '../environments/placement.ts';
 import { FakeProjectFs } from '../testing/fake-project-fs.ts';
 import { FIND_PROGRAMS_SCRIPT, insideExec } from './inside-exec.ts';
-import { catalogPrograms, insideProfile, missingInside, type WantedProgram } from './inside.ts';
+import { catalogPrograms, insideProfile, insideSql, missingInside, type WantedProgram } from './inside.ts';
 import type { LanguageProcessSpec } from './runtime.ts';
 import { fakeSpawner, settle } from './test-fakes.ts';
 
@@ -15,14 +18,14 @@ const PLACEMENT: Placement = {
     tty: ['box', 'exec', '-it', 'c1'],
     pipe: ['box', 'exec', '-i', 'c1'],
     joinsArguments: false,
-    mounts: [{ host: '/Users/me/.claude', inside: '/ruimte/accounts/claude-1' }],
+    paths: new PathMap(projectKey('p1'), [{ host: '/Users/me/.claude', inside: '/ruimte/accounts/claude-1' }]),
     path: '/usr/local/bin:/usr/bin:/home/me/.local/bin',
     clis: new Set(),
     sharesSignIn: true,
     holdRelay: () => () => undefined
 };
 
-const LOOKUP: PlaceLookup = { kind: 'inside', placement: PLACEMENT, cwd: '/workspaces/app', lives: { hostCwd: '/machine', folders: ['/workspaces/app'] } };
+const LOOKUP: PlaceLookup = { kind: 'inside', placement: PLACEMENT, cwd: '/workspaces/app' };
 
 function printed(stdout: string, code = 0): SpawnResult {
     return { code, stdout: new TextEncoder().encode(stdout), stderr: code === 0 ? '' : 'sh: not found' };
@@ -55,6 +58,7 @@ function rig(lookup: PlaceLookup = LOOKUP) {
             return lookup;
         },
         fsOf: () => fs,
+        settled: async () => undefined,
         spawn: spawner.spawn,
         processIn: (_placement: Placement, id: string) => ({
             pidFile: `/tmp/ruimte-${id}.pid`,
@@ -91,7 +95,8 @@ describe('insideExec', () => {
         expect(spec.command).toBe('box');
         expect(spec.args.slice(0, 6)).toEqual(['exec', '-i', 'c1', 'sh', '-c', BOOT_SCRIPT]);
         expect(spec.args.slice(6)).toEqual(['ruimte', 'stdin', '/tmp/ruimte-lsp.pid', '/workspaces/app', 'gopls', 'serve']);
-        expect(spec.cwd).toBe('/machine');
+        // A path inside may be no folder here, where the exec client runs.
+        expect(spec.cwd).toBe(globalThis.process.cwd());
         const line = Buffer.from(spec.input!.trim(), 'base64').toString('utf8');
         expect(line).toContain("export GOTOOLCHAIN='local'");
         expect(line).toContain("export PATH='/usr/local/bin:/usr/bin:/home/me/.local/bin'");
@@ -183,6 +188,37 @@ describe('insideExec', () => {
         }
     });
 
+    it('waits for the files inside, which open beside the environment', async () => {
+        const { deps, fs } = rig();
+        let opened = false;
+        const exec = insideExec(
+            {
+                ...deps,
+                fsOf: () => {
+                    if (!opened) {
+                        throw new Error('The files inside Box are being opened');
+                    }
+
+                    return fs;
+                },
+                settled: async () => {
+                    opened = true;
+                }
+            },
+            'p1',
+            '/workspaces/app'
+        );
+
+        expect((await exec).title).toBe('Box');
+    });
+
+    it('runs nothing on this machine for a project that was unlinked meanwhile', async () => {
+        const { deps, spawner } = rig();
+
+        await expect(insideExec({ ...deps, fsOf: () => hostFs }, 'p1', '/workspaces/app')).rejects.toThrow('no longer runs inside an environment');
+        expect(spawner.processes).toEqual([]);
+    });
+
     it('refuses with the reason while the environment is not ready', async () => {
         const { deps } = rig({ kind: 'blocked', reason: 'Box is stopped' });
 
@@ -204,14 +240,20 @@ describe('insideProfile', () => {
         expect(JSON.stringify(php.components[0]!.initializationOptions(context))).not.toContain('/machine');
         expect(insideProfile('vue')).toBeNull();
         // A schema snapshot is a file of the machine; inside, the dialect and every file's choice stay without it.
-        const sql = {
-            sql: {
-                dialect: 'mysql',
-                schema: '/machine/snapshots/a.json',
-                overrides: [{ path: '/workspaces/app/q.sql', dialect: 'sqlite', schema: '/machine/b.json' }]
+        const sql = insideSql(
+            {
+                sql: {
+                    dialect: 'mysql',
+                    schema: '/machine/snapshots/a.json',
+                    overrides: [
+                        { path: '/machine/app/q.sql', dialect: 'sqlite', schema: '/machine/b.json' },
+                        { path: '/machine/beside.sql', dialect: 'sqlite' }
+                    ]
+                },
+                unbound: []
             },
-            unbound: []
-        };
+            (path) => (path.startsWith('/machine/app/') ? path.replace('/machine/app', '/workspaces/app') : null)
+        );
         const sqlNative = insideProfile('sql-native')!.components[0]!;
         expect(sqlNative.initializationOptions({ ...context, sql })).toEqual({
             sqlLanguageServer: { dialect: 'mysql', overrides: [{ path: '/workspaces/app/q.sql', dialect: 'sqlite' }] }

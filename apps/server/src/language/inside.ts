@@ -6,10 +6,10 @@ import { KIND_PROFILES, type CatalogKind, type ComponentProfile, type KindProfil
 import type { LanguageChild, LanguageProcessSpec } from './runtime.ts';
 
 /*
- * The language servers of a project that lives inside an environment. A server Ruimte installs on the machine
- * cannot run there, so a kind runs the server the environment has on the PATH of its login shell, by its usual
- * executable name, through the environment's exec prefix like a chat's CLI. Paths in its messages are already
- * the project's paths inside, and every file Ruimte reads for it goes through the project's `ProjectFs`.
+ * The language servers of a project that is linked to an environment. A server Ruimte installs on the machine cannot run
+ * there, so a kind runs the server the environment has on the PATH of its login shell, by its usual executable name,
+ * through the environment's exec prefix like a chat's CLI. The project's paths stay this machine's, and `inside-paths.ts`
+ * maps them in every message.
  */
 
 /* What a kind runs inside: its executable and arguments, and how a person gets it there. */
@@ -71,24 +71,24 @@ export interface WantedProgram {
 }
 
 /*
- * The SQL settings as a server inside reads them: without the schema snapshots, files Ruimte keeps on the machine whose
- * paths name nothing there. The dialect, the version and every file's own choice stay.
+ * The SQL settings as a server inside reads them: without the schema snapshots, files Ruimte keeps on the machine that are
+ * not there, and with the file or folder of each override by its path inside, or without the override where `toInside` has
+ * none. `unbound` stays as it is, since only Ruimte reads it.
  */
-export function insideSql(settings: ProjectSqlSettings): ProjectSqlSettings {
-    const strip = (value: Record<string, unknown>): Record<string, unknown> => {
-        const { schema: _schema, overrides, ...rest } = value;
+export function insideSql({ sql, unbound }: ProjectSqlSettings, toInside: (path: string) => string | null): ProjectSqlSettings {
+    const { schema: _schema, overrides, ...top } = sql;
 
-        return Array.isArray(overrides)
-            ? {
-                  ...rest,
-                  overrides: overrides.map((override) =>
-                      typeof override === 'object' && override !== null ? strip(override as Record<string, unknown>) : override
-                  )
-              }
-            : rest;
-    };
+    if (!Array.isArray(overrides)) {
+        return { sql: top, unbound };
+    }
 
-    return { sql: strip(settings.sql), unbound: settings.unbound };
+    const shown = (overrides as Record<string, unknown>[]).flatMap(({ schema: _snapshot, ...override }) => {
+        const path = toInside(String(override.path));
+
+        return path === null ? [] : [{ ...override, path }];
+    });
+
+    return { sql: { ...top, overrides: shown }, unbound };
 }
 
 /* What every kind that runs inside wants there, which one look finds at once. */
@@ -141,9 +141,7 @@ export function insideProfile(kind: CatalogKind, php?: () => InsidePhpPaths | nu
         command: entry.program,
         args: () => [...entry.args],
         env,
-        // No snapshot of the machine in its SQL settings.
-        initializationOptions: (context) => (kind === 'php-native' ? phpOptions(context, php?.() ?? null) : main.initializationOptions(insideContext(context))),
-        ...(main.settings === undefined ? {} : { settings: (context: LaunchContext, path?: string) => main.settings!(insideContext(context), path) })
+        ...(kind === 'php-native' ? { initializationOptions: (context: LaunchContext) => phpOptions(context, php?.() ?? null) } : {})
     };
 
     return { ...profile, components: [component] };
@@ -155,47 +153,50 @@ function phpOptions(context: LaunchContext, paths: InsidePhpPaths | null): Recor
         throw new Error('its standard library stubs are not inside');
     }
 
-    return { storagePath: paths.storagePath, stubsPath: paths.stubsPath, ...(context.sql ? { sql: insideSql(context.sql).sql } : {}) };
+    return { storagePath: paths.storagePath, stubsPath: paths.stubsPath, ...(context.sql ? { sql: context.sql.sql } : {}) };
 }
 
-/* The launch context of a server inside: no host path in its SQL settings. */
-function insideContext(context: LaunchContext): LaunchContext {
-    return context.sql ? { ...context, sql: insideSql(context.sql) } : context;
-}
-
-/* How a program runs inside the instance a project lives in, once that is ready. */
+/* How a program runs inside the environment of a project, once that is ready. */
 export interface InsideExec {
     /* The environment's title, for what a person reads. */
     title: string;
     /* Which of the servers the login PATH inside has now. */
     find(wanted: readonly WantedProgram[]): Promise<Set<LanguageServerId>>;
-    /* Starts a process inside with its cwd the folder inside, speaking over the stdio of one exec. */
+    /* Starts a process inside with its cwd the project's folder there, speaking over the stdio of one exec in the project's own paths. */
     spawn(spec: LanguageProcessSpec): LanguageChild;
 }
 
-/* The instance a project lives in, by its key and the title a person reads. */
+/* The environment the servers of a project run in. */
 export interface InsideHome {
+    /* The project's own place, since the same path inside two environments is two folders. */
     key: PlaceKey;
+    environment: string;
+    /* What a person reads. */
     title: string;
 }
 
-/* What the language host needs of the environments: which projects live inside, their files and how to run there. */
+/* Whether servers started in one run where the other says. A folder keeps its key when it is linked to another environment. */
+export function sameHome(one: InsideHome | null, other: InsideHome | null): boolean {
+    return one?.key === other?.key && one?.environment === other?.environment;
+}
+
+/* What the language host needs of the environments: which projects run inside, their file system there and how to run a server. */
 export interface LanguageInside {
-    /* The instance a project lives in; null for a project on the machine. */
-    locationOf(projectId: string): InsideHome | null;
-    /* The project's file system there, which throws the reason while the instance is not ready. */
+    /* Where the servers of a project run; null for this machine. */
+    homeOf(projectId: string): InsideHome | null;
+    /* The file system the project's programs run on, which throws the reason while its environment is not ready. */
     fsOf(projectId: string): ProjectFs;
-    /* The main checkout and the worktrees of agents of the repository a folder inside is in, through git there. */
+    /* The main checkout and the worktrees of agents of the repository a folder of the project is in, through git inside. */
     agentWorktrees(projectId: string, folder: string): Promise<{ main: string; paths: string[] } | null>;
-    /* Makes the instance ready if it runs, and says how to run a program there; throws the reason when it cannot. */
+    /* Makes the environment ready if it runs, and says how to run a program there; throws the reason when it cannot. */
     exec(projectId: string, folder: string): Promise<InsideExec>;
-    /* Hears the key of an instance that became ready or stopped being so; answers how to stop hearing. */
-    onReadyChange(listener: (key: PlaceKey) => void): () => void;
+    /* Hears the key of a place that became ready or stopped being so, or whose project was linked or unlinked; answers how to stop hearing. */
+    onChange(listener: (key: PlaceKey) => void): () => void;
 }
 
 /* A machine without environments, where every project is on the machine. */
 export const NO_ENVIRONMENTS: LanguageInside = {
-    locationOf: () => null,
+    homeOf: () => null,
     fsOf: () => {
         throw new Error('This machine has no environments');
     },
@@ -203,5 +204,5 @@ export const NO_ENVIRONMENTS: LanguageInside = {
     exec: async () => {
         throw new Error('This machine has no environments');
     },
-    onReadyChange: () => () => undefined
+    onChange: () => () => undefined
 };

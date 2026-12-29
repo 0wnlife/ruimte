@@ -1,11 +1,11 @@
 import { describe, expect, test } from 'bun:test';
 import { ProjectFsError } from '../disk/fs-error.ts';
-import type { FsPlace } from '../disk/fs-place.ts';
+import { MACHINE_PLACE, type FsPlace } from '../disk/fs-place.ts';
 import { projectKey } from '../disk/place-key.ts';
 import { FakeProjectFs, type FakeSpawn } from '../testing/fake-project-fs.ts';
 import { answer, gitArgs, scriptedGit } from '../testing/scripted-git.ts';
 import { GIT } from './bare-repository.ts';
-import { currentGit, gitExecutorOn, gitInside, MACHINE_GIT, onGit } from './executor.ts';
+import { currentGit, gitExecutorOn, MACHINE_GIT, onGit } from './executor.ts';
 import { machineService } from './machine.ts';
 import { repositoryRoot, runGit, streamGit } from './run.ts';
 
@@ -29,8 +29,8 @@ describe('the place git runs in', () => {
     test('is the machine for every method of a service handed out as one of the machine', async () => {
         class Service {
             readonly name = 'service';
-            place(): boolean {
-                return gitInside();
+            now(): unknown {
+                return currentGit();
             }
             async later(): Promise<unknown> {
                 await Promise.resolve();
@@ -41,7 +41,7 @@ describe('the place git runs in', () => {
         const inside = gitExecutorOn(insideFs(scriptedGit({})));
 
         expect(service.name).toBe('service');
-        expect(service.place()).toBe(false);
+        expect(onGit(inside, () => service.now())).toBe(MACHINE_GIT);
         expect(await onGit(inside, () => service.later())).toBe(MACHINE_GIT);
     });
 });
@@ -54,6 +54,21 @@ describe('git inside an environment', () => {
         expect(result).toEqual({ code: 0, stdout: 'dist/\0', stderr: '' });
         expect(fs.ran).toHaveLength(1);
         expect(fs.ran[0]!.options).toMatchObject({ cwd: '/work/app', stdin: 'dist/\0', env: { A: '1' } });
+    });
+
+    test('trusts a folder of the machine shown there, which another user owns, and nothing else about its git changes', async () => {
+        const spawn = scriptedGit({ status: answer(), fetch: answer() });
+        const bound = new FakeProjectFs({ place: { ...PLACE, kind: 'mounted' }, spawn }).seed({ '/work/app/a.ts': 'a' });
+        const living = insideFs(spawn);
+
+        await onGit(gitExecutorOn(bound), () => runGit(['status'], '/work/app', { env: { A: '1' } }));
+        await onGit(gitExecutorOn(bound), () => streamGit(['fetch'], '/work/app'));
+        await onGit(gitExecutorOn(living), () => runGit(['status'], '/work/app'));
+
+        const trust = { GIT_CONFIG_COUNT: '1', GIT_CONFIG_KEY_0: 'safe.directory', GIT_CONFIG_VALUE_0: '*' };
+        expect(bound.ran[0]!.options.env).toEqual({ ...trust, A: '1' });
+        expect(bound.ran.at(-1)!.options.env).toMatchObject(trust);
+        expect(living.ran[0]!.options.env).not.toHaveProperty('GIT_CONFIG_COUNT');
     });
 
     test('refuses a folder laid out as a bare repository, as on the machine', async () => {
@@ -88,7 +103,7 @@ describe('git inside an environment', () => {
         expect(await onGit(inside, () => runGit(['slow'], '/work', { timeoutMs: 10 }))).toMatchObject({ code: 137, timedOut: true });
     });
 
-    test.each(['ended', 'not-ready', 'busy', 'too-large', 'outside-root'] as const)(
+    test.each(['ended', 'not-ready', 'too-large', 'outside-root'] as const)(
         'never reads a port that failed with %s as a folder without a repository',
         async (code) => {
             const fs = insideFs(() => {
@@ -141,6 +156,20 @@ describe('git inside an environment', () => {
         await started.promise;
         cancel!();
         expect((await running).code).toBe(143);
+    });
+
+    test('kills by force what does not listen to a cancel inside, and never on the machine', async () => {
+        const killAfter = async (place: FsPlace): Promise<unknown> => {
+            const fs = new FakeProjectFs({ place, spawn: scriptedGit({ 'rev-parse --git-dir': answer('.git\n'), push: answer() }) }).seed({ '/work/a': '' });
+
+            await onGit(gitExecutorOn(fs), () => streamGit(['push'], '/work'));
+
+            return fs.ran.at(-1)!.options.killAfterMs;
+        };
+
+        // Undefined leaves it to the port, which kills after a while.
+        expect(await killAfter(PLACE)).toBeUndefined();
+        expect(await killAfter(MACHINE_PLACE)).toBeNull();
     });
 
     test('answers paths as git printed them', async () => {

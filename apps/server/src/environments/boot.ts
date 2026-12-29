@@ -1,12 +1,15 @@
 import { createHash } from 'node:crypto';
 import { realpathSync } from 'node:fs';
-import { isAbsolute, join, posix, relative, sep } from 'node:path';
-import { isInside } from '../disk/paths.ts';
+import { isAbsolute, join, posix, relative, sep, win32 } from 'node:path';
+import { isWithin } from '@adecore/utils/path';
+import { isSegment } from '../disk/paths.ts';
 
 /* A host folder an environment shows inside, and where. */
 export interface Mount {
     host: string;
     inside: string;
+    /* What is inside is a copy, or read-only there, so nothing inside changes the host folder. Without it a process inside can write there. */
+    as?: 'copy' | 'read-only' | undefined;
 }
 
 // Reads `/proc/<pid>/stat` into variables. The command name in it may hold spaces, `)` and line ends, so the fields count from the last `) `.
@@ -20,6 +23,18 @@ export const PROCESS_STAT = [
     '}',
     // Without /proc, `ps` tells the same in words; one time zone and language, so two processes read one start alike.
     'ruimte_ps_start() { TZ=UTC LC_ALL=C ps -o lstart= -p "$1" 2>/dev/null | tr -s " " _; }'
+];
+
+/*
+ * The login shell of the user inside: what `SHELL` names, else the user's own, else `/bin/sh`. An exec may hand on the
+ * `SHELL` of the machine, and an image may name a shell it does not hold, so each counts only when it is there. `SHELL`
+ * follows, since programs inside start the shell it names.
+ */
+const LOGIN_SHELL = [
+    'ruimte_shell=${SHELL-}',
+    '[ -x "$ruimte_shell" ] || ruimte_shell=$(getent passwd "$(id -un)" 2>/dev/null | cut -d: -f7)',
+    '[ -x "$ruimte_shell" ] || ruimte_shell=/bin/sh',
+    '[ -z "${SHELL-}" ] || SHELL=$ruimte_shell'
 ];
 
 /*
@@ -45,8 +60,7 @@ export const BOOT_SCRIPT = [
     '    [ "$(ps -o pgid= -p "$$" 2>/dev/null | tr -d " ")" = "$$" ] && ruimte_leads=group',
     'fi',
     'printf "%s %s %s\\n" "$$" "$ruimte_leads" "$ruimte_start" > "$pidfile"',
-    'ruimte_shell=${SHELL:-$(getent passwd "$(id -un)" 2>/dev/null | cut -d: -f7)}',
-    'ruimte_shell=${ruimte_shell:-/bin/sh}',
+    ...LOGIN_SHELL,
     'case $mode in',
     '    stdin) IFS= read -r ruimte_env && ruimte_env=$(printf %s "$ruimte_env" | base64 -d) ;;',
     '    file:*) ruimte_env=$(cat "${mode#file:}"); rm -f "${mode#file:}" ;;',
@@ -105,6 +119,9 @@ export const INTEGRATION_SCRIPT = [
     // A folder made beside this one in the meantime takes this one into it, which goes again.
     '    mv "$writing" "$folder" 2>/dev/null',
     '    rm -rf "$writing" "$folder/${writing##*/}"',
+    // Ending with stdin unread fails the write on the machine, and the shell would start without files that are there.
+    'else',
+    '    cat > /dev/null',
     'fi',
     'printf %s "$folder"'
 ].join('\n');
@@ -169,8 +186,7 @@ export function pidFileOf(id: string): string {
  * it, behind it; and which of the CLIs in `$@` that PATH finds.
  */
 const FIND_CLIS = [
-    'ruimte_shell=${SHELL:-$(getent passwd "$(id -un)" 2>/dev/null | cut -d: -f7)}',
-    'ruimte_shell=${ruimte_shell:-/bin/sh}',
+    ...LOGIN_SHELL,
     // A login shell may print a banner, so the PATH comes on a line of its own that is looked for. The pattern opens
     // with `(`: bash 3.2, macOS's `sh`, ends a command substitution at a bare `pattern)` and fails the whole script.
     'login_path=$("$ruimte_shell" -l -c \'printf "\\nruimte-path=%s\\n" "$PATH"\' </dev/null 2>/dev/null | while IFS= read -r line; do case $line in (ruimte-path=*) printf %s "${line#ruimte-path=}" ;; esac; done)',
@@ -253,6 +269,9 @@ export interface CliHome {
     loginEnv: readonly string[];
 }
 
+/* The path inside of one that goes by here (`PathMap`); null for one the environment does not have. */
+type ToInside = (path: string) => string | null;
+
 /*
  * What signs a CLI inside in the way Ruimte's accounts sign it in on the machine: each CLI's config folder, in its
  * variable, as its path inside (the default account's folder too, which the machine leaves to the CLI), and the sign-in
@@ -263,13 +282,13 @@ export function signInEnv(
     env: Readonly<Record<string, string | undefined>>,
     homes: readonly CliHome[],
     started: CliHome | null,
-    mounts: readonly Mount[]
+    toInside: ToInside
 ): Record<string, string> {
     const signIn: Record<string, string> = {};
 
     for (const home of homes) {
         const folder = env[home.env] ?? home.folder;
-        const inside = folder === null || folder === undefined || !isAbsolute(folder) ? null : insidePath(folder, mounts);
+        const inside = folder === null || folder === undefined || !isAbsolute(folder) ? null : toInside(folder);
 
         if (inside !== null) {
             signIn[home.env] = inside;
@@ -305,13 +324,6 @@ export function exportScript(env: Readonly<Record<string, string>>): string {
 
 export function stdinLine(env: Readonly<Record<string, string>>): string {
     return `${Buffer.from(exportScript(env)).toString('base64')}\n`;
-}
-
-/* Whether `path` is `folder` or under it; a name that only starts with two dots, such as `..cache`, is under it. */
-export function isWithin(folder: string, path: string): boolean {
-    const rest = relative(folder, path);
-
-    return rest !== '..' && !rest.startsWith(`..${sep}`) && !isAbsolute(rest);
 }
 
 /* A host path inside the environment, by the longest mount that holds it; null for a path no mount shows. */
@@ -364,7 +376,10 @@ export function hostPath(path: string, mounts: readonly Mount[]): string | null 
         return null;
     }
 
-    return best.rest === '' ? best.mount.host : join(best.mount.host, ...best.rest.split('/'));
+    const names = best.rest === '' ? [] : best.rest.split('/');
+
+    // A name with a backslash is one folder inside and two on Windows, where it could climb out of the mount.
+    return names.every((name) => isSegment(sep === '\\' ? win32 : posix, name)) ? join(best.mount.host, ...names) : null;
 }
 
 /*
@@ -387,28 +402,16 @@ export function hostFile(path: string, mounts: readonly Mount[]): string | null 
     }
 }
 
-/*
- * Whether a value is a POSIX path under one of `folders`, those inside of a project that lives in an environment (its
- * path and its worktree roots): such a path is already where it points, while the same text on the machine is another
- * folder, so it goes inside as it is. Checked before any mount, on every machine.
- */
-export function isHeldInside(value: string, folders: readonly string[]): boolean {
-    return value.startsWith('/') && folders.some((folder) => isInside(posix, folder, value));
-}
-
-/*
- * An argument with a host path in it, alone or after `=`, as the environment sees it; anything else as it was. A path
- * under `folders` (those of a project that lives there) is already inside and stays as it is.
- */
-export function insideArg(arg: string, mounts: readonly Mount[], folders: readonly string[] = []): string {
+/* An argument with a host path in it, alone or after `=`, as the environment sees it; anything else as it was. */
+export function insideArg(arg: string, toInside: ToInside): string {
     const equals = arg.indexOf('=');
     const [head, path] = equals > 0 && isAbsolute(arg.slice(equals + 1)) ? [arg.slice(0, equals + 1), arg.slice(equals + 1)] : ['', arg];
 
-    if (!isAbsolute(path) || isHeldInside(path, folders)) {
+    if (!isAbsolute(path)) {
         return arg;
     }
 
-    const mapped = insidePath(path, mounts);
+    const mapped = toInside(path);
 
     return mapped === null ? arg : `${head}${mapped}`;
 }
@@ -445,15 +448,13 @@ export interface StartVariables {
  * What of a start's variables goes inside. Of `base`: what was added or changed on top of the machine's own, and what a
  * terminal needs. A value there that is a host path goes as its path inside, or not at all when no mount shows it: a CLI's
  * config folder under `$RUIMTE_HOME` would otherwise point at a folder that is not there, where the CLI inside has its own.
- * A value under `folders`, those of a project that lives in the environment, is a path there already and goes as it is.
  * What a person chose wins over all of that and changes in nothing, since `/api` may be no path and a path may be one
  * inside. It cannot take the place of what Ruimte itself hands over. A name `sh` cannot set refuses the start.
  */
 export function insideVariables(
     { base, approved = {} }: StartVariables,
     machine: Readonly<Record<string, string | undefined>>,
-    mounts: readonly Mount[],
-    folders: readonly string[] = []
+    toInside: ToInside
 ): Record<string, string> {
     const inside: Record<string, string> = {};
 
@@ -462,7 +463,7 @@ export function insideVariables(
             continue;
         }
 
-        const mapped = isAbsolute(value) && !isHeldInside(value, folders) ? insidePath(value, mounts) : value;
+        const mapped = isAbsolute(value) ? toInside(value) : value;
 
         if (mapped !== null) {
             inside[name] = mapped;

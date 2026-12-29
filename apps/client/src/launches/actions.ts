@@ -22,7 +22,7 @@ import { revealNode } from '@/project/views';
 import { hasActiveCanvas, useDocument } from '@/state/document';
 import { endpointKey } from '@/state/keys';
 import { launchApprovalPromptId } from '@/state/launch-approvals';
-import { defaultProjectStore } from '@/state/project';
+import { defaultProjectStore, useProject } from '@/state/project';
 import { toastFailure, useToasts } from '@/state/toasts';
 import { useUi } from '@/state/ui';
 import { nodesOfView } from '@/state/view-nodes';
@@ -354,9 +354,10 @@ export function openLaunchAddress(url: string): void {
 
 /* The device a launch runs on: the node or view that already shows it, else a new device view. */
 export function showLaunchDevice(device: DeviceInfo): void {
+    const projectId = useProject.getState().current?.projectId ?? null;
     const shows = (item: { kind: string; device?: DeviceIdentity; deviceInside?: StoredDeviceInside }): boolean => {
         const reference = deviceOf(item);
-        return item.kind === 'device' && reference !== undefined && deviceMatches(device, reference);
+        return item.kind === 'device' && reference !== undefined && deviceMatches(device, reference, projectId);
     };
     if (!revealShowing(shows)) {
         void createViewAction('device', { device: deviceReferenceOf(device) });

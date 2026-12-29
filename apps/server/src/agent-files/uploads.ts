@@ -2,7 +2,7 @@ import { basename } from 'node:path';
 import { ToolRefusal } from '@adecore/agents/context';
 import { ARTIFACT_LIMITS, ArtifactRequestIdSchema } from '@ruimte/contracts';
 import type { Artifacts } from '../artifacts/artifacts.ts';
-import type { AgentFiles, OpenedFile } from './files.ts';
+import { readOpened, type AgentFiles, type OpenedFile } from './files.ts';
 
 export type ArtifactUploads = Pick<Artifacts, 'uploadState' | 'uploadAppend' | 'discardUpload'>;
 
@@ -62,11 +62,11 @@ export async function stageArtifact(
 
         return { requestId: request, upload: request, files: named };
     } finally {
-        await Promise.all(opened.map((file) => file.close()));
+        await Promise.all(opened.map((file) => file.handle.close()));
     }
 }
 
-/* Sends what an earlier call under the request id did not, from the file as it was judged. */
+/* Sends what an earlier call under the request id did not, from the handle the file was judged on. */
 async function sendFile(
     uploads: ArtifactUploads,
     caller: string,
@@ -76,7 +76,7 @@ async function sendFile(
     sent: number | undefined,
     path: string
 ): Promise<void> {
-    const { size } = file;
+    const { size, handle } = file;
 
     if (sent !== undefined && sent > size) {
         throw new ToolRefusal(
@@ -95,7 +95,7 @@ async function sendFile(
     // At least one piece, so an empty file arrives too.
     do {
         const piece = Buffer.alloc(Math.min(ARTIFACT_LIMITS.uploadChunkBytes, size - offset));
-        const length = await file.read(piece, offset);
+        const length = await readOpened(handle, piece, offset);
 
         if (length < piece.length) {
             throw changed();

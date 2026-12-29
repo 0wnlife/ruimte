@@ -1,7 +1,5 @@
 import { afterAll, expect, test } from 'bun:test';
 import { chmod, mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
-import { createServer } from 'node:net';
-import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { ProjectFsError } from './fs-error.ts';
@@ -93,18 +91,6 @@ test.skipIf(process.platform === 'win32' || process.getuid?.() === 0)('a folder 
     } finally {
         await chmod(closed, 0o700);
     }
-});
-
-test('knows whether something listens on a port', async () => {
-    const server = createServer();
-
-    await new Promise<void>((done) => server.listen(0, '127.0.0.1', done));
-
-    const { port } = server.address() as AddressInfo;
-
-    expect(await hostFs.connect('127.0.0.1', port, { timeoutMs: 2_000 })).toBe(true);
-    await new Promise((done) => server.close(done));
-    expect(await hostFs.connect('127.0.0.1', port, { timeoutMs: 2_000 })).toBe(false);
 });
 
 test('a watch tells what changed', async () => {

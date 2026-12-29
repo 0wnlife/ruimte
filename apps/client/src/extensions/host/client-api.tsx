@@ -56,7 +56,7 @@ import { folderWatches } from '@/controllers/fs-watch';
 import { databaseConnections } from '@/database/connections';
 import { desktop, type DesktopBridge } from '@/desktop/bridge';
 import { receiveStatus } from '@/environments/actions';
-import { environmentTitle, useEnvironments } from '@/environments/state';
+import { environmentTitle, manageWarning, useEnvironments, type EnvironmentLosses } from '@/environments/state';
 import { runAction, trackRun, useActionRuns } from '@/extensions/action-runs';
 import { assertShortcut } from '@/extensions/action-shortcuts';
 import { useAgentOf, useSubagentsOf } from '@/extensions/agent-hooks';
@@ -127,7 +127,6 @@ import { FileBytesError, readFileWithin } from '@/transport-api/file-bytes';
 import { fireAndForget, orNull } from '@/transport-api/transport';
 import { Turns } from '@/transport-api/turns';
 import { machineAnswers } from '@/transport/features';
-import { isOwnFsChange } from '@/transport/project-scope';
 import { uploadPieces } from '@/transport/upload-pieces';
 import { useFocusedMachine } from '@/workspace/connections';
 import type * as PublicClient from '../../../../../packages/extension/client';
@@ -884,14 +883,15 @@ function grantsSettingsSection(extension: LoadedExtension): boolean {
 const ENVIRONMENT_CONTROLS: ReadonlySet<string> = new Set(['start', 'stop', 'restart', 'rebuild', 'remove']);
 
 /* An environment's status as an extension reads it, without the project it is of: that is always the one in front. */
-function environmentViewOf({ environment, state, ready, detail, clis, install }: EnvironmentStatus): PublicClient.EnvironmentView {
+function environmentViewOf({ environment, state, ready, detail, clis, install, accountsCopied }: EnvironmentStatus): PublicClient.EnvironmentView {
     return {
         environment,
         state,
         ready,
         ...(detail === undefined ? {} : { detail }),
         ...(clis === undefined ? {} : { clis }),
-        ...(install === undefined ? {} : { install })
+        ...(install === undefined ? {} : { install }),
+        ...(accountsCopied === undefined ? {} : { accountsCopied })
     };
 }
 
@@ -1285,29 +1285,29 @@ export function clientApiFor(extension: LoadedExtension, live: () => boolean = (
                     })
             ])
         ) as MachineCalls<Name>;
-    /* The environment the project in front is bound to; refuses another extension's, which only a person moves it away from. */
-    const bindingInFront = async (scope: CallScope, projectId: string): Promise<string | null> => {
+    /* How the environment of the project in front is; refuses another extension's, which only a person moves it away from. */
+    const bindingInFront = async (scope: CallScope, projectId: string, worktrees = false): Promise<EnvironmentStatus> => {
         assertEnvironments(scope.link, 'environment.status');
 
-        const { environment } = await scope.link.request('environment.status', { projectId });
+        const status = await scope.link.request('environment.status', { projectId, ...(worktrees ? { worktrees } : {}) });
 
         stillOn(scope)();
 
-        if (environment !== null && !environment.startsWith(`${id}/`)) {
-            throw new Refused('refused', `The project in front runs in ${environment}, an environment of another extension`);
+        if (status.environment !== null && !status.environment.startsWith(`${id}/`)) {
+            throw new Refused('refused', `The project in front runs in ${status.environment}, an environment of another extension`);
         }
 
-        return environment;
+        return status;
     };
-    /* As `bindingInFront`, and refuses a project on the machine too, which has nothing of this extension's to drive. */
-    const ownEnvironment = async (scope: CallScope, projectId: string): Promise<string> => {
-        const environment = await bindingInFront(scope, projectId);
+    /* As `bindingInFront`, and refuses a project on the machine too, which has nothing of this extension's to drive. `worktrees` has the losses name those there now. */
+    const ownEnvironment = async (scope: CallScope, projectId: string, worktrees = false): Promise<{ environment: string; losses: EnvironmentLosses }> => {
+        const { environment, ...losses } = await bindingInFront(scope, projectId, worktrees);
 
         if (environment === null) {
             throw new Refused('refused', 'The project in front runs on the machine, in no environment of this extension');
         }
 
-        return environment;
+        return { environment, losses };
     };
     /* A slot names its icon by a word; what a host draws is the icon itself. */
     const slotsOf = (slots: PublicSlots): SlotEntry['slots'] =>
@@ -2229,11 +2229,7 @@ export function clientApiFor(extension: LoadedExtension, live: () => boolean = (
                     const scope = callScope();
                     const full = inProject(path);
                     // On the machine that holds the watch, so a path of the same name on another never wakes it.
-                    const stopListening = scope.link.on('fs.changed', (payload) => {
-                        const { root, changedPaths } = payload;
-                        if (!isOwnFsChange(scope.endpointId, payload)) {
-                            return;
-                        }
+                    const stopListening = scope.link.on('fs.changed', ({ root, changedPaths }) => {
                         // A watcher above it that could not name every change may have changed it too.
                         const unnamed = changedPaths === undefined && isPathBelow(root, full);
 
@@ -2429,16 +2425,17 @@ export function clientApiFor(extension: LoadedExtension, live: () => boolean = (
                     const scope = callScope();
                     const projectId = currentProjectId();
 
-                    const environment = await ownEnvironment(scope, projectId);
+                    const manages = action === 'rebuild' || action === 'remove';
+                    const { environment, losses } = await ownEnvironment(scope, projectId, manages);
 
-                    if (action === 'rebuild' || action === 'remove') {
+                    if (manages) {
                         assertEnvironments(scope.link, 'environment.manage');
 
                         const asked = await askHost({
                             title: i18next.t(`shell:environment.${action}.title`, { environment: environmentTitle(scope.endpointId, environment) }),
                             body: i18next.t(`shell:extensions.manageEnvironment.${action}`, {
                                 extension: extension.manifest.name,
-                                lost: i18next.t(`shell:environment.${action}.description`)
+                                lost: manageWarning(action, losses)
                             }),
                             danger: true
                         });
@@ -2464,7 +2461,7 @@ export function clientApiFor(extension: LoadedExtension, live: () => boolean = (
                     const scope = callScope();
                     const projectId = currentProjectId();
 
-                    const environment = await ownEnvironment(scope, projectId);
+                    const { environment } = await ownEnvironment(scope, projectId);
 
                     assertEnvironments(scope.link, 'environment.install');
                     receiveStatus(scope.endpointId, await scope.link.request('environment.install', { projectId, environment, kind }));

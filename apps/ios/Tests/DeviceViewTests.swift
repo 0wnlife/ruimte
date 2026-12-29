@@ -30,9 +30,10 @@ import UIKit
     @Test func aReferenceFindsTheDeviceByWhatAPersonCallsIt() {
         let other = Self.device().setting("runtime", .string("iOS 18.4"))
         #expect(
-            DeviceView.resolve(Self.reference.deviceReference, in: [other.deviceInfo, Self.device().deviceInfo])
+            DeviceView.resolve(
+                Self.reference.deviceReference, in: [other.deviceInfo, Self.device().deviceInfo], project: nil)
                 == Self.device().deviceInfo)
-        #expect(DeviceView.resolve(Self.reference.deviceReference, in: [other.deviceInfo]) == nil)
+        #expect(DeviceView.resolve(Self.reference.deviceReference, in: [other.deviceInfo], project: nil) == nil)
     }
 
     @Test func aDeviceInTheListSaysWhatThePageShows() {

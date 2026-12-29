@@ -9,6 +9,7 @@ import {
     gitWithin,
     MACHINE_GIT,
     realOfGit,
+    type GitExecutor,
     type GitOptions,
     type GitResult,
     type StreamOptions
@@ -109,6 +110,11 @@ export async function readGit(args: string[], cwd: string, timeoutMs: number = R
 export type LeftOut = (top: string) => Promise<readonly string[]>;
 
 export const LEAVE_NOTHING_OUT: LeftOut = async () => [];
+
+/* Leaves out the machine's own state. */
+export function machineStateIn(home: { stateWithin(folder: string): Promise<string[]> }): LeftOut {
+    return (top) => home.stateWithin(top);
+}
 
 /* The pathspec tail of a git run over a whole checkout that leaves these paths out, relative to its top; nothing for none. */
 export function leavingOut(paths: readonly string[], include: readonly string[] = []): string[] {
@@ -243,24 +249,31 @@ export async function streamCommand(command: string, args: string[], cwd: string
  * The end is one SIGTERM to its group and never a SIGKILL: a stuck process gets no signal a person did
  * not press.
  */
-export async function streamWithTimeout(
+export function streamWithTimeout(command: string, args: string[], cwd: string, timeoutMs: number, options: TimedOptions = {}): Promise<GitResult> {
+    // An agent CLI the machine has, wherever the checkout it reads lies.
+    return streamTimedOn(MACHINE_GIT, command, args, cwd, timeoutMs, options);
+}
+
+type TimedOptions = Pick<StreamOptions, 'onSpawn' | 'stdin' | 'env' | 'keepTail'>;
+
+/* `streamWithTimeout` for a command that runs where `executor` does. */
+export async function streamTimedOn(
+    executor: GitExecutor,
     command: string,
     args: string[],
     cwd: string,
     timeoutMs: number,
-    options: Pick<StreamOptions, 'onSpawn' | 'stdin' | 'env' | 'keepTail'> = {}
+    options: TimedOptions = {}
 ): Promise<GitResult> {
     let kill: (() => void) | null = null;
     const timer = setTimeout(() => kill?.(), timeoutMs);
     try {
-        // An agent CLI the machine has, wherever the checkout it reads lies.
-        return await MACHINE_GIT.stream(command, args, cwd, {
+        return await executor.stream(command, args, cwd, {
             ...options,
             onSpawn: (stop) => {
                 kill = stop;
                 options.onSpawn?.(stop);
-            },
-            killAfterMs: null
+            }
         });
     } finally {
         clearTimeout(timer);

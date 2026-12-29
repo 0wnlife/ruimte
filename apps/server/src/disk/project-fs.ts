@@ -124,6 +124,13 @@ export type Unwatch = () => void;
 export interface ProjectFs {
     readonly place: FsPlace;
     readonly path: PathFlavor;
+    /*
+     * A path of this port as a program that `run` starts knows it, for one that goes in an argument or a variable, and a
+     * path such a program printed as this port has it. The same path, except where the port names a folder of the machine
+     * that its programs have elsewhere (`MountedFs`). `run` maps its own `cwd`.
+     */
+    toProgram(path: string): string;
+    fromProgram(path: string): string;
     stat(path: string): Promise<FsStat>;
     lstat(path: string): Promise<FsStat>;
     realpath(path: string): Promise<string>;
@@ -144,8 +151,6 @@ export interface ProjectFs {
     /* A new folder for temporary files that only this user reads. The caller removes it (`withScratch`). */
     scratch(): Promise<string>;
     watch(root: string, options: { recursive: boolean }, listener: WatchListener): Unwatch;
-    /* Whether something accepts a connection there within `timeoutMs`, asked from where the files are. */
-    connect(host: string, port: number, options: { timeoutMs: number }): Promise<boolean>;
     /* Runs a program and tells its output as it comes. */
     run(argv: readonly string[], options: RunOptions): Promise<RunResult>;
     /* `run` for a program whose output is wanted whole. */

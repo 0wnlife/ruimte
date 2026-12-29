@@ -2,7 +2,6 @@ import { ToolRefusal } from '@adecore/agents/context';
 import { HOST_LIMITS, type HostChange, type HostChangeSummary, type HostCheck, type HostComment, type HostIssueSummary } from '@ruimte/contracts';
 import { z } from 'zod';
 import { field, orNote, placeOf } from '../agent-calls/host.ts';
-import { projectFsOf } from '../agent-calls/project-place.ts';
 import type { HostsAgentHost } from '../hosts/agent-host.ts';
 import { HostError, type HostCheckout, type HostPage, type HostProvider } from '../hosts/provider.ts';
 import type { ResolvedRef } from '../hosts/registry.ts';
@@ -39,12 +38,6 @@ function hostsOf(call: ToolCall): HostsAgentHost {
 /* The project folder, and the folder `#12` and the caller's own branch are read in: its own, else the project's. */
 function placeIn(call: ToolCall): { folder: string; cwd: string } {
     const place = placeOf(call);
-
-    // The host's CLI runs on the machine in the checkout, so the path of a project inside an environment is no folder for it.
-    if (projectFsOf(call.host.projects, place.projectId).place.kind !== 'machine') {
-        throw new ToolRefusal('no-host', 'This project lives inside an environment, where Ruimte reads no code hosts yet');
-    }
-
     const own = call.reached === undefined ? hostsOf(call).cwdOf(call.caller) : null;
 
     return { folder: place.folder, cwd: own ?? place.folder };

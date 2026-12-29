@@ -11,7 +11,6 @@ import {
 } from '@ruimte/contracts';
 import { pngSize } from '@ruimte/contracts/extension-client';
 import { chatFolders, tempFolders } from '../disk/agent-folders.ts';
-import type { PlaceKey } from '../disk/place-key.ts';
 import type { NodeLifecycle } from '../node-lifecycle.ts';
 import { captureFile, writeShot } from '../shots.ts';
 import { realTimers, type Timers } from '../timers.ts';
@@ -111,7 +110,7 @@ export interface DeviceGate {
 
 type Manager = Pick<
     DeviceManager,
-    | 'list'
+    | 'listFor'
     | 'find'
     | 'boot'
     | 'ready'
@@ -193,8 +192,9 @@ export class DeviceDriver {
         this.tempFolders = options.tempFolders ?? tempFolders();
     }
 
-    list(): Promise<DeviceInfo[]> {
-        return this.manager.list();
+    /* The devices the agents of this project reach. */
+    list(projectId: string): Promise<DeviceInfo[]> {
+        return this.manager.listFor(projectId);
     }
 
     /* Claims the device for this agent, or refuses with `device-in-use` while another agent holds it. */
@@ -239,14 +239,16 @@ export class DeviceDriver {
         }
     }
 
-    /* Where beside the project an agent may hand a device a file from: its chat's own folders and the system's temporary ones. */
-    pathFolders(caller: string): string[] {
-        return [...chatFolders(this.home, caller), ...this.tempFolders];
+    /*
+     * Where beside the project an agent may hand a device a file from: its chat's own folders and, for one that works on
+     * this machine, the system's temporary ones. The temporary folder of an agent inside an environment is another one.
+     */
+    pathFolders(caller: string, onMachine: boolean): string[] {
+        return [...chatFolders(this.home, caller), ...(onMachine ? this.tempFolders : [])];
     }
 
-    /* `place` is the key of the instance the caller's project lives in, null on the machine. */
-    find(reference: DeviceReference, place: PlaceKey | null = null): Promise<DeviceInfo | null> {
-        return this.manager.find(reference, place);
+    find(reference: DeviceReference, projectId: string): Promise<DeviceInfo | null> {
+        return this.manager.find(reference, projectId);
     }
 
     /* Read only, for an agent that tests what an app does on a low battery; only a phone has one of its own. */

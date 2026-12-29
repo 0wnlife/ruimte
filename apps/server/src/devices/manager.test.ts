@@ -344,8 +344,8 @@ describe('DeviceManager', () => {
         };
         const manager = new DeviceManager([backend, physical]);
 
-        expect(await manager.find({ platform: 'ios', kind: 'simulator', name: 'iPhone 18 Pro', runtime: 'iOS 27.0' })).toEqual(phone);
-        expect(await manager.find({ platform: 'ios', kind: 'simulator', name: 'iPhone 12', runtime: 'iOS 27.0' })).toBeNull();
+        expect(await manager.find({ platform: 'ios', kind: 'simulator', name: 'iPhone 18 Pro', runtime: 'iOS 27.0' }, null)).toEqual(phone);
+        expect(await manager.find({ platform: 'ios', kind: 'simulator', name: 'iPhone 12', runtime: 'iOS 27.0' }, null)).toBeNull();
         expect(physicalLists).toBe(0);
     });
 

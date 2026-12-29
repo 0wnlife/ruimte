@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import { ProjectFsError } from '../disk/fs-error.ts';
+import { projectKey } from '../disk/place-key.ts';
 import { MAX_LIST_ENTRIES, type FsName, type SpawnResult } from '../disk/project-fs.ts';
-import { placeInside } from '../testing/fake-instance.ts';
 import { FakeProjectFs } from '../testing/fake-project-fs.ts';
 import type { InsidePlace } from './inside-place.ts';
 import { grepInside, searchInside } from './inside-search.ts';
@@ -19,7 +19,7 @@ class BareGuest extends FakeProjectFs {
     onRead: (path: string) => void = () => undefined;
 
     constructor(name: string) {
-        super({ place: placeInside({ environment: 'ext/box', instance: name }), spawn: () => ran('', 127) });
+        super({ place: { kind: 'environment', id: projectKey(name), life: 1 }, spawn: () => ran('', 127) });
     }
 
     override async names(dir: string): Promise<FsName[]> {
@@ -111,7 +111,7 @@ describe('a search inside an environment without git or ripgrep', () => {
 test('ripgrep inside reads dot files in a repository, as on the machine, and only there', async () => {
     const flagsIn = async (repository: boolean): Promise<string[]> => {
         const fs = new FakeProjectFs({
-            place: placeInside({ environment: 'ext/box', instance: repository ? 'repository' : 'folder' }),
+            place: { kind: 'environment', id: projectKey(repository ? 'repository' : 'folder'), life: 1 },
             spawn: (argv) => (argv[0] === 'rg' ? ran('', 1) : repository ? ran(`${FOLDER}\n`) : ran('', 128))
         }).seed({ [`${FOLDER}/a.txt`]: '' });
 

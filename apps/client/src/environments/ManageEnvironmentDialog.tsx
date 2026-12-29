@@ -3,6 +3,7 @@ import { Hammer, Trash2 } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { requestManage } from '@/environments/actions';
 import { manageEnvironmentDialog } from '@/environments/dialogs';
+import { manageWarning } from '@/environments/state';
 
 /*
  * Asks before an environment's provider rebuilds it or deletes what its start created, since what was installed inside
@@ -16,13 +17,13 @@ export function ManageEnvironmentDialog() {
         return null;
     }
 
-    const { owner, environment, title, action } = request;
+    const { owner, environment, title, action, losses } = request;
 
     return (
         <PromptDialog
             open
             title={t(`environment.${action}.title`, { environment: title })}
-            description={t(`environment.${action}.description`)}
+            description={manageWarning(action, losses)}
             confirmLabel={t(`environment.${action}.confirm`)}
             confirmIcon={action === 'remove' ? Trash2 : Hammer}
             danger

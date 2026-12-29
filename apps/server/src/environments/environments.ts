@@ -1,38 +1,37 @@
+import { realpathSync } from 'node:fs';
 import type { Socket } from 'node:net';
-import { posix } from 'node:path';
-import { spawnChatProcess, type BackendLaunch, type ChatSpawnOptions, type SpawnChatProcess } from '@adecore/agents/chat';
-import { ANSWER_TIMEOUT_MS, type EnvironmentManageAction } from '@ruimte/contracts';
+import { spawnChatProcess, type SpawnChatProcess } from '@adecore/agents/chat';
+import { isWithin } from '@adecore/utils/path';
+import { ANSWER_TIMEOUT_MS, MAX_ENVIRONMENT_PATH, MAX_WORKTREES_INSIDE, type EnvironmentManageAction } from '@ruimte/contracts';
 import { bestEffort } from '../best-effort.ts';
-import { projectKey, type PlaceKey } from '../disk/place-key.ts';
+import { projectKey } from '../disk/place-key.ts';
 import { errorText } from '../error-text.ts';
 import { AgentsInside } from './agents-inside.ts';
 import { EnvironmentBindings } from './bindings.ts';
-import { insidePath, isHeldInside } from './boot.ts';
+import type { Mount } from './boot.ts';
+import { BoundGuests, type BoundFiles, type StartFileGuest } from './bound-files.ts';
 import { shortDetail } from './bounded-output.ts';
+import { ChatStarts } from './chat-starts.ts';
 import { startGuestFs } from './guest-client.ts';
 import type { InsideProcess } from './inside-process.ts';
 import { InsideRunner } from './inside-runner.ts';
 import { InsideStarts, type InsideTerminal, type TerminalStart } from './inside-starts.ts';
 import { EnvironmentInstalls } from './installs.ts';
-import { InstanceGuests, type InstanceFiles, type StartFileGuest } from './instance-files.ts';
-import { LocatedFiles, type InstanceHost, type ReadyInstance } from './located-files.ts';
-import { locationKey, rootsOf, type InsideLocation } from './location.ts';
-import { PlaceResolver, type PlacedStart, type SeenFolder } from './place-resolver.ts';
-import type { LivesInside, Placement, PlaceLookup } from './placement.ts';
-import { EnvironmentPreparer, type Prepared } from './preparer.ts';
+import { PlaceResolver, type PlacedStart } from './place-resolver.ts';
+import type { Placement, PlaceLookup } from './placement.ts';
+import { EnvironmentPreparer, MACHINE_NETWORK, type Prepared } from './preparer.ts';
 import {
     controlState,
     type EnvironmentAction,
     type EnvironmentAgents,
-    type EnvironmentInstance,
     type EnvironmentProvider,
     type EnvironmentProviders,
     type EnvironmentStatus,
     type EnvironmentTarget
 } from './provider.ts';
 import { ReadySignal } from './ready-signal.ts';
-import { CHAT_ID_VARIABLE, ownerOfNode, type StartOwner } from './start-owner.ts';
-import { EnvironmentUnits, type LocatedProject, type Unit } from './units.ts';
+import { ownerOfNode, type StartOwner } from './start-owner.ts';
+import { WorkPlaces, type WritingProject } from './work-places.ts';
 import { InsideWorktreeRoots } from './worktree-roots.ts';
 
 // Status, prepare and relay together end within the wait of the request that asked, so the person reads the machine's reason.
@@ -43,17 +42,16 @@ const TERMINAL_DEADLINE_MS = ANSWER_TIMEOUT_MS - 2_000;
 export interface EnvironmentsOptions {
     // `$RUIMTE_HOME/environments.json`; absent keeps the bindings in memory, as a test does.
     path?: string;
-    // `$RUIMTE_HOME/environment-worktrees.json`, the worktree root decided for each folder inside; absent keeps them in memory.
+    // `$RUIMTE_HOME/environment-worktrees.json`, absent for the same reason.
     worktreesPath?: string;
-    startFs?: StartFileGuest;
     spawn?: SpawnChatProcess;
+    // Starts the file guest of a bound project; absent, the one that runs inside over an exec.
+    startFs?: StartFileGuest;
     connect(port: number): Socket;
-    // The project's folder now, on this machine or inside its instance; null for a project it does not know.
+    // The project's folder on this machine now; null for a project it does not know.
     folderOf(projectId: string): string | null;
     // The projects that hold a node, a chat or a view now.
     projectsHolding(nodeId: string): readonly string[];
-    // The projects of this machine that live inside an instance, open or not.
-    located(): readonly LocatedProject[];
     // The machine's own variables, which a launch's are compared to so only what it added goes inside.
     machineEnv: Readonly<Record<string, string | undefined>>;
     log(message: string): void;
@@ -62,83 +60,82 @@ export interface EnvironmentsOptions {
 /* Where a terminal runs, settled within one deadline: the terminal inside, ready to spawn, or why it cannot. */
 export type TerminalPlace = { kind: 'machine' } | { kind: 'inside'; terminal: InsideTerminal } | { kind: 'blocked'; reason: string };
 
-/* A unit that is ready; `files` is null for a folder of the machine, whose files are here. */
-interface ReadyUnit extends Prepared {
-    files: InstanceFiles | null;
-}
+/* What the programs of a project have around them: the network their servers listen on, and inside also their home folder. */
+export type Surroundings = { kind: 'machine'; network: string } | { kind: 'inside'; network: string; home: string } | { kind: 'not-ready'; reason: string };
 
-/* How a unit is, before it is told to a project of it. */
-type UnitStatus = Omit<EnvironmentStatus, 'projectId' | 'environment' | 'location'>;
-
-/* A start of a chat, and which project's it is. */
-interface ChatStart {
-    launch: BackendLaunch;
-    owner: StartOwner;
+/* A project whose environment is ready, with the way git and the searches reach its folders inside. */
+interface ReadyProject extends Prepared {
+    files: BoundFiles;
 }
 
 /*
  * The environments of this machine: which project runs in which, whether each is ready, and how a process gets
  * inside. A binding is a person's and lives under `$RUIMTE_HOME`, never in `project.json`, which an agent with a
  * shell could rewrite to leave the environment. A bound project whose environment is not ready runs nothing on the
- * machine instead: its start is refused with the reason. A project that lives inside an instance (its location, in the
- * registry) runs there by that, with its own path as its cwd, and its files are reached through `files`.
+ * machine instead: its start is refused with the reason.
  *
- * What is made ready, started and stopped is a unit (`units.ts`): a bound folder, or an instance with every project that
- * lives in it. Every bind and control moves the unit's generation, and a refresh that started before it throws its result away,
+ * Every bind and control moves the project's generation, and a refresh that started before it throws its result away,
  * so a slow answer about the old state never marks the new one ready.
  */
-export class Environments implements InstanceHost {
-    /* Whether each unit is ready, for whoever keeps something running inside. */
+export class Environments {
+    /* Whether each bound project's environment is ready, for whoever keeps something running inside. */
     readonly ready = new ReadySignal();
-    /* The files of every project, on the machine or inside. */
-    readonly files: LocatedFiles;
+    /* Where the commands Ruimte runs for a project run. */
+    readonly work: WorkPlaces;
+    /* How each kind of chat starts where its project runs. */
+    readonly chats: ChatStarts;
     private readonly options: EnvironmentsOptions;
     private readonly bindings: EnvironmentBindings;
-    private readonly units: EnvironmentUnits;
-    private readonly guests: InstanceGuests;
-    private readonly worktreeRoots: InsideWorktreeRoots;
+    private readonly guests: BoundGuests;
     private readonly agents: AgentsInside;
     private readonly starts: InsideStarts;
     private readonly preparer: EnvironmentPreparer;
     private readonly places: PlaceResolver;
     private readonly installs: EnvironmentInstalls;
-    private readonly spawn: SpawnChatProcess;
-    private readonly prepared = new Map<PlaceKey, ReadyUnit>();
-    private readonly refreshing = new Map<PlaceKey, { generation: number; done: Promise<UnitStatus> }>();
-    private readonly generations = new Map<PlaceKey, number>();
-    // By unit and environment: a project bound elsewhere meanwhile has nothing to do with the control of the one before.
+    private readonly prepared = new Map<string, ReadyProject>();
+    private readonly refreshing = new Map<string, { generation: number; done: Promise<EnvironmentStatus> }>();
+    private readonly generations = new Map<string, number>();
+    // By project and environment: a project bound elsewhere meanwhile has nothing to do with the control of the one before.
     private readonly controlling = new Map<string, EnvironmentAction>();
     private readonly listeners = new Set<(status: EnvironmentStatus) => void>();
-    // Why a unit is not ready, for the reason a refused start gives.
-    private readonly failures = new Map<PlaceKey, string>();
+    // Why a bound project is not ready, for the reason a refused start gives.
+    private readonly failures = new Map<string, string>();
+    private readonly growthListeners = new Set<() => void>();
+    private readonly endings: (() => void)[] = [];
     private source: EnvironmentProviders | null = null;
 
     constructor(options: EnvironmentsOptions) {
         this.options = options;
-        this.spawn = options.spawn ?? spawnChatProcess;
-        const runner = new InsideRunner(this.spawn, options.machineEnv);
+        const spawn = options.spawn ?? spawnChatProcess;
+        const runner = new InsideRunner(spawn, options.machineEnv);
+
         this.bindings = new EnvironmentBindings(options.path);
-        this.units = new EnvironmentUnits(this.bindings, () => options.located());
-        this.worktreeRoots = new InsideWorktreeRoots(options.worktreesPath);
-        this.guests = new InstanceGuests(runner, options.startFs ?? startGuestFs, this.worktreeRoots, options.log);
-        this.files = new LocatedFiles(this, this.guests, runner, this.worktreeRoots);
+        this.guests = new BoundGuests(runner, options.startFs ?? startGuestFs, new InsideWorktreeRoots(options.worktreesPath));
         this.agents = new AgentsInside(options.machineEnv);
         this.starts = new InsideStarts(runner, this.agents, options.log);
         this.preparer = new EnvironmentPreparer(runner, this.agents, options.connect, options.log);
-        this.places = new PlaceResolver(this.bindings, this.units, {
-            prepared: (key) => this.prepared.get(key)?.placement,
-            failure: (key) => this.failures.get(key),
-            title: (environment) => this.provider(environment)?.title ?? environment,
-            livesAt: (key, projectId) => this.livesAt(key, projectId)
+        this.places = new PlaceResolver(this.bindings, {
+            prepared: (projectId) => this.prepared.get(projectId)?.placement,
+            failure: (projectId) => this.failures.get(projectId),
+            title: (environment) => this.provider(environment)?.title ?? environment
+        });
+        this.work = new WorkPlaces({
+            unreadable: this.bindings.unreadable,
+            isBound: (projectId) => this.bindings.of(projectId) !== null,
+            writing: () => this.writing(),
+            files: (projectId) => this.prepared.get(projectId)?.files,
+            notReady: (projectId) => this.places.notReady(projectId),
+            keepWorktrees: (projectId, repository, worktrees) => this.keepWorktrees(projectId, repository, worktrees),
+            settled: async (projectId) => await this.refreshing.get(projectId)?.done
         });
         this.installs = new EnvironmentInstalls(runner, this.agents, {
-            settled: async (key) => {
-                await this.refreshing.get(key)?.done;
+            settled: async (projectId) => {
+                await this.refreshing.get(projectId)?.done;
 
-                return this.prepared.get(key)?.placement;
+                return this.prepared.get(projectId)?.placement;
             },
-            replace: (key, placement, next) => {
-                const prepared = this.prepared.get(key);
+            replace: (projectId, placement, next) => {
+                const prepared = this.prepared.get(projectId);
 
                 if (prepared?.placement !== placement) {
                     return false;
@@ -147,15 +144,22 @@ export class Environments implements InstanceHost {
 
                 return true;
             },
-            changed: (key) => {
-                const unit = this.units.all().find((each) => each.key === key);
-
+            changed: (projectId) => {
                 // One that is not ready has a status of its own, and its reason stands.
-                if (unit !== undefined && this.prepared.has(key)) {
-                    this.announce(unit, this.readyStatus(key));
+                if (this.prepared.has(projectId)) {
+                    this.announce(this.readyStatus(projectId));
                 }
             }
         });
+        this.chats = new ChatStarts(
+            {
+                ownerOf: (chatId) => this.ownerOf(chatId),
+                placeNow: (start) => this.placeNow(start),
+                boundTitle: (owner) => this.boundTitle(owner)
+            },
+            this.starts,
+            spawn
+        );
     }
 
     /* The providers, once the extension host is up; a provider that comes back after a restart finds its projects again. */
@@ -170,8 +174,8 @@ export class Environments implements InstanceHost {
     /* The agent CLIs and their accounts, once the providers are wired; placements made before know none and are made again. */
     useAgents(agents: EnvironmentAgents): void {
         this.agents.use(agents);
-        for (const key of [...this.prepared.keys()]) {
-            this.drop(key);
+        for (const projectId of [...this.prepared.keys()]) {
+            this.drop(projectId);
         }
         this.refreshAll();
     }
@@ -190,14 +194,8 @@ export class Environments implements InstanceHost {
         };
     }
 
-    list(): { id: string; title: string; description: string; actions: EnvironmentManageAction[]; instances: boolean }[] {
-        return (this.source?.environments() ?? []).map(({ id, title, description, actions, instances }) => ({
-            id,
-            title,
-            description,
-            actions: [...actions],
-            instances: instances !== null
-        }));
+    list(): { id: string; title: string; description: string; actions: EnvironmentManageAction[] }[] {
+        return (this.source?.environments() ?? []).map(({ id, title, description, actions }) => ({ id, title, description, actions: [...actions] }));
     }
 
     /* The environments that say they fit a project's folder, for a picker to offer first. */
@@ -210,83 +208,72 @@ export class Environments implements InstanceHost {
         return fits.filter((id): id is string => id !== null);
     }
 
-    /* The instances a project can live in, as the provider lists them; none for a provider that lists none. */
-    async instances(environment: string): Promise<EnvironmentInstance[]> {
-        const provider = this.provider(environment);
-
-        if (provider === null) {
-            throw new Error(`No environment ${environment} on this machine`);
-        }
-
-        return provider.instances === null ? [] : await provider.instances();
-    }
-
-    /* The project's environment: the one it lives in, or the one a person bound its folder to. */
     bindingOf(projectId: string): string | null {
-        return this.units.of(projectId)?.environment ?? null;
+        return this.bindings.of(projectId);
     }
 
-    /* The instance a project lives in; null for a folder on the machine. */
-    locationOf(projectId: string): InsideLocation | null {
-        return this.units.locationOf(projectId);
-    }
+    /* The environment a project is linked to, ready or not, as a person knows it; null for one that runs on the machine. */
+    linkOf(projectId: string): { environment: string; title: string } | null {
+        const environment = this.bindingOf(projectId);
 
-    /* The home folder of the user inside and the network its services listen on; null while the instance is not ready. */
-    insideOf(location: InsideLocation): Pick<Prepared, 'home' | 'network'> | null {
-        const prepared = this.prepared.get(locationKey(location));
-
-        return prepared === undefined ? null : { home: prepared.home, network: prepared.network };
+        return environment === null ? null : { environment, title: this.provider(environment)?.title ?? environment };
     }
 
     /* A person's choice; null runs the project on the machine again. Processes already running stay where they are. */
     async bind(projectId: string, environment: string | null): Promise<EnvironmentStatus> {
-        if (this.locationOf(projectId) !== null) {
-            throw new Error('This project lives inside its environment, so it runs nowhere else');
-        }
         if (environment !== null && this.provider(environment) === null) {
             throw new Error(`No environment ${environment} on this machine`);
         }
         this.bindings.set(projectId, environment);
-        this.invalidate(projectKey(projectId));
+        if (environment !== null) {
+            this.insideGrew();
+        }
+        this.installs.stop(projectId);
+        this.invalidate(projectId);
+        this.work.moved(projectKey(projectId));
 
         return await this.refresh(projectId);
     }
 
     async control(projectId: string, action: EnvironmentAction): Promise<EnvironmentStatus> {
-        const unit = this.units.of(projectId);
-        const provider = unit === null ? null : this.provider(unit.environment);
-        const target = unit === null ? null : this.targetOf(unit);
+        const provider = this.boundProvider(projectId);
+        const target = this.targetOf(projectId);
 
-        if (unit === null || provider === null || target === null) {
+        if (provider === null || target === null) {
             throw new Error('This project runs on the machine, with no environment to start or stop');
         }
         if ((action === 'rebuild' || action === 'remove') && !provider.actions.includes(action)) {
             throw new Error(`${provider.title} cannot ${action} itself`);
         }
-        const control = controlKey(unit);
+        const control = controlKey(projectId, provider.id);
 
         if (this.controlling.has(control)) {
             throw new Error(`${provider.title} is already starting or stopping`);
         }
-        this.invalidate(unit.key);
+        this.installs.stop(projectId);
+        this.invalidate(projectId);
         this.controlling.set(control, action);
-        this.announce(unit, controllingStatus(action));
-        let failure: UnitStatus | null = null;
+        this.announce(this.controllingStatus(projectId, provider.id, action));
+        let failure: EnvironmentStatus | null = null;
 
         try {
             await provider.control(target, action);
         } catch (e) {
-            failure = failed(e);
+            failure = failed(projectId, provider.id, e);
         }
         this.controlling.delete(control);
+        if (failure === null && (action === 'rebuild' || action === 'remove')) {
+            this.bindings.lostWorktrees(projectId, provider.id);
+            this.saveSeen();
+        }
 
         // Bound elsewhere while it ran: how it ended is no news about the environment the project has now.
-        if (this.units.isCurrent(unit)) {
-            this.invalidate(unit.key);
+        if (this.bindingOf(projectId) === provider.id) {
+            this.invalidate(projectId);
             if (failure !== null) {
-                this.announce(unit, failure);
+                this.announce(failure);
 
-                return this.statusFor(unit, projectId, failure);
+                return this.withLosses(failure);
             }
         }
 
@@ -298,36 +285,34 @@ export class Environments implements InstanceHost {
      * there. It answers at once; how it ended comes as `environment.changed`, with the CLIs found inside afterwards.
      */
     install(projectId: string, kind: string): EnvironmentStatus {
-        const unit = this.units.of(projectId);
+        this.installs.start(projectId, kind, this.prepared.get(projectId)?.placement);
+        const status = this.readyStatus(projectId);
 
-        if (unit === null) {
-            throw new Error('This project runs on the machine, with no environment to install in');
-        }
-        this.installs.start(unit.key, kind, this.prepared.get(unit.key)?.placement);
-        const status = this.readyStatus(unit.key);
+        this.announce(status);
 
-        this.announce(unit, status);
-
-        return this.statusFor(unit, projectId, status);
+        return this.withLosses(status);
     }
 
-    /* Asks the provider and, when it runs, makes it ready. */
-    async refresh(projectId: string): Promise<EnvironmentStatus> {
-        const unit = this.units.of(projectId);
+    /* Asks the provider and, when it runs, makes it ready: one at a time per project and generation, every caller sharing it. */
+    refresh(projectId: string): Promise<EnvironmentStatus> {
+        const generation = this.generationOf(projectId);
+        const running = this.refreshing.get(projectId);
 
-        if (unit === null) {
-            const status: EnvironmentStatus = {
-                projectId,
-                environment: null,
-                ...(this.bindings.unreadable === null ? { state: 'unknown', ready: false } : failed(this.bindings.unreadable))
-            };
-
-            this.tell([status]);
-
-            return status;
+        if (running !== undefined && running.generation === generation) {
+            return running.done;
         }
 
-        return this.statusFor(unit, projectId, await this.refreshUnit(unit));
+        const done = this.refreshNow(projectId, generation)
+            .then((status) => this.withLosses(status))
+            .finally(() => {
+                if (this.refreshing.get(projectId)?.done === done) {
+                    this.refreshing.delete(projectId);
+                }
+            });
+
+        this.refreshing.set(projectId, { generation, done });
+
+        return done;
     }
 
     /* Asks the provider again every time: an environment stopped outside Ruimte is not ready any more. */
@@ -337,32 +322,23 @@ export class Environments implements InstanceHost {
 
     /* Whether a running extension defines the project's environment, which a start or stop needs. */
     serves(projectId: string): boolean {
-        return this.providerOf(projectId) !== null;
+        return this.boundProvider(projectId) !== null;
     }
 
     /* Whether the provider of the project's environment can do this beyond start and stop. */
     offers(projectId: string, action: EnvironmentManageAction): boolean {
-        return this.providerOf(projectId)?.actions.includes(action) ?? false;
+        return this.boundProvider(projectId)?.actions.includes(action) ?? false;
     }
 
     isControlling(projectId: string): boolean {
-        const unit = this.units.of(projectId);
+        const environment = this.bindingOf(projectId);
 
-        return unit !== null && this.controlling.has(controlKey(unit));
+        return environment !== null && this.controlling.has(controlKey(projectId, environment));
     }
 
     /* Whose start of a node, a chat or a session it is; `named` is the project a client says it is for, refused when another holds the node. */
     ownerOf(nodeId: string, named?: string): StartOwner {
-        return ownerOfNode(
-            this.options.projectsHolding(nodeId),
-            named,
-            (projectId) => this.options.folderOf(projectId) !== null || this.locationOf(projectId) !== null
-        );
-    }
-
-    /* The folder of a process that runs already, as the machine (null) or an instance has it. */
-    folderAt(start: PlacedStart, place: PlaceKey | null): SeenFolder {
-        return this.places.folderAt(start, place);
+        return ownerOfNode(this.options.projectsHolding(nodeId), named, (projectId) => this.options.folderOf(projectId) !== null);
     }
 
     /* Where a start runs, from what is known now; what a chat's start, which cannot wait, goes by. */
@@ -370,16 +346,35 @@ export class Environments implements InstanceHost {
         return this.places.placeNow(start);
     }
 
-    /* Where a start runs, after making its environment ready when that is not known to be: what every start that can wait asks. */
+    /* Where a start runs, after making a bound environment ready that is not known to be: what every start that can wait asks. */
     async place(start: PlacedStart): Promise<PlaceLookup> {
         const { owner } = start;
-        const unit = owner.kind === 'project' ? this.units.of(owner.projectId) : null;
 
-        if (unit !== null && !this.prepared.has(unit.key)) {
-            await this.refreshUnit(unit);
+        if (owner.kind === 'project' && this.bindingOf(owner.projectId) !== null && !this.prepared.has(owner.projectId)) {
+            await this.refresh(owner.projectId);
         }
 
         return this.placeNow(start);
+    }
+
+    /* What a program of the project finds around it, after making a bound environment ready that is not known to be. It never starts one. */
+    async surroundingsOf(projectId: string): Promise<Surroundings> {
+        if (this.bindings.unreadable !== null) {
+            return { kind: 'not-ready', reason: this.bindings.unreadable };
+        }
+        if (this.bindingOf(projectId) !== null && !this.prepared.has(projectId)) {
+            await this.refresh(projectId);
+        }
+
+        const prepared = this.prepared.get(projectId);
+
+        if (this.bindingOf(projectId) === null) {
+            return { kind: 'machine', network: MACHINE_NETWORK };
+        }
+
+        return prepared === undefined
+            ? { kind: 'not-ready', reason: this.places.notReady(projectId) }
+            : { kind: 'inside', network: prepared.network, home: prepared.home };
     }
 
     /* What reaches a process inside that its caller starts itself through the placement's exec prefix, under the pid file this names. */
@@ -416,320 +411,279 @@ export class Environments implements InstanceHost {
         }
     }
 
-    /*
-     * A chat whose CLI works in the folder its process starts in. Where it runs is decided at every start, since a project
-     * may be bound after the launch was made: the launch's own `spawn` (a test's) or the real one, on the exec prefix, with
-     * its variables on the first line of stdin. Composed after `withRuimteMcp`, whose server keeps its loopback address,
-     * which the relay answers inside.
-     */
-    ofProcess(given: BackendLaunch): BackendLaunch {
-        const { launch, owner } = this.chatStart(given);
-        const base = launch.spawn ?? this.spawn;
-
-        return { ...launch, spawn: (options) => this.spawnChat(owner, base, options) };
+    /* Whether any project is bound, or may be: a file of bindings that will not read says nothing. */
+    hasBound(): boolean {
+        return this.bindings.unreadable !== null || this.bindings.projects().length > 0;
     }
 
     /*
-     * A chat whose CLI hears its folder over its protocol, which nothing maps: it can only run where that folder has the
-     * same path inside. A folder beside it that has another path there is left out, since the agent would not find it.
+     * The folders of this machine a process inside an environment can write, by their real paths: that of every bound project,
+     * and what its environments were seen to show in a way that can be written. Null while the file of bindings will not read, since nobody can tell then.
      */
-    ofProtocol(given: BackendLaunch): BackendLaunch {
-        const { launch, owner } = this.chatStart(given);
-        const base = launch.spawn ?? this.spawn;
-        const lookup = this.placeNow({ owner, cwd: launch.cwd });
-        const folders =
-            lookup.kind === 'inside'
-                ? launch.folders?.filter(
-                      (folder) => isHeldInside(folder, lookup.lives?.folders ?? []) || insidePath(folder, lookup.placement.mounts) === folder
-                  )
-                : launch.folders;
+    insideFolders(): string[] | null {
+        if (this.bindings.unreadable !== null) {
+            return null;
+        }
 
-        return {
-            ...launch,
-            ...(folders === undefined ? {} : { folders }),
-            spawn: (options) => {
-                const now = this.placeNow({ owner, cwd: options.cwd });
+        return [...new Set(this.writing().flatMap(({ folders }) => folders))];
+    }
 
-                if (now.kind === 'inside' && now.cwd !== options.cwd) {
-                    throw new Error(
-                        `This agent is told its folder by its path on the machine, and ${now.placement.title} has it at ${now.cwd}. Mount it at ${options.cwd} there too, or use Claude Code in this project.`
-                    );
-                }
+    /* Every bound project with the folders of this machine its environments can write, its own first. */
+    private writing(): WritingProject[] {
+        return this.bindings.projects().map((projectId) => {
+            const folder = this.options.folderOf(projectId);
+            const own = folder === null ? null : realOf(folder);
 
-                return this.spawnChat(owner, base, options);
-            }
+            return { projectId, own, folders: [...new Set([...(own === null ? [] : [own]), ...this.bindings.foldersOf(projectId).map(realOf)])] };
+        });
+    }
+
+    /* Whenever a project is bound or its environment shows another folder, for whoever keeps a program running in one of them. */
+    onInsideGrew(listener: () => void): () => void {
+        this.growthListeners.add(listener);
+
+        return () => {
+            this.growthListeners.delete(listener);
         };
     }
 
+    private insideGrew(): void {
+        for (const listener of this.growthListeners) {
+            listener();
+        }
+    }
+
     /*
-     * A chat that runs in the daemon itself, its commands and file tools included, so it can work only for a project that
-     * runs on the machine. `check` throws why it cannot, and is asked again as it goes on, since a project may be bound
-     * while its chat runs.
+     * The real path is taken once, now, and kept beside the given one: the environment goes on with the folder it mounted,
+     * while a process inside can point a link on the way there elsewhere.
      */
-    inDaemon(given: BackendLaunch): { launch: BackendLaunch; check(): void } {
-        const { launch, owner } = this.chatStart(given);
+    private showed({ projectId, shares }: EnvironmentTarget, environment: string, mounts: readonly Mount[]): void {
+        const writable = mounts.filter((mount) => mount.as === undefined).flatMap(({ host }) => [host, realOf(host)]);
 
-        return {
-            launch,
-            check: () => {
-                const environment = owner.kind === 'project' ? this.bindingOf(owner.projectId) : null;
-
-                if (environment !== null) {
-                    throw new Error(
-                        `runs its commands on this machine, while this project runs in ${this.provider(environment)?.title ?? environment}. Use an agent that is installed there.`
-                    );
-                }
-
-                const lookup = this.placeNow({ owner, cwd: launch.cwd });
-
-                if (lookup.kind === 'blocked') {
-                    throw new Error(`cannot run here: ${lookup.reason}`);
-                }
-            }
-        };
+        if (this.bindings.showed(projectId, writable)) {
+            this.insideGrew();
+        }
+        // Of the one that was asked: its answer may land after the project was bound elsewhere.
+        this.bindings.showedAccounts(
+            projectId,
+            environment,
+            mounts.some((mount) => mount.as === 'copy' && shares.some((share) => isWithin(mount.host, share.host)))
+        );
+        // After the news: a write that fails ends the preparation, and what runs in a new folder has to stop all the same.
+        this.bindings.save();
     }
 
-    /* The instance a project lives in as it is now, or why it is not ready. */
-    instanceAt(location: InsideLocation): ReadyInstance | { notReady: string } {
-        const unit = this.units.at(location);
-        const prepared = this.prepared.get(unit.key);
-
-        return prepared === undefined || prepared.files === null
-            ? { notReady: this.places.notReady(unit) }
-            : { placement: prepared.placement, files: prepared.files };
-    }
-
-    refreshAt(location: InsideLocation): Promise<unknown> {
-        return this.refreshUnit(this.units.at(location));
+    /* What to run once the daemon lets go of the environments. */
+    onDispose(run: () => void): void {
+        this.endings.push(run);
     }
 
     /* Ends every relay and file guest; the environments themselves keep running, as a person left them. */
     dispose(): void {
         this.installs.dispose();
-        for (const key of [...this.prepared.keys()]) {
-            this.drop(key);
+        for (const projectId of [...this.prepared.keys()]) {
+            this.drop(projectId);
         }
         this.preparer.dispose();
+        this.endings.splice(0).forEach((run) => run());
     }
 
-    /* Whose chat it is, by the id the launch carries, which goes no further than here. */
-    private chatStart(given: BackendLaunch): ChatStart {
-        const { [CHAT_ID_VARIABLE]: chatId, ...env } = given.env;
-
-        return { launch: { ...given, env }, owner: chatId === undefined ? { kind: 'unknown' } : this.ownerOf(chatId) };
-    }
-
-    private spawnChat(owner: StartOwner, base: SpawnChatProcess, options: ChatSpawnOptions): ReturnType<SpawnChatProcess> {
-        const lookup = this.placeNow({ owner, cwd: options.cwd });
-
-        if (lookup.kind === 'machine') {
-            return base(options);
-        }
-        if (lookup.kind === 'blocked') {
-            throw new Error(lookup.reason);
-        }
-
-        return this.starts.chat(lookup, base, options);
+    /* What the environment of a start's project is called, ready or not; null for a project that runs on the machine. */
+    private boundTitle(owner: StartOwner): string | null {
+        return owner.kind === 'project' ? (this.linkOf(owner.projectId)?.title ?? null) : null;
     }
 
     private refreshAll(): void {
-        for (const unit of this.units.all()) {
-            void bestEffort(`Refreshing the environment ${unit.key}`, this.refreshUnit(unit));
+        for (const projectId of this.bindings.projects()) {
+            void bestEffort(`Refreshing the environment of ${projectId}`, this.refresh(projectId));
         }
     }
 
-    /* One refresh at a time per unit and generation, every caller sharing it. */
-    private refreshUnit(unit: Unit): Promise<UnitStatus> {
-        const generation = this.generationOf(unit.key);
-        const running = this.refreshing.get(unit.key);
+    private async refreshNow(projectId: string, generation: number): Promise<EnvironmentStatus> {
+        const environment = this.bindingOf(projectId);
+        const provider = this.boundProvider(projectId);
+        const target = this.targetOf(projectId);
+        const action = environment === null ? undefined : this.controlling.get(controlKey(projectId, environment));
 
-        if (running !== undefined && running.generation === generation) {
-            return running.done;
-        }
-
-        const done = this.refreshNow(unit, generation).finally(() => {
-            if (this.refreshing.get(unit.key)?.done === done) {
-                this.refreshing.delete(unit.key);
-            }
-        });
-
-        this.refreshing.set(unit.key, { generation, done });
-
-        return done;
-    }
-
-    private async refreshNow(unit: Unit, generation: number): Promise<UnitStatus> {
-        const provider = this.provider(unit.environment);
-        const target = this.targetOf(unit);
-        const action = this.controlling.get(controlKey(unit));
-
-        if (action !== undefined) {
+        if (environment !== null && action !== undefined) {
             // A start or stop under way says how it ended itself; asking now would only report the middle of it.
-            return controllingStatus(action);
+            return this.controllingStatus(projectId, environment, action);
+        }
+        if (this.bindings.unreadable !== null) {
+            return this.settle(generation, failed(projectId, null, this.bindings.unreadable));
         }
         if (provider === null || target === null) {
-            this.drop(unit.key);
+            this.drop(projectId);
+            const detail = environment === null ? undefined : target === null ? 'The project is not open on this machine' : 'Its extension is not running';
 
-            return this.settle(unit, generation, {
-                state: 'unknown',
-                ready: false,
-                detail: target === null ? 'The project is not open on this machine' : 'Its extension is not running'
-            });
+            return this.settle(generation, { projectId, environment, state: 'unknown', ready: false, ...(detail === undefined ? {} : { detail }) });
         }
 
         try {
-            return await withDeadline(this.makeReady(unit, generation, provider, target), READY_DEADLINE_MS, `${provider.title} did not answer in time`);
+            return await withDeadline(this.makeReady(projectId, generation, provider, target), READY_DEADLINE_MS, `${provider.title} did not answer in time`);
         } catch (e) {
-            const status = failed(e);
+            const status = failed(projectId, provider.id, e);
 
-            if (generation !== this.generationOf(unit.key)) {
+            if (generation !== this.generationOf(projectId)) {
                 return status;
             }
             // Moved on, so whatever a refresh past its deadline still prepares is thrown away when it lands.
-            this.invalidate(unit.key);
-            this.announce(unit, status);
+            this.invalidate(projectId);
+            this.announce(status);
 
             return status;
         }
     }
 
-    private async makeReady(unit: Unit, generation: number, provider: EnvironmentProvider, target: EnvironmentTarget): Promise<UnitStatus> {
+    private async makeReady(projectId: string, generation: number, provider: EnvironmentProvider, target: EnvironmentTarget): Promise<EnvironmentStatus> {
         const { state, detail } = await provider.status(target);
-        const reported: UnitStatus = {
+        const reported: EnvironmentStatus = {
+            projectId,
+            environment: provider.id,
             state,
             ready: false,
             ...(detail === undefined ? {} : { detail: shortDetail(detail) })
         };
 
         // Bound or controlled since: what is ready now is not this answer's to take away.
-        if (generation !== this.generationOf(unit.key)) {
+        if (generation !== this.generationOf(projectId)) {
             return reported;
         }
         if (state !== 'running') {
-            this.drop(unit.key);
+            this.drop(projectId);
 
-            return this.settle(unit, generation, reported);
+            return this.settle(generation, reported);
         }
-        if (this.prepared.get(unit.key)?.instance !== provider.instance) {
-            this.drop(unit.key);
-            const prepared = await this.prepare(unit, provider, target);
+        if (this.prepared.get(projectId)?.instance !== provider.instance) {
+            this.drop(projectId);
+            const prepared = await this.preparer.prepare(
+                provider,
+                target,
+                (mounts) => this.showed(target, provider.id, mounts),
+                (lease, reason) => {
+                    if (this.prepared.get(projectId)?.relay !== lease) {
+                        return;
+                    }
+                    this.drop(projectId);
+                    this.announce(failed(projectId, provider.id, reason));
+                }
+            );
 
-            if (generation !== this.generationOf(unit.key)) {
+            if (generation !== this.generationOf(projectId)) {
                 // A bind or control came between: this placement may be of the old state, so it is not kept.
-                prepared.files?.fs.end();
                 prepared.relay?.end();
 
-                return { state: 'running', ready: false };
+                return { projectId, environment: provider.id, state: 'running', ready: false };
             }
-            this.prepared.set(unit.key, prepared);
-            if (prepared.files !== null) {
-                this.watchGuest(unit, prepared, prepared.files);
-            }
-            this.ready.set(unit.key, true);
+            this.prepared.set(projectId, { ...prepared, files: this.open(projectId, prepared, target) });
+            this.ready.set(projectKey(projectId), true);
+            this.work.moved(projectKey(projectId));
+        } else {
+            this.reopen(projectId, target);
         }
 
-        return this.settle(unit, generation, this.readyStatus(unit.key));
+        return this.settle(generation, this.readyStatus(projectId));
     }
 
-    private async prepare(unit: Unit, provider: EnvironmentProvider, target: EnvironmentTarget): Promise<ReadyUnit> {
-        const prepared = await this.preparer.prepare(provider, target, (lease, reason) => {
-            if (this.prepared.get(unit.key)?.relay === lease) {
-                this.lose(unit, reason);
-            }
-        });
+    private open(projectId: string, prepared: Prepared, target: EnvironmentTarget): BoundFiles {
+        const key = projectKey(projectId);
 
-        if (unit.kind === 'bound') {
-            return { ...prepared, files: null };
-        }
+        return this.guests.open(key, prepared, target, () => this.work.moved(key));
+    }
 
-        try {
-            const folders = this.units.livingIn(unit.key).map((project) => project.folder);
+    /*
+     * Tries again to reach the folders of a project whose terminals ran on meanwhile. Asked for by a refresh alone, so a guest
+     * that keeps failing never loops.
+     */
+    private reopen(projectId: string, target: EnvironmentTarget): void {
+        const prepared = this.prepared.get(projectId);
 
-            return { ...prepared, files: await this.guests.open(unit.key, prepared.placement, prepared.home, folders) };
-        } catch (e) {
-            prepared.relay?.end();
-            throw e;
+        if (prepared?.files.isClosed === true) {
+            prepared.files = this.open(projectId, prepared, target);
         }
     }
 
-    /* A file guest that ends takes the instance out of ready, as a relay does; the next start that waits makes it ready again. */
-    private watchGuest(unit: Unit, prepared: ReadyUnit, files: InstanceFiles): void {
-        void files.fs.ended.then((reason) => {
-            if (this.prepared.get(unit.key) === prepared) {
-                this.lose(unit, `Its files cannot be reached: ${reason}`);
-            }
-        });
-    }
-
-    /* Something a ready unit needs ended by itself. */
-    private lose(unit: Unit, reason: string): void {
-        this.drop(unit.key);
-        this.announce(unit, failed(reason));
-    }
-
-    /* Announces a status only while nothing changed the unit since the refresh began. */
-    private settle(unit: Unit, generation: number, status: UnitStatus): UnitStatus {
-        if (generation === this.generationOf(unit.key)) {
-            this.announce(unit, status);
+    /* Announces a status only while nothing changed the project since the refresh began. */
+    private settle(generation: number, status: EnvironmentStatus): EnvironmentStatus {
+        if (generation === this.generationOf(status.projectId)) {
+            this.announce(status);
         }
 
         return status;
-    }
-
-    private livesAt(key: PlaceKey, projectId: string): LivesInside | { missing: string } {
-        const folder = this.units.livingIn(key).find((project) => project.projectId === projectId)?.folder;
-
-        if (folder === undefined) {
-            return { missing: 'This project' };
-        }
-
-        return this.isMissing(key, folder) ? { missing: folder } : { hostCwd: process.cwd(), folders: rootsOf(folder, this.worktreeRoots.rootOf(key, folder)) };
-    }
-
-    private isMissing(key: PlaceKey, folder: string): boolean {
-        return this.prepared.get(key)?.files?.missing.has(posix.resolve(folder)) ?? false;
     }
 
     private provider(id: string): EnvironmentProvider | null {
         return this.source?.environments().find((provider) => provider.id === id) ?? null;
     }
 
-    private providerOf(projectId: string): EnvironmentProvider | null {
+    private boundProvider(projectId: string): EnvironmentProvider | null {
         const environment = this.bindingOf(projectId);
 
         return environment === null ? null : this.provider(environment);
     }
 
-    /* What the provider is asked about; null for a bound project that is not open here. An instance goes by the first project that lives in it. */
-    private targetOf(unit: Unit): EnvironmentTarget | null {
-        const shares = this.agents.shares();
+    private targetOf(projectId: string): EnvironmentTarget | null {
+        const folder = this.options.folderOf(projectId);
 
-        if (unit.kind === 'instance') {
-            const [first] = this.units.livingIn(unit.key);
+        return folder === null ? null : { projectId, folder, shares: this.agents.shares() };
+    }
 
-            return { projectId: first?.projectId ?? '', folder: first?.folder ?? '/', instance: unit.location.instance, shares };
+    private generationOf(projectId: string): number {
+        return this.generations.get(projectId) ?? 0;
+    }
+
+    /*
+     * Whatever was ready or being made ready for the project is no longer true. An install is left alone: a status that failed
+     * says nothing about the installer inside, and only a bind and a control end it.
+     */
+    private invalidate(projectId: string): void {
+        this.generations.set(projectId, this.generationOf(projectId) + 1);
+        this.drop(projectId);
+    }
+
+    /* With what a person has to know before the environment is rebuilt or removed, in any state. */
+    withLosses(status: EnvironmentStatus): EnvironmentStatus {
+        const { accountsCopied: _copied, worktreesInside: _worktrees, ...rest } = status;
+        const { projectId, environment } = rest;
+
+        if (environment === null) {
+            return rest;
         }
 
-        const folder = this.options.folderOf(unit.projectId);
+        const worktrees = this.bindings
+            .worktreesInside(projectId, environment)
+            .filter((path) => path.length <= MAX_ENVIRONMENT_PATH)
+            .slice(0, MAX_WORKTREES_INSIDE);
 
-        return folder === null ? null : { projectId: unit.projectId, folder, shares };
+        return {
+            ...rest,
+            ...(this.bindings.accountsCopied(projectId, environment) ? { accountsCopied: true } : {}),
+            ...(worktrees.length === 0 ? {} : { worktreesInside: worktrees })
+        };
     }
 
-    private generationOf(key: PlaceKey): number {
-        return this.generations.get(key) ?? 0;
+    private keepWorktrees(projectId: string, repository: string, worktrees: readonly string[]): void {
+        const environment = this.bindingOf(projectId);
+
+        if (environment !== null) {
+            this.bindings.listedWorktrees(projectId, environment, repository, worktrees);
+            this.saveSeen();
+        }
     }
 
-    /* What a bind or a control does first: whatever was ready or under way about the unit is no longer true. */
-    private invalidate(key: PlaceKey): void {
-        this.generations.set(key, this.generationOf(key) + 1);
-        this.installs.stop(key);
-        this.drop(key);
+    /* What was only seen costs no answer when it cannot be written: it counts until a restart, and the next write takes it along. */
+    private saveSeen(): void {
+        try {
+            this.bindings.save();
+        } catch (e) {
+            this.options.log(`Writing down the worktrees inside an environment failed: ${errorText(e)}`);
+        }
     }
 
-    private readyStatus(key: PlaceKey): UnitStatus {
-        const placement = this.prepared.get(key)?.placement;
-        const install = this.installs.of(key);
-        const status: UnitStatus = { state: 'running', ready: true };
+    private readyStatus(projectId: string): EnvironmentStatus {
+        const placement = this.prepared.get(projectId)?.placement;
+        const install = this.installs.of(projectId);
+        const status: EnvironmentStatus = { projectId, environment: this.bindingOf(projectId), state: 'running', ready: true };
 
         if (placement === undefined) {
             return status;
@@ -744,80 +698,70 @@ export class Environments implements InstanceHost {
                 kind: cli.kind,
                 title: cli.title,
                 installed: placement.clis.has(cli.executable),
-                installable: cli.install !== null
+                installable: this.agents.installLineOf(cli) !== null
             })),
             ...(install === undefined ? {} : { install })
         };
     }
 
+    /* What a control under way is announced as, and what its request answers. */
+    controllingStatus(projectId: string, environment: string, action: EnvironmentAction): EnvironmentStatus {
+        return this.withLosses({ projectId, environment, state: controlState(action), ready: false, busy: true });
+    }
+
     /* The placements of providers that are gone or were defined again, which may run a different exec than the one prepared. */
     private dropReplaced(): void {
-        for (const [key, prepared] of [...this.prepared]) {
-            if (this.provider(prepared.placement.environment)?.instance !== prepared.instance) {
-                this.drop(key);
+        for (const [projectId, prepared] of [...this.prepared]) {
+            const environment = this.bindingOf(projectId);
+
+            if (environment === null || this.provider(environment)?.instance !== prepared.instance) {
+                this.drop(projectId);
             }
         }
     }
 
-    private drop(key: PlaceKey): void {
-        const prepared = this.prepared.get(key);
+    private drop(projectId: string): void {
+        const prepared = this.prepared.get(projectId);
 
         // Out of the map first, so the relay's end is no news about a placement still in use, and whoever keeps something
         // running inside hears it before the way there is let go of.
-        this.prepared.delete(key);
-        this.ready.set(key, false);
-        prepared?.files?.fs.end();
-        prepared?.relay?.end();
+        this.prepared.delete(projectId);
+        this.ready.set(projectKey(projectId), false);
+        if (prepared !== undefined) {
+            prepared.files.end();
+            prepared.relay?.end();
+            this.work.moved(projectKey(projectId));
+        }
     }
 
-    /* Tells every project of the unit how it is now. */
-    private announce(unit: Unit, status: UnitStatus): void {
+    private announce(status: EnvironmentStatus): void {
         if (status.state === 'failed' && status.detail !== undefined) {
-            this.failures.set(unit.key, status.detail);
+            this.failures.set(status.projectId, status.detail);
         } else {
-            this.failures.delete(unit.key);
+            this.failures.delete(status.projectId);
         }
+        const told = this.withLosses(status);
 
-        const projects = unit.kind === 'bound' ? [unit.projectId] : this.units.livingIn(unit.key).map((project) => project.projectId);
-
-        this.tell(projects.map((projectId) => this.statusFor(unit, projectId, status)));
-    }
-
-    private tell(statuses: readonly EnvironmentStatus[]): void {
         for (const listener of this.listeners) {
-            statuses.forEach((status) => listener(status));
+            listener(told);
         }
     }
+}
 
-    /* A unit's status as one project of it reads it, which is not ready while its own folder is not inside. */
-    private statusFor(unit: Unit, projectId: string, status: UnitStatus): EnvironmentStatus {
-        const told: EnvironmentStatus = { projectId, environment: unit.environment, ...status };
-
-        if (unit.kind === 'bound') {
-            return told;
-        }
-        told.location = { ...unit.location };
-
-        const lives = status.ready ? this.livesAt(unit.key, projectId) : null;
-
-        return lives !== null && 'missing' in lives ? { ...told, ready: false, detail: `${lives.missing} is not inside ${this.titleOf(unit)}` } : told;
-    }
-
-    private titleOf(unit: Unit): string {
-        return this.provider(unit.environment)?.title ?? unit.environment;
+function realOf(folder: string): string {
+    try {
+        return realpathSync(folder);
+    } catch {
+        return folder;
     }
 }
 
-function controlKey(unit: Unit): string {
-    return `${unit.key}\0${unit.environment}`;
+function controlKey(projectId: string, environment: string): string {
+    return `${projectId}\0${environment}`;
 }
 
-function controllingStatus(action: EnvironmentAction): UnitStatus {
-    return { state: controlState(action), ready: false, busy: true };
-}
-
-function failed(reason: unknown): UnitStatus {
-    return { state: 'failed', ready: false, detail: shortDetail(errorText(reason)) };
+function failed(projectId: string, environment: string | null, reason: unknown): EnvironmentStatus {
+    return { projectId, environment, state: 'failed', ready: false, detail: shortDetail(errorText(reason)) };
 }
 
 /* `late` gets what the work still answers after the deadline passed. */

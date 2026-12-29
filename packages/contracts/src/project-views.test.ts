@@ -327,7 +327,7 @@ describe('a node and a view of its own', () => {
 
     test('a device keeps the environment it lives in as a view and back on a canvas', () => {
         const device = { platform: 'android' as const, kind: 'simulator' as const, name: 'Pixel 8', runtime: 'API 35' };
-        const shown = { device, deviceInside: { environment: 'dev', instance: 'box', device } };
+        const shown = { device, deviceInside: { environment: 'dev', device } };
         const promoted = withNodeAsView([canvas('a', [{ ...node('phone', 'device'), ...shown }])], 'phone')!;
 
         expect(promoted.view).toMatchObject(shown);

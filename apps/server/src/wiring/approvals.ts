@@ -8,7 +8,7 @@ import type { RoutinesBundle } from './routines.ts';
 
 interface ApprovalsInput {
     stores: Pick<AgentStores, 'modeApprovals'>;
-    agents: Pick<AgentsBundle, 'chats' | 'sessions' | 'approvalPlaceOf'>;
+    agents: Pick<AgentsBundle, 'chats' | 'sessions'>;
     projects: ProjectsBundle;
     launches: Pick<LaunchesBundle, 'store' | 'agentHost'>;
     routines: Pick<RoutinesBundle, 'routines'>;
@@ -20,7 +20,7 @@ export function approvalPorts({ stores, agents, projects, launches, routines }: 
 
     return {
         content: (projectId) => projects.store.read(projectId),
-        modePlaceOf: (nodeId) => agents.approvalPlaceOf(nodeId),
+        folderOf: (projectId) => projects.store.index.folderOf(projectId),
         chatApprovals: (chatId) =>
             requests
                 .waiting(chatId)
@@ -66,7 +66,7 @@ export function approvalPorts({ stores, agents, projects, launches, routines }: 
                 await routines.routines.decline(projectId, routineId, digest);
             }
         },
-        approvedMode: (place, nodeId) => stores.modeApprovals.modeOf(place, nodeId),
-        approveMode: (place, nodeId, mode) => stores.modeApprovals.approve(place, nodeId, mode)
+        approvedMode: (folder, nodeId) => stores.modeApprovals.modeOf(folder, nodeId),
+        approveMode: (folder, nodeId, mode) => stores.modeApprovals.approve(folder, nodeId, mode)
     };
 }

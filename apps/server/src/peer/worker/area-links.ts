@@ -21,7 +21,7 @@ export interface PeerLinksDeps {
     };
     /* Which nodes are a task's: a window that draws a machine's nodes never rewrites those. */
     lineage: Pick<AgentLineageStore, 'peerOf'>;
-    projects: Pick<ProjectStore, 'known' | 'read' | 'mutate' | 'hold' | 'locationOf'> & { index: Pick<ProjectStore['index'], 'folderOf'> };
+    projects: Pick<ProjectStore, 'known' | 'read' | 'mutate' | 'hold' | 'worksOnMachine'> & { index: Pick<ProjectStore['index'], 'folderOf'> };
     /* Until when the address book vouches for a machine's peer key, null when it never worked here. */
     attestedUntil(machineId: string): Promise<number | null>;
     /* Ends the shell or the CLI behind a node, the way deleting the node does. */
@@ -66,7 +66,7 @@ function registerRequests(dispatcher: Dispatcher, { links, lineage, tasks, proje
         if (!names.has(payload.projectId)) {
             throw new CodedError('project-not-found', `No project ${payload.projectId} is on this machine`);
         }
-        if (projects.locationOf(payload.projectId) !== null) {
+        if (!projects.worksOnMachine(payload.projectId)) {
             throw new CodedError('peer-project-inside', PEER_PROJECT_INSIDE);
         }
         return withName(await links.bind(payload.machineId, payload.label, payload.projectId, payload.ceiling), names);
@@ -122,6 +122,12 @@ function registerRequests(dispatcher: Dispatcher, { links, lineage, tasks, proje
         const folder = projects.index.folderOf(projectId);
         if (folder === null) {
             throw new CodedError('project-not-found', `No project ${projectId} is on this machine`);
+        }
+        const placedNow = links.placedOf(machineId, projectId);
+        const isHere = (id: string): boolean => placedNow.has(id) || lineage.peerOf(id)?.machineId === machineId;
+        // Linked before it was bound to an environment: what is there already may still be moved and removed.
+        if (!projects.worksOnMachine(projectId) && nodes.some((node) => !isHere(node.id))) {
+            throw new CodedError('peer-project-inside', PEER_PROJECT_INSIDE);
         }
         for (const node of nodes) {
             if (node.cwd !== undefined) {

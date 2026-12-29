@@ -1,31 +1,45 @@
-import type { PlaceKey } from '../disk/place-key.ts';
+import { ProjectFsError } from '../disk/fs-error.ts';
 import type { ProjectFs } from '../disk/project-fs.ts';
 import { DeviceError } from './device-error.ts';
 
+/* One project's way into the place, and the folder of it a program there can run in. */
+export interface InsideWork {
+    fs: ProjectFs;
+    /* The project's folder, by its path on the machine. */
+    folder: string;
+}
+
 /*
- * An instance that is ready, as its devices reach it. What is made for an instance is kept for as long as it is ready,
- * while projects open and close there, so the folders are asked at every use and never copied.
+ * The inside of an environment that is ready, as its devices reach it. Several projects may run in one place, and what is
+ * made for it is kept for as long as it is ready while they open and close, so everything about them is asked at every
+ * use and never copied.
  */
 export interface InsideDevicePlace {
-    /* `locationKey` of the instance. */
-    key: PlaceKey;
+    /* The same for every project whose programs run in this place. */
+    key: string;
     environment: string;
-    instance: string;
     title: string;
     /* The PATH of a login shell there (`Placement.path`); empty keeps the guest's own. */
     loginPath: string;
-    fs: ProjectFs;
-    /* The folders of the projects that are open there now. */
-    folders(): readonly string[];
-    /* The folders there a device may take a file from now: those of its open projects and their worktree roots. */
-    roots(): Promise<readonly string[]>;
+    /* The projects that are open now and run there. */
+    projects(): readonly string[];
+    /* A project to run a program through; throws once none is left. */
+    work(): InsideWork;
+    /* The path there of one that goes by here; throws for one that no project there shares with it. */
+    toInside(path: string): string;
 }
 
-/* A folder there a program can run in: one of an open project, since the guest reaches nothing else. */
-export function cwdInside(place: InsideDevicePlace): string {
-    const [folder] = place.folders();
-    if (folder === undefined) {
-        throw new DeviceError('device-environment-unavailable', `No project is open inside ${place.title}, so its devices are out of reach`);
+/* The path of a file inside, as the first of these projects that shares it names it there. */
+export function pathInside(works: readonly InsideWork[], path: string, title: string): string {
+    for (const { fs } of works) {
+        try {
+            return fs.toProgram(path);
+        } catch (e) {
+            if (!(e instanceof ProjectFsError)) {
+                throw e;
+            }
+        }
     }
-    return folder;
+
+    throw new DeviceError('device-path-refused', `${path} is not shared with ${title}, and a device there takes files only from what is`);
 }

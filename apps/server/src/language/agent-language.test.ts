@@ -332,4 +332,13 @@ describe('the type hierarchy', () => {
         expect(answer).toMatchObject({ type: null, types: [] });
         expect(asked).toHaveLength(1);
     });
+
+    test('names a file that exists only inside an environment as it is there', async () => {
+        const path = '/.ruimte-inside/0123456789ab/workspaces/repo.worktrees/fix/report.sql';
+        const { agent } = rig({ answer: [{ uri: `file://${path}`, range: range(0, 7, 12) }] });
+        const shown = '/workspaces/repo.worktrees/fix/report.sql';
+
+        expect(await agent.definition(PLACE, 'chat-1', path, { line: 1, column: 8 })).toMatchObject({ path: shown, locations: [{ path: shown }] });
+        expect((await agent.sqlFile(PLACE, path)).command).toEndWith(` ${shown}`);
+    });
 });

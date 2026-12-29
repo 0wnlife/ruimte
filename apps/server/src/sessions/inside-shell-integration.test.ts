@@ -1,5 +1,5 @@
 import { afterEach, expect, jest, test } from 'bun:test';
-import { bootArgs, hostPath, integrationArgs, type BootRun, type Mount } from '../environments/boot.ts';
+import { bootArgs, hostPath, integrationArgs, type BootRun } from '../environments/boot.ts';
 import type { TerminalPlace } from '../environments/environments.ts';
 import type { TerminalEnvironments } from './manager.ts';
 import { INSIDE_SHELL_INTEGRATION } from './shell-integration.ts';
@@ -13,13 +13,13 @@ afterEach(async () => {
 });
 
 /*
- * Environments that place every terminal inside and keep the run each one asked for; with `mounts`, as a folder of the
- * machine bound there, whose paths inside map back through them.
+ * Environments that place every terminal inside and keep the run each one asked for, its paths inside mapped back through
+ * `mounts`.
  */
-function insideEverywhere(runs: BootRun[], mounts: Mount[] | null = null): TerminalEnvironments {
+function insideEverywhere(runs: BootRun[], mounts: { host: string; inside: string }[]): TerminalEnvironments {
     return {
         ownerOf: () => ({ kind: 'project', projectId: 'p1' }),
-        placeTerminal: ({ run }): Promise<TerminalPlace> => {
+        placeTerminal: ({ run, sessionId }): Promise<TerminalPlace> => {
             runs.push(run);
 
             return Promise.resolve({
@@ -27,8 +27,8 @@ function insideEverywhere(runs: BootRun[], mounts: Mount[] | null = null): Termi
                 terminal: {
                     shell: 'exec-client',
                     args: ['boot'],
-                    hostCwd: null,
-                    hostPath: mounts === null ? null : (path: string) => hostPath(path, mounts),
+                    env: { RUIMTE_SESSION_ID: sessionId },
+                    hostPath: (path: string) => hostPath(path, mounts),
                     hostFile: () => null,
                     pidFile: '/tmp/pid',
                     signal: () => undefined,
@@ -41,7 +41,7 @@ function insideEverywhere(runs: BootRun[], mounts: Mount[] | null = null): Termi
     };
 }
 
-async function harness(runs: BootRun[], integrated: boolean, mounts: { host: string; inside: string }[] | null = null): Promise<Harness> {
+async function harness(runs: BootRun[], integrated: boolean, mounts: { host: string; inside: string }[] = []): Promise<Harness> {
     const made = await makeHarness({
         environments: insideEverywhere(runs, mounts),
         ...(integrated

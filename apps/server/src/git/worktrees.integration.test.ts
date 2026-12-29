@@ -84,7 +84,7 @@ describe('Worktrees', () => {
 
             return 4310;
         });
-        worktrees.onRemoved(({ path }) => heard.push(path));
+        worktrees.onRemoved((path) => heard.push(path));
         worktrees.subscribe('c1', () => heard.push('announced'));
 
         const { worktree } = await worktrees.add(repo, 'ports', { madeBy: 'client', projectId: 'p1' }, { port: 4310 });

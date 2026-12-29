@@ -1,12 +1,20 @@
 import { createHash } from 'node:crypto';
-import { DeviceInfoSchema, DeviceInsideSchema, deviceTools, type DeviceAction, type DeviceInfo, type DeviceInside, type DeviceTool } from '@ruimte/contracts';
-import type { PlaceKey } from '../disk/place-key.ts';
+import {
+    DEVICE_PROJECTS_MAX,
+    DeviceInfoSchema,
+    DeviceInsideSchema,
+    deviceTools,
+    type DeviceAction,
+    type DeviceInfo,
+    type DeviceInside,
+    type DeviceTool
+} from '@ruimte/contracts';
 import { AdbShellSource } from './adb-shell-source.ts';
 import { AndroidBackend } from './android.ts';
 import { DeviceError } from './device-error.ts';
+import { mapActionPaths } from './device-paths.ts';
 import { controlInside, InsideScrcpyServer } from './inside-control.ts';
 import { avdsInside, emulatorInside } from './inside-emulator.ts';
-import { refuseOutsideRoots } from './inside-path-rule.ts';
 import type { InsideDevicePlace } from './inside-place.ts';
 import { adbInside, bytesInside, simctlInside, simulatorShotInside } from './inside-runners.ts';
 import type { InsideDeviceTools } from './inside-tools.ts';
@@ -36,13 +44,13 @@ const SIMULATOR_INSIDE: ReadonlySet<DeviceTool> = new Set([
     'addMedia'
 ]);
 
-/* A short tag of an instance, so its backend and device ids never equal the machine's or another instance's. */
-export function insideTag(key: PlaceKey): string {
+/* A short tag of a place, so its backend and device ids never equal the machine's or those of another place. */
+export function insideTag(key: string): string {
     return createHash('sha256').update(key).digest('hex').slice(0, 12);
 }
 
-/* The backend id a backend of an instance has: the inner one's, marked with the instance. */
-export function insideBackendId(innerId: string, key: PlaceKey): string {
+/* The backend id a backend inside has: the inner one's, marked with the place. */
+export function insideBackendId(innerId: string, key: string): string {
     return `${innerId}-inside-${insideTag(key)}`;
 }
 
@@ -55,24 +63,24 @@ export interface InsideBackendOptions {
     screenshot?: (deviceId: string) => Promise<Uint8Array>;
 }
 
-/* Text an instance gave, cut to what the wire takes, so a long name there never makes the machine's own list invalid. */
+/* Text an environment gave, cut to what the wire takes, so a long name there never makes the machine's own list invalid. */
 function cut(text: string, schema: { maxLength: number | null }): string {
     return text.slice(0, schema.maxLength ?? undefined);
 }
 
 /*
- * A backend of the machine's kind running against an instance: the same backend, its runners those inside, its ids
- * namespaced with the instance (`inside-<tag>:<id>`), each device marked with the instance it lives in, and what
- * needs the machine left out. A path it is handed is a path inside, judged against the folders of its open projects.
+ * A backend of the machine's kind running inside an environment: the same backend, its runners those inside, its ids
+ * namespaced with the place (`inside-<tag>:<id>`), each device marked with the environment and the projects it belongs
+ * to, and what needs the machine left out. Every path it is handed goes by here and is mapped as it is handed on.
  */
 export function insideBackend(inner: DeviceBackend, place: InsideDevicePlace, options: InsideBackendOptions): DeviceBackend {
     const id = insideBackendId(inner.id, place.key);
     const prefix = `inside-${insideTag(place.key)}:`;
-    const inside: DeviceInside = {
+    const inside = (): DeviceInside => ({
         environment: place.environment,
-        instance: place.instance,
-        title: cut(place.title, DeviceInsideSchema.shape.title)
-    };
+        title: cut(place.title, DeviceInsideSchema.shape.title),
+        projects: place.projects().slice(0, DEVICE_PROJECTS_MAX)
+    });
     const takesInput = options.input && inner.createSource !== undefined;
     const own = (deviceId: string): string => {
         if (!deviceId.startsWith(prefix)) {
@@ -86,7 +94,7 @@ export function insideBackend(inner: DeviceBackend, place: InsideDevicePlace, op
         backendId: id,
         name: cut(device.name, DeviceInfoSchema.shape.name),
         runtime: cut(device.runtime, DeviceInfoSchema.shape.runtime),
-        inside,
+        inside: inside(),
         capabilities: {
             ...device.capabilities,
             stream: false,
@@ -108,8 +116,16 @@ export function insideBackend(inner: DeviceBackend, place: InsideDevicePlace, op
         ...(inner.detail ? { detail: (deviceId: string) => inner.detail!(own(deviceId)) } : {}),
         ...(inner.action
             ? {
-                  action: (deviceId: string, action: DeviceAction, session) =>
-                      inner.action!(own(deviceId), { ...action, backendId: inner.id, deviceId: own(deviceId) } as DeviceAction, session)
+                  action: async (deviceId: string, action: DeviceAction, session) =>
+                      await inner.action!(
+                          own(deviceId),
+                          {
+                              ...mapActionPaths(action, (path) => place.toInside(path)),
+                              backendId: inner.id,
+                              deviceId: own(deviceId)
+                          } as DeviceAction,
+                          session
+                      )
               }
             : {}),
         ...(takesInput ? { createSource: (deviceId: string) => inner.createSource!(own(deviceId)) } : {}),
@@ -118,8 +134,7 @@ export function insideBackend(inner: DeviceBackend, place: InsideDevicePlace, op
         ...(inner.tree ? { tree: (deviceId: string) => inner.tree!(own(deviceId)) } : {}),
         ...(inner.closeTree ? { closeTree: (deviceId: string) => inner.closeTree!(own(deviceId)) } : {}),
         ...(inner.power ? { power: (deviceId: string) => inner.power!(own(deviceId)) } : {}),
-        ...(inner.closeAll ? { closeAll: () => inner.closeAll!() } : {}),
-        refusePath: (path) => refuseOutsideRoots(place, path)
+        ...(inner.closeAll ? { closeAll: () => inner.closeAll!() } : {})
     };
 }
 
@@ -127,7 +142,7 @@ export function insideBackend(inner: DeviceBackend, place: InsideDevicePlace, op
 export type ScrcpyServerBytes = (() => Promise<Uint8Array>) | null;
 
 /*
- * The backends an instance's tooling gives: Android through its adb, and simulators through its simctl. The screen
+ * The backends the tooling inside gives: Android through its adb, and simulators through its simctl. The screen
  * server is copied inside on first use. Without it an Android device there takes only what `input` in its shell does,
  * and its clipboard is out of reach.
  */

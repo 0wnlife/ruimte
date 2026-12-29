@@ -1,53 +1,52 @@
-import { posix } from 'node:path';
+import { resolve } from 'node:path';
 import { ClientSinks } from '../client-sinks.ts';
-import type { FsBurst, Unwatch } from '../disk/project-fs.ts';
+import type { FsBurst, ProjectFs, Unwatch } from '../disk/project-fs.ts';
 import type { SessionSink } from '../wire.ts';
 import type { InsidePlace } from './inside-place.ts';
 import { forgetInsideListings } from './inside-search.ts';
 
 interface InsideWatch {
-    projectId: string;
     root: string;
+    paths: ProjectFs['path'];
     stop: Unwatch;
 }
 
 /*
- * The folders of projects inside environments a client is looking at, watched through the file guest, which
- * coalesces a burst into one call and names no paths of one too large. Each burst is one `fs.changed` that names the project, so a client never takes
- * a path inside for the same path on the machine.
+ * The folders that exist only inside an environment a client is looking at, watched through the project's file guest, which
+ * coalesces a burst into one call and names no paths of one too large. Each burst is one `fs.changed`, as for a folder of
+ * the machine; the path itself says whose environment it is in, so two of them never meet.
  */
 export class InsideWatcher {
     private readonly sinks = new ClientSinks();
-    // Per client, by the project and the root, since `/workspaces/x` in two environments are two folders.
+    // Per client, by the path that is watched, resolved.
     private readonly watches = new Map<string, Map<string, InsideWatch>>();
 
     subscribe(clientId: string, sink: SessionSink): () => void {
         return this.sinks.subscribe(clientId, sink);
     }
 
-    watch(clientId: string, place: InsidePlace, path: string): void {
-        const root = posix.resolve(path);
-        const key = `${place.projectId}\0${root}`;
+    watch(clientId: string, { fs }: Pick<InsidePlace, 'fs'>, path: string): void {
+        const root = fs.path.resolve(path);
         const own = this.watches.get(clientId) ?? new Map<string, InsideWatch>();
 
         this.watches.set(clientId, own);
 
         const watch: InsideWatch = {
             root,
-            projectId: place.projectId,
-            stop: place.fs.watch(
+            paths: fs.path,
+            stop: fs.watch(
                 root,
                 { recursive: true },
                 {
                     onChange: (burst) => {
-                        forgetInsideListings(place.fs.place);
+                        forgetInsideListings(fs.place);
                         this.tell(clientId, watch, burst);
                     },
                     // What changed since is not known. The client hears so once, and its next request opens a new watch.
                     onEnd: () => {
-                        if (own.get(key) === watch) {
-                            own.delete(key);
-                            forgetInsideListings(place.fs.place);
+                        if (own.get(root) === watch) {
+                            own.delete(root);
+                            forgetInsideListings(fs.place);
                             this.tell(clientId, watch, { kind: 'overflow' });
                         }
                     }
@@ -56,30 +55,27 @@ export class InsideWatcher {
         };
 
         // The one before may be on an earlier file guest, or in a folder that was made anew.
-        own.get(key)?.stop();
-        own.set(key, watch);
+        own.get(root)?.stop();
+        own.set(root, watch);
     }
 
-    private tell(clientId: string, { root, projectId }: InsideWatch, burst: FsBurst): void {
-        const changed = burst.kind === 'paths' ? burst.changes.map(({ path }) => posix.resolve(root, path)) : [root];
-        const folders = [...new Set(changed.map((path) => (path === root ? root : posix.dirname(path))))].sort();
+    private tell(clientId: string, { root, paths }: InsideWatch, burst: FsBurst): void {
+        const changed = burst.kind === 'paths' ? burst.changes.map(({ path }) => paths.resolve(root, path)) : [root];
+        const folders = [...new Set(changed.map((path) => (path === root ? root : paths.dirname(path))))].sort();
 
         this.sinks.to(clientId, {
             event: 'fs.changed',
-            payload: { root, paths: folders, ...(burst.kind === 'paths' ? { changedPaths: [...new Set(changed)].sort() } : {}), projectId }
+            payload: { root, paths: folders, ...(burst.kind === 'paths' ? { changedPaths: [...new Set(changed)].sort() } : {}) }
         });
     }
 
-    /* Whether there was such a watch to stop. */
-    unwatch(clientId: string, projectId: string, path: string): boolean {
+    /* `path` as the client asked for the watch. It needs no place, since the environment may be gone by now. */
+    unwatch(clientId: string, path: string): void {
         const own = this.watches.get(clientId);
-        const key = `${projectId}\0${posix.resolve(path)}`;
-        const watch = own?.get(key);
+        const root = resolve(path);
 
-        watch?.stop();
-        own?.delete(key);
-
-        return watch !== undefined;
+        own?.get(root)?.stop();
+        own?.delete(root);
     }
 
     detachAll(clientId: string): void {

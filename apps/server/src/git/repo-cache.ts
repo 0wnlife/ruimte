@@ -1,13 +1,14 @@
 import { join, resolve } from 'node:path';
 import { isWithin } from '@adecore/utils/path';
 import { PROJECT_DIR, type GitReposResult } from '@ruimte/contracts';
-import { gitPaths, gitCacheKey } from './executor.ts';
+import { gitCacheKey, gitPaths } from './executor.ts';
 import { listRepos } from './repos.ts';
 
 // Covers the burst of commit links a chat resolves at once; past it a checkout no watcher saw shows up anyway.
 export const REPO_CACHE_TTL_MS = 10_000;
 
 interface Remembered {
+    folder: string;
     at: number;
     result: Promise<GitReposResult>;
     // Null while listing. A watch burst can touch thousands of paths, so index the checkouts once.
@@ -36,7 +37,6 @@ export class RepoListCache {
     /* With `fresh` the folder is listed again whatever the cache holds, and the new list takes its place. */
     get(folder: string, fresh = false): Promise<GitReposResult> {
         const path = gitPaths().resolve(folder);
-        // Only the machine's folders are told of changes; one inside an environment waits out the time limit.
         const key = gitCacheKey(path);
         const now = this.now();
 
@@ -52,7 +52,7 @@ export class RepoListCache {
             return cached.result;
         }
 
-        const entry: Remembered = { at: now, result: this.list(path), naming: null };
+        const entry: Remembered = { folder: path, at: now, result: this.list(path), naming: null };
         this.folders.set(key, entry);
         entry.result.then(
             (result) => {
@@ -88,9 +88,9 @@ export class RepoListCache {
         const paths = changed.map((path) => resolve(path));
 
         for (const [key, entry] of this.folders) {
-            const touched = paths.some((path) => isWithin(path, key) || (entry.naming === null ? isWithin(key, path) : entry.naming.has(path)));
+            const { folder, naming } = entry;
 
-            if (touched) {
+            if (paths.some((path) => isWithin(path, folder) || (naming === null ? isWithin(folder, path) : naming.has(path)))) {
                 this.folders.delete(key);
             }
         }

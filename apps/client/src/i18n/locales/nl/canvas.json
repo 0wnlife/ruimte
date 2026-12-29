@@ -105,7 +105,6 @@
         "sizeAndPosition": "Grootte en positie",
         "clearAsking": "Wissen…",
         "openIn": "Tonen in {{app}}",
-        "showInFiles": "Tonen in Bestanden",
         "showWorkflow": "Workflow tonen"
     },
     "kinds": {

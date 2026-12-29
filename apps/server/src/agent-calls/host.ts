@@ -61,15 +61,13 @@ export interface AgentHost {
  * moved past `expectedRev`. A tool changes the content only; what a move of a view between projects reads
  * besides is the store's own.
  */
-export type ProjectHost = Pick<ProjectStore, 'locate' | 'read' | 'revision' | 'showView' | 'machineOfNode'> &
-    /* The file system a project lives on, the machine's or an environment's; absent on a host whose projects are all on the machine. */
-    Partial<Pick<ProjectStore, 'fsOf'>> & {
-        mutate<T>(
-            projectId: string,
-            apply: (content: ProjectContent, context: { readonly shared: readonly string[] }) => ProjectMutation<T> | Promise<ProjectMutation<T>>,
-            expectedRev?: number
-        ): Promise<T>;
-    };
+export type ProjectHost = Pick<ProjectStore, 'locate' | 'read' | 'revision' | 'showView' | 'machineOfNode'> & {
+    mutate<T>(
+        projectId: string,
+        apply: (content: ProjectContent, context: { readonly shared: readonly string[] }) => ProjectMutation<T> | Promise<ProjectMutation<T>>,
+        expectedRev?: number
+    ): Promise<T>;
+};
 
 /* Who made a node and how deep it sits, kept under `$RUIMTE_HOME` and across a restart, never in the project an agent can rewrite. */
 type LineageHost = Pick<AgentLineageStore, 'depthOf' | 'madeBy' | 'put'>;
@@ -118,6 +116,8 @@ export function referencedBy(host: { context?: { referenced(targetId: string): R
 interface RemoteAgentHost {
     /* The machines a project is linked to; `ready` is whether this machine holds the link that lets it work in them. */
     machines(projectId: string): Array<{ machineId: string; label: string; remoteProjectId: string; ready: boolean }>;
+    /* Whether the work of a project runs on this machine, the only kind that gives a task to another one. */
+    worksOnMachine(projectId: string): boolean;
     /* Owes the start of a task on another machine for the node that stands for it here. */
     give(projectId: string, nodeId: string, work: StartRemoteAgentPayload): Promise<void>;
 }

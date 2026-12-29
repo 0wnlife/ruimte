@@ -1,28 +1,19 @@
 import type { ChatInfo, GitRepo, SessionInfo } from '@ruimte/contracts';
-import { storedPlace } from '../disk/fs-place.ts';
-import type { PlaceKey } from '../disk/place-key.ts';
 import { withinLimit } from '../timers.ts';
-import { currentGit, gitWithin, realOfGit } from './executor.ts';
+import { gitWithin, realOfGit } from './executor.ts';
 import { cachedRepos } from './repo-cache.ts';
-import { GitError } from './run.ts';
 import type { WorktreeAgent, WorktreeAgents } from './worktree-merge.ts';
-
-/* Where the folder an agent works in is found in the place git runs in; `elsewhere` when nothing there shows it. */
-export type AgentFolder = { kind: 'at'; path: string } | { kind: 'elsewhere' } | { kind: 'unknown' };
 
 interface WorktreeAgentSources {
     chats(): readonly ChatInfo[];
     sessions(): readonly SessionInfo[];
-    /* The folder of an agent, which is a path of its own project's place, as the machine (null) or an environment (`storedPlace`) has it. */
-    folderAt(agent: { nodeId: string; cwd: string }, place: PlaceKey | null): AgentFolder;
     /* Stops a node the way a person stopping it does, ending the agents it opened as well. */
     stopNode(nodeId: string, reason: string): Promise<void>;
 }
 
-type AgentLists = Pick<WorktreeAgentSources, 'chats' | 'sessions' | 'folderAt'>;
+type AgentLists = Pick<WorktreeAgentSources, 'chats' | 'sessions'>;
 
 interface FoundAgent extends WorktreeAgent {
-    /* A path of the place the agent runs for: here, or inside for a project that lives there. */
     cwd: string;
     /* In a turn that waits for the person's answer. A finished turn reads as idle, so this one goes on where it was. */
     waiting: boolean;
@@ -53,11 +44,6 @@ function everyAgent({ chats, sessions }: AgentLists): FoundAgent[] {
     ];
 }
 
-/* The folder of an agent in the place git runs in, which the paths it is held against are in too. */
-function folderHere(sources: AgentLists, agent: FoundAgent): AgentFolder {
-    return sources.folderAt(agent, storedPlace(currentGit().fs.place));
-}
-
 /*
  * The chats and terminals working in a worktree, as the daemon sees them: every one whose folder is
  * inside it, and the node the worktree was made for wherever its folder is now.
@@ -66,19 +52,7 @@ export function worktreeAgents(sources: WorktreeAgentSources): WorktreeAgents {
     return {
         in(path, nodeId) {
             return everyAgent(sources)
-                .filter((agent) => {
-                    if (agent.nodeId === nodeId) {
-                        return true;
-                    }
-
-                    const folder = folderHere(sources, agent);
-
-                    if (folder.kind === 'unknown' && agent.live) {
-                        throw new GitError('agent-working', `Ruimte cannot tell whether an agent that runs works in ${path}. Stop the agents first.`);
-                    }
-
-                    return folder.kind === 'at' && gitWithin(path, folder.path);
-                })
+                .filter((agent) => agent.nodeId === nodeId || gitWithin(path, agent.cwd))
                 .map((agent) => ({ nodeId: agent.nodeId, working: agent.working, live: agent.live }));
         },
         stop: (nodeId) => sources.stopNode(nodeId, STOP_REASON)
@@ -105,18 +79,11 @@ export async function agentsWorkingIn(
     };
 
     const working = everyAgent(sources).filter((agent) => agent.working || agent.waiting);
-
     const [asked, ...lists] = await Promise.all([
         sameSpelling(checkouts),
-        ...working.map(async (agent) => {
+        ...working.map(async ({ cwd }) => {
             try {
-                const folder = folderHere(sources, agent);
-
-                if (folder.kind !== 'at') {
-                    return new Set<string>();
-                }
-
-                const { repos } = await withinLimit(reposOf(folder.path), LOOKUP_LIMIT_MS, () => new Error(`Reading ${agent.cwd} takes too long.`));
+                const { repos } = await withinLimit(reposOf(cwd), LOOKUP_LIMIT_MS, () => new Error(`Reading ${cwd} takes too long.`));
 
                 return await sameSpelling(repos.map((repo) => repo.path));
             } catch {

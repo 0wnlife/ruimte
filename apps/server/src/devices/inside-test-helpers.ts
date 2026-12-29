@@ -1,33 +1,45 @@
-import type { PlaceKey } from '../disk/place-key.ts';
+import { projectKey } from '../disk/place-key.ts';
 import type { ProjectFs } from '../disk/project-fs.ts';
-import { locationKey } from '../environments/location.ts';
-import type { InsideDevicePlace } from './inside-place.ts';
+import { MountedFs } from '../environments/mounted-fs.ts';
+import { PathMap } from '../environments/path-map.ts';
+import { pathInside, type InsideDevicePlace, type InsideWork } from './inside-place.ts';
 import type { DeviceBackend, InsideBackends } from './manager.ts';
 
-export const INSIDE_FOLDER = '/workspaces/atlas';
-export const INSIDE_LOCATION = { environment: 'dev', instance: 'box' };
-export const INSIDE_KEY = locationKey(INSIDE_LOCATION);
+/* A project of the machine and the path its environment shows its folder at. */
+export const INSIDE_PROJECT = 'atlas';
+export const INSIDE_FOLDER = '/home/dev/atlas';
+export const INSIDE_SHOWN = '/workspaces/atlas';
+export const INSIDE_KEY = 'dev container-1';
 
-/* A ready instance with one project open in it, on these files. */
-export function insidePlaceOn(fs: ProjectFs, changes: Partial<InsideDevicePlace> = {}): InsideDevicePlace {
+/* A project's way into this guest, its folder shown there. */
+export function workOn(guest: ProjectFs, projectId = INSIDE_PROJECT, folder = INSIDE_FOLDER, shown = INSIDE_SHOWN): InsideWork {
+    return { folder, fs: new MountedFs(guest, { life: 1, title: 'Dev box', paths: new PathMap(projectKey(projectId), [{ host: folder, inside: shown }]) }) };
+}
+
+/* A place that is ready with one project running in it, on these files. */
+export function insidePlaceOn(guest: ProjectFs, changes: Partial<InsideDevicePlace> = {}): InsideDevicePlace {
+    const work = workOn(guest);
+
     return {
         key: INSIDE_KEY,
-        ...INSIDE_LOCATION,
+        environment: 'dev',
         title: 'Dev box',
         loginPath: '',
-        fs,
-        folders: () => [INSIDE_FOLDER],
-        roots: async () => [INSIDE_FOLDER, '/workspaces/worktree/atlas'],
+        projects: () => [INSIDE_PROJECT],
+        work: () => work,
+        toInside: (path) => pathInside([work], path, 'Dev box'),
         ...changes
     };
 }
 
-/* One instance with these backends, already looked in. */
-export function insideOf(key: PlaceKey, backends: readonly DeviceBackend[]): InsideBackends {
+/* The environment of one project with these backends, already looked in; `refusal` is why it cannot be asked. */
+export function insideOf(projectId: string, backends: readonly DeviceBackend[], refusal: () => string | null = () => null): InsideBackends {
     const known = (backendId: string): DeviceBackend | undefined => backends.find((backend) => backend.id === backendId);
+
     return {
         survey: async () => ({ devices: (await Promise.all(backends.map((backend) => backend.list()))).flat(), unavailable: [], answered: true }),
-        at: async (place) => (place === key ? backends : []),
+        refusal: (asked) => (asked === projectId ? refusal() : null),
+        of: async (asked) => (asked === projectId ? backends : []),
         known,
         resolve: async (backendId) => known(backendId),
         onGone: () => undefined,

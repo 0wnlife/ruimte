@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'bun:test';
-import machinePaths, { join, resolve, win32 } from 'node:path';
+import { join, resolve } from 'node:path';
 import { findManifests, topmostManifests, type ReadDirectory } from './manifests.ts';
 
 const WORK = resolve('/work');
@@ -16,7 +16,7 @@ function tree(folders: Record<string, string[]>): ReadDirectory {
 }
 
 describe('Cargo manifests of a project', () => {
-    const list = tree({
+    const read = tree({
         [WORK]: ['Cargo.toml', 'apps/', 'node_modules/', '.git/', 'target/'],
         [join(WORK, 'apps')]: ['bridge/', 'speech/', 'site/'],
         [join(WORK, 'apps', 'bridge')]: ['Cargo.toml', 'src/'],
@@ -29,33 +29,21 @@ describe('Cargo manifests of a project', () => {
         [join(WORK, '.git')]: ['Cargo.toml'],
         [join(WORK, 'target')]: ['Cargo.toml']
     });
-    const source = { paths: machinePaths, list };
 
     it('finds the manifests down to the depth, past hidden, dependency and build folders', async () => {
-        expect(await findManifests(source, WORK, 'Cargo.toml', 3)).toEqual([
+        expect(await findManifests(WORK, 'Cargo.toml', 3, read)).toEqual([
             join(WORK, 'Cargo.toml'),
             join(WORK, 'apps', 'bridge', 'Cargo.toml'),
             join(WORK, 'apps', 'speech', 'Cargo.toml')
         ]);
-        expect(await findManifests(source, WORK, 'Cargo.toml', 4)).toContain(join(WORK, 'apps', 'site', 'deep', 'inner', 'Cargo.toml'));
-        expect(await findManifests(source, WORK, 'Cargo.toml', 0)).toEqual([join(WORK, 'Cargo.toml')]);
-        expect(await findManifests(source, resolve('/gone'), 'Cargo.toml', 3)).toEqual([]);
-    });
-
-    it('takes paths apart the way of the place the files are, not of the machine', async () => {
-        const inside = {
-            paths: win32,
-            list: tree({ 'C:\\work': ['apps/'], 'C:\\work\\apps': ['Cargo.toml', 'bridge/'], 'C:\\work\\apps\\bridge': ['Cargo.toml'] })
-        };
-        const found = await findManifests(inside, 'C:\\work', 'Cargo.toml', 3);
-
-        expect(found).toEqual(['C:\\work\\apps\\Cargo.toml', 'C:\\work\\apps\\bridge\\Cargo.toml']);
-        expect(topmostManifests(inside, found)).toEqual(['C:\\work\\apps\\Cargo.toml']);
+        expect(await findManifests(WORK, 'Cargo.toml', 4, read)).toContain(join(WORK, 'apps', 'site', 'deep', 'inner', 'Cargo.toml'));
+        expect(await findManifests(WORK, 'Cargo.toml', 0, read)).toEqual([join(WORK, 'Cargo.toml')]);
+        expect(await findManifests(resolve('/gone'), 'Cargo.toml', 3, read)).toEqual([]);
     });
 
     it('keeps only the manifests no other one holds, so a workspace names its members itself', () => {
-        expect(topmostManifests(source, [join(WORK, 'Cargo.toml'), join(WORK, 'apps', 'bridge', 'Cargo.toml')])).toEqual([join(WORK, 'Cargo.toml')]);
-        expect(topmostManifests(source, [join(WORK, 'apps', 'bridge', 'Cargo.toml'), join(WORK, 'apps', 'bridge-two', 'Cargo.toml')])).toEqual([
+        expect(topmostManifests([join(WORK, 'Cargo.toml'), join(WORK, 'apps', 'bridge', 'Cargo.toml')])).toEqual([join(WORK, 'Cargo.toml')]);
+        expect(topmostManifests([join(WORK, 'apps', 'bridge', 'Cargo.toml'), join(WORK, 'apps', 'bridge-two', 'Cargo.toml')])).toEqual([
             join(WORK, 'apps', 'bridge', 'Cargo.toml'),
             join(WORK, 'apps', 'bridge-two', 'Cargo.toml')
         ]);

@@ -19,7 +19,6 @@ import {
 } from '@ruimte/contracts';
 import { orNote } from '../agent-calls/host.ts';
 import { checkPath } from '../agent-calls/project-paths.ts';
-import { projectFsOf } from '../agent-calls/project-place.ts';
 import { newId } from '../projects/ids.ts';
 import { checkUrl } from '../projects/urls.ts';
 import {
@@ -116,7 +115,7 @@ export const viewActions: ActionHandlers<ServerActionContext> = {
         // The disk is read before the lock, so a slow folder holds up nobody else's save.
         const folder = context.place.folder;
         const checkedUrl = url === null ? undefined : checkUrl(url);
-        const checkedPath = path === null ? undefined : await checkPath(folder, path, projectFsOf(context.host.projects, context.place.projectId));
+        const checkedPath = path === null ? undefined : await checkPath(folder, path);
         const shownTable: TableParts | undefined =
             kind === 'database'
                 ? {

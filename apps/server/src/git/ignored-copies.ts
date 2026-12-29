@@ -4,10 +4,11 @@ import type { GitRepo, UncopiedFile, WorktreeFilesResult } from '@ruimte/contrac
 import { z } from 'zod';
 import { orAbsent, ProjectFsError } from '../disk/fs-error.ts';
 import { isMachineStatePath, type MachineHome } from '../disk/machine-home.ts';
+import { RunsInsideError } from '../disk/machine-start.ts';
 import { toPosix } from '../disk/posix-path.ts';
 import { errorText } from '../error-text.ts';
 import { JsonFileStore } from '../json-file-store.ts';
-import { currentGit, gitInside, gitPaths, gitWithin, realOfGit } from './executor.ts';
+import { currentGit, gitPaths, gitWithin, realOfGit } from './executor.ts';
 import { ignoredPaths, listIgnoredFiles } from './ignored.ts';
 import { makeRepoFolder, realOfNearestGit } from './repo-files.ts';
 import { whenGitFails } from './run.ts';
@@ -239,12 +240,8 @@ export class IgnoredCopies {
         return (await realOfGit(folder)) ?? folder;
     }
 
-    /* Tells a path of Ruimte's own on this machine; inside an environment there is none, whatever the path says. */
+    /* Tells a path of Ruimte's own on this machine. */
     private async machineState(): Promise<(path: string) => boolean> {
-        if (gitInside()) {
-            return () => false;
-        }
-
         const policy = await this.options.machineHome.policy();
 
         return (path) => isMachineStatePath(policy, path);
@@ -266,19 +263,33 @@ export class IgnoredCopies {
      */
     private async sourcesOf(folder: string): Promise<Source[]> {
         const sources: Source[] = [];
+        let refused: RunsInsideError | null = null;
 
         for (const repo of await this.options.repos(folder)) {
             if (repo.kind === 'submodule' || repo.outside === true) {
                 continue;
             }
 
-            const checkout = await this.options.checkoutOf(repo.path).catch(whenGitFails(null));
+            const checkout = await this.options.checkoutOf(repo.path).catch((e: unknown) => {
+                if (e instanceof RunsInsideError) {
+                    refused ??= e;
+
+                    return null;
+                }
+
+                return whenGitFails(null)(e);
+            });
 
             if (checkout === null || (repo.kind === 'nested' && checkout.root !== checkout.main) || sources.some((source) => source.main === checkout.main)) {
                 continue;
             }
 
             sources.push(checkout);
+        }
+
+        // A repository where git may not start does not take the others with it. With no other, the person hears why there is nothing.
+        if (sources.length === 0 && refused !== null) {
+            throw refused;
         }
 
         return sources;

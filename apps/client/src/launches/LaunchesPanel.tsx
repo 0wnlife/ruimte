@@ -1,7 +1,7 @@
 import type { TerminalViewHandle } from '@adecore/terminal';
 import { Button, ButtonGroup, ContextMenu, copyText, Icon, IconButton, Menu, PanelEmpty, useNow, messageOf } from '@adecore/ui';
 import { formatAgo, formatDuration } from '@adecore/ui/format';
-import type { LaunchStatus } from '@ruimte/contracts';
+import { shownPath, type LaunchStatus } from '@ruimte/contracts';
 import clsx from 'clsx';
 import i18next from 'i18next';
 import { ChevronDown, Copy, ExternalLink, Link, MessageSquarePlus, Play, Plus, Smartphone } from 'lucide-react';
@@ -250,7 +250,7 @@ function LaunchOutput({ view }: { view: LaunchView }) {
                 reachable={reachable}
                 className="flex h-8 shrink-0 items-center gap-2 border-b border-border px-3 font-mono text-xs text-text-faint"
             >
-                {launch.cwd !== undefined && launch.cwd !== '' && <span className="shrink-0">{launch.cwd}</span>}
+                {launch.cwd !== undefined && launch.cwd !== '' && <span className="shrink-0">{shownPath(launch.cwd)}</span>}
                 <span className="shrink-0">$</span>
                 <span className="min-w-0 grow truncate text-text-muted">{command}</span>
                 {address !== null &&

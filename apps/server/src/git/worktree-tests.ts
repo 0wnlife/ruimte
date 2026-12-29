@@ -1,12 +1,11 @@
 import { existsSync } from 'node:fs';
 import type { Worktree, WorktreeSize, WorktreeTests } from '@ruimte/contracts';
 import { z } from 'zod';
-import type { PlaceKey } from '../disk/place-key.ts';
+import { readInsideOnly } from '../disk/inside-path.ts';
 import { errorText } from '../error-text.ts';
 import { JsonFileStore } from '../json-file-store.ts';
 import type { CheckpointService } from './checkpoints.ts';
 import { sizeBetween } from './diff.ts';
-import { worktreeKey, worktreeOfKey, type PlacedWorktree } from './placed-worktree.ts';
 import { READ_ONLY_GIT, git } from './run.ts';
 import { mergeBaseWith } from './status.ts';
 
@@ -72,11 +71,9 @@ export interface WorktreeTestsOptions {
     path: string;
     files: WorktreeFilesReader;
     /* Whether a run of this launch is still owed to the worktree, or its line would say it waits forever. */
-    owed(worktree: PlacedWorktree, launchId: string): boolean;
+    owed(path: string, launchId: string): boolean;
     /* Whether the launch is still the project's choice and still waits on a person's approval. */
     unapproved(launch: TestLaunch, path: string): Promise<boolean>;
-    /* Runs `work` with git where `place` is, or not at all while that is not ready; `placeReady` then makes up for it. */
-    onPlace(place: PlaceKey | null, work: () => void): void;
     now(): number;
 }
 
@@ -91,7 +88,6 @@ type ListedWorktree = Pick<Worktree, 'path' | 'from' | 'madeAt' | 'missing' | 'w
 export class WorktreeTestStore {
     private readonly store: JsonFileStore<z.infer<typeof FileSchema>>;
     private readonly records: Map<string, WorktreeRecord>;
-    // Both by `worktreeKey`.
     private readonly pending = new Map<string, { state: 'running' | 'waiting'; launch: TestLaunch }>();
     private readonly listeners = new Set<(path: string) => void>();
     private readonly options: WorktreeTestsOptions;
@@ -102,7 +98,7 @@ export class WorktreeTestStore {
         this.records = new Map(Object.entries(this.store.read()?.worktrees ?? {}));
     }
 
-    /* Hears the path of a worktree whose tests read differently from before, with git where it is. */
+    /* Hears the path of a worktree whose tests read differently from before. */
     onChange(listener: (path: string) => void): void {
         this.listeners.add(listener);
     }
@@ -118,108 +114,86 @@ export class WorktreeTestStore {
         }
     }
 
-    running(worktree: PlacedWorktree, launch: TestLaunch): void {
-        this.pending.set(worktreeKey(worktree), { state: 'running', launch });
-        this.letGo(worktree);
-        this.changed(worktree);
+    running(path: string, launch: TestLaunch): void {
+        this.pending.set(path, { state: 'running', launch });
+        this.letGo(path);
+        this.changed(path);
     }
 
-    waiting(worktree: PlacedWorktree, launch: TestLaunch): void {
-        this.pending.set(worktreeKey(worktree), { state: 'waiting', launch });
-        this.letGo(worktree);
-        this.changed(worktree);
+    waiting(path: string, launch: TestLaunch): void {
+        this.pending.set(path, { state: 'waiting', launch });
+        this.letGo(path);
+        this.changed(path);
     }
 
     /* The launch did not run: a person has to approve it first. */
-    held(worktree: PlacedWorktree, launch: TestLaunch): void {
-        const key = worktreeKey(worktree);
-        this.pending.delete(key);
-        this.write(key, { ...this.records.get(key), held: launch });
-        this.changed(worktree);
+    held(path: string, launch: TestLaunch): void {
+        this.pending.delete(path);
+        this.write(path, { ...this.records.get(path), held: launch });
+        this.changed(path);
     }
 
     /*
      * A run ended. One that was stopped, that ended with its project, or whose files git could not read says nothing
      * about the work, so the result before it stands.
      */
-    ended(worktree: PlacedWorktree, launch: TestLaunch, tested: WorktreeFiles | null, status: { exitCode: number | null; stopped: boolean }): void {
-        const key = worktreeKey(worktree);
-
+    ended(path: string, launch: TestLaunch, tested: WorktreeFiles | null, status: { exitCode: number | null; stopped: boolean }): void {
         // The worktree was removed while the launch ran.
-        if (!this.pending.delete(key)) {
+        if (!this.pending.delete(path)) {
             return;
         }
 
         if (status.exitCode !== null && !status.stopped && tested !== null) {
-            this.write(key, { result: { ...launch, ...tested, exitCode: status.exitCode, endedAt: this.options.now() } });
+            this.write(path, { result: { ...launch, ...tested, exitCode: status.exitCode, endedAt: this.options.now() } });
         }
 
-        this.changed(worktree);
+        this.changed(path);
     }
 
     /* The run a worktree waited for does not come. */
-    lapsed(worktree: PlacedWorktree): void {
-        const key = worktreeKey(worktree);
-
-        if (this.pending.get(key)?.state === 'waiting') {
-            this.pending.delete(key);
-            this.changed(worktree);
+    lapsed(path: string): void {
+        if (this.pending.get(path)?.state === 'waiting') {
+            this.pending.delete(path);
+            this.changed(path);
         }
     }
 
     /* The worktree is gone, and one made at the same path later starts untested. */
-    forget(worktree: PlacedWorktree): void {
-        const key = worktreeKey(worktree);
-        this.pending.delete(key);
+    forget(path: string): void {
+        this.pending.delete(path);
 
-        if (this.records.delete(key)) {
+        if (this.records.delete(path)) {
             this.save();
         }
     }
 
     /* The launches of a project changed, which may be the approval a worktree waited for. */
     launchesChanged(projectId: string): void {
-        for (const [key, record] of this.records) {
+        for (const [path, record] of this.records) {
             if (record.held?.projectId === projectId) {
-                this.changed(worktreeOfKey(key));
+                this.changed(path);
             }
         }
     }
 
-    /* An instance is ready again: whoever listens hears of each worktree there, since a change meanwhile told nobody. */
-    placeReady(place: PlaceKey): void {
-        for (const key of new Set([...this.records.keys(), ...this.pending.keys()])) {
-            const worktree = worktreeOfKey(key);
-
-            if (worktree.place === place) {
-                this.changed(worktree);
-            }
-        }
-    }
-
-    /* The worktrees of a repository at `place`, null for the machine, with their tests and how much each changed; one whose folder is gone has neither. */
-    async describeAll<T extends ListedWorktree>(
-        worktrees: readonly T[],
-        place: PlaceKey | null
-    ): Promise<Array<T & { tests?: WorktreeTests; size?: WorktreeSize }>> {
+    /* The worktrees with their tests and how much each changed; one whose folder is gone has neither. */
+    async describeAll<T extends ListedWorktree>(worktrees: readonly T[]): Promise<Array<T & { tests?: WorktreeTests; size?: WorktreeSize }>> {
         return await Promise.all(
-            worktrees.map(async (worktree) => (worktree.missing === true ? worktree : { ...worktree, ...(await this.describe(worktree, place)) }))
+            worktrees.map(async (worktree) => (worktree.missing === true ? worktree : { ...worktree, ...(await this.describe(worktree)) }))
         );
     }
 
-    async describe(worktree: ListedWorktree, place: PlaceKey | null): Promise<{ tests: WorktreeTests; size?: WorktreeSize }> {
+    async describe(worktree: ListedWorktree): Promise<{ tests: WorktreeTests; size?: WorktreeSize }> {
         const { path, from, madeAt, work } = worktree;
-        const placed = { place, path };
-        const key = worktreeKey(placed);
-        const record = this.records.get(key);
+        const record = this.records.get(path);
 
         // Removed and made again outside this daemon, so what is known is about other work.
         if (madeAt !== undefined && record?.result !== undefined && record.result.endedAt < madeAt) {
-            this.forget(placed);
+            this.forget(path);
         }
 
-        const pending = await this.pendingOf(placed);
-        const result = this.records.get(key)?.result;
+        const pending = await this.pendingOf(path);
+        const result = this.records.get(path)?.result;
         const clean = work !== undefined && work.changed + work.untracked === 0;
 
         try {
@@ -264,39 +238,33 @@ export class WorktreeTestStore {
         return { ...fields, commit: files.commit, changed: false };
     }
 
-    private async pendingOf(worktree: PlacedWorktree): Promise<WorktreeTests['pending']> {
-        const key = worktreeKey(worktree);
-        const pending = this.pending.get(key);
+    private async pendingOf(path: string): Promise<WorktreeTests['pending']> {
+        const pending = this.pending.get(path);
 
-        if (pending !== undefined && (pending.state === 'running' || this.options.owed(worktree, pending.launch.launchId))) {
+        if (pending !== undefined && (pending.state === 'running' || this.options.owed(path, pending.launch.launchId))) {
             return { state: pending.state, launchId: pending.launch.launchId, name: pending.launch.name };
         }
 
-        const held = this.records.get(key)?.held;
+        const held = this.records.get(path)?.held;
 
-        return held !== undefined && (await this.options.unapproved(held, worktree.path))
-            ? { state: 'approval', launchId: held.launchId, name: held.name }
-            : undefined;
+        return held !== undefined && (await this.options.unapproved(held, path)) ? { state: 'approval', launchId: held.launchId, name: held.name } : undefined;
     }
 
-    private letGo(worktree: PlacedWorktree): void {
-        const key = worktreeKey(worktree);
-        const record = this.records.get(key);
+    private letGo(path: string): void {
+        const record = this.records.get(path);
 
         if (record?.held !== undefined) {
-            this.write(key, record.result === undefined ? {} : { result: record.result });
+            this.write(path, record.result === undefined ? {} : { result: record.result });
         }
     }
 
-    private write(key: string, record: WorktreeRecord): void {
-        this.records.set(key, record);
+    private write(path: string, record: WorktreeRecord): void {
+        this.records.set(path, record);
 
-        // Git or a person may have removed a worktree without this daemon. The disk here says nothing about one inside,
-        // whose record goes with its removal (`forget`) or once one is made again at its path (`describe`).
+        // Git or a person may have removed a worktree without this daemon. The disk here says nothing about one that exists only
+        // inside an environment; its record goes when it is removed (`forget`) or made again at its path (`describe`).
         for (const known of [...this.records.keys()]) {
-            const { place, path } = worktreeOfKey(known);
-
-            if (known !== key && place === null && !existsSync(path)) {
+            if (known !== path && readInsideOnly(known) === null && !existsSync(known)) {
                 this.records.delete(known);
             }
         }
@@ -308,12 +276,10 @@ export class WorktreeTestStore {
         this.store.write({ worktrees: Object.fromEntries(this.records) });
     }
 
-    private changed({ place, path }: PlacedWorktree): void {
-        this.options.onPlace(place, () => {
-            for (const listener of this.listeners) {
-                listener(path);
-            }
-        });
+    private changed(path: string): void {
+        for (const listener of this.listeners) {
+            listener(path);
+        }
     }
 }
 

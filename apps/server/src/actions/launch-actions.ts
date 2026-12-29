@@ -1,4 +1,5 @@
 import { ToolRefusal } from '@adecore/agents/context';
+import { isWithin } from '@adecore/utils/path';
 import type { ActionActor, ActionHandlers, ActionInput } from '@ruimte/actions';
 import {
     freeSlug,
@@ -10,11 +11,9 @@ import {
     type LaunchHeld
 } from '@ruimte/contracts';
 import { field, orNote } from '../agent-calls/host.ts';
-import { onProjectFs, projectFsOf } from '../agent-calls/project-place.ts';
 import { callerWorktree } from '../agent-calls/worktree.ts';
 import { MAX_SCREEN_LINES, lastLines } from '../context/context-store.ts';
-import { gitWithin } from '../git/executor.ts';
-import { realOfNearestGit } from '../git/repo-files.ts';
+import { realOfNearest } from '../disk/real-path.ts';
 import type { WorktreePlace } from '../git/worktree-place.ts';
 import type { LaunchHost, LaunchReading } from '../launches/agent-host.ts';
 import { unheardNote } from '../launches/approval-requests.ts';
@@ -105,13 +104,10 @@ async function outsideWorktree(
         return {};
     }
 
-    // Both paths lie where the project does, inside its environment for one that lives there.
-    return onProjectFs(projectFsOf(host.projects, (origin ?? place).projectId), async () => {
-        const root = await realOfNearestGit(worktree);
-        const real = await Promise.all(folders.filter((folder) => folder !== null).map(realOfNearestGit));
+    const root = await realOfNearest(worktree);
+    const real = await Promise.all(folders.filter((folder) => folder !== null).map(realOfNearest));
 
-        return real.every((folder) => gitWithin(root, folder)) ? {} : { outsideWorktree: worktree };
-    });
+    return real.every((folder) => isWithin(root, folder)) ? {} : { outsideWorktree: worktree };
 }
 
 /* A launch that waits on a person as an agent reads it, with the port of its worktree where the run gets one. */

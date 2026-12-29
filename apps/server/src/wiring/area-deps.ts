@@ -1,6 +1,5 @@
 import type { SessionFs } from '@adecore/agents/chat';
 import { usageRootsOf } from '@adecore/agents/usage';
-import { onProjectFs } from '../agent-calls/project-place.ts';
 import { readArchiveEntry } from '../archive/archive.ts';
 import { ArtifactImporter } from '../artifacts/artifact-import.ts';
 import { bestEffort } from '../best-effort.ts';
@@ -10,12 +9,10 @@ import { chatForkDeps, forkChat, readForkInfo, readHandoff } from '../chat/fork.
 import { ChatImageFiles } from '../chat/image-files.ts';
 import { chatsLocatedIn, chatsOfViews, chatThreadsOf, ProjectChatSearch } from '../chat/project-search.ts';
 import { storedHiddenChats } from '../chat/stored-hidden-chats.ts';
-import { storedPlace } from '../disk/fs-place.ts';
 import { InsideCopies } from '../fs/inside-copies.ts';
 import { InsideWatcher } from '../fs/inside-watch.ts';
 import { readServedFile } from '../fs/read.ts';
 import { worktreeListsOnce, type WriteBoundary } from '../fs/write.ts';
-import { currentGit } from '../git/executor.ts';
 import type { ArchiveDeps } from '../handlers/archive.ts';
 import type { AuthDeps } from '../handlers/auth.ts';
 import type { BytesDeps } from '../handlers/bytes.ts';
@@ -38,7 +35,6 @@ import { PrepareTerminal, shellSyntax } from '../sessions/prepare-terminal.ts';
 import { realTimers } from '../timers.ts';
 import { VERSION } from '../version.ts';
 import type { DaemonBundles } from './bundles.ts';
-import { gitPlaceOf, wireInsidePlaces } from './inside-places.ts';
 import type { Later } from './later.ts';
 import { projectSearch } from './project-search.ts';
 import type { DaemonRuntime } from './runtime.ts';
@@ -118,8 +114,8 @@ export function chatDeps(input: AreaInput): ChatDeps {
         titleFor: (id) => store.index.titleFor(id),
         lineage: stores.lineage,
         hiddenAgents: store.hiddenAgents,
-        worktrees: git.placed.worktrees,
-        checkpoints: git.placed.checkpoints
+        worktrees: git.worktrees,
+        checkpoints: agents.checkpoints
     });
 
     return {
@@ -150,24 +146,18 @@ export function chatDeps(input: AreaInput): ChatDeps {
     };
 }
 
-export function chatImageDeps({ projects, agents, machine }: Pick<AreaInput, 'projects' | 'agents' | 'machine'>): ChatImageDeps {
+export function chatImageDeps({ projects, agents, machine }: AreaInput): ChatImageDeps {
     const store = projects.store;
 
     return {
         images: new ChatImageFiles({
             project: async (chatId, clientId) => {
                 const place = store.index.locate(chatId);
-                if (place === null || !store.holdsProject(clientId, place.projectId, { refuseScratch: true })) {
+                if (place === null || !(await store.holdsFolder(clientId, place.folder, { refuseScratch: true }))) {
                     return null;
                 }
                 const project = (await store.known()).find((entry) => entry.projectId === place.projectId);
-                if (project === undefined) {
-                    return null;
-                }
-                const named = { folder: place.folder, name: project.name };
-                return store.locationOf(place.projectId) === null
-                    ? { kind: 'machine', ...named }
-                    : { kind: 'environment', ...named, fs: store.fsOf(place.projectId) };
+                return project === undefined ? null : { folder: place.folder, name: project.name };
             },
             attachment: (chatId, attachmentId) => agents.chatManager.findAttachment(chatId, attachmentId),
             refusePath: (path) => machine.machineHome.refuse(path)
@@ -179,7 +169,10 @@ export function chatSearchDeps(input: AreaInput): ChatSearchDeps {
     const { projects, agents, providers, sessionFs } = input;
     const store = projects.store;
     const { chats } = agents;
-    const holds = async (clientId: string, projectId: string): Promise<boolean> => store.holdsProject(clientId, projectId);
+    const holds = async (clientId: string, projectId: string): Promise<boolean> => {
+        const folder = store.index.folderOf(projectId);
+        return folder !== null && store.holdsFolder(clientId, folder);
+    };
 
     return {
         project: projectSearch(input, holds),
@@ -191,7 +184,7 @@ export function chatSearchDeps(input: AreaInput): ChatSearchDeps {
         }),
         external: new ExternalChatSessions({
             holds,
-            folderOf: (projectId) => store.machineFolderOf(projectId),
+            folderOf: (projectId) => store.index.folderOf(projectId),
             roots: () => usageRootsOf(providers.accounts),
             ownSessionIds: async (projectId) => {
                 const { chatIds, resumes } = ownSessionSources(
@@ -261,7 +254,7 @@ export function projectDeps({ machine, agents, projects, git }: AreaInput): Proj
                 await bestEffort('chats.create', chats.create({ chatId }));
                 await projects.endSession('chat', chatId);
             },
-            worktreePaths: (projectId, folder) => onProjectFs(projects.store.fsOf(projectId), () => git.placed.checkouts.paths(folder))
+            worktreePaths: (folder) => git.checkouts.paths(folder)
         },
         reachOpenProjects: () => machine.identity.reachOpenProjects
     };
@@ -302,9 +295,7 @@ export function remoteDeps({ runtime, machine, stores, projects, work, remote }:
 export function fsDeps(input: AreaInput): FsDeps {
     return {
         watcher: input.git.folders,
-        inside: wireInsidePlaces(input.environments.environments, input.projects.store),
-        insideWatcher: new InsideWatcher(),
-        copies: new InsideCopies(),
+        inside: { places: input.environments.inside, watcher: new InsideWatcher(), copies: new InsideCopies() },
         boundaryOf: boundaryOf(input),
         machineHome: input.machine.machineHome,
         language: input.language.host,
@@ -313,22 +304,17 @@ export function fsDeps(input: AreaInput): FsDeps {
 }
 
 export function archiveDeps(input: AreaInput): ArchiveDeps {
-    return {
-        boundaryOf: boundaryOf(input),
-        machineHome: input.machine.machineHome,
-        language: input.language.host,
-        inside: wireInsidePlaces(input.environments.environments, input.projects.store)
-    };
+    return { boundaryOf: boundaryOf(input), machineHome: input.machine.machineHome, language: input.language.host };
 }
 
-export function bytesDeps({ agents, projects, git, artifacts, machine, environments }: AreaInput): BytesDeps {
+export function bytesDeps(input: AreaInput): BytesDeps {
+    const { agents, projects, git, artifacts, machine } = input;
+
     return {
-        inside: wireInsidePlaces(environments.environments, projects.store),
+        inside: input.environments.inside,
         sources: {
             attachment: (chatId, id) => agents.chatManager.findAttachment(chatId, id),
             projectIcon: (projectId, theme) => projects.store.iconFile(projectId, theme),
-            // Read through the instance, as the icon route reads it: its path there is another file on the machine.
-            projectIconInside: async (projectId, theme) => (projects.store.locationOf(projectId) === null ? null : projects.store.iconImage(projectId, theme)),
             viewIcon: (projectId, viewId, theme, version) => projects.store.viewIconBytes(projectId, viewId, theme, version),
             file: readServedFile,
             archiveEntry: readArchiveEntry,
@@ -349,14 +335,11 @@ export function designDeps({ projects }: AreaInput): DesignDeps {
         projectOf: async (clientId, projectId) => {
             const folder = (await store.known()).find((project) => project.projectId === projectId)?.folder;
             // The Chats project too: it keeps no designs, but a chat there may start a design agent.
-            if (folder === undefined || !store.holdsProject(clientId, projectId)) {
+            if (folder === undefined || !(await store.holdsFolder(clientId, folder))) {
                 return null;
             }
             const { views, shared } = await store.place(projectId);
-            const agents = store.hiddenAgents.designFolders(projectId);
-            const scratch = folder === store.scratchFolder;
-            // A project inside an environment is read through its guest; one whose instance is not ready says so.
-            return { folder, views, shared, agents, scratch, ...(store.locationOf(projectId) === null ? {} : { fs: store.fsOf(projectId) }) };
+            return { folder, views, shared, agents: store.hiddenAgents.designFolders(projectId), scratch: folder === store.scratchFolder };
         },
         keep: (projectId, agentId, name) => keepAgentDesign(store, projectId, agentId, name),
         pages: projects.designPages
@@ -367,7 +350,7 @@ export function gitDeps({ machine, providers, projects, git, agents, language, e
     const store = projects.store;
 
     return {
-        placeOf: gitPlaceOf(environments.environments),
+        placeOf: (folder) => environments.environments.work.at(folder),
         worktrees: git.placed.worktrees,
         sets: git.placed.sets,
         tests: git.tests,
@@ -377,16 +360,14 @@ export function gitDeps({ machine, providers, projects, git, agents, language, e
         providers: providers.providers,
         machineHome: machine.machineHome,
         bundles: git.bundles,
-        checkpoints: git.placed.checkpoints,
+        checkpoints: git.checkpoints,
         ignoredCopies: git.placed.ignoredCopies,
         ports: git.ports,
         workingAgents: async (checkouts) => (await git.placed.workingIn(checkouts)).map((nodeId) => ({ nodeId, title: store.index.titleFor(nodeId) ?? '' })),
         folderOf: async (projectId) => (await store.known()).find((project) => project.projectId === projectId)?.folder ?? null,
-        // A git request runs with git where its project lives, so the place of a path is that of the git in effect.
-        untrusted: (path) => agents.untrusted.inFolder(path, storedPlace(currentGit().fs.place)),
-        untrustFolder: (path, branch) => store.peers.untrustFolder(path, branch, storedPlace(currentGit().fs.place)),
+        untrusted: (path) => agents.untrusted.inFolder(path),
+        untrustFolder: (path, branch) => store.peers.untrustFolder(path, branch),
         oneShotPlace: agents.oneShot,
-        textModels: agents.textModels,
-        inside: wireInsidePlaces(environments.environments, store)
+        textModels: agents.textModels
     };
 }

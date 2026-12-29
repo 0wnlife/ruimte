@@ -2,7 +2,7 @@ import { ProjectFsError } from '../disk/fs-error.ts';
 import type { SpawnResult } from '../disk/project-fs.ts';
 import type { CommandResult } from './command.ts';
 import { DeviceError } from './device-error.ts';
-import { cwdInside, type InsideDevicePlace } from './inside-place.ts';
+import type { InsideDevicePlace } from './inside-place.ts';
 
 // A detection, a list and a shell are short; an install or a push of an app may take its time.
 const BRIEF_TIMEOUT_MS = 30_000;
@@ -20,13 +20,15 @@ interface InsideRunOptions {
     maxBytes?: number;
 }
 
-function runScript(
+async function runScript(
     place: InsideDevicePlace,
     script: string,
     arguments_: readonly string[],
     { timeoutMs = BRIEF_TIMEOUT_MS, stdin, maxBytes }: InsideRunOptions
 ): Promise<SpawnResult> {
-    return place.fs.spawn(['sh', '-c', script, 'ruimte', ...arguments_], { cwd: cwdInside(place), timeoutMs, stdin, maxBytes });
+    const { fs, folder } = place.work();
+
+    return fs.spawn(['sh', '-c', script, 'ruimte', ...arguments_], { cwd: folder, timeoutMs, stdin, maxBytes });
 }
 
 /* A script of Ruimte's own there, run by `sh` in a project's folder, its output as text. */

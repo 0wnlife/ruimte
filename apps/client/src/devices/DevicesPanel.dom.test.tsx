@@ -6,7 +6,7 @@ import { clickOn, mount, until, type Mounted } from '../../testing/dom';
 import { button, buttonWithText } from '../../testing/dom-helpers';
 import { answerDevices, FAKE_EMULATOR, FAKE_PHONE, FAKE_SIMULATOR, type FakeDevices } from '../../testing/fake-devices';
 import { FakeMachine } from '../../testing/fake-machine';
-import { openFakeWorkspace, type FakeWorkspace } from '../../testing/fake-workspace';
+import { FAKE_PROJECT, openFakeWorkspace, type FakeWorkspace } from '../../testing/fake-workspace';
 import { emptyCanvas } from '../../testing/project-fixtures';
 
 const MAIN = emptyCanvas();
@@ -79,16 +79,27 @@ describe('a row of the devices panel', () => {
 });
 
 describe('the devices inside an environment', () => {
+    const inside: DeviceInfo = {
+        ...FAKE_EMULATOR,
+        state: 'shutdown',
+        deviceId: 'inside-74b9d00cd9f9:Pixel_8',
+        backendId: 'android-inside-74b9d00cd9f9',
+        name: 'Pixel 8 inside',
+        inside: { environment: 'dev', title: 'Dev box', projects: [FAKE_PROJECT.projectId] },
+        capabilities: { ...FAKE_EMULATOR.capabilities, stream: false }
+    };
+
+    test('of another project are none of the devices of this one', async () => {
+        await showPanel([
+            { ...FAKE_EMULATOR, state: 'shutdown' },
+            { ...inside, inside: { environment: 'dev', title: 'Dev box', projects: ['project-borealis'] } }
+        ]);
+
+        expect(document.body.textContent).toContain(FAKE_EMULATOR.name);
+        expect(document.body.textContent).not.toContain(inside.name);
+    });
+
     test('stand in a group of their own, named with the environment, beside the devices of the machine', async () => {
-        const inside: DeviceInfo = {
-            ...FAKE_EMULATOR,
-            state: 'shutdown',
-            deviceId: 'inside-74b9d00cd9f9:Pixel_8',
-            backendId: 'android-inside-74b9d00cd9f9',
-            name: 'Pixel 8 inside',
-            inside: { environment: 'dev', instance: 'box', title: 'Dev box' },
-            capabilities: { ...FAKE_EMULATOR.capabilities, stream: false }
-        };
         await showPanel([{ ...FAKE_EMULATOR, state: 'shutdown' }, inside]);
         expect(document.body.textContent).toContain('Android emulators in Dev box');
         expect(rowOf(inside.name)).not.toBeNull();

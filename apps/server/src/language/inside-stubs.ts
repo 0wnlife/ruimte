@@ -1,20 +1,20 @@
 import { createHash } from 'node:crypto';
 import { readdir, readFile } from 'node:fs/promises';
-import { join, relative, sep } from 'node:path';
+import { join, posix, relative, sep } from 'node:path';
 import { bestEffort } from '../best-effort.ts';
 import { cacheKey } from '../disk/fs-place.ts';
 import type { ProjectFs } from '../disk/project-fs.ts';
 import { stubsComplete } from './native.ts';
 
 /*
- * The PHP server's stubs for a project that lives inside an environment. On the machine the server reads the stubs
+ * The PHP server's stubs for a project that is linked to an environment. On the machine the server reads the stubs
  * Install fetched (`stubsPath`), so it never downloads anything; inside it gets the same files, copied once per content
  * into the home folder there, and keeps its storage beside them. The file guest's jail holds only the project's
  * folders, so the copy runs as short programs through its `spawn`: a JavaScript runtime is always there, since the
  * guest itself runs on one.
  */
 
-/* Where the PHP server inside reads its stubs and keeps its storage, both paths inside. */
+/* Where the PHP server inside reads its stubs and keeps its storage, both paths inside, POSIX also on a Windows machine. */
 export interface InsidePhpPaths {
     storagePath: string;
     stubsPath: string;
@@ -95,12 +95,12 @@ export class InsideStubs {
         const stubs = await this.machineStubsOf(machineStubs);
         const home = (await this.run(fs, cwd, ['sh', '-c', HOME_SCRIPT, 'ruimte'], 'read the home folder')).trim();
 
-        if (!fs.path.isAbsolute(home)) {
+        if (!posix.isAbsolute(home)) {
             throw new Error('The environment did not say where its home folder is');
         }
 
-        const cache = fs.path.join(home, '.cache', 'ruimte');
-        const paths = { storagePath: fs.path.join(cache, 'php-language-server'), stubsPath: fs.path.join(cache, 'php-stubs', stubs.hash) };
+        const cache = posix.join(home, '.cache', 'ruimte');
+        const paths = { storagePath: posix.join(cache, 'php-language-server'), stubsPath: posix.join(cache, 'php-stubs', stubs.hash) };
         const key = cacheKey(fs.place, paths.stubsPath);
         let copy = this.copies.get(key);
 
@@ -131,10 +131,10 @@ export class InsideStubs {
         }
 
         const staging = (
-            await this.run(fs, cwd, ['sh', '-c', STAGE_SCRIPT, 'ruimte', fs.path.dirname(paths.stubsPath), paths.storagePath], 'make a folder for the stubs')
+            await this.run(fs, cwd, ['sh', '-c', STAGE_SCRIPT, 'ruimte', posix.dirname(paths.stubsPath), paths.storagePath], 'make a folder for the stubs')
         ).trim();
 
-        if (!fs.path.isAbsolute(staging)) {
+        if (!posix.isAbsolute(staging)) {
             throw new Error('The environment made no folder for the stubs');
         }
 

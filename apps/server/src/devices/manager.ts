@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { isAbsolute } from 'node:path';
 import {
     deviceMatches,
+    deviceReachable,
     DeviceUnavailableSchema,
     type DeviceAction,
     type DeviceInfo,
@@ -19,8 +20,7 @@ import {
     type LiveStreamFrame
 } from '@ruimte/contracts';
 import { LiveSinks, type LiveEvent, type LiveSink } from '../client-sinks.ts';
-import type { PlaceKey } from '../disk/place-key.ts';
-import { locationKey } from '../environments/location.ts';
+import { readInsideOnly } from '../disk/inside-path.ts';
 import { FrameFanout, streamKeyOf } from '../streams/frame-fanout.ts';
 import { LiveStreamHub, type LiveFrameSource } from '../streams/live-stream.ts';
 import { DeviceError, deviceErrorOf } from './device-error.ts';
@@ -108,26 +108,26 @@ export interface DeviceBackend {
     power?(deviceId: string): Promise<DevicePower | null>;
     /* Ends what runs beside the sessions (recordings, camera helpers, tree readers), for a daemon that stops. */
     closeAll?(): void;
-    /* Rejects a path this backend's devices may not read, in place of the machine's rule, for one whose paths are not the machine's. */
-    refusePath?(path: string): Promise<void>;
 }
 
-/* The devices of every instance of an environment that is ready, as one survey found them. */
+/* The devices inside every environment that is ready, as one survey found them. */
 export interface InsideSurvey {
     devices: DeviceInfo[];
     unavailable: DeviceUnavailable[];
-    /* Whether any instance has devices to ask for and answered. */
+    /* Whether any environment has devices to ask for and answered. */
     answered: boolean;
 }
 
-/* The backends that come and go with the instances of environments (`inside-devices.ts`), each instance by its `locationKey`. */
+/* The backends that come and go with the environments projects run in (`inside-devices.ts`). */
 export interface InsideBackends {
     survey(): Promise<InsideSurvey>;
-    /* The backends of one instance; rejects with the reason while it cannot be reached. */
-    at(place: PlaceKey): Promise<readonly DeviceBackend[]>;
+    /* Why nothing inside the environment of a project can be asked now; null when it can, and for one that runs on the machine. */
+    refusal(projectId: string): string | null;
+    /* The backends inside the environment of a project; none when it runs in another one, and it rejects with the reason while that cannot be asked. */
+    of(projectId: string, environment: string): Promise<readonly DeviceBackend[]>;
     /* A backend found before, without looking again. */
     known(backendId: string): DeviceBackend | undefined;
-    /* The same, looking in its instance when that was not done yet, such as after a restart. */
+    /* The same, looking inside when that was not done yet, such as after a restart. */
     resolve(backendId: string): Promise<DeviceBackend | undefined>;
     /* Told the backends that ended, since what they reach is gone. */
     onGone(listener: (backendIds: ReadonlySet<string>) => void): void;
@@ -137,7 +137,8 @@ export interface InsideBackends {
 /* A manager of the machine's own devices alone. */
 export const NOTHING_INSIDE: InsideBackends = {
     survey: async () => ({ devices: [], unavailable: [], answered: false }),
-    at: async () => [],
+    refusal: () => null,
+    of: async () => [],
     known: () => undefined,
     resolve: async () => undefined,
     onGone: () => undefined,
@@ -170,9 +171,7 @@ export class DeviceManager {
 
     private readonly refusePath: (path: string) => Promise<void>;
 
-    /*
-     * `refusePath` rejects a path on the machine a device may not be handed, such as the machine's own state.
-     */
+    /* `refusePath` rejects a path a device may not be handed, such as the machine's own state. */
     constructor(
         backends: DeviceBackend[],
         streams = new LiveStreamHub(),
@@ -193,6 +192,19 @@ export class DeviceManager {
 
     async list(): Promise<DeviceInfo[]> {
         return (await this.survey()).devices;
+    }
+
+    /*
+     * The devices the agents of a project reach, those inside its environment first. While that cannot be asked it fails
+     * with the reason, since the machine's devices alone would pass for all there are.
+     */
+    async listFor(projectId: string): Promise<DeviceInfo[]> {
+        const refusal = this.inside.refusal(projectId);
+        if (refusal !== null) {
+            throw new DeviceError('device-environment-unavailable', refusal);
+        }
+        const devices = (await this.list()).filter((device) => deviceReachable(device, projectId));
+        return [...devices.filter((device) => device.inside !== undefined), ...devices.filter((device) => device.inside === undefined)];
     }
 
     async survey(): Promise<{ devices: DeviceInfo[]; unavailable: DeviceUnavailable[] }> {
@@ -352,21 +364,22 @@ export class DeviceManager {
     }
 
     /*
-     * The device a reference points at, asking only the backends that could have it; null when none has it. `place` is
-     * the key of the instance the caller works in, null for the machine: a device inside another instance is not found.
-     * A device of the machine never stands in for one inside, not even while its instance cannot be asked.
+     * The device a reference of a project points at, asking only the backends that could have it; null when none has it,
+     * and for a device inside when the reference is of no project here. A device of the machine never stands in for one
+     * inside, not even while its environment cannot be asked.
      */
-    async find(reference: DeviceReference, place: PlaceKey | null = null): Promise<DeviceInfo | null> {
-        const home = reference.inside === undefined ? null : locationKey(reference.inside);
-        if (home !== null && home !== place) {
+    async find(reference: DeviceReference, projectId: string | null): Promise<DeviceInfo | null> {
+        if (reference.inside !== undefined && projectId === null) {
             return null;
         }
-        const backends = (home === null ? [...this.backends.values()] : await this.inside.at(home)).filter(
+        const possible =
+            reference.inside === undefined || projectId === null ? [...this.backends.values()] : await this.inside.of(projectId, reference.inside.environment);
+        const backends = possible.filter(
             (backend) => backend.platform === reference.platform && (backend.kinds === undefined || backend.kinds.includes(reference.kind))
         );
         const results = await Promise.allSettled(backends.map((backend) => backend.list()));
         const devices = results.flatMap((result) => (result.status === 'fulfilled' ? result.value : []));
-        const found = devices.find((device) => deviceMatches(device, reference));
+        const found = devices.find((device) => deviceMatches(device, reference, projectId));
         if (found) {
             return found;
         }
@@ -532,11 +545,18 @@ export class DeviceManager {
     }
 
     private async checkPath(path: string, backend: DeviceBackend): Promise<void> {
-        if (backend.refusePath === undefined && !isAbsolute(path)) {
+        if (!isAbsolute(path)) {
             throw new DeviceError('device-path-refused', `${path} is not a path on this machine: name it from the root`);
         }
+        const only = readInsideOnly(path);
+        if (only !== null && this.backends.has(backend.id)) {
+            throw new DeviceError(
+                'device-path-refused',
+                `${only.path} exists only inside an environment, and a device of this machine reads this machine's files`
+            );
+        }
         try {
-            await (backend.refusePath ? backend.refusePath(path) : this.refusePath(path));
+            await this.refusePath(path);
         } catch (error) {
             throw new DeviceError('device-path-refused', error instanceof Error ? error.message : `${path} is not handed to a device`);
         }

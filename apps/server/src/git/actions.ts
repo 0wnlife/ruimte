@@ -372,7 +372,7 @@ function required(value: string | undefined, what: string): string {
 function operand(value: string | undefined, what: string): string {
     const text = required(value, what);
     if (text.startsWith('-')) {
-        throw new GitError('git-failed', `A branch or ref never starts with a dash: ${text}`);
+        throw new GitError('git-failed', `A branch, ref or remote never starts with a dash: ${text}`);
     }
     return text;
 }
@@ -410,7 +410,10 @@ async function publishRemote(top: string, branch: string, upstream: string | nul
         }
     }
 
-    return chosen ?? (tracked === '.' ? null : tracked) ?? (await defaultRemote(top));
+    const remote = chosen ?? (tracked === '.' ? null : tracked) ?? (await defaultRemote(top));
+
+    // It comes out of the repository's configuration, and git reads an option anywhere on its line.
+    return remote === null ? null : operand(remote, 'a remote to publish to');
 }
 
 async function defaultRemote(top: string): Promise<string> {

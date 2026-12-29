@@ -4,7 +4,18 @@ import { join } from 'node:path';
 import { fileExists } from '@adecore/utils/fs';
 import { tempHomes } from '../temp-home-test-helpers.ts';
 import { HOOK_EVENTS } from './hooks.ts';
-import { HOOK_MARKER, HookFileRefused, NAMED_HOOK, hookCommand, installHooks, installInFolder, isOurs, mergeHooks, ownsSettings } from './install.ts';
+import {
+    HOOK_MARKER,
+    HookFileRefused,
+    NAMED_HOOK,
+    hookCommand,
+    installHooks,
+    installInFolder,
+    isOurs,
+    mergeHooks,
+    ownsSettings,
+    posixHookPlace
+} from './install.ts';
 
 const other = { type: 'command', command: 'echo other' };
 
@@ -28,6 +39,15 @@ describe('hookCommand', () => {
         expect(command.endsWith('; exit 0')).toBe(true);
         expect(hookCommand('codex')).toContain('"$RUIMTE_HOOK_URL/codex"');
     });
+});
+
+test('a hook file on a POSIX system has a POSIX path, whatever this machine or its own home folder is', () => {
+    expect(posixHookPlace('claude', '/root')).toEqual({ folder: '/root/.claude', path: '/root/.claude/settings.json' });
+    expect(posixHookPlace('codex', '/root')).toEqual({ folder: '/root/.codex', path: '/root/.codex/hooks.json' });
+    expect(posixHookPlace('grok', '/root')?.path).toBe('/root/.grok/hooks/ruimte.json');
+    expect(posixHookPlace('copilot', '/root')?.path).toBe('/root/.copilot/hooks/ruimte.json');
+    expect(posixHookPlace('antigravity', '/root')?.path).toBe('/root/.gemini/config/hooks.json');
+    expect(posixHookPlace('nanogpt', '/root')).toBeNull();
 });
 
 describe('mergeHooks', () => {

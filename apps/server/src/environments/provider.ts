@@ -4,7 +4,7 @@ import type { CliHome, Mount } from './boot.ts';
 export type { EnvironmentState, EnvironmentStatus };
 export type EnvironmentAction = 'start' | 'stop' | 'restart' | EnvironmentManageAction;
 
-/* A host folder the machine asks an environment to show inside, at a POSIX path the machine chose (`shareInside`). */
+/* A host folder the machine asks an environment to have inside, at a POSIX path the machine chose (`shareInside`). */
 export interface EnvironmentShare {
     host: string;
     inside: string;
@@ -12,14 +12,10 @@ export interface EnvironmentShare {
 
 /* The project an environment is asked about. */
 export interface EnvironmentTarget {
-    // Empty when the machine asks about an instance no project lives in yet.
     projectId: string;
-    // The project folder on the machine, or its path inside for a project that lives in `instance`.
     folder: string;
-    // The instance (`instances`) a project lives in; absent for a folder on the machine.
-    instance?: string;
-    // The config folders of the CLIs' accounts on this machine, which a provider that binds folders shows at `inside`, so
-    // a CLI there signs in as Ruimte's account does here. Only folders that exist.
+    // The config folders of the CLIs' accounts on this machine, which a provider makes available at `inside`, by a copy
+    // or a mount, so a CLI there signs in as Ruimte's account does here. Only folders that exist.
     shares: readonly EnvironmentShare[];
 }
 
@@ -29,14 +25,14 @@ export interface AgentCli {
     title: string;
     // The name its launches start it by, looked for on the PATH inside.
     executable: string;
-    // The line that installs it inside; null when Ruimte knows none.
-    install: string | null;
     home: CliHome | null;
 }
 
 /* The agent CLIs and their accounts, known once the providers are; the environments are made before them. */
 export interface EnvironmentAgents {
     clis(): readonly AgentCli[];
+    // The line that installs a CLI inside, or null when Ruimte knows none. Asked only where it is used, since it may search the PATH of this machine.
+    installLine(kind: string): string | null;
     // Every account's config folder on this machine, the default accounts' included, with the kind of CLI it is for.
     accountFolders(): readonly { kind: string; folder: string }[];
 }
@@ -62,16 +58,6 @@ export interface EnvironmentProvider {
     control(target: EnvironmentTarget, action: EnvironmentAction): Promise<void>;
     exec(target: EnvironmentTarget, options: { tty: boolean }): Promise<string[]>;
     mounts(target: EnvironmentTarget): Promise<Mount[]>;
-    // The instances a project can live in (running containers, ssh hosts); null for a provider that lists none, which
-    // supports only folders on the machine it mounts.
-    readonly instances: (() => Promise<EnvironmentInstance[]>) | null;
-}
-
-/* One instance as its provider lists it. */
-export interface EnvironmentInstance {
-    id: string;
-    title: string;
-    detail?: string;
 }
 
 /* Where the providers come from: the extension host, which adds and drops them as extensions start and stop. */

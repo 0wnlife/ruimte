@@ -1,5 +1,4 @@
 import { DeviceUnavailableSchema, type DeviceInfo, type DevicePlatform, type DeviceUnavailable } from '@ruimte/contracts';
-import type { PlaceKey } from '../disk/place-key.ts';
 import { realTimers, type Timers } from '../timers.ts';
 import { DeviceError, deviceErrorOf } from './device-error.ts';
 import { backendsInside, insideTag, type ScrcpyServerBytes } from './inside-backend.ts';
@@ -8,16 +7,16 @@ import { findDeviceTools } from './inside-tools.ts';
 import type { DeviceBackend, InsideBackends, InsideSurvey } from './manager.ts';
 
 /*
- * The devices of an instance of an environment a project lives in. A device SDK can be installed there (Android's
- * `adb` and `emulator`, or `xcrun simctl` on a Mac reached as an environment), so it is looked for on the login PATH
- * inside, the way the language servers of such a project are, and everything Ruimte asks of such a device runs there
- * through the instance's file guest: listing, starting, installing an app by its path inside, shots, input and the
- * tools beside them. Nothing is copied out of the project for it.
+ * The devices inside the environments projects run in. A device SDK can be installed there (Android's `adb` and
+ * `emulator`, or `xcrun simctl` on a Mac reached as an environment), so it is looked for on the login PATH inside, the
+ * way the language servers of such a project are, and everything Ruimte asks of such a device runs there through the
+ * file guest: listing, starting, installing an app by its path inside, shots, input and the tools beside them. Two
+ * projects in one place share its devices, which are listed and claimed once.
  */
 
-/* How long a survey waits for one instance before it lists the rest without it. */
+/* How long a survey waits for one place before it lists the rest without it. */
 export const SURVEY_LIMIT_MS = 10_000;
-/* How long after a look for the tooling failed the next one is taken, so an instance that cannot answer is not asked at every survey. */
+/* How long after a look for the tooling failed the next one is taken, so a place that cannot answer is not asked at every survey. */
 export const LOOK_AGAIN_MS = 30_000;
 
 interface PlaceList {
@@ -26,15 +25,17 @@ interface PlaceList {
     answered: boolean;
 }
 
-/* A list of one instance under way, shared by every survey that comes meanwhile; `late` once it outlived the wait. */
+/* A list of one place under way, shared by every survey that comes meanwhile; `late` once it outlived the wait. */
 interface Listing {
     list: Promise<PlaceList>;
     late: boolean;
 }
 
-/* What is kept of an instance for as long as it is ready. */
+/* What is kept of a place for as long as it is ready. */
 interface Found {
     place: InsideDevicePlace;
+    /* Every project seen in it since, so what happens to the environment of one of them reaches it. */
+    projects: Set<string>;
     look: Promise<readonly DeviceBackend[]>;
     /* What the look found, once it did. */
     backends: readonly DeviceBackend[];
@@ -43,8 +44,10 @@ interface Found {
 }
 
 export interface InsideDevicesOptions {
-    /* The instances that are ready now and have a project open on this machine; nothing here makes one ready. */
+    /* The places that are ready now and have a project open on this machine; nothing here makes one ready. */
     places(): InsideDevicePlace[];
+    /* Why nothing inside the environment of a project can be asked now; null when it can, and for one that runs on the machine. */
+    refusal(projectId: string): string | null;
     /* The screen server beside Ruimte, for the input only it gives a device inside; null where there is none. */
     scrcpyServer: ScrcpyServerBytes;
     timers?: Timers;
@@ -72,20 +75,22 @@ async function listOf(found: Found): Promise<PlaceList> {
 }
 
 /*
- * The device backends of every ready instance, looked for once per instance and its file guest: on first device use
- * after it got ready, and again once it got ready anew (`forget`). An instance without tooling has none, and is not
- * asked again until then; one whose look failed is asked again after a pause.
+ * The device backends of every ready place, looked for once: on first device use after it got ready, and again once it
+ * got ready anew (`forget`). A place without tooling has none, and is not asked again until then; one whose look failed
+ * is asked again after a pause.
  */
 export class InsideDevices implements InsideBackends {
     private readonly places: () => InsideDevicePlace[];
+    private readonly refusalOf: (projectId: string) => string | null;
     private readonly scrcpyServer: ScrcpyServerBytes;
     private readonly timers: Timers;
     private readonly now: () => number;
-    private readonly found = new Map<PlaceKey, Found>();
+    private readonly found = new Map<string, Found>();
     private readonly goneListeners = new Set<(backendIds: ReadonlySet<string>) => void>();
 
     constructor(options: InsideDevicesOptions) {
         this.places = () => options.places();
+        this.refusalOf = (projectId) => options.refusal(projectId);
         this.scrcpyServer = options.scrcpyServer;
         this.timers = options.timers ?? realTimers;
         this.now = options.now ?? (() => performance.now());
@@ -96,7 +101,7 @@ export class InsideDevices implements InsideBackends {
         const keys = new Set(places.map((place) => place.key));
         for (const key of [...this.found.keys()]) {
             if (!keys.has(key)) {
-                this.forget(key);
+                this.drop(key);
             }
         }
         const lists = await Promise.all(places.map((place) => this.list(this.lookIn(place))));
@@ -107,13 +112,17 @@ export class InsideDevices implements InsideBackends {
         };
     }
 
-    async at(key: PlaceKey): Promise<readonly DeviceBackend[]> {
-        const place = this.places().find((candidate) => candidate.key === key);
-        if (place === undefined) {
-            this.forget(key);
-            throw new DeviceError('device-environment-unavailable', 'The environment this device lives in is not ready, or has no project open here');
+    refusal(projectId: string): string | null {
+        return this.refusalOf(projectId);
+    }
+
+    async of(projectId: string, environment: string): Promise<readonly DeviceBackend[]> {
+        const refusal = this.refusal(projectId);
+        if (refusal !== null) {
+            throw new DeviceError('device-environment-unavailable', refusal);
         }
-        return this.lookIn(place).look;
+        const place = this.places().find((candidate) => candidate.environment === environment && candidate.projects().includes(projectId));
+        return place === undefined ? [] : this.lookIn(place).look;
     }
 
     known(backendId: string): DeviceBackend | undefined {
@@ -128,26 +137,36 @@ export class InsideDevices implements InsideBackends {
 
     async resolve(backendId: string): Promise<DeviceBackend | undefined> {
         const place = this.places().find((candidate) => backendId.endsWith(insideTag(candidate.key)));
-        return place === undefined ? undefined : (await this.at(place.key)).find((backend) => backend.id === backendId);
+        return place === undefined ? undefined : (await this.lookIn(place).look).find((backend) => backend.id === backendId);
     }
 
     onGone(listener: (backendIds: ReadonlySet<string>) => void): void {
         this.goneListeners.add(listener);
     }
 
-    /* The instance's readiness changed: what was made for it ends, and its tooling is looked for again at the next use. */
-    forget(key: PlaceKey): void {
-        const found = this.found.get(key);
-        if (found === undefined) {
-            return;
+    /*
+     * The environment of a project changed: what was made for the place it was in ends, and the tooling is looked for
+     * again at the next use.
+     */
+    forget(projectId: string): void {
+        for (const [key, { projects }] of [...this.found]) {
+            if (projects.has(projectId)) {
+                this.drop(key);
+            }
         }
-        this.found.delete(key);
-        this.end(found);
     }
 
     closeAll(): void {
         for (const key of [...this.found.keys()]) {
-            this.forget(key);
+            this.drop(key);
+        }
+    }
+
+    private drop(key: string): void {
+        const found = this.found.get(key);
+        if (found !== undefined) {
+            this.found.delete(key);
+            this.end(found);
         }
     }
 
@@ -164,18 +183,20 @@ export class InsideDevices implements InsideBackends {
     private lookIn(place: InsideDevicePlace): Found {
         const known = this.found.get(place.key);
         if (known !== undefined) {
-            const sameGuest = known.place.fs === place.fs;
-            if (sameGuest && (known.failedAt === null || this.now() - known.failedAt < LOOK_AGAIN_MS)) {
+            if (known.failedAt === null || this.now() - known.failedAt < LOOK_AGAIN_MS) {
+                for (const projectId of place.projects()) {
+                    known.projects.add(projectId);
+                }
                 return known;
             }
-            this.forget(place.key);
+            this.drop(place.key);
         }
-        const found: Found = { place, look: this.look(place), backends: [], failedAt: null, listing: null };
+        const found: Found = { place, projects: new Set(place.projects()), look: this.look(place), backends: [], failedAt: null, listing: null };
         this.found.set(place.key, found);
         found.look.then(
             (backends) => {
                 found.backends = backends;
-                // The instance went while it was looked in.
+                // The place went while it was looked in.
                 if (this.found.get(place.key) !== found) {
                     this.end(found);
                 }
@@ -191,7 +212,7 @@ export class InsideDevices implements InsideBackends {
         return backendsInside(place, await findDeviceTools(place), this.scrcpyServer);
     }
 
-    /* The devices of one instance; one that does not answer in time is reported, and at once for as long as it still does not. */
+    /* The devices of one place; one that does not answer in time is reported, and at once for as long as it still does not. */
     private list(found: Found): Promise<PlaceList> {
         const listing = found.listing ?? this.startListing(found);
         const slow: PlaceList = {

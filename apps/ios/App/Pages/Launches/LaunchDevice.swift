@@ -124,12 +124,16 @@ enum LaunchDevice {
 final class LaunchDeviceFinder {
     private(set) var device: DeviceInfo?
     @ObservationIgnored private let client: any MachineRequesting
+    @ObservationIgnored private let project: String
     @ObservationIgnored private var target: LaunchDeviceTarget?
     @ObservationIgnored private lazy var live = LiveResource(
         client: client, events: [.reread(.deviceChanged)], watch: .area(.deviceWatch, gated: true),
         read: { [weak self] in await self?.refresh() })
 
-    init(client: any MachineRequesting) { self.client = client }
+    init(client: any MachineRequesting, project: String) {
+        self.client = client
+        self.project = project
+    }
     isolated deinit { live.stop() }
 
     /// Follows the device of this command; a command that names none stops reading.
@@ -154,6 +158,6 @@ final class LaunchDeviceFinder {
     private func refresh() async {
         guard let target else { return }
         guard let result = try? await client.request(.deviceList).decoded(as: DeviceListResult.self) else { return }
-        device = LaunchDevice.match(target, in: result.devices)
+        device = LaunchDevice.match(target, in: result.devices.filter { $0.isReachable(from: project) })
     }
 }

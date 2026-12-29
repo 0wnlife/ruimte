@@ -1,4 +1,5 @@
-import type { EnvironmentInfo, EnvironmentManageAction, EnvironmentStatus } from '@ruimte/contracts';
+import { shownPath, type EnvironmentInfo, type EnvironmentManageAction, type EnvironmentStatus } from '@ruimte/contracts';
+import i18next from 'i18next';
 import { create } from 'zustand';
 import { dropEndpoint, endpointKey } from '@/state/keys';
 
@@ -37,6 +38,29 @@ export function environmentStatusOf(endpointId: string, projectId: string): Envi
 /* The name a person reads: the title its provider gave, or its id where the machine did not list it. */
 export function environmentTitle(endpointId: string, environment: string): string {
     return useEnvironments.getState().listed[endpointId]?.find((each) => each.id === environment)?.title ?? environment;
+}
+
+/* What an environment holds that goes with it, as the machine said it. */
+export type EnvironmentLosses = Pick<EnvironmentStatus, 'accountsCopied' | 'worktreesInside'>;
+
+// More than these make the question too long to read.
+const NAMED_WORKTREES = 5;
+
+/* What a rebuild or removal costs, for the question before it. */
+export function manageWarning(action: EnvironmentManageAction, { accountsCopied = false, worktreesInside = [] }: EnvironmentLosses): string {
+    const lost = [i18next.t(`shell:environment.${action}.description`)];
+
+    if (worktreesInside.length > 0) {
+        const names = worktreesInside.slice(0, NAMED_WORKTREES).map(shownPath).join(', ');
+        const rest = worktreesInside.length - NAMED_WORKTREES;
+
+        lost.push(rest > 0 ? i18next.t('shell:environment.worktreesAndMore', { names, rest }) : i18next.t('shell:environment.worktrees', { names }));
+    }
+    if (accountsCopied) {
+        lost.push(i18next.t('shell:environment.conversations'));
+    }
+
+    return lost.join(' ');
 }
 
 export type EnvironmentControlAction = 'start' | 'stop' | 'restart';

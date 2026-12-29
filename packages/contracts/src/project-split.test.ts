@@ -498,16 +498,6 @@ describe("fields a newer Ruimte keeps one person's", () => {
         expect(split.private.overlay).toEqual({});
     });
 
-    test('a `runsIn` some document holds stays on its node in either file, as any key this version does not know', () => {
-        const runsIn = { projectId: 'q', name: 'Other', folder: 'work/other' };
-        const views = [canvas('shared', [node('n1', { runsIn })]), canvas('own', [node('n2', { runsIn: null })])];
-        const document = ProjectDocumentSchema.parse({ version: PROJECT_VERSION, rev: 1, ...content(views) });
-        const split = splitContent(document, ['shared'], 2);
-        expect(nodesOf(split.shared)[0]).toEqual(node('n1', { runsIn }));
-        expect(nodesOf(mergeFiles(split.shared, split.private, fallback).content)[0]).toEqual(node('n1', { runsIn }));
-        expect(nodesOf({ views: split.private.views })[0]).toEqual(node('n2', { runsIn: null }));
-    });
-
     test('a known key in the overlay never moves a shared node', () => {
         const file = { ...EMPTY_PRIVATE_FILE, overlay: { n1: { x: 900, resume: 'mine' } as never } };
         const merged = mergeFiles(sharedOf(node('n1')), file, fallback);
