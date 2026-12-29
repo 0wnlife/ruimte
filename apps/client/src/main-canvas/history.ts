@@ -32,7 +32,8 @@ export class MainCanvasHistory {
 
     add(step: MadeStep): void {
         this.past = [...this.past, step].slice(-KEPT);
-        this.future = [];
+        // A new step ends the redo of the main canvases it changed; those of another one still fit what stands there.
+        this.future = this.future.filter((undone) => !step.changes.some(({ id }) => touches(undone, id)));
     }
 
     /* A step that was overtaken is let go. */
