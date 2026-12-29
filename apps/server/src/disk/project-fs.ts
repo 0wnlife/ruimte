@@ -83,6 +83,12 @@ export interface RunOptions extends ProgramOptions {
     stdout: OutputLimit;
     stderr: OutputLimit;
     onOutput(chunk: Uint8Array, stream: OutputStream): void;
+    /*
+     * Told once the program runs how to send it and what it started one more SIGTERM, since an abort comes only once and
+     * may miss a program that was just starting. Nothing happens once the call settled. Only the machine tells it: inside
+     * an environment an abort ends in a SIGKILL.
+     */
+    onStart?(terminate: () => void): void;
 }
 
 export interface RunResult {

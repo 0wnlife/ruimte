@@ -189,7 +189,16 @@ export function gitExecutorOn(fs: ProjectFs): GitExecutor {
             const canceled = new AbortController();
             const limit = { maxBytes, past: 'stop' as const };
 
-            options.onSpawn?.(() => canceled.abort());
+            let terminate = (): void => undefined;
+
+            // Every press of Cancel is one SIGTERM, since the first may miss a program a hook was just starting.
+            options.onSpawn?.(() => {
+                if (canceled.signal.aborted) {
+                    terminate();
+                } else {
+                    canceled.abort();
+                }
+            });
 
             const started = command === 'git' ? await gitWithHooks(cwd) : [command];
 
@@ -200,6 +209,9 @@ export function gitExecutorOn(fs: ProjectFs): GitExecutor {
                     stdin: options.stdin,
                     timeoutMs: null,
                     signal: canceled.signal,
+                    onStart: (again) => {
+                        terminate = again;
+                    },
                     // On the machine an end stays one SIGTERM, since a hook may still be putting changes back.
                     killAfterMs: fs.place.kind === 'machine' ? null : undefined,
                     stdout: limit,

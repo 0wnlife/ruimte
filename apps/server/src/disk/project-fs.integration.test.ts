@@ -1,4 +1,4 @@
-import { afterAll, expect, test } from 'bun:test';
+import { afterAll, expect, spyOn, test } from 'bun:test';
 import { chmod, mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -65,6 +65,50 @@ test.skipIf(process.platform === 'win32')('a cancel ends what the program starte
         await Bun.sleep(20);
     }
     expect(isGone()).toBe(true);
+});
+
+test.skipIf(process.platform === 'win32')('ends again what outlived the program, and never a process that has its pid now', async () => {
+    let terminate = (): void => undefined;
+    const pids = Promise.withResolvers<number[]>();
+    // The program ends at once, and what it started keeps its group and its pipes.
+    const run = hostFs.run(['sh', '-c', 'sleep 60 & echo $$ $!'], {
+        cwd: folder,
+        timeoutMs: null,
+        signal: new AbortController().signal,
+        killAfterMs: null,
+        stdout: { maxBytes: null, past: 'stop' },
+        stderr: { maxBytes: null, past: 'stop' },
+        onOutput: (chunk) => pids.resolve(new TextDecoder().decode(chunk).trim().split(' ').map(Number)),
+        onStart: (again) => {
+            terminate = again;
+        }
+    });
+    const [program] = await pids.promise;
+    const kill = spyOn(process, 'kill').mockReturnValue(true);
+
+    try {
+        // Until the exit is heard the group is the program's own; from then on its pid reads as another process.
+        do {
+            await Bun.sleep(5);
+            kill.mockClear();
+            terminate();
+        } while (kill.mock.calls.some(([pid]) => pid < 0));
+        expect(kill.mock.calls).toEqual([[program!, 0]]);
+    } finally {
+        kill.mockRestore();
+    }
+
+    terminate();
+    expect((await run).code).toBe(0);
+
+    const late = spyOn(process, 'kill').mockReturnValue(true);
+
+    try {
+        terminate();
+        expect(late).not.toHaveBeenCalled();
+    } finally {
+        late.mockRestore();
+    }
 });
 
 test.skipIf(process.platform === 'win32')('a pipe among the files is refused instead of waited on', async () => {
