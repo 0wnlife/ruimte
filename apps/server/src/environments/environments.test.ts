@@ -4,7 +4,7 @@ import { Socket } from 'node:net';
 import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { BackendLaunch, ChatSpawnOptions, SpawnChatProcess } from '@adecore/agents/chat';
-import { ANSWER_TIMEOUT_MS, MAX_ENVIRONMENT_DETAIL } from '@ruimte/contracts';
+import { ANSWER_TIMEOUT_MS, MAX_ENVIRONMENT_DETAIL, MAX_WORKTREES_INSIDE } from '@ruimte/contracts';
 import { insideOnlyFrom } from '../disk/inside-path.ts';
 import { provideInsideFolders, startRefusal } from '../disk/machine-start.ts';
 import { projectKey } from '../disk/place-key.ts';
@@ -1285,6 +1285,64 @@ describe('the agent CLIs inside', () => {
             expect((await environments.bind('p1', 'docker/container')).worktreesInside).toEqual([side]);
         });
 
+        test('keeps one git does not list any more while it stands there, which refuses a rebuild, and forgets it once it is gone', async () => {
+            const inside: Parameters<typeof insideAnswers>[1] = { standing: 'stands' };
+
+            environments.dispose();
+            setUp((argv) => insideAnswers('', inside)(argv), join(folder, 'environments.json'));
+            withProviders(provider(state, { actions: ['rebuild'] }));
+            await environments.bind('p1', 'docker/container');
+            expect(await environments.work.listedWorktrees(key, folder, [fix])).toEqual([fix]);
+
+            // As after a `git worktree prune` on the machine, also when nobody may look or the container does not answer.
+            for (const standing of ['stands', 'unknown'] as const) {
+                inside.standing = standing;
+                expect(await environments.work.listedWorktrees(key, folder, [])).toEqual([]);
+                expect((await environments.status('p1')).worktreesInside).toEqual([fix]);
+                await expect(discard('rebuild')).rejects.toMatchObject({
+                    code: 'environment-unchecked',
+                    message: expect.stringContaining('/workspaces/app.worktrees/fix')
+                });
+            }
+
+            inside.standing = 'gone';
+            expect(await environments.work.listedWorktrees(key, folder, [])).toEqual([]);
+            expect((await environments.status('p1')).worktreesInside).toBeUndefined();
+            expect(await environments.work.wasTaken(folder, '/workspaces/app.worktrees/fix')).toBe(false);
+            await discard('rebuild');
+        });
+
+        test('knows that there may be more than it keeps for as long as one git does not list stands there', async () => {
+            const inside: Parameters<typeof insideAnswers>[1] = { standing: 'stands' };
+            const many = Array.from({ length: MAX_WORKTREES_INSIDE + 5 }, (_, index) => insideOnlyFrom(key, ['made', `fix-${index}`]));
+            const past = (): Promise<unknown> => environments.work.worktreeElsewhere(folder, `/made/fix-${MAX_WORKTREES_INSIDE + 1}`, null);
+
+            environments.dispose();
+            setUp((argv) => insideAnswers('', inside)(argv));
+            await environments.bind('p1', 'docker/container');
+            await environments.work.listedWorktrees(key, folder, many);
+            await environments.work.listedWorktrees(key, folder, []);
+            expect(await past()).not.toBeNull();
+            inside.standing = 'gone';
+            await environments.work.listedWorktrees(key, folder, []);
+            expect(await past()).toBeNull();
+        });
+
+        test('knows which ones a rebuild took, until one is seen there again', async () => {
+            const taken = (): Promise<boolean> => environments.work.wasTaken(folder, '/workspaces/app.worktrees/fix');
+
+            start();
+            await environments.bind('p1', 'docker/container');
+            await environments.work.listedWorktrees(key, folder, [fix]);
+            expect(await taken()).toBe(false);
+            await discard('rebuild');
+            expect(await taken()).toBe(true);
+            expect(await environments.work.wasTaken(folder, '/workspaces/app.worktrees/side')).toBe(false);
+            expect(await environments.work.wasTaken(join(folder, 'api'), '/workspaces/app.worktrees/fix')).toBe(false);
+            await environments.work.listedWorktrees(key, folder, [fix]);
+            expect(await taken()).toBe(false);
+        });
+
         test('forgets them once a rebuild took them, and not when it failed', async () => {
             start(true);
             await environments.bind('p1', 'docker/container');
@@ -1401,7 +1459,7 @@ describe('the agent CLIs inside', () => {
 
             await environments.work.listedWorktrees(projectKey('p2'), second, [at]);
             folders.delete('p2');
-            expect((await environments.checkDiscard('p1')).together).toEqual(['p1']);
+            expect((await environments.checkDiscard('p1')).together).toEqual([{ projectId: 'p1', environment: 'docker/container' }]);
             expect(environments.bindingOf('p2')).toBe('docker/container');
 
             environments.forget('p2');
@@ -1410,9 +1468,31 @@ describe('the agent CLIs inside', () => {
             expect(await environments.bind('p2', 'docker/container')).not.toHaveProperty('worktreesInside');
         });
 
+        test('one whose container cannot be told apart stays ready and keeps its worktrees', async () => {
+            const at = insideOnlyFrom(projectKey('p2'), ['w', 'fix']);
+
+            environments.dispose();
+            setUp(insideAnswers());
+            withProviders(
+                provider(state, { actions: ['rebuild'], control: () => rebuilt.value.promise }),
+                provider(state, { id: 'ssh/host', exec: async () => ['ssh', 'host'] })
+            );
+            await environments.bind('p1', 'docker/container');
+            await environments.bind('p2', 'ssh/host');
+            await environments.work.listedWorktrees(projectKey('p2'), second, [at]);
+
+            const rebuilding = environments.discard(await environments.checkDiscard('p1'), 'rebuild');
+
+            expect(placeOf(second, 'p2').kind).toBe('inside');
+            expect(environments.isControlling('p2')).toBe(false);
+            rebuilt.value.resolve();
+            await rebuilding;
+            expect((await environments.status('p2')).worktreesInside).toEqual([at]);
+        });
+
         test('what stands in the container is asked there, and refuses a rebuild when git of no project looked at it', async () => {
             environments.dispose();
-            setUp((argv) => (argv.includes('ruimte-standing') ? { stdout: '1\n' } : insideAnswers('', { container: 'boot/mnt:[1]' })(argv)));
+            setUp(insideAnswers('', { container: 'boot/mnt:[1]', standing: 'stands' }));
             withProviders(provider(state, { actions: ['rebuild'] }));
             await environments.bind('p1', 'docker/container');
             await environments.bind('p2', 'docker/container');

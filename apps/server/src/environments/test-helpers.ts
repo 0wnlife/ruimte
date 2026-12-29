@@ -2,6 +2,7 @@ import type { ChatSpawnOptions, SpawnChatProcess } from '@adecore/agents/chat';
 import { FakeProjectFs } from '../testing/fake-project-fs.ts';
 import type { InsideWork } from './discard-check.ts';
 import type { EnvironmentProvider, EnvironmentState } from './provider.ts';
+import type { StandingInside } from './worktree-roots.ts';
 
 type ChatProcess = ReturnType<SpawnChatProcess>;
 
@@ -102,7 +103,14 @@ export function scriptOf(argv: string[]): string {
 
 export function insideAnswers(
     missing = '',
-    inside: { path?: string; found?: string; afterInstall?: { path?: string; found: string }; network?: string; container?: string } = {}
+    inside: {
+        path?: string;
+        found?: string;
+        afterInstall?: { path?: string; found: string };
+        network?: string;
+        container?: string;
+        standing?: StandingInside;
+    } = {}
 ): (argv: string[]) => Answer {
     let installed = false;
 
@@ -112,6 +120,10 @@ export function insideAnswers(
 
         if (script.includes('ruimte-relay')) {
             return 'relay';
+        }
+        // One answer for as many worktrees as may be asked about.
+        if (script.includes('ruimte-standing')) {
+            return { stdout: `${inside.standing ?? 'gone'}\n`.repeat(500) };
         }
         if (script.includes('ruimte-stop')) {
             return { stdout: 'gone' };

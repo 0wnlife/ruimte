@@ -134,6 +134,8 @@ An agent can merge the worktree of an agent it started. A merge runs the reposit
 
 **Remove worktree…** deletes the checkout, and its branch when Ruimte made it. If an agent still works there, Ruimte stops it first. Nothing removes a worktree by itself.
 
+Ruimte locks every worktree it makes, so a cleanup of git never forgets one whose folder is out of reach. To remove such a worktree in a terminal, run `git worktree unlock <path>` first, then `git worktree remove <path>`. Removing it in Ruimte needs no unlock.
+
 ### Ignored files in a new worktree
 
 A new worktree lacks the files git ignores, such as `.env`. **New chat in worktree** lists them, with the `.env` files checked. Pick the ones a worktree needs and click **Start**. From then on every new worktree of the project on this machine gets them, also one an agent opens.

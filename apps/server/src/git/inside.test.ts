@@ -79,7 +79,9 @@ describe.skipIf(process.platform === 'win32')('worktrees of a folder of the mach
     /* Where the worktrees of the project `one` go in an environment that shows only its folder. */
     const beside = (app: string): WorktreesInside => ({
         rootsOf: (project) => (project === projectKey('one') ? [{ repository: app, root: insideOnlyFrom(project, ['w', 'app.worktrees']) }] : []),
-        listed: async () => undefined,
+        listed: async () => [],
+        gone: async () => [],
+        taken: async () => false,
         remembered: async () => null,
         sharesEnvironment: () => false,
         writesTo: () => true
@@ -180,7 +182,7 @@ describe.skipIf(process.platform === 'win32')('worktrees of a folder of the mach
         });
         const { executor } = shown([{ host: app, inside: '/w/app' }], listed, { '/w/worktree/a/b/fix/a.ts': 'a' });
         const heard: string[] = [];
-        const worktrees = worktreesOf({ ...beside(app), listed: async (_project, repository, paths) => void heard.push(repository, ...paths) });
+        const worktrees = worktreesOf({ ...beside(app), listed: async (_project, repository, paths) => (heard.push(repository, ...paths), []) });
         const host = checkoutHost(worktrees, new WorktreeSets(worktrees, NO_WORKTREE_AGENTS));
         const fix = insideOnlyFrom(projectKey('one'), ['w', 'worktree', 'a', 'b', 'fix']);
 
@@ -264,7 +266,9 @@ describe.skipIf(process.platform === 'win32')('worktrees of a folder of the mach
     test('of two projects with one path inside stay apart', async () => {
         const worktrees = worktreesOf({
             rootsOf: () => [],
-            listed: async () => undefined,
+            listed: async () => [],
+            gone: async () => [],
+            taken: async () => false,
             remembered: async () => null,
             sharesEnvironment: () => false,
             writesTo: () => true
