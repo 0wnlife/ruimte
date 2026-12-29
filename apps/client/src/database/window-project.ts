@@ -1,4 +1,4 @@
-import { defaultProjectStore } from '@/state/project';
+import { useProject } from '@/state/project';
 import type { Transport } from '@/transport-api/transport';
 import { useWindow, windowWorkspace } from '@/workspace/window';
 
@@ -8,10 +8,10 @@ interface WindowProject {
     transport: Transport;
 }
 
-/* The project the window has open; null on the start screen and in the Chats project, which has no databases. */
+/* The project in front in the window; null on the start screen and in the Chats project, which has no databases. */
 function windowProject(): WindowProject | null {
     const workspace = windowWorkspace();
-    const project = defaultProjectStore.getState().current;
+    const project = useProject.getState().current;
     if (workspace === null || project === null || project.scratch === true) {
         return null;
     }
@@ -36,6 +36,6 @@ export function windowProjectFollower(attach: (target: WindowProject | null) => 
         following = true;
         const follow = (): void => attach(windowProject());
         useWindow.subscribe(follow);
-        defaultProjectStore.subscribe(follow);
+        useProject.subscribe(follow);
     };
 }

@@ -4,18 +4,18 @@ import { create } from 'zustand';
 import { onlyCameraMoved } from '@/canvas-model/camera-slice';
 import { desktop } from '@/desktop/bridge';
 import { nodeWorking } from '@/state/agent-work';
-import { subscribeCanvases } from '@/state/canvas';
+import type { CanvasState } from '@/state/canvas';
 import { subscribeChatStatuses } from '@/state/chats';
 import { waitsThroughChild } from '@/state/delegation';
-import { useDocument } from '@/state/document';
 import { nodesInSight, seenNodes } from '@/state/in-sight';
 import { endpointKey, endpointOfNode, splitKey } from '@/state/keys';
 import { nodeStop, type NodeStop } from '@/state/node-stop';
+import { followPlaces, placesOnPage } from '@/state/places';
 import { awaitsRead, keepsTurns, seePushNotifications, subscribePushAttention, unreadOnMachines } from '@/state/push-attention';
 import { nodeStatus, useSessions, type SessionsByKey, type StatusOf } from '@/state/sessions';
 import { snoozeOf, useSnoozes, type Snoozes } from '@/state/snooze';
 import { useTasks, type TasksById } from '@/state/tasks';
-import { nodeRefsOfView, nodesOfRow, projectNodes, useViewNodes } from '@/state/view-nodes';
+import { nodeRefsOfView, nodesOfRow, projectNodes, projectNodesOf, useViewNodes } from '@/state/view-nodes';
 import { currentEndpointId, useEndpointId } from './current-endpoint';
 
 export { readableNodes, seenNodes, sightOf, visibleNodes } from '@/state/in-sight';
@@ -246,10 +246,10 @@ export function useUnseen(nodeId: string): boolean {
 
 /*
  * Keeps the marks, the counts and what the shell is told in step with the stores the hooks write
- * into. Every pass counts the project from scratch, so a subscription that misses a change only ever
+ * into. Every pass counts the projects on this page from scratch, so a subscription that misses a change only ever
  * delays a clear by one event and never leaves a stale mark behind. The machine keeps the marks, so a
  * node read on a phone or in another window loses its mark here too. Only for a machine that does not
- * keep finished turns this window marks what it sees end itself, in the open project alone.
+ * keep finished turns this window marks what it sees end itself, in the projects on this page alone.
  */
 export function startAttentionWatch(): () => void {
     let previous: ReadonlySet<string> = new Set<string>();
@@ -257,7 +257,7 @@ export function startAttentionWatch(): () => void {
     let told = '';
 
     const pass = (): void => {
-        const nodes = projectNodes();
+        const nodes = placesOnPage().flatMap(projectNodesOf);
         const endpointId = currentEndpointId();
         // A node keeps its marks under the machine it runs on, which is another one for a node that was made to run elsewhere.
         const machineOfNode = new Map(nodes.map((node) => [node.id, endpointOfNode(node, endpointId)]));
@@ -295,7 +295,7 @@ export function startAttentionWatch(): () => void {
         const marks = nextUnseen(result);
         previous = result.working;
         useAttention.getState().setUnseen(marks);
-        // The marks this pass just set are part of the badge, so it counts them and not the old ones. Like the other counts it is about the open project.
+        // The marks this pass just set are part of the badge, so it counts them and not the old ones. Like the other counts it is about the projects on this page.
         const finished = [...marks].filter((key) => inProject.has(key)).length;
         const activity = { working: groups.working.length, attention: groups.needsYou.length + finished };
         const line = `${activity.working}/${activity.attention}`;
@@ -324,8 +324,8 @@ export function startAttentionWatch(): () => void {
 
     const offSessions = useSessions.subscribe(pass);
     const offChats = subscribeChatStatuses(pass);
-    const offCanvases = subscribeCanvases((_viewId, state, previous) => {
-        // Panning or zooming can only clear a mark or an unread entry of this project; skip the pass when there are none.
+    const canvasChanged = (_viewId: string, state: CanvasState, previous: CanvasState): void => {
+        // Panning or zooming can only clear a mark or an unread entry of these projects; skip the pass when there are none.
         const { unseen } = useAttention.getState();
 
         if (onlyCameraMoved(state, previous) && ![...inProject].some((key) => unseen[key] === true || awaitsRead(key))) {
@@ -333,8 +333,16 @@ export function startAttentionWatch(): () => void {
         }
 
         schedule();
-    });
-    const offDocument = useDocument.subscribe(schedule);
+    };
+    const offPlaces = followPlaces(({ canvases, document }) => {
+        const offCanvases = canvases.subscribe(canvasChanged);
+        const offDocument = document.subscribe(schedule);
+
+        return () => {
+            offCanvases();
+            offDocument();
+        };
+    }, schedule);
     const offPushAttention = subscribePushAttention(pass);
     const offSnoozes = useSnoozes.subscribe(pass);
     const offTasks = useTasks.subscribe(pass);
@@ -344,8 +352,7 @@ export function startAttentionWatch(): () => void {
     return () => {
         offSessions();
         offChats();
-        offCanvases();
-        offDocument();
+        offPlaces();
         offPushAttention();
         offSnoozes();
         offTasks();

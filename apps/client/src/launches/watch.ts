@@ -2,13 +2,14 @@ import { formatDuration } from '@adecore/ui/format';
 import type { LaunchStatus } from '@ruimte/contracts';
 import i18next from 'i18next';
 import { mayNotify, raiseNotification } from '@/attention/system-notification';
-import { nameOfLaunch, projectOnScreen, showLaunchOutput, startLaunch } from '@/launches/actions';
+import { isOnScreen, nameOfLaunch, projectOnScreen, projectsOnScreen, showLaunchOutput, startLaunch } from '@/launches/actions';
 import { offerFailedLaunch } from '@/launches/launch-to-chat';
 import { worktreeRunKey } from '@/launches/model';
 import { useLaunches } from '@/launches/state';
 import { basenameOf } from '@/paths/file-path';
 import { endpointKey } from '@/state/keys';
-import { defaultProjectStore } from '@/state/project';
+import { followPlaces } from '@/state/places';
+import { useProject } from '@/state/project';
 import { useToasts } from '@/state/toasts';
 import { transportFor } from '@/transport';
 import { fireAndForget } from '@/transport-api/transport';
@@ -27,10 +28,14 @@ export function readLaunches(endpointId: string, projectId: string): void {
 
 const FAILED_TOAST = 'launch-failed:';
 
+function failedToastsOf(endpointId: string, projectId: string): string {
+    return `${FAILED_TOAST}${endpointId}:${projectId}:`;
+}
+
 function failedToastId(endpointId: string, status: LaunchStatus): string {
     const run = status.worktree === undefined ? status.launchId : worktreeRunKey(status.launchId, status.worktree);
 
-    return `${FAILED_TOAST}${endpointId}:${status.projectId}:${run}`;
+    return `${failedToastsOf(endpointId, status.projectId)}${run}`;
 }
 
 /* The failure notification of each launch, closed before the next failure of that launch raises its own. */
@@ -39,11 +44,10 @@ const failureNotifications = new Map<string, Notification>();
 /* Only a launch that went down by itself says so; one a person or an agent stopped is expected to end. */
 function announceFailure(endpointId: string, previous: LaunchStatus | undefined, status: LaunchStatus): void {
     const failed = status.state === 'exited' && previous?.state !== 'exited' && !status.stopped && status.exitCode !== 0;
-    const open = projectOnScreen();
-    if (!failed || open === null || open.endpointId !== endpointId || open.projectId !== status.projectId) {
+    const owner = { endpointId, projectId: status.projectId };
+    if (!failed || !isOnScreen(owner)) {
         return;
     }
-    const owner = { endpointId, projectId: status.projectId };
     const title = i18next.t('launches:failed.title', { name: nameOfLaunch(owner, status.launchId) });
     const { worktree } = status;
     const description = i18next.t(worktree === undefined ? 'launches:failed.description' : 'launches:failed.descriptionInWorktree', {
@@ -82,14 +86,13 @@ function announceFailure(endpointId: string, previous: LaunchStatus | undefined,
 }
 
 /*
- * What runs on every machine this client holds a socket for, and the launches of the project on
+ * What runs on every machine this client holds a socket for, and the launches of the projects on
  * screen. The daemon pushes each change to every socket; a socket that opens asks once, since what
  * changed while it was closed was pushed to nobody.
  */
 export function startLaunchWatch(): () => void {
-    // The project on screen a link read as the watch started, which the first follow does not ask again.
-    let starting = true;
-    let readAtStart: string | null = null;
+    // The projects on screen whose launches were asked for, by a link that opened or by the follow below.
+    let asked = new Set<string>();
     const offPool = watchPool((link, endpointId) => ({
         onOpen: () => {
             // A failed ask leaves the list as it was; the next open link asks again.
@@ -100,12 +103,10 @@ export function startLaunchWatch(): () => void {
                     useLaunches.getState().setList(endpointId, inProjects, worktrees);
                 })
             );
-            const open = projectOnScreen();
-            if (open !== null && open.endpointId === endpointId) {
-                readLaunches(endpointId, open.projectId);
-
-                if (starting) {
-                    readAtStart = endpointKey(endpointId, open.projectId);
+            for (const open of projectsOnScreen()) {
+                if (open.endpointId === endpointId) {
+                    asked.add(endpointKey(endpointId, open.projectId));
+                    readLaunches(endpointId, open.projectId);
                 }
             }
         },
@@ -140,31 +141,37 @@ export function startLaunchWatch(): () => void {
             link.on('launches.changed', (payload) => useLaunches.getState().setDocument(endpointId, payload.projectId, payload.document))
         ]
     }));
-    let last: string | null = null;
+    let front: string | null = null;
     const follow = (): void => {
-        const open = projectOnScreen();
-        const key = open === null ? null : endpointKey(open.endpointId, open.projectId);
-        if (key === last) {
-            return;
+        const inFront = projectOnScreen();
+        const key = inFront === null ? null : endpointKey(inFront.endpointId, inFront.projectId);
+        if (key !== front) {
+            front = key;
+            // The question was about the project that was in front.
+            useLaunches.getState().setAsk(null);
         }
-        last = key;
-        // What was asked or offered about the project before acts on nothing once this one is on screen.
-        useLaunches.getState().setAsk(null);
+        const open = projectsOnScreen();
+        const ofOpen = open.map(({ endpointId, projectId }) => failedToastsOf(endpointId, projectId));
         for (const toast of useToasts.getState().toasts) {
-            if (toast.id.startsWith(FAILED_TOAST)) {
+            // What was offered about a project acts on nothing once it is off screen.
+            if (toast.id.startsWith(FAILED_TOAST) && !ofOpen.some((prefix) => toast.id.startsWith(prefix))) {
                 useToasts.getState().dismiss(toast.id);
             }
         }
-        if (open !== null && key !== readAtStart) {
-            readLaunches(open.endpointId, open.projectId);
+        const before = asked;
+        asked = new Set(open.map(({ endpointId, projectId }) => endpointKey(endpointId, projectId)));
+        for (const { endpointId, projectId } of open) {
+            if (!before.has(endpointKey(endpointId, projectId))) {
+                readLaunches(endpointId, projectId);
+            }
         }
     };
     follow();
-    starting = false;
-    readAtStart = null;
-    const offProject = defaultProjectStore.subscribe(follow);
+    const offPlaces = followPlaces(({ project }) => project.subscribe(follow), follow);
+    const offFront = useProject.subscribe(follow);
     return () => {
         offPool();
-        offProject();
+        offPlaces();
+        offFront();
     };
 }

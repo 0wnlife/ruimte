@@ -1,7 +1,8 @@
-import { defaultCanvases, focusedCanvas, liveCanvas, type CanvasState } from '@/state/canvas';
-import { shownViewIds, useDocument, type DocumentState } from '@/state/document';
+import { focusedCanvas, type CanvasState } from '@/state/canvas';
+import { shownViewIds, type DocumentState } from '@/state/document';
 import { extensionKeyOf } from '@/state/extension-registry';
 import { useFiles } from '@/state/files';
+import { followPlaces, placesOnPage } from '@/state/places';
 
 type Shown = Pick<DocumentState, 'views' | 'activeViewId' | 'layout' | 'plane'>;
 
@@ -27,8 +28,12 @@ export function wantsLoading(extensionId: string, activation: readonly string[] 
         return true;
     }
 
-    const shown = shownViews(useDocument.getState());
-    const canvases = [focusedCanvas().getState(), ...shown.flatMap((view) => liveCanvas(view.id) ?? [])];
+    const places = placesOnPage().map(({ canvases, document }) => ({ canvases, views: shownViews(document.getState()) }));
+    const shown = places.flatMap(({ views }) => views);
+    const canvases = [
+        focusedCanvas().getState(),
+        ...places.flatMap(({ canvases: editors, views }) => views.flatMap((view) => editors.peek(view.id)?.getState() ?? []))
+    ];
     const nodeKeys = canvases.flatMap((canvas) => Object.values(canvas.nodes).flatMap((node) => extensionKeyOf(node.raw) ?? []));
     const viewKeys = shown.flatMap((view) => viewKeyOf(view) ?? []);
     const files = [...useFiles.getState().tabs.map((tab) => tab.key), ...shown.flatMap((view) => (view.kind === 'file' ? [view.path] : []))].map((path) =>
@@ -79,7 +84,6 @@ const SETTLE_MS = 100;
  */
 export function watchActivation(check: () => void): () => void {
     let timer: ReturnType<typeof setTimeout> | null = null;
-    let shown = shownKey(useDocument.getState());
     const soon = (): void => {
         if (timer === null) {
             timer = setTimeout(() => {
@@ -89,27 +93,34 @@ export function watchActivation(check: () => void): () => void {
         }
     };
     const stops = [
-        defaultCanvases.subscribe((_viewId, state, previous) => {
-            if (nodesMayActivate(state, previous)) {
-                soon();
-            }
-        }),
-        // The canvas a project reads while no view of its own has the focus.
-        defaultCanvases.blank.subscribe((state, previous) => {
-            if (nodesMayActivate(state, previous)) {
-                soon();
-            }
-        }),
-        // A canvas that opened in a cell, whose nodes may already be in.
-        defaultCanvases.subscribeShape(soon),
-        useDocument.subscribe((state) => {
-            const next = shownKey(state);
+        followPlaces(({ canvases, document }) => {
+            let shown = shownKey(document.getState());
+            const offs = [
+                canvases.subscribe((_viewId, state, previous) => {
+                    if (nodesMayActivate(state, previous)) {
+                        soon();
+                    }
+                }),
+                // The canvas a project reads while no view of its own has the focus.
+                canvases.blank.subscribe((state, previous) => {
+                    if (nodesMayActivate(state, previous)) {
+                        soon();
+                    }
+                }),
+                // A canvas that opened in a cell, whose nodes may already be in.
+                canvases.subscribeShape(soon),
+                document.subscribe((state) => {
+                    const next = shownKey(state);
 
-            if (next !== shown) {
-                shown = next;
-                soon();
-            }
-        }),
+                    if (next !== shown) {
+                        shown = next;
+                        soon();
+                    }
+                })
+            ];
+
+            return () => offs.forEach((off) => off());
+        }, soon),
         // Only which files are open, not what changes inside a tab.
         useFiles.subscribe((state, previous) => {
             if (state.tabs !== previous.tabs && tabKeys(state.tabs) !== tabKeys(previous.tabs)) {

@@ -14,12 +14,13 @@ import { createNodeAction, createViewAction } from '@/action-port/person-actions
 import type { Translate } from '@/i18n/translate';
 import { chosenLaunch, EMPTY_DOCUMENT, launchViews, worktreeRunKey, type LaunchView } from '@/launches/model';
 import { originOf } from '@/launches/page-launch';
-import { useLaunches, type LaunchOwner } from '@/launches/state';
+import { useLaunches, type LaunchAsk, type LaunchOwner } from '@/launches/state';
 import { revealNode } from '@/project/views';
 import { hasActiveCanvas, shownViewIds, useDocument } from '@/state/document';
 import { endpointKey } from '@/state/keys';
 import { launchApprovalPromptId } from '@/state/launch-approvals';
-import { defaultProjectStore } from '@/state/project';
+import { placeOf, placesOnPage, workInProject } from '@/state/places';
+import { useProject, type ProjectState } from '@/state/project';
 import { toastFailure, useToasts } from '@/state/toasts';
 import { useUi } from '@/state/ui';
 import { nodesOfView } from '@/state/view-nodes';
@@ -33,8 +34,8 @@ interface Target {
     key: string;
 }
 
-/* Launches belong to the project on screen, on the machine it came from. One that names its owner acts
-   only while that project is the one on screen, and does nothing once a person switched away. */
+/* Launches belong to the project in front, on the machine it came from. One that names its owner acts
+   only while that project is on screen, and does nothing once a person switched away. */
 export function launchTarget(onScreen: LaunchOwner | null, owner?: LaunchOwner): Target | null {
     if (onScreen === null) {
         return null;
@@ -45,13 +46,35 @@ export function launchTarget(onScreen: LaunchOwner | null, owner?: LaunchOwner):
     return { ...onScreen, key: endpointKey(onScreen.endpointId, onScreen.projectId) };
 }
 
-export function projectOnScreen(): LaunchOwner | null {
-    const { current, currentEndpointId } = defaultProjectStore.getState();
+function ownerOf({ current, currentEndpointId }: Pick<ProjectState, 'current' | 'currentEndpointId'>): LaunchOwner | null {
     return current === null || currentEndpointId === null ? null : { endpointId: currentEndpointId, projectId: current.projectId };
 }
 
+/* The project in front, whose launches the chip, the panel and the keys are about. */
+export function projectOnScreen(): LaunchOwner | null {
+    return ownerOf(useProject.getState());
+}
+
+/* Every project on this page: on a main canvas more than one is on screen. */
+export function projectsOnScreen(): LaunchOwner[] {
+    return placesOnPage().flatMap(({ project }) => ownerOf(project.getState()) ?? []);
+}
+
+export function isOnScreen({ endpointId, projectId }: LaunchOwner): boolean {
+    return projectsOnScreen().some((open) => open.endpointId === endpointId && open.projectId === projectId);
+}
+
 function target(owner?: LaunchOwner): Target | null {
-    return launchTarget(projectOnScreen(), owner);
+    return launchTarget(owner !== undefined && isOnScreen(owner) ? owner : projectOnScreen(), owner);
+}
+
+/* The panel and the questions show the launches of the project in front, so one of another project on screen comes to the front first. */
+function bringForward({ projectId }: LaunchOwner): void {
+    const place = placeOf(projectId);
+
+    if (projectOnScreen()?.projectId !== projectId && place !== null) {
+        workInProject(place);
+    }
 }
 
 function linkedTarget(owner?: LaunchOwner): (Target & { link: NonNullable<ReturnType<typeof transportFor>> }) | null {
@@ -75,12 +98,14 @@ interface StartOptions {
     owner?: LaunchOwner;
 }
 
-/* Whether a canvas of the project stands in this window, whose prompt stack shows the project's cards. */
+/* Whether a canvas stands in this window, whose prompt stack shows the project's cards. On a main canvas one stack has those of all its projects. */
 function promptStackShown(): boolean {
-    const state = useDocument.getState();
-    const shown = state.maximized !== null ? [state.maximized] : shownViewIds(state);
+    return placesOnPage().some(({ document }) => {
+        const state = document.getState();
+        const shown = state.maximized !== null ? [state.maximized] : shownViewIds(state);
 
-    return state.views.some((view) => shown.includes(view.id) && isCanvasView(view));
+        return state.views.some((view) => shown.includes(view.id) && isCanvasView(view));
+    });
 }
 
 /*
@@ -118,7 +143,10 @@ export function followStart(
         return;
     }
 
-    const { setAsk } = useLaunches.getState();
+    const setAsk = (ask: LaunchAsk): void => {
+        bringForward(owner);
+        useLaunches.getState().setAsk(ask);
+    };
 
     if (result.outcome === 'busy' && result.busy !== undefined) {
         // Stopping the holder sends the start again, with the yes a machine before the cards needs once more.
@@ -147,7 +175,8 @@ export async function startLaunch(launchId: string, options: StartOptions = {}):
         return false;
     }
     // The chip shows the launch a person used last.
-    chooseLaunch(launchId);
+    useUi.getState().chooseLaunch(at.key, launchId);
+    useLaunches.getState().showRun(at.key, null);
     const restart = options.restart === true;
     const payload = { projectId: at.projectId, launchId, approve: options.approve, replace: options.replace };
     try {
@@ -320,6 +349,9 @@ export function stopChosenLaunch(): void {
 export function showLaunchOutput(launchId?: string, owner?: LaunchOwner, worktree?: string): void {
     if (owner !== undefined && target(owner) === null) {
         return;
+    }
+    if (owner !== undefined) {
+        bringForward(owner);
     }
     if (launchId !== undefined) {
         chooseLaunch(launchId, worktree);

@@ -1,8 +1,10 @@
 import { isCanvasView, isChatHostView, isDesignView, isSessionView, type ProjectNode, type ProjectView, type SplitLayout } from '@ruimte/contracts';
 import { intersects, isMeasured, visibleRect, type Camera, type Rect } from '@/canvas-model/math';
-import { liveCanvas, maximizedNodeOf, type CanvasNode, type CanvasState } from '@/state/canvas';
+import { maximizedNodeOf, type CanvasNode, type CanvasState } from '@/state/canvas';
 import { activeDesignChat, placeOfView, shownChatOfNode, useDesignChat } from '@/state/design-chat';
-import { shownViewIds, useDocument, type Plane } from '@/state/document';
+import { shownViewIds, type Plane } from '@/state/document';
+import { placesOnPage } from '@/state/places';
+import type { WorkspaceStores } from '@/state/workspace-stores';
 
 /*
  * What a person has in front of them, as one answer the marks, the counters and the notifications
@@ -155,21 +157,26 @@ export function chatsInSight(workspace: SightWorkspace, { planWidth }: { planWid
     return chats;
 }
 
-export function liveSight(): SightWorkspace {
-    const { views, layout, plane } = useDocument.getState();
+function sightIn({ document, canvases }: WorkspaceStores): SightWorkspace {
+    const { views, layout, plane } = document.getState();
     return {
         views,
         layout,
         plane,
         canvasOf: (viewId) => {
-            const canvas = liveCanvas(viewId);
-            return canvas === null ? null : sightOf(canvas);
+            const canvas = canvases.peek(viewId)?.getState();
+            return canvas === undefined ? null : sightOf(canvas);
         }
     };
 }
 
+/* Of every project on this page: the canvases of a main canvas are in sight together, whichever has the focus. */
 export function nodesInSight(): string[][] {
-    return nodesInSightOf(liveSight());
+    return placesOnPage().flatMap((stores) => nodesInSightOf(sightIn(stores)));
+}
+
+export function chatsInSightNow(options: { planWidth: number }): Set<string> {
+    return new Set(placesOnPage().flatMap((stores) => [...chatsInSight(sightIn(stores), options)]));
 }
 
 /*

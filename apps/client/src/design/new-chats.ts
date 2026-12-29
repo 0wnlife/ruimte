@@ -1,7 +1,7 @@
 import type { DesignPlace } from '@ruimte/contracts';
 import { activeDesignChat, useDesignChat } from '@/state/design-chat';
 import { liveDesignPlacesNow } from '@/state/design-places';
-import { chatsInSight, liveSight } from '@/state/in-sight';
+import { chatsInSightNow } from '@/state/in-sight';
 import { subscribeViewNodes } from '@/state/view-nodes';
 
 /*
@@ -26,7 +26,7 @@ export function startNewDesignChats(): () => void {
             }
 
             const { picked, pick } = useDesignChat.getState();
-            const inSight = chatsInSight(liveSight(), { planWidth: 0 });
+            const inSight = chatsInSightNow({ planWidth: 0 });
             const shown = design.chats.some((chat) => inSight.has(chat.id));
             pick(design.id, shown ? activeDesignChat(earlier, picked) : added.at(-1)!.id);
         }

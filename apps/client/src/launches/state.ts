@@ -18,7 +18,7 @@ export interface LaunchOwner {
 }
 
 /* A start that came back with a question for the person who asked. */
-type LaunchAsk =
+export type LaunchAsk =
     | { kind: 'held'; owner: LaunchOwner; launchId: string; restart: boolean; held: LaunchHeld[]; replace: boolean }
     /* A card the machine raised that no prompt stack in this window shows; `held` is what the start said, until the card itself arrives. */
     | { kind: 'card'; owner: LaunchOwner; launchId: string; requestId: string; held: LaunchHeld[] }

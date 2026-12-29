@@ -1,9 +1,13 @@
 import { afterEach, beforeEach, expect, test } from 'bun:test';
-import { projectSidebarViews, type MainCanvas, type ProjectCanvasView, type ProjectNode, type ProjectSummary } from '@ruimte/contracts';
+import { deviceReferenceOf, projectSidebarViews, type MainCanvas, type ProjectCanvasView, type ProjectNode, type ProjectSummary } from '@ruimte/contracts';
 import { act } from 'react';
 import { perform } from '@/action-port/perform';
 import { createViewAction } from '@/action-port/person-actions';
 import { foldList } from '@/clients/project/list';
+import { followStart, startLaunch } from '@/launches/actions';
+import { useLaunches } from '@/launches/state';
+import { createOnCanvas } from '@/project/on-canvas';
+import { nodesInSight } from '@/state/in-sight';
 import { useProject } from '@/state/project';
 import { useSettings } from '@/state/settings';
 import { writePathsDrag } from '@/surface/canvas/drop';
@@ -11,6 +15,7 @@ import { projectClient } from '@/workspace/connections';
 import { menuItem, openCanvasPage, openContextMenu, type CanvasPage } from '../../testing/canvas-page';
 import { clickOn, openSubmenu, until } from '../../testing/dom';
 import { button, buttonWithText } from '../../testing/dom-helpers';
+import { FAKE_SIMULATOR } from '../../testing/fake-devices';
 import { FakeMachine } from '../../testing/fake-machine';
 import { FAKE_PROJECT } from '../../testing/fake-workspace';
 import { keepMainCanvases, type KeptMainCanvases } from '../../testing/main-canvases';
@@ -272,4 +277,43 @@ test('a canvas of another project dragged from the sidebar combines with the one
     await until(() => node('api-note') !== null);
 
     expect(membersKept()).toEqual([[`${FAKE_PROJECT.projectId}/main`, `${API.projectId}/main`]]);
+});
+
+test('a launch runs in the project of the canvas in use, and a question about one brings its project in front', async () => {
+    await open([BOTH]);
+    machine.answer('launch.start', () => ({ outcome: 'started' }) as never);
+    await showMainCanvas();
+    await until(() => node('api-note') !== null);
+    await press(node('api-note')!);
+    await act(async () => void (await startLaunch('dev')));
+    expect(machine.requests('launch.start').map(({ projectId }) => projectId)).toEqual([API.projectId]);
+
+    await press(node('shop-note')!);
+    expect(shownProject()).toBe(FAKE_PROJECT.projectId);
+
+    const owner = { endpointId: MACHINE, projectId: API.projectId };
+    const busy = { port: 3000, projectId: API.projectId, launchId: 'web' };
+    await act(async () => followStart(owner, 'dev', { restart: false, replace: false, approve: false, cards: true }, { outcome: 'busy', busy } as never));
+    expect(shownProject()).toBe(API.projectId);
+    expect(useLaunches.getState().ask).toMatchObject({ kind: 'busy', owner });
+});
+
+test('the nodes of every project on the main canvas are in sight', async () => {
+    await open([BOTH]);
+    await showMainCanvas();
+    await until(() => node('api-note') !== null);
+
+    expect(nodesInSight().flat().sort()).toEqual(['api-note', 'shop-note']);
+});
+
+test('a device made for a canvas of another project goes on it, and the main canvas stays', async () => {
+    await open([BOTH]);
+    await showMainCanvas();
+    await until(() => node('api-note') !== null);
+    await press(node('api-note')!);
+    await act(async () => void (await createOnCanvas(() => createViewAction('device', { device: deviceReferenceOf(FAKE_SIMULATOR) }))));
+    await until(() => nodesBeside('api-note').length === 2);
+
+    expect(node('shop-note')).not.toBeNull();
+    expect(machine.requests('project.open').filter(({ projectId }) => projectId === API.projectId)).toHaveLength(1);
 });
