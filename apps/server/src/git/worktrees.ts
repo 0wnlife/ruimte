@@ -7,7 +7,7 @@ import type { GitRepo, GitReposResult, UncopiedFile, Worktree, WorktreeWork } fr
 import { homeFolder } from '@ruimte/service/home';
 import { ClientSinks } from '../client-sinks.ts';
 import { isHidden, orAbsent } from '../disk/fs-error.ts';
-import { storedKey, storedPlace } from '../disk/fs-place.ts';
+import { storedKey } from '../disk/fs-place.ts';
 import type { PlaceKey } from '../disk/place-key.ts';
 import { errorText } from '../error-text.ts';
 import type { SessionSink } from '../wire.ts';
@@ -18,7 +18,7 @@ import { currentGit, gitCacheKey, gitInside, gitPath, gitPaths, gitReaches, gitW
 import type { NewWorktree } from './ignored-copies.ts';
 import { localBranch, parseWorktreeList, withOperationBranches, type Listed } from './refs.ts';
 import { cachedRepos } from './repo-cache.ts';
-import { makeRepoFolder, repoFileExists, worktreeFolderMode, writeRepoText } from './repo-files.ts';
+import { makeRepoFolder, repoFileExists, worktreeFolderMode } from './repo-files.ts';
 import { GitError, READ_ONLY_GIT, git, gitOrThrow as run, runGit, toplevel, verifyRev } from './run.ts';
 import { parsePorcelain, resolveBase } from './status.ts';
 import type { WorktreeAgent, WorktreeAgents } from './worktree-merge.ts';
@@ -191,8 +191,15 @@ export interface ForeignWork {
     untrust(path: string, branch: string): Promise<void>;
 }
 
-// The worktrees of a folder an environment shares without the machine's worktree folder. Not under `.ruimte`, whose files no file request writes.
-const WORKTREES_IN_FOLDER = '.worktrees';
+/* The worktrees of a project whose git runs inside an environment that does not show the machine's worktree folder: they exist only there. */
+export interface WorktreesInside {
+    /* The folder inside for the worktrees of each repository or folder of a project that has one. */
+    rootsOf(project: PlaceKey): readonly { repository: string; root: string }[];
+    /* Hears the worktrees git lists for a repository there, wherever a person made them, so their files are reached. */
+    listed(project: PlaceKey, repository: string, worktrees: readonly string[]): Promise<void>;
+}
+
+const NONE_INSIDE: WorktreesInside = { rootsOf: () => [], listed: async () => undefined };
 
 /*
  * Worktrees of a repository, kept outside it so the repository itself stays clean:
@@ -200,6 +207,7 @@ const WORKTREES_IN_FOLDER = '.worktrees';
  * The worktree folder is that same folder until a person on the machine picks another, which only new worktrees follow.
  * A repository inside an environment (the executor in effect, `run.ts`) keeps its worktrees inside too
  * (`insideWorktreeFolder`), while its register stays on the machine, keyed by the environment and the path.
+ * So does one of the machine whose git runs in an environment that does not show the worktree folder (`roomFor`).
  * Git is the truth about which worktrees exist; the register adds where each was made from and for
  * which node. Nothing in here removes a worktree that holds work unless it is told to with force.
  */
@@ -209,10 +217,6 @@ export class Worktrees {
     private readonly checkoutRoot: () => string | null;
     private readonly agents: WorktreeAgents;
     private readonly foreign: ForeignWork | undefined;
-    // Per environment (`storedPlace`) and repository, where its worktrees go: as decided once for that folder.
-    private besideRoot: (environment: PlaceKey, main: string) => string | null = () => null;
-    // The projects that live in an environment (`storedPlace`), which every one of them is told of its worktrees by.
-    private projectsIn: (environment: PlaceKey) => readonly string[] = () => [];
     private readonly now: () => number;
     private readonly listRepos: (folder: string) => Promise<GitReposResult>;
     readonly sets: WorktreeSetRegister;
@@ -220,6 +224,7 @@ export class Worktrees {
     private readonly removed = new Set<(path: string) => void>();
     private copyFiles: (worktree: NewWorktree) => Promise<UncopiedFile[]> = async () => [];
     private choosePort: ChoosePort = async () => null;
+    private inside = NONE_INSIDE;
     // One removal at a time per repository, so two clients never inspect the same worktree against each other's half-done work.
     private readonly locks = new KeyedSerializer();
     // One per repository, since a register only makes the writes of its own instance wait for each other.
@@ -246,53 +251,50 @@ export class Worktrees {
         this.now = now;
     }
 
-    /* Where the worktrees of a repository inside an environment go (`InsideWorktreeRoots`). */
-    rootsBeside(rootOf: (environment: PlaceKey, main: string) => string | null): void {
-        this.besideRoot = rootOf;
-    }
-
-    provideProjects(projectsIn: (environment: PlaceKey) => readonly string[]): void {
-        this.projectsIn = projectsIn;
-    }
-
     /*
      * The folder the worktrees made here lie under: the machine's worktree folder, or inside an environment the
      * one for this repository. `main` is needed only inside, where every repository has its own.
      */
     checkoutFolder(main?: string): string {
-        const environment = storedPlace(currentGit().fs.place);
-
-        if (environment === null) {
+        if (!gitInside()) {
             return this.checkoutRoot() ?? this.root;
         }
         if (main === undefined) {
             throw new GitError('git-failed', 'Inside an environment every repository has a worktree folder of its own.');
         }
 
-        return this.besideRoot(environment, main) ?? insideWorktreeFolder(main);
+        return insideWorktreeFolder(main);
     }
 
     /*
-     * The folder a new worktree or worktree set of a folder goes in, made when it was not there. Git that runs inside an
-     * environment for a folder of the machine sees only what is shared with it, so without the machine's worktree folder
-     * among that they go in the folder itself, out of sight of its git.
+     * The folder a new worktree or worktree set of a folder goes in, made when it was not there: the one place that decides
+     * it. Git that runs inside an environment for a folder of the machine sees only what is shared with it, so without the
+     * machine's worktree folder among that they exist only inside, beside the folder there and never in it.
      */
     async roomFor(folder: string): Promise<string> {
         const own = this.checkoutFolder(folder);
+        // Inside an instance the folder is the one of this repository already.
+        const room = !gitReaches(own) ? this.roomInside(folder) : gitInside() ? own : join(own, folderKey(folder));
 
-        if (gitReaches(own)) {
-            // Inside an instance the folder is the one of this repository already.
-            const room = gitInside() ? own : join(own, folderKey(folder));
-            await makeRepoFolder(room, worktreeFolderMode());
-
-            return room;
-        }
-
-        const room = join(folder, WORKTREES_IN_FOLDER);
         await makeRepoFolder(room, worktreeFolderMode());
-        await writeRepoText(join(room, '.gitignore'), '*\n');
 
         return room;
+    }
+
+    /* The folder that exists only inside for a folder: its own, or one named after it in that of the nearest folder around it. */
+    private roomInside(folder: string): string {
+        const { place } = currentGit().fs;
+        const known = place.kind === 'mounted' ? this.inside.rootsOf(place.id) : [];
+        // Beside a folder of a repository is still in that repository.
+        const [nearest] = known
+            .filter(({ repository, root }) => gitWithin(repository, folder) && !known.some((other) => gitWithin(other.repository, root)))
+            .sort((left, right) => right.repository.length - left.repository.length);
+
+        if (nearest === undefined) {
+            throw new GitError('git-failed', `There is no folder inside the environment for the worktrees of ${folder}.`);
+        }
+
+        return nearest.repository === folder ? nearest.root : gitPaths().join(nearest.root, folderKey(folder));
     }
 
     subscribe(clientId: string, sink: SessionSink): () => void {
@@ -312,6 +314,11 @@ export class Worktrees {
     /* Says what puts the ignored files a person chose into every worktree made from here on. */
     provideFiles(copy: (worktree: NewWorktree) => Promise<UncopiedFile[]>): void {
         this.copyFiles = copy;
+    }
+
+    /* Says where the worktrees are that exist only inside an environment. */
+    provideInside(inside: WorktreesInside): void {
+        this.inside = inside;
     }
 
     /* Says what chooses the port of every worktree made from here on. */
@@ -921,6 +928,16 @@ export class Worktrees {
             await trustGitFolder(currentGit().fs, main);
         }
 
+        const { place } = currentGit().fs;
+
+        if (place.kind === 'mounted' && main !== undefined) {
+            await this.inside.listed(
+                place.id,
+                main,
+                entries.filter((entry) => !entry.prunable).map((entry) => entry.path)
+            );
+        }
+
         return await withOperationBranches(entries);
     }
 
@@ -1071,14 +1088,8 @@ export class Worktrees {
         return this.locks.run(gitCacheKey(main), work);
     }
 
-    /* Tells every client. Inside an environment once per project that lives there, since the path alone is one of the machine. */
     announce(main: string): void {
-        const environment = storedPlace(currentGit().fs.place);
-        const named = environment === null ? [{}] : this.projectsIn(environment).map((projectId) => ({ projectId }));
-
-        for (const project of named) {
-            this.sinks.emit({ event: 'git.worktrees', payload: { repo: main, ...project } });
-        }
+        this.sinks.emit({ event: 'git.worktrees', payload: { repo: main } });
     }
 }
 

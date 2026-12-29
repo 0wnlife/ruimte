@@ -8,19 +8,19 @@ import { repositoryRoot } from '../git/run.ts';
 import { FakeProjectFs, type FakeSpawn } from '../testing/fake-project-fs.ts';
 import { answer, scriptedGit } from '../testing/scripted-git.ts';
 import { MountedFs } from './mounted-fs.ts';
+import { PathMap } from './path-map.ts';
 
 // Paths of a machine that is not Windows; what a name with a backslash does there is `boot.test.ts`'s.
 describe.skipIf(process.platform === 'win32')('a folder of the machine reached from inside', () => {
     function mounted(spawn?: FakeSpawn): { inside: FakeProjectFs; fs: MountedFs } {
         const inside = new FakeProjectFs({ spawn }).seed({ '/workspace/app/src/a.ts': 'a', '/workspace/app/.git/HEAD': 'ref' });
         const fs = new MountedFs(inside, {
-            id: projectKey('p1'),
             life: 1,
             title: 'Dev container',
-            mounts: [
+            paths: new PathMap(projectKey('p1'), [
                 { host: '/home/dev/code', inside: '/workspace' },
                 { host: '/home/dev/trees', inside: '/trees' }
-            ]
+            ])
         });
 
         return { inside, fs };

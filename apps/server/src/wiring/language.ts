@@ -4,10 +4,10 @@ import { bestEffort } from '../best-effort.ts';
 import type { SqlAnalysis } from '../database/sql-analysis.ts';
 import type { MachineHome } from '../disk/machine-home.ts';
 import { projectKey } from '../disk/place-key.ts';
+import { readyFs } from '../disk/project-fs.ts';
 import type { SharedWatch } from '../disk/shared-watch.ts';
 import { EditorAssistModel } from '../editor-assist/model.ts';
 import type { Environments } from '../environments/environments.ts';
-import { locationKey } from '../environments/location.ts';
 import { LanguageHost } from '../language/host.ts';
 import { environmentLanguage } from '../language/inside-exec.ts';
 import type { InsideHome } from '../language/inside.ts';
@@ -19,7 +19,6 @@ import { CommitOrigins } from '../provenance/commit-origins.ts';
 import { ProvenanceService } from '../provenance/provenance-service.ts';
 import type { AgentsBundle } from './agents.ts';
 import type { GitBundle } from './git.ts';
-import { projectGitOf } from './inside-places.ts';
 import type { ProvidersBundle } from './providers.ts';
 import type { DaemonSeams } from './seams.ts';
 
@@ -38,26 +37,20 @@ interface LanguageInput {
     machineHome: MachineHome;
     watches: SharedWatch;
     projects: ProjectStore;
-    environments: Pick<Environments, 'place' | 'processIn' | 'ready' | 'work' | 'linkOf' | 'onInsideGrew' | 'projectsChanged'>;
     sqlAnalysis: SqlAnalysis;
     agents: AgentsBundle;
     providers: ProvidersBundle;
     lineage: Pick<AgentLineageStore, 'madeBy'>;
     seams: Pick<DaemonSeams, 'clock' | 'language' | 'git'>;
-    git: Pick<GitBundle, 'worktrees' | 'placed' | 'merges'>;
+    git: Pick<GitBundle, 'worktrees' | 'placed' | 'checkouts' | 'merges'>;
+    environments: Pick<Environments, 'place' | 'processIn' | 'ready' | 'work' | 'linkOf' | 'onInsideGrew'>;
 }
 
-/* Where the servers of a project run: the instance it lives in, the environment its folder is linked to, or null for this machine. */
-function languageHomeOf(projects: Pick<ProjectStore, 'locationOf'>, environments: Pick<Environments, 'linkOf'>, projectId: string): InsideHome | null {
-    const location = projects.locationOf(projectId);
-
-    if (location !== null) {
-        return { key: locationKey(location), environment: location.environment, title: location.title, files: 'instance' };
-    }
-
+/* Where the servers of a project run: the environment it is linked to, or null for this machine. */
+function languageHomeOf(environments: Pick<Environments, 'linkOf'>, projectId: string): InsideHome | null {
     const link = environments.linkOf(projectId);
 
-    return link === null ? null : { key: projectKey(projectId), ...link, files: 'machine' };
+    return link === null ? null : { key: projectKey(projectId), ...link };
 }
 
 export async function wireLanguage({
@@ -66,13 +59,13 @@ export async function wireLanguage({
     machineHome,
     watches,
     projects,
-    environments,
     sqlAnalysis,
     agents,
     providers,
     lineage,
     seams,
-    git
+    git,
+    environments
 }: LanguageInput): Promise<LanguageBundle> {
     const host = new LanguageHost({
         root: join(home, 'language-servers'),
@@ -85,17 +78,15 @@ export async function wireLanguage({
         // A compiled daemon ignores local sources and installs the pinned native releases.
         native: new NativePolicy({ checkouts: { 'php-native': phpLanguageServerCheckout(compiled), 'sql-native': sqlLanguageServerCheckout(compiled) } }),
         sqlSettings: (projectId) => sqlAnalysis.settingsOf(projectId),
-        untrusted: (path) => agents.untrusted.inFolder(path, null),
+        untrusted: (path) => agents.untrusted.inFolder(path),
         agentWorktrees: (folder) => git.worktrees.agentWorktrees(folder),
-        // A project that lives inside an environment or is linked to one runs its servers there, found on its PATH.
         inside: environmentLanguage({
             place: (start) => environments.place(start),
             processIn: (placement, id) => environments.processIn(placement, id),
-            homeOf: (projectId) => languageHomeOf(projects, environments, projectId),
-            fsOf: (projectId) => projects.workFsOf(projectId),
+            homeOf: (projectId) => languageHomeOf(environments, projectId),
+            fsOf: (projectId) => readyFs(environments.work.now(projectId)),
             settled: (projectId) => environments.work.of(projectId),
             agentWorktrees: (folder) => git.placed.worktrees.agentWorktrees(folder),
-            untrusted: agents.untrusted,
             spawn: spawnLanguageProcess,
             onChange: (listener) => {
                 const stops = [environments.ready.onReadyChange(listener), environments.work.onMove(listener)];
@@ -105,8 +96,6 @@ export async function wireLanguage({
         })
     });
     await host.load();
-    // Here, where the projects are wired, since the environments are built before them and ask them for their folders.
-    projects.onProjectsChanged(() => environments.projectsChanged());
     environments.onInsideGrew(() => void bestEffort('Stopping the language servers of a folder an environment shows', host.stopRefused()));
     const editorAssist = new EditorAssistModel({ home, registry: providers.providers, accounts: providers.accounts });
     const provenance = new ProvenanceService({
@@ -114,7 +103,6 @@ export async function wireLanguage({
         repositoryOf: seams.git.repositoryOf,
         locate: (chatId) => projects.index.locate(chatId),
         folderOf: (projectId) => projects.index.folderOf(projectId),
-        gitOf: (projectId) => projectGitOf(projects, projectId),
         projectIds: () => projects.index.projectIds(),
         holders: (projectId) => projects.holdersOf(projectId),
         chat: (chatId) => provenanceChat(agents.chats, chatId)
@@ -123,7 +111,7 @@ export async function wireLanguage({
     const origins = new CommitOrigins({
         home,
         now: () => seams.clock.now(),
-        checkoutOf: (folder) => git.placed.checkouts.checkoutOf(folder),
+        checkoutOf: (folder) => git.checkouts.checkoutOf(folder),
         chat: (chatId) => provenanceChat(agents.chats, chatId),
         writersOf: (root, files) => provenance.writersOf(root, files),
         about: async (chatId) => {
@@ -142,7 +130,7 @@ export async function wireLanguage({
                 ...(openedBy ? { openedBy } : {})
             };
         },
-        projectOf: (chatId) => projects.index.locate(chatId)?.projectId ?? null,
+        locate: (chatId) => projects.index.locate(chatId),
         holders: (projectId) => projects.holdersOf(projectId)
     });
     agents.chats.observe((event) => origins.consume(event));

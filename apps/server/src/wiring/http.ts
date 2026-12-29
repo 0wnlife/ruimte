@@ -56,7 +56,6 @@ import type { ArtifactsBundle } from './artifacts.ts';
 import type { ClientsBundle } from './clients.ts';
 import type { DevicesBundle } from './devices.ts';
 import type { EnvironmentsBundle } from './environments.ts';
-import { wireInsidePlaces } from './inside-places.ts';
 import type { MachineBundle } from './machine.ts';
 import type { NetworkBundle } from './network.ts';
 import type { PowerBundle } from './power.ts';
@@ -85,7 +84,6 @@ export interface HttpInput {
     agents: AgentsBundle;
     providers: ProviderRegistry;
     projects: ProjectsBundle;
-    environments: EnvironmentsBundle;
     devices: DevicesBundle;
     processes: ProcessesBundle;
     power: PowerBundle;
@@ -97,6 +95,7 @@ export interface HttpInput {
     voice: VoiceBundle;
     artifacts: ArtifactsBundle;
     extensions: ExtensionHost;
+    environments: EnvironmentsBundle;
 }
 
 /* Every HTTP route and the upgrade, before the cross-origin headers the desktop app's page needs. */
@@ -107,7 +106,7 @@ function daemonRoutes(input: HttpInput): Route<SocketData>[] {
     const { identity, auth, handshake, access, machineHome } = machine;
     const { sessions, chatManager, context } = agents;
     const { brokerSwitch } = network;
-    const insidePlaces = wireInsidePlaces(input.environments.environments, projects.store);
+    const inside = input.environments.inside;
     // What a route only the local secret reaches answers before it does anything: null to go on.
     const refuseUnlessOwner = async (request: Request, remote: string, method: 'GET' | 'POST'): Promise<Response | null> => {
         if (request.method !== method) {
@@ -268,7 +267,7 @@ function daemonRoutes(input: HttpInput): Route<SocketData>[] {
             handle: ({ request, url, remote }) => handleAttachmentRequest(request, url, remote, access, (chatId, id) => chatManager.findAttachment(chatId, id))
         },
         { below: PROJECTS_PATH, handle: ({ request, url, remote }) => handleProjectRequest(request, url, remote, access, projects.store) },
-        { exact: [FS_FILE_PATH], handle: ({ request, url, remote }) => handleFsFileRequest(request, url, remote, access, machineHome, insidePlaces) },
+        { exact: [FS_FILE_PATH], handle: ({ request, url, remote }) => handleFsFileRequest(request, url, remote, access, machineHome, inside) },
         {
             below: LIVE_STREAM_PATH,
             handle: ({ request, url, remote, server }) => {

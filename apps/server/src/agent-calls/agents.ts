@@ -3,13 +3,11 @@ import { narrowerMode } from '@adecore/agents/providers';
 import { MAX_CHAT_PROMPT_LENGTH, MAX_PROMPT_LENGTH } from '@ruimte/actions';
 import { AgentKindSchema, type AgentKind, type RuntimeMode } from '@ruimte/contracts';
 import { z } from 'zod';
-import type { ProjectFs } from '../disk/project-fs.ts';
 import { escapeRegExp } from '../escape-reg-exp.ts';
 import { DEFAULT_RUNTIME_MODE } from '../providers/launch.ts';
 import { shippedProviders, tableKinds } from '../providers/table.ts';
 import type { AgentStartHost, AgentHost, AgentCall } from './host.ts';
 import { readPromptFile } from './project-paths.ts';
-import { checkoutPathsOf } from './project-place.ts';
 
 /* The CLIs the daemon ships with, in menu order; an agent a person installed from the ACP registry comes on top. */
 export const AGENT_KINDS = tableKinds();
@@ -187,22 +185,15 @@ export function requireInstalled(starts: Pick<AgentStartHost, 'provider'>, insta
 
 /*
  * The first prompt, from whichever field carried it. `onLine` is a prompt that has to fit the line a CLI
- * is started with, or the wire to another machine, which takes no more. A prompt
- * file is judged and read on the file system of `place`.
+ * is started with, or the wire to another machine, which takes no more.
  */
-export async function startPrompt(
-    prompt: string | null,
-    promptFile: string | null,
-    host: AgentHost,
-    place: { projectId: string; folder: string; fs: ProjectFs },
-    onLine: boolean
-): Promise<string | null> {
+export async function startPrompt(prompt: string | null, promptFile: string | null, host: AgentHost, folder: string, onLine: boolean): Promise<string | null> {
     if (prompt !== null && promptFile !== null) {
         throw new ToolRefusal('prompt-twice', 'prompt and promptFile both say what to start on; give one of them');
     }
     let text = prompt;
     if (promptFile !== null) {
-        text = await readPromptFile(place.folder, promptFile, checkoutPathsOf(host, place.projectId), place.fs);
+        text = await readPromptFile(folder, promptFile, (path) => host.checkouts.paths(path));
     }
     if (text === null) {
         return null;

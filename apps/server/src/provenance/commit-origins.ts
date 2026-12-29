@@ -1,13 +1,11 @@
+import { join } from 'node:path';
 import type { AgentEvent } from '@adecore/agents/host';
 import { type AgentKind, type ChatToolItem, type ChatTurnItem, PROVENANCE_LIMITS, type ProvenanceCommit, type ProvenanceCommitChat } from '@ruimte/contracts';
 import { ClientSinks } from '../client-sinks.ts';
-import { storedKey } from '../disk/fs-place.ts';
-import { pathsOf } from '../disk/paths.ts';
 import { realOfNearest } from '../disk/real-path.ts';
 import { errorText } from '../error-text.ts';
-import { currentGit, gitPaths } from '../git/executor.ts';
-import { inFolder } from '../git/folder-place.ts';
-import { verifyRev } from '../git/run.ts';
+import { namedInside } from '../fs/inside-lookup.ts';
+import { verifyRev } from '../git/machine.ts';
 import type { MergedWorktree, MergeNotes } from '../git/worktree-merge.ts';
 import { mapLimited } from '../map-limited.ts';
 import type { SessionSink } from '../wire.ts';
@@ -33,7 +31,7 @@ interface AboutChat {
 
 interface CommitOriginsOptions {
     home: string;
-    /* The checkout a folder is in and the main checkout of its repository, where git runs in this call; null outside a repository. */
+    /* The checkout a folder is in and the main checkout of its repository; null outside a repository. */
     checkoutOf(folder: string): Promise<Checkout | null>;
     /* What a chat that runs says about its turns; null for one that is not loaded. */
     chat(chatId: string): ProvenanceChat | null;
@@ -41,7 +39,8 @@ interface CommitOriginsOptions {
     writersOf(root: string, files: readonly string[]): Promise<Map<string, FileWriter[]> | null>;
     /* Null for a node that is no chat, and for a chat this machine no longer has. */
     about(chatId: string): Promise<AboutChat | null>;
-    projectOf(chatId: string): string | null;
+    /* The project a chat belongs to and the folder it is in; null for a chat no project places. */
+    locate(chatId: string): { projectId: string; folder: string } | null;
     holders(projectId: string): string[];
     now: () => number;
 }
@@ -56,8 +55,7 @@ export interface CommitDraft extends Checkout {
 
 /*
  * Notes which chat a commit came from: a commit of the git panel, the merge of a worktree and a turn in which HEAD moved.
- * It only notes. A failure is logged, and the commit or the merge it stood beside goes on. Whoever calls it sets where git
- * runs (`onGit`); a turn names only the folder of its chat, and heads are read only for a chat in a folder of the machine.
+ * It only notes. A failure is logged, and the commit or the merge it stood beside goes on.
  */
 export class CommitOrigins implements MergeNotes {
     private readonly register: CommitRegister;
@@ -66,7 +64,7 @@ export class CommitOrigins implements MergeNotes {
     private readonly pending = new Set<Promise<unknown>>();
     /* The files the tools of an open turn wrote, with the moment of the first write. */
     private readonly written = new Map<string, Map<string, number>>();
-    /* The merges that wait for a person, by the checkout they wait in (`waitingKey`). */
+    /* The merges that wait for a person, by the checkout they wait in. */
     private readonly waiting = new Map<string, MergedWorktree>();
 
     constructor(options: CommitOriginsOptions) {
@@ -203,7 +201,7 @@ export class CommitOrigins implements MergeNotes {
     waits(merge: MergedWorktree): void {
         // A squash leaves nothing in the commit that says it is the one that waited.
         if (merge.strategy === 'merge') {
-            this.waiting.set(waitingKey(merge.cwd), merge);
+            this.waiting.set(merge.cwd, merge);
         }
     }
 
@@ -211,13 +209,13 @@ export class CommitOrigins implements MergeNotes {
     async resumed(cwd: string): Promise<boolean> {
         try {
             const root = (await this.options.checkoutOf(cwd))?.root;
-            const merge = root === undefined ? undefined : this.waiting.get(waitingKey(root));
+            const merge = root === undefined ? undefined : this.waiting.get(root);
 
             if (merge === undefined || !(await this.merged(merge))) {
                 return false;
             }
 
-            this.waiting.delete(waitingKey(merge.cwd));
+            this.waiting.delete(merge.cwd);
 
             return true;
         } catch (e) {
@@ -268,7 +266,7 @@ export class CommitOrigins implements MergeNotes {
 
     private toolItem(chatId: string, turnId: string, item: ChatToolItem): void {
         const chat = this.options.chat(chatId);
-        const writes = chat === null ? [] : toolWrites(item, chat.cwd, pathsOf(chat.cwd));
+        const writes = chat === null ? [] : toolWrites(item, chat.cwd);
 
         if (writes.length === 0) {
             return;
@@ -279,9 +277,16 @@ export class CommitOrigins implements MergeNotes {
 
         this.written.set(key, files);
 
+        const folder = this.options.locate(chatId)?.folder;
+
         for (const { path } of writes) {
-            if (!files.has(path)) {
-                files.set(path, this.options.now());
+            // An agent inside an environment names a file by its path there.
+            const named = folder === undefined ? null : namedInside(folder, path);
+
+            for (const name of named === null ? [path] : [path, named]) {
+                if (!files.has(name)) {
+                    files.set(name, this.options.now());
+                }
             }
         }
 
@@ -305,8 +310,7 @@ export class CommitOrigins implements MergeNotes {
         const turn = chat.turnNumberOf(item.id);
         const prompt = excerptOf(chat.promptOf(item.id));
         const facts = { turnId: item.id, ...(turn === null ? {} : { turn }), ...(prompt === '' ? {} : { prompt }) };
-        const heads = { before: item.checkpointHead, after, startedAt: item.createdAt };
-        const work = inFolder(chat.cwd, () => this.settle(chatId, chat.cwd, heads, files, facts)).catch((e: unknown) =>
+        const work = this.settle(chatId, chat.cwd, { before: item.checkpointHead, after, startedAt: item.createdAt }, files, facts).catch((e: unknown) =>
             this.fail(`the commits of a turn in ${chat.cwd}`, e)
         );
 
@@ -426,7 +430,7 @@ export class CommitOrigins implements MergeNotes {
 
         for (const [hash, origin] of changed) {
             for (const { chatId } of origin.chats) {
-                const projectId = this.options.projectOf(chatId);
+                const projectId = this.options.locate(chatId)?.projectId ?? null;
 
                 if (projectId !== null) {
                     projects.set(projectId, (projects.get(projectId) ?? new Set()).add(hash));
@@ -450,11 +454,6 @@ function turnKey(chatId: string, turnId: string): string {
     return `${chatId}\0${turnId}`;
 }
 
-/* The same path inside an environment is another checkout. */
-function waitingKey(checkout: string): string {
-    return storedKey(currentGit().fs.place, checkout);
-}
-
 function excerptOf(prompt: string | null): string {
     return (prompt ?? '').trim().slice(0, PROVENANCE_LIMITS.promptExcerpt);
 }
@@ -472,7 +471,7 @@ function twinOf(commit: HistoryCommit, left: readonly HistoryCommit[]): HistoryC
 async function wroteAll(root: string, hash: string, written: ReadonlyMap<string, number>, made: MadeCommit): Promise<boolean> {
     const files = await filesOfCommit(root, hash);
 
-    return files.length > 0 && files.every((file) => Math.floor((written.get(gitPaths().join(root, file)) ?? Infinity) / 1000) <= made.at);
+    return files.length > 0 && files.every((file) => Math.floor((written.get(join(root, file)) ?? Infinity) / 1000) <= made.at);
 }
 
 /* Git names its root with every link resolved, while a tool names a file as the project was opened. A file the commit deleted may have taken its folder along. */

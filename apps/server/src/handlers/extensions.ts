@@ -18,8 +18,6 @@ const STDERR_TAIL_CHARS = 2_000;
 export interface ExtensionHandlerDeps {
     viewsOf(projectId: string): readonly ProjectView[] | null;
     folderOf(projectId: string): string | null;
-    /* The folder a CLI of the machine can run in; null for a project inside an environment. */
-    machineFolderOf(projectId: string): string | null;
     readSource(source: ContextSource, projectId: string): Promise<string>;
     providers: ProviderRegistry;
     /* Where a one-shot CLI works for a folder: an empty one where the folder is not to be trusted. */
@@ -217,7 +215,7 @@ function registerExtensionCalls(dispatcher: Pick<Dispatcher, 'register'>, host: 
     });
 
     dispatcher.register('extension.agentRun', (payload) =>
-        runExtensionPrompt(deps.providers, payload, deps.cwdFor, deps.machineFolderOf(payload.projectId) ?? undefined)
+        runExtensionPrompt(deps.providers, payload, deps.cwdFor, deps.folderOf(payload.projectId) ?? undefined)
     );
 
     // The same process as `extension.agentRun` starts, read as it writes rather than when it is done, its pieces only to the client that asked.
@@ -249,7 +247,7 @@ function registerExtensionCalls(dispatcher: Pick<Dispatcher, 'register'>, host: 
             throw new ExtensionRefusal('unavailable', `${provider.name} cannot answer a single prompt`);
         }
 
-        const cwd = await deps.cwdFor(deps.machineFolderOf(payload.projectId) ?? homedir());
+        const cwd = await deps.cwdFor(deps.folderOf(payload.projectId) ?? homedir());
 
         if (stop.stopped) {
             return {};

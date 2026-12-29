@@ -1,5 +1,5 @@
 import { Button, EmptyState } from '@adecore/ui';
-import type { FsReadText } from '@ruimte/contracts';
+import { insideOnlyPath, type FsReadText } from '@ruimte/contracts';
 import { PREVIEW_PARTITION } from '@ruimte/desktop-bridge';
 import { Eye, FileWarning } from 'lucide-react';
 import { useContext, useEffect, useRef, useState } from 'react';
@@ -26,7 +26,6 @@ import { useSettings } from '@/state/settings';
 import { CellViewContext } from '@/state/workspace-stores';
 import { focusCellOfView, watchGuestFocus } from '@/surface/guest-focus';
 import { fireAndForget } from '@/transport-api/transport';
-import { isOwnFsChange } from '@/transport/project-scope';
 import { useTransport } from '@/workspace/context';
 
 const ABORTED = -3;
@@ -65,12 +64,12 @@ function describeFailure(description: string): string {
 export function HtmlFile({ path, name, read }: { path: string; name: string; read: FsReadText }) {
     const { t } = useTranslation('panels');
     const onThisMachine = useEndpoints((state) => state.endpoints.find((endpoint) => endpoint.id === state.activeId)?.reachability === 'loopback');
-    const nativePreview = isDesktop() && onThisMachine;
+    // The webview loads the page from this computer's disk, which has no file that exists only inside an environment.
+    const nativePreview = isDesktop() && onThisMachine && insideOnlyPath(path) === null;
     const { source, toggle } = useSourceToggle(path, Eye, { label: t('file.view.preview'), afterSave: t('file.view.previewAfterSave') });
     const [loading, setLoading] = useState(nativePreview);
     const [error, setError] = useState<string | null>(null);
     const transport = useTransport();
-    const endpointId = useEndpointId();
     const host = useRef<HTMLDivElement>(null);
     const page = useRef<PreviewWebview | null>(null);
     const cell = useContext(CellViewContext);
@@ -175,7 +174,7 @@ export function HtmlFile({ path, name, read }: { path: string; name: string; rea
         }, PREVIEW_RELOAD_MS);
 
         const off = transport.on('fs.changed', (payload) => {
-            if (isOwnFsChange(endpointId, payload) && payload.paths.some((changed) => changeTouchesPage(path, changed))) {
+            if (payload.paths.some((changed) => changeTouchesPage(path, changed))) {
                 reload.request();
             }
         });
@@ -184,7 +183,7 @@ export function HtmlFile({ path, name, read }: { path: string; name: string; rea
             off();
             reload.cancel();
         };
-    }, [transport, endpointId, nativePreview, path]);
+    }, [transport, nativePreview, path]);
 
     const retry = () => {
         setError(null);

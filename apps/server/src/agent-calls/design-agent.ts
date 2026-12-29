@@ -1,8 +1,7 @@
+import { readdir } from 'node:fs/promises';
+import { join } from 'node:path';
 import { ToolRefusal } from '@adecore/agents/context';
 import { DESIGN_FOLDERS, designFolderOf, freeDesignFolder, type ProjectView } from '@ruimte/contracts';
-import { ProjectFsError } from '../disk/fs-error.ts';
-import { hostFs } from '../disk/host-fs.ts';
-import type { ProjectFs } from '../disk/project-fs.ts';
 
 /* What of an `agent_start` call decides whether `design` may come along. */
 interface DesignStart {
@@ -48,7 +47,7 @@ export function refuseDesignStart(start: DesignStart): void {
     }
 
     if (start.machine) {
-        throw new ToolRefusal('design-here', 'design works in a folder of this project where it lives; leave out machine');
+        throw new ToolRefusal('design-here', 'design works in a folder of this project on this machine; leave out machine');
     }
 
     if (!start.task) {
@@ -56,31 +55,22 @@ export function refuseDesignStart(start: DesignStart): void {
     }
 }
 
-/*
- * The folders of designs in one place, none when it is not there. A file in its place says nothing about which names are
- * free, unlike in `orAbsent`, so it fails as any other listing that could not be read.
- */
-async function designFoldersIn(fs: ProjectFs, folder: string): Promise<string[]> {
-    try {
-        return (await fs.names(folder)).filter((entry) => entry.kind === 'directory').map((entry) => entry.name);
-    } catch (e) {
-        if (e instanceof ProjectFsError && e.code === 'not-found') {
-            return [];
-        }
-        if (e instanceof ProjectFsError && e.code === 'not-a-directory') {
-            // No refusal: the project is broken there, and nothing the agent asks differently helps.
-            throw new Error(`${folder} is not a folder`, { cause: e });
-        }
-        throw e;
-    }
-}
+/* The folders of designs on disk on both sides, which a removed design leaves behind; none for a side that is not there. */
+async function designFoldersOnDisk(projectFolder: string): Promise<string[]> {
+    const sides = await Promise.all(
+        DESIGN_FOLDERS.map((side) =>
+            readdir(join(projectFolder, side), { withFileTypes: true }).then(
+                (entries) => entries.filter((entry) => entry.isDirectory()).map((entry) => entry.name),
+                (e: NodeJS.ErrnoException) => {
+                    if (e.code === 'ENOENT') {
+                        return [];
+                    }
 
-/*
- * The folders of designs on disk on both sides, which a removed design leaves behind. Read on the file system the
- * project lives on, so a project inside an environment is listed there.
- */
-async function designFoldersOnDisk(projectFolder: string, fs: ProjectFs): Promise<string[]> {
-    const sides = await Promise.all(DESIGN_FOLDERS.map((side) => designFoldersIn(fs, fs.path.join(projectFolder, ...side.split('/')))));
+                    throw e;
+                }
+            )
+        )
+    );
 
     return sides.flat();
 }
@@ -93,10 +83,9 @@ export async function freeAgentDesignFolder(
     projectFolder: string,
     views: readonly ProjectView[],
     agentFolders: readonly string[],
-    name: string,
-    fs: ProjectFs = hostFs
+    name: string
 ): Promise<string> {
-    const onDisk = await designFoldersOnDisk(projectFolder, fs);
+    const onDisk = await designFoldersOnDisk(projectFolder);
     const taken = agentFolders.map((folder) => folder.split('/').at(-1) ?? folder);
 
     return designFolderOf({ path: freeDesignFolder(views, name, [...onDisk, ...taken]) }, false);

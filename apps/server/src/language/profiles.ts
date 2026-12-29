@@ -717,9 +717,9 @@ export function alongsideKindsForPath(storedPath: string): Array<[CatalogKind, {
 
 /* What a project says about itself, as far as an addition needs to know. */
 export interface ProjectFacts {
+    folder: string;
     packageJson: string | null;
-    /* Whether the project's folder holds a file of this name. */
-    has(file: string): Promise<boolean>;
+    exists(path: string): Promise<boolean>;
     /* The files of a name in the folder and the folders below it, `depth` folders down (`manifests.ts`). */
     find?(file: string, depth: number): Promise<string[]>;
 }
@@ -757,7 +757,7 @@ export async function activates(profile: { activation?: Activation }, facts: Pro
     if (packageJsonHas(facts.packageJson, activation)) {
         return true;
     }
-    if ((await Promise.all(activation.files.map((file) => facts.has(file)))).some(Boolean)) {
+    if ((await Promise.all(activation.files.map((file) => facts.exists(join(facts.folder, file))))).some(Boolean)) {
         return true;
     }
     const { deeper } = activation;

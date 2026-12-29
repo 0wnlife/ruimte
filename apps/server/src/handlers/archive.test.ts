@@ -7,11 +7,10 @@ import { readArchiveEntry } from '../archive/archive.ts';
 import { MachineHome } from '../disk/machine-home.ts';
 import { buildZip } from '../disk/test-archives.ts';
 import { Dispatcher } from '../dispatcher.ts';
-import { NO_INSIDE } from '../fs/inside-place.ts';
 import { readServedFile } from '../fs/read.ts';
 import { archiveArea } from './archive.ts';
 import { bytesArea } from './bytes.ts';
-import { askOnce, byteSourcesWith, NO_LANGUAGE_SERVERS } from './test-helpers.ts';
+import { askOnce, byteSourcesWith, NO_LANGUAGE_SERVERS, NOTHING_INSIDE } from './test-helpers.ts';
 
 const ZIP = buildZip([{ name: 'docs/readme.md', data: '# Read me' }]);
 
@@ -35,10 +34,11 @@ beforeEach(async () => {
     archiveArea({
         boundaryOf: async () => ({ folders: [project], worktreesOf: async () => [], worktreesRoot: join(home, 'worktrees') }),
         machineHome,
-        language: NO_LANGUAGE_SERVERS,
-        inside: NO_INSIDE
+        language: NO_LANGUAGE_SERVERS
     }).handlers?.(dispatcher);
-    bytesArea({ sources: byteSourcesWith({ file: readServedFile, archiveEntry: readArchiveEntry }), machineHome, inside: NO_INSIDE }).handlers?.(dispatcher);
+    bytesArea({ sources: byteSourcesWith({ file: readServedFile, archiveEntry: readArchiveEntry }), machineHome, inside: NOTHING_INSIDE }).handlers?.(
+        dispatcher
+    );
 });
 
 afterEach(async () => {

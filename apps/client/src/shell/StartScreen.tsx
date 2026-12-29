@@ -1,14 +1,12 @@
-import { Button, ErrorBoundary, Icon, messageOf, ScrollArea, SectionLabel, Tile, ContextMenu, useWindowControlsInset } from '@adecore/ui';
+import { Button, ErrorBoundary, Icon, ScrollArea, SectionLabel, Tile, ContextMenu, useWindowControlsInset } from '@adecore/ui';
 import { isRecentProject } from '@ruimte/contracts';
 import clsx from 'clsx';
-import { Container, FolderOpen, LogIn, MessageSquarePlus, MessagesSquare, MonitorSmartphone, Play, RotateCw } from 'lucide-react';
+import { FolderOpen, LogIn, MessageSquarePlus, MessagesSquare, MonitorSmartphone, RotateCw } from 'lucide-react';
 import { useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { chatsProjects, openableRows, recentProjects, type ProjectMenuRow } from '@/clients/project/list';
 import { runCommand } from '@/commands/key-dispatch';
 import { STRIP_PADDING_PX, isDesktop } from '@/desktop/bridge';
-import { startProjectInside } from '@/environments/actions';
-import { openInEnvironmentDialog } from '@/environments/dialogs';
 import { AddMachineDialog } from '@/machine-ui/AddMachineDialog';
 import { LinkMachineDialog } from '@/machine-ui/LinkMachineDialog';
 import { SignInButtons } from '@/machine-ui/SignInButtons';
@@ -34,7 +32,6 @@ import { useUpdates } from '@/state/updates';
 import { stationBoot } from '@/station';
 import { RowKbd } from '@/surface/RowKbd';
 import { useKeyOf } from '@/surface/shortcut-overrides';
-import { useMachineAnswers } from '@/transport/features';
 import { useEndpointConnection, useMachineHold, useOpenEndpoints } from '@/transport/status';
 import { BrandIntro } from '@/ui/Brand';
 import { useWindow, type BootFailure } from '@/workspace/window';
@@ -74,44 +71,9 @@ function MachineRow({ entry }: { entry: MachineEntry }) {
 function RecentRow({ row }: { row: ProjectMenuRow }) {
     const { t } = useTranslation('shell');
     const { summary } = row;
-    const [starting, setStarting] = useState<'starting' | { failed: string } | null>(null);
-    // A project inside an environment that is not ready cannot open until a person starts it; Ruimte never does by itself.
-    const stopped = summary.location !== undefined && !summary.available;
-    const where = [
-        row.machineLabel,
-        summary.location?.title ?? null,
-        row.connected ? null : t('start.notConnected'),
-        stopped ? t('start.notRunning') : null,
-        isRecentProject(summary) ? t('start.closed') : null
-    ]
+    const where = [row.machineLabel, row.connected ? null : t('start.notConnected'), isRecentProject(summary) ? t('start.closed') : null]
         .filter((part) => part !== null)
         .join(' · ');
-    const startAndOpen = async (): Promise<void> => {
-        setStarting('starting');
-        try {
-            await startProjectInside(row.endpointId, summary.projectId);
-            setStarting(null);
-            await openProject(row.endpointId, summary.projectId);
-        } catch (e) {
-            setStarting({ failed: messageOf(e) });
-        }
-    };
-    if (stopped) {
-        return (
-            <div className="flex min-h-10 w-full min-w-0 items-center gap-3 rounded-md px-2 py-1.5">
-                <ProjectGlyph projectId={summary.projectId} endpointId={row.endpointId} icon={summary.icon} color={summary.color} size={16} />
-                <span className="flex min-w-0 grow flex-col">
-                    <span className="truncate text-sm text-text-muted">{summary.name}</span>
-                    <span className={clsx('truncate text-xs', typeof starting === 'object' && starting !== null ? 'text-status-error' : 'text-text-faint')}>
-                        {typeof starting === 'object' && starting !== null ? starting.failed : where}
-                    </span>
-                </span>
-                <Button size="sm" variant="secondary" disabled={!row.connected || starting === 'starting'} onClick={() => void startAndOpen()}>
-                    <Icon icon={Play} size={12} /> {starting === 'starting' ? t('environment.inside.starting') : t('environment.inside.start')}
-                </Button>
-            </div>
-        );
-    }
     return (
         <ContextMenu.Root>
             <ContextMenu.Trigger render={<button />} className={ROW} onClick={(event) => openProjectClickAction(event, row.endpointId, summary.projectId)}>
@@ -252,9 +214,7 @@ function StartContent() {
     const failedRow =
         failure === null ? null : (recent.find((row) => row.endpointId === failure.endpointId && row.summary.projectId === failure.projectId) ?? null);
     /* The row that failed is already on top with its reason, and one nobody can open is left out. */
-    const others = failedRow === null ? recent : recent.filter((row) => row !== failedRow);
-    // A project inside an environment that is not running stays listed, since a person can start it from here.
-    const listed = others.filter((row) => openableRows([row]).length > 0 || row.summary.location !== undefined);
+    const listed = openableRows(failedRow === null ? recent : recent.filter((row) => row !== failedRow));
 
     // The web client waits for the account: without it there is no machine to open anything on.
     const waiting = boot !== null && boot !== 'machines';
@@ -267,20 +227,6 @@ function StartContent() {
     const hasRecent = failure !== null || listed.length > 0;
 
     const openFolder = (): void => useUi.getState().openFolderBrowser();
-    const localMachine = startScreenMachine(endpoints);
-    const opensInside = useMachineAnswers(localMachine?.id ?? '', 'environment.browse') && localMachine !== null;
-
-    const insideTile = (disabled: boolean) =>
-        opensInside &&
-        localMachine !== null && (
-            <Tile
-                icon={<Icon icon={Container} size={16} />}
-                title={t('start.openInEnvironment')}
-                description={t('start.openInEnvironmentHint')}
-                disabled={disabled}
-                onClick={() => openInEnvironmentDialog.set({ endpointId: localMachine.id })}
-            />
-        );
 
     const chatTile = (disabled: boolean) =>
         offersChat && (
@@ -334,7 +280,6 @@ function StartContent() {
                     />
                     <p className="px-1 pb-2 text-center text-xs text-text-muted">{t('start.projectIsAFolder')}</p>
                     <div className="grid gap-2">
-                        {insideTile(false)}
                         {chatTile(false)}
                         {connectTile(false)}
                     </div>
@@ -362,7 +307,6 @@ function StartContent() {
                                     disabled={waiting}
                                     onClick={openFolder}
                                 />
-                                {insideTile(waiting)}
                                 {chatTile(waiting)}
                                 {chats.map((row) => (
                                     <ChatsTile key={row.endpointId} row={row} showMachine={chats.length > 1} disabled={waiting} />

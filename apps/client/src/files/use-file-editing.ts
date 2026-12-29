@@ -9,7 +9,6 @@ import { useProject } from '@/state/project';
 import { textDrafts } from '@/state/text-drafts';
 import { type EditBlock, editBlockOf, isCoarsePointer, useFileNodeGate } from '@/surface/panels/edit-gate';
 import { loadEditorEngine, loadedEditorEngine } from '@/surface/panels/editor-engine';
-import { isOwnFsChange } from '@/transport/project-scope';
 import { useOptionalConnection } from '@/workspace/context';
 
 interface FileEditing {
@@ -91,8 +90,7 @@ export function useFileEditing(path: string, read: FsReadText, plain: boolean, l
         read();
         const dirs = editorConfigDirs(path, roots);
         const off = transport.on('fs.changed', (payload) => {
-            const affected =
-                isOwnFsChange(endpointId, payload) && dirs.some((dir) => pathAffected(absoluteOf(dir, '.editorconfig'), payload.changedPaths ?? payload.paths));
+            const affected = dirs.some((dir) => pathAffected(absoluteOf(dir, '.editorconfig'), payload.changedPaths ?? payload.paths));
 
             if (affected) {
                 read();

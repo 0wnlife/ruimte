@@ -1,17 +1,12 @@
 import { expect, jest, test } from 'bun:test';
 import { CodedError } from '@adecore/agents';
 import { ANSWER_TIMEOUT_MS, type ServerFrame } from '@ruimte/contracts';
-import { storedPlace } from '../disk/fs-place.ts';
 import { projectKey } from '../disk/place-key.ts';
 import { Dispatcher } from '../dispatcher.ts';
-import { insideWorktreeRoot } from '../environments/location.ts';
-import { insidePlaces } from '../fs/inside-place.ts';
-import { currentGit } from '../git/executor.ts';
 import { GitError } from '../git/run.ts';
 import { GitStatusWatcher } from '../git/status-watcher.ts';
-import { placeInside } from '../testing/fake-instance.ts';
 import { FakeProjectFs } from '../testing/fake-project-fs.ts';
-import { answer, gitArgs, scriptedGit } from '../testing/scripted-git.ts';
+import { answer, scriptedGit } from '../testing/scripted-git.ts';
 import { settle } from '../testing/settle.ts';
 import { gitArea } from './git.ts';
 import { gitDepsWith, HOME_WITHOUT_STATE, OWNER } from './test-helpers.ts';
@@ -37,149 +32,10 @@ test('git.suggestMessage asks the machine text model with the request hint, so a
     expect(replies[0]).toMatchObject({ ok: false, error: { code: 'git-failed', message: expect.stringContaining('Codex') } });
 });
 
-test('git.clone of a project inside an environment clones there, into its own folders only', async () => {
-    const guest = new FakeProjectFs({
-        place: placeInside({ environment: 'ext/box', instance: 'one' }),
-        spawn: (argv, options) => {
-            if (!argv.includes('clone')) {
-                return { code: 128, stdout: new Uint8Array(), stderr: 'not a repository' };
-            }
-            guest.seed({ [`${options.cwd}/${argv.at(-1)}/.git/HEAD`]: 'ref: refs/heads/main' });
-            return { code: 0, stdout: new Uint8Array(), stderr: '' };
-        }
-    }).seed({ '/workspaces/app/README.md': '', '/workspaces/other/README.md': '' });
-    const inside = insidePlaces({
-        locationOf: (projectId) => (projectId === 'inside' ? { environment: 'ext/box', instance: 'one' } : null),
-        fsAt: () => guest,
-        worktreeRootOf: (_place, path) => insideWorktreeRoot(path),
-        folderOf: async () => '/workspaces/app',
-        holdersOf: () => ['phone']
-    });
-    const dispatcher = new Dispatcher();
-    gitArea(gitDepsWith({ inside, placeOf: async () => ({ kind: 'ready', fs: guest }) })).handlers?.(dispatcher);
-    const clone = async (path: string): Promise<ServerFrame | undefined> => {
-        const frames: ServerFrame[] = [];
-        const payload = { actionId: `clone-${path}`, url: 'https://github.com/basmilius/lib.git', path, projectId: 'inside' };
-        await dispatcher.handle(
-            { id: 'phone', closed: false, send: (frame: ServerFrame) => frames.push(frame) },
-            JSON.stringify({ id: 'a', type: 'git.clone', payload })
-        );
-        // The progress goes out as events before the reply.
-        return frames.find((frame) => 'ok' in frame);
-    };
-
-    expect(await clone('/workspaces/app/lib')).toMatchObject({ ok: true, result: { path: '/workspaces/app/lib' } });
-    expect(guest.ran.map((run) => gitArgs(run.argv)).find(([verb]) => verb === 'clone')).toEqual([
-        'clone',
-        '--progress',
-        '--',
-        'https://github.com/basmilius/lib.git',
-        'lib'
-    ]);
-    expect(guest.exists('/workspaces/app/lib/.git/HEAD')).toBe(true);
-    expect(await clone('/workspaces/other/lib')).toMatchObject({ ok: false, error: { code: 'outside-project' } });
-    expect(await clone('/workspaces/app/.git/lib')).toMatchObject({ ok: false, error: { code: 'git-state' } });
-});
-
-test('git.suggestMessage of a checkout inside an environment reads the diff there and starts the CLI in no folder of that path here', async () => {
-    const guest = new FakeProjectFs({
-        place: placeInside({ environment: 'ext/box', instance: 'one' }),
-        spawn: (argv) => {
-            const text = (value: string) => ({ code: 0, stdout: new TextEncoder().encode(value), stderr: '' });
-            if (argv.includes('--show-toplevel')) {
-                return text('/workspaces/app\n');
-            }
-            if (argv.includes('--name-status')) {
-                return text('M\tscore.ts\n');
-            }
-            return text('@@ -1 +1 @@\n-a\n+b\n');
-        }
-    }).seed({ '/workspaces/app/score.ts': 'b' });
-    const prompts: string[] = [];
-    // The machine's text model finds its folder by where git runs for this call (`wiring/agents.ts`).
-    const placesOfRuns: (string | null)[] = [];
-    const writer = {
-        provider: { name: 'Claude' } as never,
-        run: async (_cwd: string, prompt: string) => {
-            prompts.push(prompt);
-            placesOfRuns.push(storedPlace(currentGit().fs.place));
-            return { code: 0, stdout: '{"subject":"Score b"}', stderr: '' };
-        }
-    };
-    const dispatcher = new Dispatcher();
-    gitArea(
-        gitDepsWith({
-            textModels: { choice: () => null, prepare: async () => writer },
-            placeOf: async () => ({ kind: 'ready', fs: guest })
-        })
-    ).handlers?.(dispatcher);
-    const frames: ServerFrame[] = [];
-    const client = { id: 'phone', closed: false, send: (frame: ServerFrame) => frames.push(frame) };
-
-    await dispatcher.handle(
-        client,
-        JSON.stringify({ id: 'a', type: 'git.suggestMessage', payload: { cwd: '/workspaces/app', actionId: 'run-1', projectId: 'inside' } })
-    );
-
-    expect(frames[0]).toMatchObject({ ok: true, result: { subject: 'Score b' } });
-    expect(prompts[0]).toContain('score.ts');
-    expect(placesOfRuns).toEqual(['inside:ext/box/one']);
-    expect(guest.ran.every(({ argv }) => argv[0] === 'git')).toBe(true);
-});
-
-test('git.ignoredFiles of a checkout inside an environment is listed with git there', async () => {
-    const guest = new FakeProjectFs({
-        place: placeInside({ environment: 'ext/box', instance: 'one' }),
-        spawn: (argv) => {
-            const text = (value: string) => ({ code: 0, stdout: new TextEncoder().encode(value), stderr: '' });
-            if (argv.includes('--show-toplevel')) {
-                return text('/workspaces/app\n\n');
-            }
-            if (argv.includes('ls-files')) {
-                return text('.env\0');
-            }
-            return { code: 1, stdout: new Uint8Array(), stderr: '' };
-        }
-    }).seed({ '/workspaces/app/.env': 'KEY=x' });
-    const dispatcher = new Dispatcher();
-    gitArea(gitDepsWith({ placeOf: async () => ({ kind: 'ready', fs: guest }) })).handlers?.(dispatcher);
-    const frames: ServerFrame[] = [];
-
-    await dispatcher.handle(
-        { id: 'phone', closed: false, send: (frame: ServerFrame) => frames.push(frame) },
-        JSON.stringify({ id: 'a', type: 'git.ignoredFiles', payload: { cwd: '/workspaces/app', projectId: 'inside' } })
-    );
-
-    expect(frames[0]).toMatchObject({ ok: true, result: { root: '/workspaces/app', files: [{ path: '.env', size: 5, link: false }] } });
-});
-
-test('nothing of a checkout inside an environment is read or bundled for another machine', async () => {
-    const guest = new FakeProjectFs({ place: placeInside({ environment: 'ext/box', instance: 'one' }) });
-    const dispatcher = new Dispatcher();
-    gitArea(gitDepsWith({ placeOf: async () => ({ kind: 'ready', fs: guest }) })).handlers?.(dispatcher);
-    const frames: ServerFrame[] = [];
-    const client = { id: 'phone', closed: false, send: (frame: ServerFrame) => frames.push(frame) };
-    const requests = {
-        'git.identity': { paths: ['/workspaces/app'] },
-        'git.bundle': { path: '/workspaces/app', from: 'files', haves: [], name: 'handoff' },
-        'git.fetchBundle': { projectId: 'inside', bundleId: 'bundle-back-1', sha256: 'a'.repeat(64), branch: 'fix', into: 'worktree' }
-    };
-
-    for (const [type, payload] of Object.entries(requests)) {
-        await dispatcher.handle(client, JSON.stringify({ id: type, type, payload }));
-    }
-
-    expect(frames).toHaveLength(3);
-    for (const frame of frames) {
-        expect(frame).toMatchObject({ ok: false, error: { code: 'git-failed', message: expect.stringContaining('inside an environment') } });
-    }
-    expect(guest.ran).toEqual([]);
-});
-
 test('nothing of a project bound to an environment is bundled with the git of the machine', async () => {
     const mounted = new FakeProjectFs({ place: { kind: 'mounted', id: projectKey('bound'), life: 1 } }).seed({ '/work/app/a.ts': '' });
     const dispatcher = new Dispatcher();
-    gitArea(gitDepsWith({ placeOf: async () => ({ kind: 'ready', fs: mounted }) })).handlers?.(dispatcher);
+    gitArea(gitDepsWith({ folderOf: async () => '/work/app', placeOf: async () => ({ kind: 'ready', fs: mounted }) })).handlers?.(dispatcher);
     const frames: ServerFrame[] = [];
     const client = { id: 'phone', closed: false, send: (frame: ServerFrame) => frames.push(frame) };
 
@@ -320,8 +176,7 @@ test('git.identity asks git of each folder where the work in it runs', async () 
     const dispatcher = new Dispatcher();
     gitArea(
         gitDepsWith({
-            placeOf: async (payload) =>
-                (payload as { cwd: string }).cwd === '/bound' ? { kind: 'ready', fs: bound } : { kind: 'not-ready', reason: 'stopped' }
+            placeOf: async (folder) => (folder === '/bound' ? { kind: 'ready', fs: bound } : { kind: 'not-ready', reason: 'stopped' })
         })
     ).handlers?.(dispatcher);
     const frames: ServerFrame[] = [];

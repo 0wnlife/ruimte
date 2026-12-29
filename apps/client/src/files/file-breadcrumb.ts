@@ -1,4 +1,4 @@
-import { storedPathOf } from '@ruimte/contracts';
+import { shownPath, storedPathOf } from '@ruimte/contracts';
 
 const MAX_FOLDERS = 3;
 
@@ -10,7 +10,7 @@ interface PathCrumbs {
 
 /* A file's place for a breadcrumb: below the project folder when it is in it, otherwise the end of its own path. */
 export function pathCrumbs(path: string, folder: string | null): PathCrumbs {
-    const segments = storedPathOf(folder, path)
+    const segments = shownPath(storedPathOf(folder, path))
         .split(/[\\/]/)
         .filter((segment) => segment !== '');
     const name = segments.pop() ?? path;

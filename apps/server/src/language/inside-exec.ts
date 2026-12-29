@@ -5,7 +5,6 @@ import type { InsideProcess } from '../environments/inside-process.ts';
 import type { PlacedStart } from '../environments/place-resolver.ts';
 import type { Placement, PlaceLookup } from '../environments/placement.ts';
 import { gitExecutorOn, onGit } from '../git/executor.ts';
-import type { UntrustedFolders } from '../projects/untrusted.ts';
 import { mappedTransport } from './inside-paths.ts';
 import type { InsideExec, LanguageInside, WantedProgram } from './inside.ts';
 import type { LanguageChild, LanguageProcessSpec, SpawnLanguageProcess } from './runtime.ts';
@@ -32,7 +31,7 @@ export interface InsideExecDeps {
     processIn(placement: Placement, id: string): InsideProcess;
     /* The file system the programs of the project run on; throws the reason while its environment is not ready. */
     fsOf(projectId: string): ProjectFs;
-    /* Settles once that file system opened or could not. The files of a linked folder open beside its environment, not before it. */
+    /* Settles once that file system opened or could not. They open beside the environment, not before it. */
     settled(projectId: string): Promise<unknown>;
     spawn: SpawnLanguageProcess;
 }
@@ -73,7 +72,7 @@ export async function insideExec(deps: InsideExecDeps, projectId: string, folder
         spawn: (spec) => {
             const child = spawnInside(lookup, spec, deps);
 
-            return fs.place.kind === 'mounted' ? { ...child, transport: mappedTransport(child.transport, fs) } : child;
+            return { ...child, transport: mappedTransport(child.transport, fs) };
         }
     };
 }
@@ -104,11 +103,11 @@ async function saysItIs(fs: ProjectFs, cwd: string, loginPath: string, program: 
 }
 
 /* One process inside, as a language server speaks over it: its stdio is the exec client's. */
-function spawnInside({ placement, cwd, lives }: InsideLookup, spec: LanguageProcessSpec, deps: Pick<InsideExecDeps, 'spawn' | 'processIn'>): LanguageChild {
+function spawnInside({ placement, cwd }: InsideLookup, spec: LanguageProcessSpec, deps: Pick<InsideExecDeps, 'spawn' | 'processIn'>): LanguageChild {
     // Only what the kind sets goes inside, with the PATH of the login shell there; what a person saved wins over both.
     const env = {
         ...(placement.path === '' ? {} : { PATH: placement.path }),
-        ...insideVariables({ base: spec.env, approved: spec.approvedEnv }, {}, placement.mounts, lives?.folders)
+        ...insideVariables({ base: spec.env, approved: spec.approvedEnv }, {}, (path) => placement.paths.toInside(path))
     };
     const inside = deps.processIn(placement, 'lsp');
     const command = insideCommand(
@@ -121,7 +120,7 @@ function spawnInside({ placement, cwd, lives }: InsideLookup, spec: LanguageProc
 
     try {
         // A path inside means nothing on the machine, where the exec client runs.
-        child = deps.spawn({ command: command[0]!, args: command.slice(1), cwd: lives?.hostCwd ?? process.cwd(), env: {}, input: stdinLine(env) });
+        child = deps.spawn({ command: command[0]!, args: command.slice(1), cwd: process.cwd(), env: {}, input: stdinLine(env) });
     } catch (e) {
         void inside.ended();
         throw e;
@@ -150,34 +149,7 @@ export interface EnvironmentLanguageDeps extends InsideExecDeps {
     homeOf: LanguageInside['homeOf'];
     /* The worktrees of agents of a repository, read with git on whatever executor is in effect (`onGit`). */
     agentWorktrees(folder: string): Promise<{ main: string; paths: string[] } | null>;
-    untrusted: Pick<UntrustedFolders, 'follow' | 'inFolder'>;
     onChange: LanguageInside['onChange'];
-}
-
-/* A path that cannot be judged counts as untrusted, since a link that would tell may be what hides it. */
-async function untrustedInside({ fsOf, homeOf, untrusted }: EnvironmentLanguageDeps, projectId: string, path: string): Promise<boolean> {
-    const home = homeOf(projectId);
-
-    if (home === null) {
-        return true;
-    }
-
-    let fs: ProjectFs;
-
-    try {
-        fs = insideFsOf({ fsOf }, projectId);
-    } catch {
-        // Nothing starts there now, and once it is ready every open document is judged anew.
-        return untrusted.inFolder(path, home.key);
-    }
-
-    try {
-        await untrusted.follow(path, fs);
-    } catch {
-        return true;
-    }
-
-    return untrusted.inFolder(path, home.key);
 }
 
 /* The language host's view of the environments: whose servers run inside, on which files and how one starts there. */
@@ -186,7 +158,6 @@ export function environmentLanguage(deps: EnvironmentLanguageDeps): LanguageInsi
         homeOf: (projectId) => deps.homeOf(projectId),
         fsOf: (projectId) => insideFsOf(deps, projectId),
         agentWorktrees: (projectId, folder) => onGit(gitExecutorOn(insideFsOf(deps, projectId)), () => deps.agentWorktrees(folder)),
-        untrusted: (projectId, path) => untrustedInside(deps, projectId, path),
         exec: (projectId, folder) => insideExec(deps, projectId, folder),
         onChange: (listener) => deps.onChange(listener)
     };

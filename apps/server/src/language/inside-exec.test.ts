@@ -1,16 +1,14 @@
 import { describe, expect, it } from 'bun:test';
-import { ProjectFsError } from '../disk/fs-error.ts';
 import { hostFs } from '../disk/host-fs.ts';
-import type { ProjectFs, SpawnResult } from '../disk/project-fs.ts';
+import { projectKey } from '../disk/place-key.ts';
+import type { SpawnResult } from '../disk/project-fs.ts';
 import { BOOT_SCRIPT } from '../environments/boot.ts';
-import { locationKey } from '../environments/location.ts';
+import { PathMap } from '../environments/path-map.ts';
 import type { PlacedStart } from '../environments/place-resolver.ts';
 import type { Placement, PlaceLookup } from '../environments/placement.ts';
-import { UntrustedFolders } from '../projects/untrusted.ts';
-import { placeInside } from '../testing/fake-instance.ts';
 import { FakeProjectFs } from '../testing/fake-project-fs.ts';
-import { environmentLanguage, FIND_PROGRAMS_SCRIPT, insideExec } from './inside-exec.ts';
-import { catalogPrograms, insideProfile, missingInside, type WantedProgram } from './inside.ts';
+import { FIND_PROGRAMS_SCRIPT, insideExec } from './inside-exec.ts';
+import { catalogPrograms, insideProfile, insideSql, missingInside, type WantedProgram } from './inside.ts';
 import type { LanguageProcessSpec } from './runtime.ts';
 import { fakeSpawner, settle } from './test-fakes.ts';
 
@@ -20,14 +18,14 @@ const PLACEMENT: Placement = {
     tty: ['box', 'exec', '-it', 'c1'],
     pipe: ['box', 'exec', '-i', 'c1'],
     joinsArguments: false,
-    mounts: [{ host: '/Users/me/.claude', inside: '/ruimte/accounts/claude-1' }],
+    paths: new PathMap(projectKey('p1'), [{ host: '/Users/me/.claude', inside: '/ruimte/accounts/claude-1' }]),
     path: '/usr/local/bin:/usr/bin:/home/me/.local/bin',
     clis: new Set(),
     sharesSignIn: true,
     holdRelay: () => () => undefined
 };
 
-const LOOKUP: PlaceLookup = { kind: 'inside', placement: PLACEMENT, cwd: '/workspaces/app', lives: { hostCwd: '/machine', folders: ['/workspaces/app'] } };
+const LOOKUP: PlaceLookup = { kind: 'inside', placement: PLACEMENT, cwd: '/workspaces/app' };
 
 function printed(stdout: string, code = 0): SpawnResult {
     return { code, stdout: new TextEncoder().encode(stdout), stderr: code === 0 ? '' : 'sh: not found' };
@@ -97,7 +95,8 @@ describe('insideExec', () => {
         expect(spec.command).toBe('box');
         expect(spec.args.slice(0, 6)).toEqual(['exec', '-i', 'c1', 'sh', '-c', BOOT_SCRIPT]);
         expect(spec.args.slice(6)).toEqual(['ruimte', 'stdin', '/tmp/ruimte-lsp.pid', '/workspaces/app', 'gopls', 'serve']);
-        expect(spec.cwd).toBe('/machine');
+        // A path inside may be no folder here, where the exec client runs.
+        expect(spec.cwd).toBe(globalThis.process.cwd());
         const line = Buffer.from(spec.input!.trim(), 'base64').toString('utf8');
         expect(line).toContain("export GOTOOLCHAIN='local'");
         expect(line).toContain("export PATH='/usr/local/bin:/usr/bin:/home/me/.local/bin'");
@@ -189,7 +188,7 @@ describe('insideExec', () => {
         }
     });
 
-    it('waits for the files of a linked folder, which open beside its environment', async () => {
+    it('waits for the files inside, which open beside the environment', async () => {
         const { deps, fs } = rig();
         let opened = false;
         const exec = insideExec(
@@ -227,65 +226,6 @@ describe('insideExec', () => {
     });
 });
 
-describe('whether a path inside came from another machine', () => {
-    const BOX = { environment: 'dev', instance: 'box' };
-    const SENT = '/workspaces/sent';
-    const LINK = '/workspaces/app/shortcut';
-
-    function judgeOver(fs: FakeProjectFs, fsOf: () => ProjectFs = () => fs): (path: string) => Promise<boolean> {
-        const untrusted = new UntrustedFolders({
-            lineage: { peerOf: () => null, startedBy: () => null, forkedFrom: () => null },
-            folders: () => [{ path: SENT, place: locationKey(BOX) }],
-            cwdOf: () => null,
-            homeOf: () => null
-        });
-        const language = environmentLanguage({
-            ...rig().deps,
-            fsOf,
-            homeOf: () => ({ key: locationKey(BOX), environment: BOX.environment, title: 'Box', files: 'instance' }),
-            agentWorktrees: async () => null,
-            untrusted,
-            onChange: () => () => undefined
-        });
-
-        return (path) => language.untrusted('p1', path);
-    }
-
-    function filesWithLink(): FakeProjectFs {
-        const fs = new FakeProjectFs({ place: placeInside(BOX) }).seed({ [`${SENT}/a.ts`]: '', '/workspaces/app/a.ts': '' });
-        const realpath = fs.realpath.bind(fs);
-        fs.realpath = async (path) => (path === LINK ? SENT : await realpath(path));
-
-        return fs;
-    }
-
-    it('is judged by where its links lead', async () => {
-        const judge = judgeOver(filesWithLink());
-
-        expect(await judge('/workspaces/app')).toBe(false);
-        expect(await judge(LINK)).toBe(true);
-    });
-
-    it('counts as such when nothing says where it leads', async () => {
-        const fs = filesWithLink();
-        const judge = judgeOver(fs);
-        fs.realpath = async () => {
-            throw new ProjectFsError('timeout', 'no answer');
-        };
-
-        expect(await judge('/workspaces/app')).toBe(true);
-    });
-
-    it('is judged as it is written while the environment is not ready, where nothing starts', async () => {
-        const judge = judgeOver(filesWithLink(), () => {
-            throw new Error('Box is stopped');
-        });
-
-        expect(await judge('/workspaces/app')).toBe(false);
-        expect(await judge(SENT)).toBe(true);
-    });
-});
-
 describe('insideProfile', () => {
     it('runs one process by name with nothing of the machine', () => {
         const typescript = insideProfile('typescript')!;
@@ -300,14 +240,20 @@ describe('insideProfile', () => {
         expect(JSON.stringify(php.components[0]!.initializationOptions(context))).not.toContain('/machine');
         expect(insideProfile('vue')).toBeNull();
         // A schema snapshot is a file of the machine; inside, the dialect and every file's choice stay without it.
-        const sql = {
-            sql: {
-                dialect: 'mysql',
-                schema: '/machine/snapshots/a.json',
-                overrides: [{ path: '/workspaces/app/q.sql', dialect: 'sqlite', schema: '/machine/b.json' }]
+        const sql = insideSql(
+            {
+                sql: {
+                    dialect: 'mysql',
+                    schema: '/machine/snapshots/a.json',
+                    overrides: [
+                        { path: '/machine/app/q.sql', dialect: 'sqlite', schema: '/machine/b.json' },
+                        { path: '/machine/beside.sql', dialect: 'sqlite' }
+                    ]
+                },
+                unbound: []
             },
-            unbound: []
-        };
+            (path) => (path.startsWith('/machine/app/') ? path.replace('/machine/app', '/workspaces/app') : null)
+        );
         const sqlNative = insideProfile('sql-native')!.components[0]!;
         expect(sqlNative.initializationOptions({ ...context, sql })).toEqual({
             sqlLanguageServer: { dialect: 'mysql', overrides: [{ path: '/workspaces/app/q.sql', dialect: 'sqlite' }] }

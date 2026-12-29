@@ -7,14 +7,14 @@ import type { ProjectFs } from '../disk/project-fs.ts';
 import { stubsComplete } from './native.ts';
 
 /*
- * The PHP server's stubs for a project that lives inside an environment. On the machine the server reads the stubs
+ * The PHP server's stubs for a project that is linked to an environment. On the machine the server reads the stubs
  * Install fetched (`stubsPath`), so it never downloads anything; inside it gets the same files, copied once per content
  * into the home folder there, and keeps its storage beside them. The file guest's jail holds only the project's
  * folders, so the copy runs as short programs through its `spawn`: a JavaScript runtime is always there, since the
  * guest itself runs on one.
  */
 
-/* Where the PHP server inside reads its stubs and keeps its storage, both paths inside, POSIX also where the project's own are a Windows machine's. */
+/* Where the PHP server inside reads its stubs and keeps its storage, both paths inside, POSIX also on a Windows machine. */
 export interface InsidePhpPaths {
     storagePath: string;
     stubsPath: string;

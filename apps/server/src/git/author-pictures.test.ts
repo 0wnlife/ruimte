@@ -1,5 +1,5 @@
 import { describe, expect } from 'bun:test';
-import { placeInside } from '../testing/fake-instance.ts';
+import { projectKey } from '../disk/place-key.ts';
 import { FakeProjectFs } from '../testing/fake-project-fs.ts';
 import { test } from '../testing/machine-test.ts';
 import { AuthorPictures, readAuthors } from './author-pictures.ts';
@@ -61,12 +61,12 @@ describe('AuthorPictures', () => {
     });
 });
 
-test('the authors of a checkout whose git runs inside come from gh there, in the folder it has there', async () => {
+test('the authors of a checkout whose git runs inside come from gh there', async () => {
     const fs = new FakeProjectFs({
-        place: placeInside({ environment: 'dev', instance: 'box' }),
+        place: { kind: 'mounted', id: projectKey('app'), life: 1 },
         spawn: () => ({ code: 0, stdout: new TextEncoder().encode(JSON.stringify([{ email: 'ada@example.com', id: 7 }])), stderr: '' })
-    }).seed({ '/workspaces/app/.git/HEAD': 'ref: refs/heads/main' });
+    }).seed({ '/work/app/.git/HEAD': 'ref: refs/heads/main' });
 
-    expect(await onGit(gitExecutorOn(fs), () => readAuthors(runGh, '/workspaces/app'))).toEqual([{ email: 'ada@example.com', id: 7 }]);
-    expect(fs.ran.map(({ argv, options }) => [argv[0], options.cwd])).toEqual([['gh', '/workspaces/app']]);
+    expect(await onGit(gitExecutorOn(fs), () => readAuthors(runGh, '/work/app'))).toEqual([{ email: 'ada@example.com', id: 7 }]);
+    expect(fs.ran.map(({ argv, options }) => [argv[0], options.cwd])).toEqual([['gh', '/work/app']]);
 });

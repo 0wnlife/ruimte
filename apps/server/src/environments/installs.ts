@@ -3,7 +3,6 @@ import { CodedError } from '@adecore/agents';
 import type { SpawnChatProcess } from '@adecore/agents/chat';
 import type { EnvironmentInstall } from '@ruimte/contracts';
 import { bestEffort } from '../best-effort.ts';
-import type { PlaceKey } from '../disk/place-key.ts';
 import { errorText } from '../error-text.ts';
 import type { AgentsInside } from './agents-inside.ts';
 import { bootArgs, FIND_CLIS_SCRIPT, foundClisOf, insideCommand, stdinLine } from './boot.ts';
@@ -23,11 +22,11 @@ const MAX_SAID_LENGTH = 8 * 1024;
 /* What an install needs of the environments: where the project's one is now, and who hears how it ended. */
 export interface InstallHost {
     /* The project's placement once nothing is making one ready any more; undefined while its environment is not ready. */
-    settled(key: PlaceKey): Promise<Placement | undefined>;
+    settled(projectId: string): Promise<Placement | undefined>;
     /* Puts `next` in the place of `placement`; false when the project has another one by now. */
-    replace(key: PlaceKey, placement: Placement, next: Placement): boolean;
+    replace(projectId: string, placement: Placement, next: Placement): boolean;
     /* The project's install or its CLIs changed. */
-    changed(key: PlaceKey): void;
+    changed(projectId: string): void;
 }
 
 /* One install, told from a later one of the same project by its identity. */
@@ -49,7 +48,7 @@ export class EnvironmentInstalls {
     private readonly runner: InsideRunner;
     private readonly agents: AgentsInside;
     private readonly host: InstallHost;
-    private readonly installs = new Map<PlaceKey, Install>();
+    private readonly installs = new Map<string, Install>();
 
     constructor(runner: InsideRunner, agents: AgentsInside, host: InstallHost) {
         this.runner = runner;
@@ -57,14 +56,14 @@ export class EnvironmentInstalls {
         this.host = host;
     }
 
-    of(key: PlaceKey): EnvironmentInstall | undefined {
-        return this.installs.get(key)?.status;
+    of(projectId: string): EnvironmentInstall | undefined {
+        return this.installs.get(projectId)?.status;
     }
 
     /* Starts the CLI's own installer in the project's ready environment; how it ends is told by `changed`. */
-    start(key: PlaceKey, kind: string, placement: Placement | undefined): void {
+    start(projectId: string, kind: string, placement: Placement | undefined): void {
         const cli = this.agents.cliOf(kind);
-        const running = this.of(key);
+        const running = this.of(projectId);
 
         if (cli === null) {
             throw new CodedError('environment-cli-unknown', `Ruimte drives no CLI ${kind}, so it has nothing to install inside an environment`);
@@ -88,28 +87,28 @@ export class EnvironmentInstalls {
         const installer = this.run(placement, cli, line);
         const install: Install = { status: { kind, state: 'installing' }, stop: installer.stop };
 
-        this.installs.set(key, install);
-        void bestEffort(`Installing ${cli.title} inside ${placement.title}`, this.finish(key, install, cli, installer));
+        this.installs.set(projectId, install);
+        void bestEffort(`Installing ${cli.title} inside ${placement.title}`, this.finish(projectId, install, cli, installer));
     }
 
     /* The project's environment is another one from now on, or went away: its installer ends inside too, and nobody hears of it. */
-    stop(key: PlaceKey): void {
-        const install = this.installs.get(key);
+    stop(projectId: string): void {
+        const install = this.installs.get(projectId);
 
-        this.installs.delete(key);
+        this.installs.delete(projectId);
         if (install?.status.state === 'installing') {
             void install.stop();
         }
     }
 
     dispose(): void {
-        for (const key of [...this.installs.keys()]) {
-            this.stop(key);
+        for (const projectId of [...this.installs.keys()]) {
+            this.stop(projectId);
         }
     }
 
-    private async finish(key: PlaceKey, install: Install, cli: AgentCli, installer: Installer): Promise<void> {
-        const current = (): boolean => this.installs.get(key) === install;
+    private async finish(projectId: string, install: Install, cli: AgentCli, installer: Installer): Promise<void> {
+        const current = (): boolean => this.installs.get(projectId) === install;
         let said = '';
         let failure: string | null = null;
 
@@ -121,7 +120,7 @@ export class EnvironmentInstalls {
 
         // The environment may be made ready again meanwhile, with what it looked for before this install ended.
         while (current()) {
-            const placement = await this.host.settled(key);
+            const placement = await this.host.settled(projectId);
 
             // Not ready any more: the CLIs are looked for when it is made ready again.
             if (placement === undefined || !current()) {
@@ -138,7 +137,7 @@ export class EnvironmentInstalls {
             if (!current()) {
                 return;
             }
-            if (this.host.replace(key, placement, { ...placement, ...found })) {
+            if (this.host.replace(projectId, placement, { ...placement, ...found })) {
                 if (failure === null && !found.clis.has(cli.executable)) {
                     // `curl | bash` ends well when curl failed, so what it said is the only sign of why.
                     failure = `The installer ended, but ${cli.executable} is not on the PATH inside ${placement.title}${said === '' ? '' : `: ${said}`}`;
@@ -150,11 +149,11 @@ export class EnvironmentInstalls {
             return;
         }
         if (failure === null) {
-            this.installs.delete(key);
+            this.installs.delete(projectId);
         } else {
             install.status = { kind: cli.kind, state: 'failed', detail: shortDetail(failure) };
         }
-        this.host.changed(key);
+        this.host.changed(projectId);
     }
 
     /* The PATH is read again too, since an installer may add a folder of its own to the login profile. */

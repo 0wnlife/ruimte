@@ -3,6 +3,7 @@ import { lstat, open, readlink, stat } from 'node:fs/promises';
 import { dirname, isAbsolute, join, parse, resolve, sep } from 'node:path';
 import { CodedError } from '@adecore/agents';
 import { isWithin } from '@adecore/utils/path';
+import { readInsideOnly } from './inside-path.ts';
 import { realOfNearest, realOrNull } from './real-path.ts';
 
 /*
@@ -232,11 +233,19 @@ export type StartPlace =
     | { kind: 'here'; folder: string }
     // Inside an environment, since a process there can write `written`.
     | { kind: 'inside'; written: string; refusal: string }
+    // Nowhere here: the folder is no folder of this machine.
+    | { kind: 'only-inside'; refusal: string }
     | { kind: 'unknown'; refusal: string };
 
 /* Where git, or the program called `program`, may start for a folder. Whoever can run it inside asks this and adds which environment that is. */
 export async function startPlaceOf(folder: string, program?: string): Promise<StartPlace> {
     const what = program ?? 'Git';
+    const only = readInsideOnly(folder);
+
+    if (only !== null) {
+        return { kind: 'only-inside', refusal: `${what} does not start here, since ${only.path} exists only inside an environment.` };
+    }
+
     let judged = folder;
 
     for (const inside of known) {

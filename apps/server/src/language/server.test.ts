@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'bun:test';
-import machinePaths, { normalize } from 'node:path';
+import { normalize } from 'node:path';
 import {
     TextMirror,
     type Diagnostic,
@@ -33,9 +33,7 @@ function document(path: string, languageId: string, text: string): SharedDocumen
 /* A project folder with nothing in it but what a test says. */
 function filesOf(own: Partial<LanguageServerOptions['files']> = {}): LanguageServerOptions['files'] {
     return {
-        paths: machinePaths,
         toProgram: (path) => path,
-        list: async () => [],
         exists: async () => false,
         read: async () => null,
         startFolder: refuseStartInside,

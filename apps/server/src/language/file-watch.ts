@@ -16,7 +16,7 @@ export interface FileChange {
 /* What stands at a path, null for nothing. A rejection says it could not be asked, and the path is left out. */
 export type StatPath = (path: string) => Promise<'file' | 'directory' | null>;
 
-async function statPath(path: string): Promise<'file' | 'directory' | null> {
+export async function statPath(path: string): Promise<'file' | 'directory' | null> {
     try {
         return (await lstat(path)).isDirectory() ? 'directory' : 'file';
     } catch {
@@ -32,12 +32,8 @@ interface ProjectFileWatcherOptions {
     platform?: NodeJS.Platform;
     seams?: WatchSeams;
     stat?: StatPath;
-    /* Whether one watch takes the whole tree, which the platform says when absent; a project inside watches through its `ProjectFs`, which does. */
-    recursive?: boolean;
-    /* How a file's path is made of its folder's; the machine's flavor when absent, POSIX for a project inside. */
-    join?: (directory: string, name: string) => string;
-    /* The files under the folder now, asked after a burst too large to name them; without it such a burst goes by untold. */
-    everyFile?: (folder: string) => Promise<string[]>;
+    /* Whether a directory lies apart from every tree the platform watches in one call, so it takes a watch of its own. */
+    apart?(directory: string): boolean;
 }
 
 /*
@@ -56,8 +52,6 @@ export class ProjectFileWatcher {
     private readonly reopened = new Set<string>();
     /* The paths that moved in the burst, and whether the platform called one of its events a rename. */
     private readonly touched = new Map<string, boolean>();
-    /* A burst named no paths, so any file may have changed. */
-    private unnamed = false;
     private readonly settle: Settled;
     private flushing = false;
     private queued = false;
@@ -66,7 +60,7 @@ export class ProjectFileWatcher {
     constructor(options: ProjectFileWatcherOptions) {
         this.options = options;
         this.seams = options.seams ?? SYSTEM_WATCH;
-        this.recursive = options.recursive ?? supportsRecursive(options.platform ?? process.platform);
+        this.recursive = supportsRecursive(options.platform ?? process.platform);
         this.stat = options.stat ?? statPath;
         this.settle = settled(this.seams, SETTLE_MS, () => this.flush());
         this.watchDirectory(options.folder);
@@ -77,7 +71,7 @@ export class ProjectFileWatcher {
         this.reopened.clear();
         this.watchDirectory(this.options.folder);
 
-        if (!this.recursive) {
+        if (!this.recursive || this.options.apart?.(directory) === true) {
             this.watchDirectory(directory);
         }
     }
@@ -119,14 +113,9 @@ export class ProjectFileWatcher {
 
     private heard(directory: string, event: string, filename: string | null): void {
         if (filename === null) {
-            if (this.options.everyFile !== undefined) {
-                this.unnamed = true;
-                this.settle.nudge();
-            }
-
             return;
         }
-        const path = (this.options.join ?? join)(directory, filename);
+        const path = join(directory, filename);
         if (!this.options.wants(path)) {
             return;
         }
@@ -154,26 +143,7 @@ export class ProjectFileWatcher {
         }
     }
 
-    /* Takes every file a server asked about as changed. One that git no longer lists and that is gone stays untold. */
-    private async touchEveryFile(): Promise<void> {
-        this.unnamed = false;
-
-        try {
-            for (const path of (await this.options.everyFile?.(this.options.folder)) ?? []) {
-                if (!this.touched.has(path) && this.options.wants(path)) {
-                    this.touched.set(path, false);
-                }
-            }
-        } catch {
-            // The files cannot be asked for now, and the watch itself says when they are gone for good.
-        }
-    }
-
     private async readChanges(): Promise<void> {
-        if (this.unnamed) {
-            await this.touchEveryFile();
-        }
-
         const touched = [...this.touched];
         this.touched.clear();
         const changes: FileChange[] = [];

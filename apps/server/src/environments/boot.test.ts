@@ -2,25 +2,16 @@ import { describe, expect, test } from 'bun:test';
 import { mkdir, mkdtemp, realpath, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import {
-    bootArgs,
-    exportScript,
-    hostFile,
-    hostPath,
-    insideArg,
-    insidePath,
-    insideVariables,
-    isHeldInside,
-    preparedOf,
-    shareInside,
-    signInEnv,
-    stdinLine
-} from './boot.ts';
+import { bootArgs, exportScript, hostFile, hostPath, insideArg, insidePath, insideVariables, preparedOf, shareInside, signInEnv, stdinLine } from './boot.ts';
 
 const MOUNTS = [
     { host: '/home/person/app', inside: '/workspaces/app' },
     { host: '/home/person/app/vendor', inside: '/opt/vendor' }
 ];
+
+function toInside(path: string): string | null {
+    return insidePath(path, MOUNTS);
+}
 
 describe('paths inside', () => {
     test('go by the longest mount that holds them', () => {
@@ -56,20 +47,10 @@ describe('paths inside', () => {
     });
 
     test('change an argument only where it is a mounted path, alone or after =', () => {
-        expect(insideArg('/home/person/app/a.md', MOUNTS)).toBe('/workspaces/app/a.md');
-        expect(insideArg('--add-dir=/home/person/app/docs', MOUNTS)).toBe('--add-dir=/workspaces/app/docs');
-        expect(insideArg('--model=sonnet', MOUNTS)).toBe('--model=sonnet');
-        expect(insideArg('/etc/hosts', MOUNTS)).toBe('/etc/hosts');
-    });
-
-    test('keep an argument of a project that lives inside as it is, even where a mount would map the same path', () => {
-        const roots = ['/home/person/app', '/home/worktree/app'];
-
-        expect(insideArg('/home/person/app/a.md', MOUNTS, roots)).toBe('/home/person/app/a.md');
-        expect(insideArg('--add-dir=/home/worktree/app/feature', MOUNTS, roots)).toBe('--add-dir=/home/worktree/app/feature');
-        expect(insideArg('/home/person/app-old/a.md', [], roots)).toBe('/home/person/app-old/a.md');
-        expect(isHeldInside('/home/person/app/../other', roots)).toBe(false);
-        expect(isHeldInside('C:\\app', roots)).toBe(false);
+        expect(insideArg('/home/person/app/a.md', toInside)).toBe('/workspaces/app/a.md');
+        expect(insideArg('--add-dir=/home/person/app/docs', toInside)).toBe('--add-dir=/workspaces/app/docs');
+        expect(insideArg('--model=sonnet', toInside)).toBe('--model=sonnet');
+        expect(insideArg('/etc/hosts', toInside)).toBe('/etc/hosts');
     });
 });
 
@@ -79,44 +60,32 @@ describe('variables inside', () => {
     test('carry what a launch added, never the host-only ones or what the machine already has', () => {
         const env = { ...machine, PATH: '/opt/bin', HOME: '/root', RUIMTE_HOOK_TOKEN: 'secret', TERM: 'xterm-256color' };
 
-        expect(insideVariables({ base: env }, machine, MOUNTS)).toEqual({ LANG: 'en_US.UTF-8', RUIMTE_HOOK_TOKEN: 'secret', TERM: 'xterm-256color' });
+        expect(insideVariables({ base: env }, machine, toInside)).toEqual({ LANG: 'en_US.UTF-8', RUIMTE_HOOK_TOKEN: 'secret', TERM: 'xterm-256color' });
     });
 
     test('carry a host path as its path inside, and drop one no mount shows', () => {
         const env = { NOTES: '/home/person/app/notes', CLAUDE_CONFIG_DIR: '/home/person/.ruimte/accounts/claude/work' };
 
-        expect(insideVariables({ base: env }, {}, MOUNTS)).toEqual({ NOTES: '/workspaces/app/notes' });
-    });
-
-    test('carry a path of a project that lives inside as it is, and still map or drop a host path', () => {
-        const env = {
-            PROJECT: '/srv/app/src',
-            WORKTREE: '/srv/worktree/app/feature',
-            NOTES: '/home/person/app/notes',
-            CLAUDE_CONFIG_DIR: '/home/person/.ruimte/accounts/claude/work'
-        };
-
-        expect(insideVariables({ base: env }, {}, MOUNTS, ['/srv/app', '/srv/worktree/app'])).toEqual({
-            PROJECT: '/srv/app/src',
-            WORKTREE: '/srv/worktree/app/feature',
-            NOTES: '/workspaces/app/notes'
-        });
+        expect(insideVariables({ base: env }, {}, toInside)).toEqual({ NOTES: '/workspaces/app/notes' });
     });
 
     test('carry what a person approved as it is, a path no mount shows and a value the machine has too', () => {
         const approved = { API_PREFIX: '/api', NOTES: '/home/person/app/notes', EDITOR: 'vim', PATH: '/opt/tool/bin' };
 
-        expect(insideVariables({ base: { ...machine, NOTES: 'other' }, approved }, machine, MOUNTS)).toEqual({ LANG: 'en_US.UTF-8', ...approved });
+        expect(insideVariables({ base: { ...machine, NOTES: 'other' }, approved }, machine, toInside)).toEqual({ LANG: 'en_US.UTF-8', ...approved });
     });
 
     test('never let an approved one take the place of what Ruimte hands over', () => {
         const approved = { RUIMTE_HOOK_TOKEN: 'mine', RUIMTE_STAGE: 'test' };
 
-        expect(insideVariables({ base: { RUIMTE_HOOK_TOKEN: 'secret' }, approved }, {}, MOUNTS)).toEqual({ RUIMTE_HOOK_TOKEN: 'secret', RUIMTE_STAGE: 'test' });
+        expect(insideVariables({ base: { RUIMTE_HOOK_TOKEN: 'secret' }, approved }, {}, toInside)).toEqual({
+            RUIMTE_HOOK_TOKEN: 'secret',
+            RUIMTE_STAGE: 'test'
+        });
     });
 
     test('refuse a start with an approved name sh cannot set, and say which', () => {
-        expect(() => insideVariables({ base: {}, approved: { 'my-name': 'x' } }, {}, MOUNTS)).toThrow('"my-name"');
+        expect(() => insideVariables({ base: {}, approved: { 'my-name': 'x' } }, {}, toInside)).toThrow('"my-name"');
     });
 
     test('quote every value for sh, and never put a name in the script that sh would run', () => {
@@ -141,17 +110,17 @@ test('the boot arguments name the mode, the pid file, the folder and what runs',
 describe('signInEnv', () => {
     const homes = [{ env: 'CLAUDE_CONFIG_DIR', folder: '/Users/bas/.claude', loginEnv: ['ANTHROPIC_API_KEY'] }];
     const claude = homes[0]!;
-    const mounts = [{ host: '/Users/bas/.claude', inside: '/Users/bas/.claude' }];
+    const shown = (path: string): string | null => insidePath(path, [{ host: '/Users/bas/.claude', inside: '/Users/bas/.claude' }]);
 
     test("points the CLI at the default account's folder where the machine leaves it to the CLI", () => {
-        expect(signInEnv({}, homes, claude, mounts)).toEqual({ CLAUDE_CONFIG_DIR: '/Users/bas/.claude' });
+        expect(signInEnv({}, homes, claude, shown)).toEqual({ CLAUDE_CONFIG_DIR: '/Users/bas/.claude' });
     });
 
     test("takes the launch's account folder and sign-in variables, and leaves out a folder no mount shows", () => {
-        expect(signInEnv({ CLAUDE_CONFIG_DIR: '/Users/bas/.ruimte/accounts/work', ANTHROPIC_API_KEY: 'key' }, homes, claude, mounts)).toEqual({
+        expect(signInEnv({ CLAUDE_CONFIG_DIR: '/Users/bas/.ruimte/accounts/work', ANTHROPIC_API_KEY: 'key' }, homes, claude, shown)).toEqual({
             ANTHROPIC_API_KEY: 'key'
         });
-        expect(signInEnv({ CLAUDE_CONFIG_DIR: '/Users/bas/.claude/work' }, homes, claude, mounts)).toEqual({
+        expect(signInEnv({ CLAUDE_CONFIG_DIR: '/Users/bas/.claude/work' }, homes, claude, shown)).toEqual({
             CLAUDE_CONFIG_DIR: '/Users/bas/.claude/work'
         });
     });
@@ -160,8 +129,8 @@ describe('signInEnv', () => {
         const other = { env: 'CODEX_HOME', folder: null, loginEnv: ['OPENAI_API_KEY'] };
         const env = { ANTHROPIC_API_KEY: 'key', OPENAI_API_KEY: 'other' };
 
-        expect(signInEnv(env, [claude, other], null, mounts)).toEqual({ CLAUDE_CONFIG_DIR: '/Users/bas/.claude' });
-        expect(signInEnv(env, [claude, other], other, mounts)).toEqual({ CLAUDE_CONFIG_DIR: '/Users/bas/.claude', OPENAI_API_KEY: 'other' });
+        expect(signInEnv(env, [claude, other], null, shown)).toEqual({ CLAUDE_CONFIG_DIR: '/Users/bas/.claude' });
+        expect(signInEnv(env, [claude, other], other, shown)).toEqual({ CLAUDE_CONFIG_DIR: '/Users/bas/.claude', OPENAI_API_KEY: 'other' });
     });
 });
 

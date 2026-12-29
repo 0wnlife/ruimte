@@ -11,6 +11,7 @@ import { MAX_AGENT_DEPTH, MAX_TEAM_DEPTH } from '../agent-calls/depth.ts';
 import { MAX_TITLE_LENGTH, type AgentHost } from '../agent-calls/host.ts';
 import { MAX_LINKS } from '../canvas/links.ts';
 import { NEW_NODE } from '../canvas/nodes.ts';
+import { fakeInsideProject } from '../fs/inside-lookup-test-helpers.ts';
 import type { IndexedPlace } from '../projects/project-index.ts';
 import { createAntigravityProvider } from '../providers/acp-providers.ts';
 import { createProviders } from '../providers/table.ts';
@@ -429,7 +430,7 @@ describe('agent.start from Voice', () => {
         const place: IndexedPlace = { projectId: fx.projectId, folder: fx.folder, standing: 'outside', canvasId };
         const withUntrusted: AgentHost = {
             ...fx.host(),
-            untrusted: { node: () => false, inFolder: (path) => untrusted && path === fx.folder, follow: async () => {}, fromPeer: () => false }
+            untrusted: { node: () => false, inFolder: (path) => untrusted && path === fx.folder, fromPeer: () => false }
         };
         return voiceActionCall(withUntrusted, place, voiceCaller({ projectId: fx.projectId }));
     }
@@ -633,6 +634,20 @@ describe('worktree', () => {
             expect(node?.cwd).toBe(join(worktree, 'packages', 'api'));
             expect(fx.started.map((start) => start.cwd)).toEqual([join(worktree, 'packages', 'api')]);
             expect(fx.worktreeCalls).toEqual([`add\t${repoA}\t${worktree}`, `claim\t${repoA}\t${worktree}\t${node?.id}`]);
+        });
+
+        test('makes a folder git does not track where the worktree is, also when that is only inside an environment', async () => {
+            const inside = fakeInsideProject(fx.projectId, fx.folder, {});
+            fx.worktree = inside.at('/workspaces/app.worktrees');
+
+            try {
+                await fx.invoke('agent_start', { cli: 'claude', worktree: true, cwd: 'repo-a/packages/api' });
+
+                expect(fx.started.map((start) => start.cwd)).toEqual([join(fx.madeWorktrees[0]!.path, 'packages', 'api')]);
+                expect(inside.guest.exists(`/workspaces/app.worktrees/${fx.madeWorktrees[0]!.branch}/packages/api`)).toBe(true);
+            } finally {
+                inside.stop();
+            }
         });
 
         test('a team gives every role a worktree of its own of that repository, each starting at that path', async () => {

@@ -1,6 +1,5 @@
 import type { GitAuthorsResult } from '@ruimte/contracts';
-import { cacheKey } from '../disk/fs-place.ts';
-import { currentGit } from './executor.ts';
+import { gitCacheKey } from './executor.ts';
 import { ghOutput, runGh, type GhRunner } from './github.ts';
 
 // Authors change rarely; a log that reloads on every status should not ask GitHub each time.
@@ -49,8 +48,8 @@ export class AuthorPictures {
     }
 
     authorsOf(cwd: string): Promise<Author[]> {
-        // The same path inside an environment is another checkout.
-        const key = cacheKey(currentGit().fs.place, cwd);
+        // GitHub answers with the sign-in of where git runs, so what one place could not read says nothing about another.
+        const key = gitCacheKey(cwd);
         const kept = this.known.get(key);
 
         if (kept !== undefined && this.now() - kept.at < KEPT_MS) {

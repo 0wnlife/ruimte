@@ -10,7 +10,7 @@ import { saveToOutput, useOutputProject } from '@/output/save';
 import { useEndpointId } from '@/state/current-endpoint';
 import { fileManagerName, useServer } from '@/state/server';
 import { drawsImageMime, imageFormatName } from '@/surface/panels/file-kind';
-import { revealFile } from '@/surface/reveal-file';
+import { revealFile, revealFileLabel } from '@/surface/reveal-file';
 import { readOnEveryOpen, TransportError } from '@/transport-api/transport';
 import { useMachineUrl } from '@/transport/machine-url';
 import { useTransport } from '@/workspace/context';
@@ -111,7 +111,7 @@ function MachineImage({ path, alt, place, saves = false }: { path: string; alt: 
             <span className={clsx(PLACES[place].box, 'flex items-center gap-1.5 text-xs text-text-faint')}>
                 <Icon icon={ImageOff} size={12} /> {t('image.notShown', { format: imageFormatName(binary.mime) })}
                 <Button size="sm" onClick={() => revealFile(transport, path)}>
-                    <Icon icon={CornerUpRight} size={14} /> {t('panels:file.revealIn', { app: fileManagerName(platform) })}
+                    <Icon icon={CornerUpRight} size={14} /> {revealFileLabel(path, fileManagerName(platform))}
                 </Button>
             </span>
         );

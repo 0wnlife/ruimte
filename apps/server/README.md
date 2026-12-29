@@ -122,7 +122,7 @@ A bare `ruimte` at a terminal prints its address and the commands; under the ser
 | `reachOpenProjects`                                   | Lets an agent's `project` field read the other projects open on this machine, message their terminals and chats, and start agents there, and lets it search and read the other chats of its own project. Off by default.                                                                         |
 | `resumeAtReset`                                       | Resumes a chat that stopped on a limit, on a clock. Off by default; a chat's own switch can say no.                                                                                                                                                                                              |
 | `visualReplies`                                       | Lets an agent in a chat show a page above its reply. On by default; written only as `false`.                                                                                                                                                                                                     |
-| `shareClaudeMemory`                                   | Points every Claude chat and launched Claude terminal of a project at the memory folder of the default account (`providers/claude-memory.ts`). A project inside an environment keeps the folder its own CLI picks. Off by default; no tool changes it.                                           |
+| `shareClaudeMemory`                                   | Points every Claude chat and launched Claude terminal of a project at the memory folder of the default account (`providers/claude-memory.ts`). Off by default; no tool changes it.                                                                                                                |
 | `textModel`                                           | The CLI, model and account that write short texts: new chat titles, commit messages and conflict proposals. Picked and checked like the editor model (`editor-assist/selection.ts`); a null model is that CLI's cheapest. An explicit pick never falls back to another CLI. Absent is Automatic. |
 | `streamingAllowed`                                    | Browser pages and device screens stream to clients. On by default.                                                                                                                                                                                                                               |
 | `devicesOpenLocalServers`                             | The person's own devices open any loopback port of this machine but Ruimte's own (see "Local servers for the person's devices"). On by default; written only as `false`. Local secret only.                                                                                                      |
@@ -163,10 +163,8 @@ $RUIMTE_HOME/
   peer-machines/<machineId>.json   0700, a machine this one works in: the key the account lists it with and the broker it signals through
   peer-key.json                    the key other machines let this one in under (0600), made when this machine first asks to work in one
   auth.json                        the clients this machine let in by public key, their push subscriptions, and the account the machine is on
-  projects.json                    every project the machine knows: id, name, color, folder, when it was last closed, and for a project inside an environment its location (environment, instance, title)
+  projects.json                    every project the machine knows: id, name, color, folder, and when it was last closed
   environments.json                which environment each project is bound to, and the folders its environments were seen to show (src/environments/CLAUDE.md)
-  environment-mounts.json          per instance of an environment, the folders of this machine it was seen to show in a way that can be written (`folders`), and whether accounts were copied into it (`accountsCopied`; src/environments/CLAUDE.md)
-  environment-worktrees.json       per instance of an environment, where the worktrees of each folder inside go, decided once (src/environments/CLAUDE.md)
   providers.json                   the accounts of each agent CLI: kind, label, color, config folder; never a credential
   accounts/<id>/                   0700, the config folder of an account the daemon made (a shadow home for Codex)
   accounts/antigravity/            0700, the GEMINI_HOME of the default Antigravity account, apart from agy's keyring like every other
@@ -237,7 +235,7 @@ $RUIMTE_HOME/
   checkpoints/<repo>-<hash>.index  0700, the private git index a turn's checkpoint is written through
   provenance/<projectId>/<hash>.json
                                    0700, which chat wrote which lines of a file
-  commit-chats/<repo>-<hash>.json  0700, which chat and turn a commit of a repository came from, one inside an environment in a file of its own
+  commit-chats/<repo>-<hash>.json  0700, which chat and turn a commit of a repository came from
   computer-use/                    0700, shared with the computer use helper
     settings.json                  whether computer use is on, and the language it speaks
     grants.json                    apps let in for always, and apps seen running shells
@@ -296,7 +294,6 @@ Root `CLAUDE.md` and `src/projects/CLAUDE.md` cover the two project files, shari
 - Without a chosen icon the daemon looks in the folder (`.ruimte/icon.*`, IDE icons, favicons), jailed to it, sniffed by magic bytes, at most 256 KB. `GET /projects/<projectId>/icon` serves it behind the `/ws` access rules, with `nosniff` and, for an SVG, a policy that runs nothing.
 - A view's image is a blob under its digest in `.ruimte/view-icons/` (or `.ruimte/private/view-icons/` for a private view), set with `project.setViewImage`. `GET /projects/<projectId>/views/<viewId>/icon?v=<digest>&theme=dark` serves it behind the same rules, only when the bytes hash to `v`.
 - An inline edit in the editor runs in a hidden chat view in the private project file (`src/projects/inline-chat.ts`). The client asks to remove old ones after seven days.
-- A project can live inside an instance of an environment (`project.open` with `location`, its folder a POSIX path there that exists only inside). Its location sits in `projects.json`, never in `project.json`; its files go through that instance's file guest (`src/environments/CLAUDE.md`), and while the instance is not ready the project lists as unavailable and its open fails with `environment-not-ready`. Ruimte never starts the instance for it.
 
 ## Drawings
 
@@ -542,7 +539,7 @@ A kind with `runsBuildCode` builds the code it reads. In a worktree the register
 
 `language-servers/custom.json` holds a person's own servers (`src/language/custom.ts`): command, arguments, environment, initialization options, languages, patterns and folders. `language.custom.save`, `remove` and `check` are local secret only; an entry edited by hand so it no longer matches its saved hash never starts until saved again.
 
-One server runs per project per kind, from the first document that needs it until the project closes or the daemon stops. A server that ends by itself after a minute of being ready restarts once; any other end leaves it `crashed` until `language.restart`. `language.log` returns the last 500 lines of install and server, each with `source` (`stderr`, `log`, `message`, `trace`) and `level` (`error`, `warning`, `info`, `log`, `debug`). `language.trace` sets `$/setTrace` (`off`, `messages`, `verbose`) per server, in memory.
+One server runs per project per kind, from the first document that needs it until the project closes or the daemon stops. A server that ends by itself after a minute of being ready restarts once; any other end leaves it `crashed` until `language.restart`, or until the environment it runs in is ready again. The servers of a project linked to an environment run inside it (`src/language/CLAUDE.md`, "In an environment"). `language.log` returns the last 500 lines of install and server, each with `source` (`stderr`, `log`, `message`, `trace`) and `level` (`error`, `warning`, `info`, `log`, `debug`). `language.trace` sets `$/setTrace` (`off`, `messages`, `verbose`) per server, in memory.
 
 ## Editor model
 
@@ -563,7 +560,6 @@ File requests (`fs.read`, `fs.write`, `fs.create`, `fs.rename`, `fs.delete`, `fs
 - A text file of any size opens read only in parts: `fs.lineIndex` counts its lines and marks where they start, `fs.findInFile` searches it, both 64 MB at a time, and the client reads the lines in sight with `bytes.read`.
 - `archive.list` reads zip, tar, tar.gz and gzip. It lists at most 10,000 entries (`truncated`), skips unsafe names (`unsafe` counts them) and devices, and unpacks at most 4 GiB of a compressed tar.
 - `bytes.read` with an `entry` hands out one archive entry up to 32 MiB.
-- For a project that lives inside an environment (`projectId`), `archive.list`, `archive.extract` and an entry over `bytes.read` read the archive through the instance's file guest (`src/archive/source.ts`) and `archive.extract` writes there (`extract-inside.ts`), under the same rules and the project's own folders; each file lands under a temporary name and one rename that never replaces, and weighs at most 512 MiB, since the port writes a file whole.
 - `archive.extract` never overwrites (`exists`), never makes a link, and skips escaping names, entries under `.git` or `.ruimte` and unreadable ones (`skipped`). Inflation stops at 4 GiB per extract and at a 200 to 1 ratio past 8 MiB, counted on actual output (`src/disk/archive-limits.ts`).
 
 ## Remote clients
@@ -633,7 +629,7 @@ Which chat wrote which lines of a file, for the editor's gutter (`src/provenance
 
 `provenance.read { projectId, path }` answers `{ mtime, lines, runs }` mapped onto the text on disk. `provenance.files { projectId, paths }` answers, for up to 1000 changed files, the chats that still have lines in each: the turn that wrote last, how many changes and how many of those nobody reviewed, and `via`, which is `checkpoint` when the CLI reported none of them. A file without a chat is left out. `provenance.review { projectId, path, runIds, state }` sets a review state. All refuse a path outside the project or under `$RUIMTE_HOME`. `provenance.changed` goes to the project's clients on a write, a review change and a turn's end. No tool reaches it and no setting turns it off.
 
-A line's provenance ends with the commit that holds it. From there `$RUIMTE_HOME/commit-chats` says which chat a commit came from: per hash the chats with their title, provider, turn and the start of its prompt, `certain`, who opened the chat, and the branch of the worktree it was merged from. A commit in the git panel, a worktree merge and a turn in which HEAD moved write it. `provenance.commits { cwd, hashes, projectId? }` answers it for up to 500 commits, with the project for a checkout inside an environment, with each chat's title as it is now and `deleted` for a chat this machine no longer has. A commit without a chat is left out. `provenance.committed { projectId, hashes }` goes to the clients of that chat's project when commits were noted.
+A line's provenance ends with the commit that holds it. From there `$RUIMTE_HOME/commit-chats` says which chat a commit came from: per hash the chats with their title, provider, turn and the start of its prompt, `certain`, who opened the chat, and the branch of the worktree it was merged from. A commit in the git panel, a worktree merge and a turn in which HEAD moved write it. `provenance.commits { cwd, hashes }` answers it for up to 500 commits, with each chat's title as it is now and `deleted` for a chat this machine no longer has. A commit without a chat is left out. `provenance.committed { projectId, hashes }` goes to the clients of that chat's project when commits were noted.
 
 ## Git
 

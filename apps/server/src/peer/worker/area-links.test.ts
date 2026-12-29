@@ -173,16 +173,6 @@ describe('linking a project to another machine', () => {
         expect(await ask('peer.list', {})).toMatchObject({ result: { links: [] } });
     });
 
-    test('a project whose work runs inside an environment cannot be linked', async () => {
-        store.worksOnMachine = () => false;
-
-        expect(await ask('peer.bind', { machineId: 'machine-a', label: 'MacBook Pro', projectId })).toMatchObject({
-            ok: false,
-            error: { code: 'peer-project-inside' }
-        });
-        expect(await ask('peer.list', {})).toMatchObject({ result: { links: [] } });
-    });
-
     test('is persisted, and a restarted machine hides the canvas of the linked machine again', async () => {
         await store.save(projectId, 0, withPeerCanvas());
         await ask('peer.bind', { machineId: 'machine-a', label: 'MacBook Pro', projectId });
@@ -223,6 +213,16 @@ describe('the canvas of a linked machine', () => {
             code: 'hidden-view-shared'
         });
     });
+});
+
+test('a project whose work runs inside an environment cannot be linked', async () => {
+    store.worksOnMachine = () => false;
+
+    expect(await ask('peer.bind', { machineId: 'machine-a', label: 'MacBook Pro', projectId })).toMatchObject({
+        ok: false,
+        error: { code: 'peer-project-inside' }
+    });
+    expect(await ask('peer.list', {})).toMatchObject({ result: { links: [] } });
 });
 
 describe('the nodes another machine draws here', () => {

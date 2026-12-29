@@ -88,16 +88,18 @@ export class QuickLook {
 }
 
 /*
- * The shell's Quick Look over copies: for a project inside an environment, whose files the shell cannot see, a file
- * shows as the copy the machine makes of it. A row the focus left before its copy came is not shown any more.
+ * The shell's Quick Look over what the machine has of a file (`machinePathOf`), since the shell sees only its disk. A row
+ * the focus left before its copy came is not shown any more.
  */
 export function copyingShell(shell: QuickLookShell, copyOf: (path: string) => Promise<string>): QuickLookShell {
     let latest = 0;
+
     return {
         previewFile: async (path) => {
             const mine = ++latest;
             const copy = await copyOf(path);
-            return mine === latest ? shell.previewFile(copy) : false;
+
+            return mine === latest ? await shell.previewFile(copy) : false;
         },
         closeFilePreview: () => {
             latest++;
@@ -106,19 +108,14 @@ export function copyingShell(shell: QuickLookShell, copyOf: (path: string) => Pr
     };
 }
 
-/*
- * Quick Look for the files of one project folder, closed again when the folder or the panel goes. `inside` is the
- * transport of a project inside an environment, which copies each file out to the machine to show it.
- */
-export function useQuickLook(endpointId: string, folder: string | null, inside: Transport | null = null): QuickLook | null {
+/* Quick Look for the files of one project folder, closed again when the folder or the panel goes. */
+export function useQuickLook(endpointId: string, folder: string | null, transport: Transport): QuickLook | null {
     // Kept by hand: an effect depends on it.
     const quickLook = useMemo(() => {
         const shell = folder === null ? null : quickLookShell(endpointId);
-        if (shell === null) {
-            return null;
-        }
-        return new QuickLook(inside === null ? shell : copyingShell(shell, (path) => machinePathOf(inside, path)));
-    }, [endpointId, folder, inside]);
+
+        return shell === null ? null : new QuickLook(copyingShell(shell, (path) => machinePathOf(transport, path)));
+    }, [endpointId, folder, transport]);
 
     useEffect(() => {
         if (quickLook === null) {

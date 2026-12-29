@@ -7,16 +7,15 @@ import {
     type GitActionPhase,
     type GitActionResult,
     type GitWorkingAgent,
-    type RequestMap,
     type RequestType
 } from '@ruimte/contracts';
 import type { Area } from '../area.ts';
 import { bestEffort } from '../best-effort.ts';
-import { storedPlace } from '../disk/fs-place.ts';
+import { readInsideOnly } from '../disk/inside-path.ts';
 import type { MachineHome } from '../disk/machine-home.ts';
 import type { FsLookup } from '../disk/project-fs.ts';
 import { type Dispatcher, type UsageCount } from '../dispatcher.ts';
-import { judgeChange, type InsidePlaces } from '../fs/inside-place.ts';
+import { refuseClosed } from '../fs/inside-lookup.ts';
 import { GitActions } from '../git/actions.ts';
 import { authorPictures } from '../git/author-pictures.ts';
 import { blameFile } from '../git/blame.ts';
@@ -27,7 +26,7 @@ import { cloneRepository } from '../git/clone.ts';
 import { compareBranches, compareCommits, readSnapshot } from '../git/compare.ts';
 import { abortOperation, readConflict, readConflicts, resolveConflict, runOperation } from '../git/conflict.ts';
 import { diffCheckout, diffCommit, diffFile } from '../git/diff.ts';
-import { currentGit, gitExecutorOn, gitInside, gitOnMachine, gitPaths, MACHINE_GIT, onGit, onMachine } from '../git/executor.ts';
+import { gitInside, gitOnMachine, gitPaths, MACHINE_GIT, onGit, onMachine } from '../git/executor.ts';
 import { findCommits } from '../git/find-commits.ts';
 import { gitAt } from '../git/folder-place.ts';
 import { IdentityReader } from '../git/identity.ts';
@@ -56,8 +55,8 @@ import { withinLimit } from '../timers.ts';
 import { sendEvent, type ClientConnection } from '../wire.ts';
 
 export interface GitDeps {
-    /* The file system the checkout of a request is on. Every git request runs in the place this answers, and is refused while that is not ready. */
-    placeOf(payload: RequestMap[RequestType]['payload']): Promise<FsLookup>;
+    /* Where the work in a folder runs. Every git request runs in the place of the folder it names, and is refused while that is not ready. */
+    placeOf(folder: string): Promise<FsLookup>;
     worktrees: Worktrees;
     sets: WorktreeSets;
     tests: Pick<WorktreeTestStore, 'describeAll'>;
@@ -81,8 +80,6 @@ export interface GitDeps {
     oneShotPlace: Pick<OneShotPlace, 'cwdFor'>;
     /* The machine's text model, which writes commit messages and conflict proposals when it has a pick. */
     textModels: Pick<ShortTextModels, 'choice' | 'prepare'>;
-    /* The projects that live inside an environment, whose folders there a clone may land in. */
-    inside: InsidePlaces;
 }
 
 // Without `cwdFor` the CLI runs in the checkout itself, also in one made from another machine's work.
@@ -127,31 +124,44 @@ export function gitArea(deps: GitDeps): Area {
         closed: (clientId) => bestEffort('Removing the bundles of a client that went', deps.bundles.letGo(clientId)),
         handlers: (dispatcher) => {
             registerUnplaced(dispatcher, deps);
-            registerRequests(placed(dispatcher, deps.placeOf), deps);
+            registerRequests(placed(dispatcher, deps), deps);
         }
     };
 }
 
-/* The requests that decide themselves where git runs: they name folders of several projects, or stand while git cannot run. */
-function registerUnplaced(dispatcher: Dispatcher, { statuses, machineHome, placeOf }: GitDeps): void {
+/* What a git request may name to say which checkout it is about. */
+interface AskedPlace {
+    cwd?: unknown;
+    repo?: unknown;
+    folder?: unknown;
+    path?: unknown;
+    paths?: unknown;
+    projectId?: unknown;
+}
+
+/* The folder a git request is about, null for one about none. `path` comes after the others, since beside another folder it names a file in it. */
+async function folderAsked({ cwd, repo, folder, path, paths, projectId }: AskedPlace, folderOf: GitDeps['folderOf']): Promise<string | null> {
+    const [first] = Array.isArray(paths) ? (paths as unknown[]) : [];
+    const named = [cwd, repo, folder, path, first].find((candidate) => typeof candidate === 'string');
+
+    return named ?? (typeof projectId === 'string' ? await folderOf(projectId) : null);
+}
+
+/*
+ * The requests that run no git in one checkout: they name folders of several projects, stand while git cannot run, or only
+ * read and write what this machine keeps of a project.
+ */
+function registerUnplaced(dispatcher: Dispatcher, { statuses, machineHome, placeOf, ignoredCopies, ports }: GitDeps): void {
     const identities = new IdentityReader();
 
     dispatcher.register('git.watch', async (payload, client) => {
-        const ofMachine = payload.projectId === undefined;
         // Noted before anything is awaited: the client may leave meanwhile, and one that is refused for now hears once git can run.
-        if (ofMachine) {
-            statuses.expect(client.id, payload.cwd);
-        }
+        statuses.expect(client.id, payload.cwd);
 
-        const access = async (): Promise<void> => {
-            if (!gitInside()) {
-                await machineHome.refuse(payload.cwd);
-            }
-        };
         const watching = async () => {
-            const place = await placeOf(payload);
+            const place = await placeOf(payload.cwd);
 
-            if (place.kind === 'not-ready' && ofMachine) {
+            if (place.kind === 'not-ready' && readInsideOnly(payload.cwd) === null) {
                 await machineHome.refuse(payload.cwd).catch((error: unknown) => {
                     onMachine(() => statuses.unwatch(client.id, payload.cwd));
                     throw error;
@@ -159,10 +169,10 @@ function registerUnplaced(dispatcher: Dispatcher, { statuses, machineHome, place
             }
 
             return await onGit(gitAt(place), async () => {
-                if (ofMachine && !statuses.expects(client.id, payload.cwd)) {
+                if (!statuses.expects(client.id, payload.cwd)) {
                     return {};
                 }
-                await statuses.watch(client.id, payload.cwd, access(), payload.projectId);
+                await statuses.watch(client.id, payload.cwd, refuseClosed(machineHome, payload.cwd));
                 if (client.closed) {
                     statuses.detachAll(client.id);
                     return {};
@@ -175,32 +185,36 @@ function registerUnplaced(dispatcher: Dispatcher, { statuses, machineHome, place
         return await inTime(watching());
     });
 
-    // A folder of the machine is let go whatever became of its environment, or its client would hear of it until it disconnects.
-    dispatcher.register('git.unwatch', async (payload, client) => {
-        const executor = payload.projectId === undefined ? MACHINE_GIT : gitAt(await placeOf(payload));
-
-        onGit(executor, () => statuses.unwatch(client.id, payload.cwd));
+    // A folder is let go whatever became of its environment, or its client would hear of it until it disconnects.
+    dispatcher.register('git.unwatch', (payload, client) => {
+        onGit(MACHINE_GIT, () => statuses.unwatch(client.id, payload.cwd));
 
         return {};
     });
 
-    dispatcher.register('git.identity', async ({ paths, projectId }) => {
-        await Promise.all(paths.map((path) => machineHome.refuse(path)));
+    dispatcher.register('git.identity', async ({ paths }) => {
+        await Promise.all(paths.map((path) => refuseClosed(machineHome, path)));
 
-        return await identities.read(paths, async (path) => {
-            const place = await placeOf({ cwd: path, ...(projectId === undefined ? {} : { projectId }) });
+        return await identities.read(paths, placeOf);
+    });
 
-            if (place.kind === 'ready') {
-                onGit(gitExecutorOn(place.fs), () => onTheMachineOnly('Reading the author identity'));
-            }
+    dispatcher.register('git.worktreeFilesSave', ({ projectId, ...choice }) => {
+        ignoredCopies.save(projectId, choice);
 
-            return place;
-        });
+        return {};
+    });
+
+    dispatcher.register('git.worktreePort', ({ projectId, port }) => ports.offer(projectId, port));
+
+    dispatcher.register('git.worktreePortSave', ({ projectId, ...settings }) => {
+        ports.save(projectId, settings);
+
+        return {};
     });
 }
 
-/* The dispatcher with every handler run in the place its payload names, so the git modules need no word of it. */
-function placed(dispatcher: Dispatcher, placeOf: GitDeps['placeOf']): Pick<Dispatcher, 'register'> {
+/* The dispatcher with every handler run in the place of the folder its payload names, so the git modules need no word of it. */
+function placed(dispatcher: Dispatcher, { placeOf, folderOf }: Pick<GitDeps, 'placeOf' | 'folderOf'>): Pick<Dispatcher, 'register'> {
     return {
         register<T extends RequestType>(
             type: T,
@@ -210,7 +224,8 @@ function placed(dispatcher: Dispatcher, placeOf: GitDeps['placeOf']): Pick<Dispa
             dispatcher.register(
                 type,
                 async (payload, client) => {
-                    const executor = gitAt(await placeOf(payload));
+                    const folder = await folderAsked((payload ?? {}) as AskedPlace, folderOf);
+                    const executor = folder === null ? MACHINE_GIT : gitAt(await placeOf(folder));
 
                     return await onGit(executor, () => handler(payload, client));
                 },
@@ -264,7 +279,7 @@ function registerRequests(dispatcher: Pick<Dispatcher, 'register'>, deps: GitDep
         if (gitInside()) {
             return;
         }
-        await Promise.all(folders.map((folder) => machineHome.refuse(folder)));
+        await Promise.all(folders.map((folder) => refuseClosed(machineHome, folder)));
     };
 
     // A file is named relative to the root of its checkout, which may hold the home, so each is judged where it really lies.
@@ -272,9 +287,11 @@ function registerRequests(dispatcher: Pick<Dispatcher, 'register'>, deps: GitDep
         if (gitInside()) {
             return;
         }
-        await machineHome.refuse(cwd);
+        await refuse(cwd);
         const top = await toplevel(cwd);
-        await Promise.all(paths.map((path) => machineHome.refuseHolding(gitPaths().resolve(top, path))));
+        const refuseFile = async (path: string): Promise<void> => (readInsideOnly(path) === null ? await machineHome.refuseHolding(path) : await refuse(path));
+
+        await Promise.all(paths.map((path) => refuseFile(gitPaths().resolve(top, path))));
     };
 
     dispatcher.register('git.worktree-add', async (payload) => {
@@ -471,6 +488,7 @@ function registerRequests(dispatcher: Pick<Dispatcher, 'register'>, deps: GitDep
     });
 
     dispatcher.register('git.authors', async (payload) => {
+        onTheMachineOnly('Reading author pictures');
         await refuse(payload.cwd);
         return { authors: await authorPictures.authorsOf(payload.cwd) };
     });
@@ -503,15 +521,8 @@ function registerRequests(dispatcher: Pick<Dispatcher, 'register'>, deps: GitDep
      * path, before git makes it. Not on a peer's list, and no agent reaches it.
      */
     dispatcher.register('git.clone', async (payload, client) => {
-        // Inside an environment the clone lands in the project's own folders there, judged like a file request that makes one.
-        const place = await deps.inside.heldPlaceOf(client.id, payload.projectId);
-        if (place !== null) {
-            await judgeChange(place, payload.path, 'clone into');
-        } else if (gitInside()) {
-            throw new GitError('git-failed', 'Cloning into an environment needs the project it lives in.');
-        } else {
-            await Promise.all([machineHome.refuse(payload.path), machineHome.refuse(dirname(payload.path))]);
-        }
+        onTheMachineOnly('Cloning');
+        await Promise.all([machineHome.refuse(payload.path), machineHome.refuse(dirname(payload.path))]);
         const slot = actions.claim(payload.actionId);
         let canceled = false;
         try {
@@ -542,24 +553,10 @@ function registerRequests(dispatcher: Pick<Dispatcher, 'register'>, deps: GitDep
 
     dispatcher.register('git.worktreeFiles', (payload) => ignoredCopies.read(payload.projectId));
 
-    dispatcher.register('git.worktreeFilesSave', ({ projectId, ...choice }) => {
-        ignoredCopies.save(projectId, choice);
-
-        return {};
-    });
-
     dispatcher.register('git.worktreeFilesCopy', async (payload) => {
         await refuse(payload.path);
 
         return { uncopied: await worktrees.copyFilesAgain(payload.path, payload.projectId) };
-    });
-
-    dispatcher.register('git.worktreePort', ({ projectId, port }) => ports.offer(projectId, port));
-
-    dispatcher.register('git.worktreePortSave', ({ projectId, ...settings }) => {
-        ports.save(projectId, settings);
-
-        return {};
     });
 
     dispatcher.register('git.cancel', (payload) => {
@@ -600,12 +597,8 @@ function registerRequests(dispatcher: Pick<Dispatcher, 'register'>, deps: GitDep
 
     /* An agent CLI behind a cancellable action: `git.cancel` with its id kills what it spawned. */
     const runAgent = async <T>(actionId: string, provider: AgentKind | undefined, run: (options: AgentRunOptions) => Promise<T>): Promise<T> => {
-        /*
-         * The agent CLI runs on the machine and gets everything it needs in its prompt, read with git where the checkout
-         * is. For a checkout inside an environment it starts in an empty folder of the daemon's own: the same path here is
-         * another folder, whose settings and hooks are nobody's choice.
-         */
-        const place = storedPlace(currentGit().fs.place);
+        // The agent CLI runs on the machine, in the checkout's folder, which inside an environment it cannot reach.
+        onTheMachineOnly('An agent CLI');
         const job = actions.claim(actionId);
         try {
             // The machine's pick answers when it has one; a hint that disagrees is refused there.
@@ -614,7 +607,7 @@ function registerRequests(dispatcher: Pick<Dispatcher, 'register'>, deps: GitDep
             return await run({
                 ...(provider ? { provider } : {}),
                 ...(writer ? { writer } : {}),
-                cwdFor: (folder: string) => oneShotPlace.cwdFor(folder, place),
+                cwdFor: (folder: string) => oneShotPlace.cwdFor(folder),
                 onSpawn: (kill) => job.hold(kill)
             });
         } finally {

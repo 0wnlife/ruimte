@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { hostFs } from '../disk/host-fs.ts';
 import { projectKey } from '../disk/place-key.ts';
 import { MountedFs } from '../environments/mounted-fs.ts';
+import { PathMap } from '../environments/path-map.ts';
 import { listDirectory } from '../fs/list.ts';
 import { forgetSearchCache, listSearchableFiles } from '../fs/search.ts';
 import { provideFolderPlaces } from '../git/folder-place.ts';
@@ -34,7 +35,7 @@ beforeEach(async () => {
             'rev-parse --verify': answer('abc123\n')
         })
     }).seed({ '/workspace/local.env': '' });
-    const mounted = new MountedFs(inside, { id: projectKey('app'), life: 1, mounts: [{ host: folder, inside: '/workspace' }], title: 'Box' });
+    const mounted = new MountedFs(inside, { life: 1, paths: new PathMap(projectKey('app'), [{ host: folder, inside: '/workspace' }]), title: 'Box' });
     forget = provideFolderPlaces(async (path) => ({ kind: 'ready', fs: path.startsWith(folder) ? mounted : hostFs }));
 });
 

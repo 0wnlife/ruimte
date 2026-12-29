@@ -45,12 +45,19 @@ type FolderMethod<Service> = {
     [Name in keyof Service]: Service[Name] extends (folder: string, ...rest: never[]) => Promise<unknown> ? Name : never;
 }[keyof Service];
 
+type FolderOf<Service> = {
+    [Name in keyof Service]?: Service[Name] extends (asked: infer Asked, ...rest: never[]) => Promise<unknown> ? (asked: Asked) => string : never;
+};
+
 /*
- * A git service for who holds it without ever naming a place: the methods named here take a folder first and run where what
- * is done in it runs, and every other one runs on the machine.
+ * A git service for who holds it without ever naming a place: the methods named here take a folder first, or something
+ * `folderOf` finds it in, and run where what is done in it runs. Every other one runs on the machine.
  */
-export function folderService<Service extends object>(service: Service, methods: readonly FolderMethod<Service>[]): Service {
-    const byFolder = new Set<PropertyKey>(methods);
+export function folderService<Service extends object>(service: Service, methods: readonly FolderMethod<Service>[], folderOf: FolderOf<Service> = {}): Service {
+    const asked = new Map<PropertyKey, (first: never) => string>([
+        ...methods.map((name) => [name, (folder: string) => folder] as const),
+        ...(Object.entries(folderOf) as [string, (first: never) => string][])
+    ]);
 
     return new Proxy(service, {
         get(target, name) {
@@ -60,10 +67,12 @@ export function folderService<Service extends object>(service: Service, methods:
                 return member;
             }
 
+            const folder = asked.get(name);
+
             return (...args: unknown[]): unknown => {
                 const ask = (): unknown => Reflect.apply(member, target, args);
 
-                return byFolder.has(name) ? inFolder(args[0] as string, ask as () => Promise<unknown>) : onGit(MACHINE_GIT, ask);
+                return folder === undefined ? onGit(MACHINE_GIT, ask) : inFolder(folder(args[0] as never), ask as () => Promise<unknown>);
             };
         }
     });

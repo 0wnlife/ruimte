@@ -442,8 +442,7 @@
         "moveTab": "Tabblad verplaatsen",
         "cell": "Cel",
         "conversation": "Gesprek",
-        "openIn": "Tonen in {{app}}",
-        "showInFiles": "Tonen in Bestanden"
+        "openIn": "Tonen in {{app}}"
     },
     "share": {
         "start": "Delen met team",
@@ -510,7 +509,6 @@
     "projectMenu": {
         "folderGone": "Die map bestaat niet meer",
         "openIn": "Tonen in {{app}}",
-        "showInFiles": "Tonen in Bestanden",
         "projectSettings": "Projectinstellingen…",
         "closeProject": "Project sluiten",
         "projects": "Projecten",
@@ -759,10 +757,7 @@
         "connectMachine": "Machine verbinden",
         "throughAccount": "Via je account",
         "commandPalette": "Opdrachtenpalet",
-        "whatsNew": "Wat is er nieuw",
-        "openInEnvironment": "Openen in omgeving",
-        "openInEnvironmentHint": "Een map in een container of een andere omgeving",
-        "notRunning": "niet actief"
+        "whatsNew": "Wat is er nieuw"
     },
     "palette": {
         "newAgent": {
@@ -1661,37 +1656,15 @@
             "confirm": "Verwijderen",
             "failed": "De omgeving kon niet verwijderd worden."
         },
+        "worktrees": "Werk dat niet gecommit is gaat verloren in de worktrees die alleen in de omgeving bestaan: {{names}}.",
+        "worktreesAndMore": "Werk dat niet gecommit is gaat verloren in de worktrees die alleen in de omgeving bestaan: {{names}} en nog {{rest}}.",
         "conversations": "Agents kunnen ook de gesprekken kwijtraken die ze in de omgeving bewaren.",
         "clis": "Agent-CLI's binnen",
         "installed": "Geïnstalleerd",
         "install": "Installeren",
         "installing": "Installeren…",
         "installInImage": "Niet geïnstalleerd. Voeg hem toe aan de image.",
-        "installFailed": "{{cli}} kon niet geïnstalleerd worden",
-        "notReady": "De omgeving werd niet gereed.",
-        "inside": {
-            "title": "Openen in omgeving",
-            "description": "Een project waarvan de map alleen in een omgeving bestaat. De terminals en agents draaien daar.",
-            "environment": "Omgeving",
-            "instance": "Instantie",
-            "none": "Geen omgeving op deze machine noemt instanties waarin een project kan staan.",
-            "loadingInstances": "Instanties zoeken…",
-            "noInstances": "Deze omgeving heeft nog geen instanties. Maak er eerst een met haar eigen tools.",
-            "checking": "Instantie controleren…",
-            "notRunning": "Deze instantie draait niet. Typ de map van het project erin; Ruimte start de instantie en opent dan het project.",
-            "start": "Starten",
-            "starting": "Starten…",
-            "startAndOpen": "Starten en openen",
-            "folder": "Pad erin",
-            "folders": "Mappen erin",
-            "loadingFolders": "Mappen lezen…",
-            "up": "Omhoog",
-            "noFolders": "Geen mappen hier",
-            "truncated": "Deze map bevat meer mappen dan er getoond worden.",
-            "open": "Openen",
-            "opening": "Openen…",
-            "openFailed": "Het project kon niet worden geopend."
-        }
+        "installFailed": "{{cli}} kon niet geïnstalleerd worden"
     },
     "capture": {
         "rail": {

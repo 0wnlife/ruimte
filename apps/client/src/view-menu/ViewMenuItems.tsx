@@ -7,7 +7,6 @@ import {
     Copy,
     CornerUpRight,
     Expand,
-    Folder,
     Frame,
     ListX,
     MessageSquare,
@@ -36,12 +35,10 @@ import { askDeleteView, askViewSettings, openSessionInKind, setViewShared } from
 import { useNodeProposals } from '@/proposals/proposals';
 import { closeCellsRightOfGuarded, closeOtherCellsGuarded } from '@/state/cell-close';
 import { cellViewOf, hasActiveCanvas, useDocument } from '@/state/document';
-import { useFiles } from '@/state/files';
-import { isInsideProject, isScratchProject, useProject } from '@/state/project';
+import { isScratchProject, useProject } from '@/state/project';
 import { fileManagerName, useServer } from '@/state/server';
 import { useSessionRow } from '@/state/sessions';
-import { revealableInFiles } from '@/surface/panels/files-tree';
-import { revealFile } from '@/surface/reveal-file';
+import { canRevealFolder, revealFile } from '@/surface/reveal-file';
 import { RowKbd } from '@/surface/RowKbd';
 import { useMachineAnswers } from '@/transport/features';
 import { sessionHandoffs, viewOffers, workingFolderOf } from '@/views/view-offers';
@@ -71,8 +68,6 @@ export function ViewMenuItems({ viewId, kind, onSidebar = false }: ViewMenuItems
     const onCanvas = useDocument(hasActiveCanvas);
     const folder = useProject((state) => state.current?.folder ?? null);
     const scratch = useProject((state) => isScratchProject(state.current));
-    // A folder inside an environment has no place in the machine's file manager; the files panel shows it instead.
-    const inside = useProject((state) => isInsideProject(state.current));
     const platform = useServer((state) => state.platform);
     /* What the daemon knows about the session, which is newer than what the view was opened with. */
     const chat = useChatRow(viewId, (row) => row?.info);
@@ -169,14 +164,9 @@ export function ViewMenuItems({ viewId, kind, onSidebar = false }: ViewMenuItems
             {/* A file offers the same things wherever it is drawn, so a view of one says what a node
                 of it says: show it, reveal it, copy its path. */}
             {filePath !== null && <FileActionItems path={filePath} on="view" />}
-            {workingFolder !== null && !inside && (
+            {workingFolder !== null && canRevealFolder(workingFolder) && (
                 <Menu.Item onClick={() => revealFile(transport, workingFolder)}>
                     <Icon icon={CornerUpRight} size={14} /> {t('viewMenu.openIn', { app: fileManagerName(platform) })}
-                </Menu.Item>
-            )}
-            {workingFolder !== null && inside && revealableInFiles(folder, workingFolder) && (
-                <Menu.Item onClick={() => useFiles.getState().revealInFiles(workingFolder)}>
-                    <Icon icon={Folder} size={14} /> {t('viewMenu.showInFiles')}
                 </Menu.Item>
             )}
 

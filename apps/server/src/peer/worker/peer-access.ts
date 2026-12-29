@@ -5,8 +5,8 @@ import type { PeerLinks } from '../../projects/peer-links.ts';
 import type { ClientConnection } from '../../wire.ts';
 
 /*
- * Why work from another machine never runs in a project that lives in an environment or is bound to one: its checkout, its
- * bundle and its worktrees are made with git on this machine, which never runs in a folder an environment can write.
+ * Why work from another machine never runs in a project that is bound to an environment: its checkout, its bundle and its
+ * worktrees are made with git on this machine, which never runs in a folder an environment can write.
  */
 export const PEER_PROJECT_INSIDE =
     'The work of this project runs inside an environment, and work from another machine is taken only by a project whose work runs on this machine. Link such a project instead';

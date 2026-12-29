@@ -146,8 +146,8 @@ export interface LanguageServerOptions {
     clock?: Timers;
     /* The time in milliseconds, which only the decision to start a crashed process again reads. */
     now?: () => number;
-    /* The files of the project, wherever it lives. */
-    files: Pick<ProjectFiles, 'paths' | 'list' | 'exists' | 'read' | 'startFolder' | 'startRefusal' | 'toProgram'>;
+    /* The files of the project, wherever its servers run. */
+    files: Pick<ProjectFiles, 'exists' | 'read' | 'startFolder' | 'startRefusal' | 'toProgram'>;
     /* What follows the links of the project's own TypeScript, which is run only on the machine. */
     realPath?: (path: string) => Promise<string>;
     /* False for a server Ruimte did not ship, such as the one an environment has inside, whose exit is no fault of Ruimte's to report. */
@@ -1039,9 +1039,7 @@ export class LanguageServer {
                   : pinnedNativeTypescript(installDirectory),
             ...(this.options.profile.components.some((component) => component.cargoManifests)
                 ? {
-                      cargoManifests: topmostManifests(files, await findManifests(files, folder, 'Cargo.toml', CARGO_DEPTH)).map((path) =>
-                          files.toProgram(path)
-                      )
+                      cargoManifests: topmostManifests(await findManifests(folder, 'Cargo.toml', CARGO_DEPTH)).map((path) => files.toProgram(path))
                   }
                 : {})
         };

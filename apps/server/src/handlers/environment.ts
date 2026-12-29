@@ -3,7 +3,6 @@ import type { Area } from '../area.ts';
 import { bestEffort } from '../best-effort.ts';
 import { ClientSinks } from '../client-sinks.ts';
 import type { Environments } from '../environments/environments.ts';
-import { LocationNotReady } from '../environments/location.ts';
 import type { EnvironmentAction, EnvironmentStatus, EnvironmentTarget } from '../environments/provider.ts';
 import { errorText } from '../error-text.ts';
 
@@ -13,10 +12,12 @@ interface EnvironmentDeps {
     folderOf(projectId: string): string | null;
     /* The clients that have the project open, the only ones its environment's news reaches, as with `project.changed`. */
     holdersOf(projectId: string): string[];
+    /* Has git list the worktrees of every repository in a project folder, which the environments hear. */
+    listWorktrees(folder: string): Promise<unknown>;
 }
 
 /* Lists, binds, starts and stops the environments a project's terminals and agents run in (`src/environments`). */
-export function environmentArea({ environments, folderOf, holdersOf }: EnvironmentDeps): Area {
+export function environmentArea({ environments, folderOf, holdersOf, listWorktrees }: EnvironmentDeps): Area {
     const sinks = new ClientSinks();
 
     environments.onChange((status) => {
@@ -41,26 +42,28 @@ export function environmentArea({ environments, folderOf, holdersOf }: Environme
         handlers: (dispatcher) => {
             dispatcher.register('environment.list', async ({ projectId }) => ({
                 environments: environments.list(),
-                // A project inside lives where it is, so nothing else fits it.
-                fitting: projectId === undefined || environments.locationOf(projectId) !== null ? [] : await environments.detect(targetOf(projectId))
+                fitting: await environments.detect(targetOf(projectId))
             }));
             // Any client may ask: opening a terminal makes an environment ready too, so status holds back nothing more.
-            dispatcher.register('environment.status', async ({ projectId }) => {
-                try {
-                    return await environments.status(targetOf(projectId).projectId);
-                } catch (e) {
-                    throw e instanceof CodedError ? e : new CodedError('environment-not-found', errorText(e));
+            dispatcher.register('environment.status', async ({ projectId, worktrees }) => {
+                const { folder } = targetOf(projectId);
+                const status = await environments.status(projectId);
+
+                if (worktrees !== true || !status.ready) {
+                    return status;
                 }
+
+                // An agent inside may have made one with git itself since. What was known counts when git cannot say.
+                await bestEffort('Listing the worktrees inside an environment', listWorktrees(folder));
+
+                return environments.withLosses(status);
             });
             // Only the owner: unbinding runs a project on the machine again, and a client elsewhere must not decide that.
             dispatcher.register(
                 'environment.bind',
                 async ({ projectId, environment }) => {
-                    if (environments.locationOf(targetOf(projectId).projectId) !== null) {
-                        throw new CodedError('environment-located', 'This project lives inside its environment, so it runs nowhere else');
-                    }
                     try {
-                        return await environments.bind(projectId, environment);
+                        return await environments.bind(targetOf(projectId).projectId, environment);
                     } catch (e) {
                         throw e instanceof CodedError ? e : new CodedError('environment-not-found', errorText(e));
                     }
@@ -87,30 +90,6 @@ export function environmentArea({ environments, folderOf, holdersOf }: Environme
                     assertSame(boundOf(projectId), environment);
 
                     return environments.install(projectId, kind);
-                },
-                { owner: true }
-            );
-            // Only the owner: it lists what runs on this machine, which a project inside is picked from.
-            dispatcher.register(
-                'environment.instances',
-                async ({ environment }) => {
-                    try {
-                        return { instances: (await environments.instances(environment)).slice(0, 500) };
-                    } catch (e) {
-                        throw new CodedError('environment-not-found', errorText(e));
-                    }
-                },
-                { owner: true }
-            );
-            // Only the owner: it shows the folders inside, as the folder picker on the machine does.
-            dispatcher.register(
-                'environment.browse',
-                async ({ environment, instance, path }) => {
-                    try {
-                        return await environments.files.browse({ environment, instance }, path);
-                    } catch (e) {
-                        throw new CodedError(e instanceof LocationNotReady ? 'environment-not-ready' : 'environment-browse-failed', errorText(e));
-                    }
                 },
                 { owner: true }
             );

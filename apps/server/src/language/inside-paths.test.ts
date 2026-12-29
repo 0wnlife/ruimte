@@ -123,4 +123,23 @@ describe('the messages of a server inside for a folder of the machine', () => {
             result: [{ uri: 'file:///.ruimte-inside/box/usr/lib/node/index.d.ts' }, { uri: 'inside:///workspace/a%5Cb.ts' }]
         });
     });
+
+    it('names the folder an absolute watch pattern starts with by its path here, and leaves a relative one', () => {
+        const { say } = rig();
+        const watching = (...patterns: unknown[]) => ({ registerOptions: { watchers: patterns.map((globPattern) => ({ globPattern })) } });
+
+        expect(
+            say(
+                watching('/workspace/src/**/*.{ts,tsx}', '/workspace/package.json', '/usr/lib/**/*', '**/*.ts', {
+                    baseUri: 'file:///workspace',
+                    pattern: '**/*'
+                })
+            )
+        ).toEqual(
+            watching(`${APP}/src/**/*.{ts,tsx}`, `${APP}/package.json`, '/.ruimte-inside/box/usr/lib/**/*', '**/*.ts', {
+                baseUri: 'file:///Users/me/my%20app',
+                pattern: '**/*'
+            })
+        );
+    });
 });

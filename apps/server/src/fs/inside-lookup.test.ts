@@ -1,0 +1,68 @@
+import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
+import { mkdtemp, realpath, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { fakeInsideProject, type FakeInsideProject } from './inside-lookup-test-helpers.ts';
+import { findAt, insidePlaceAt, insideRootsOf, isGone, namedInside, realAt } from './inside-lookup.ts';
+
+let root: string;
+let app: FakeInsideProject;
+let twin: FakeInsideProject;
+
+beforeEach(async () => {
+    root = await realpath(await mkdtemp(join(tmpdir(), 'ruimte-inside-lookup-')));
+    app = fakeInsideProject('app', join(root, 'app'), { '/workspaces/app.worktrees/fix/a.txt': 'of app' });
+    twin = fakeInsideProject('twin', join(root, 'twin'), {
+        '/workspaces/app.worktrees/fix/a.txt': 'of twin',
+        '/workspaces/app.worktrees/fix/b.txt': 'only here'
+    });
+});
+
+afterEach(async () => {
+    app.stop();
+    twin.stop();
+    await rm(root, { recursive: true, force: true });
+});
+
+describe('a path that exists only inside', () => {
+    test('leads to the project it names, also where another has the same path inside', async () => {
+        const file = '/workspaces/app.worktrees/fix/a.txt';
+
+        expect((await insidePlaceAt(app.at(file)))?.projectId).toBe('app');
+        expect((await insidePlaceAt(twin.at(file)))?.projectId).toBe('twin');
+        expect((await findAt(twin.at('/workspaces/app.worktrees/fix/b.txt')))?.stat.kind).toBe('file');
+        expect(await findAt(app.at('/workspaces/app.worktrees/fix/b.txt'))).toBeNull();
+    });
+
+    test('is gone only once the environment says so, never because it cannot be asked', async () => {
+        expect(await isGone(app.at('/workspaces/app.worktrees/fix'))).toBe(false);
+        expect(await isGone(app.at('/workspaces/app.worktrees/other'))).toBe(true);
+
+        app.refuse('Box is stopped');
+
+        expect(await isGone(app.at('/workspaces/app.worktrees/other'))).toBe(false);
+        await expect(realAt(app.at('/workspaces/app.worktrees/fix'))).rejects.toThrow('Box is stopped');
+    });
+
+    test('leads nowhere once no project runs there', async () => {
+        const file = app.at('/workspaces/app.worktrees/fix/a.txt');
+
+        app.stop();
+
+        await expect(insidePlaceAt(file)).rejects.toMatchObject({ code: 'project-not-found' });
+    });
+});
+
+test('a path an agent names as it sees it inside goes by its folder here, or by its own spelling where only the environment has it', () => {
+    const folder = join(root, 'app');
+
+    expect(namedInside(folder, '/workspaces/app/src/a.ts')).toBe(join(folder, 'src', 'a.ts'));
+    expect(namedInside(folder, '/workspaces/app.worktrees/fix')).toBe(app.at('/workspaces/app.worktrees/fix'));
+    expect(namedInside(folder, 'src/a.ts')).toBeNull();
+    expect(namedInside(join(root, 'elsewhere'), '/workspaces/app/src/a.ts')).toBeNull();
+    expect(insideRootsOf(folder)).toEqual([app.at('/workspaces/app.worktrees')]);
+
+    app.refuse('Box is stopped');
+
+    expect(namedInside(folder, '/workspaces/app/src/a.ts')).toBeNull();
+});

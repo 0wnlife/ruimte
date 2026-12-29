@@ -3,10 +3,8 @@ import { CodedError } from '@adecore/agents';
 import type { GitRepo, UncopiedFile, WorktreeFilesResult } from '@ruimte/contracts';
 import { z } from 'zod';
 import { orAbsent, ProjectFsError } from '../disk/fs-error.ts';
-import { storedPlace } from '../disk/fs-place.ts';
 import { isMachineStatePath, type MachineHome } from '../disk/machine-home.ts';
 import { RunsInsideError } from '../disk/machine-start.ts';
-import type { PlaceKey } from '../disk/place-key.ts';
 import { toPosix } from '../disk/posix-path.ts';
 import { errorText } from '../error-text.ts';
 import { JsonFileStore } from '../json-file-store.ts';
@@ -40,8 +38,6 @@ export interface NewWorktree {
 interface IgnoredCopiesOptions {
     path?: string;
     folderOf(projectId: string): string | null;
-    /* The environment the project's folder is a path of (`storedPlace`); null for a folder on the machine. */
-    placeOf(projectId: string): PlaceKey | null;
     repos(folder: string): Promise<GitRepo[]>;
     checkoutOf(folder: string): Promise<{ root: string; main: string }>;
     machineHome: Pick<MachineHome, 'policy'>;
@@ -132,7 +128,7 @@ export class IgnoredCopies {
 
     /* Copies the chosen files into a worktree and answers the ones it could not. It never throws, since the worktree stands. */
     async copyInto(worktree: NewWorktree): Promise<UncopiedFile[]> {
-        const projectId = worktree.projectId === undefined ? this.projectAround(worktree.repo) : this.isHere(worktree.projectId) ? worktree.projectId : null;
+        const projectId = worktree.projectId ?? this.projectAround(worktree.repo);
         const choice = projectId === null ? undefined : this.choices[projectId];
 
         if (projectId === null || choice === undefined || choice.files.length === 0 || (worktree.foreign && !choice.peers)) {
@@ -255,15 +251,9 @@ export class IgnoredCopies {
         return (path) => isMachineStatePath(policy, path);
     }
 
-    /* Whether the folder of a project is a path of the place git runs in, where alone it says something about the paths there. */
-    private isHere(projectId: string): boolean {
-        return this.options.placeOf(projectId) === storedPlace(currentGit().fs.place);
-    }
-
-    /* The project of this place with a choice that a folder is in, the innermost first. */
+    /* The project with a choice that a folder is in, the innermost first. */
     private projectAround(repo: string): string | null {
         const around = Object.keys(this.choices)
-            .filter((projectId) => this.isHere(projectId))
             .map((projectId) => ({ projectId, folder: this.options.folderOf(projectId) }))
             .filter((project): project is { projectId: string; folder: string } => project.folder !== null && gitWithin(project.folder, repo))
             .sort((left, right) => right.folder.length - left.folder.length);

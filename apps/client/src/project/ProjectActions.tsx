@@ -1,12 +1,11 @@
 import { copyText, Icon, Menu } from '@adecore/ui';
 import { isRecentProject } from '@ruimte/contracts';
-import { AppWindow, Copy, CornerUpRight, Folder, ListX, Settings2, X } from 'lucide-react';
+import { AppWindow, Copy, CornerUpRight, ListX, Settings2, X } from 'lucide-react';
 import type { ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { forgetListedProjectLocally, type ProjectMenuRow } from '@/clients/project/list';
 import { deleteProject } from '@/project/open';
 import { canOpenWindows, moveToNewWindow, openInNewWindow } from '@/project/windows';
-import { useFiles } from '@/state/files';
 import { fileManagerName } from '@/state/server';
 import { revealFile } from '@/surface/reveal-file';
 import { fireAndForget } from '@/transport-api/transport';
@@ -22,47 +21,34 @@ function removeFromRecent(row: ProjectMenuRow): void {
     void fireAndForget('project.delete', deleteProject(row.endpointId, row.summary.projectId, false));
 }
 
-/* The folder of a project on the machine it sits on, which shows it in its own file manager, or the path of one inside an environment. */
+/* The folder of a project on the machine it sits on, which shows it in its own file manager. */
 export function ProjectFolderActions({
     endpointId,
     folder,
     platform,
-    connected,
-    inside,
-    current
+    connected
 }: {
     endpointId: string;
     folder: string;
     platform: string | null;
     connected: boolean;
-    inside: boolean;
-    /* Whether this window shows the project. */
-    current: boolean;
 }) {
     const { t } = useTranslation('shell');
 
     return (
         <>
-            {/* A folder inside an environment has no place in the machine's file manager: the files panel shows it, once it is open here. */}
-            {!inside && (
-                <Menu.Item
-                    disabled={!connected}
-                    onClick={() => {
-                        const transport = transportFor(endpointId);
+            <Menu.Item
+                disabled={!connected}
+                onClick={() => {
+                    const transport = transportFor(endpointId);
 
-                        if (transport !== null) {
-                            revealFile(transport, folder);
-                        }
-                    }}
-                >
-                    <Icon icon={CornerUpRight} size={14} /> {t('projectMenu.openIn', { app: fileManagerName(platform) })}
-                </Menu.Item>
-            )}
-            {inside && current && (
-                <Menu.Item onClick={() => useFiles.getState().revealInFiles(folder)}>
-                    <Icon icon={Folder} size={14} /> {t('projectMenu.showInFiles')}
-                </Menu.Item>
-            )}
+                    if (transport !== null) {
+                        revealFile(transport, folder);
+                    }
+                }}
+            >
+                <Icon icon={CornerUpRight} size={14} /> {t('projectMenu.openIn', { app: fileManagerName(platform) })}
+            </Menu.Item>
             <Menu.Item onClick={() => copyText(folder)}>
                 <Icon icon={Copy} size={14} /> {t('projectMenu.copyPath')}
             </Menu.Item>
@@ -89,16 +75,7 @@ export function ProjectPlaceActions({ row, platform, current }: { row: ProjectMe
                     <Icon icon={AppWindow} size={14} /> {t(current ? 'projectMenu.moveToNewWindow' : 'projectMenu.openInNewWindow')}
                 </Menu.Item>
             )}
-            {folder !== null && (
-                <ProjectFolderActions
-                    endpointId={row.endpointId}
-                    folder={folder}
-                    platform={platform}
-                    connected={row.connected}
-                    inside={summary.location !== undefined}
-                    current={current}
-                />
-            )}
+            {folder !== null && <ProjectFolderActions endpointId={row.endpointId} folder={folder} platform={platform} connected={row.connected} />}
             {!current && isRecentProject(summary) && summary.scratch !== true && (
                 <>
                     <Menu.Separator />

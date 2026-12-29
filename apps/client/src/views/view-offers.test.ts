@@ -26,10 +26,6 @@ describe('what a view offers', () => {
         expect(viewOffers({ ...chat, kind: 'chat', hasCanvas: true })).toMatchObject({ putOnCanvas: true });
     });
 
-    test('a chat of a project inside an environment offers no file manager, whose folder the view menu shows in Files instead', () => {
-        expect(viewOffers({ ...chat, inside: true })).toMatchObject({ reveal: false, share: true });
-    });
-
     test.each<[string, ViewOffersInput, boolean]>([
         ['a written chat in the Chats project can become a project or move into one', { ...chat, scratch: true }, true],
         ['a chat nobody wrote in has nothing to move', { ...chat, scratch: true, written: false }, false],

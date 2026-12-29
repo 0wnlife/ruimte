@@ -7,6 +7,7 @@ import { hostFs } from '../disk/host-fs.ts';
 import { projectKey, type PlaceKey } from '../disk/place-key.ts';
 import { BOOT_SCRIPT } from '../environments/boot.ts';
 import { MountedFs } from '../environments/mounted-fs.ts';
+import { PathMap } from '../environments/path-map.ts';
 import type { Placement } from '../environments/placement.ts';
 import { tempHomes } from '../temp-home-test-helpers.ts';
 import { FakeProjectFs } from '../testing/fake-project-fs.ts';
@@ -69,15 +70,15 @@ async function linkedRig({
             return { code: 0, stdout: new TextEncoder().encode(there.join('')), stderr: '' };
         }
     }).seed({ [`${INSIDE}/src/a.ts`]: TEXT });
-    const mounts = [{ host: app, inside: INSIDE }];
-    const mounted = new MountedFs(fs, { id: KEY, life: 1, mounts, title: 'Box' });
+    const paths = new PathMap(KEY, [{ host: app, inside: INSIDE }]);
+    const mounted = new MountedFs(fs, { life: 1, paths, title: 'Box' });
     const placement: Placement = {
         environment: 'ext/box',
         title: 'Box',
         tty: ['box', '-it'],
         pipe: ['box', '-i'],
         joinsArguments: false,
-        mounts,
+        paths,
         path: '/usr/bin',
         clis: new Set(),
         sharesSignIn: true,
@@ -116,10 +117,10 @@ async function linkedRig({
                     return { kind: 'machine' };
                 }
 
-                return isReady ? { kind: 'inside', placement, cwd: cwd.replace(app, INSIDE), lives: null } : { kind: 'blocked', reason: 'Box is stopped' };
+                return isReady ? { kind: 'inside', placement, cwd: cwd.replace(app, INSIDE) } : { kind: 'blocked', reason: 'Box is stopped' };
             },
             processIn: () => ({ pidFile: '/tmp/lsp.pid', signal: () => undefined, stop: async () => 'gone', ended: async () => 'gone' }),
-            homeOf: (projectId) => (projectId === 'p1' && linked !== null ? { key: KEY, environment: linked, title: 'Box', files: 'machine' } : null),
+            homeOf: (projectId) => (projectId === 'p1' && linked !== null ? { key: KEY, environment: linked, title: 'Box' } : null),
             fsOf: () => {
                 if (linked === null) {
                     return hostFs;
@@ -132,7 +133,6 @@ async function linkedRig({
             },
             settled: async () => undefined,
             agentWorktrees: async () => worktrees,
-            untrusted: { follow: async () => undefined, inFolder: () => false },
             spawn: inside.spawn,
             onChange: (listener) => {
                 listeners.add(listener);
@@ -202,7 +202,7 @@ function opened({ server }: FakeProcess): string[] {
     return [...server.documents.keys()];
 }
 
-describe('the language servers of a folder of this machine linked to an environment', () => {
+describe('the language servers of a project linked to an environment', () => {
     it('run inside with the paths there, and answer with the paths here', async () => {
         const { host, inside, machine, open, status, diagnostics, ready } = await linkedRig();
 

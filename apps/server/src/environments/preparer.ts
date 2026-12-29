@@ -2,9 +2,11 @@ import { realpath } from 'node:fs/promises';
 import type { Socket } from 'node:net';
 import type { AgentKind } from '@ruimte/contracts';
 import { mergeHooks, posixHookPlace } from '../agents/install.ts';
+import { projectKey } from '../disk/place-key.ts';
 import type { AgentsInside } from './agents-inside.ts';
 import { hooksInput, insideCommand, insidePath, PREPARE_SCRIPT, preparedOf, WRITE_HOOKS_SCRIPT, type Mount } from './boot.ts';
 import type { InsideRunner } from './inside-runner.ts';
+import { PathMap } from './path-map.ts';
 import type { InsideExec, Placement } from './placement.ts';
 import type { EnvironmentProvider, EnvironmentTarget } from './provider.ts';
 import { Relay, relayGuestArgs, SharedRelays, type RelayLease } from './relay.ts';
@@ -72,9 +74,7 @@ export class EnvironmentPreparer {
         if (tty.length === 0 || pipe.length === 0) {
             throw new Error(`${provider.title} gave no command to run a program inside`);
         }
-
-        // A project that lives inside is no folder of the machine, so no mount has to show it.
-        const shared = target.instance === undefined ? await sharedMounts(target.folder, mounts) : await withRealPaths(mounts);
+        const shared = await sharedMounts(target.folder, mounts);
 
         if (shared === null) {
             throw new Error(`${provider.title} does not share the project folder ${target.folder}`);
@@ -105,7 +105,8 @@ export class EnvironmentPreparer {
             ...exec,
             environment: provider.id,
             tty,
-            mounts: shared,
+            // Every folder both as the provider named it and as its real path, since a lookup compares real paths.
+            paths: new PathMap(projectKey(target.projectId), shared),
             path: printed.path,
             clis: new Set(printed.found),
             sharesSignIn,
@@ -132,12 +133,10 @@ export class EnvironmentPreparer {
             throw new Error('The machine is not serving yet');
         }
 
-        // The exec client runs on the machine: in the project folder here, or where the machine runs for a project that lives inside.
-        const cwd = target.instance === undefined ? target.folder : process.cwd();
         const lease: RelayLease = this.relays.lease(
             `${port}\0${network ?? JSON.stringify(exec.pipe)}`,
             (onEnd) =>
-                new Relay(insideCommand(exec.pipe, relayGuestArgs(port), exec.joinsArguments), cwd, port, {
+                new Relay(insideCommand(exec.pipe, relayGuestArgs(port), exec.joinsArguments), target.folder, port, {
                     spawn: this.runner.spawn,
                     connect: this.connect,
                     env: this.runner.env,
@@ -214,35 +213,27 @@ export class EnvironmentPreparer {
     }
 }
 
-async function realOrGiven(path: string): Promise<string> {
-    return await realpath(path).catch(() => path);
-}
-
-/* The mounts, each also with the real path of its folder, which is what a lookup compares (a symlink, such as macOS's `/tmp`). */
-async function withRealPaths(mounts: readonly Mount[]): Promise<Mount[]> {
+/*
+ * The mounts, each also with the real path of its folder, which is what a lookup compares (a symlink, such as macOS's
+ * `/tmp`), and the project folder as given; null when the folder is not shared at all.
+ */
+async function sharedMounts(folder: string, mounts: readonly Mount[]): Promise<Mount[] | null> {
+    const real = (path: string): Promise<string> => realpath(path).catch(() => path);
     const shared: Mount[] = [];
 
     for (const mount of mounts) {
         shared.push(mount);
-        const host = await realOrGiven(mount.host);
+        const host = await real(mount.host);
 
         if (host !== mount.host) {
             shared.push({ ...mount, host });
         }
     }
-
-    return shared;
-}
-
-/* `withRealPaths` with the project folder as given; null when the folder is not shared at all. */
-async function sharedMounts(folder: string, mounts: readonly Mount[]): Promise<Mount[] | null> {
-    const shared = await withRealPaths(mounts);
-
     if (insidePath(folder, shared) !== null) {
         return shared;
     }
 
-    const inside = insidePath(await realOrGiven(folder), shared);
+    const inside = insidePath(await real(folder), shared);
 
     return inside === null ? null : [...shared, { host: folder, inside }];
 }

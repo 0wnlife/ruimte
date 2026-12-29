@@ -46,7 +46,7 @@ function registerRequests(dispatcher: Dispatcher, { projectOf, keep, pages }: De
         const page = designPageById(project, payload.designId, payload.file);
         let html: string;
         try {
-            const built = await assembleDesignPage(project.folder, page, project.fs);
+            const built = await assembleDesignPage(project.folder, page);
             html = payload.bootstrap === true ? injectVisualBootstrap(built) : built;
         } catch (e) {
             if (e instanceof DesignPageError) {

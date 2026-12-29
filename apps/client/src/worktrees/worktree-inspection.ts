@@ -1,8 +1,6 @@
 import type { Worktree } from '@ruimte/contracts';
 import { useEffect, useState } from 'react';
-import { useEndpointId } from '@/state/current-endpoint';
 import type { Transport } from '@/transport-api/transport';
-import { isOwnGitEvent } from '@/transport/project-scope';
 import { useTransport } from '@/workspace/context';
 
 /* The worktrees of one repository a dialog asks about. */
@@ -23,7 +21,6 @@ async function inspectWorktrees(transport: Transport, { folder, paths }: Worktre
 /* The worktrees of `request`, counted again for every new request and `attempt` and whenever the machine says one changed; null until the answer to this one is in. */
 export function useWorktreeReading(request: WorktreesRequest | null, attempt = 0): Reading | null {
     const transport = useTransport();
-    const endpointId = useEndpointId();
     const [reading, setReading] = useState<Reading | null>(null);
 
     useEffect(() => {
@@ -52,17 +49,13 @@ export function useWorktreeReading(request: WorktreesRequest | null, attempt = 0
 
         read();
         // The tests in a worktree may end while a person reads the question.
-        const offChanged = transport.on('git.worktrees', (payload) => {
-            if (isOwnGitEvent(endpointId, payload)) {
-                read();
-            }
-        });
+        const offChanged = transport.on('git.worktrees', read);
 
         return () => {
             asked++;
             offChanged();
         };
-    }, [transport, endpointId, request, attempt]);
+    }, [transport, request, attempt]);
 
     return reading !== null && reading.request === request && reading.attempt === attempt ? reading : null;
 }

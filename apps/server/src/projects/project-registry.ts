@@ -17,12 +17,7 @@ const RegistryEntrySchema = z.object({
        neither age nor whether it is open right now moves a project. Absent in an older registry. */
     closedAt: z.number().nullish(),
     // A cache of what the project file holds, so `project.list` needs no document read.
-    icon: ProjectIconChoiceSchema.nullish(),
-    /* The instance of an environment the project lives in, its `folder` then the POSIX path inside; absent for a
-       folder on the machine. Only here, never in `project.json`, which an agent with a shell could rewrite. */
-    location: z.object({ environment: z.string().min(1), instance: z.string().min(1), title: z.string() }).nullish(),
-    // Set by `project.register` until the first open, which then makes the project's files instead of calling them missing.
-    unopened: z.boolean().nullish()
+    icon: ProjectIconChoiceSchema.nullish()
 });
 export type RegistryEntry = z.infer<typeof RegistryEntrySchema>;
 
@@ -68,22 +63,6 @@ function entryIn(entries: readonly RegistryEntry[], projectId: string): Registry
     return entry;
 }
 
-/*
- * Whether an entry is the project at this place: the same instance and path inside for a project that lives in an
- * environment, the same folder for one on the machine, never one for the other, since `/workspaces/x` inside can be a
- * path on the machine too.
- */
-export function entryAt(entry: RegistryEntry, folder: string, location: { environment: string; instance: string } | null): boolean {
-    if (entry.folder !== folder) {
-        return false;
-    }
-    if (location === null || entry.location == null) {
-        return location === null && entry.location == null;
-    }
-
-    return entry.location.environment === location.environment && entry.location.instance === location.instance;
-}
-
 /* The projects this machine knows, in `$RUIMTE_HOME/projects.json`: which folder each is, and what it looked like when last read. */
 export class ProjectRegistry {
     private readonly path: string;
@@ -119,11 +98,6 @@ export class ProjectRegistry {
             }
         );
         return this.loading;
-    }
-
-    /* The entries as last read, for a reader that cannot wait; empty before the first `load`. */
-    cached(): readonly RegistryEntry[] {
-        return this.entries ?? [];
     }
 
     /* The entry of a project, refused with `project-not-found` when the registry has none. */

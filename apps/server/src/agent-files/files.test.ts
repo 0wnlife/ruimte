@@ -1,30 +1,61 @@
-import { afterAll, describe, expect, test } from 'bun:test';
-import { mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
+import { afterEach, beforeEach, expect, test } from 'bun:test';
+import { mkdir, mkdtemp, readdir, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
+import { fakeInsideProject, type FakeInsideProject } from '../fs/inside-lookup-test-helpers.ts';
 import { AgentFiles } from './files.ts';
 
-const root = await realpath(await mkdtemp(join(tmpdir(), 'ruimte-agent-files-')));
+let root: string;
+let app: FakeInsideProject;
+let files: AgentFiles;
 
-afterAll(async () => {
+async function textOf(path: string): Promise<string> {
+    const into = Buffer.alloc(64);
+
+    return into.subarray(0, await files.read(path, into)).toString();
+}
+
+async function copies(): Promise<string[]> {
+    return (await readdir(tmpdir())).filter((name) => name.startsWith('ruimte-agent-file-'));
+}
+
+beforeEach(async () => {
+    root = await realpath(await mkdtemp(join(tmpdir(), 'ruimte-agent-files-')));
+    await mkdir(join(root, 'app'));
+    await writeFile(join(root, 'app', 'notes.md'), 'on the machine');
+    app = fakeInsideProject('app', join(root, 'app'), { '/workspaces/app.worktrees/fix/shot.txt': 'only inside', '/etc/secret': 'not the project' });
+    files = new AgentFiles(join(root, 'app'), [join(root, 'app')]);
+});
+
+afterEach(async () => {
+    app.stop();
     await rm(root, { recursive: true, force: true });
 });
 
-describe('the files of a caller whose project lives inside an environment', () => {
-    test('are only its own folders on the machine, and a path there is refused with the reason', async () => {
-        const own = join(root, 'chat');
-        const project = join(root, 'workspaces', 'app');
-        await mkdir(own, { recursive: true });
-        await mkdir(project, { recursive: true });
-        await writeFile(join(own, 'notes.md'), 'mine');
-        // The same path as the project inside, which on the machine is another folder.
-        await writeFile(join(project, 'README.md'), 'not the one inside');
-        const files = await AgentFiles.machineOnly([own]);
-        const into = Buffer.alloc(16);
+test('a file of a worktree that exists only inside is read, by its path there and by the one it goes by here', async () => {
+    expect(await textOf('/workspaces/app.worktrees/fix/shot.txt')).toBe('only inside');
+    expect(await textOf(app.at('/workspaces/app.worktrees/fix/shot.txt'))).toBe('only inside');
+    expect(await textOf('/workspaces/app/notes.md')).toBe('on the machine');
+});
 
-        expect(into.subarray(0, await files.read(join(own, 'notes.md'), into)).toString()).toBe('mine');
-        await expect(files.read(join(project, 'README.md'), into)).rejects.toMatchObject({ code: 'files-inside-environment' });
-        await expect(files.read('README.md', into)).rejects.toMatchObject({ code: 'files-inside-environment' });
-        await expect(files.images().size(join(project, 'README.md'))).rejects.toMatchObject({ code: 'ENOENT' });
-    });
+test('it keeps its name, and its copy is gone once it is open', async () => {
+    const before = await copies();
+    const opened = await files.open(app.at('/workspaces/app.worktrees/fix/shot.txt'));
+
+    try {
+        expect(basename(opened.path)).toBe('shot.txt');
+        expect(opened.size).toBe(11);
+
+        // Windows keeps a file that is open.
+        if (process.platform !== 'win32') {
+            expect(await copies()).toEqual(before);
+        }
+    } finally {
+        await opened.handle.close();
+    }
+});
+
+test('a file inside that is none of the project stays refused', async () => {
+    await expect(files.open(app.at('/etc/secret'))).rejects.toMatchObject({ code: 'path-outside-project' });
+    await expect(files.open('/workspaces/app.worktrees/fix/gone.txt')).rejects.toMatchObject({ code: 'bad-path' });
 });
