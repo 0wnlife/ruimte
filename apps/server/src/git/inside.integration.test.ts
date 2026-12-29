@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { spawnChatProcess } from '@adecore/agents/chat';
 import { hostFs } from '../disk/host-fs.ts';
+import { projectKey } from '../disk/place-key.ts';
 import type { ProjectFs } from '../disk/project-fs.ts';
 import { startGuestFs, type GuestFs } from '../environments/guest-client.ts';
 import { GitActions } from './actions.ts';
@@ -32,7 +33,7 @@ async function placeOf(name: string): Promise<ProjectFs> {
         return hostFs;
     }
     const guest = await startGuestFs({
-        place: { kind: 'environment', id: 'test/guest', life: 1 },
+        place: { kind: 'environment', id: projectKey('guest'), life: 1 },
         prefix: [],
         joinsArguments: false,
         roots: [join(base, name)],

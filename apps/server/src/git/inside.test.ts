@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import { mkdtemp, readdir, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { projectKey } from '../disk/place-key.ts';
 import { FakeProjectFs, type FakeSpawn } from '../testing/fake-project-fs.ts';
 import { answer, gitArgs, scriptedGit } from '../testing/scripted-git.ts';
 import { readConflict } from './conflict.ts';
@@ -15,9 +16,9 @@ import { Worktrees } from './worktrees.ts';
 
 const NO_WORKTREE_AGENTS: WorktreeAgents = { in: () => [], stop: async () => undefined };
 
-/* The environment `env/one`, in one of its lives. */
+/* The environment of the project `one`, in one of its lives. */
 function environment(spawn: FakeSpawn, life = 1): FakeProjectFs {
-    return new FakeProjectFs({ place: { kind: 'environment', id: 'env/one', life }, spawn });
+    return new FakeProjectFs({ place: { kind: 'environment', id: projectKey('one'), life }, spawn });
 }
 
 let home: string;
@@ -100,14 +101,14 @@ describe('worktrees inside an environment', () => {
 });
 
 test('a worktree set inside an environment is known in its next life, and never on the machine or in another one', async () => {
-    const at = (id: string, life: number) => gitExecutorOn(new FakeProjectFs({ place: { kind: 'environment', id, life } }));
+    const at = (projectId: string, life: number) => gitExecutorOn(new FakeProjectFs({ place: { kind: 'environment', id: projectKey(projectId), life } }));
     const register = new WorktreeSetRegister(join(home, 'sets'));
     const record = { folder: '/work', branch: 'both', members: [], skipped: [], madeAt: 1 };
 
-    await onGit(at('env/one', 1), () => register.put('/work/worktree/both', record));
+    await onGit(at('one', 1), () => register.put('/work/worktree/both', record));
 
-    expect((await onGit(at('env/one', 2), () => register.holding('/work/worktree/both/app')))?.path).toBe('/work/worktree/both');
-    expect(await onGit(at('env/two', 1), () => register.holding('/work/worktree/both/app'))).toBeNull();
+    expect((await onGit(at('one', 2), () => register.holding('/work/worktree/both/app')))?.path).toBe('/work/worktree/both');
+    expect(await onGit(at('two', 1), () => register.holding('/work/worktree/both/app'))).toBeNull();
 });
 
 describe('the repositories of a folder inside an environment', () => {

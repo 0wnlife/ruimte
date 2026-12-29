@@ -2,6 +2,7 @@ import { describe, expect, spyOn, test } from 'bun:test';
 import type { Schedule } from '@adecore/agents';
 import type { GitStatus } from '@ruimte/contracts';
 import { ProjectFsError } from '../disk/fs-error.ts';
+import { projectKey } from '../disk/place-key.ts';
 import { FakeProjectFs } from '../testing/fake-project-fs.ts';
 import { answer, scriptedGit } from '../testing/scripted-git.ts';
 import type { SessionEvent } from '../wire.ts';
@@ -13,7 +14,7 @@ const ROOT = '/work/app';
 
 function environment(life = 1): FakeProjectFs {
     return new FakeProjectFs({
-        place: { kind: 'environment', id: 'env/one', life },
+        place: { kind: 'environment', id: projectKey('one'), life },
         spawn: scriptedGit({
             'rev-parse --show-toplevel': answer(`${ROOT}\n`),
             'ls-files -z': answer('a.ts\0'),
@@ -74,7 +75,7 @@ describe('the status watcher inside an environment', () => {
         fs.touch(`${ROOT}/a.ts`);
         await settle();
 
-        expect(readIn).toEqual([`env/one\x001\0${ROOT}`]);
+        expect(readIn).toEqual([`${projectKey('one')}\x001\0${ROOT}`]);
         expect(events.map((event) => event.event)).toEqual(['git.status', 'git.changed']);
         expect(events[1]!.payload).toEqual({ cwd: ROOT, changedPaths: [`${ROOT}/a.ts`] });
         expect(() => currentGit()).toThrow();
@@ -158,7 +159,7 @@ describe('the status watcher inside an environment', () => {
         next.touch(`${ROOT}/a.ts`);
         await settle();
 
-        expect(readIn).toEqual([`env/one\x002\0${ROOT}`]);
+        expect(readIn).toEqual([`${projectKey('one')}\x002\0${ROOT}`]);
         expect(watcher.watched).toBe(1);
     });
 });

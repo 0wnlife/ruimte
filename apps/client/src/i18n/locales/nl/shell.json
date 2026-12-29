@@ -1008,7 +1008,7 @@
             "environmentStart": "Omgeving: starten",
             "environmentStop": "Omgeving: stoppen",
             "environmentRestart": "Omgeving: herstarten",
-            "environmentRebuild": "Omgeving: opnieuw bouwen",
+            "environmentRebuild": "Omgeving: opnieuw bouwen…",
             "environmentRemove": "Omgeving: verwijderen…",
             "captureRecord": "Screenshot of opname van Ruimte maken",
             "captureScreenshot": "Screenshot van Ruimte maken",
@@ -1419,7 +1419,7 @@
         "environmentStart": "Omgeving starten",
         "environmentStop": "Omgeving stoppen",
         "environmentRestart": "Omgeving herstarten",
-        "environmentRebuild": "Omgeving opnieuw bouwen",
+        "environmentRebuild": "Omgeving opnieuw bouwen…",
         "environmentRemove": "Omgeving verwijderen…",
         "captureRecord": "Screenshot of opname…",
         "captureScreenshot": "Screenshot maken…",
@@ -1619,6 +1619,10 @@
             "body_one": "{{extension}} vraagt om hem te verwijderen.",
             "body_other": "{{extension}} vraagt om ze te verwijderen."
         },
+        "manageEnvironment": {
+            "rebuild": "{{extension}} vraagt om hem opnieuw te bouwen. {{lost}}",
+            "remove": "{{extension}} vraagt om hem te verwijderen. {{lost}}"
+        },
         "stopRun": "{{title}} stoppen"
     },
     "environment": {
@@ -1637,13 +1641,17 @@
         "controlFailed": {
             "start": "De omgeving kon niet starten",
             "stop": "De omgeving kon niet stoppen",
-            "restart": "De omgeving kon niet herstarten",
-            "rebuild": "De omgeving kon niet opnieuw gebouwd worden",
-            "remove": "De omgeving kon niet verwijderd worden"
+            "restart": "De omgeving kon niet herstarten"
+        },
+        "rebuild": {
+            "title": "{{environment}} opnieuw bouwen?",
+            "description": "De terminals en agents die erin draaien stoppen, en alles in de omgeving verdwijnt, zoals geïnstalleerde tools en bestanden buiten de projectmap. Daarna wordt de omgeving opnieuw gebouwd uit zijn configuratie. De projectmap blijft.",
+            "confirm": "Opnieuw bouwen",
+            "failed": "De omgeving kon niet opnieuw gebouwd worden."
         },
         "remove": {
             "title": "{{environment}} verwijderen?",
-            "description": "De container en alles erin verdwijnen, zoals geïnstalleerde tools en bestanden buiten de projectmap. De projectmap en de configuratie van de omgeving blijven, dus een start maakt hem opnieuw.",
+            "description": "De terminals en agents die erin draaien stoppen, en alles in de omgeving verdwijnt, zoals geïnstalleerde tools en bestanden buiten de projectmap. De projectmap en de configuratie van de omgeving blijven, dus een start maakt hem opnieuw.",
             "confirm": "Verwijderen",
             "failed": "De omgeving kon niet verwijderd worden."
         },

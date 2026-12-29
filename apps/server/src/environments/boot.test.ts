@@ -1,5 +1,8 @@
 import { describe, expect, test } from 'bun:test';
-import { bootArgs, exportScript, forwardedEnv, hostPath, insideArg, insidePath, preparedOf, shareInside, signInEnv, stdinLine } from './boot.ts';
+import { mkdir, mkdtemp, realpath, rm, symlink, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { bootArgs, exportScript, hostFile, hostPath, insideArg, insidePath, insideVariables, preparedOf, shareInside, signInEnv, stdinLine } from './boot.ts';
 
 const MOUNTS = [
     { host: '/home/person/app', inside: '/workspaces/app' },
@@ -53,17 +56,34 @@ describe('variables inside', () => {
     test('carry what a launch added, never the host-only ones or what the machine already has', () => {
         const env = { ...machine, PATH: '/opt/bin', HOME: '/root', RUIMTE_HOOK_TOKEN: 'secret', TERM: 'xterm-256color' };
 
-        expect(forwardedEnv(env, machine, MOUNTS)).toEqual({ LANG: 'en_US.UTF-8', RUIMTE_HOOK_TOKEN: 'secret', TERM: 'xterm-256color' });
+        expect(insideVariables({ base: env }, machine, MOUNTS)).toEqual({ LANG: 'en_US.UTF-8', RUIMTE_HOOK_TOKEN: 'secret', TERM: 'xterm-256color' });
     });
 
     test('carry a host path as its path inside, and drop one no mount shows', () => {
         const env = { NOTES: '/home/person/app/notes', CLAUDE_CONFIG_DIR: '/home/person/.ruimte/accounts/claude/work' };
 
-        expect(forwardedEnv(env, {}, MOUNTS)).toEqual({ NOTES: '/workspaces/app/notes' });
+        expect(insideVariables({ base: env }, {}, MOUNTS)).toEqual({ NOTES: '/workspaces/app/notes' });
     });
 
-    test('quote every value for sh and leave out a name sh cannot read', () => {
-        expect(exportScript({ A: "it's $HOME", 'not-a-name': 'x' })).toBe("export A='it'\\''s $HOME'\n");
+    test('carry what a person approved as it is, a path no mount shows and a value the machine has too', () => {
+        const approved = { API_PREFIX: '/api', NOTES: '/home/person/app/notes', EDITOR: 'vim', PATH: '/opt/tool/bin' };
+
+        expect(insideVariables({ base: { ...machine, NOTES: 'other' }, approved }, machine, MOUNTS)).toEqual({ LANG: 'en_US.UTF-8', ...approved });
+    });
+
+    test('never let an approved one take the place of what Ruimte hands over', () => {
+        const approved = { RUIMTE_HOOK_TOKEN: 'mine', RUIMTE_STAGE: 'test' };
+
+        expect(insideVariables({ base: { RUIMTE_HOOK_TOKEN: 'secret' }, approved }, {}, MOUNTS)).toEqual({ RUIMTE_HOOK_TOKEN: 'secret', RUIMTE_STAGE: 'test' });
+    });
+
+    test('refuse a start with an approved name sh cannot set, and say which', () => {
+        expect(() => insideVariables({ base: {}, approved: { 'my-name': 'x' } }, {}, MOUNTS)).toThrow('"my-name"');
+    });
+
+    test('quote every value for sh, and never put a name in the script that sh would run', () => {
+        expect(exportScript({ A: "it's $HOME" })).toBe("export A='it'\\''s $HOME'\n");
+        expect(() => exportScript({ 'A=1; rm -rf x; B': 'x' })).toThrow('cannot be set');
     });
 
     test('go over stdin as one base64 line', () => {
@@ -82,17 +102,28 @@ test('the boot arguments name the mode, the pid file, the folder and what runs',
 
 describe('signInEnv', () => {
     const homes = [{ env: 'CLAUDE_CONFIG_DIR', folder: '/Users/bas/.claude', loginEnv: ['ANTHROPIC_API_KEY'] }];
+    const claude = homes[0]!;
     const mounts = [{ host: '/Users/bas/.claude', inside: '/Users/bas/.claude' }];
 
     test("points the CLI at the default account's folder where the machine leaves it to the CLI", () => {
-        expect(signInEnv({}, homes, mounts)).toEqual({ CLAUDE_CONFIG_DIR: '/Users/bas/.claude' });
+        expect(signInEnv({}, homes, claude, mounts)).toEqual({ CLAUDE_CONFIG_DIR: '/Users/bas/.claude' });
     });
 
     test("takes the launch's account folder and sign-in variables, and leaves out a folder no mount shows", () => {
-        expect(signInEnv({ CLAUDE_CONFIG_DIR: '/Users/bas/.ruimte/accounts/work', ANTHROPIC_API_KEY: 'key' }, homes, mounts)).toEqual({
+        expect(signInEnv({ CLAUDE_CONFIG_DIR: '/Users/bas/.ruimte/accounts/work', ANTHROPIC_API_KEY: 'key' }, homes, claude, mounts)).toEqual({
             ANTHROPIC_API_KEY: 'key'
         });
-        expect(signInEnv({ CLAUDE_CONFIG_DIR: '/Users/bas/.claude/work' }, homes, mounts)).toEqual({ CLAUDE_CONFIG_DIR: '/Users/bas/.claude/work' });
+        expect(signInEnv({ CLAUDE_CONFIG_DIR: '/Users/bas/.claude/work' }, homes, claude, mounts)).toEqual({
+            CLAUDE_CONFIG_DIR: '/Users/bas/.claude/work'
+        });
+    });
+
+    test("hands a key to its own CLI alone, never to a plain shell or another vendor's CLI", () => {
+        const other = { env: 'CODEX_HOME', folder: null, loginEnv: ['OPENAI_API_KEY'] };
+        const env = { ANTHROPIC_API_KEY: 'key', OPENAI_API_KEY: 'other' };
+
+        expect(signInEnv(env, [claude, other], null, mounts)).toEqual({ CLAUDE_CONFIG_DIR: '/Users/bas/.claude' });
+        expect(signInEnv(env, [claude, other], other, mounts)).toEqual({ CLAUDE_CONFIG_DIR: '/Users/bas/.claude', OPENAI_API_KEY: 'other' });
     });
 });
 
@@ -118,4 +149,25 @@ describe('a shared account folder inside', () => {
         expect(shareInside('claude', '/home/bas/.ruimte/accounts/claude-work')).not.toBe(windows);
         expect(shareInside('Some CLI', '/x')).toMatch(/^\/ruimte\/accounts\/some-cli-[0-9a-f]{12}$/);
     });
+});
+
+test('a file inside is read here only by its real path, and only while a mount shows that', async () => {
+    const root = await realpath(await mkdtemp(join(tmpdir(), 'ruimte-host-file-')));
+
+    try {
+        const shared = join(root, 'shared');
+        const mounts = [{ host: shared, inside: '/app' }];
+        await mkdir(shared);
+        await writeFile(join(shared, 'real.jsonl'), '');
+        await writeFile(join(root, 'private'), '');
+        await symlink(join(shared, 'real.jsonl'), join(shared, 'link.jsonl'));
+        await symlink(join(root, 'private'), join(shared, 'out.jsonl'));
+
+        expect(hostFile('/app/link.jsonl', mounts)).toBe(join(shared, 'real.jsonl'));
+        expect(hostFile('/app/out.jsonl', mounts)).toBeNull();
+        expect(hostFile('/app/gone.jsonl', mounts)).toBeNull();
+        expect(hostFile(join(root, 'private'), mounts)).toBeNull();
+    } finally {
+        await rm(root, { recursive: true, force: true });
+    }
 });

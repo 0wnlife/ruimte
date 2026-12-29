@@ -50784,6 +50784,9 @@
       "ready": {
         "type": "boolean"
       },
+      "busy": {
+        "type": "boolean"
+      },
       "detail": {
         "type": "string",
         "maxLength": 4000
@@ -50909,6 +50912,9 @@
       "ready": {
         "type": "boolean"
       },
+      "busy": {
+        "type": "boolean"
+      },
       "detail": {
         "type": "string",
         "maxLength": 4000
@@ -50985,6 +50991,11 @@
         "minLength": 1,
         "maxLength": 256
       },
+      "environment": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 256
+      },
       "kind": {
         "type": "string",
         "minLength": 1,
@@ -50993,6 +51004,7 @@
     },
     "required": [
       "projectId",
+      "environment",
       "kind"
     ]
   },
@@ -51029,6 +51041,9 @@
         ]
       },
       "ready": {
+        "type": "boolean"
+      },
+      "busy": {
         "type": "boolean"
       },
       "detail": {
@@ -51178,6 +51193,11 @@
         "minLength": 1,
         "maxLength": 256
       },
+      "environment": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 256
+      },
       "action": {
         "type": "string",
         "enum": [
@@ -51188,6 +51208,7 @@
     },
     "required": [
       "projectId",
+      "environment",
       "action"
     ]
   },
@@ -51224,6 +51245,9 @@
         ]
       },
       "ready": {
+        "type": "boolean"
+      },
+      "busy": {
         "type": "boolean"
       },
       "detail": {
@@ -51340,6 +51364,9 @@
         ]
       },
       "ready": {
+        "type": "boolean"
+      },
+      "busy": {
         "type": "boolean"
       },
       "detail": {
@@ -94280,6 +94307,11 @@
       },
       "endsWithClient": {
         "type": "boolean"
+      },
+      "projectId": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 256
       }
     },
     "required": [
@@ -113319,6 +113351,9 @@
         ]
       },
       "ready": {
+        "type": "boolean"
+      },
+      "busy": {
         "type": "boolean"
       },
       "detail": {

@@ -2,6 +2,7 @@ import { expect, test } from 'bun:test';
 import { posix, win32 } from 'node:path';
 import { cacheKey, samePlace, storedKey } from './fs-place.ts';
 import { isBelow, isInside, isSegment, pathsOf } from './paths.ts';
+import { projectKey } from './place-key.ts';
 
 test('a path is inside a folder by its segments, not by how it starts', () => {
     expect(isInside(posix, '/work/app', '/work/app')).toBe(true);
@@ -37,7 +38,7 @@ test('an absolute path tells the flavor it is written in', () => {
 
 test('memory tells the lives of an environment apart, while the disk does not', () => {
     const machine = { kind: 'machine' as const };
-    const first = { kind: 'environment' as const, id: 'docker/box', life: 1 };
+    const first = { kind: 'environment' as const, id: projectKey('box'), life: 1 };
     const second = { ...first, life: 2 };
 
     expect(new Set([machine, first, second].map((place) => cacheKey(place, '/work'))).size).toBe(3);

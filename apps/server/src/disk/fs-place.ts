@@ -1,9 +1,11 @@
+import type { PlaceKey } from './place-key.ts';
+
 /*
  * Where a file system is: the machine, or an environment. `id` names the environment for as long as it exists, so it is
  * what goes to disk. `life` moves each time the environment is defined again, so what is remembered in memory about one
  * life is never read in the next.
  */
-export type FsPlace = { kind: 'machine' } | { kind: 'environment'; id: string; life: number };
+export type FsPlace = { kind: 'machine' } | { kind: 'environment'; id: PlaceKey; life: number };
 
 export const MACHINE_PLACE: FsPlace = { kind: 'machine' };
 
@@ -13,7 +15,7 @@ export function cacheKey(place: FsPlace, path: string): string {
 }
 
 /* The place as it is written to disk, the same after a restart; null for the machine, which older releases wrote nothing for. */
-export function storedPlace(place: FsPlace): string | null {
+export function storedPlace(place: FsPlace): PlaceKey | null {
     return place.kind === 'machine' ? null : place.id;
 }
 

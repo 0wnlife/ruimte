@@ -42,15 +42,23 @@ function lines(onLine, max) {
 function relay() {
     const net = require('node:net');
     const port = Number(arg);
+    // The machine's half (relay.ts) holds the same number.
+    const WINDOW = 256 * 1024;
     const sockets = new Map();
+    const sent = new Map();
     let next = 0;
     const send = (frame) => process.stdout.write(JSON.stringify(frame) + '\n');
     const server = net.createServer((socket) => {
         const c = next++;
         sockets.set(c, socket);
         send({ c, t: 'o' });
-        socket.on('data', (data) => send({ c, t: 'd', d: data.toString('base64') }));
-        socket.on('close', () => { if (sockets.delete(c)) send({ c, t: 'e' }); });
+        sent.set(c, 0);
+        socket.on('data', (data) => {
+            send({ c, t: 'd', d: data.toString('base64') });
+            sent.set(c, sent.get(c) + data.length);
+            if (sent.get(c) >= WINDOW) socket.pause();
+        });
+        socket.on('close', () => { sent.delete(c); if (sockets.delete(c)) send({ c, t: 'e' }); });
         socket.on('error', () => socket.destroy());
     });
     server.on('error', (error) => { process.stderr.write('ruimte-relay: ' + error.message + '\n'); process.exit(1); });
@@ -60,8 +68,13 @@ function relay() {
         try { frame = JSON.parse(line); } catch { return; }
         const socket = sockets.get(frame.c);
         if (!socket) return;
-        if (frame.t === 'd') socket.write(Buffer.from(frame.d, 'base64'));
-        else if (frame.t === 'e') { sockets.delete(frame.c); socket.end(); }
+        if (frame.t === 'd') {
+            const data = Buffer.from(frame.d, 'base64');
+            socket.write(data, (error) => { if (!error && data.length > 0) send({ c: frame.c, t: 'a', n: data.length }); });
+        } else if (frame.t === 'a') {
+            sent.set(frame.c, Math.max(0, sent.get(frame.c) - frame.n));
+            if (sent.get(frame.c) < WINDOW) socket.resume();
+        } else if (frame.t === 'e') { sockets.delete(frame.c); socket.end(); }
     }, 0);
     process.stdin.on('end', () => process.exit(0));
 }

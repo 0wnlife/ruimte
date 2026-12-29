@@ -395,25 +395,29 @@ export class TestHost {
     }
 
     /*
-     * As the client host refuses it: a project in front bound to another extension's environment, and, unless `unbound`
-     * allows it, one on the machine. What the machine says the binding is stands in as `answers['environments.status']`.
+     * The environment of the project in front, null on the machine, refused as the client host refuses another
+     * extension's. What the machine says the binding is stands in as `answers['environments.status']`.
      */
-    ownEnvironment(unbound: boolean): void {
+    bindingInFront(): string | null {
         this.projectId();
 
         const environment = this.answers['environments.status']?.environment ?? null;
 
-        if (environment === null) {
-            if (!unbound) {
-                throw new TestRefusal('refused', 'The project in front runs on the machine, in no environment of this extension');
-            }
-
-            return;
-        }
-
-        if (!environment.startsWith(`${this.id}/`)) {
+        if (environment !== null && !environment.startsWith(`${this.id}/`)) {
             throw new TestRefusal('refused', `The project in front runs in ${environment}, an environment of another extension`);
         }
+
+        return environment;
+    }
+
+    ownEnvironment(): string {
+        const environment = this.bindingInFront();
+
+        if (environment === null) {
+            throw new TestRefusal('refused', 'The project in front runs on the machine, in no environment of this extension');
+        }
+
+        return environment;
     }
 
     projectId(): string {

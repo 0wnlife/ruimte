@@ -1,5 +1,6 @@
 import { describe, expect, jest } from 'bun:test';
 import type { ChatInfo, SessionInfo } from '@ruimte/contracts';
+import { projectKey } from '../disk/place-key.ts';
 import { FakeProjectFs } from '../testing/fake-project-fs.ts';
 import { test } from '../testing/machine-test.ts';
 import { gitExecutorOn, onGit } from './executor.ts';
@@ -145,11 +146,11 @@ describe('agentsWorkingIn', () => {
 });
 
 describe('agents and a checkout inside an environment', () => {
-    const inside = gitExecutorOn(new FakeProjectFs({ place: { kind: 'environment', id: 'env/one', life: 1 } }));
+    const inside = gitExecutorOn(new FakeProjectFs({ place: { kind: 'environment', id: projectKey('one'), life: 1 } }));
     const turn = { running: true, activeTurnId: 'turn-1' };
     /* The environment shows the project folder as `/work`, and nothing else. */
     const mounted = (environment: string, folder: string): InsideFolder => {
-        expect(environment).toBe('env/one');
+        expect(environment).toBe(projectKey('one'));
 
         return folder.startsWith('/project') ? { kind: 'at', path: folder.replace('/project', '/work') } : { kind: 'elsewhere' };
     };

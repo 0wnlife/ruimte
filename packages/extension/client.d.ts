@@ -819,11 +819,14 @@ export interface EnvironmentView {
  * environments: an id of another answers `not-found`, and a project bound to another's answers `refused`.
  */
 export const environments: {
-    /** The environment of the project in front, live; `environment` is `<extension>/<id>`. Null outside a project. */
+    /** The environment of the project in front, live; `environment` is `<extension>/<id>`. Null outside a project, while the state is not known yet, and on a machine without environments. */
     useStatus(): EnvironmentView | null;
     /** Binds the project in front to one of this extension's environments by its id (the `id` of defineEnvironment), or back to the machine with null. */
     bind(id: string | null): Promise<Result<void>>;
-    /** Only for a project bound to one of this extension's environments; the outcome arrives in useStatus. */
+    /**
+     * Only for a project bound to one of this extension's environments; the outcome arrives in useStatus. Ruimte asks the
+     * person before a `rebuild` or `remove`, which discards what is inside, and answers `refused` when they say no.
+     */
     control(action: 'start' | 'stop' | 'restart' | 'rebuild' | 'remove'): Promise<Result<void>>;
     /** Installs an agent CLI inside, as the environment dialog does. */
     install(kind: string): Promise<Result<void>>;

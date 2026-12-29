@@ -1,11 +1,12 @@
 import { afterAll, describe, expect, test } from 'bun:test';
 import { createHash } from 'node:crypto';
 import { chmod, mkdir, mkdtemp, readdir, readFile, realpath, rm, stat, symlink, writeFile } from 'node:fs/promises';
-import { createServer, type AddressInfo } from 'node:net';
+import { connect, createServer, type AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { spawnChatProcess } from '@adecore/agents/chat';
 import { ProjectFsError } from '../disk/fs-error.ts';
+import { projectKey } from '../disk/place-key.ts';
 import { withScratch, type FsChange } from '../disk/project-fs.ts';
 import { startGuestFs, type GuestFs } from './guest-client.ts';
 import { relayGuestArgs } from './relay.ts';
@@ -74,7 +75,7 @@ for (const runtime of runtimes) {
                 await symlink(Bun.which(tool)!, join(bin, tool));
             }
             guest = await startGuestFs({
-                place: { kind: 'environment', id: `test/${runtime}`, life: 1 },
+                place: { kind: 'environment', id: projectKey(runtime), life: 1 },
                 prefix: [],
                 joinsArguments: false,
                 roots: [root],
@@ -330,3 +331,59 @@ test.skipIf(process.platform === 'win32' || runtimes.length === 0)('the same gue
     await child.stdin.end();
     expect(await child.exited).toBe(0);
 });
+
+test.skipIf(process.platform === 'win32' || runtimes.length === 0)(
+    'the relay role reads no more of a connection than its window until the machine took it',
+    async () => {
+        const window = 256 * 1024;
+        const holder = Bun.listen({ hostname: '127.0.0.1', port: 0, socket: { data: () => undefined } });
+        const port = holder.port;
+        holder.stop(true);
+        const child = Bun.spawn(relayGuestArgs(port), { stdin: 'pipe', stdout: 'pipe', stderr: 'pipe' });
+        const reader = child.stdout.getReader();
+        const decoder = new TextDecoder();
+        let buffered = '';
+        const next = async (): Promise<{ c: number; t: string; d?: string; n?: number }> => {
+            while (!buffered.includes('\n')) {
+                buffered += decoder.decode((await reader.read()).value, { stream: true });
+            }
+            const end = buffered.indexOf('\n');
+            const line = buffered.slice(0, end);
+            buffered = buffered.slice(end + 1);
+
+            return JSON.parse(line);
+        };
+        const send = (frame: object): void => {
+            child.stdin.write(`${JSON.stringify(frame)}\n`);
+            void child.stdin.flush();
+        };
+
+        expect((await next()).t).toBe('r');
+        const client = connect(port, '127.0.0.1');
+        const received: Buffer[] = [];
+        client.on('data', (data: Buffer) => received.push(data));
+        client.write(Buffer.alloc(4 * window));
+        expect((await next()).t).toBe('o');
+        let read = 0;
+        while (read < window) {
+            read += Buffer.from((await next()).d!, 'base64').length;
+        }
+        // One read may go past it, and then nothing comes but the answer to what is sent now.
+        expect(read).toBeLessThan(2 * window);
+        send({ c: 0, t: 'd', d: Buffer.from('hello').toString('base64') });
+        expect(await next()).toEqual({ c: 0, t: 'a', n: 5 });
+        await until(() => received.length > 0);
+        expect(Buffer.concat(received).toString()).toBe('hello');
+
+        send({ c: 0, t: 'a', n: read });
+        while (read < 4 * window) {
+            const { length } = Buffer.from((await next()).d!, 'base64');
+            read += length;
+            send({ c: 0, t: 'a', n: length });
+        }
+        expect(read).toBe(4 * window);
+        client.destroy();
+        await child.stdin.end();
+        expect(await child.exited).toBe(0);
+    }
+);

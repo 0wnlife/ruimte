@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import { ProjectFsError } from '../disk/fs-error.ts';
 import type { FsPlace } from '../disk/fs-place.ts';
+import { projectKey } from '../disk/place-key.ts';
 import { FakeProjectFs, type FakeSpawn } from '../testing/fake-project-fs.ts';
 import { answer, gitArgs, scriptedGit } from '../testing/scripted-git.ts';
 import { GIT } from './bare-repository.ts';
@@ -8,7 +9,7 @@ import { currentGit, gitExecutorOn, gitInside, MACHINE_GIT, onGit } from './exec
 import { machineService } from './machine.ts';
 import { repositoryRoot, runGit, streamGit } from './run.ts';
 
-const PLACE: FsPlace = { kind: 'environment', id: 'env/one', life: 1 };
+const PLACE: FsPlace = { kind: 'environment', id: projectKey('one'), life: 1 };
 
 /* An environment with the folders the runs start in. */
 function insideFs(spawn: FakeSpawn): FakeProjectFs {

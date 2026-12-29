@@ -2,6 +2,7 @@ import { posix } from 'node:path';
 import { ProjectFsError, type FsErrorCode } from '../disk/fs-error.ts';
 import type { FsPlace } from '../disk/fs-place.ts';
 import { isInside } from '../disk/paths.ts';
+import { projectKey } from '../disk/place-key.ts';
 import {
     collectRun,
     MAX_LIST_ENTRIES,
@@ -65,7 +66,7 @@ export class FakeProjectFs implements ProjectFs {
     private tick = 0;
 
     constructor(options: FakeProjectFsOptions = {}) {
-        this.place = options.place ?? { kind: 'environment', id: 'fake', life: 1 };
+        this.place = options.place ?? { kind: 'environment', id: projectKey('fake'), life: 1 };
         this.nodes.set('/', this.folderNode());
         this.runner = options.spawn;
     }

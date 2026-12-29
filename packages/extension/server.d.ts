@@ -106,7 +106,7 @@ export function defineEnvironment(environment: {
     restart?(target: EnvironmentTarget): Promise<void>;
     /**
      * Recreates it from its configuration, discarding what is inside, such as a container built again from its image or
-     * `devcontainer.json`, and leaves it running. Without it Ruimte offers no rebuild. May take minutes, as `start` may.
+     * `devcontainer.json`, and leaves it running. Without it Ruimte offers no rebuild. Ruimte asks the person first. May take minutes, as `start` may.
      */
     rebuild?(target: EnvironmentTarget): Promise<void>;
     /**

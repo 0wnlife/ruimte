@@ -1,6 +1,7 @@
 import { expect, test } from 'bun:test';
 import type { ChatSpawnOptions, SpawnChatProcess } from '@adecore/agents/chat';
 import { ProjectFsError } from '../disk/fs-error.ts';
+import { projectKey } from '../disk/place-key.ts';
 import type { FsBurst } from '../disk/project-fs.ts';
 import { GuestFs, startGuestFs } from './guest-client.ts';
 import { GUEST_MAX_IN_FLIGHT, GUEST_OP_TIMEOUT_MS, GUEST_READY_TIMEOUT_MS } from './guest-link.ts';
@@ -8,7 +9,7 @@ import { GUEST_CHUNK, GUEST_MAX_UNBOUNDED_RUNS } from './guest-runs.ts';
 
 type ChatProcess = ReturnType<SpawnChatProcess>;
 
-const BOX = { kind: 'environment', id: 'env/box', life: 1 } as const;
+const BOX = { kind: 'environment', id: projectKey('box'), life: 1 } as const;
 const FILE = { kind: 'file', size: 3, mtimeMs: 5, mode: 0o644, identity: '1:2:3' };
 
 async function codeOf(work: Promise<unknown>): Promise<unknown> {

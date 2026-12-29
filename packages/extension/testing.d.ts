@@ -81,7 +81,7 @@ export interface TestSubagent {
  * keeps the state itself: the canvas, views, storage, settings, and what an agent reads of a node with `text`.
  */
 export interface TestHostAnswers {
-    /** How the person answers `host.confirm` and the question before `canvas.remove`. Yes by default. */
+    /** How the person answers `host.confirm` and the question before `canvas.remove` and before a rebuild or removal of an environment. Yes by default. */
     confirm?: boolean | ((options: { title: string; body: string }) => boolean);
     /** Null, by default, is a dismissed prompt. */
     prompt?: string | null | ((options: { title: string; placeholder?: string; initial?: string }) => string | null);
