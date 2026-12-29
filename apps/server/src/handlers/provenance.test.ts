@@ -4,14 +4,19 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { AgentEvent } from '@adecore/agents/host';
 import type { ServerFrame } from '@ruimte/contracts';
+import { hostFs } from '../disk/host-fs.ts';
 import { MachineHome } from '../disk/machine-home.ts';
+import { projectKey } from '../disk/place-key.ts';
+import type { FsLookup } from '../disk/project-fs.ts';
 import { Dispatcher } from '../dispatcher.ts';
-import { MACHINE_GIT } from '../git/executor.ts';
+import { currentGit, MACHINE_GIT } from '../git/executor.ts';
 import { ProvenanceService } from '../provenance/provenance-service.ts';
+import { FakeProjectFs } from '../testing/fake-project-fs.ts';
 import { provenanceArea } from './provenance.ts';
 import { askOnce } from './test-helpers.ts';
 
 /* The register behind `provenance.commits` has integration tests of its own, over real repositories. */
+const HERE: FsLookup = { kind: 'ready', fs: hostFs };
 const NO_ORIGINS = { subscribe: () => () => undefined, read: async () => [] };
 
 let root: string;
@@ -72,7 +77,7 @@ beforeEach(async () => {
         })
     });
     dispatcher = new Dispatcher();
-    provenanceArea({ provenance: service, origins: NO_ORIGINS, machineHome: new MachineHome(home) }).handlers?.(dispatcher);
+    provenanceArea({ provenance: service, origins: NO_ORIGINS, machineHome: new MachineHome(home), placeOf: async () => HERE }).handlers?.(dispatcher);
 });
 
 afterEach(async () => {
@@ -117,7 +122,7 @@ describe('provenance.read', () => {
             repositoryOf: async () => null
         });
         dispatcher = new Dispatcher();
-        provenanceArea({ provenance: service, origins: NO_ORIGINS, machineHome: new MachineHome(home) }).handlers?.(dispatcher);
+        provenanceArea({ provenance: service, origins: NO_ORIGINS, machineHome: new MachineHome(home), placeOf: async () => HERE }).handlers?.(dispatcher);
         await writeFile(join(home, 'local.key'), 'secret');
         expect(await request('provenance.read', { projectId: 'p1', path: join(home, 'local.key') })).toMatchObject({
             ok: false,
@@ -187,5 +192,39 @@ describe('provenance.review', () => {
             ok: false,
             error: { code: 'forbidden' }
         });
+    });
+});
+
+describe('provenance.commits', () => {
+    test('is read where the checkout is: inside for a project that lives there, and refused while that is not ready', async () => {
+        const inside: FsLookup = { kind: 'ready', fs: new FakeProjectFs({ place: { kind: 'environment', id: projectKey('in'), life: 1 } }) };
+        const readIn: string[] = [];
+        dispatcher = new Dispatcher();
+        provenanceArea({
+            provenance: service,
+            origins: {
+                ...NO_ORIGINS,
+                read: async (cwd) => {
+                    readIn.push(`${currentGit().fs.place.kind} ${cwd}`);
+                    return [];
+                }
+            },
+            machineHome: new MachineHome(home),
+            placeOf: async (payload) => {
+                const { projectId } = payload as { projectId?: string };
+
+                return projectId === 'in' ? inside : projectId === 'stopped' ? { kind: 'not-ready', reason: 'Box is stopped' } : HERE;
+            }
+        }).handlers?.(dispatcher);
+
+        // A path inside may equal the machine's own home, which is another folder there.
+        expect(await request('provenance.commits', { cwd: home, hashes: [], projectId: 'in' })).toMatchObject({ ok: true });
+        expect(await request('provenance.commits', { cwd: project, hashes: [] })).toMatchObject({ ok: true });
+        expect(await request('provenance.commits', { cwd: join(home, 'x'), hashes: [] })).toMatchObject({ ok: false, error: { code: 'machine-state' } });
+        expect(await request('provenance.commits', { cwd: project, hashes: [], projectId: 'stopped' })).toMatchObject({
+            ok: false,
+            error: { code: 'runs-inside', message: 'Box is stopped' }
+        });
+        expect(readIn).toEqual([`environment ${home}`, `machine ${project}`]);
     });
 });

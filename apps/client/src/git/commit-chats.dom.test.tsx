@@ -8,7 +8,7 @@ import { useUi } from '@/state/ui';
 import { clickOn, mount, until, type Mounted } from '../../testing/dom';
 import { buttonWithText, everything, menuItem } from '../../testing/dom-helpers';
 import { FakeMachine } from '../../testing/fake-machine';
-import { openFakeWorkspace, type FakeWorkspace } from '../../testing/fake-workspace';
+import { FAKE_PROJECT, openFakeWorkspace, type FakeWorkspace } from '../../testing/fake-workspace';
 import { gitStatus } from '../../testing/project-fixtures';
 
 const FOLDER = '/work/atlas';
@@ -93,15 +93,14 @@ describe('the chat a commit came from', () => {
         expect(machine.requests('provenance.commits').at(-1)).toEqual({ cwd: FOLDER, hashes: [ROUNDING, README] });
     });
 
-    test('is not asked for a project inside an environment, whose path may be another repository on the machine', async () => {
+    test('is asked by the project for one inside an environment, whose path may be another repository on the machine', async () => {
         await openLogOf(
             { location: { environment: 'docker/container', instance: 'atlas-dev', title: 'atlas-dev' } },
             { hash: ROUNDING, chats: [from(IMPORT, 'Import customers')] }
         );
-        await act(async () => machine.emit('provenance.committed', { projectId: 'project', hashes: [ROUNDING] }));
+        await until(() => marks().length > 0);
 
-        expect(machine.requests('provenance.commits')).toEqual([]);
-        expect(marks()).toEqual([]);
+        expect(machine.requests('provenance.commits').every((asked) => asked.projectId === FAKE_PROJECT.projectId)).toBe(true);
     });
 
     test('appears once the machine noted it, when the log already shows the commit', async () => {

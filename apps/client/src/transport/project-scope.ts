@@ -19,6 +19,10 @@ import { machineAnswers } from './features';
 // The fields a file or git request names its place by.
 const PATH_FIELDS = ['path', 'cwd', 'folder', 'repo'] as const;
 
+// The requests that name a place by its path alone: whole areas, and single ones of others.
+const SCOPED_AREAS = ['fs.', 'git.', 'archive.'] as const;
+const SCOPED_REQUESTS: ReadonlySet<RequestType> = new Set<RequestType>(['bytes.read', 'provenance.commits']);
+
 // Requests that name absolute folders in a `paths` list; elsewhere `paths` are relative to a `cwd`.
 const LISTED_PATHS: ReadonlySet<RequestType> = new Set<RequestType>(['git.identity', 'git.workingAgents']);
 
@@ -89,7 +93,7 @@ export function insideProjectIdFor(endpointId: string, connection: Pick<Connecti
 
 /* The payload as it goes to the machine, with the open project's id when that lives inside an environment. */
 export function scopeRequest(endpointId: string, connection: Pick<ConnectionState, 'features'> | undefined, type: RequestType, payload: unknown): unknown {
-    if (!type.startsWith('fs.') && !type.startsWith('git.') && !type.startsWith('archive.') && type !== 'bytes.read') {
+    if (!SCOPED_AREAS.some((area) => type.startsWith(area)) && !SCOPED_REQUESTS.has(type)) {
         return payload;
     }
     if (payload === null || typeof payload !== 'object') {

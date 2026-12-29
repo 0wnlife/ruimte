@@ -487,11 +487,6 @@ function registerRequests(dispatcher: Pick<Dispatcher, 'register'>, deps: GitDep
                 return await run();
             }
 
-            // Which chat a commit came from is kept by the path of a checkout on the machine, so a commit inside is not noted.
-            if (gitInside()) {
-                return await run();
-            }
-
             const draft = await origins.draft(payload.cwd, payload.stageAll === true);
 
             try {
@@ -596,7 +591,7 @@ function registerRequests(dispatcher: Pick<Dispatcher, 'register'>, deps: GitDep
         await refuse(payload.cwd);
         const result = await runOperation(payload.cwd, payload.action, payload.actionId, progressTo(client, payload.cwd, payload.actionId));
 
-        if (payload.action === 'continue' && !gitInside()) {
+        if (payload.action === 'continue') {
             await origins.resumed(payload.cwd);
         }
 

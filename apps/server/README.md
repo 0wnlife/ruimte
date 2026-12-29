@@ -165,7 +165,7 @@ $RUIMTE_HOME/
   auth.json                        the clients this machine let in by public key, their push subscriptions, and the account the machine is on
   projects.json                    every project the machine knows: id, name, color, folder, when it was last closed, and for a project inside an environment its location (environment, instance, title)
   environments.json                which environment each project is bound to, and the folders its environments were seen to show (src/environments/CLAUDE.md)
-  environment-mounts.json          per instance of an environment, the folders of this machine it was seen to show in a way that can be written (src/environments/CLAUDE.md)
+  environment-mounts.json          per instance of an environment, the folders of this machine it was seen to show in a way that can be written (`folders`), and whether accounts were copied into it (`accountsCopied`; src/environments/CLAUDE.md)
   environment-worktrees.json       per instance of an environment, where the worktrees of each folder inside go, decided once (src/environments/CLAUDE.md)
   providers.json                   the accounts of each agent CLI: kind, label, color, config folder; never a credential
   accounts/<id>/                   0700, the config folder of an account the daemon made (a shadow home for Codex)
@@ -237,7 +237,7 @@ $RUIMTE_HOME/
   checkpoints/<repo>-<hash>.index  0700, the private git index a turn's checkpoint is written through
   provenance/<projectId>/<hash>.json
                                    0700, which chat wrote which lines of a file
-  commit-chats/<repo>-<hash>.json  0700, which chat and turn a commit of a repository came from
+  commit-chats/<repo>-<hash>.json  0700, which chat and turn a commit of a repository came from, one inside an environment in a file of its own
   computer-use/                    0700, shared with the computer use helper
     settings.json                  whether computer use is on, and the language it speaks
     grants.json                    apps let in for always, and apps seen running shells
@@ -633,7 +633,7 @@ Which chat wrote which lines of a file, for the editor's gutter (`src/provenance
 
 `provenance.read { projectId, path }` answers `{ mtime, lines, runs }` mapped onto the text on disk. `provenance.files { projectId, paths }` answers, for up to 1000 changed files, the chats that still have lines in each: the turn that wrote last, how many changes and how many of those nobody reviewed, and `via`, which is `checkpoint` when the CLI reported none of them. A file without a chat is left out. `provenance.review { projectId, path, runIds, state }` sets a review state. All refuse a path outside the project or under `$RUIMTE_HOME`. `provenance.changed` goes to the project's clients on a write, a review change and a turn's end. No tool reaches it and no setting turns it off.
 
-A line's provenance ends with the commit that holds it. From there `$RUIMTE_HOME/commit-chats` says which chat a commit came from: per hash the chats with their title, provider, turn and the start of its prompt, `certain`, who opened the chat, and the branch of the worktree it was merged from. A commit in the git panel, a worktree merge and a turn in which HEAD moved write it. `provenance.commits { cwd, hashes }` answers it for up to 500 commits, with each chat's title as it is now and `deleted` for a chat this machine no longer has. A commit without a chat is left out. `provenance.committed { projectId, hashes }` goes to the clients of that chat's project when commits were noted.
+A line's provenance ends with the commit that holds it. From there `$RUIMTE_HOME/commit-chats` says which chat a commit came from: per hash the chats with their title, provider, turn and the start of its prompt, `certain`, who opened the chat, and the branch of the worktree it was merged from. A commit in the git panel, a worktree merge and a turn in which HEAD moved write it. `provenance.commits { cwd, hashes, projectId? }` answers it for up to 500 commits, with the project for a checkout inside an environment, with each chat's title as it is now and `deleted` for a chat this machine no longer has. A commit without a chat is left out. `provenance.committed { projectId, hashes }` goes to the clients of that chat's project when commits were noted.
 
 ## Git
 

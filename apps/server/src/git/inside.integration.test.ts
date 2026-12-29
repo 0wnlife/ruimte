@@ -57,7 +57,7 @@ for (const name of places) {
         let worktrees: Worktrees;
         let merges: WorktreeMerge;
         let worktree: string;
-        /* What whoever notes the merges on the machine heard. */
+        /* What whoever notes the merges heard. */
         const noted: string[] = [];
         const inside = <T>(work: () => Promise<T>): Promise<T> => onGit(git, work);
 
@@ -144,10 +144,10 @@ for (const name of places) {
 
             expect(merged.into).toBe('main');
             expect((await gitIn(repo, ['show', 'main:src/three.txt'])).trim()).toBe('three');
-            expect(noted).toEqual(name === 'host' ? ['done feature'] : []);
+            expect(noted).toEqual(['done feature']);
         });
 
-        test('tells only of the merges of the machine that one waits for a person', async () => {
+        test('tells that a merge waits for a person', async () => {
             const { worktree: made } = await inside(() => worktrees.add(repo, 'clash'));
             await writeFile(join(made.path, 'one.txt'), 'theirs\n');
             await writeFile(join(repo, 'one.txt'), 'ours\n');
@@ -159,7 +159,7 @@ for (const name of places) {
             );
 
             expect(merged.conflicts).toEqual(['one.txt']);
-            expect(noted).toEqual(name === 'host' ? ['waits clash'] : []);
+            expect(noted).toEqual(['waits clash']);
             await inside(() => abortOperation(repo));
             await inside(() => worktrees.remove(repo, made.path, { force: true }));
         });

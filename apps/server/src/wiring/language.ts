@@ -38,7 +38,7 @@ interface LanguageInput {
     providers: ProvidersBundle;
     lineage: Pick<AgentLineageStore, 'madeBy'>;
     seams: Pick<DaemonSeams, 'clock' | 'language' | 'git'>;
-    git: Pick<GitBundle, 'worktrees' | 'checkouts' | 'merges'>;
+    git: Pick<GitBundle, 'worktrees' | 'placed' | 'merges'>;
     environments: Pick<Environments, 'onInsideGrew' | 'projectsChanged'>;
 }
 
@@ -90,7 +90,7 @@ export async function wireLanguage({
     const origins = new CommitOrigins({
         home,
         now: () => seams.clock.now(),
-        checkoutOf: (folder) => git.checkouts.checkoutOf(folder),
+        checkoutOf: (folder) => git.placed.checkouts.checkoutOf(folder),
         chat: (chatId) => provenanceChat(agents.chats, chatId),
         writersOf: (root, files) => provenance.writersOf(root, files),
         about: async (chatId) => {

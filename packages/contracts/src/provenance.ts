@@ -101,10 +101,12 @@ export const ProvenanceFilesResultSchema = z.object({
 export type ProvenanceFilesResult = z.infer<typeof ProvenanceFilesResultSchema>;
 
 export const ProvenanceCommitsPayloadSchema = z.object({
-    // Any checkout of the repository, absolute on the machine.
+    // Any checkout of the repository, absolute where the project lives.
     cwd: z.string().min(1),
     // Full hashes.
-    hashes: z.array(z.string().regex(/^[0-9a-f]{40,64}$/)).max(PROVENANCE_LIMITS.commits)
+    hashes: z.array(z.string().regex(/^[0-9a-f]{40,64}$/)).max(PROVENANCE_LIMITS.commits),
+    // The project the checkout is of when that lives inside an environment; without it the path is one of the machine.
+    projectId: z.string().min(1).optional()
 });
 
 export const ProvenanceCommitChatSchema = z.object({

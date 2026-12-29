@@ -6,7 +6,9 @@ import { fileExists, writeAtomic } from '@adecore/utils/fs';
 import { ProvenanceCommitChatSchema } from '@ruimte/contracts';
 import { z } from 'zod';
 import { FileCache } from '../disk/file-cache.ts';
+import { storedKey, storedPlace } from '../disk/fs-place.ts';
 import { folderKey } from '../git/checkpoints.ts';
+import { currentGit } from '../git/executor.ts';
 import { readRecords } from '../git/record-file.ts';
 import type { Reclaimed } from '../maintenance/maintenance.ts';
 import { sweepFolder } from '../maintenance/sweep-folder.ts';
@@ -40,7 +42,8 @@ function directoryOf(home: string): string {
 
 /*
  * Which chat a commit came from, one JSON file per repository under `$RUIMTE_HOME/commit-chats`, named after its main
- * checkout so every worktree reads the same one. It holds hashes, chats and turns, never a line of code.
+ * checkout so every worktree reads the same one, and after the environment it lies in when git runs for one there. It holds
+ * hashes, chats and turns, never a line of code.
  */
 export class CommitRegister {
     private readonly dir: string;
@@ -63,7 +66,9 @@ export class CommitRegister {
     }
 
     async update(main: string, change: (commits: CommitOrigins) => void): Promise<void> {
-        await this.writes.run(main, async () => {
+        const place = storedPlace(currentGit().fs.place);
+
+        await this.writes.run(this.fileOf(main), async () => {
             const commits = await this.read(main);
             const before = JSON.stringify([...commits]);
 
@@ -76,12 +81,12 @@ export class CommitRegister {
             const kept = [...commits].sort(([, left], [, right]) => right.at - left.at).slice(0, MAX_COMMITS);
 
             await mkdir(this.dir, { recursive: true, mode: 0o700 });
-            await writeAtomic(this.fileOf(main), JSON.stringify({ version: 1, main, commits: Object.fromEntries(kept) }));
+            await writeAtomic(this.fileOf(main), JSON.stringify({ version: 1, main, ...(place === null ? {} : { place }), commits: Object.fromEntries(kept) }));
         });
     }
 
     private fileOf(main: string): string {
-        return join(this.dir, `${folderKey(main)}.json`);
+        return join(this.dir, `${folderKey(storedKey(currentGit().fs.place, main))}.json`);
     }
 }
 
@@ -102,11 +107,14 @@ export function withTurn(known: CommitOrigin | undefined, chat: ChatOrigin, at: 
     return { ...known, chats: [...others, chat] };
 }
 
-const MainSchema = z.object({ main: z.string().min(1) });
+const MainSchema = z.object({ main: z.string().min(1), place: z.string().optional() });
 
+/* The main checkout a file is about; null when it cannot be told, or lies inside an environment, where this machine cannot see whether it is gone. */
 async function mainOf(path: string): Promise<string | null> {
     try {
-        return MainSchema.parse(JSON.parse(await readFile(path, 'utf8'))).main;
+        const { main, place } = MainSchema.parse(JSON.parse(await readFile(path, 'utf8')));
+
+        return place === undefined ? main : null;
     } catch (e) {
         if (isNotFound(e) || e instanceof SyntaxError || e instanceof z.ZodError) {
             return null;
@@ -116,7 +124,7 @@ async function mainOf(path: string): Promise<string | null> {
     }
 }
 
-/* Clears the files of repositories whose folder is gone. */
+/* Clears the files of repositories of this machine whose folder is gone. */
 export async function sweepCommitChats(home: string, now: number, signal: AbortSignal): Promise<Reclaimed> {
     const dir = directoryOf(home);
     const gone = new Set<string>();

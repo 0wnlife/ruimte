@@ -90440,6 +90440,10 @@
           "type": "string",
           "pattern": "^[0-9a-f]{40,64}$"
         }
+      },
+      "projectId": {
+        "type": "string",
+        "minLength": 1
       }
     },
     "required": [
