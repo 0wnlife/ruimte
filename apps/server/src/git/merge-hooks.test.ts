@@ -1,6 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { configuredHooks } from './hook-files.ts';
-import { mergeHookEvents } from './merge-hooks.ts';
+import { configuredHooks, mergeHookEvents } from './merge-hooks.ts';
 
 describe('mergeHookEvents', () => {
     test('a merge commit fires the merge and message hooks in the target, and the commit hooks only for loose work', () => {

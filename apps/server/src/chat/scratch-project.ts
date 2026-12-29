@@ -2,6 +2,8 @@ import { mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { CodedError } from '@adecore/agents';
 import { isEmptyChatView, type ProjectChatView, type ProjectNewChatPayload, type ProjectNewChatResult, type ProjectView } from '@ruimte/contracts';
+import { RunsInsideError } from '../disk/machine-start.ts';
+import { discoveryOf, holdsGit } from '../git/repository-roots.ts';
 import { repositoryRoot } from '../git/run.ts';
 import type { ProjectStore } from '../projects/project-store.ts';
 import { newChatId } from '../projects/scratch-folder.ts';
@@ -19,7 +21,15 @@ type ChatWritten = (chatId: string) => Promise<boolean>;
 type CheckoutProbe = (folder: string) => Promise<boolean>;
 
 async function insideGitCheckout(folder: string): Promise<boolean> {
-    return (await repositoryRoot(folder)) !== null;
+    try {
+        return (await repositoryRoot(folder)) !== null;
+    } catch (e) {
+        if (e instanceof RunsInsideError) {
+            // A `.git` above it says the same without git, and only another folder's environment stood in the way.
+            return holdsGit((await discoveryOf(folder)) ?? '');
+        }
+        throw e;
+    }
 }
 
 export interface ScratchChatOptions {

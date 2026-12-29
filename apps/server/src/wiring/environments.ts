@@ -1,11 +1,10 @@
-import { rmSync } from 'node:fs';
 import { connect } from 'node:net';
 import { join } from 'node:path';
 import type { AgentKind } from '@ruimte/contracts';
 import { homeFolder } from '@ruimte/service/home';
+import { provideInsideFolders } from '../disk/machine-start.ts';
 import { Environments } from '../environments/environments.ts';
 import type { EnvironmentAgents, EnvironmentProviders } from '../environments/provider.ts';
-import { guardRepositories } from '../git/repository-guard.ts';
 import type { ChatPlaces } from '../providers/chat-places.ts';
 import { withRuimteMcp } from '../ruimte-mcp.ts';
 import type { DaemonBundles } from './bundles.ts';
@@ -43,21 +42,15 @@ export function wireEnvironments(
     });
 
     environments.attach(providers);
-    const scratch = join(home, 'git-runs');
-
-    // What a daemon that was killed left of its runs.
-    rmSync(scratch, { recursive: true, force: true });
     // From the first git on: a project bound before a restart has its repository read long before a client asks.
     environments.onDispose(
-        guardRepositories({
-            any: () => environments.hasBound(),
-            holds: (path) => whileWiring(() => environments.canWrite(path), true),
+        provideInsideFolders({
+            folders: () => (environments.hasBound() ? whileWiring(() => environments.insideFolders(), null) : []),
             worktreeFolders: () => {
                 const own = homeFolder(home, 'worktrees');
 
                 return whileWiring(() => [own, later.git().worktrees.checkoutFolder()], [own]);
-            },
-            scratch
+            }
         })
     );
 

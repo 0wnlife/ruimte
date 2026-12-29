@@ -1,7 +1,7 @@
 import { lstat, mkdir, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { fileExists } from '@adecore/utils/fs';
-import { git, GitError, gitOrThrow, READ_ONLY_GIT, refuseRepositoryCommands, runGit } from './run.ts';
+import { git, GitError, gitOrThrow, READ_ONLY_GIT, runGit } from './run.ts';
 
 /*
  * Git may only clone and fetch over the local file protocol here, so a submodule commit the checkout it comes from
@@ -195,11 +195,6 @@ export async function clearSubmodules(worktree: string, force: boolean): Promise
 
     if (paths.length === 0) {
         return true;
-    }
-
-    if (!force) {
-        // What a submodule holds goes unseen where git may not go by its settings, and would be lost.
-        await refuseRepositoryCommands(worktree, [['worktree', 'remove']]);
     }
 
     // The check `git worktree remove` does itself, which comes too late once the submodules are empty.

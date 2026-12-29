@@ -3,6 +3,7 @@ import { basename, dirname, join, relative } from 'node:path';
 import { hasErrorCode, isNotFound } from '@adecore/utils/errors';
 import { isWithin } from '@adecore/utils/path';
 import type { GitRepo, UncopiedFile, WorktreeSet } from '@ruimte/contracts';
+import { RunsInsideError } from '../disk/machine-start.ts';
 import { errorText } from '../error-text.ts';
 import { folderKey } from './checkpoints.ts';
 import { MAX_REPOS } from './repos.ts';
@@ -73,6 +74,9 @@ export class WorktreeSets {
             }
 
             const checkout = await this.worktrees.checkoutOf(repo.path).catch((e: unknown) => {
+                if (e instanceof RunsInsideError) {
+                    throw e;
+                }
                 console.warn(`Reading the repository ${repo.path} for a worktree set failed:`, errorText(e));
 
                 return null;

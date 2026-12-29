@@ -49,7 +49,8 @@ export async function discoveryOf(cwd: string): Promise<string | null> {
     return [real, ...holding].join(SEPARATOR);
 }
 
-function holdsGit(discovery: string): boolean {
+/* Whether a discovery found a `.git` at all. */
+export function holdsGit(discovery: string): boolean {
     return discovery.includes(SEPARATOR);
 }
 

@@ -39,6 +39,7 @@ import {
     type WorkspaceEdit
 } from '@adecore/lsp';
 import type { LanguageServerId, LanguageServerState } from '@ruimte/contracts';
+import { refuseStartInside } from '../disk/machine-start.ts';
 import { errorText } from '../error-text.ts';
 import { reportHelperExit } from '../telemetry/reporter.ts';
 import { realTimers, type Timers } from '../timers.ts';
@@ -970,6 +971,8 @@ export class LanguageServer {
 
         this.context = context;
         try {
+            // A server loads the plugins and settings of the folder it works in.
+            await refuseStartInside(this.options.folder, `The ${this.label} language server`);
             for (const profile of this.options.profile.components.filter((candidate) => candidate.sidecar !== true)) {
                 if (generation !== this.generation) {
                     return;

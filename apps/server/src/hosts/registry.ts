@@ -1,5 +1,6 @@
 import { basename } from 'node:path';
 import type { GitRepo, HostRepoStatus } from '@ruimte/contracts';
+import { nullUnlessInside } from '../disk/machine-start.ts';
 import { HostError, type HostCheckout, type HostProvider } from './provider.ts';
 
 // A remote rarely changes, and the tool list asks on every session start.
@@ -132,7 +133,7 @@ export class HostRegistry {
                 };
             }
 
-            const here = cwd === null ? null : await this.here(cwd).catch(() => null);
+            const here = cwd === null ? null : await this.here(cwd).catch(nullUnlessInside);
 
             if (here !== null && here.provider === provider) {
                 return { provider, checkout: here.checkout, number: parsed.number };

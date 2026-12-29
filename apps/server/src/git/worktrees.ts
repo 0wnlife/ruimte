@@ -15,7 +15,7 @@ import { existingGitPaths } from './conflict.ts';
 import type { NewWorktree } from './ignored-copies.ts';
 import { localBranch, parseWorktreeList, withOperationBranches, type Listed } from './refs.ts';
 import { cachedRepos } from './repo-cache.ts';
-import { GitError, READ_ONLY_GIT, git, gitOrThrow as run, refuseRepositoryCommands, runGit, toplevel, verifyRev } from './run.ts';
+import { GitError, READ_ONLY_GIT, git, gitOrThrow as run, runGit, toplevel, verifyRev } from './run.ts';
 import { parsePorcelain, resolveBase } from './status.ts';
 import type { WorktreeAgent, WorktreeAgents } from './worktree-merge.ts';
 import { WorktreeRegister, type WorktreeRecord } from './worktree-register.ts';
@@ -480,7 +480,6 @@ export class Worktrees {
         const head = based?.commit ?? (await git(['rev-parse', 'HEAD'], repo))?.trim();
         const fork = branchExists && head ? (await git(['merge-base', `refs/heads/${branch}`, head], repo))?.trim() : head;
         const hooks = options.hooksOff === true ? ['-c', 'core.hooksPath=/dev/null'] : [];
-        await refuseRepositoryCommands(main, [[...hooks, 'worktree', 'add']]);
         // Before the folder exists: a branch cut from work another machine sent holds those files.
         const cutFromCheckout = based === null && !branchExists;
         const foreign = cutFromCheckout
@@ -756,16 +755,11 @@ export class Worktrees {
             throw new GitError('worktree-locked', `${label} is locked with "git worktree lock". Remove it with force to override the lock.`);
         }
 
-        const branch = this.branchToDelete(entry, record, options.keepBranch);
-
-        if (branch !== null) {
-            await refuseRepositoryCommands(main, [['branch', '-D']]);
-        }
-
         if (entry !== null) {
             await this.removeCheckout(main, entry, missing, options.force === true);
         }
 
+        const branch = this.branchToDelete(entry, record, options.keepBranch);
         let result: RemoveResult = { branchDeleted: false };
         if (branch !== null && (await this.branchExists(main, branch)) && (work.ahead === 0 || options.force)) {
             const commit = (await git(['rev-parse', `refs/heads/${branch}`], main))?.trim();

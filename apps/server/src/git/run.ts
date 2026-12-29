@@ -1,12 +1,12 @@
 import { realpath } from 'node:fs/promises';
-import { relative, resolve, sep } from 'node:path';
+import { basename, relative, resolve, sep } from 'node:path';
 import { CodedError } from '@adecore/agents';
 import { climbsOut, isBelow } from '@adecore/utils/path';
+import { refuseStartInside } from '../disk/machine-start.ts';
 import { realOrNull } from '../disk/real-path.ts';
 import { limitAwake, realTimers } from '../timers.ts';
 import { GIT, isTrustedGitFolder, refusedAsBare } from './bare-repository.ts';
 import { nativePath } from './native-path.ts';
-import { guardGit, guardProgram, repositoryRefusal } from './repository-guard.ts';
 
 export interface GitResult<Output = string> {
     code: number;
@@ -53,8 +53,6 @@ export type GitErrorCode =
     | 'merge-conflict'
     // A hook of the repository changed between a person's confirm and the merge it allowed.
     | 'hooks-changed'
-    // A process inside an environment can write the repository, which names a command this action would run here.
-    | 'repository-commands'
     // A pull that can only fast-forward while both sides have moved on: the person picks how they come together.
     | 'diverged'
     | 'bundle-too-large'
@@ -91,20 +89,7 @@ const KILL_GRACE_MS = 2000;
 /* `runGit` with stdout as the bytes git wrote, for content that is not known to be text. A git that
    cannot start reads as code 128, the same code git itself uses for "this is not a repository". */
 export async function runGitBytes(args: string[], cwd: string, options: GitOptions = {}): Promise<GitResult<Uint8Array>> {
-    const guarded = await guardGit(args, cwd, options.env);
-
-    if (guarded?.kind === 'answered') {
-        return { code: guarded.code, stdout: new Uint8Array(), stderr: guarded.stderr };
-    }
-
-    if (guarded !== null) {
-        try {
-            return await spawnGit(['git', ...guarded.args], cwd, { ...options, env: guarded.env });
-        } finally {
-            await guarded.done();
-        }
-    }
-
+    await refuseStartInside(cwd);
     const result = await spawnGit([...GIT, ...args], cwd, options);
 
     // The main path of a worktree list is the repository itself when that is bare, and the daemon works from there.
@@ -215,18 +200,6 @@ export async function gitOrThrow(args: string[], cwd: string, env?: Record<strin
         throw new GitError('git-failed', stderr.trim() || `git ${args[0]} failed`);
     }
     return stdout;
-}
-
-/*
- * Refuses work of several git commands before the first one, when a process inside an environment can write the
- * repository and it names something one of them would run on this machine.
- */
-export async function refuseRepositoryCommands(cwd: string, commands: ReadonlyArray<readonly string[]>): Promise<void> {
-    const refusal = await repositoryRefusal(cwd, commands);
-
-    if (refusal !== null) {
-        throw new GitError('repository-commands', refusal);
-    }
 }
 
 /* A checkout's own git folder and the one its repository shares; the same folder for a main checkout or a submodule. */
@@ -383,25 +356,10 @@ async function pump(stream: ReadableStream<Uint8Array>, onLine: (line: string) =
  * type into, and `LC_ALL` keeps the words a summary reads for the ones git writes in C.
  */
 export async function streamCommand(command: string, args: string[], cwd: string, options: StreamOptions = {}): Promise<GitResult> {
-    const guarded = command === 'git' ? await guardGit(args, cwd, options.env) : command === 'gh' ? await guardProgram(cwd, options.env) : null;
-
-    if (guarded === null) {
-        return await stream(command === 'git' ? await gitWithHooks(cwd) : [command], args, cwd, options);
-    }
-
-    if (guarded.kind === 'answered') {
-        return { code: guarded.code, stdout: '', stderr: guarded.stderr };
-    }
-
-    try {
-        return await stream([command], command === 'gh' ? args : guarded.args, cwd, { ...options, env: guarded.env });
-    } finally {
-        await guarded.done();
-    }
-}
-
-async function stream(started: readonly string[], args: readonly string[], cwd: string, options: StreamOptions): Promise<GitResult> {
+    // `gh` runs git itself in the folder it starts in.
+    await refuseStartInside(cwd, command === 'git' || command === 'gh' ? undefined : basename(command));
     const onLine = options.onLine ?? ((): void => undefined);
+    const started = command === 'git' ? await gitWithHooks(cwd) : [command];
     let proc;
     try {
         proc = Bun.spawn([...started, ...args], {
@@ -413,7 +371,7 @@ async function stream(started: readonly string[], args: readonly string[], cwd: 
             detached: options.group === true
         });
     } catch {
-        return { code: 128, stdout: '', stderr: `${started[0]} could not be started` };
+        return { code: 128, stdout: '', stderr: `${command} could not be started` };
     }
     const running = proc;
     options.onSpawn?.(options.group === true ? () => killGroup(running, 'SIGTERM') : () => running.kill());

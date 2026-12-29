@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import type { BackendLaunch, ChatSpawnOptions, SpawnChatProcess } from '@adecore/agents/chat';
 import { ANSWER_TIMEOUT_MS, MAX_ENVIRONMENT_DETAIL } from '@ruimte/contracts';
 import { projectKey } from '../disk/place-key.ts';
+import { EnvironmentBindings } from './bindings.ts';
 import { shareInside, WRITE_HOOKS_SCRIPT } from './boot.ts';
 import { Environments, type TerminalPlace } from './environments.ts';
 import type { PlaceLookup } from './placement.ts';
@@ -533,14 +534,28 @@ describe('a bound project', () => {
                     ])
             })
         );
-        expect([environments.hasBound(), environments.canWrite(project)]).toEqual([false, false]);
+        expect([environments.hasBound(), environments.insideFolders()]).toEqual([false, []]);
 
         await environments.bind('p1', 'docker/container');
         await environments.control('p1', 'stop');
-        expect([project, join(beside, 'src'), folder].map((path) => environments.canWrite(path))).toEqual([true, true, false]);
+        expect(new Set(environments.insideFolders())).toEqual(new Set([project, beside]));
 
         await environments.bind('p1', null);
-        expect([environments.hasBound(), environments.canWrite(project)]).toEqual([false, false]);
+        expect([environments.hasBound(), environments.insideFolders()]).toEqual([false, []]);
+    });
+
+    test('the next daemon knows what an environment showed before that answered it once', () => {
+        const path = join(folder, 'environments.json');
+        const bindings = new EnvironmentBindings(path);
+        bindings.set('p1', 'docker/container');
+        bindings.showed('p1', ['/work/app', '/work/beside']);
+        expect(new EnvironmentBindings(path).foldersOf('p1')).toEqual(['/work/app', '/work/beside']);
+
+        bindings.set('p1', null);
+        expect(new EnvironmentBindings(path).foldersOf('p1')).toEqual([]);
+        // What a late answer of the environment says of a project that left it binds nothing again.
+        bindings.showed('p1', ['/work/app']);
+        expect(new EnvironmentBindings(path).projects()).toEqual([]);
     });
 
     test('prepares again once its extension defined it anew', async () => {

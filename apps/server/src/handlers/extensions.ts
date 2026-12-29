@@ -20,6 +20,8 @@ export interface ExtensionHandlerDeps {
     folderOf(projectId: string): string | null;
     readSource(source: ContextSource, projectId: string): Promise<string>;
     providers: ProviderRegistry;
+    /* Where a one-shot CLI works for a folder: an empty one where the folder is not to be trusted. */
+    cwdFor(folder: string): Promise<string>;
     databaseQuery(projectId: string, connection: string, sql: string): Promise<{ columns: string[]; rows: ExtensionDatabaseValue[][]; hasMore: boolean }>;
 }
 
@@ -116,6 +118,7 @@ async function tailOf(stream: ReadableStream<Uint8Array>, limit: number): Promis
 export async function runExtensionPrompt(
     providers: ProviderRegistry,
     options: { prompt: string; context?: string[]; provider?: string },
+    cwdFor: (folder: string) => Promise<string>,
     folder = homedir()
 ): Promise<{ text: string }> {
     const provider = await oneShotProvider(
@@ -123,7 +126,7 @@ export async function runExtensionPrompt(
         options.provider === undefined ? {} : { provider: options.provider as ChatProvider['kind'] },
         'answer an extension'
     );
-    const result = await runOneShot(provider, folder, [options.prompt, ...(options.context ?? [])].join('\n\n'), AGENT_RUN_TIMEOUT_MS, {});
+    const result = await runOneShot(provider, folder, [options.prompt, ...(options.context ?? [])].join('\n\n'), AGENT_RUN_TIMEOUT_MS, { cwdFor });
 
     if (result.code !== 0) {
         throw new Error(`${provider.name} did not answer: ${result.stderr.trim()}`);
@@ -211,7 +214,9 @@ function registerExtensionCalls(dispatcher: Pick<Dispatcher, 'register'>, host: 
         };
     });
 
-    dispatcher.register('extension.agentRun', (payload) => runExtensionPrompt(deps.providers, payload, deps.folderOf(payload.projectId) ?? undefined));
+    dispatcher.register('extension.agentRun', (payload) =>
+        runExtensionPrompt(deps.providers, payload, deps.cwdFor, deps.folderOf(payload.projectId) ?? undefined)
+    );
 
     // The same process as `extension.agentRun` starts, read as it writes rather than when it is done, its pieces only to the client that asked.
     dispatcher.register('extension.agentStream', async (payload, client) => {
@@ -242,12 +247,14 @@ function registerExtensionCalls(dispatcher: Pick<Dispatcher, 'register'>, host: 
             throw new ExtensionRefusal('unavailable', `${provider.name} cannot answer a single prompt`);
         }
 
+        const cwd = await deps.cwdFor(deps.folderOf(payload.projectId) ?? homedir());
+
         if (stop.stopped) {
             return {};
         }
 
         const child = Bun.spawn([cliExecutable(provider), ...run.args], {
-            cwd: deps.folderOf(payload.projectId) ?? homedir(),
+            cwd,
             env: { ...defaultAccountEnv(provider, process.env), ...run.env },
             stdin: run.stdin === undefined ? 'ignore' : new TextEncoder().encode(run.stdin),
             stdout: 'pipe',

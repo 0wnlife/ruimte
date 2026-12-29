@@ -1,6 +1,7 @@
 import { basename } from 'node:path';
 import { isWithin } from '@adecore/utils/path';
 import type { GitDiffResult, GitRepo, UncopiedFile, Worktree, WorktreeMergePayload, WorktreeMergeResult, WorktreeSet } from '@ruimte/contracts';
+import { nullUnlessInside } from '../disk/machine-start.ts';
 import { realOrNull } from '../disk/real-path.ts';
 import { diffCheckout } from './diff.ts';
 import type { MergeProposalAnswer, MergeProposalAsk, MergeProposals } from './merge-proposals.ts';
@@ -29,7 +30,7 @@ interface WantedWorktree {
 
 /* The repositories of a project folder, as far as a node that starts in it goes. */
 export interface CheckoutHost {
-    /* The made worktrees of every repository of the folder; empty when it holds none. */
+    /* The made worktrees of every repository of the folder; empty when it holds none, and refused where git may not start here. */
     paths(folder: string): Promise<string[]>;
     /* The local branches of the repository the folder is in; null when it is in none. */
     branches(folder: string): Promise<string[] | null>;
@@ -138,7 +139,7 @@ export function worktreeHost(
 /* What a tool that starts a node in a worktree reaches the machine's worktrees through. */
 export function checkoutHost(worktrees: Worktrees, sets: WorktreeSets): CheckoutHost {
     return {
-        paths: (folder) => madeWorktreePaths(worktrees, folder).catch(() => []),
+        paths: (folder) => madeWorktreePaths(worktrees, folder).catch((e: unknown) => nullUnlessInside(e) ?? []),
         branches: (folder) => nullOutsideRepository(worktrees.branches(folder)),
         repos: (folder) => worktrees.repos(folder),
         checkoutOf: (folder) => nullOutsideRepository(worktrees.checkoutOf(folder)),
@@ -176,7 +177,7 @@ async function everyWorktree(worktrees: Worktrees, folder: string): Promise<Repo
     const found: RepoWorktree[] = [];
 
     for (const repo of repos) {
-        const checkout = await worktrees.checkoutOf(repo.path).catch(() => null);
+        const checkout = await worktrees.checkoutOf(repo.path).catch(nullUnlessInside);
 
         // A worktree a person made inside the project folder is listed as a repository too, and is one of its main checkout's.
         if (checkout === null || mains.has(checkout.main)) {

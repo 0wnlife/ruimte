@@ -115,6 +115,11 @@ describe('branches', () => {
         expect((await readStatusAt(repo)).upstream).toBe('origin/published');
     });
 
+    test('a remote the repository names with a leading dash never reaches git as an option', async () => {
+        await run(['config', 'remote.pushDefault', `--receive-pack=touch ${join(root, 'ran')}`]);
+        await expect(act({ kind: 'publish' })).rejects.toThrow(/dash/);
+    });
+
     test('a ref or a name with a leading dash never reaches git as an option', async () => {
         await act({ kind: 'create-branch', name: 'other' });
         await act({ kind: 'checkout', ref: 'main' });

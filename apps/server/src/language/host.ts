@@ -65,6 +65,7 @@ import { bestEffort } from '../best-effort.ts';
 import { ClientSinks } from '../client-sinks.ts';
 import type { FileDownload } from '../disk/download.ts';
 import { isDirectory } from '../disk/is-directory.ts';
+import { RunsInsideError } from '../disk/machine-start.ts';
 import { realOfNearest } from '../disk/real-path.ts';
 import { errorText } from '../error-text.ts';
 import { realTimers, type Timers } from '../timers.ts';
@@ -1077,7 +1078,13 @@ export class LanguageHost {
      * a person turned building on for it, which is what lets them turn it off again.
      */
     private async standingOf(projectFolder: string, path: string): Promise<{ held: boolean; allowed: boolean }> {
-        const worktrees = await this.options.agentWorktrees?.(projectFolder);
+        // Where git may not start no server does either, and the server says so itself.
+        const worktrees = await this.options.agentWorktrees?.(projectFolder).catch((e: unknown) => {
+            if (e instanceof RunsInsideError) {
+                return null;
+            }
+            throw e;
+        });
 
         if (worktrees === undefined || worktrees === null || worktrees.paths.length === 0) {
             return { held: false, allowed: false };

@@ -14,7 +14,7 @@ import type {
 import { sha256 } from '../disk/hash.ts';
 import type { ProgressSink } from './actions.ts';
 import { parseNumstat } from './diff.ts';
-import { git, gitDirsOf, readGit, refuseRepositoryCommands, runGit, runGitBytes, streamGit, toplevel, GitError, type GitResult } from './run.ts';
+import { git, gitDirsOf, readGit, runGit, runGitBytes, streamGit, toplevel, GitError, type GitResult } from './run.ts';
 
 // A side larger than this is one nobody merges line by line; the file is then a choice between whole sides.
 const MAX_SIDE_BYTES = 1024 * 1024;
@@ -266,7 +266,6 @@ export async function resolveConflict(payload: GitResolvePayload): Promise<numbe
         await mustRun(['update-index', '--cacheinfo', `160000,${pointer.object},${path}`], root, `git update-index ${path} failed`);
         return (await conflictedFiles(root)).length;
     }
-    await refuseRepositoryCommands(root, [['checkout'], ['add']]);
     if (payload.hash !== undefined && (await workingDigest(root, path)) !== payload.hash) {
         throw new GitError('git-failed', `${path} changed on disk while it was being resolved.`);
     }

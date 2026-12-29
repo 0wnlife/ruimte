@@ -19,14 +19,49 @@ A project's terminals, terminal agents and chat CLIs can run inside an environme
 - Ready means: the provider says running, the project folder is among its mounts, the tools Ruimte needs are inside (`PREPARE_SCRIPT`), the hooks are written and, unless its network is the host's, the relay's guest said it listens. Anything short of that is `failed` with the reason, never ready.
 - Every bind and control moves the project's generation; a refresh that began before it keeps nothing it prepared and announces nothing, so a slow answer about the old state never marks the new one ready. A refresh during a control answers `starting` or `stopping` with `busy`, without asking, and a client offers no action then. A control counts for the environment it was asked of: a project bound elsewhere meanwhile goes on, and how the control ended is no news about it.
 - A relay that ends is never started again by itself, since a guest that keeps failing would loop: every environment that held it turns `failed` and the next start that waits (a terminal's create, a chat's `admit`) makes it ready again.
-- The binding holds only the environment; the folder is the project index's at every lookup.
+- The binding holds the environment and the folders that was last seen to show; the project's own folder is the project index's at every lookup.
 - A plain shell inside gets Ruimte's shell integration as one on the machine does: its files go once per placement and content to `~/.cache/ruimte/shell/<hash>` inside (`INTEGRATION_SCRIPT`, `InsideStarts`), the boot script points the login shell at them (`--shell-integration`), and a shell whose files could not be written starts without them. Bash, the login shell of most images, gets the cwd hook Git Bash gets on Windows, its function handed over by `env` (`sh` cannot export a `BASH_FUNC_` name); zsh gets its `ZDOTDIR`. A terminal inside has every cwd it reports (OSC 7) rewritten in its output, before the screen or a client reads it (`sessions/inside-cwd.ts`), to the folder here through the placement's mounts (`hostPath`, the reverse of `insidePath`, the longest mount winning), and one no mount shows to `unknown`, so the cwd stays unknown rather than wrong.
 - A chat's spawn is synchronous, so it goes by what is known (`placeNow`); the chat's `admit` hook waits for `place` first, which makes a bound environment ready after a restart before its CLI starts.
 - Sign-in comes from Ruimte's accounts, never from a login of the environment's own: the target carries `shares`, every account's config folder that exists (`environmentAgents` in `wiring/environments.ts`, from the accounts service), each as `{ host, inside }` with `inside` a POSIX path the machine chose (`shareInside`, `/ruimte/accounts/<kind>-<hash of the host path>`), never the host path, which means nothing inside on a Windows machine. A provider makes each `host` available at its `inside`, by a copy at every start or a mount, which is its own choice, and reports it in `mounts`, through which the variables find it (`insidePath`); nothing here knows which it was, and of a copy the history inside is not on this machine (`hostFile` finds no file); a share no mount shows makes `sharesSignIn` false. A process inside gets its CLI's config variable (`CLAUDE_CONFIG_DIR`, `CODEX_HOME`, ...) as the account's folder inside, the default account's too, and the sign-in variables of the CLI it is, and of no other, so a plain shell gets none of the machine's keys (`signInEnv`). A folder no mount shows stays out, the status says so, and the CLI inside uses its own sign-in.
 - `PREPARE_SCRIPT` also reads the PATH of a login shell inside, with `~/.local/bin` behind it, and which CLIs it finds. A chat gets that PATH, since it starts without a shell; a CLI the machine starts by a path it has goes inside by its name. A chat or terminal agent whose CLI is not inside does not start, with the reason.
 
-- An environment is a boundary for what runs in it, not for the files it shares. What a process inside writes in the project's folder is read here, so git on this machine runs no command such a repository names (`src/git/CLAUDE.md`), and a one-shot CLI (a commit message, a title) does not start in that folder. `canWrite` goes by the project's folder and by what its environment was last seen to show since the daemon started, so a folder beside the project counts only once the environment was ready.
-- Known limits. A bound project whose repository has hooks, a filter or a merge driver of its own, or submodules that are checked out, commits and merges from a terminal of the project, where those run inside. Once a project is unbound its repository counts as the person's again, whatever a process inside put in its configuration.
+## What does not start on the machine
+
+What a process inside writes in the project's folder is read here, and git, a language server or an agent CLI runs what it finds there: a hook, a filter, a plugin. So nothing of a bound project's folder starts on this machine. A program belongs where its canvas is; running git inside is not built yet, and a later answer to the same question can be "run it inside".
+
+One module holds the question, `disk/machine-start.ts` (`startRefusal`, `refuseStartInside`), and whoever starts a program in a folder asks it. `wiring/environments.ts` hands it `Environments.insideFolders()`: the folder of every bound project and what its environment was last seen to show, kept in `environments.json` so it counts right after a restart. It refuses
+
+- in such a folder and below it, whichever project asks, so also for an unbound project on the same folder;
+- in a repository above it, and in one with a submodule in it;
+- in every checkout that shares its git folder: its worktrees, or the main checkout of the worktree that is bound;
+- in a worktree that has its git folder with it, which git never makes;
+- where this cannot be judged: a `.git` that is no plain file, too long or points nowhere, or an `environments.json` that will not read. Then the reason says so.
+
+The question reads files and starts nothing. While no project is bound it costs nothing.
+
+| What | In such a folder |
+| --- | --- |
+| Git panel, every git action, diff, log, blame, stash, conflicts, repositories, status | refused, `runs-inside` with the reason |
+| `gh`: pull requests, checks, issues, and an agent's code host tools | refused with the reason; the tools are not offered |
+| Worktrees: list, add, merge, remove, sets, an agent started with `worktree` | refused with the reason |
+| Status watcher | a watch does not start; one that ran when the project was bound tells its panels once and stops |
+| Checkpoints of a chat | none is taken, so the changes of a turn are what its CLI reports and no turn is put back |
+| Commit search, and a commit an agent links to | the search says the reason for that repository; the link is refused with it |
+| File search and `ls-files` | refused with the reason |
+| Files panel | lists the folder, with no file marked as ignored |
+| Opening a project | works; whether a file is tracked reads as no |
+| Matching a checkout with one on another machine (`git.identity`) | that path misses as `timed-out`, the others answer |
+| Fork of a chat | works in the same folder; a worktree or the files of a turn are not offered, and asking for one is refused |
+| Move of a chat or its work to another machine | the part that needs git is refused with the reason |
+| Language servers | do not start, and show the reason as their failure |
+| Command of a routine | the run fails with the reason |
+| Launch before or after an agent in a worktree | refused, since the worktree needs git |
+| One-shot CLIs: commit message, conflict help, titles, an extension's `agents.run` and `agents.stream` | start in the empty folder `$RUIMTE_HOME/oneshot` |
+| MCP tools of an agent inside | work; the project's worktrees are not among the folders they reach |
+
+Not refused, on purpose: terminals, chats and launches start where their own project runs, so those of an unbound project on the same folder start on the machine. Editor assist and `ripgrep` run nothing from the folder. The `server/` of an extension linked for development is code a person chose to run here.
+
+Known limits. A push from another repository into a folder on this disk that a process inside can write runs the receive hooks of that folder. Once a project is unbound git runs here again with what stands in its folder, whatever a process inside put there; the dialog says so before a person confirms. A process that still runs inside after that is not counted.
 
 ## Product rules
 

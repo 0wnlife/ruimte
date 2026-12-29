@@ -4,7 +4,7 @@ import { countUsage } from '../stats/usage-stats.ts';
 import { Job, type ProgressSink } from './actions.ts';
 import { abortOperation, conflictedFiles, dropSquashMessage, existingGitPaths, hasStaged, operationOf, squashWaits } from './conflict.ts';
 import { mergeHookEvents, readMergeHooks, type MergeHooks } from './merge-hooks.ts';
-import { GitError, git, gitOrThrow, readGit, refuseRepositoryCommands, runGit, streamGit, verifyRev } from './run.ts';
+import { GitError, git, gitOrThrow, readGit, runGit, streamGit, verifyRev } from './run.ts';
 import { resolveBase } from './status.ts';
 import { carrySubmoduleCommits, commitSubmodules, stagePointers } from './worktree-submodules.ts';
 import { stopOrRefuse, type WorktreeState, type Worktrees } from './worktrees.ts';
@@ -162,7 +162,6 @@ export class WorktreeMerge {
     async hooks(payload: Pick<WorktreeMergePayload, 'repo' | 'path' | 'strategy' | 'into' | 'commitFirst'>, limits: MergeLimits = {}): Promise<PlannedHooks> {
         return await this.worktrees.exclusive(payload.repo, async (main) => {
             const plan = await this.plan(main, payload, limits);
-            await this.refuseCommands(plan, payload, plan.state.work);
             const hooks = await this.hooksOf(plan, payload, plan.state.work);
 
             return { ...hooks, branch: plan.branch, into: plan.into, target: plan.target.path };
@@ -212,19 +211,6 @@ export class WorktreeMerge {
 
             return `Taking the merge back failed${waiting === null ? '' : `, so a ${waiting} waits in ${cwd} for a person to finish or take back`}: ${errorText(e)}`;
         }
-    }
-
-    /* Refuses where a process inside an environment can write the repository and it names something the merge would run. */
-    private async refuseCommands(
-        plan: MergePlan,
-        payload: Pick<WorktreeMergePayload, 'strategy' | 'commitFirst'>,
-        work: Pick<WorktreeState['work'], 'changed' | 'untracked'>
-    ): Promise<void> {
-        const commits = payload.commitFirst === true && work.changed + work.untracked > 0;
-        const target = payload.strategy === 'squash' ? [['merge'], ['commit']] : [['merge']];
-
-        await refuseRepositoryCommands(plan.entry.path, [...(commits ? [['add'], ['commit']] : []), ...(payload.strategy === 'rebase' ? [['rebase']] : [])]);
-        await refuseRepositoryCommands(plan.target.path, target);
     }
 
     private hooksOf(
@@ -305,15 +291,12 @@ export class WorktreeMerge {
         const { state, entry, branch, into, target } = plan;
         const { record } = state;
         settings = settingsFor(into);
-        // Before an agent is stopped, and again once the work it left is counted.
-        await this.refuseCommands(plan, payload, state.work);
 
         const agents = this.agents.in(entry.path, record?.nodeId);
         const stopped = await stopOrRefuse(this.agents, agents, branch, payload.stopAgent === true, (nodeId) => sink('start', `Stopping ${nodeId}`));
 
         // Counted again after the stop: an agent writes until its CLI is gone.
         const fresh = stopped > 0 ? (await this.worktrees.describe(main, entry.path)).work : state.work;
-        await this.refuseCommands(plan, payload, fresh);
         // Read under the lock, so a hook changed while the merge waited for it runs nothing the person did not confirm.
         if (limits.hooks !== undefined && (await this.hooksOf(plan, payload, fresh)).digest !== limits.hooks) {
             throw new GitError('hooks-changed', `A hook of the repository changed since the person confirmed, so nothing was merged into ${into}.`);

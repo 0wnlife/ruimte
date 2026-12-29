@@ -3,7 +3,7 @@ import { z } from 'zod';
 import { JsonFileStore } from '../json-file-store.ts';
 
 // Only the environment per project: the folder is the project index's at every lookup, so a moved project is never matched by an old path.
-const BindingsSchema = z.record(z.string(), z.object({ environment: z.string() }));
+const BindingsSchema = z.record(z.string(), z.object({ environment: z.string(), folders: z.array(z.string()).optional() }));
 type Bindings = z.infer<typeof BindingsSchema>;
 
 /*
@@ -29,6 +29,25 @@ export class EnvironmentBindings {
 
     of(projectId: string): string | null {
         return this.bindings[projectId]?.environment ?? null;
+    }
+
+    /*
+     * The folders of this machine its environment was last seen to show. They outlive a restart: what a process inside
+     * wrote there stays, and the environment may answer long after the first git runs.
+     */
+    foldersOf(projectId: string): readonly string[] {
+        return this.bindings[projectId]?.folders ?? [];
+    }
+
+    showed(projectId: string, folders: readonly string[]): void {
+        const binding = this.bindings[projectId];
+
+        if (this.unreadable !== null || binding === undefined || JSON.stringify(binding.folders ?? []) === JSON.stringify(folders)) {
+            return;
+        }
+
+        this.bindings[projectId] = { ...binding, folders: [...folders] };
+        this.store.write(this.bindings);
     }
 
     projects(): string[] {

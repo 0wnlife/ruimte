@@ -20,13 +20,13 @@ import { MESSAGE_WORDS, renderNotice } from '../context/notices.ts';
 import { openedChildSource } from '../context/opened-child.ts';
 import { hasDatabaseConnections } from '../database/connection-store.ts';
 import type { MachineHome } from '../disk/machine-home.ts';
+import { startRefusal } from '../disk/machine-start.ts';
 import type { EndpointIdentity } from '../endpoint-id.ts';
 import type { Environments } from '../environments/environments.ts';
 import { withoutChatId } from '../environments/start-owner.ts';
 import type { Checkpoints } from '../git/checkpoints.ts';
 import { fileChange } from '../git/diff.ts';
 import { readLog } from '../git/log.ts';
-import { isWrittenInside } from '../git/repository-guard.ts';
 import { worktreePlaceOf } from '../git/worktree-place.ts';
 import { NodeLifecycle } from '../node-lifecycle.ts';
 import { OutboxStore } from '../outbox/outbox.ts';
@@ -222,7 +222,7 @@ export async function wireAgents({
 
         return folder === null || folder === scratchFolderOf(config.home) || untrusted.node(nodeId) ? undefined : defaultClaudeMemoryFolder(folder, seams.env);
     };
-    const oneShot = new OneShotPlace(config.home, async (folder) => untrusted.inFolder(folder) || (await isWrittenInside(folder)));
+    const oneShot = new OneShotPlace(config.home, async (folder) => untrusted.inFolder(folder) || (await startRefusal(folder, 'An agent')) !== null);
     const textModels = new ShortTextModels({
         choice: () => identity.textModel,
         registry: providers.providers,

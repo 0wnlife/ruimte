@@ -1,7 +1,6 @@
 import { realpathSync } from 'node:fs';
 import type { Socket } from 'node:net';
 import { spawnChatProcess, type SpawnChatProcess } from '@adecore/agents/chat';
-import { isWithin } from '@adecore/utils/path';
 import { ANSWER_TIMEOUT_MS, MAX_ENVIRONMENT_DETAIL } from '@ruimte/contracts';
 import { bestEffort } from '../best-effort.ts';
 import { projectKey } from '../disk/place-key.ts';
@@ -78,8 +77,6 @@ export class Environments {
     private readonly listeners = new Set<(status: EnvironmentStatus) => void>();
     // Why a bound project is not ready, for the reason a refused start gives.
     private readonly failures = new Map<string, string>();
-    // The folders each bound project's environment was last seen to show. They outlive the placement: what a process wrote there stays.
-    private readonly shown = new Map<string, readonly string[]>();
     private readonly endings: (() => void)[] = [];
     private source: EnvironmentProviders | null = null;
 
@@ -165,7 +162,6 @@ export class Environments {
             throw new Error(`No environment ${environment} on this machine`);
         }
         this.bindings.set(projectId, environment);
-        this.shown.delete(projectId);
         this.invalidate(projectId);
 
         return await this.refresh(projectId);
@@ -300,20 +296,18 @@ export class Environments {
     }
 
     /*
-     * Whether a process inside an environment can write at a path of this machine, its links followed: the folder of a bound project,
-     * and what its environment was last seen to show. While that cannot be told, it can.
+     * The folders of this machine a process inside an environment can write, by their real paths: that of every bound project,
+     * and what its environment was last seen to show. Null while the file of bindings will not read, since nobody can tell then.
      */
-    canWrite(path: string): boolean {
+    insideFolders(): string[] | null {
         if (this.bindings.unreadable !== null) {
-            return true;
+            return null;
         }
 
-        const real = realOf(path);
-
-        return this.bindings.projects().some((projectId) => {
+        return this.bindings.projects().flatMap((projectId) => {
             const folder = this.options.folderOf(projectId);
 
-            return [...(folder === null ? [] : [realOf(folder)]), ...(this.shown.get(projectId) ?? [])].some((shown) => isWithin(shown, real));
+            return [...(folder === null ? [] : [realOf(folder)]), ...this.bindings.foldersOf(projectId).map(realOf)];
         });
     }
 
@@ -416,7 +410,7 @@ export class Environments {
                 return { projectId, environment: provider.id, state: 'running', ready: false };
             }
             this.prepared.set(projectId, prepared);
-            this.shown.set(
+            this.bindings.showed(
                 projectId,
                 prepared.placement.mounts.map(({ host }) => host)
             );

@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import type { WatchSeams } from '@adecore/agents';
 import { FakeWatch } from '@adecore/agents/testing';
 import type { GitChangedEvent, GitStatusEvent } from '@ruimte/contracts';
+import { provideInsideFolders } from '../disk/machine-start.ts';
 import { MAX_CHANGED_PATHS } from '../disk/shared-watch.ts';
 import { SharedWatch } from '../disk/shared-watch.ts';
 import { FolderWatcher } from '../fs/watch.ts';
@@ -311,6 +312,21 @@ describe('GitStatusWatcher', () => {
         expect(events).toEqual([]);
         expect(runs).toBe(0);
         expect(changed).toEqual([]);
+    });
+
+    test('a checkout whose project went into an environment tells its panels once and is left alone', async () => {
+        await watcher.watch('c1', repo);
+        await watcher.status(repo);
+        const stop = provideInsideFolders({ folders: () => [repo], worktreeFolders: () => [] });
+
+        try {
+            fake.on(repo).emit('tracked.txt');
+            await fake.settle();
+            expect(changed).toEqual([{ cwd: repo }]);
+            await expect(watcher.status(repo)).rejects.toMatchObject({ code: 'runs-inside' });
+        } finally {
+            stop();
+        }
     });
 
     test('an unwatched checkout goes quiet', async () => {

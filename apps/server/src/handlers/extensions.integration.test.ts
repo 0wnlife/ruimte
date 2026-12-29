@@ -44,7 +44,8 @@ function handlersFor(
     const dispatcher = { register: (type: string, handler: Handler) => void handlers.set(type, handler) } as unknown as Dispatcher;
     const deps = {
         providers: { oneShotProvider: async () => provider } as unknown as ProviderRegistry,
-        folderOf: () => null
+        folderOf: () => null,
+        cwdFor: async (folder: string) => folder
     } as unknown as ExtensionHandlerDeps;
 
     const area = extensionsArea({ host: {} as ExtensionHost, ...deps, readChat: async () => '', chatDocument: async () => null });
