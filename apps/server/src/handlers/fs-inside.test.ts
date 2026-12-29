@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join, sep } from 'node:path';
 import { FakeWatch } from '@adecore/agents/testing';
@@ -43,7 +43,7 @@ function tools(guest: () => FakeProjectFs, ripgrep: boolean): FakeSpawn {
         const files = (await guest().list(options.cwd, { depth: 12 })).entries.filter((entry) => entry.kind === 'file' && !entry.path.includes('/.ruimte/'));
         const relative = files.map((entry) => entry.path.slice(options.cwd.length + 1));
 
-        if (argv[0] === 'git' && argv[1] === 'ls-files') {
+        if (argv[0] === 'git' && argv.includes('ls-files')) {
             return ran(relative.map((path) => `${path}\0`).join(''));
         }
         if (argv[0] === 'rg' && ripgrep) {
@@ -98,6 +98,9 @@ function setUp(ripgrep = true, language: FsDeps['language'] = NO_LANGUAGE_SERVER
     holders = ['client'];
     events = [];
     refusal = null;
+
+    const machineHome = new MachineHome(join(machineFolder, 'home'));
+
     inside = insidePlaces({
         work: {
             ownerOf: (path) => PROJECTS.find((projectId) => readInsideOnly(path)?.owner === insideOwnerOf(projectKey(projectId))) ?? null,
@@ -107,11 +110,11 @@ function setUp(ripgrep = true, language: FsDeps['language'] = NO_LANGUAGE_SERVER
         },
         folderOf: () => machineFolder,
         projectOfFolder: (folder) => (folder === machineFolder ? 'app' : null),
-        holdersOf: () => holders
+        holdersOf: () => holders,
+        home: machineHome
     });
 
-    const insideWatcher = new InsideWatcher();
-    const machineHome = new MachineHome(join(machineFolder, 'home'));
+    const insideWatcher = new InsideWatcher({ places: inside, work: { onMove: () => () => undefined } });
 
     insideWatcher.subscribe('client', (event) => events.push(event));
     dispatcher = new Dispatcher();
@@ -130,6 +133,20 @@ function ask(type: string, payload: Record<string, unknown>): Promise<ServerFram
     return askOnce(dispatcher, { id: 'client' }, type, payload);
 }
 
+/* A file over `GET /fs/file`, asked with the local secret. */
+function get(path: string, headers: Record<string, string> = {}): Promise<Response> {
+    const url = new URL(`http://127.0.0.1:4210/fs/file?path=${encodeURIComponent(path)}`);
+
+    return handleFsFileRequest(
+        new Request(url, { headers: { authorization: 'Bearer secret', ...headers } }),
+        url,
+        '127.0.0.1',
+        { localSecret: 'secret', tickets: { ticketAccess: async () => null } },
+        new MachineHome(join(machineFolder, 'home')),
+        inside
+    );
+}
+
 beforeEach(async () => {
     machineFolder = await mkdtemp(join(tmpdir(), 'ruimte-fs-inside-'));
     setUp();
@@ -137,6 +154,59 @@ beforeEach(async () => {
 
 afterEach(async () => {
     await rm(machineFolder, { recursive: true, force: true });
+});
+
+describe('a folder of the machine that an environment shows', () => {
+    const inApp = (path: string): string => insideOnlyFrom(projectKey('app'), ['workspaces', 'app', ...path.split('/')]);
+
+    beforeEach(async () => {
+        await mkdir(join(machineFolder, 'home'));
+        await writeFile(join(machineFolder, 'home', 'local.key'), 'the secret of the machine\n');
+        await writeFile(join(machineFolder, 'notes.md'), 'of the project itself');
+        guest.seed({ '/workspaces/app/home/local.key': 'the secret of the machine\n' }).link(`${INSIDE}/link`, '/workspaces/app');
+    });
+
+    test.each(['its path inside', 'a link inside'])("never hands out the machine's own state through %s", async (way) => {
+        const folder = way === 'a link inside' ? at('link') : inApp('.');
+        const path = join(folder, 'home', 'local.key');
+        const refused = { ok: false, error: { code: 'machine-state' } };
+
+        expect(await ask('fs.read', { path })).toMatchObject(refused);
+        expect(await ask('fs.list', { path: dirname(path) })).toMatchObject(refused);
+        expect(await ask('fs.search', { cwd: dirname(path), query: '' })).toMatchObject(refused);
+        expect(await ask('fs.grep', { cwd: dirname(path), query: 'secret' })).toMatchObject(refused);
+        expect(await ask('fs.lineIndex', { path, offset: 0, mark: 0, stride: 1024 })).toMatchObject(refused);
+        expect(await ask('fs.browse', { partialPath: `${dirname(path)}${sep}` })).toMatchObject(refused);
+        expect(await ask('fs.reveal', { path, copyOnly: true })).toMatchObject(refused);
+        expect(await ask('bytes.read', { resource: { kind: 'file', path }, offset: 0, length: 4 })).toMatchObject(refused);
+        expect((await get(path)).status).toBe(403);
+        for (const [type, payload] of [
+            ['fs.readBytes', { path, within: folder, offset: 0, length: 4 }],
+            ['fs.write', { path, text: 'mine', expectedMtime: 0 }],
+            ['fs.create', { path: join(dirname(path), 'new.key'), kind: 'file' }],
+            ['fs.delete', { path }],
+            ['fs.rename', { path, to: join(folder, 'taken.key') }],
+            ['fs.watch', { path: dirname(path) }]
+        ] as const) {
+            expect(await ask(type, payload)).toMatchObject({ ok: false });
+        }
+        expect(guest.text('/workspaces/app/home/local.key')).toBe('the secret of the machine\n');
+    });
+
+    test('lists and searches it without the names of that state, through a link too', async () => {
+        const link = at('link');
+        const listed = (await ask('fs.list', { path: link, depth: 3 })) as { result: { entries: { name: string }[] } };
+
+        expect(listed.result.entries.map((entry) => entry.name)).toEqual(['notes.md']);
+        expect(await ask('fs.search', { cwd: link, query: '' })).toMatchObject({ ok: true, result: { files: ['notes.md'] } });
+        expect(await ask('fs.grep', { cwd: link, query: 'the' })).toMatchObject({ ok: true, result: { matches: [{ path: 'notes.md' }] } });
+    });
+
+    test('goes by its path on the machine, whichever way it is named', async () => {
+        expect(await ask('fs.list', { path: inApp('.') })).toMatchObject({ ok: true, result: { path: machineFolder } });
+        expect(await ask('fs.read', { path: inApp('notes.md') })).toMatchObject({ ok: true, result: { kind: 'text', text: 'of the project itself' } });
+        expect(await ask('fs.watch', { path: inApp('.') })).toMatchObject({ ok: false, error: { code: 'bad-path' } });
+    });
 });
 
 describe('a folder that exists only inside an environment', () => {
@@ -345,6 +415,30 @@ describe('a folder that exists only inside an environment', () => {
         expect(await ask('fs.write', { path, text: 'new', expectedMtime: 0 })).toMatchObject(ended);
     });
 
+    test('says that the guest failed, never that a folder is empty or not there', async () => {
+        const ended = { ok: false, error: { code: 'ended' } };
+
+        for (const path of [INSIDE, `${INSIDE}/src`]) {
+            guest.refuse(path, 'ended');
+            expect(await ask('fs.list', { path: FOLDER, depth: 2 })).toMatchObject(ended);
+            guest.refuse(path, null);
+        }
+        guest.names = async () => {
+            throw new ProjectFsError('ended', 'the file guest ended');
+        };
+        guest.refuse(`${INSIDE}/README.md`, 'ended');
+        expect(await ask('fs.locate', { cwd: FOLDER, path: 'README.md' })).toMatchObject(ended);
+    });
+
+    test('lists what it can read around a folder that is closed to it, and says that something is missing', async () => {
+        guest.refuse(`${INSIDE}/src`, 'denied');
+
+        const listed = (await ask('fs.list', { path: FOLDER, depth: 2 })) as { result: { entries: { path: string }[]; truncated: boolean } };
+
+        expect(listed.result.truncated).toBe(true);
+        expect(listed.result.entries.map((entry) => entry.path)).toEqual([at('src'), at('logo.png'), at('README.md')]);
+    });
+
     test('leaves no half file behind when a new file cannot be written whole', async () => {
         const writing = guest.write.bind(guest);
         guest.write = async (path, bytes, options) => {
@@ -354,6 +448,42 @@ describe('a folder that exists only inside an environment', () => {
 
         expect(await ask('fs.create', { path: at('docs/new.md'), kind: 'file', text: 'made' })).toMatchObject({ ok: false, error: { code: 'failed' } });
         expect(await guest.names(`${INSIDE}/docs`)).toEqual([]);
+    });
+
+    test('never deletes or moves a whole worktree, nor a folder that holds one', async () => {
+        const trees = dirname(INSIDE);
+        const refused = { ok: false, error: { code: 'project-root' } };
+
+        guest.seed({
+            [`${INSIDE}/.git`]: 'gitdir: /workspaces/app/.git/worktrees/fix',
+            [`${INSIDE}/vendor/lib/.git/HEAD`]: 'a repository of its own',
+            [`${trees}/feature/x/.git`]: 'gitdir: /workspaces/app/.git/worktrees/x',
+            [`${trees}/notes/a.md`]: 'beside the worktrees'
+        });
+        for (const path of [FOLDER, join(dirname(FOLDER), 'feature'), join(dirname(FOLDER), 'feature', 'x')]) {
+            expect(await ask('fs.delete', { path })).toMatchObject(refused);
+            expect(await ask('fs.rename', { path, to: join(dirname(FOLDER), 'moved') })).toMatchObject(refused);
+        }
+        expect(guest.exists(`${INSIDE}/README.md`)).toBe(true);
+        expect(await ask('fs.delete', { path: at('vendor/lib') })).toMatchObject({ ok: true });
+        expect(await ask('fs.delete', { path: join(dirname(FOLDER), 'notes') })).toMatchObject({ ok: true });
+    });
+
+    test('puts a file back that a failed move was to replace', async () => {
+        const renaming = guest.rename.bind(guest);
+
+        guest.rename = async (from, to, options) => {
+            if (from === `${INSIDE}/src/main.ts`) {
+                throw new ProjectFsError('denied', 'not allowed');
+            }
+            await renaming(from, to, options);
+        };
+        expect(await ask('fs.rename', { path: at('src/main.ts'), to: at('README.md'), overwrite: true })).toMatchObject({
+            ok: false,
+            error: { code: 'denied' }
+        });
+        expect(guest.text(`${INSIDE}/README.md`)).toBe('# App\nhello inside\n');
+        expect((await guest.names(INSIDE)).filter(({ name }) => name.startsWith('.ruimte-'))).toEqual([]);
     });
 
     test('never deletes the folder all worktrees are in', async () => {
@@ -412,6 +542,29 @@ describe('a folder that exists only inside an environment', () => {
         expect(await located('/workspaces/app/gone.md')).toMatchObject({ ok: true, result: { matches: [] } });
     });
 
+    test('never answers with the file this machine has outside the project under a path of the environment', async () => {
+        const elsewhere = await mkdtemp(join(tmpdir(), 'ruimte-fs-elsewhere-'));
+        const located = (path: string) => ask('fs.locate', { cwd: machineFolder, folder: machineFolder, path });
+
+        try {
+            await writeFile(join(elsewhere, 'notes.md'), 'of the machine');
+            await writeFile(join(machineFolder, 'notes.md'), 'of the project itself');
+
+            expect(await located(join(elsewhere, 'notes.md'))).toMatchObject({ ok: true, result: { matches: [] } });
+            expect(await located(join(machineFolder, 'notes.md'))).toMatchObject({ ok: true, result: { matches: [join(machineFolder, 'notes.md')] } });
+
+            refusal = 'the box is stopped';
+
+            expect(await located(join(elsewhere, 'notes.md'))).toMatchObject({
+                ok: false,
+                error: { code: 'environment-not-ready', message: 'the box is stopped' }
+            });
+            expect(await located(join(machineFolder, 'notes.md'))).toMatchObject({ ok: true, result: { matches: [join(machineFolder, 'notes.md')] } });
+        } finally {
+            await rm(elsewhere, { recursive: true, force: true });
+        }
+    });
+
     test('watches through the guest', async () => {
         expect(await ask('fs.watch', { path: FOLDER })).toMatchObject({ ok: true });
         guest.touch(`${INSIDE}/src/main.ts`);
@@ -451,19 +604,6 @@ describe('a folder that exists only inside an environment', () => {
     });
 
     test('serves a range of a file over GET /fs/file, and nothing outside the project', async () => {
-        const options = { localSecret: 'secret', tickets: { ticketAccess: async () => null } };
-        const get = (path: string, headers: Record<string, string> = {}): Promise<Response> => {
-            const url = new URL(`http://127.0.0.1:4210/fs/file?path=${encodeURIComponent(path)}`);
-
-            return handleFsFileRequest(
-                new Request(url, { headers: { authorization: 'Bearer secret', ...headers } }),
-                url,
-                '127.0.0.1',
-                options,
-                new MachineHome(join(machineFolder, 'home')),
-                inside
-            );
-        };
         const ranged = await get(at('logo.png'), { range: 'bytes=1-3' });
 
         expect(ranged.status).toBe(206);

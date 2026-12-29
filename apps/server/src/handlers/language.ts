@@ -1,6 +1,9 @@
+import { LANGUAGE_ERROR_CODES } from '@ruimte/contracts';
 import type { Area } from '../area.ts';
 import type { Dispatcher } from '../dispatcher.ts';
 import type { LanguageHost } from '../language/host.ts';
+import { LanguageError } from '../language/language-error.ts';
+import { answeredInTime } from './in-time.ts';
 
 interface LanguageDeps {
     host: LanguageHost;
@@ -13,12 +16,16 @@ export function languageArea(deps: LanguageDeps): Area {
     return {
         name: 'language',
         sources: [host],
-        handlers: (dispatcher) => registerRequests(dispatcher, deps),
+        handlers: (dispatcher) => registerRequests(answeredInTime(dispatcher, late), deps),
         stop: [{ phase: 'end', label: 'Stopping language servers', run: () => host.close() }]
     };
 }
 
-function registerRequests(dispatcher: Dispatcher, { host }: LanguageDeps): void {
+function late(seconds: number): LanguageError {
+    return new LanguageError(LANGUAGE_ERROR_CODES.unavailable, `The language servers take longer than ${seconds} seconds. What they started goes on.`);
+}
+
+function registerRequests(dispatcher: Pick<Dispatcher, 'register'>, { host }: LanguageDeps): void {
     dispatcher.register('language.status', async (payload) => ({ servers: await host.status(payload.projectId) }));
 
     dispatcher.register('language.install', async (payload) => ({ status: await host.install(payload.server) }));

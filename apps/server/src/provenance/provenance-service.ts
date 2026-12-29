@@ -53,7 +53,7 @@ async function pathInProject(folder: string, path: string): Promise<string | nul
     const named = namedInside(folder, path);
 
     // An agent inside an environment names a file by its path there.
-    for (const candidate of named === null ? [path] : [path, named]) {
+    for (const candidate of named.kind === 'inside' && named.path !== null ? [path, named.path] : [path]) {
         const real = await realOfNearest(candidate);
 
         if (isWithin(realFolder, real)) {

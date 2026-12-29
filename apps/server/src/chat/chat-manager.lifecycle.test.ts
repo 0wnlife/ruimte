@@ -162,7 +162,7 @@ test('a chat whose worktree is gone opens, and at its next start continues in th
     const worktree = join(project, 'worktree');
     await mkdir(worktree);
     const facts = {
-        checkCwd: startCwdGuard({ madeByAgent: () => true, folderOf: () => project, worktreePaths: async () => [worktree] }),
+        checkCwd: startCwdGuard({ madeByAgent: () => true, folderOf: () => project, worktreePaths: async () => [worktree], ready: async () => undefined }),
         projectFolder: () => project,
         // Windows finds Claude Code's folder through USERPROFILE, which the fixture leaves at the runner's own.
         env: { PATH: process.env.PATH, HOME: home, USERPROFILE: home, RUIMTE_HOOK_URL: 'x' }

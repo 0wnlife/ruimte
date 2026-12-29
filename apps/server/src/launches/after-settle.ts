@@ -9,7 +9,7 @@ import { errorText } from '../error-text.ts';
 import type { TestLaunch, WorktreeFiles, WorktreeTestStore } from '../git/worktree-tests.ts';
 import type { OutboxWork, RunAfterSettleEntry } from '../outbox/outbox.ts';
 import type { LaunchRunner, WorktreeRun } from './runner.ts';
-import { LaunchError, waitsForEnvironment, type LaunchStore, type ResolvedLaunch } from './store.ts';
+import { endedWithEnvironment, LaunchError, waitsForEnvironment, type LaunchStore, type ResolvedLaunch } from './store.ts';
 import { loadStoredChat } from './stored-chat.ts';
 import { WorktreeChoicesSchema, WorktreeChoiceStore } from './worktree-choices.ts';
 
@@ -199,14 +199,21 @@ export class AfterSettleLaunches {
             return 'wait';
         }
         tests.running(worktree, launch);
-        const ended = run.ended.then((status) => {
-            tests.ended(worktree, launch, tested, status);
+        const ended = run.ended.then(async (status) => {
+            const away = await endedWithEnvironment(status, () => this.deps.worktreesOf(entry.projectId, folder));
 
-            return status;
+            // Files that were not tested to the end say nothing about the work.
+            tests.ended(worktree, launch, away ? null : tested, status);
+
+            return { status, away };
         });
         await note('started', `${name} started in this worktree after this turn.`);
         void ended
-            .then((status) => note('ended', endedText(name, status), endedPreamble(name, launchId, status)))
+            .then(({ status, away }) =>
+                away
+                    ? note('ended', `${name} ended before it was done, because the environment of the project stopped.`)
+                    : note('ended', endedText(name, status), endedPreamble(name, launchId, status))
+            )
             .catch((e: unknown) => console.error(`Noting how ${name} ended in ${chatId} failed:`, errorText(e)));
     }
 

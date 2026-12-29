@@ -299,7 +299,7 @@ async function checkNode(spec: NodeSpec, call: ServerActionCall): Promise<Checke
     return {
         spec,
         url: spec.url == null ? undefined : checkUrl(spec.url),
-        path: spec.path == null ? undefined : await checkPath(place.folder, spec.path),
+        path: spec.path == null ? undefined : await checkPath(place.folder, spec.path, (folder) => host.checkouts.paths(folder)),
         cwd: spec.cwd == null ? undefined : await checkCwd(place.folder, spec.cwd, (folder) => host.checkouts.paths(folder)),
         device: spec.device == null ? undefined : await machineDevice(call.context, spec.device),
         artifact: spec.artifact == null ? undefined : await checkArtifact(call, spec.artifact, spec.artifactVersion),

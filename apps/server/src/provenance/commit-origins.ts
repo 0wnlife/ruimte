@@ -1,5 +1,6 @@
 import { join } from 'node:path';
 import type { AgentEvent } from '@adecore/agents/host';
+import { isWithin } from '@adecore/utils/path';
 import { type AgentKind, type ChatToolItem, type ChatTurnItem, PROVENANCE_LIMITS, type ProvenanceCommit, type ProvenanceCommitChat } from '@ruimte/contracts';
 import { ClientSinks } from '../client-sinks.ts';
 import { realOfNearest } from '../disk/real-path.ts';
@@ -51,6 +52,16 @@ export interface CommitDraft extends Checkout {
     before: string | undefined;
     writers: Map<string, FileWriter[]> | null;
     loose: Set<string>;
+}
+
+/*
+ * The file a chat of the project in `folder` wrote, as this machine names it. An agent inside an environment names a file by its
+ * path there, which may be that of another project here.
+ */
+function writtenAs(folder: string, path: string): string {
+    const named = namedInside(folder, path);
+
+    return named.kind === 'inside' && named.path !== null && !isWithin(folder, path) ? named.path : path;
 }
 
 /*
@@ -280,13 +291,10 @@ export class CommitOrigins implements MergeNotes {
         const folder = this.options.locate(chatId)?.folder;
 
         for (const { path } of writes) {
-            // An agent inside an environment names a file by its path there.
-            const named = folder === undefined ? null : namedInside(folder, path);
+            const name = folder === undefined ? path : writtenAs(folder, path);
 
-            for (const name of named === null ? [path] : [path, named]) {
-                if (!files.has(name)) {
-                    files.set(name, this.options.now());
-                }
+            if (!files.has(name)) {
+                files.set(name, this.options.now());
             }
         }
 

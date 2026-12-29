@@ -184,7 +184,7 @@ export async function wireDaemon({ runtime, launcher, seams, shutdown }: WireInp
             shutdown
         })
     );
-    const maintenance = provide('maintenance', wireMaintenance(home, processes, later));
+    const maintenance = provide('maintenance', wireMaintenance(home, processes, environments.copies, later));
     const agentHost = provide(
         'agentHost',
         wireAgentHost(AGENT_FEATURES, {

@@ -15,6 +15,7 @@ import {
     type RequestMap,
     REQUEST_TIMEOUT_MS,
     type RequestType,
+    UNBOUNDED_REQUESTS,
     type WireDegradation
 } from '@ruimte/contracts';
 import i18next from 'i18next';
@@ -51,40 +52,6 @@ function measuredRequest(type: RequestType): boolean {
 
 // The requests a binary reply answers: only a request in this list is asked with `binary`, and only its pending entry takes a piece.
 const PIECE_REQUESTS: ReadonlySet<RequestType> = new Set<RequestType>(['bytes.read', 'fs.readBytes']);
-
-// Requests whose answer waits on a network, a model, a database or a large transfer, and that a caller ends itself.
-const UNBOUNDED_REQUESTS: ReadonlySet<RequestType> = new Set<RequestType>([
-    'archive.extract',
-    'artifact.importFrom',
-    'chat.continueOn',
-    'extension.agentRun',
-    'extension.action',
-    'extension.agentStart',
-    'extension.clientFiles',
-    'extension.agentStream',
-    'extension.databaseQuery',
-    'extension.call',
-    'chat.summarize',
-    'database.request',
-    'device.boot',
-    'git.action',
-    'git.bundle',
-    'git.clone',
-    'git.fetchBundle',
-    'git.operation',
-    'git.resolveAi',
-    'git.suggestMessage',
-    'git.worktree-add',
-    'git.worktree-merge',
-    'language.install',
-    'language.rollback',
-    'language.workspaceProblems',
-    'editor.generate',
-    'provider.installAgent',
-    'provider.installServer',
-    'provider.update',
-    'usage.refreshLimits'
-]);
 
 /* Where the next connection opens. A function, because the address carries a credential that is signed for per connection. */
 export type SocketAddress = string | (() => Promise<string>);

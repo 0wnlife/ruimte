@@ -5,18 +5,22 @@ import { ToolRefusal } from '@adecore/agents/context';
 import { isWithin } from '@adecore/utils/path';
 import { checkInsideOnlyFile, outsidePath } from '../agent-calls/project-paths.ts';
 import { tempFolders } from '../disk/agent-folders.ts';
-import { copyOut, type CopyOutRules } from '../disk/copy-out.ts';
+import { AGENT_FILE_PREFIX, copyOut, type CopyOutRules } from '../disk/copy-out.ts';
 import { readInsideOnly } from '../disk/inside-path.ts';
+import { READ_CHUNK, type ProjectFs } from '../disk/project-fs.ts';
 import { realOrNull } from '../disk/real-path.ts';
 import { namedInside } from '../fs/inside-lookup.ts';
 import type { ImageFiles } from './visual-images.ts';
+
+// How a refusal says that a path is outside the folders: of the machine, and of an environment.
+const OUTSIDE_CODES: ReadonlySet<string> = new Set(['path-outside', 'path-outside-project']);
 
 const COPY_RULES: CopyOutRules = {
     maxBytes: 512 * 1024 * 1024,
     maxEntries: 1,
     links: 'refuse',
-    refuse: (message) => new ToolRefusal('bad-path', message),
-    prefix: 'ruimte-agent-file-'
+    refuse: (message) => new ToolRefusal('not-copied', message),
+    prefix: AGENT_FILE_PREFIX
 };
 
 /* A file the caller may hand a tool, open, which its user reads from and closes. */
@@ -26,6 +30,9 @@ export interface OpenedFile {
     size: number;
     handle: FileHandle;
 }
+
+/* Where a judged file is read: from its handle on this machine, or through the file system of the environment that has it. */
+type FoundFile = { kind: 'machine'; file: OpenedFile } | { kind: 'inside'; real: string; size: number; fs: ProjectFs };
 
 /* At most `into.length` bytes of an open file from `position`, and how many there were before its end. */
 export async function readOpened(handle: FileHandle, into: Buffer, position = 0): Promise<number> {
@@ -42,6 +49,34 @@ export async function readOpened(handle: FileHandle, into: Buffer, position = 0)
     }
 
     return length;
+}
+
+/* The same for a file inside, which crosses in pieces. */
+async function readFound(found: FoundFile, into: Buffer): Promise<number> {
+    if (found.kind === 'machine') {
+        return await readOpened(found.file.handle, into);
+    }
+
+    let length = 0;
+
+    while (length < into.length) {
+        const wanted = Math.min(READ_CHUNK, into.length - length);
+        // Never more than was asked for, whatever the guest answers.
+        const piece = (await found.fs.read(found.real, { offset: length, length: wanted })).subarray(0, wanted);
+
+        if (piece.byteLength === 0) {
+            break;
+        }
+
+        into.set(piece, length);
+        length += piece.byteLength;
+    }
+
+    return length;
+}
+
+function sizeOf(found: FoundFile): number {
+    return found.kind === 'machine' ? found.file.size : found.size;
 }
 
 /*
@@ -70,69 +105,80 @@ async function openedPath(handle: FileHandle, resolved: string): Promise<string 
  * device takes a file from (`checkDevicePath`). A file is opened once and judged on the real path of
  * what was opened, and read from that same handle, so a symlink inside one of them that leads out is
  * refused even when it appears after a check, and `/tmp` matches `/private/tmp`. A picture a tool hands
- * back may also come from the folders the machine keeps its shots in.
+ * back may also come from the folders the machine keeps its shots in. An agent inside an environment has a
+ * temp folder of its own there, so the machine's is none of the folders for a path it names.
  */
 export class AgentFiles {
     private readonly folder: string;
     private readonly roots: readonly string[];
-    private readonly pictureRoots: readonly string[];
+    private readonly tempRoots: readonly string[];
+    private readonly shotRoots: readonly string[];
 
-    constructor(folder: string, roots: readonly string[], pictureRoots: readonly string[] = roots) {
+    constructor(folder: string, roots: readonly string[], { temp = [], shots = [] }: { temp?: readonly string[]; shots?: readonly string[] } = {}) {
         this.folder = folder;
         this.roots = roots;
-        this.pictureRoots = pictureRoots;
+        this.tempRoots = temp;
+        this.shotRoots = shots;
     }
 
     static async of(folder: string, worktrees: readonly string[], callerFolders: readonly string[], shotFolders: readonly string[] = []): Promise<AgentFiles> {
-        const named = [folder, ...worktrees, ...callerFolders, ...tempFolders()];
         const real = async (paths: readonly string[]) => [
             ...new Set((await Promise.all(paths.map(realOrNull))).filter((root): root is string => root !== null))
         ];
-        const roots = await real(named);
 
-        return new AgentFiles(folder, roots, [...new Set([...roots, ...(await real(shotFolders))])]);
+        return new AgentFiles(folder, await real([folder, ...worktrees, ...callerFolders]), {
+            temp: await real(tempFolders()),
+            shots: await real(shotFolders)
+        });
     }
 
-    /* A regular file the caller may hand a tool, resolved against the project folder unless absolute; the caller closes its handle. */
-    open(path: string): Promise<OpenedFile> {
-        return this.openInside(path, this.roots);
+    /*
+     * A regular file the caller may hand a tool, resolved against the project folder unless absolute; the caller closes its
+     * handle. One that only an environment has comes through a copy, since whoever asks for a handle reads it on this
+     * machine. The copy goes once it is open, which leaves the handle as it was; a system that keeps an open file leaves it
+     * among the temporary ones, where the copies out of environments are swept (`InsideCopies`).
+     */
+    async open(path: string): Promise<OpenedFile> {
+        const found = await this.find(path, this.roots);
+
+        if (found.kind === 'machine') {
+            return found.file;
+        }
+
+        const copy = await copyOut(found.fs, found.real, tmpdir(), COPY_RULES);
+
+        try {
+            const handle = await open(copy.path, constants.O_RDONLY);
+
+            return { path: copy.path, size: (await handle.stat()).size, handle };
+        } finally {
+            await copy.remove();
+        }
     }
 
     /* At most `into.length` bytes of a file the caller may hand a tool, and how many there were. */
     async read(path: string, into: Buffer): Promise<number> {
-        const file = await this.open(path);
-
-        try {
-            return await readOpened(file.handle, into);
-        } finally {
-            await file.handle.close();
-        }
+        return await this.reading(path, this.roots, (found) => readFound(found, into));
     }
 
     /* The bytes of a png a tool handed back, or null when it is gone, too large or outside the folders a picture may come from. */
     async picture(path: string, maxBytes: number): Promise<Buffer | null> {
-        const file = await this.openInside(path, this.pictureRoots).catch((e: unknown) => {
+        try {
+            return await this.reading(path, [...this.roots, ...this.shotRoots], async (found) => {
+                if (sizeOf(found) > maxBytes) {
+                    return null;
+                }
+
+                const bytes = Buffer.alloc(sizeOf(found));
+
+                return bytes.subarray(0, await readFound(found, bytes));
+            });
+        } catch (e) {
             if (e instanceof ToolRefusal) {
                 return null;
             }
 
             throw e;
-        });
-
-        if (file === null) {
-            return null;
-        }
-
-        try {
-            if (file.size > maxBytes) {
-                return null;
-            }
-
-            const bytes = Buffer.alloc(file.size);
-
-            return bytes.subarray(0, await readOpened(file.handle, bytes));
-        } finally {
-            await file.handle.close();
         }
     }
 
@@ -142,11 +188,12 @@ export class AgentFiles {
             try {
                 return await take();
             } catch (e) {
-                if (e instanceof ToolRefusal && e.code === 'path-outside') {
+                if (e instanceof ToolRefusal && OUTSIDE_CODES.has(e.code)) {
                     throw Object.assign(new Error(e.message), { code: 'EACCES' });
                 }
 
-                if (e instanceof ToolRefusal) {
+                // An environment that cannot be asked says so itself; the file may well be there.
+                if (e instanceof ToolRefusal && e.code === 'bad-path') {
                     throw Object.assign(new Error(`${path} is no file`), { code: 'ENOENT' });
                 }
 
@@ -155,56 +202,63 @@ export class AgentFiles {
         };
 
         return {
-            size: (path) =>
-                inside(path, async () => {
-                    const file = await this.open(path);
-                    await file.handle.close();
-
-                    return file.size;
-                }),
+            size: (path) => inside(path, () => this.reading(path, this.roots, async (found) => sizeOf(found))),
             read: (path, into) => inside(path, () => this.read(path, into))
         };
     }
 
-    private async openInside(path: string, roots: readonly string[]): Promise<OpenedFile> {
+    /* Hands over the file at a path, and closes what was opened for it. */
+    private async reading<T>(path: string, roots: readonly string[], take: (found: FoundFile) => Promise<T>): Promise<T> {
+        const found = await this.find(path, roots);
+
+        try {
+            return await take(found);
+        } finally {
+            if (found.kind === 'machine') {
+                await found.file.handle.close();
+            }
+        }
+    }
+
+    private async find(path: string, roots: readonly string[]): Promise<FoundFile> {
         const resolved = resolve(this.folder, path);
 
         if (readInsideOnly(resolved) !== null) {
-            return await this.openCopy(path);
+            return await this.findInside(resolved);
+        }
+
+        const named = namedInside(this.folder, path);
+
+        if (named.kind === 'here') {
+            return { kind: 'machine', file: await openOnMachine(resolved, [...roots, ...this.tempRoots]) };
         }
 
         try {
-            return await openOnMachine(resolved, roots);
+            return { kind: 'machine', file: await openOnMachine(resolved, roots) };
         } catch (e) {
-            // An agent inside an environment names a file by its path there. The answer to the path as given is the one it can act on.
-            const named = namedInside(this.folder, path);
-
-            if (named === null) {
+            if (named.kind === 'not-ready') {
+                throw new ToolRefusal('environment-not-ready', named.reason);
+            }
+            if (named.path === null) {
                 throw e;
             }
 
-            return await (readInsideOnly(named) === null ? openOnMachine(named, roots) : this.openCopy(named)).catch(() => {
-                throw e;
+            return await this.findNamed(named.path, roots).catch((inside: unknown) => {
+                // The answer to the path as given is the one an agent can act on, but not where the environment gave no answer.
+                throw inside instanceof ToolRefusal && (inside.code === 'bad-path' || OUTSIDE_CODES.has(inside.code)) ? e : inside;
             });
         }
     }
 
-    /*
-     * A file that exists only inside an environment, through a copy: the readers of this take a handle of this machine. The
-     * copy goes once it is open, which leaves the handle as it was; where a system keeps an open file, it stays behind among
-     * the temporary ones.
-     */
-    private async openCopy(path: string): Promise<OpenedFile> {
-        const { real, fs } = await checkInsideOnlyFile(this.folder, path);
-        const copy = await copyOut(fs, real, tmpdir(), COPY_RULES);
+    /* A path an agent named inside, by how it goes here: in a folder of the machine that its environment shows, or only there. */
+    private async findNamed(named: string, roots: readonly string[]): Promise<FoundFile> {
+        return readInsideOnly(named) === null
+            ? { kind: 'machine', file: await openOnMachine(named, [...roots, ...this.tempRoots]) }
+            : await this.findInside(named);
+    }
 
-        try {
-            const handle = await open(copy.path, constants.O_RDONLY);
-
-            return { path: copy.path, size: (await handle.stat()).size, handle };
-        } finally {
-            await copy.remove();
-        }
+    private async findInside(path: string): Promise<FoundFile> {
+        return { kind: 'inside', ...(await checkInsideOnlyFile(this.folder, path)) };
     }
 }
 

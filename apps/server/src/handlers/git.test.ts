@@ -1,6 +1,7 @@
 import { expect, jest, test } from 'bun:test';
 import { CodedError } from '@adecore/agents';
 import { ANSWER_TIMEOUT_MS, type ServerFrame } from '@ruimte/contracts';
+import { hostFs } from '../disk/host-fs.ts';
 import { projectKey } from '../disk/place-key.ts';
 import { Dispatcher } from '../dispatcher.ts';
 import { GitError } from '../git/run.ts';
@@ -84,11 +85,71 @@ test('a status git does not finish in time is answered with why, before the clie
         expect(replies.map((reply) => ('id' in reply ? reply.id : null)).sort()).toEqual(['status', 'watch']);
 
         for (const reply of replies) {
-            expect(reply).toMatchObject({ ok: false, error: { code: 'git-failed', message: 'Git takes longer than 50 seconds to read this folder.' } });
+            expect(reply).toMatchObject({
+                ok: false,
+                error: { code: 'git-failed', message: 'Git takes longer than 50 seconds in this folder. What it started goes on.' }
+            });
         }
     } finally {
         jest.useRealTimers();
     }
+});
+
+test('any other git request is answered in time too, also while its place is looked up, but for one a person ends themselves', async () => {
+    jest.useFakeTimers();
+
+    try {
+        const dispatcher = new Dispatcher();
+        gitArea(gitDepsWith({ placeOf: () => new Promise<never>(() => undefined) })).handlers?.(dispatcher);
+        const replies: ServerFrame[] = [];
+        const client = { id: 'phone', closed: false, send: (frame: ServerFrame) => replies.push(frame) };
+
+        const log = dispatcher.handle(client, JSON.stringify({ id: 'log', type: 'git.log', payload: { cwd: '/repo' } }));
+        void dispatcher.handle(
+            client,
+            JSON.stringify({ id: 'clone', type: 'git.clone', payload: { url: 'https://example.com/a.git', path: '/repo', actionId: 'c' } })
+        );
+        await settle();
+        jest.advanceTimersByTime(ANSWER_TIMEOUT_MS);
+        await log;
+
+        expect(replies).toMatchObject([{ id: 'log', ok: false, error: { code: 'git-failed', message: expect.stringContaining('50 seconds') } }]);
+    } finally {
+        jest.useRealTimers();
+    }
+});
+
+test('a path inside that leads into a folder of the machine is judged and run as the path here', async () => {
+    const inside = '/.ruimte-inside/0123456789ab/workspaces/app';
+    const placed: string[] = [];
+    const judged: string[] = [];
+    const dispatcher = new Dispatcher();
+    gitArea(
+        gitDepsWith({
+            places: { ownPathOf: async (path) => path.replace(inside, '/home/dev/app') },
+            placeOf: async (folder) => {
+                placed.push(folder);
+
+                return { kind: 'ready', fs: hostFs };
+            },
+            machineHome: {
+                ...HOME_WITHOUT_STATE,
+                refuse: async (path) => {
+                    judged.push(path);
+
+                    throw new CodedError('machine-state', 'not handed out');
+                }
+            }
+        })
+    ).handlers?.(dispatcher);
+    const replies: ServerFrame[] = [];
+    const client = { id: 'phone', closed: false, send: (frame: ServerFrame) => replies.push(frame) };
+
+    await dispatcher.handle(client, JSON.stringify({ id: 'a', type: 'git.diff', payload: { cwd: `${inside}/home`, scope: 'commit' } }));
+    await dispatcher.handle(client, JSON.stringify({ id: 'b', type: 'git.workingAgents', payload: { paths: [`${inside}/home`] } }));
+
+    expect(replies).toMatchObject([{ error: { code: 'machine-state' } }, { error: { code: 'machine-state' } }]);
+    expect(new Set([...placed, ...judged])).toEqual(new Set(['/home/dev/app/home']));
 });
 
 test('git.workingAgents answers who works in the checkouts, and refuses a path in the state of the machine', async () => {

@@ -12,7 +12,7 @@ import { realTimers } from '../timers.ts';
 import type { SessionSink } from '../wire.ts';
 import { partsOf, sameParts, worktreeOf, type LaunchHolds, type LaunchPart } from './approval-requests.ts';
 import { tcpProbe } from './probe.ts';
-import { LaunchError, launchHeldOf, startedMembersOf, withWorktreePort, type LaunchStore, type ResolvedLaunch } from './store.ts';
+import { LaunchError, launchHeldOf, startedMembersOf, waitsForEnvironment, withWorktreePort, type LaunchStore, type ResolvedLaunch } from './store.ts';
 
 export const STOP_GRACE_MS = 5_000;
 // How often a service that has not answered yet is asked again.
@@ -317,11 +317,18 @@ export class LaunchRunner {
         try {
             launches = (await this.store.resolveAll(projectId)).filter((candidate) => candidate.launch.autostart === true);
 
-            if (launches.length > 0 && 'notReady' in (await this.placeOf(projectId))) {
-                if (this.autostarted.get(projectId) === opening) {
-                    this.waitingForPlace.set(projectId, opening);
-                }
+            if (launches.length === 0 || this.autostarted.get(projectId) !== opening) {
+                return;
+            }
 
+            // Before the question, since the news that it is ready may come while it is asked.
+            this.waitingForPlace.set(projectId, opening);
+
+            if ('notReady' in (await this.placeOf(projectId))) {
+                return;
+            }
+            if (!this.waitingForPlace.delete(projectId)) {
+                // That news has another start of these launches in line, or the project closed.
                 return;
             }
         } catch (e) {
@@ -340,6 +347,12 @@ export class LaunchRunner {
                 await this.runNow(projectId, resolved.launch.id, { actor: 'agent' }, false);
             } catch (e) {
                 if (this.autostarted.get(projectId) !== opening) {
+                    return;
+                }
+                if (waitsForEnvironment(e)) {
+                    // It stopped meanwhile. What runs by then stays as it is.
+                    this.waitingForPlace.set(projectId, opening);
+
                     return;
                 }
 

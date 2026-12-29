@@ -21,6 +21,7 @@ import {
     type LaunchConfigOverlay,
     type LaunchFileEntry,
     type LaunchHeld,
+    type LaunchStatus,
     type LaunchesDocument,
     type LaunchSuggestion,
     type LaunchesPrivateFile,
@@ -67,13 +68,35 @@ type LaunchErrorCode =
     | 'launch-stuck'
     | 'launch-not-a-task'
     | 'launch-changed'
+    | 'launch-timeout'
     | 'environment-not-ready';
 
 export class LaunchError extends CodedError<LaunchErrorCode> {}
 
+// How a launch, a check on a path and a file inside each say that the environment is not there.
+const ENVIRONMENT_AWAY: ReadonlySet<string> = new Set(['environment-not-ready', 'not-ready', 'ended']);
+
 /* Whether this only says that the environment of the project is not ready, so the same question may have an answer later. */
 export function waitsForEnvironment(e: unknown): boolean {
-    return e instanceof LaunchError && e.code === 'environment-not-ready';
+    return e instanceof CodedError && ENVIRONMENT_AWAY.has(e.code);
+}
+
+/*
+ * Whether a run that failed ended because its environment did, which says nothing about its task. `ask` is a question about
+ * the project that only its environment can answer.
+ */
+export async function endedWithEnvironment({ exitCode, stopped }: Pick<LaunchStatus, 'exitCode' | 'stopped'>, ask: () => Promise<unknown>): Promise<boolean> {
+    if (stopped || exitCode === null || exitCode === 0) {
+        return false;
+    }
+
+    try {
+        await ask();
+
+        return false;
+    } catch (e) {
+        return waitsForEnvironment(e);
+    }
 }
 
 /* What the store needs of the projects: where a project lives on this machine. */
@@ -457,8 +480,13 @@ export class LaunchStore {
 
     /* Writes the whole list in the files it says, against the state as loaded, after the same checks for every save. */
     private async writeEntries(state: LoadedLaunches, launches: readonly LaunchConfigEntry[]): Promise<void> {
-        const worktrees = await this.projects.worktreePaths(state.folder).catch(() => []);
-        const problem = problemIn(state.folder, worktrees, launches);
+        let unread = '';
+        const worktrees = await this.projects.worktreePaths(state.folder).catch((e: unknown) => {
+            unread = `. The worktrees of the project cannot be read now: ${errorText(e)}`;
+
+            return [];
+        });
+        const problem = problemIn(state.folder, worktrees, launches, unread);
         if (problem) {
             throw new LaunchError('launches-invalid', problem);
         }
@@ -952,7 +980,8 @@ function ordered(state: LoadedLaunches): LaunchConfig[] {
  * The first rule a list of launches breaks, or null. A folder is held to the project here as far as
  * the words go; the start holds it to the real path again, since a symlink can move in between.
  */
-function problemIn(folder: string, worktrees: readonly string[], launches: readonly LaunchConfigEntry[]): string | null {
+/* `unread` ends what is said of a folder outside the project when its worktrees could not be read, since it may be in one. */
+function problemIn(folder: string, worktrees: readonly string[], launches: readonly LaunchConfigEntry[], unread = ''): string | null {
     const ids = new Set<string>();
     for (const launch of launches) {
         if (ids.has(launch.id)) {
@@ -986,7 +1015,7 @@ function problemIn(folder: string, worktrees: readonly string[], launches: reado
             }
             const path = launchCwdOf(folder, { cwd });
             if (!isWithin(folder, path) && !worktrees.some((root) => isWithin(root, path))) {
-                return `The folder of "${launch.name}" is outside the project: ${path}`;
+                return `The folder of "${launch.name}" is outside the project: ${path}${unread}`;
             }
         }
         if (launch.shared && launch.cwd !== undefined && isAbsolute(launch.cwd)) {

@@ -44,8 +44,15 @@ function keptOutput(capBytes: number): { take(chunk: Uint8Array): void; output()
     return {
         take: (chunk) => {
             const room = capBytes - size;
-            const piece = chunk.byteLength > room ? chunk.subarray(0, room) : chunk;
 
+            // Even an empty piece would hold on to the whole chunk it came from.
+            if (room <= 0) {
+                cut ||= chunk.byteLength > 0;
+
+                return;
+            }
+
+            const piece = chunk.byteLength > room ? chunk.subarray(0, room) : chunk;
             cut ||= piece.byteLength < chunk.byteLength;
             size += piece.byteLength;
             pieces.push(piece);

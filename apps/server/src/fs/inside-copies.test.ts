@@ -1,8 +1,9 @@
-import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
-import { mkdir, mkdtemp, readdir, readFile, rm, utimes } from 'node:fs/promises';
+import { afterEach, beforeEach, describe, expect, jest, test } from 'bun:test';
+import { mkdir, mkdtemp, readdir, readFile, rm, utimes, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
-import { projectKey } from '../disk/place-key.ts';
+import { ANSWER_TIMEOUT_MS } from '@ruimte/contracts';
+import { projectKey, type PlaceKey } from '../disk/place-key.ts';
 import { FakeProjectFs } from '../testing/fake-project-fs.ts';
 import { INSIDE_COPY_KEEP_MS, InsideCopies } from './inside-copies.ts';
 
@@ -18,11 +19,41 @@ beforeEach(async () => {
 });
 
 afterEach(async () => {
+    jest.useRealTimers();
     await rm(temp, { recursive: true, force: true });
 });
 
-function copies(): InsideCopies {
-    return new InsideCopies({ temp, now: () => now });
+function copies(maxTotalBytes?: number): InsideCopies {
+    return new InsideCopies({ temp, now: () => now, maxTotalBytes });
+}
+
+function inside(project: string, files: Record<string, string>): FakeProjectFs {
+    return new FakeProjectFs({ place: { kind: 'environment', id: projectKey(project), life: 1 } }).seed(files);
+}
+
+/* Holds back every read until `open` is called, and counts the files that were read. */
+function held(fs: FakeProjectFs): { open(): void; reads: string[] } {
+    const read = fs.read.bind(fs);
+    const gate = Promise.withResolvers<void>();
+    const reads: string[] = [];
+
+    fs.read = async (path, range) => {
+        reads.push(path);
+        await gate.promise;
+
+        return await read(path, range);
+    };
+
+    return { open: gate.resolve, reads };
+}
+
+async function leftBehind(name: string, age: number, content = 'left'): Promise<void> {
+    const folder = join(temp, name);
+    const at = new Date(NOW - age);
+
+    await mkdir(folder);
+    await writeFile(join(folder, 'a.md'), content);
+    await utimes(folder, at, at);
 }
 
 describe('copies of files inside an environment on the machine', () => {
@@ -99,7 +130,7 @@ describe('copies of files inside an environment on the machine', () => {
             [`${FOLDER}/a.md`]: 'a',
             [`${FOLDER}/b.md`]: 'b'
         });
-        const left = join(temp, 'ruimte-inside-left');
+        const left = join(temp, 'ruimte-inside-copy-left');
         const stranger = join(temp, 'someone-else');
         await mkdir(left);
         await mkdir(stranger);
@@ -114,5 +145,113 @@ describe('copies of files inside an environment on the machine', () => {
         now += INSIDE_COPY_KEEP_MS + 1;
         const b = await kept.copy(fs, `${FOLDER}/b.md`);
         expect((await readdir(temp)).sort()).toEqual([dirname(b).slice(temp.length + 1), 'someone-else'].sort());
+    });
+
+    test('all copies together stay under a limit: the ones longest out of use go first, never the one just made', async () => {
+        await leftBehind('ruimte-inside-copy-earlier-run', 1000, '12345');
+        const fs = inside('one', { [`${FOLDER}/a.md`]: '12345', [`${FOLDER}/b.md`]: '12345', [`${FOLDER}/large.md`]: '12345678901234567890' });
+        const kept = copies(12);
+
+        const a = await kept.copy(fs, `${FOLDER}/a.md`);
+        expect(await readdir(temp)).toHaveLength(2);
+
+        now += 1000;
+        const b = await kept.copy(fs, `${FOLDER}/b.md`);
+        expect((await readdir(temp)).sort()).toEqual([a, b].map((path) => dirname(path).slice(temp.length + 1)).sort());
+
+        now += 1000;
+        const large = await kept.copy(fs, `${FOLDER}/large.md`);
+        expect(await readdir(temp)).toEqual([dirname(large).slice(temp.length + 1)]);
+    });
+
+    test('a sweep takes what is past its day, also a copy left unfinished and one of a file an agent handed a tool', async () => {
+        const old = INSIDE_COPY_KEEP_MS + 1000;
+        await leftBehind('ruimte-inside-copy-old', old);
+        await leftBehind('ruimte-inside-copying-old', old);
+        await leftBehind('ruimte-agent-file-old', old);
+        await leftBehind('ruimte-agent-file-open', 1000);
+        await leftBehind('ruimte-inside-copy-recent', 1000);
+        await leftBehind('someone-else', old);
+
+        expect(await copies().sweep()).toEqual({ files: 3, bytes: 12 });
+        expect((await readdir(temp)).sort()).toEqual(['ruimte-agent-file-open', 'ruimte-inside-copy-recent', 'someone-else']);
+    });
+
+    test('the copies of a project go once it left its environment, those of another stay', async () => {
+        const kept = copies();
+        await kept.copy(inside('one', { [`${FOLDER}/a.md`]: 'one' }), `${FOLDER}/a.md`);
+        const other = await kept.copy(inside('two', { [`${FOLDER}/a.md`]: 'two' }), `${FOLDER}/a.md`);
+
+        // As a daemon started since would, from the names of the folders alone.
+        await copies().forget(projectKey('one'));
+
+        expect(await readdir(temp)).toEqual([dirname(other).slice(temp.length + 1)]);
+    });
+
+    test('it hears itself which project left its environment', async () => {
+        const kept = copies();
+        const heard: ((key: PlaceKey) => void)[] = [];
+        const forgotten: PlaceKey[] = [];
+        kept.forget = async (key) => void forgotten.push(key);
+        kept.follow({ holds: (key) => key === projectKey('one'), onMove: (listener) => (heard.push(listener), () => undefined) });
+
+        heard.forEach((listener) => {
+            listener(projectKey('one'));
+            listener(projectKey('two'));
+        });
+
+        expect(forgotten).toEqual([projectKey('two')]);
+    });
+
+    test('two requests for one file share a copy', async () => {
+        const fs = inside('one', { [`${FOLDER}/a.md`]: 'a' });
+        const reading = held(fs);
+        const kept = copies();
+        const both = Promise.all([kept.copy(fs, `${FOLDER}/a.md`), kept.copy(fs, `${FOLDER}/a.md`)]);
+
+        reading.open();
+        const [first, second] = await both;
+
+        expect(second).toBe(first);
+        expect(reading.reads).toHaveLength(1);
+    });
+
+    test('a copy that takes longer than a client waits says so, goes on, and is there for the next request, of a folder too', async () => {
+        const fs = inside('one', { [`${FOLDER}/docs/a.md`]: 'a' });
+        const reading = held(fs);
+        const kept = copies();
+        const reading1 = Promise.withResolvers<void>();
+        const read = fs.read;
+
+        fs.read = async (path, range) => {
+            reading1.resolve();
+
+            return await read(path, range);
+        };
+        jest.useFakeTimers();
+        const late = kept.copy(fs, `${FOLDER}/docs`);
+        const refused = expect(late).rejects.toMatchObject({ code: 'copy-running' });
+        await reading1.promise;
+        jest.advanceTimersByTime(ANSWER_TIMEOUT_MS);
+        await refused;
+        jest.useRealTimers();
+
+        const again = kept.copy(fs, `${FOLDER}/docs`);
+        reading.open();
+        const copy = await again;
+
+        expect(await readdir(copy)).toEqual(['a.md']);
+        // One more time for whoever asked too early, and from then on a folder is copied again.
+        expect(await kept.copy(fs, `${FOLDER}/docs`)).toBe(copy);
+        expect(await kept.copy(fs, `${FOLDER}/docs`)).not.toBe(copy);
+    });
+
+    test('a file larger than the asker has use for is refused before it is read', async () => {
+        const fs = inside('one', { [`${FOLDER}/a.md`]: '12345' });
+        const reading = held(fs);
+
+        await expect(copies().copy(fs, `${FOLDER}/a.md`, { maxBytes: 4 })).rejects.toMatchObject({ code: 'copy-refused' });
+        expect(reading.reads).toEqual([]);
+        expect(await readdir(temp)).toEqual([]);
     });
 });

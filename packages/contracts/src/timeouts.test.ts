@@ -1,4 +1,5 @@
 import { describe, expect, test } from 'bun:test';
+import { REQUEST_SCHEMAS } from './index.ts';
 import {
     ANSWER_TIMEOUT_MS,
     BROWSER_ASK_TIMEOUT_MS,
@@ -7,12 +8,17 @@ import {
     DIRECT_ATTEMPT_TIMEOUT_MS,
     ICE_GATHER_TIMEOUT_MS,
     REQUEST_TIMEOUT_MS,
-    SIGNAL_OWNER_TTL_MS
+    SIGNAL_OWNER_TTL_MS,
+    UNBOUNDED_REQUESTS
 } from './timeouts.ts';
 
 describe('the waits of one exchange', () => {
     test('a machine answers before the client gives up on a request', () => {
         expect(ANSWER_TIMEOUT_MS).toBeLessThan(REQUEST_TIMEOUT_MS);
+    });
+
+    test('what neither end puts a limit on is a request there is', () => {
+        expect([...UNBOUNDED_REQUESTS].filter((type) => !(type in REQUEST_SCHEMAS))).toEqual([]);
     });
 
     test('an ask of a page outlasts what the client waits on the page', () => {

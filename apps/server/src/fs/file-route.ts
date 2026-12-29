@@ -20,16 +20,17 @@ export async function handleFsFileRequest(
     remoteAddress: string,
     options: AccessOptions,
     machineHome: MachineHome,
-    inside: Pick<InsidePlaces, 'placeOf'>
+    inside: Pick<InsidePlaces, 'placeOf' | 'ownPathOf'>
 ): Promise<Response> {
     const refused = await guardBytesRequest(request, remoteAddress, options);
     if (refused) {
         return refused;
     }
-    const path = url.searchParams.get('path');
-    if (!path) {
+    const asked = url.searchParams.get('path');
+    if (!asked) {
         return new Response('No path', { status: 400 });
     }
+    const path = await inside.ownPathOf(asked);
     if (readInsideOnly(path) !== null) {
         return await serveInside(request, inside, path);
     }
@@ -83,7 +84,7 @@ async function serveInside(request: Request, inside: Pick<InsidePlaces, 'placeOf
 
         served = place === null ? null : await servedInside(place, path);
     } catch (e) {
-        if (e instanceof InsideError) {
+        if (e instanceof InsideError || e instanceof MachineHomeError) {
             return new Response(e.message, { status: e.code === 'environment-not-ready' ? 503 : 403 });
         }
         served = null;

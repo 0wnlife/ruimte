@@ -1,6 +1,8 @@
 import { beforeEach, describe, expect, it } from 'bun:test';
-import { mkdir } from 'node:fs/promises';
+import { existsSync, readFileSync } from 'node:fs';
+import { mkdir, symlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { CodedError } from '@adecore/agents';
 import { FakeWatch } from '@adecore/agents/testing';
 import type { RequestHandler } from '@adecore/lsp';
 import type { LanguageDiagnosticsEvent, LanguageServerStatus } from '@ruimte/contracts';
@@ -43,6 +45,7 @@ function worktreeRig(
         handlers?: Record<string, RequestHandler>;
         agentWorktrees?: LanguageInside['agentWorktrees'];
         untrusted?: (path: string) => boolean;
+        refuse?: (path: string) => Promise<void>;
     } = {}
 ) {
     const filters = [{ pattern: { glob: '**/*' } }];
@@ -91,11 +94,11 @@ function worktreeRig(
         root: join(root, 'servers'),
         folderOf: (projectId) => join(root, projectId),
         holders: () => ['client-1'],
-        machineHome: { refuse: async () => undefined },
+        machineHome: { refuse: options.refuse ?? (async () => undefined) },
         readText: async (path) => {
             readHere.push(path);
 
-            return null;
+            return existsSync(path) ? readFileSync(path, 'utf8') : null;
         },
         exists: async (path) => {
             readHere.push(path);
@@ -154,6 +157,15 @@ function worktreeRig(
         files: (projectId: string) => files.get(projectId)!,
         server: (projectId: string) => started.get(`${projectId} tsgo`)!.server,
         servers: () => spawner.processes.length,
+        /* The file guest is gone and with it every watch, or a new one is there with these files. */
+        lose: async () => {
+            files.get('p1')!.endWatches();
+            isReady = false;
+            for (const listener of listeners) {
+                listener(projectKey('p1'));
+            }
+            await settle();
+        },
         turn: async (ready: boolean) => {
             isReady = ready;
             for (const listener of listeners) {
@@ -244,6 +256,75 @@ describe('the language servers of a worktree that exists only inside an environm
         await host.close();
     });
 
+    it('hear what came, changed and went while nobody could see it', async () => {
+        const { host, open, server, files, watch, lose, turn } = worktreeRig();
+        const fs = files('p1').seed({ [`${WORKTREE}/gone.ts`]: TEXT, [`${WORKTREE}/later.ts`]: TEXT });
+        await open('p1');
+        const running = server('p1');
+        await running.request('client/registerCapability', {
+            registrations: [{ id: 'ts', method: 'workspace/didChangeWatchedFiles', registerOptions: { watchers: [{ globPattern: `${WORKTREE}/**/*` }] } }]
+        });
+        await settle();
+        const told = async (): Promise<unknown> => {
+            await watch.settle();
+            await settle();
+
+            return running.paramsOf('workspace/didChangeWatchedFiles').at(-1);
+        };
+        const change = (name: string, type: 1 | 2 | 3) => ({ uri: `file://${WORKTREE}/${name}`, type });
+
+        await lose();
+        await fs.delete(`${WORKTREE}/gone.ts`);
+        fs.seed({ [`${WORKTREE}/new.ts`]: TEXT });
+        await turn(true);
+        expect(await told()).toEqual({ changes: [change('a.ts', 2), change('gone.ts', 3), change('later.ts', 2), change('new.ts', 1)] });
+
+        // Gone in a burst that names no file, whose listing fails once.
+        await lose();
+        fs.refuse(WORKTREE, 'timeout');
+        await turn(true);
+        fs.refuse(WORKTREE, null);
+        await fs.delete(`${WORKTREE}/later.ts`);
+        fs.touch(...Array.from({ length: MAX_WATCH_PATHS + 1 }, (_, index) => `${WORKTREE}/${index}.txt`));
+        await settle();
+        expect(await told()).toEqual({ changes: [change('a.ts', 2), change('later.ts', 3), change('new.ts', 2)] });
+        await host.close();
+    });
+
+    it('tell an agent the text of no file a link leads out to, nor of a state of this machine', async () => {
+        const secret = join(root, 'secret');
+        const { host, files, turn } = worktreeRig({
+            refuse: async (path) => {
+                if (path.includes('own-state')) {
+                    throw new CodedError('machine-state', 'not handed out');
+                }
+            }
+        });
+        await writeFile(secret, 'key');
+        await writeFile(join(root, 'p1', 'in.ts'), TEXT);
+        await writeFile(join(root, 'p1', 'own-state'), 'key');
+        await symlink(secret, join(root, 'p1', 'out.ts'), 'file');
+        files('p1').seed({ [`${WORKTREE}/own-state`]: 'key' });
+
+        expect(await host.readProjectText('p1', join(root, 'p1', 'in.ts'))).toBe(TEXT);
+        expect(await host.readProjectText('p1', join(root, 'p1', 'out.ts'))).toBeNull();
+        expect(await host.readProjectText('p1', join(root, 'p1', 'own-state'))).toBeNull();
+        expect(await host.readProjectText('p1', inWorktree('p1', 'own-state'))).toBeNull();
+        await turn(false);
+        await expect(host.readProjectText('p1', join(root, 'p1', 'in.ts'))).rejects.toThrow('Box is stopped');
+        await host.close();
+    });
+
+    it('keep one document for a file of this machine, however its path inside is spelled', async () => {
+        const { host, open } = worktreeRig();
+        const path = insideOnlyFrom(projectKey('p1'), ['workspaces', 'app', 'a.ts']);
+        await open('p1', path);
+
+        expect(await host.change({ projectId: 'p1', path: 'a.ts', baseVersion: 1, changes: [{ text: '' }] })).toEqual({ version: 2 });
+        expect(await host.change({ projectId: 'p1', path, baseVersion: 2, changes: [{ text: TEXT }] })).toEqual({ version: 3 });
+        await host.close();
+    });
+
     it('have an edit that comes with a move worked out on the files there', async () => {
         const range = { start: { line: 0, character: 3 }, end: { line: 0, character: 5 } };
         const { host, open, server } = worktreeRig({
@@ -279,7 +360,7 @@ describe('the language servers of a worktree that exists only inside an environm
 
         await open('p1');
         expect(await status('typescript')).toMatchObject({ state: 'not-installed', message: 'Box is not ready: Box is stopped' });
-        expect(await host.readProjectText('p1', inWorktree('p1', 'a.ts'))).toBeNull();
+        await expect(host.readProjectText('p1', inWorktree('p1', 'a.ts'))).rejects.toThrow('Box is stopped');
         expect(servers()).toBe(0);
 
         await turn(true);

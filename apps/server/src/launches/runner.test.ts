@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, jest, test } from 'bun:test';
 import { mkdir, mkdtemp, realpath, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { ToolRefusal } from '@adecore/agents/context';
 import { FakeWatch } from '@adecore/agents/testing';
 import type { LaunchConfigEntry, LaunchStartResult, LaunchStatus } from '@ruimte/contracts';
 import { checkCwd } from '../agent-calls/project-paths.ts';
@@ -914,6 +915,73 @@ describe('a project whose work runs in an environment', () => {
         await until(() => runner.running('p1') === 0);
         await runner.placeMoved(projectKey('p1'));
         expect(adapter.spawned.map((pty) => pty.options.args.at(-1))).toEqual([tests.command]);
+    });
+
+    test('starts it once when the environment is ready while that is asked', async () => {
+        runner = runnerWith({
+            store: storeOfTwo,
+            placeOf: async () => {
+                if (place !== NOT_READY) {
+                    return place;
+                }
+                place = { network: 'net:[42]' };
+                moved = runner.placeMoved(projectKey('p1'));
+
+                return NOT_READY;
+            }
+        });
+        let moved = Promise.resolve();
+        place = NOT_READY;
+        await storeOfTwo.save('p1', 0, [{ ...tests, autostart: true }]);
+        await runner.opened('p1');
+        await moved;
+
+        expect(adapter.spawned).toHaveLength(1);
+    });
+
+    test('runs a quick task once when that news and the answer say the same', async () => {
+        let moved: Promise<void> | null = null;
+        runner = runnerWith({
+            store: storeOfTwo,
+            placeOf: async () => {
+                if (moved === null) {
+                    moved = runner.placeMoved(projectKey('p1'));
+                } else if (adapter.spawned.length > 0) {
+                    ptyOf('run-tests').exit(0);
+                    await until(() => runner.running('p1') === 0);
+                }
+
+                return place;
+            }
+        });
+        await storeOfTwo.save('p1', 0, [{ ...tests, autostart: true }]);
+        await runner.opened('p1');
+        await moved;
+
+        expect(adapter.spawned).toHaveLength(1);
+    });
+
+    test('goes on with what starts with it when the environment stopped halfway', async () => {
+        let away = true;
+        runner = runnerWith({
+            store: storeOfTwo,
+            placeOf: async () => place,
+            // The folder is looked up inside, which is gone by now.
+            checkCwd: async (_folder, cwd) => {
+                if (away) {
+                    throw new ToolRefusal('environment-not-ready', 'Docker is not ready');
+                }
+
+                return cwd;
+            }
+        });
+        await storeOfTwo.save('p1', 0, [{ ...tests, autostart: true }]);
+        await runner.opened('p1');
+        expect(adapter.spawned).toHaveLength(0);
+
+        away = false;
+        await runner.placeMoved(projectKey('p1'));
+        expect(adapter.spawned).toHaveLength(1);
     });
 
     test('starts nothing for a project that closed while it waited', async () => {

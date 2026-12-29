@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import { mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { ProjectFsError } from '../disk/fs-error.ts';
 import { hostFs } from '../disk/host-fs.ts';
 import { ifInside } from '../disk/machine-start.ts';
 import { projectKey } from '../disk/place-key.ts';
@@ -80,6 +81,16 @@ describe('git for a folder of this machine', () => {
 
         await rm(join(app, '.git'));
         expect(await repositoryRoot(app)).toBeNull();
+    });
+
+    test('says so when there is no git inside, instead of finding no repository', async () => {
+        answer = () => {
+            throw new ProjectFsError('not-started', 'git is not there');
+        };
+        expect(await repositoryRoot(app)).toBeNull();
+
+        await mkdir(join(app, '.git'));
+        await expect(repositoryRoot(app)).rejects.toMatchObject({ code: 'runs-inside', message: expect.stringContaining('Install git') });
     });
 });
 

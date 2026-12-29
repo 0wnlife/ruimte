@@ -11,7 +11,7 @@ import { errorText } from '../error-text.ts';
 import type { OutboxWork, RunBeforeStartEntry } from '../outbox/outbox.ts';
 import { endedText } from './after-settle.ts';
 import type { LaunchClock, LaunchRunner } from './runner.ts';
-import { LaunchError, waitsForEnvironment, type LaunchStore, type ResolvedLaunch } from './store.ts';
+import { endedWithEnvironment, LaunchError, waitsForEnvironment, type LaunchStore, type ResolvedLaunch } from './store.ts';
 import { loadStoredChat } from './stored-chat.ts';
 import { WorktreeChoicesSchema, WorktreeChoiceStore } from './worktree-choices.ts';
 
@@ -520,7 +520,7 @@ export class BeforeStartLaunches {
 
     /*
      * Null when every chat that waited left, which leaves the worktree as new as it was, and `not-ready` when the environment
-     * of the project stopped before the task started.
+     * of the project stopped before the task was done.
      */
     private async run(resolved: ResolvedLaunch, worktree: string, over: Setup['over']): Promise<Outcome | 'not-ready' | null> {
         const { runner, clock } = this.deps;
@@ -568,6 +568,10 @@ export class BeforeStartLaunches {
 
                 if (first.exitCode === 0 && !first.stopped) {
                     return { note: text, preamble: `${text} It ran in your worktree before you started.` };
+                }
+
+                if (await endedWithEnvironment(first, () => this.deps.worktreesOf(projectId, resolved.folder))) {
+                    return 'not-ready';
                 }
 
                 return failed(text, await this.outputEnd(resolved, worktree));
