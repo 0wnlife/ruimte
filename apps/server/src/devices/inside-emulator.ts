@@ -1,5 +1,7 @@
+import { ProjectFsError } from '../disk/fs-error.ts';
 import { errorText } from '../error-text.ts';
 import { avdInfoOf, type AvdInfo, type EmulatorProcess } from './android.ts';
+import { DeviceError } from './device-error.ts';
 import type { InsideDevicePlace } from './inside-place.ts';
 import { spawnInside } from './inside-runners.ts';
 
@@ -44,9 +46,12 @@ class InsideEmulator implements EmulatorProcess {
                 return started.exitCode === 0 ? 127 : started.exitCode;
             }
             while (!this.released) {
-                const { stdout } = await spawnInside(place, WATCH_SCRIPT, [pid, log], { timeoutMs: (WATCH_ROUND_SECONDS + 10) * 1000 });
-                if (stdout.startsWith('ended')) {
-                    this.text = stdout.slice('ended'.length);
+                const seen = await this.look(place, pid, log);
+                if (seen === 'unknown') {
+                    break;
+                }
+                if (seen !== 'running') {
+                    this.text = seen.output;
                     return 1;
                 }
             }
@@ -54,8 +59,22 @@ class InsideEmulator implements EmulatorProcess {
             this.text = errorText(error);
             return 127;
         }
-        // Nobody waits for the end of one that was let go: adb tells when it is gone.
+        // Nobody waits for the end of one that was let go or can no longer be looked at: adb tells when it is gone.
         return new Promise<number>(() => undefined);
+    }
+
+    /* What one round says of it. A round that failed says nothing, since an emulator in a session of its own runs on without it. */
+    private async look(place: InsideDevicePlace, pid: string, log: string): Promise<'running' | 'unknown' | { output: string }> {
+        try {
+            const { exitCode, stdout } = await spawnInside(place, WATCH_SCRIPT, [pid, log], { timeoutMs: (WATCH_ROUND_SECONDS + 10) * 1000 });
+            if (stdout.startsWith('ended')) {
+                return { output: stdout.slice('ended'.length) };
+            }
+            return exitCode === 0 ? 'running' : 'unknown';
+        } catch (error) {
+            // A busy environment is asked again; the wait for its answer is the pause between two rounds.
+            return error instanceof ProjectFsError && error.code === 'timeout' ? 'running' : 'unknown';
+        }
     }
 }
 
@@ -92,9 +111,13 @@ export function parseAvds(text: string): AvdInfo[] {
         });
 }
 
+/* The AVDs there. A list that could not be read fails, since none would pass for an environment without emulators. */
 export function avdsInside(place: InsideDevicePlace): (avdHome: string) => Promise<AvdInfo[]> {
     return async (avdHome) => {
-        const ran = await spawnInside(place, AVDS_SCRIPT, [avdHome]).catch(() => null);
-        return ran === null || ran.exitCode !== 0 ? [] : parseAvds(ran.stdout);
+        const ran = await spawnInside(place, AVDS_SCRIPT, [avdHome]);
+        if (ran.exitCode !== 0) {
+            throw new DeviceError('emulator-failed', ran.stderr.trim() || 'the emulators there could not be listed');
+        }
+        return parseAvds(ran.stdout);
     };
 }

@@ -40,7 +40,8 @@ const DEVICE_ERROR_CODES = [
     'device-recording',
     'device-not-recording',
     'device-must-be-shut-down',
-    'device-environment-unavailable'
+    'device-environment-unavailable',
+    'device-timeout'
 ] as const;
 
 type DeviceErrorCode = (typeof DEVICE_ERROR_CODES)[number];

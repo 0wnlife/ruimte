@@ -111,9 +111,10 @@ function workInside(environments: DeviceEnvironments, projects: OpenProjects, pr
 /*
  * The places projects that are open here run in and that are ready now, each once: where their devices are looked for. The
  * prefix every program inside is started with tells one place from another, since the same prefix always leads to the same
- * place. Nothing here makes an environment ready, let alone starts one.
+ * place. Nothing here makes an environment ready, let alone starts one. `refuse` rejects a path of the machine no device
+ * may be handed.
  */
-export function readyInsidePlaces(environments: DeviceEnvironments, projects: OpenProjects): InsideDevicePlace[] {
+export function readyInsidePlaces(environments: DeviceEnvironments, projects: OpenProjects, refuse: (path: string) => Promise<void>): InsideDevicePlace[] {
     const placementOf = (projectId: string): Placement | null => {
         const inside = workInside(environments, projects, projectId);
         const lookup = inside === null ? null : environments.placeNow({ owner: { kind: 'project', projectId }, cwd: inside.folder });
@@ -154,7 +155,7 @@ export function readyInsidePlaces(environments: DeviceEnvironments, projects: Op
 
                 return work;
             },
-            toInside: (path) => pathInside(worksIn(key), path, title)
+            toInside: (path) => pathInside(worksIn(key), path, title, refuse)
         });
     }
 
@@ -198,7 +199,7 @@ export function wireDevices(
         createSource: scrcpyServer.available ? (adb, serial) => new ScrcpySource(adbScrcpyHost(adb, serial), () => scrcpyServer.path()) : null
     });
     const insideDevices = new InsideDevices({
-        places: () => readyInsidePlaces(environments, projects),
+        places: () => readyInsidePlaces(environments, projects, (path) => machineHome.refuse(path)),
         refusal: (projectId) => insideRefusal(environments, projects, projectId),
         scrcpyServer: scrcpyServer.available ? async () => await Bun.file(await scrcpyServer.path()).bytes() : null
     });

@@ -1,5 +1,5 @@
 import { tmpdir } from 'node:os';
-import { copyOut, type CopiedOut } from '../disk/copy-out.ts';
+import { copyOut, DEVICE_FILE_PREFIX, type CopiedOut } from '../disk/copy-out.ts';
 import type { ProjectFs } from '../disk/project-fs.ts';
 import { DeviceError } from './device-error.ts';
 
@@ -22,6 +22,6 @@ export function copyOutForDevice(fs: ProjectFs, real: string, temp: string = tmp
         maxEntries: DEVICE_COPY_MAX_ENTRIES,
         links: 'refuse',
         refuse: (message) => new DeviceError('device-path-refused', `${message}, for a device`),
-        prefix: 'ruimte-device-'
+        prefix: DEVICE_FILE_PREFIX
     });
 }

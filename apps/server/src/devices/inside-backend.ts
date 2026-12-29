@@ -12,7 +12,7 @@ import {
 import { AdbShellSource } from './adb-shell-source.ts';
 import { AndroidBackend } from './android.ts';
 import { DeviceError } from './device-error.ts';
-import { mapActionPaths } from './device-paths.ts';
+import { actionPaths, mapActionPaths } from './device-paths.ts';
 import { controlInside, InsideScrcpyServer } from './inside-control.ts';
 import { avdsInside, emulatorInside } from './inside-emulator.ts';
 import type { InsideDevicePlace } from './inside-place.ts';
@@ -116,16 +116,19 @@ export function insideBackend(inner: DeviceBackend, place: InsideDevicePlace, op
         ...(inner.detail ? { detail: (deviceId: string) => inner.detail!(own(deviceId)) } : {}),
         ...(inner.action
             ? {
-                  action: async (deviceId: string, action: DeviceAction, session) =>
-                      await inner.action!(
+                  action: async (deviceId: string, action: DeviceAction, session) => {
+                      const there = new Map(await Promise.all(actionPaths(action).map(async (path) => [path, await place.toInside(path)] as const)));
+
+                      return await inner.action!(
                           own(deviceId),
                           {
-                              ...mapActionPaths(action, (path) => place.toInside(path)),
+                              ...mapActionPaths(action, (path) => there.get(path)!),
                               backendId: inner.id,
                               deviceId: own(deviceId)
                           } as DeviceAction,
                           session
-                      )
+                      );
+                  }
               }
             : {}),
         ...(takesInput ? { createSource: (deviceId: string) => inner.createSource!(own(deviceId)) } : {}),

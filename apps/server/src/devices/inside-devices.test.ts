@@ -1,10 +1,12 @@
 import { describe, expect, test } from 'bun:test';
 import { DeviceInfoSchema, type DeviceInfo, type DeviceReference } from '@ruimte/contracts';
 import { ManualTimers } from '../computer/computer-test-helpers.ts';
+import { ProjectFsError } from '../disk/fs-error.ts';
 import { insideOnlyFrom } from '../disk/inside-path.ts';
 import { projectKey } from '../disk/place-key.ts';
 import type { ProjectFs, SpawnOptions, SpawnResult } from '../disk/project-fs.ts';
 import { FakeProjectFs } from '../testing/fake-project-fs.ts';
+import { DeviceError } from './device-error.ts';
 import { nextTurn, RecordingBackend, SIMULATOR } from './device-test-helpers.ts';
 import { insideBackend } from './inside-backend.ts';
 import { InsideDevices, LOOK_AGAIN_MS, SURVEY_LIMIT_MS, type InsideDevicesOptions } from './inside-devices.ts';
@@ -269,7 +271,8 @@ describe('the device tooling inside an environment', () => {
                 pathInside(
                     open.map((projectId) => works[projectId]),
                     path,
-                    'Dev box'
+                    'Dev box',
+                    async () => undefined
                 )
         });
         const manager = managerOf(insideDevices(() => [place]));
@@ -437,6 +440,52 @@ describe('an environment that got ready anew', () => {
     });
 });
 
+describe('what an environment does not answer', () => {
+    test('is no list without emulators: the AVDs that could not be read are told with the reason', async () => {
+        const { fs } = sdkInside(TOOLS_FOUND);
+        const failures: Array<SpawnResult | Error> = [new ProjectFsError('timeout', 'too slow'), { ...result('', 1), stderr: 'Permission denied' }];
+        const place = spawningOn(fs, async (own, argv, options) => {
+            const failure = argv[2]!.startsWith('for ini in') ? failures.shift() : undefined;
+            if (failure instanceof Error) {
+                throw failure;
+            }
+            return failure ?? (await own(argv, options));
+        });
+        const inside = insideDevices(() => [place]);
+
+        expect(await inside.survey()).toMatchObject({ devices: [], unavailable: [{ platform: 'android', message: 'Dev box: too slow' }] });
+        expect(await inside.survey()).toMatchObject({ devices: [], unavailable: [{ platform: 'android', message: 'Dev box: Permission denied' }] });
+        expect((await inside.survey()).devices).toHaveLength(1);
+    });
+});
+
+describe('a link in what a device inside is handed', () => {
+    test('is judged by where it leads there: never to what the machine keeps for itself or past what is shared', async () => {
+        const { fs, adb } = sdkInside(TOOLS_FOUND);
+        fs.seed({ [`${SHOWN}/own/state.apk`]: 'STATE' })
+            .link(`${SHOWN}/state.apk`, `${SHOWN}/own/state.apk`)
+            .link(`${SHOWN}/good.apk`, `${SHOWN}/build/app-debug.apk`)
+            .link(`${SHOWN}/hidden.apk`, '/root/hidden.apk');
+        fs.seed({ '/root/hidden.apk': 'KEY' }).refuse('/root/hidden.apk', 'outside-root');
+        fs.refuse(`${SHOWN}/slow.apk`, 'timeout');
+        const work = workOn(fs);
+        const refuse = async (path: string): Promise<void> => {
+            if (path.startsWith(`${FOLDER}/own/`)) {
+                throw new DeviceError('device-path-refused', 'That is what this machine keeps for itself');
+            }
+        };
+        const place = placeOn(fs, { work: () => work, toInside: (path) => pathInside([work], path, 'Dev box', refuse) });
+        const manager = managerOf(insideDevices(() => [place]));
+        const [device] = await manager.list();
+
+        expect(await install(manager, device!, `${FOLDER}/state.apk`)).toBe('device-path-refused');
+        expect(await install(manager, device!, `${FOLDER}/hidden.apk`)).toBe('device-path-refused');
+        expect(await install(manager, device!, `${FOLDER}/slow.apk`)).toBe('timeout');
+        expect(adb.filter((line) => line.includes('install'))).toEqual([]);
+        expect(await install(manager, device!, `${FOLDER}/good.apk`)).toBe('installed');
+    });
+});
+
 describe('an emulator started inside', () => {
     test('that is still running when a look at it ends is looked at again, until it stopped', async () => {
         const { fs } = sdkInside(TOOLS_FOUND);
@@ -448,6 +497,35 @@ describe('an emulator started inside', () => {
         expect(await emulator.exited).toBe(1);
         expect(emulator.output()).toContain('no space left');
         expect(rounds).toEqual([]);
+    });
+
+    test('is not told to have stopped by a look that failed: a slow one is followed by the next, and past an environment that went nobody tells', async () => {
+        const { fs } = sdkInside(TOOLS_FOUND);
+        const rounds: Array<SpawnResult | Error> = [
+            new ProjectFsError('timeout', 'too slow'),
+            result(''),
+            new ProjectFsError('ended', 'the environment ended')
+        ];
+        const place = spawningOn(fs, async (_own, argv) => {
+            if (argv[2]!.includes('echo $!')) {
+                return result('4242\n');
+            }
+            const round = rounds.shift()!;
+            if (round instanceof Error) {
+                throw round;
+            }
+            return round;
+        });
+
+        const emulator = emulatorInside(place)(EMULATOR, ['-avd', 'Pixel_8'], 'Pixel_8');
+        let exited = false;
+        void emulator.exited.then(() => {
+            exited = true;
+        });
+        await nextTurn();
+
+        expect(rounds).toEqual([]);
+        expect(exited).toBe(false);
     });
 
     test('is looked at no longer once whoever started it let go', async () => {

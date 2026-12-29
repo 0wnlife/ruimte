@@ -164,16 +164,17 @@ describe('copies of files inside an environment on the machine', () => {
         expect(await readdir(temp)).toEqual([dirname(large).slice(temp.length + 1)]);
     });
 
-    test('a sweep takes what is past its day, also a copy left unfinished and one of a file an agent handed a tool', async () => {
+    test('a sweep takes what is past its day, also a copy left unfinished and one of a file an agent handed a tool or a device', async () => {
         const old = INSIDE_COPY_KEEP_MS + 1000;
         await leftBehind('ruimte-inside-copy-old', old);
         await leftBehind('ruimte-inside-copying-old', old);
         await leftBehind('ruimte-agent-file-old', old);
+        await leftBehind('ruimte-device-file-old', old);
         await leftBehind('ruimte-agent-file-open', 1000);
         await leftBehind('ruimte-inside-copy-recent', 1000);
         await leftBehind('someone-else', old);
 
-        expect(await copies().sweep()).toEqual({ files: 3, bytes: 12 });
+        expect(await copies().sweep()).toEqual({ files: 4, bytes: 16 });
         expect((await readdir(temp)).sort()).toEqual(['ruimte-agent-file-open', 'ruimte-inside-copy-recent', 'someone-else']);
     });
 

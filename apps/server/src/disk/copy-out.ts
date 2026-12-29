@@ -7,6 +7,8 @@ import { READ_CHUNK, type ProjectFs } from './project-fs.ts';
 
 // The folders of the copies made of files an agent hands a tool, which are gone once the file is open.
 export const AGENT_FILE_PREFIX = 'ruimte-agent-file-';
+// The folders of the copies a device of the machine reads, which are gone once the device took them.
+export const DEVICE_FILE_PREFIX = 'ruimte-device-file-';
 
 /* A copy on the machine of a file or folder from inside an environment, gone once `remove` ran. */
 export interface CopiedOut {

@@ -626,7 +626,11 @@ describe('the devices of an agent whose project runs inside an environment', () 
     /* An agent of this project, on a machine whose one environment holds the devices of `p1`. */
     function inProject(projectId: string): AgentHost {
         const work = workOn(app.guest, 'p1', folder, '/workspaces/app');
-        const place = insidePlaceOn(app.guest, { projects: () => ['p1'], work: () => work, toInside: (path) => pathInside([work], path, 'Dev box') });
+        const place = insidePlaceOn(app.guest, {
+            projects: () => ['p1'],
+            work: () => work,
+            toInside: (path) => pathInside([work], path, 'Dev box', async () => undefined)
+        });
         const backends = insideOf('p1', [insideBackend(insideOne, place, { input: true, keeps: () => true })], () => refusal);
         const manager = new DeviceManager([machine], undefined, undefined, backends);
 

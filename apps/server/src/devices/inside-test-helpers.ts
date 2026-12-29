@@ -27,7 +27,7 @@ export function insidePlaceOn(guest: ProjectFs, changes: Partial<InsideDevicePla
         loginPath: '',
         projects: () => [INSIDE_PROJECT],
         work: () => work,
-        toInside: (path) => pathInside([work], path, 'Dev box'),
+        toInside: (path) => pathInside([work], path, 'Dev box', async () => undefined),
         ...changes
     };
 }

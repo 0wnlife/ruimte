@@ -4,7 +4,7 @@ import { basename, dirname, join } from 'node:path';
 import { CodedError } from '@adecore/agents';
 import { ANSWER_TIMEOUT_MS, shownPath } from '@ruimte/contracts';
 import { bestEffort } from '../best-effort.ts';
-import { AGENT_FILE_PREFIX, copyOut } from '../disk/copy-out.ts';
+import { AGENT_FILE_PREFIX, copyOut, DEVICE_FILE_PREFIX } from '../disk/copy-out.ts';
 import { cacheKey, type FsPlace } from '../disk/fs-place.ts';
 import { insideOwnerOf } from '../disk/inside-path.ts';
 import type { PlaceKey } from '../disk/place-key.ts';
@@ -159,8 +159,9 @@ export class InsideCopies {
         let total = 0;
 
         // The copies of files an agent handed a tool are gone as soon as they are open, but where a system keeps an open file.
+        // One made for a device goes with its action, but for a daemon that was killed meanwhile.
         // A copy an earlier run did not finish is of no use to anybody either.
-        for (const holder of await this.holders([AGENT_FILE_PREFIX, UNFINISHED_PREFIX])) {
+        for (const holder of await this.holders([AGENT_FILE_PREFIX, DEVICE_FILE_PREFIX, UNFINISHED_PREFIX])) {
             if (holder.usedAt < cutoff && !signal?.aborted) {
                 await take(holder, await bytesIn(holder.folder));
             }

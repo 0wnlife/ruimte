@@ -1,4 +1,6 @@
 import { describe, expect, test } from 'bun:test';
+import { mkdir, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
 import type { DeviceReference } from '@ruimte/contracts';
 import type { ComputerUse } from '../computer/computer-use.ts';
 import { workOn } from '../devices/inside-test-helpers.ts';
@@ -49,7 +51,11 @@ function container(): FakeProjectFs {
 /* What a project runs in: the prefix its programs start with and what is there, the reason it is not ready, or this machine. */
 type Runs = { pipe: string[]; guest: FakeProjectFs } | string | null;
 
-function machineWith(runs: Record<string, Runs>, open: () => string[] = () => Object.keys(runs)) {
+function machineWith(
+    runs: Record<string, Runs>,
+    open: () => string[] = () => Object.keys(runs),
+    folderOf: (projectId: string) => string = (projectId) => `/home/dev/${projectId}`
+) {
     const listeners = { ready: new Set<(key: PlaceKey, ready: boolean) => void>(), move: new Set<(key: PlaceKey) => void>() };
     const environments = {
         work: {
@@ -60,7 +66,7 @@ function machineWith(runs: Record<string, Runs>, open: () => string[] = () => Ob
                 }
                 return typeof run === 'string'
                     ? { kind: 'not-ready', reason: run }
-                    : { kind: 'ready', fs: workOn(run.guest, projectId, `/home/dev/${projectId}`, `/workspaces/${projectId}`).fs };
+                    : { kind: 'ready', fs: workOn(run.guest, projectId, folderOf(projectId), `/workspaces/${projectId}`).fs };
             },
             onMove: (listener: (key: PlaceKey) => void) => {
                 listeners.move.add(listener);
@@ -80,13 +86,13 @@ function machineWith(runs: Record<string, Runs>, open: () => string[] = () => Ob
                 : { kind: 'machine' };
         }
     } as unknown as Environments;
-    const projects = { openProjectIds: open, index: { folderOf: (projectId: string) => `/home/dev/${projectId}` } };
+    const projects = { openProjectIds: open, index: { folderOf } };
 
     return { environments, projects, listeners };
 }
 
-async function wired(machine: ReturnType<typeof machineWith>) {
-    const home = await newHome();
+async function wired(machine: ReturnType<typeof machineWith>, ownHome?: string) {
+    const home = ownHome ?? (await newHome());
 
     return wireDevices(
         { config: { home }, compiled: false, sourceDir: home } as unknown as DaemonRuntime,
@@ -109,29 +115,29 @@ describe('the places devices are looked for in', () => {
             stopped: 'Dev box is stopped'
         });
 
-        const places = readyInsidePlaces(environments, projects);
+        const places = readyInsidePlaces(environments, projects, async () => undefined);
 
         expect(places.map((place) => place.projects())).toEqual([['web', 'app'], ['docs']]);
         expect(new Set(places.map((place) => place.key)).size).toBe(2);
     });
 
-    test('ask which projects run there at every use, and take only the files those share', () => {
+    test('ask which projects run there at every use, and take only the files those share', async () => {
         const guest = container();
         let open = ['web'];
         const { environments, projects } = machineWith({ web: { pipe: ['exec', 'one'], guest }, app: { pipe: ['exec', 'one'], guest } }, () => open);
-        const [place] = readyInsidePlaces(environments, projects);
+        const [place] = readyInsidePlaces(environments, projects, async () => undefined);
 
         expect(place!.work().folder).toBe('/home/dev/web');
-        expect(() => place!.toInside('/home/dev/app/a.apk')).toThrow('is not shared with Dev box');
+        await expect(place!.toInside('/home/dev/app/a.apk')).rejects.toThrow('is not shared with Dev box');
         open = ['web', 'app'];
-        expect(place!.toInside('/home/dev/app/a.apk')).toBe('/workspaces/app/a.apk');
+        expect(await place!.toInside('/home/dev/app/a.apk')).toBe('/workspaces/app/a.apk');
         const only = insideOnlyFrom(projectKey('app'), ['workspaces', 'app.worktrees', 'fix', 'a.apk'])!;
-        expect(place!.toInside(only)).toBe('/workspaces/app.worktrees/fix/a.apk');
+        expect(await place!.toInside(only)).toBe('/workspaces/app.worktrees/fix/a.apk');
 
         open = [];
         expect(place!.projects()).toEqual([]);
         expect(() => place!.work()).toThrow('No project is open inside Dev box');
-        expect(readyInsidePlaces(environments, projects)).toEqual([]);
+        expect(readyInsidePlaces(environments, projects, async () => undefined)).toEqual([]);
     });
 
     test('cannot be asked while the environment is not ready or the project is closed, and say why', () => {
@@ -157,6 +163,30 @@ describe('the devices of the daemon', () => {
         const device = await devices.find(PIXEL, 'web');
 
         expect(device?.capabilities.tools).toContain('clipboard');
+    });
+
+    test('are never handed what the machine keeps for itself through a link that only leads there inside', async () => {
+        const folder = await newHome();
+        const home = join(folder, 'state');
+        await mkdir(home);
+        await writeFile(join(home, 'local.key'), 'KEY');
+        const guest = container().seed({ '/workspaces/web/state/local.key': 'KEY' }).link('/workspaces/web/app.apk', '/workspaces/web/state/local.key');
+        const devices = await wired(
+            machineWith({ web: { pipe: ['exec', 'one'], guest } }, undefined, () => folder),
+            home
+        );
+        const device = (await devices.find(PIXEL, 'web'))!;
+
+        const install = devices.action({
+            action: 'installApp',
+            path: join(folder, 'app.apk'),
+            backendId: device.backendId,
+            platform: 'android',
+            deviceId: device.deviceId
+        });
+
+        await expect(install).rejects.toMatchObject({ code: 'device-path-refused', message: expect.stringContaining('own state') });
+        expect(guest.ran.some(({ argv }) => argv.includes('install'))).toBe(false);
     });
 
     test('are looked for again inside once the environment got ready anew or the project moved', async () => {

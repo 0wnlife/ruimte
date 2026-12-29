@@ -286,7 +286,8 @@ async function checkLinksInside(folder: string, fs: ProjectFs, bundle: string): 
     const folders = [bundle];
     let seen = 0;
     for (let current = folders.pop(); current !== undefined; current = folders.pop()) {
-        const entries = await fs.names(current);
+        // A device inside reads the whole bundle, so a name nobody here can spell fails the check rather than going by it.
+        const entries = await fs.names(current, { whole: true });
         seen += entries.length;
         if (seen > MAX_BUNDLE_ENTRIES) {
             throw new ToolRefusal(DEVICE_PATH_RULE.badCode, `${bundle} holds too many files to hand to a device`);
