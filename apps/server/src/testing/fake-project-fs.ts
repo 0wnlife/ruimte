@@ -45,6 +45,8 @@ export interface FakeProjectFsOptions {
     place?: FsPlace;
     /* Answers a program that runs; without one every run fails. */
     spawn?: FakeSpawn;
+    /* The folders it answers about, past every link, as the jail of a file guest does; everything without them. */
+    roots?: readonly string[];
 }
 
 /*
@@ -62,12 +64,14 @@ export class FakeProjectFs implements ProjectFs {
     private readonly refused = new Map<string, FsErrorCode>();
     private readonly watches = new Set<Watch>();
     private readonly runner: FakeSpawn | undefined;
+    private readonly roots: readonly string[] | undefined;
     private tick = 0;
 
     constructor(options: FakeProjectFsOptions = {}) {
         this.place = options.place ?? { kind: 'environment', id: projectKey('fake'), life: 1 };
         this.nodes.set('/', this.folderNode());
         this.runner = options.spawn;
+        this.roots = options.roots;
     }
 
     /* Puts files in place, their folders made on the way, telling no watch. */
@@ -188,7 +192,7 @@ export class FakeProjectFs implements ProjectFs {
     }
 
     async write(path: string, bytes: Uint8Array, options: WriteOptions): Promise<void> {
-        const full = posix.resolve(path);
+        const full = this.held(this.resolved(path));
 
         this.folder(posix.dirname(full));
         if (this.nodes.get(full)?.kind === 'directory') {
@@ -205,7 +209,7 @@ export class FakeProjectFs implements ProjectFs {
 
     async copy(from: string, to: string, options: { exclusive: boolean }): Promise<void> {
         const { kind, bytes, mode } = this.node(from);
-        const target = posix.resolve(to);
+        const target = this.held(this.resolved(to, 'keep'));
 
         if (kind !== 'file') {
             throw new ProjectFsError('failed', `${from} is a folder`);
@@ -227,7 +231,7 @@ export class FakeProjectFs implements ProjectFs {
     }
 
     async mkdir(path: string, options: { recursive: boolean; mode?: number }): Promise<void> {
-        const full = posix.resolve(path);
+        const full = this.held(this.resolved(path, 'keep'));
 
         if (this.nodes.has(full)) {
             if (options.recursive && this.nodes.get(full)!.kind === 'directory') {
@@ -245,8 +249,8 @@ export class FakeProjectFs implements ProjectFs {
     }
 
     async rename(from: string, to: string, options: { noReplace?: boolean } = {}): Promise<void> {
-        const source = posix.resolve(from);
-        const target = posix.resolve(to);
+        const source = this.resolved(from, 'keep');
+        const target = this.held(this.resolved(to, 'keep'));
 
         this.entry(from);
         this.folder(posix.dirname(target));
@@ -266,7 +270,7 @@ export class FakeProjectFs implements ProjectFs {
     }
 
     async delete(path: string): Promise<void> {
-        const full = posix.resolve(path);
+        const full = this.resolved(path, 'keep');
 
         if (this.entry(path).kind === 'directory' && this.children(full).length > 0) {
             throw new ProjectFsError('exists', `${path} is not empty`);
@@ -276,7 +280,7 @@ export class FakeProjectFs implements ProjectFs {
     }
 
     async deleteTree(path: string): Promise<void> {
-        const full = posix.resolve(path);
+        const full = this.resolved(path, 'keep');
 
         this.entry(path);
         for (const key of [...this.nodes.keys()]) {
@@ -359,6 +363,15 @@ export class FakeProjectFs implements ProjectFs {
         return current;
     }
 
+    /* A resolved path, refused outside the folders this answers about. */
+    private held(full: string): string {
+        if (this.roots !== undefined && !this.roots.some((root) => isInside(posix, root, full))) {
+            throw new ProjectFsError('outside-root', `${full} is outside the folders shown`);
+        }
+
+        return full;
+    }
+
     /* What a path leads to. */
     private node(path: string): Node {
         return this.entry(this.resolved(path));
@@ -366,7 +379,7 @@ export class FakeProjectFs implements ProjectFs {
 
     /* What stands at the path itself, a link included. */
     private entry(path: string): Node {
-        const full = this.resolved(path, 'keep');
+        const full = this.held(this.resolved(path, 'keep'));
         const refusal = this.refused.get(full);
 
         if (refusal !== undefined) {

@@ -26,7 +26,7 @@ import {
     writeInside
 } from '../fs/inside-files.ts';
 import { liesIn } from '../fs/inside-lookup.ts';
-import { InsideError, type InsidePlace, type InsidePlaces } from '../fs/inside-place.ts';
+import { changeRefusal, InsideError, type InsidePlace, type InsidePlaces } from '../fs/inside-place.ts';
 import { grepInside, listInsideFiles, searchInside } from '../fs/inside-search.ts';
 import type { InsideWatcher } from '../fs/inside-watch.ts';
 import { indexLines } from '../fs/line-index.ts';
@@ -52,21 +52,29 @@ class UploadClosedError extends CodedError<'closed'> {}
 /* What the machine does for its own files only. */
 class NotInsideError extends CodedError<'not-inside'> {}
 
-/* What a client may touch: on the machine, and where a path exists only inside an environment. */
+/* What an edit of a project's servers may touch: the project itself when it runs inside an environment, else what the client that asked may touch on the machine. */
 interface EditBounds {
     boundary(): Promise<WriteBoundary>;
-    placeOf(path: string): Promise<InsidePlace | null>;
+    place(): Promise<InsidePlace | null>;
 }
 
 /*
- * How the host writes and makes the files a server's edit touches, inside what the client that asked may touch. Each file
- * goes by its own path, since the edit for a file of a worktree that exists only inside may reach one of the project's
- * folder on the machine, and the other way.
+ * How the host writes and makes the files a server's edit touches. A server inside names files a process beside it controls,
+ * so its edit keeps to its own project and every step goes through the project's files there, also in the folder this machine
+ * has. One edit is made in one place: what the first step was judged by holds for the last.
  */
-function editsOf({ boundary, placeOf }: EditBounds): Omit<FileMove, 'move'> {
+function editsOf({ boundary, place: ask }: EditBounds): Omit<FileMove, 'move'> {
+    let asked: Promise<InsidePlace | null> | undefined;
+    const placeOf = (): Promise<InsidePlace | null> => (asked ??= ask());
+
     return {
+        refusal: async (paths) => {
+            const place = await placeOf();
+
+            return place === null ? null : await changeRefusal(place, paths);
+        },
         write: async (path, text) => {
-            const place = await placeOf(path);
+            const place = await placeOf();
             const read = place === null ? await readFile(path) : await readInside(place, path);
 
             if (read.kind !== 'text') {
@@ -79,7 +87,7 @@ function editsOf({ boundary, placeOf }: EditBounds): Omit<FileMove, 'move'> {
             }
         },
         create: async (path, text) => {
-            const place = await placeOf(path);
+            const place = await placeOf();
             const file = { path, kind: 'file' as const, text };
 
             if (place === null) {
@@ -90,12 +98,12 @@ function editsOf({ boundary, placeOf }: EditBounds): Omit<FileMove, 'move'> {
         },
         rename: async (from, to, overwrite) => {
             refuseCrossing(from, to);
-            const place = await placeOf(from);
+            const place = await placeOf();
 
             await (place === null ? await planRename(from, to, await boundary(), { overwrite }) : await planRenameInside(place, from, to, { overwrite })).run();
         },
         delete: async (path) => {
-            const place = await placeOf(path);
+            const place = await placeOf();
 
             await (place === null ? await planDelete(path, await boundary()) : await planDeleteInside(place, path)).run();
         }
@@ -193,10 +201,10 @@ function registerRequests(
     reads: ReplyTurns,
     uploads: Uploads<UploadTarget>
 ): void {
-    const editsFor = (clientId: string, within?: string): Omit<FileMove, 'move'> =>
+    const editsFor = (clientId: string, projectId: string, within?: string): Omit<FileMove, 'move'> =>
         editsOf({
             boundary: async () => await narrowTo(await boundaryOf(clientId), within),
-            placeOf: async (path) => await inside.places.heldPlaceOf(clientId, path, within)
+            place: async () => await inside.places.projectPlaceOf(clientId, projectId, within)
         });
 
     dispatcher.register('fs.browse', async (payload, client) => {
@@ -450,20 +458,14 @@ function registerRequests(
         if (payload.projectId === undefined) {
             return plan.run();
         }
+        const projectId = projectOf(place, payload.projectId);
         let made: FsCreateResult | undefined;
-        const edited = await language.createFiles(
-            client.id,
-            projectOf(place, payload.projectId),
-            payload.path,
-            payload.kind === 'directory',
-            payload.edits !== false,
-            {
-                ...editsFor(client.id, payload.within),
-                move: async () => {
-                    made = await plan.run();
-                }
+        const edited = await language.createFiles(client.id, projectId, payload.path, payload.kind === 'directory', payload.edits !== false, {
+            ...editsFor(client.id, projectId, payload.within),
+            move: async () => {
+                made = await plan.run();
             }
-        );
+        });
         return edited.length > 0 ? { ...made!, edited } : made!;
     });
 
@@ -478,8 +480,9 @@ function registerRequests(
             await plan.run();
             return {};
         }
-        const edited = await language.deleteFiles(client.id, projectOf(place, payload.projectId), payload.path, payload.edits !== false, {
-            ...editsFor(client.id),
+        const projectId = projectOf(place, payload.projectId);
+        const edited = await language.deleteFiles(client.id, projectId, payload.path, payload.edits !== false, {
+            ...editsFor(client.id, projectId),
             move: plan.run
         });
         return edited.length > 0 ? { edited } : {};
@@ -501,8 +504,9 @@ function registerRequests(
             await plan.run();
             return {};
         }
-        const edited = await language.renameFiles(client.id, projectOf(place, payload.projectId), payload.path, payload.to, payload.edits !== false, {
-            ...editsFor(client.id),
+        const projectId = projectOf(place, payload.projectId);
+        const edited = await language.renameFiles(client.id, projectId, payload.path, payload.to, payload.edits !== false, {
+            ...editsFor(client.id, projectId),
             move: plan.run
         });
         return edited.length > 0 ? { edited } : {};

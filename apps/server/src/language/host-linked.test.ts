@@ -32,6 +32,8 @@ beforeEach(async () => {
 
 interface LinkedRig {
     host: LanguageHost;
+    /* What is inside, by the paths there. */
+    fs: FakeProjectFs;
     /* The servers started inside, and those started on this machine. */
     inside: FakeSpawner;
     machine: FakeSpawner;
@@ -158,6 +160,7 @@ async function linkedRig({
 
     return {
         host,
+        fs,
         inside,
         machine,
         clock,
@@ -349,18 +352,22 @@ describe('the language servers of a project linked to an environment', () => {
     });
 
     it('are asked about where the project runs now, also while the servers still move', async () => {
-        let gate: Promise<string | null> = Promise.resolve(null);
-        const { host, open, ready, turn, link } = await linkedRig({ readText: () => gate });
+        const { host, fs, open, ready, turn, link } = await linkedRig();
         await open();
         await ready();
-        const { promise, resolve } = Promise.withResolvers<string | null>();
-        gate = promise;
+        const { promise, resolve } = Promise.withResolvers<void>();
+        const read = fs.read.bind(fs);
+        fs.read = async (path) => {
+            await promise;
+
+            return await read(path);
+        };
         await turn(true);
 
         await link(null);
         const asked = host.status('p1');
         await settle();
-        resolve(null);
+        resolve();
 
         expect((await asked).find(({ server }) => server === 'markdown')?.message).toBeUndefined();
         await host.close();

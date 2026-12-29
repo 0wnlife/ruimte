@@ -1523,8 +1523,14 @@ function importEdit(path: string, text: string) {
 function recordingFile() {
     const calls: string[] = [];
     const written: Array<{ path: string; text: string }> = [];
+    const refusals: { asked: string[][]; answer: () => Promise<string | null> } = { asked: [], answer: async () => null };
     const file = {
         move: async () => void calls.push('move'),
+        refusal: (paths: readonly string[]) => {
+            refusals.asked.push([...paths]);
+
+            return refusals.answer();
+        },
         write: async (path: string, text: string) => {
             calls.push('write');
             written.push({ path, text });
@@ -1537,7 +1543,7 @@ function recordingFile() {
         delete: async (path: string) => void calls.push(`delete ${path}`)
     };
 
-    return { calls, written, file };
+    return { calls, written, refusals, file };
 }
 
 describe('files that move', () => {
@@ -1554,6 +1560,26 @@ describe('files that move', () => {
     }
 
     const importEdits = () => ({ documentChanges: [importEdit(join(WORK, 'src/a.ts'), './c'), importEdit(join(WORK, 'src/b.ts'), './c')] });
+
+    it('leaves out an edit that reaches where it may not before any editor or file takes a step of it, and still moves', async () => {
+        const { host, calls, refusals, file, events } = await moveRig(importEdits);
+        refusals.answer = async () => 'outside the project';
+
+        expect(await host.renameFiles('client-1', 'p1', aToC.from, aToC.to, true, file)).toEqual([]);
+
+        expect(refusals.asked).toEqual([[join(WORK, 'src/b.ts')]]);
+        expect(calls).toEqual(['move']);
+        expect(kinds(events['client-1'], 'language.edit')).toEqual([]);
+        expect((await host.log('p1', 'typescript')).some((line) => line.text.includes('outside the project'))).toBe(true);
+    });
+
+    it('moves nothing when nobody can tell whether an edit may be made', async () => {
+        const { host, calls, refusals, file } = await moveRig(importEdits);
+        refusals.answer = () => Promise.reject(new Error('Box is stopped'));
+
+        await expect(host.renameFiles('client-1', 'p1', aToC.from, aToC.to, true, file)).rejects.toThrow('Box is stopped');
+        expect(calls).toEqual([]);
+    });
 
     it('makes what a server would change before the move, in the open editor and in the file nobody has open, and tells it afterwards', async () => {
         const { host, server, calls, written, file, events } = await moveRig(importEdits);

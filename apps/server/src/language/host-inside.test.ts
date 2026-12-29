@@ -612,6 +612,30 @@ describe('the servers of a project linked to an environment', () => {
         expect(JSON.stringify(started.server.paramsOf('initialize')[0])).toContain(`["${INSIDE}/apps/bridge/Cargo.toml"]`);
     });
 
+    it('says how a shell inside calls the SQL server for a file, and why it cannot while it is not there', async () => {
+        const { host, programs, turn } = insideRig({ programs: ['sql-language-server'] });
+        const call = () => host.shellCallOf('p1', 'sql-native', join(app, 'db', 'a.sql'));
+
+        expect(await call()).toEqual({ program: 'sql-language-server', file: `${INSIDE}/db/a.sql`, seesMachine: false });
+        programs.clear();
+        expect(await call()).toMatchObject({ program: null, file: `${INSIDE}/db/a.sql`, missing: expect.stringContaining('not installed in Box') });
+        await turn(false);
+        expect(await call()).toMatchObject({ program: null, missing: expect.stringContaining('Box is stopped') });
+        expect(await host.shellCallOf('machine', 'sql-native', join(root, 'a.sql'))).toEqual({ program: null, file: join(root, 'a.sql'), seesMachine: true });
+    });
+
+    it('keeps the servers of what is open while the package.json cannot be read, and judges it again once it can', async () => {
+        const { host, fs, turn, ready } = insideRig({ programs: ['tsgo', 'tailwindcss-language-server'], ready: false });
+        fs.seed({ [`${INSIDE}/package.json`]: JSON.stringify({ devDependencies: { tailwindcss: '4' } }) });
+
+        const opened = await host.open('client-1', { projectId: 'p1', path: 'src/a.tsx', languageId: 'typescriptreact', text: '' });
+        expect(opened.servers).toEqual(['typescript']);
+
+        await turn(true);
+        await ready('tailwind');
+        expect(statusOf(await host.status('p1'), 'tailwind')?.documents).toBe(1);
+    });
+
     it('reads a file of the project for an agent, and none for a project it does not know', async () => {
         const { host } = insideRig();
 

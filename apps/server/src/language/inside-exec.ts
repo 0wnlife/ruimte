@@ -72,8 +72,17 @@ export async function insideExec(deps: InsideExecDeps, projectId: string, folder
         find: (wanted) => findInside(insideFsOf(deps, projectId), folder, placement, wanted),
         spawn: (spec) => {
             const child = spawnInside(lookup, spec, deps);
+            const listeners = new Set<(text: string) => void>();
 
-            return { ...child, transport: mappedTransport(child.transport, fs) };
+            return {
+                ...child,
+                // Beside what the server says of itself, since the log of the server is where a person looks for it.
+                onStderr: (listener) => {
+                    listeners.add(listener);
+                    child.onStderr(listener);
+                },
+                transport: mappedTransport(child.transport, fs, (line) => listeners.forEach((listener) => listener(`${line}\n`)))
+            };
         }
     };
 }

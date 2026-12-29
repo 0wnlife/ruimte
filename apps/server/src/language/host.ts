@@ -76,6 +76,7 @@ import { InsideStubs, type InsidePhpPaths } from './inside-stubs.ts';
 import {
     catalogPrograms,
     insideProfile,
+    insideProgram,
     insideSql,
     missingInside,
     missingOwnInside,
@@ -290,15 +291,45 @@ function withoutItemData(params: object): object {
     return { ...params, item: rest };
 }
 
+/* How a shell calls the program of a server for a file. */
+export interface ShellCall {
+    /* The program as that shell finds it; null while it is not there. */
+    program: string | null;
+    file: string;
+    /* Whether that shell has the files of this machine, such as a schema snapshot. */
+    seesMachine: boolean;
+    /* Why it is not there, for one that runs inside an environment. */
+    missing?: string;
+}
+
 /* What a file operation leaves to the host: the operation itself (`move`: the move, the create or the delete) and the writing of a file no client holds open. */
 export interface FileMove {
     move(): Promise<void>;
+    /* Why an edit that writes, makes, moves or deletes these paths is left out whole; null when it may be made. Rejects when that cannot be told now. */
+    refusal(paths: readonly string[]): Promise<string | null>;
     write(path: string, text: string): Promise<void>;
     /* Makes a file that is not there with its text, and fails when it is. */
     create(path: string, text: string): Promise<void>;
     /* Moves a file or folder a server's edit moves; `overwrite` replaces a file that is there. */
     rename(from: string, to: string, overwrite: boolean): Promise<void>;
     delete(path: string): Promise<void>;
+}
+
+function isUnavailable(error: unknown): boolean {
+    return error instanceof LanguageError && error.code === LANGUAGE_ERROR_CODES.unavailable;
+}
+
+/* The text of the project's `package.json`; null as well while it cannot be read, since every open document is judged again once it can. */
+async function packageJsonOf({ files, folder }: ProjectPlace): Promise<string | null> {
+    try {
+        return await files.read(join(folder, 'package.json'));
+    } catch (error) {
+        if (isUnavailable(error)) {
+            return null;
+        }
+
+        throw error;
+    }
 }
 
 /* What a failure of the LSP client is on the wire. */
@@ -492,8 +523,24 @@ export class LanguageHost {
         };
     }
 
-    programOf(kind: CatalogKind): string | null {
-        return this.installer.launchOf(kind)?.executable ?? null;
+    /* How a shell calls the program of a kind for a file, where the programs of the project run. */
+    async shellCallOf(projectId: string, kind: CatalogKind, path: string): Promise<ShellCall> {
+        const place = this.placeOf(projectId);
+
+        if (place === null || place.inside === null) {
+            return { program: this.installer.launchOf(kind)?.executable ?? null, file: path, seesMachine: true };
+        }
+
+        const { files } = place;
+        const isThere = await this.programs.has({ ...place, inside: place.inside }, kind);
+
+        return {
+            program: isThere ? insideProgram(kind) : null,
+            // A file whose place inside cannot be told now goes by its name here, beside the reason why nothing runs.
+            file: files.notReady() === null && files.shows(path) ? files.toProgram(path) : path,
+            seesMachine: false,
+            ...(isThere ? {} : { missing: this.missingReason(place, kind) ?? undefined })
+        };
     }
 
     /* Goes back to the version a kind ran before, which a person asks for when an update does not work for them. */
@@ -1141,7 +1188,7 @@ export class LanguageHost {
         if (candidates.length > 0) {
             const facts: ProjectFacts = {
                 folder,
-                packageJson: await files.read(join(folder, 'package.json')),
+                packageJson: await packageJsonOf(project),
                 exists: (path) => files.exists(path),
                 find: (file, depth) => findManifests(folder, file, depth)
             };
@@ -1236,7 +1283,7 @@ export class LanguageHost {
         if (project.vue !== undefined) {
             return Promise.resolve(project.vue);
         }
-        project.vueCheck ??= project.files.read(join(project.folder, 'package.json')).then((text) => {
+        project.vueCheck ??= packageJsonOf(project).then((text) => {
             project.vue ??= usesVue(text);
             return project.vue;
         });
@@ -1598,32 +1645,34 @@ export class LanguageHost {
     async readProjectText(projectId: string, path: string): Promise<string | null> {
         const place = this.placeOf(projectId);
 
-        if (place === null || (place.inside !== null && !(await this.isOpenInside(place, path)))) {
-            return null;
-        }
-
-        return await place.files.read(path);
+        return place === null ? null : await this.readIn(place, path);
     }
 
-    private async isOpenInside({ files, folder }: InsidePlace, path: string): Promise<boolean> {
-        // Not being able to ask is no answer about the file.
-        const fs = files.fs();
+    private async readIn(place: ProjectPlace, path: string): Promise<string | null> {
+        if (place.inside === null) {
+            return await place.files.read(path);
+        }
+
+        const { files } = place;
 
         try {
             await this.options.machineHome.refuse(path);
-            const [real, own] = await Promise.all([files.real(path), files.real(folder)]);
+            const real = await files.fs().realpath(path);
 
-            if (!isWithin(own, real)) {
-                fs.toProgram(real);
-            }
+            await this.options.machineHome.refuse(real);
 
-            return true;
+            // Read inside as well, where a link that leads elsewhere by now still opens nothing its maker could not.
+            return await files.read(real);
         } catch (error) {
+            // Not being able to ask is no answer about the file.
+            if (isUnavailable(error)) {
+                throw error;
+            }
             if (isUnanswered(error)) {
                 throw new LanguageError(LANGUAGE_ERROR_CODES.unavailable, errorText(error));
             }
 
-            return false;
+            return null;
         }
     }
 
@@ -2057,8 +2106,8 @@ export class LanguageHost {
 
     /*
      * Makes what a server answered to a file operation. The whole edit is planned against the files and checked first: one
-     * that does not fit is left out whole and logged, and one that would move, replace or delete a document a client holds
-     * open is refused. Then the editors take their edits, as one undo step, and only when all accept do the files change on
+     * that does not fit or reaches where it may not is left out whole and logged, and one that would move, replace or delete a
+     * document a client holds open is refused. Then the editors take their edits, as one undo step, and only when all accept do the files change on
      * disk, in the planner's order, so a refusal leaves the disk as it was.
      */
     private async applyFileEdit(
@@ -2073,9 +2122,14 @@ export class LanguageHost {
         try {
             plan = await planWorkspaceOperations(edit, this.editSource(project));
         } catch (error) {
+            // Files nobody could ask about say nothing of whether the edit fits them.
+            if (isUnavailable(error)) {
+                throw error;
+            }
             server.log.push('host', `${server.kind} left out the edit of a ${what}: ${errorText(error)}`);
             return [];
         }
+        const touched: string[] = [];
         const held = new Map<string, WorkspaceEdit>();
         const edited: string[] = [];
         const onDisk: Array<() => Promise<void>> = [];
@@ -2089,6 +2143,7 @@ export class LanguageHost {
                 const open = this.heldDocument(project, step.uri);
                 if (open === undefined) {
                     await this.options.machineHome.refuse(path);
+                    touched.push(path);
                     onDisk.push(() => file.write(path, step.after));
                     continue;
                 }
@@ -2107,6 +2162,7 @@ export class LanguageHost {
                     );
                 }
                 await this.options.machineHome.refuse(path);
+                touched.push(path);
             }
             if (step.kind === 'create') {
                 edited.push(paths[0]!);
@@ -2116,6 +2172,11 @@ export class LanguageHost {
             } else {
                 onDisk.push(() => file.delete(paths[0]!));
             }
+        }
+        const refusal = touched.length === 0 ? null : await file.refusal(touched);
+        if (refusal !== null) {
+            server.log.push('host', `${server.kind} left out the edit of a ${what}: ${refusal}`);
+            return [];
         }
         for (const [target, own] of held) {
             const result = await this.sendEdit(project.projectId, target, own);
@@ -2157,7 +2218,7 @@ export class LanguageHost {
                     return null;
                 }
                 await this.options.machineHome.refuse(path);
-                const text = await project.files.read(path);
+                const text = await this.readIn(project, path);
                 const read = project.documents.get(path);
                 // A server puts a version in its edit of a file an agent reads, which says something only while the disk has that text.
                 if (read !== undefined && read.mirror.text === text) {

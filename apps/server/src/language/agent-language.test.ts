@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import type { DatabaseConnection, LanguageRequestResult } from '@ruimte/contracts';
 import { AgentLanguage, characterColumn, hoverText, locationsOf, symbolsOf, utf16Column } from './agent-language.ts';
-import type { AgentDocument, LanguageHost } from './host.ts';
+import type { AgentDocument, LanguageHost, ShellCall } from './host.ts';
 import type { SqlFileContext } from './sql-file-context.ts';
 
 const SHOP: DatabaseConnection = { id: 'shop', name: 'Shop', shared: false, config: { engine: 'mysql', host: 'db', user: 'app', database: 'shop' } };
@@ -68,6 +68,8 @@ interface RigOptions {
     context?: Partial<SqlFileContext>;
     text?: string;
     program?: string;
+    /* How the shell of a project inside calls it. */
+    call?: ShellCall;
     workspace?: ReturnType<LanguageHost['cachedWorkspaceProblems']>;
 }
 
@@ -98,7 +100,7 @@ function rig(options: RigOptions = {}): Rig {
                         }
                     ]
                 }) as never,
-            programOf: () => options.program ?? null,
+            shellCallOf: async (_projectId, _kind, file) => options.call ?? { program: options.program ?? null, file, seesMachine: true },
             cachedWorkspaceProblems: () => options.workspace ?? { servers: [], pulled: true, files: 0, reports: [] },
             readProjectText: async () => text
         },
@@ -209,6 +211,14 @@ describe('the language tool of an agent', () => {
             command: "sql-language-server check '/work/db/my file.sql'",
             installed: false
         });
+        const inside = { file: '/workspace/db/a.sql', seesMachine: false };
+        const there = await rig({ context: { snapshot }, call: { ...inside, program: 'sql-language-server' } }).agent.sqlFile(PLACE, '/work/db/a.sql');
+        expect(there).toMatchObject({
+            command: 'sql-language-server check --dialect mariadb --version 11.4.2-MariaDB /workspace/db/a.sql',
+            installed: true
+        });
+        const missing = await rig({ call: { ...inside, program: null, missing: 'It is not in Box' } }).agent.sqlFile(PLACE, '/work/db/a.sql');
+        expect(missing).toMatchObject({ installed: false, missing: 'It is not in Box' });
         await expect(rig().agent.sqlFile(PLACE, '/work/a.php')).rejects.toMatchObject({ code: 'not-sql' });
     });
 });

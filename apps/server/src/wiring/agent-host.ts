@@ -79,9 +79,5 @@ export function composeHost<Deps>(sources: readonly HostSource<Deps>[], deps: De
 
 /* The services the agent tools reach the daemon through: the parts the agent features build. */
 export function wireAgentHost(features: readonly HostSource<AgentHostDeps>[], input: AgentHostInput): AgentHost {
-    return composeHost(features, {
-        ...input,
-        store: input.projects.store,
-        enqueue: input.agents.outboxLink.enqueue.bind(input.agents.outboxLink)
-    });
+    return composeHost(features, { ...input, store: input.projects.store, enqueue: input.agents.outboxLink.enqueue.bind(input.agents.outboxLink) });
 }

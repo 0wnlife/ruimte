@@ -17,7 +17,7 @@ import type { NewWorktree } from './ignored-copies.ts';
 import { localBranch, parseWorktreeList, withOperationBranches, type Listed } from './refs.ts';
 import { cachedRepos } from './repo-cache.ts';
 import { makeRepoFolder, repoFileExists, worktreeFolderMode } from './repo-files.ts';
-import { GitError, READ_ONLY_GIT, git, gitOrThrow as run, runGit, toplevel, verifyRev } from './run.ts';
+import { GitError, isOutsideRepository, READ_ONLY_GIT, git, gitOrThrow as run, runGit, toplevel, verifyRev } from './run.ts';
 import { parsePorcelain, resolveBase } from './status.ts';
 import type { WorktreeAgent, WorktreeAgents } from './worktree-merge.ts';
 import { WorktreeRegister, type WorktreeRecord } from './worktree-register.ts';
@@ -395,7 +395,8 @@ export class Worktrees {
 
     /*
      * The main checkout of the repository a folder is in, and the worktrees the register made for an
-     * agent's node. A worktree a person made themselves is not among them; null outside a repository.
+     * agent's node. A worktree a person made themselves is not among them; null outside a repository. Inside an environment a
+     * git that failed otherwise throws, since what it lists there decides which programs may run the code of an agent.
      */
     async agentWorktrees(folder: string): Promise<{ main: string; paths: string[] } | null> {
         try {
@@ -404,11 +405,14 @@ export class Worktrees {
 
             return { main, paths: [...records].filter(([, record]) => record.madeBy !== 'client' && record.nodeId !== undefined).map(([path]) => path) };
         } catch (error) {
-            if (error instanceof GitError) {
-                return null;
+            if (!(error instanceof GitError)) {
+                throw error;
+            }
+            if (currentGit().fs.place.kind === 'mounted' && !(await isOutsideRepository(folder))) {
+                throw new GitError('git-failed', `Git could not list the worktrees of ${folder}`);
             }
 
-            throw error;
+            return null;
         }
     }
 

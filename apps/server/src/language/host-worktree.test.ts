@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it } from 'bun:test';
 import { existsSync, readFileSync } from 'node:fs';
-import { mkdir, symlink, writeFile } from 'node:fs/promises';
+import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { CodedError } from '@adecore/agents';
 import { FakeWatch } from '@adecore/agents/testing';
@@ -8,7 +8,7 @@ import type { RequestHandler } from '@adecore/lsp';
 import type { LanguageDiagnosticsEvent, LanguageServerStatus } from '@ruimte/contracts';
 import { insideOnlyFrom } from '../disk/inside-path.ts';
 import { projectKey, type PlaceKey } from '../disk/place-key.ts';
-import { MAX_WATCH_PATHS, type ProjectFs } from '../disk/project-fs.ts';
+import { MAX_WATCH_PATHS, READ_CHUNK, type ProjectFs } from '../disk/project-fs.ts';
 import { MountedFs } from '../environments/mounted-fs.ts';
 import { PathMap } from '../environments/path-map.ts';
 import { gitExecutorOn, onGit } from '../git/executor.ts';
@@ -70,7 +70,7 @@ function worktreeRig(
     let isReady = true;
 
     for (const projectId of ['p1', 'p2']) {
-        const fs = new FakeProjectFs().seed({ [`${WORKTREE}/a.ts`]: TEXT, [`${WORKTREE}/old/b.ts`]: `// ${projectId}\n` });
+        const fs = new FakeProjectFs({ roots: ['/workspaces'] }).seed({ [`${WORKTREE}/a.ts`]: TEXT, [`${WORKTREE}/old/b.ts`]: `// ${projectId}\n` });
 
         files.set(projectId, fs);
         mounted.set(
@@ -132,7 +132,7 @@ function worktreeRig(
 
                         started.set(`${projectId} ${spec.command}`, spawner.processes.at(-1)!);
 
-                        return { ...child, transport: mappedTransport(child.transport, fs) };
+                        return { ...child, transport: mappedTransport(child.transport, fs, () => undefined) };
                     }
                 };
             },
@@ -292,26 +292,77 @@ describe('the language servers of a worktree that exists only inside an environm
     });
 
     it('tell an agent the text of no file a link leads out to, nor of a state of this machine', async () => {
-        const secret = join(root, 'secret');
-        const { host, files, turn } = worktreeRig({
+        const { host, files, turn, readHere } = worktreeRig({
             refuse: async (path) => {
                 if (path.includes('own-state')) {
                     throw new CodedError('machine-state', 'not handed out');
                 }
             }
         });
-        await writeFile(secret, 'key');
-        await writeFile(join(root, 'p1', 'in.ts'), TEXT);
-        await writeFile(join(root, 'p1', 'own-state'), 'key');
-        await symlink(secret, join(root, 'p1', 'out.ts'), 'file');
-        files('p1').seed({ [`${WORKTREE}/own-state`]: 'key' });
+        await writeFile(join(root, 'p1', 'out.ts'), 'what this machine has under that name');
+        files('p1')
+            .seed({ '/workspaces/app/in.ts': TEXT, '/workspaces/app/own-state': 'key', [`${WORKTREE}/own-state`]: 'key', '/etc/secret': 'key' })
+            .link('/workspaces/app/out.ts', '/etc/secret')
+            .link('/workspaces/app/again.ts', '/workspaces/app/in.ts')
+            .link(`${WORKTREE}/state.ts`, '/workspaces/app/own-state');
 
         expect(await host.readProjectText('p1', join(root, 'p1', 'in.ts'))).toBe(TEXT);
+        expect(await host.readProjectText('p1', join(root, 'p1', 'again.ts'))).toBe(TEXT);
         expect(await host.readProjectText('p1', join(root, 'p1', 'out.ts'))).toBeNull();
+        expect(await host.readProjectText('p1', inWorktree('p1', 'state.ts'))).toBeNull();
         expect(await host.readProjectText('p1', join(root, 'p1', 'own-state'))).toBeNull();
         expect(await host.readProjectText('p1', inWorktree('p1', 'own-state'))).toBeNull();
         await turn(false);
         await expect(host.readProjectText('p1', join(root, 'p1', 'in.ts'))).rejects.toThrow('Box is stopped');
+        expect(readHere.filter((path) => path.endsWith('.ts'))).toEqual([]);
+        await host.close();
+    });
+
+    it('tell an agent nothing through a link that is swapped in once its place was judged, and why when the environment ends there', async () => {
+        const { host, files } = worktreeRig();
+        const fs = files('p1').seed({ '/workspaces/app/in.ts': TEXT, '/etc/secret': 'key' });
+        const realpath = fs.realpath.bind(fs);
+        let then = async (): Promise<void> => undefined;
+        fs.realpath = async (path) => {
+            const real = await realpath(path);
+            await then();
+
+            return real;
+        };
+        const read = (): Promise<string | null> => host.readProjectText('p1', join(root, 'p1', 'in.ts'));
+
+        expect(await read()).toBe(TEXT);
+        then = async () => fs.refuse('/workspaces/app/in.ts', 'ended');
+        await expect(read()).rejects.toMatchObject({ code: 'language-unavailable' });
+        fs.refuse('/workspaces/app/in.ts', null);
+        then = async () => {
+            await fs.delete('/workspaces/app/in.ts');
+            fs.link('/workspaces/app/in.ts', '/etc/secret');
+        };
+        expect(await read()).toBeNull();
+        await host.close();
+    });
+
+    it('read no more of a file than a text can be, and nothing of what is no file', async () => {
+        const { host, files } = worktreeRig();
+        const fs = files('p1').seed({ '/workspaces/app/src/a.ts': TEXT, '/workspaces/app/endless.ts': '' });
+        const read = fs.read.bind(fs);
+        let asked = 0;
+        const chunk = new Uint8Array(READ_CHUNK);
+        fs.read = async (path, options) => {
+            if (!path.endsWith('endless.ts')) {
+                return await read(path, options);
+            }
+            if (++asked > 100) {
+                throw new Error('read on');
+            }
+
+            return chunk;
+        };
+
+        expect(await host.readProjectText('p1', join(root, 'p1', 'endless.ts'))).toBeNull();
+        expect(asked).toBeLessThan(100);
+        expect(await host.readProjectText('p1', join(root, 'p1', 'src'))).toBeNull();
         await host.close();
     });
 
@@ -338,6 +389,7 @@ describe('the language servers of a worktree that exists only inside an environm
 
         const edited = await host.renameFiles('client-1', 'p1', inWorktree('p1', 'a.ts'), inWorktree('p1', 'c.ts'), true, {
             move: async () => undefined,
+            refusal: async () => null,
             write: async (path, text) => {
                 written.push([path, text]);
             },

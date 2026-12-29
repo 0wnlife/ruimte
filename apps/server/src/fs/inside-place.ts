@@ -1,7 +1,7 @@
 import { join, posix } from 'node:path';
 import { CodedError } from '@adecore/agents';
 import { PROJECT_DIR, shownPath } from '@ruimte/contracts';
-import { orAbsent, orUnseen, ProjectFsError } from '../disk/fs-error.ts';
+import { isUnanswered, orAbsent, orUnseen, ProjectFsError } from '../disk/fs-error.ts';
 import { readInsideOnly } from '../disk/inside-path.ts';
 import { isMachineStatePath, MachineHomeError, type MachineHome } from '../disk/machine-home.ts';
 import { isInside } from '../disk/paths.ts';
@@ -67,6 +67,12 @@ export interface InsidePlaces {
      * holds. `within` is the folder the request keeps to, past every link.
      */
     heldPlaceOf(clientId: string, path: string, within?: string): Promise<InsidePlace | null>;
+    /*
+     * The whole of a project whose work runs inside, for a change a program of there names, such as the edit of a language
+     * server: its own folder besides its worktrees, all reached inside. A link made there then leads no further than its
+     * maker reaches, also one that changes after it was judged. Null for a project that runs on the machine; held as above.
+     */
+    projectPlaceOf(clientId: string, projectId: string, within?: string): Promise<InsidePlace | null>;
     /* What a path stands for that a process of the project in `folder` names. */
     nameOf(folder: string, path: string): NamedPath;
     /* Where the worktrees of the project in `folder` go that exist only inside. */
@@ -75,6 +81,13 @@ export interface InsidePlaces {
 
 export function insidePlaces({ work, folderOf, projectOfFolder, holdersOf, home }: InsidePlacesDeps): InsidePlaces {
     const rootsOf = (projectId: string): readonly string[] => work.worktreeFoldersOf(projectId);
+    const heldBy = async (clientId: string, place: InsidePlace, within?: string): Promise<InsidePlace> => {
+        if (!holdersOf(place.projectId).includes(clientId)) {
+            throw new InsideError('not-held', 'That project is not open here');
+        }
+
+        return within === undefined ? place : await keptWithin(place, within);
+    };
     const placeOf = async (path: string): Promise<InsidePlace | null> => {
         const only = readInsideOnly(path);
 
@@ -109,11 +122,25 @@ export function insidePlaces({ work, folderOf, projectOfFolder, holdersOf, home 
         heldPlaceOf: async (clientId, path, within) => {
             const place = await placeOf(path);
 
-            if (place !== null && !holdersOf(place.projectId).includes(clientId)) {
-                throw new InsideError('not-held', 'That project is not open here');
+            return place === null ? null : await heldBy(clientId, place, within);
+        },
+        projectPlaceOf: async (clientId, projectId, within) => {
+            const lookup = await work.of(projectId);
+
+            if (lookup.kind === 'not-ready') {
+                throw new InsideError('environment-not-ready', lookup.reason);
+            }
+            if (lookup.fs.place.kind === 'machine') {
+                return null;
             }
 
-            return place === null || within === undefined ? place : await keptWithin(place, within);
+            const folder = folderOf(projectId);
+
+            if (folder === null) {
+                throw new InsideError('project-not-found', 'This machine does not know that project');
+            }
+
+            return await heldBy(clientId, { projectId, fs: lookup.fs, roots: [folder, ...rootsOf(projectId)], folder, within: null, home }, within);
         },
         nameOf: (folder, path) => {
             const projectId = projectOfFolder(folder);
@@ -347,6 +374,23 @@ export async function judgeChange(place: InsidePlace, path: string, verb: string
     }
 
     return { real, root, exists };
+}
+
+/* Why none of a list of changes may be made, by where each path really lands; null when all may. Rejects when the environment does not answer. */
+export async function changeRefusal(place: InsidePlace, paths: readonly string[]): Promise<string | null> {
+    try {
+        for (const path of paths) {
+            await judgeChange(place, path, 'changed');
+        }
+
+        return null;
+    } catch (e) {
+        if (isUnanswered(e)) {
+            throw e;
+        }
+
+        return errorText(e);
+    }
 }
 
 /* A failure of the guest in the words of the request, with its code where the port has one. */

@@ -91,6 +91,11 @@ export function insideSql({ sql, unbound }: ProjectSqlSettings, toInside: (path:
     return { sql: { ...top, overrides: shown }, unbound };
 }
 
+/* The name a kind is called by inside; null for one that does not run there. */
+export function insideProgram(kind: CatalogKind): string | null {
+    return INSIDE_PROGRAMS[kind]?.program ?? null;
+}
+
 /* What every kind that runs inside wants there, which one look finds at once. */
 export function catalogPrograms(): WantedProgram[] {
     return (Object.keys(INSIDE_PROGRAMS) as CatalogKind[]).flatMap((server) => {

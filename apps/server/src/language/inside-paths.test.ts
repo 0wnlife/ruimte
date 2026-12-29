@@ -12,6 +12,9 @@ const SIDES = {
         throw new ProjectFsError('outside-root', `${path} is not shared with Box`);
     },
     fromProgram: (path: string): string => {
+        if (!path.startsWith('/')) {
+            return path;
+        }
         if (path.includes('\\')) {
             throw new ProjectFsError('failed', 'a name this machine cannot spell');
         }
@@ -21,8 +24,9 @@ const SIDES = {
 };
 
 /* The far end of a mapped transport: what the server got, and a way to have it say something. */
-function rig(): { mapped: LspTransport; got: unknown[]; say: (message: unknown) => unknown } {
+function rig(): { mapped: LspTransport; got: unknown[]; dropped: string[]; say: (message: unknown) => unknown } {
     const got: unknown[] = [];
+    const dropped: string[] = [];
     let listener: (message: unknown) => void = () => undefined;
     let heard: unknown;
     const mapped = mappedTransport(
@@ -37,7 +41,8 @@ function rig(): { mapped: LspTransport; got: unknown[]; say: (message: unknown) 
             onClose: () => ({ dispose: () => undefined }),
             close: () => undefined
         },
-        SIDES
+        SIDES,
+        (line) => dropped.push(line)
     );
     mapped.onMessage((message) => {
         heard = message;
@@ -46,6 +51,7 @@ function rig(): { mapped: LspTransport; got: unknown[]; say: (message: unknown) 
     return {
         mapped,
         got,
+        dropped,
         say: (message) => {
             listener(message);
             return heard;
@@ -122,6 +128,79 @@ describe('the messages of a server inside for a folder of the machine', () => {
         expect(say({ result: [{ uri: 'file:///usr/lib/node/index.d.ts' }, { uri: 'file:///workspace/a%5Cb.ts' }] })).toEqual({
             result: [{ uri: 'file:///.ruimte-inside/box/usr/lib/node/index.d.ts' }, { uri: 'inside:///workspace/a%5Cb.ts' }]
         });
+    });
+
+    it('knows a file URI however it is written, and passes none that is no path inside', () => {
+        const { say } = rig();
+
+        expect(
+            say({
+                result: [
+                    { uri: 'FILE:///workspace/a.ts' },
+                    { uri: ' file:///workspace/a.ts' },
+                    { uri: 'fi\tle:///workspace/a.ts' },
+                    { uri: 'file://localhost/workspace/a.ts' },
+                    { uri: 'file://server/share/a.ts' },
+                    { uri: 'file:///C:/Users/a.ts' },
+                    { uri: 'file:///%ff' },
+                    { uri: 'file:///workspace/%2E%2E%2F..%2Fetc/hosts' },
+                    { changes: { 'File:///workspace/a.ts': [], 'FILE://server/share/a.ts': [] } }
+                ]
+            })
+        ).toEqual({
+            result: [
+                { uri: 'file:///Users/me/my%20app/a.ts' },
+                { uri: 'file:///Users/me/my%20app/a.ts' },
+                { uri: 'file:///Users/me/my%20app/a.ts' },
+                { uri: 'file:///Users/me/my%20app/a.ts' },
+                { uri: 'inside://server/share/a.ts' },
+                { uri: 'inside:///C:/Users/a.ts' },
+                { uri: 'inside:///%ff' },
+                { uri: 'file:///.ruimte-inside/box/etc/hosts' },
+                { changes: { 'file:///Users/me/my%20app/a.ts': [], 'inside://server/share/a.ts': [] } }
+            ]
+        });
+    });
+
+    it('maps the links of Markdown however they are written', () => {
+        const { say } = rig();
+
+        expect(
+            say({
+                result: {
+                    contents: '[a](FILE:///workspace/a.ts) [b]( file:///workspace/b.ts) [c](file://server/c) <file:///workspace/d.ts>\n[e]: file:///etc/e'
+                }
+            })
+        ).toEqual({
+            result: {
+                contents:
+                    '[a](file:///Users/me/my%20app/a.ts) [b]( file:///Users/me/my%20app/b.ts) [c](inside://server/c) <file:///Users/me/my%20app/d.ts>\n[e]: file:///.ruimte-inside/box/etc/e'
+            }
+        });
+    });
+
+    it('leaves the text of a completion and of a rename alone, also when it starts as a file URI', () => {
+        const { say } = rig();
+        const texts = { result: { placeholder: 'file:///workspace', items: [{ textEditText: 'file:///workspace' }] } };
+
+        expect(say(texts)).toEqual(texts);
+    });
+
+    it('holds what it registers to be watched to what this machine will match, and says what it left out', () => {
+        const { say, dropped } = rig();
+        const registering = (id: string, ...patterns: unknown[]) => ({
+            method: 'client/registerCapability',
+            params: {
+                registrations: [
+                    { id, method: 'workspace/didChangeWatchedFiles', registerOptions: { watchers: patterns.map((globPattern) => ({ globPattern })) } }
+                ]
+            }
+        });
+
+        expect(say(registering('a', '/workspace/**/**/**/*.ts', '**/*a*a*a*a*a*', { baseUri: 'file:///workspace', pattern: '**/**/x' }))).toEqual(
+            registering('a', `${APP}/**/*.ts`, '', { baseUri: 'file:///Users/me/my%20app', pattern: '**/x' })
+        );
+        expect(dropped).toEqual([expect.stringContaining('more than 5 wildcards')]);
     });
 
     it('names the folder an absolute watch pattern starts with by its path here, and leaves a relative one', () => {

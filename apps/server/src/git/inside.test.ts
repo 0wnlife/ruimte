@@ -57,6 +57,23 @@ describe.skipIf(process.platform === 'win32')('worktrees of a folder of the mach
 
         return { inside, executor: gitExecutorOn(new MountedFs(inside, { life: 1, paths: new PathMap(projectKey('one'), mounts), title: 'Dev container' })) };
     };
+    const mounts: Mount[] = [{ host: '/srv/app', inside: '/w/app' }];
+
+    test('says which worktrees are of agents only once git told, and none for a folder in no repository', async () => {
+        const worktrees = new Worktrees(home, NO_WORKTREE_AGENTS);
+        const asked = async (failure: string) => {
+            const { executor } = shown(mounts, () => answer('', 128, failure));
+
+            return await onGit(executor, () => worktrees.agentWorktrees('/srv/app'));
+        };
+
+        expect(await asked('fatal: not a git repository (or any of the parent directories): .git')).toBeNull();
+        await expect(asked("fatal: detected dubious ownership in repository at '/w/app'")).rejects.toMatchObject({ code: 'git-failed' });
+        await expect(asked('fatal: bad config line 1 in file .git/config')).rejects.toMatchObject({ code: 'git-failed' });
+        const { executor } = shown(mounts, () => Promise.reject(new ProjectFsError('not-started', 'no git')));
+        expect(await onGit(executor, () => worktrees.agentWorktrees('/srv/app'))).toBeNull();
+    });
+
     const added = ({ ran }: FakeProjectFs): string | undefined =>
         ran
             .map(({ argv }) => gitArgs(argv))

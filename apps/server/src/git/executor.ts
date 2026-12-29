@@ -125,7 +125,8 @@ class LineReader {
     }
 }
 
-function notStarted(program: string): string {
+/* What a program that is not there leaves where git writes its reason. */
+export function notStarted(program: string): string {
     return `${program} could not be started`;
 }
 
