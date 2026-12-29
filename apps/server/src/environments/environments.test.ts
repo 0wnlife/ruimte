@@ -784,6 +784,47 @@ describe('a bound project', () => {
     });
 });
 
+describe('what a program of a project finds around it', () => {
+    test('is this machine for a project that is bound to nothing', async () => {
+        expect(await environments.surroundingsOf('p1')).toEqual({ kind: 'machine', network: 'machine' });
+    });
+
+    test('is the home folder and the network inside, asked for anew when nothing knows it is ready', async () => {
+        setUp(insideAnswers('', { network: 'net:[42]' }));
+        state.value = 'stopped';
+        await environments.bind('p1', 'docker/container');
+        expect(await environments.surroundingsOf('p1')).toEqual({ kind: 'not-ready', reason: expect.stringContaining('not ready') });
+
+        state.value = 'running';
+        expect(await environments.surroundingsOf('p1')).toEqual({ kind: 'inside', network: 'net:[42]', home: '/home/dev' });
+    });
+
+    test('is the network of this machine where the environment shares it', async () => {
+        withProviders(provider(state, { network: () => Promise.resolve('host') }));
+        await environments.bind('p1', 'docker/container');
+
+        expect(await environments.surroundingsOf('p1')).toMatchObject({ kind: 'inside', network: 'machine' });
+    });
+
+    test('is one network for one way in when the environment does not say which it is', async () => {
+        folders.set('p2', folder);
+        await environments.bind('p1', 'docker/container');
+        await environments.bind('p2', 'docker/container');
+        const [first, second] = await Promise.all([environments.surroundingsOf('p1'), environments.surroundingsOf('p2')]);
+
+        expect(first).toMatchObject({ kind: 'inside', network: expect.stringContaining('box') });
+        expect(second).toEqual(first);
+    });
+
+    test('cannot be told while the bindings do not read', async () => {
+        const path = join(folder, 'environments.json');
+        await Bun.write(path, 'no json');
+        setUp(insideAnswers(), path);
+
+        expect(await environments.surroundingsOf('p1')).toMatchObject({ kind: 'not-ready' });
+    });
+});
+
 describe('who a start belongs to', () => {
     test('decides where it runs, whatever folder it starts in', async () => {
         const nested = join(folder, 'nested');

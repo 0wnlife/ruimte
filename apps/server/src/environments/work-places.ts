@@ -3,6 +3,7 @@ import { hostFs } from '../disk/host-fs.ts';
 import { insideOwnerOf, readInsideOnly } from '../disk/inside-path.ts';
 import { startPlaceOf } from '../disk/machine-start.ts';
 import { projectKey, type PlaceKey } from '../disk/place-key.ts';
+import { MACHINE_REACH, type PortReach } from '../disk/port-reach.ts';
 import type { FsLookup } from '../disk/project-fs.ts';
 import { realOfNearest } from '../disk/real-path.ts';
 import type { BoundFiles, WorktreeRoot } from './bound-files.ts';
@@ -62,6 +63,15 @@ export class WorkPlaces {
         }
 
         return this.now(projectId);
+    }
+
+    /* What asks whether a server of the project listens, from where it runs; null while nobody can ask there. */
+    reachOf(projectId: string): PortReach | null {
+        if (this.host.unreadable !== null) {
+            return null;
+        }
+
+        return this.host.isBound(projectId) ? (this.host.files(projectId)?.reach ?? null) : MACHINE_REACH;
     }
 
     /*

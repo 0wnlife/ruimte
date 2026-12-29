@@ -13,6 +13,9 @@ import { Relay, relayGuestArgs, SharedRelays, type RelayLease } from './relay.ts
 const ALWAYS_HOOKED: readonly AgentKind[] = ['claude', 'codex'];
 const HOOKED: readonly AgentKind[] = ['claude', 'codex', 'grok', 'copilot', 'antigravity'];
 
+/* The network of this machine, as `Prepared.network` names it. */
+export const MACHINE_NETWORK = 'machine';
+
 export interface Prepared {
     // Replaced, not changed, when an install finds a CLI it did not have, so a process placed before keeps what it was given.
     placement: Placement;
@@ -20,6 +23,8 @@ export interface Prepared {
     relay: RelayLease | null;
     // The home folder inside of the user processes run as.
     home: string;
+    // The network its servers listen on: `machine` where it shares the machine's, else what two placements in one have in common.
+    network: string;
     // The provider's `instance` it was made with.
     instance: number;
 }
@@ -98,7 +103,9 @@ export class EnvironmentPreparer {
         }
 
         await this.installHooks(exec, printed.home);
-        const relay = network === 'isolated' ? await this.openRelay(exec, target, printed.network, onRelayEnd) : null;
+        // A network not known goes by the exec prefix: the same one leads to the same place.
+        const listensOn = network === 'isolated' ? (printed.network ?? JSON.stringify(exec.pipe)) : MACHINE_NETWORK;
+        const relay = network === 'isolated' ? await this.openRelay(exec, target, listensOn, onRelayEnd) : null;
         const placement: Placement = {
             ...exec,
             environment: provider.id,
@@ -110,7 +117,7 @@ export class EnvironmentPreparer {
             holdRelay: () => relay?.join() ?? (() => undefined)
         };
 
-        return { placement, relay, home: printed.home, instance: provider.instance };
+        return { placement, relay, home: printed.home, network: listensOn, instance: provider.instance };
     }
 
     /* Ends every relay, also those a process inside still holds: the machine they lead to is going away. */
@@ -120,10 +127,9 @@ export class EnvironmentPreparer {
 
     /*
      * A hold on the relay of the network the placement runs in: the one already there when another placement reached the
-     * same network (`network`, from `PREPARE_SCRIPT`), else a new one. A network not known goes by the exec prefix: the same
-     * one leads to the same place, where an earlier relay may still run for the processes that hold it.
+     * same `network`, else a new one. An earlier relay may still run there for the processes that hold it.
      */
-    private async openRelay(exec: InsideExec, target: EnvironmentTarget, network: string | null, onRelayEnd: RelayEnded): Promise<RelayLease> {
+    private async openRelay(exec: InsideExec, target: EnvironmentTarget, network: string, onRelayEnd: RelayEnded): Promise<RelayLease> {
         const port = this.port;
 
         if (port === null) {
@@ -131,7 +137,7 @@ export class EnvironmentPreparer {
         }
 
         const lease: RelayLease = this.relays.lease(
-            `${port}\0${network ?? JSON.stringify(exec.pipe)}`,
+            `${port}\0${network}`,
             (onEnd) =>
                 new Relay(insideCommand(exec.pipe, relayGuestArgs(port), exec.joinsArguments), target.folder, port, {
                     spawn: this.runner.spawn,

@@ -86,6 +86,7 @@ function files() {
     const os = require('node:os');
     const path = require('node:path');
     const childProcess = require('node:child_process');
+    const net = require('node:net');
     const MAX_LINE = 4 * 1024 * 1024;
     // What an answer that is a list may take of a line, so a folder with long names is cut or paged instead of refused.
     const LIST_BYTES = 3 * 1024 * 1024;
@@ -424,6 +425,14 @@ function files() {
         await Promise.race([run.inputClosed, new Promise((done) => { if (args.last) run.stdin.end(bytesOf(args.d), done); else run.stdin.write(bytesOf(args.d), done); })]);
         return null;
     };
+    // Whether a server listens in here, on a loopback the machine's own does not reach.
+    const connect = (args) => new Promise((done) => {
+        const socket = net.connect({ host: String(args.host), port: Number(args.port) });
+        const finish = (open) => { clearTimeout(timer); socket.destroy(); done(open); };
+        const timer = setTimeout(() => finish(false), Number(args.timeoutMs));
+        socket.once('connect', () => finish(true));
+        socket.once('error', () => finish(false));
+    });
     const kill = (args) => { const run = runs.get(Number(args.run)); if (run) run.stop(); return null; };
 
     /*
@@ -537,6 +546,7 @@ function files() {
         run,
         feed,
         kill,
+        connect,
         watch,
         allow: (args) => { for (const root of Array.isArray(args.roots) ? args.roots : []) { if (typeof root === 'string' && path.isAbsolute(root)) roots.push(path.resolve(root)); } return null; },
         unwatch: (args) => { const held = watches.get(Number(args.id)); if (held) held.finish(); return null; }

@@ -138,6 +138,8 @@ export class FakeGuest extends FakeProjectFs {
     private readonly ending = Promise.withResolvers<string>();
     readonly ended = this.ending.promise;
     readonly allowed: string[][] = [];
+    /* The ports a server inside listens on. */
+    readonly listening = new Set<number>();
     ends = 0;
 
     end(): void {
@@ -147,6 +149,10 @@ export class FakeGuest extends FakeProjectFs {
 
     async allow(roots: readonly string[]): Promise<void> {
         this.allowed.push([...roots]);
+    }
+
+    async connects(_host: string, port: number): Promise<boolean> {
+        return this.listening.has(port);
     }
 
     endBy(reason: string): void {

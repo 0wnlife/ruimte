@@ -1,7 +1,7 @@
 import { afterAll, describe, expect, test } from 'bun:test';
 import { createHash } from 'node:crypto';
 import { chmod, mkdir, mkdtemp, readdir, readFile, realpath, rm, stat, symlink, writeFile } from 'node:fs/promises';
-import { connect } from 'node:net';
+import { connect, createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { spawnChatProcess, type SpawnChatProcess } from '@adecore/agents/chat';
@@ -116,6 +116,17 @@ for (const runtime of runtimes) {
             await guest.delete(join(root, 'c.ts'));
             await guest.deleteTree(join(root, 'src'));
             expect(await codeOf(guest.stat(join(root, 'src')))).toBe('not-found');
+        });
+
+        test('says whether a server listens in there', async () => {
+            const server = createServer((socket) => socket.end());
+            await new Promise<void>((done) => server.listen(0, '127.0.0.1', done));
+            const address = server.address();
+            const port = typeof address === 'object' && address !== null ? address.port : 0;
+
+            expect(await guest.connects('127.0.0.1', port, 1_000)).toBe(true);
+            await new Promise((done) => server.close(done));
+            expect(await guest.connects('127.0.0.1', port, 1_000)).toBe(false);
         });
 
         test('refuses everything outside its roots, through links too', async () => {

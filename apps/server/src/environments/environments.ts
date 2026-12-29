@@ -19,7 +19,7 @@ import { InsideStarts, type InsideTerminal, type TerminalStart } from './inside-
 import { EnvironmentInstalls } from './installs.ts';
 import { PlaceResolver, type PlacedStart } from './place-resolver.ts';
 import type { Placement, PlaceLookup } from './placement.ts';
-import { EnvironmentPreparer, type Prepared } from './preparer.ts';
+import { EnvironmentPreparer, MACHINE_NETWORK, type Prepared } from './preparer.ts';
 import {
     controlState,
     type EnvironmentAction,
@@ -61,6 +61,9 @@ export interface EnvironmentsOptions {
 
 /* Where a terminal runs, settled within one deadline: the terminal inside, ready to spawn, or why it cannot. */
 export type TerminalPlace = { kind: 'machine' } | { kind: 'inside'; terminal: InsideTerminal } | { kind: 'blocked'; reason: string };
+
+/* What the programs of a project have around them: the network their servers listen on, and inside also their home folder. */
+export type Surroundings = { kind: 'machine'; network: string } | { kind: 'inside'; network: string; home: string } | { kind: 'not-ready'; reason: string };
 
 /* A project whose environment is ready, with the way git and the searches reach its folders inside. */
 interface ReadyProject extends Prepared {
@@ -350,6 +353,26 @@ export class Environments {
         }
 
         return this.placeNow(start);
+    }
+
+    /* What a program of the project finds around it, after making a bound environment ready that is not known to be. It never starts one. */
+    async surroundingsOf(projectId: string): Promise<Surroundings> {
+        if (this.bindings.unreadable !== null) {
+            return { kind: 'not-ready', reason: this.bindings.unreadable };
+        }
+        if (this.bindingOf(projectId) !== null && !this.prepared.has(projectId)) {
+            await this.refresh(projectId);
+        }
+
+        const prepared = this.prepared.get(projectId);
+
+        if (this.bindingOf(projectId) === null) {
+            return { kind: 'machine', network: MACHINE_NETWORK };
+        }
+
+        return prepared === undefined
+            ? { kind: 'not-ready', reason: this.places.notReady(projectId) }
+            : { kind: 'inside', network: prepared.network, home: prepared.home };
     }
 
     /* What reaches a process inside that its caller starts itself through the placement's exec prefix, under the pid file this names. */
