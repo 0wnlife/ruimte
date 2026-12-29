@@ -271,6 +271,73 @@ describe('two canvases of one main canvas', () => {
         expect(status).toBe(200);
         expect(lines.filter((line) => line.startsWith('on_main_canvas\t'))).toEqual(['on_main_canvas\tchat-board\tchat\tTester\tBoard']);
     });
+
+    describe('with agents on the main canvas itself', () => {
+        beforeEach(async () => {
+            const nodes = [box('chat-itself', 0, 0, { kind: 'chat', title: 'Lead' }), box('term-itself', 0, 400, { kind: 'terminal', title: 'Shell' })];
+            await fx.store.mutate(otherId, (content) => ({
+                content: {
+                    ...content,
+                    views: [
+                        ...content.views,
+                        { kind: 'canvas', id: 'ground', name: 'Main canvas', nodes, texts: [], edges: [], layouts: [], mainCanvas: 'm-1' }
+                    ]
+                },
+                result: null
+            }));
+            fx.mainCanvases = fx.mainCanvases.map((mainCanvas) => ({ ...mainCanvas, ground: { projectId: otherId, viewId: 'ground' } }));
+            TOKENS['itself'] = 'chat-itself';
+        });
+
+        afterEach(() => {
+            delete TOKENS['itself'];
+        });
+
+        test('one there reaches every agent on the main canvas by itself, and each may answer', async () => {
+            for (const id of ['term-itself', 'term-1', 'chat-board', 'chat-work']) {
+                expect((await fx.invoke('notify', { id, text: 'hi' }, 'itself')).status).toBe(200);
+            }
+
+            expect((await fx.invoke('notify', { id: 'chat-itself', text: 'hello' })).status).toBe(200);
+            expect((await fx.invoke('notify', { id: 'chat-itself', text: 'hello' }, 'work')).status).toBe(200);
+        });
+
+        test('one there starts with nobody outside it, a # and the switch included', async () => {
+            fx.hashed['chat-itself'] = ['chat-1', 'chat-b'];
+            expect((await fx.invoke('notify', { id: 'chat-1', text: 'hi' }, 'itself', fx.reaching())).lines[0]).toStartWith(
+                'refused\tunknown-node\tchat-1 is no terminal or chat you can message; from a main canvas itself you message '
+            );
+            expect((await fx.invoke('notify', { id: 'chat-b', text: 'hi' }, 'itself', fx.reaching())).lines[0]).toStartWith('refused\tnot-on-your-canvas\t');
+        });
+
+        test('one on a canvas starts with one there only after a # or with the switch', async () => {
+            expect((await fx.invoke('notify', { id: 'chat-itself', text: 'hi' })).lines[0]).toStartWith(
+                'refused\tnot-on-your-canvas\tchat-itself is on your main canvas itself; you message it once '
+            );
+            fx.hashed['term-1'] = ['chat-itself'];
+            expect((await fx.invoke('notify', { id: 'chat-itself', text: 'hi' })).status).toBe(200);
+            expect((await fx.invoke('notify', { id: 'term-itself', text: 'hi' }, 'term', fx.reaching())).status).toBe(200);
+        });
+
+        test('a chat of the project that keeps them does not find them by itself', async () => {
+            TOKENS['kept-beside'] = 'chat-b';
+
+            try {
+                expect((await fx.invoke('notify', { id: 'chat-itself', text: 'hi' }, 'kept-beside')).lines[0]).toStartWith('refused\tunknown-node\t');
+            } finally {
+                delete TOKENS['kept-beside'];
+            }
+        });
+
+        test('view_list always names the agents of its canvases to one there, and those there to the others with the switch', async () => {
+            const listed = async (token: string, host = fx.host()) =>
+                (await fx.invoke('view_list', {}, token, host)).lines.filter((line) => line.startsWith('on_main_canvas\t')).map((line) => line.split('\t')[1]);
+
+            expect(await listed('itself')).toEqual(['term-1', 'chat-board', 'chat-work']);
+            expect(await listed('term')).toEqual([]);
+            expect(await listed('term', fx.reaching())).toEqual(['chat-board', 'chat-work', 'chat-itself', 'term-itself']);
+        });
+    });
 });
 
 describe('reaching another open project', () => {

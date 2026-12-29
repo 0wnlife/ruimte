@@ -1,4 +1,4 @@
-import type { MainCanvas } from '@ruimte/contracts';
+import { isSameCanvas, type MainCanvas } from '@ruimte/contracts';
 import type { IndexedPlace } from '../projects/project-index.ts';
 import { locatedPlace, type AgentHost } from './host.ts';
 import type { ReachableProject } from './reach.ts';
@@ -26,8 +26,8 @@ export interface TalkHost {
     wroteTo(senderId: string, receiverId: string): boolean;
     /* Whether a person pointed the caller at this very id with `#`, in whatever project it stands. It opens messages and nothing else. */
     pointedAt(callerId: string, nodeId: string): boolean;
-    /* The main canvas a canvas stands on; null for none. */
-    mainCanvasOf(projectId: string, canvasId: string): Pick<MainCanvas, 'id' | 'members'> | null;
+    /* The main canvas a canvas stands on, or whose own nodes it holds; null for none. */
+    mainCanvasOf(projectId: string, canvasId: string): Pick<MainCanvas, 'id' | 'members' | 'ground'> | null;
 }
 
 export type RuleHost = {
@@ -42,7 +42,15 @@ export function ownPlace(host: { talk: Pick<TalkHost, 'standing'> }, caller: str
 }
 
 export function standingAt(host: { talk: Pick<TalkHost, 'mainCanvasOf'> }, projectId: string, canvasId: string | null): TalkPlace {
-    return { projectId, canvasId, mainCanvasId: canvasId === null ? null : (host.talk.mainCanvasOf(projectId, canvasId)?.id ?? null) };
+    const on = canvasId === null ? null : host.talk.mainCanvasOf(projectId, canvasId);
+
+    if (canvasId === null || on === null) {
+        return { projectId, canvasId, mainCanvas: null };
+    }
+
+    const itself = on.ground !== undefined && isSameCanvas(on.ground, { projectId, viewId: canvasId });
+
+    return { projectId, canvasId, mainCanvas: { id: on.id, itself } };
 }
 
 /*

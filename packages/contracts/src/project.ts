@@ -1326,7 +1326,7 @@ export function isHiddenCanvasView(view: ProjectView): view is ProjectCanvasView
 
 /*
  * The ground of a main canvas: the canvas that holds what a person put on the main canvas itself. It is drawn there and
- * nowhere else, so no list, search or agent that stands off it finds it.
+ * nowhere else, so no list or search finds it. Only a `#` names the terminals and chats on it, since a message may go to them.
  */
 export function isGroundView(view: ProjectView): view is ProjectCanvasView & { mainCanvas: string } {
     return view.kind === 'canvas' && view.mainCanvas !== undefined;

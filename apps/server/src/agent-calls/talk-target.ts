@@ -65,6 +65,8 @@ export async function targetInProject(host: TargetHost, caller: string, projectI
 }
 
 const OPENED_BY = 'once a person points you at it with # in a message, or while agents on this machine may reach all open projects';
+const FROM_MAIN_CANVAS =
+    'from a main canvas itself you message the terminals and chats on it and on its canvases, the agent that started you, an agent you started and any agent that sent you a message';
 const FROM_CANVAS =
     'from a canvas you message the terminals and chats on it, the agent that started you, an agent you started and any agent that sent you a message';
 
@@ -75,7 +77,11 @@ const FROM_CANVAS =
 function unknownTarget(from: TalkPlace, nodeId: string, project: string | undefined, reachesAll: boolean): ToolRefusal {
     const what = `${nodeId} is no terminal or chat ${project === undefined ? '' : `of project ${project} `}you can message`;
 
-    if (from.canvasId !== null && from.mainCanvasId === null) {
+    if (from.mainCanvas?.itself === true) {
+        return new ToolRefusal('unknown-node', `${what}; ${FROM_MAIN_CANVAS}`, LISTS);
+    }
+
+    if (from.canvasId !== null && from.mainCanvas === null) {
         return new ToolRefusal('unknown-node', `${what}; ${FROM_CANVAS}`, LISTS);
     }
 
@@ -91,10 +97,14 @@ function unknownTarget(from: TalkPlace, nodeId: string, project: string | undefi
 /* Why the rule keeps back a message to an agent of the caller's own project or main canvas, naming what would let it through. */
 function outOfTalk(from: TalkPlace, to: TalkPlace, nodeId: string): ToolRefusal {
     if (onOneMainCanvas(from, to)) {
-        return new ToolRefusal('not-on-your-canvas', `${nodeId} is on another canvas of your main canvas; you message it ${OPENED_BY}`, [SETTING_LINE]);
+        const where = to.mainCanvas?.itself === true ? 'on your main canvas itself' : 'on another canvas of your main canvas';
+
+        return new ToolRefusal('not-on-your-canvas', `${nodeId} is ${where}; you message it ${OPENED_BY}`, [SETTING_LINE]);
     }
 
-    return new ToolRefusal('not-on-your-canvas', `${nodeId} is not on your canvas; ${FROM_CANVAS}`, [
+    const reach = from.mainCanvas?.itself === true ? FROM_MAIN_CANVAS : FROM_CANVAS;
+
+    return new ToolRefusal('not-on-your-canvas', `${nodeId} is not on your canvas; ${reach}`, [
         `see\tnode_list view ${from.canvasId}\tlists the nodes of your canvas with their ids`
     ]);
 }
@@ -152,7 +162,7 @@ export async function messageReach(host: TargetHost, caller: string, nodeId: str
         // What has no agent in the caller's own project goes on to the refusal that says so, since a `#` would not help there.
         if (mayMessage(from, to, ties) || (projectId === own && target.kind !== 'agent')) {
             found.push(target);
-        } else if (target.kind === 'agent' && (projectId === own || onOneMainCanvas(from, to))) {
+        } else if (target.kind === 'agent' && ((projectId === own && from.canvasId !== null) || onOneMainCanvas(from, to))) {
             refusal = outOfTalk(from, to, nodeId);
         }
     }

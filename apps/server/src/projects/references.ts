@@ -2,9 +2,11 @@ import {
     artifactOfReference,
     canvasContextSources,
     designOfChat,
+    isAgentKind,
     isCanvasView,
     isDatabaseView,
     isDesignView,
+    isGroundView,
     isUnlistedView,
     nodeChats,
     resolveStoredPath,
@@ -203,19 +205,26 @@ export function artifactReference(
     };
 }
 
-/* What a `#` from another project may point at here: the views a sidebar lists, each with the nodes on it that have something to read. */
+/*
+ * What a `#` from another project may point at here: the views a sidebar lists, each with the nodes on it that have
+ * something to read, and of what stands on a main canvas itself the terminals and chats, which a message may go to.
+ */
 export function referablesOfViews(
     views: readonly ProjectView[],
     folder: string | null
 ): Array<{ id: string; name: string; kind: string; canvas?: { id: string; name: string } }> {
     return views.flatMap((view) => {
-        if (isUnlistedView(view)) {
+        const isGround = isGroundView(view);
+
+        if (isUnlistedView(view) && !isGround) {
             return [];
         }
 
-        const own = resolveReference(views, view.id, folder);
+        const own = isGround ? null : resolveReference(views, view.id, folder);
         const standing = isCanvasView(view) ? view.nodes.filter((node) => node.machine === undefined) : [];
-        const nodes = isCanvasView(view) ? standing.flatMap((node) => nodeReference(view, node.id, folder) ?? []) : [];
+        const nodes = isCanvasView(view)
+            ? standing.flatMap((node) => nodeReference(view, node.id, folder) ?? []).filter(({ kind }) => !isGround || isAgentKind(kind))
+            : [];
         // A reference to a design reads as its chats, but a person picks it by the mark of a design.
         return [...(own === null ? [] : [own]), ...nodes].map(({ id, name, kind, canvas, design }) => ({
             id,

@@ -324,4 +324,16 @@ describe('what another project may point at', () => {
 
         expect(referablesOfViews(views, null).map(({ id, kind }) => ({ id, kind }))).toEqual([{ id: 'design-1', kind: 'design' }]);
     });
+
+    test('of what stands on a main canvas itself only the terminals and chats are named, never the canvas that holds them', () => {
+        const ground: ProjectCanvasView = { ...canvas, id: 'ground', name: 'Main canvas', mainCanvas: 'm' };
+
+        expect(referablesOfViews([ground], null)).toEqual(
+            [
+                { id: 'asker', name: 'Planner', kind: 'chat' },
+                { id: 'earlier', name: 'Auth "rewrite"', kind: 'chat' },
+                { id: 'shell', name: 'dev server', kind: 'terminal' }
+            ].map((item) => ({ ...item, canvas: { id: 'ground', name: 'Main canvas' } }))
+        );
+    });
 });

@@ -1,3 +1,4 @@
+import { mainCanvasUnder } from '@ruimte/contracts';
 import type { MessageSenders } from '../agent-calls/message-senders.ts';
 import type { TalkHost } from '../agent-calls/talk.ts';
 import type { MainCanvasStore } from '../projects/main-canvas-store.ts';
@@ -26,9 +27,6 @@ export function agentTalk({ projects, referencedIds, senders }: AgentTalkDeps): 
         placing: (nodeId) => projects().store.index.projectsPlacing(nodeId),
         wroteTo: (senderId, receiverId) => senders.has(receiverId, senderId),
         pointedAt: (callerId, nodeId) => referencedIds(callerId).includes(nodeId),
-        mainCanvasOf: (projectId, canvasId) =>
-            projects()
-                .mainCanvases.list()
-                .find(({ members }) => members.some((member) => member.projectId === projectId && member.viewId === canvasId)) ?? null
+        mainCanvasOf: (projectId, canvasId) => mainCanvasUnder(projects().mainCanvases.list(), { projectId, viewId: canvasId })
     };
 }

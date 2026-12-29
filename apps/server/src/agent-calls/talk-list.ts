@@ -1,9 +1,9 @@
-import { isCanvasView, nodeChats } from '@ruimte/contracts';
+import { canvasesOn, isCanvasView, isSameCanvas, nodeChats } from '@ruimte/contracts';
 import type { AgentHost } from './host.ts';
 import { mayMessage } from './talk-rule.ts';
 import { messageBlock, standingAt, talkPlace, tiesOf } from './talk.ts';
 
-/* A terminal or chat an agent may message on another canvas of its main canvas: where it is, never what is in it. */
+/* A terminal or chat an agent may message on its main canvas, off its own canvas: where it is, never what is in it. */
 interface MainCanvasAgent {
     id: string;
     kind: 'chat' | 'terminal';
@@ -11,16 +11,21 @@ interface MainCanvasAgent {
     canvas: string;
 }
 
-/* Those agents while the machine lets agents reach all open projects; without that only a person's `#` names one. */
+/*
+ * Those agents: always for one on the main canvas itself, and for one on a canvas there while the machine lets agents
+ * reach all open projects; without that only a person's `#` names one.
+ */
 export async function mainCanvasAgents(host: Pick<AgentHost, 'projects' | 'lineage' | 'reach' | 'talk'>, caller: string): Promise<MainCanvasAgent[]> {
-    const from = host.reach?.enabled() === true ? talkPlace(host, caller) : null;
+    const from = talkPlace(host, caller);
+    const reachesAll = host.reach?.enabled() === true;
 
-    if (from === null || from.canvasId === null) {
+    if (from.canvasId === null || from.mainCanvas === null || (!reachesAll && !from.mainCanvas.itself)) {
         return [];
     }
 
-    const members = host.talk.mainCanvasOf(from.projectId, from.canvasId)?.members ?? [];
-    const others = members.filter((member) => member.projectId !== from.projectId || member.viewId !== from.canvasId);
+    const own = { projectId: from.projectId, viewId: from.canvasId };
+    const mainCanvas = host.talk.mainCanvasOf(own.projectId, own.viewId);
+    const others = mainCanvas === null ? [] : canvasesOn(mainCanvas).filter((canvas) => !isSameCanvas(canvas, own));
 
     if (others.length === 0) {
         return [];
@@ -47,7 +52,7 @@ export async function mainCanvasAgents(host: Pick<AgentHost, 'projects' | 'linea
         ]);
 
         for (const agent of standing) {
-            const ties = tiesOf(host, caller, agent.id, true);
+            const ties = tiesOf(host, caller, agent.id, reachesAll);
 
             if (mayMessage(from, to, ties) && messageBlock(host, agent.id, project, ties) === null) {
                 agents.push({ ...agent, canvas: canvas.name });

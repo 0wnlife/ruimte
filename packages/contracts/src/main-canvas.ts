@@ -67,6 +67,20 @@ export function outlivesMainCanvas(node: Pick<ProjectNode, 'kind' | 'path'>): bo
     return node.kind === 'chat' || (node.kind === 'design' && node.path !== undefined && isDesignPath(node.path));
 }
 
+/* Every canvas whose nodes stand on a main canvas: its members, then the one that holds the nodes of the main canvas itself. */
+export function canvasesOn({ members, ground }: Pick<MainCanvas, 'members' | 'ground'>): MainCanvasGround[] {
+    return ground === undefined ? members : [...members, ground];
+}
+
+export function isSameCanvas(one: MainCanvasGround, other: MainCanvasGround): boolean {
+    return one.projectId === other.projectId && one.viewId === other.viewId;
+}
+
+/* The main canvas the nodes of this canvas stand on, as one of its canvases or on the main canvas itself; null for none. */
+export function mainCanvasUnder(mainCanvases: readonly MainCanvas[], canvas: MainCanvasGround): MainCanvas | null {
+    return mainCanvases.find((mainCanvas) => canvasesOn(mainCanvas).some((other) => isSameCanvas(other, canvas))) ?? null;
+}
+
 export const MAIN_CANVAS_REQUEST_SCHEMAS = {
     'canvas.mainCanvases': { payload: EmptySchema, result: MainCanvasListSchema },
     // Answers every main canvas as it stands after the save.

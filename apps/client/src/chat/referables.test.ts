@@ -220,14 +220,28 @@ describe('what a # reaches beyond the canvas of its chat', () => {
         referablesElsewhere(reached, standing).flatMap(({ items }) => items.map(({ id }) => id));
 
     test('is everything the machine names for a loose chat, Chats included', () => {
-        expect(offered({ loose: true, members: [], reachesAll: false })).toEqual(['chat-api', 'chat-c', 'note-c', 'design-c', 'chat-loose']);
+        expect(offered({ loose: true, canvases: [], reachesAll: false })).toEqual(['chat-api', 'chat-c', 'note-c', 'design-c', 'chat-loose']);
     });
 
     test('is for a chat on a canvas the agents on its main canvas, and what it may read while agents reach all open projects', () => {
-        const members = [{ projectId: 'api', viewId: 'c', x: 0, y: 0 }];
+        const canvases = [{ projectId: 'api', viewId: 'c' }];
 
-        expect(offered({ loose: false, members: [], reachesAll: false })).toEqual([]);
-        expect(offered({ loose: false, members, reachesAll: false })).toEqual(['chat-c', 'design-c']);
-        expect(offered({ loose: false, members, reachesAll: true })).toEqual(['chat-api', 'chat-c', 'note-c', 'design-c']);
+        expect(offered({ loose: false, canvases: [], reachesAll: false })).toEqual([]);
+        expect(offered({ loose: false, canvases, reachesAll: false })).toEqual(['chat-c', 'design-c']);
+        expect(offered({ loose: false, canvases, reachesAll: true })).toEqual(['chat-api', 'chat-c', 'note-c', 'design-c']);
+    });
+
+    const ground = { ...board('ground', [node('chat-itself', 'chat', 'Lead'), node('note-itself', 'note', 'Goals')]), mainCanvas: 'm' } as ProjectView;
+    const loose = { kind: 'chat', id: 'loose', name: 'Loose', node: {} } as unknown as ProjectView;
+
+    test('is for a chat on the main canvas itself what stands beside it there', () => {
+        expect(projectReferables([ground, loose], nodesOf, () => [], 'chat-itself').map(({ id, group }) => [id, group])).toEqual([
+            ['note-itself', 'canvas'],
+            ['loose', 'views']
+        ]);
+    });
+
+    test('is of a main canvas itself the terminals and chats alone, for a chat in Chats', () => {
+        expect(projectReferables([ground, loose], nodesOf, () => [], 'loose').map(({ id }) => id)).toEqual(['chat-itself']);
     });
 });

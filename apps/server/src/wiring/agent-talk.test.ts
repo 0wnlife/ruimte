@@ -1,12 +1,13 @@
 import { afterEach, beforeEach, expect, test } from 'bun:test';
-import { mkdir } from 'node:fs/promises';
+import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { ManualClock } from '@adecore/agents/testing';
-import type { ProjectContent } from '@ruimte/contracts';
+import type { ProjectCanvasView, ProjectContent } from '@ruimte/contracts';
+import { ensureScratchProject } from '../chat/scratch-project.ts';
 import { chatNode } from '../testing/canvas-content.ts';
 import { bootTestDaemon, invokeTool, itemsOf, releasedProject, stopAll, type TestDaemon } from '../testing/test-daemon.ts';
 
-function board(id: string, chat: string, title: string): ProjectContent['views'][number] {
+function board(id: string, chat: string, title: string): ProjectCanvasView {
     return { kind: 'canvas', id, name: id, nodes: [chatNode(chat, title, 0)], texts: [], edges: [], layouts: [] };
 }
 
@@ -92,8 +93,8 @@ async function closedWithOpenCopy(checkout: ProjectContent): Promise<string> {
     return summary.projectId;
 }
 
-function onMainCanvas(daemon: TestDaemon, canvases: Array<{ projectId: string; viewId: string }>): void {
-    daemon.bundles.projects.mainCanvases.save([
+function onMainCanvas(daemon: TestDaemon, canvases: Array<{ projectId: string; viewId: string }>): Promise<unknown> {
+    return daemon.bundles.projects.mainCanvases.save([
         { id: 'm', baseRev: null, content: { members: canvases.map((canvas, i) => ({ ...canvas, x: i * 900, y: 0 })) } }
     ]);
 }
@@ -102,7 +103,7 @@ test('a # to a chat two checkouts hold opens the open one, though the closed one
     const copyId = await closedWithOpenCopy({ name: 'api', color: '#654321', views: [board('work', 'chat-work', 'Builder')] });
     const daemon = await boot();
     expect(place.store.index.projectsPlacing('chat-work')).toEqual([otherId, copyId]);
-    onMainCanvas(daemon, [
+    await onMainCanvas(daemon, [
         { projectId: place.projectId, viewId: 'left' },
         { projectId: copyId, viewId: 'work' }
     ]);
@@ -119,7 +120,7 @@ test('a chat two checkouts hold sends from the open one, though the closed one i
     });
     const daemon = await boot();
     expect(place.store.index.locate('chat-work')?.projectId).toBe(otherId);
-    onMainCanvas(daemon, [
+    await onMainCanvas(daemon, [
         { projectId: copyId, viewId: 'work' },
         { projectId: copyId, viewId: 'review' },
         { projectId: place.projectId, viewId: 'left' }
@@ -142,21 +143,36 @@ test('a chat on a canvas keeps a # to another project only where it opens someth
 
 test('a # opens a message to the other canvas of a main canvas, and to none outside it', async () => {
     const daemon = await boot();
-    daemon.bundles.projects.mainCanvases.save([
-        {
-            id: 'm',
-            baseRev: null,
-            content: {
-                members: ['left', 'right'].map((viewId) => ({ projectId: place.projectId, viewId, x: 0, y: 0 }))
-            }
-        }
-    ]);
+    await onMainCanvas(
+        daemon,
+        ['left', 'right'].map((viewId) => ({ projectId: place.projectId, viewId }))
+    );
     await pointedAt(daemon, 'chat-left', 'chat-right');
     await pointedAt(daemon, 'chat-left', 'chat-apart');
 
     expect((await invokeTool(daemon, 'chat-left', 'notify', { id: 'chat-right', text: 'hi' }))[0]).toStartWith('notified\tchat-right\t');
     expect((await invokeTool(daemon, 'chat-left', 'notify', { id: 'chat-apart', text: 'hi' }))[0]).toStartWith('refused\tnot-on-your-canvas\t');
     expect((await invokeTool(daemon, 'chat-right', 'notify', { id: 'chat-left', text: 'yes' }))[0]).toStartWith('notified\tchat-left\t');
+});
+
+test('a chat on the main canvas itself messages the chats on its canvases, which answer, and one there needs a # to start', async () => {
+    const { projectId } = await ensureScratchProject(place.store, async () => false);
+    const ground = { ...board('ground', 'chat-itself', 'Lead'), mainCanvas: 'm' };
+    await place.store.mutate(projectId, (content) => ({ content: { ...content, views: [...content.views, ground] }, result: null }));
+    // As the machine kept it: `makeGround` asks git where Chats lies, which no unit test does.
+    const members = ['left', 'right'].map((viewId) => ({ projectId: place.projectId, viewId, x: 0, y: 0 }));
+    await writeFile(
+        join(place.home, 'main-canvases.json'),
+        JSON.stringify({ mainCanvases: [{ id: 'm', rev: 1, members, ground: { projectId, viewId: 'ground' } }] })
+    );
+    const daemon = await boot();
+
+    expect((await invokeTool(daemon, 'chat-itself', 'notify', { id: 'chat-left', text: 'hi' }))[0]).toStartWith('notified\tchat-left\t');
+    expect((await invokeTool(daemon, 'chat-left', 'notify', { id: 'chat-itself', text: 'yes' }))[0]).toStartWith('notified\tchat-itself\t');
+    expect((await invokeTool(daemon, 'chat-itself', 'notify', { id: 'chat-apart', text: 'hi' }))[0]).toStartWith('refused\tunknown-node\t');
+    expect((await invokeTool(daemon, 'chat-right', 'notify', { id: 'chat-itself', text: 'hi' }))[0]).toStartWith('refused\tnot-on-your-canvas\t');
+    expect(await pointedAt(daemon, 'chat-right', 'chat-itself')).toBe(true);
+    expect((await invokeTool(daemon, 'chat-right', 'notify', { id: 'chat-itself', text: 'hi' }))[0]).toStartWith('notified\tchat-itself\t');
 });
 
 test('what a # may point at elsewhere is every view while agents reach all open projects, else the terminals and chats', async () => {
