@@ -109,6 +109,17 @@ const FRONT_READERS = new Set([
 // What hands its callback on to a later moment, by the name it is called with.
 const LATER = new Set(['then', 'catch', 'finally', 'setTimeout', 'setInterval', 'queueMicrotask', 'requestAnimationFrame']);
 
+// Where a place is worked out from the front, for a caller that says which one it means; `perform` without one is watched by its name.
+const WORKS_OUT_A_PLACE = new Set(['apps/client/src/state/places.ts', 'apps/client/src/action-port/perform.ts']);
+
+// What is about the project in front at that very moment, whenever it is asked: whether something is still in view.
+const ASKS_ABOUT_NOW = new Set([
+    'apps/client/src/launches/actions.ts#target',
+    'apps/client/src/launches/actions.ts#bringForward',
+    'apps/client/src/main-canvas/camera.ts#focusedPlane',
+    'apps/client/src/extensions/activation.ts#wantsLoading'
+]);
+
 // Voice follows the project in front on purpose, for as long as a session runs.
 const FOLLOWS_FRONT = new Set(['apps/client/src/voice/controller.ts']);
 
@@ -148,23 +159,156 @@ interface FrontRead {
     name: string;
 }
 
+const FUNCTIONS = ['ArrowFunctionExpression', 'FunctionExpression', 'FunctionDeclaration'];
+
+/* The names a module imports, as it calls them, with the module each comes from and its name there. */
+function importsOf(program: SyntaxNode): Array<{ local: string; imported: string; from: string }> {
+    return (program.body as SyntaxNode[])
+        .filter((statement) => statement.type === 'ImportDeclaration')
+        .flatMap((statement) =>
+            (statement.specifiers as SyntaxNode[])
+                .filter((specifier) => specifier.type === 'ImportSpecifier')
+                .map((specifier) => ({
+                    local: (specifier.local as unknown as { name: string }).name,
+                    imported: (specifier.imported as unknown as { name: string }).name,
+                    from: (statement.source as unknown as { value: string }).value
+                }))
+        );
+}
+
+/*
+ * Every place that falls back to the project in front when its caller named none: a default of a parameter, or what
+ * stands behind `??`. Such a helper hides from its callers that they are asking, and one that calls it late goes wrong
+ * without a word, so it asks for the place and the compiler names whoever has none.
+ */
+export function frontFallbacks(path: string, text: string): FrontRead[] {
+    const program = parseSync(path, text).program as unknown as SyntaxNode;
+    const readers = new Set(
+        importsOf(program)
+            .filter(({ imported }) => FRONT_READERS.has(imported))
+            .map(({ local }) => local)
+    );
+    const found: FrontRead[] = [];
+    const visit = (node: SyntaxNode): void => {
+        const fallback = node.type === 'AssignmentPattern' || (node.type === 'LogicalExpression' && node.operator === '??') ? (node.right as SyntaxNode) : null;
+
+        if (fallback?.type === 'CallExpression' && readers.has(calledName(fallback) ?? '')) {
+            found.push({ line: text.slice(0, fallback.start).split('\n').length, name: calledName(fallback)! });
+        }
+        childrenOf(node).forEach(visit);
+    };
+
+    if (readers.size > 0) {
+        visit(program);
+    }
+
+    return found;
+}
+
+function takesPlace(parameter: SyntaxNode): boolean {
+    return (parameter.type === 'TSTypeReference' && (parameter.typeName as SyntaxNode).name === 'WorkspaceStores') || childrenOf(parameter).some(takesPlace);
+}
+
+/* The file an import names, as the client writes them: from its source root or relative. */
+function moduleOf(path: string, from: string, known: ReadonlySet<string>): string | null {
+    const base = from.startsWith('@/') ? `apps/client/src/${from.slice(2)}` : from.startsWith('.') ? join(path, '..', from).replaceAll('\\', '/') : null;
+
+    return base === null ? null : ([`${base}.ts`, `${base}.tsx`, `${base}/index.ts`, base].find((candidate) => known.has(candidate)) ?? null);
+}
+
+/*
+ * Every function at the top of a module that asks for the project in front the moment it is called, itself or through
+ * another such function, as `path#name`. A call of one after a wait reads as late as asking there would.
+ */
+export function frontFunctions(sources: Array<{ path: string; text: string }>): Set<string> {
+    const known = new Set(sources.map(({ path }) => path));
+    const calls = new Map<string, Set<string>>();
+    const readers = new Set<string>();
+
+    for (const { path, text } of sources.filter((source) => !WORKS_OUT_A_PLACE.has(source.path))) {
+        const program = parseSync(path, text).program as unknown as SyntaxNode;
+        const imports = importsOf(program);
+        const meant = new Map(imports.map(({ local, imported, from }) => [local, { imported, module: moduleOf(path, from, known) }]));
+
+        for (const statement of program.body as SyntaxNode[]) {
+            const declared = statement.type === 'ExportNamedDeclaration' ? statement.declaration : statement;
+
+            if (!isSyntaxNode(declared) || declared.type !== 'FunctionDeclaration') {
+                continue;
+            }
+
+            const name = (declared.id as unknown as { name: string }).name;
+
+            // A hook and a component ask while they draw, which is what they are for. One that takes a place has it named by whoever calls.
+            if (/^(use)?[A-Z]/.test(name) || ASKS_ABOUT_NOW.has(`${path}#${name}`) || (declared.params as SyntaxNode[]).some(takesPlace)) {
+                continue;
+            }
+
+            const called = new Set<string>();
+            const visit = (node: SyntaxNode): void => {
+                if (FUNCTIONS.includes(node.type)) {
+                    return;
+                }
+
+                const callee = node.type === 'CallExpression' ? (node.callee as SyntaxNode) : null;
+                const read = node.type === 'MemberExpression' ? (node.object as SyntaxNode) : callee;
+
+                if (read?.type === 'Identifier') {
+                    const local = read.name as string;
+                    const source = meant.get(local);
+
+                    if (
+                        source !== undefined &&
+                        (FRONT_READERS.has(source.imported) || (source.imported === 'perform' && (node.arguments as SyntaxNode[]).length < 3))
+                    ) {
+                        readers.add(`${path}#${name}`);
+                    }
+                    called.add(source === undefined ? `${path}#${local}` : `${source.module}#${source.imported}`);
+                }
+                childrenOf(node).forEach(visit);
+            };
+
+            visit(declared.body as SyntaxNode);
+            calls.set(`${path}#${name}`, called);
+        }
+    }
+
+    for (let size = -1; size !== readers.size;) {
+        size = readers.size;
+        for (const [name, called] of calls) {
+            if (!readers.has(name) && !called.isDisjointFrom(readers)) {
+                readers.add(name);
+            }
+        }
+    }
+
+    return readers;
+}
+
 /*
  * Every place that asks which project is in front after an await, in a timer or in a callback of a promise. A person may
  * have gone to a canvas of another project by then, so the work takes its place once at its start and hands that on:
  * `perform` with a `place`, everything else through `state/places.ts`. A toast, a dialog and a watcher are not seen here.
  */
-export function lateFrontReads(path: string, text: string): FrontRead[] {
+export function lateFrontReads(path: string, text: string, isFrontFunction: (from: string | null, name: string) => boolean = () => false): FrontRead[] {
     const program = parseSync(path, text).program as unknown as SyntaxNode;
     const watched = new Set<string>();
     const found: FrontRead[] = [];
     const lineOf = (start: number): number => text.slice(0, start).split('\n').length;
 
+    for (const { local, imported, from } of importsOf(program)) {
+        if (imported === 'perform' || FRONT_READERS.has(imported) || isFrontFunction(from, imported)) {
+            watched.add(local);
+        }
+    }
     for (const statement of program.body as SyntaxNode[]) {
-        for (const specifier of statement.type === 'ImportDeclaration' ? (statement.specifiers as SyntaxNode[]) : []) {
-            const imported = specifier.type === 'ImportSpecifier' ? (specifier.imported as { name: string }).name : null;
+        const declared = statement.type === 'ExportNamedDeclaration' ? statement.declaration : statement;
 
-            if (imported !== null && (imported === 'perform' || FRONT_READERS.has(imported))) {
-                watched.add((specifier.local as unknown as { name: string }).name);
+        if (isSyntaxNode(declared) && declared.type === 'FunctionDeclaration') {
+            const { name } = declared.id as unknown as { name: string };
+
+            if (isFrontFunction(null, name)) {
+                watched.add(name);
             }
         }
     }
@@ -175,8 +319,11 @@ export function lateFrontReads(path: string, text: string): FrontRead[] {
             return late;
         }
 
-        if (['ArrowFunctionExpression', 'FunctionExpression', 'FunctionDeclaration'].includes(node.type)) {
-            visitAll(childrenOf(node), late);
+        if (FUNCTIONS.includes(node.type)) {
+            visitAll(
+                childrenOf(node).filter((child) => child !== node.id),
+                late
+            );
 
             return late;
         }
@@ -247,14 +394,14 @@ export function lateFrontReads(path: string, text: string): FrontRead[] {
 
 /* An await of this function itself, not of one written inside it. */
 function hasAwait(node: SyntaxNode): boolean {
-    return (
-        node.type === 'AwaitExpression' ||
-        (!['ArrowFunctionExpression', 'FunctionExpression', 'FunctionDeclaration'].includes(node.type) && childrenOf(node).some(hasAwait))
-    );
+    return node.type === 'AwaitExpression' || (!FUNCTIONS.includes(node.type) && childrenOf(node).some(hasAwait));
 }
 
 /* The design rules of ADE CORE that hold for the client, and then Ruimte's own, one line per problem. */
 export function clientProblems(sources: Array<{ path: string; text: string }>): string[] {
+    const known = new Set(sources.map(({ path }) => path));
+    const front = frontFunctions(sources);
+
     return [
         ...designProblemsIn(sources, DESIGN_OPTIONS).map(({ rule, location }) => `${location}: ${rule}`),
         ...sources.flatMap(({ path, text }) =>
@@ -263,8 +410,15 @@ export function clientProblems(sources: Array<{ path: string; text: string }>): 
         ...sources
             .filter(({ path }) => !FOLLOWS_FRONT.has(path))
             .flatMap(({ path, text }) =>
-                lateFrontReads(path, text).map(
+                lateFrontReads(path, text, (from, name) => front.has(`${from === null ? path : moduleOf(path, from, known)}#${name}`)).map(
                     ({ line, name }) => `${path}:${line}: ${name} means the project in front by then; take the place before the wait and use that one`
+                )
+            ),
+        ...sources
+            .filter(({ path }) => !WORKS_OUT_A_PLACE.has(path))
+            .flatMap(({ path, text }) =>
+                frontFallbacks(path, text).map(
+                    ({ line, name }) => `${path}:${line}: ${name} as a fallback hides that a caller named no place; ask for the place instead`
                 )
             )
     ];

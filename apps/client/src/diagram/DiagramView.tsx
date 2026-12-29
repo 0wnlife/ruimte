@@ -15,6 +15,7 @@ import { Swatches } from '@/drawing/DrawingDock';
 import { useViewportSize } from '@/drawing/use-viewport-size';
 import { askAgentAboutDiagram } from '@/project/views';
 import { useDiagram, useDiagramStore } from '@/state/diagram';
+import { usePressPlace } from '@/state/places';
 import { useProject } from '@/state/project';
 import { useWheelCamera } from '@/surface/canvas/use-wheel-camera';
 import { useFileToolbarSlot } from '@/surface/panels/file-toolbar-slot';
@@ -154,6 +155,7 @@ function NodeMenuPopup({ id, onRename }: { id: string; onRename: () => void }) {
  */
 function EmptyDiagram({ viewId }: { viewId: string }) {
     const { t } = useTranslation('drawing');
+    const placeOfPress = usePressPlace();
     return (
         <div className="pointer-events-none absolute inset-0 grid place-items-center px-6 pt-6 pb-20">
             <div data-diagram-chrome className="pointer-events-auto">
@@ -161,7 +163,7 @@ function EmptyDiagram({ viewId }: { viewId: string }) {
                     scene={<EmptyDiagramScene />}
                     title={t('diagram.empty.title')}
                     action={
-                        <Button size="sm" variant="secondary" onClick={() => askAgentAboutDiagram(viewId)}>
+                        <Button size="sm" variant="secondary" onClick={() => askAgentAboutDiagram(viewId, placeOfPress())}>
                             <Icon icon={Bot} size={14} /> {t('diagram.empty.agent')}
                         </Button>
                     }

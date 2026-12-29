@@ -5,7 +5,7 @@ import { measureScene, sceneFacts, type MeasureVariant } from '@/measure/scene';
 import { separatorFor } from '@/paths/machine-path';
 import { openFolderOn } from '@/project/open';
 import { currentEndpointId } from '@/state/current-endpoint';
-import { useDocument } from '@/state/document';
+import { defaultDocumentStore } from '@/state/document';
 import { placeOf } from '@/state/places';
 import { serverInfoOf } from '@/state/server';
 import { useToasts } from '@/state/toasts';
@@ -24,12 +24,12 @@ function failed(error: unknown): void {
 function arrangeOnceThere(grid: string[][]): void {
     const wanted = grid.flat();
     const arrange = (): boolean => {
-        const state = useDocument.getState();
+        const state = defaultDocumentStore.getState();
         if (!wanted.every((id) => state.views.some((view) => view.id === id))) {
             return false;
         }
         state.setActiveView(grid[0]![0]!);
-        const document = useDocument.getState();
+        const document = defaultDocumentStore.getState();
         if (document.layout?.focus) {
             document.closeOtherCells(document.layout.focus);
         }
@@ -44,7 +44,7 @@ function arrangeOnceThere(grid: string[][]): void {
     if (arrange()) {
         return;
     }
-    const stop = useDocument.subscribe(() => {
+    const stop = defaultDocumentStore.subscribe(() => {
         if (arrange()) {
             stop();
         }

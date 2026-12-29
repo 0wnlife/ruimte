@@ -20,6 +20,7 @@
         "held_one": "Nog open op een ander apparaat, dus er stopt niets. Het sluit alleen hier.",
         "held_other": "Nog open op {{count}} andere apparaten, dus er stopt niets. Het sluit alleen hier."
     },
+    "openElsewhere": "“{{project}}” is open in een ander venster. Open dit daar.",
     "showView": {
         "someone": "Een agent",
         "alreadyThere": "{{agent}} wees {{view}} aan, die je al zag",

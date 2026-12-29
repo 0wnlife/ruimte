@@ -1,4 +1,5 @@
 import { afterAll, beforeEach, describe, expect, spyOn, test } from 'bun:test';
+import { defaultWorkspaceStores } from '@/state/workspace';
 import { tabsOfCells } from '../../testing/document-layout';
 import { canvasOf, projectSummary } from '../../testing/project-fixtures';
 import { useDocument } from './document.ts';
@@ -48,9 +49,9 @@ describe('closing the tabs of a host', () => {
         useDocument
             .getState()
             .load({ version: 3, rev: 1, name: 'p', color: '#000', views: [canvasOf('a'), canvasOf('b'), canvasOf('c')] }, { activeViewId: 'a', views: {} });
-        useFiles.getState().open('/p/a.ts', 5);
+        useFiles.getState().open(defaultWorkspaceStores, '/p/a.ts', 5);
         useDocument.getState().showView('b', { newTab: true });
-        useFiles.getState().open('/p/b.ts', 5);
+        useFiles.getState().open(defaultWorkspaceStores, '/p/b.ts', 5);
     });
 
     test('takes the views of the project along with the files, and leaves them in the project', async () => {

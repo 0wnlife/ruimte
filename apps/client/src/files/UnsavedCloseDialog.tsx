@@ -4,6 +4,7 @@ import { useTranslation } from 'react-i18next';
 import { DraftBar } from '@/files/DraftBar';
 import { currentEndpointId } from '@/state/current-endpoint';
 import { useFiles } from '@/state/files';
+import { ProjectStoresContext } from '@/state/front';
 import { useSettings } from '@/state/settings';
 import { closeWithoutSaving, dismissClose as close, retryClose, useUnsavedClose } from '@/state/unsaved-close';
 
@@ -25,12 +26,14 @@ export function UnsavedCloseDialog() {
                 <Dialog.Title>{t('file.unsaved.failedTitle')}</Dialog.Title>
                 <Dialog.Text className="mt-1">{t('file.unsaved.description', { count: pending?.paths.length ?? 1 })}</Dialog.Text>
                 <ScrollArea className="my-4 max-h-80" viewportClassName="flex flex-col gap-3">
-                    {pending?.paths.map((path) => (
-                        <div key={path} className="overflow-hidden rounded-md border border-border">
-                            <p className="px-3 py-2 text-xs break-all text-text">{path}</p>
-                            <DraftBar endpointId={pending.endpointId} path={path} onReviewed={close} />
-                        </div>
-                    ))}
+                    <ProjectStoresContext value={pending?.place ?? null}>
+                        {pending?.paths.map((path) => (
+                            <div key={path} className="overflow-hidden rounded-md border border-border">
+                                <p className="px-3 py-2 text-xs break-all text-text">{path}</p>
+                                <DraftBar endpointId={pending.endpointId} path={path} onReviewed={close} />
+                            </div>
+                        ))}
+                    </ProjectStoresContext>
                 </ScrollArea>
                 <div className="flex flex-wrap justify-end gap-2">
                     <Button
@@ -40,7 +43,7 @@ export function UnsavedCloseDialog() {
                             if (pending !== null) {
                                 const path = pending.paths[0];
                                 if (path !== undefined && pending.endpointId === currentEndpointId()) {
-                                    useFiles.getState().open(path, useSettings.getState().filesTabLimit);
+                                    useFiles.getState().open(pending.place, path, useSettings.getState().filesTabLimit);
                                 }
                             }
                             close();

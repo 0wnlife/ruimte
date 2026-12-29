@@ -560,7 +560,7 @@ export function FilesPanel() {
         if (!root || !treePath || isDirectoryPath(treePath)) {
             return;
         }
-        useFiles.getState().open(absoluteOf(root, treePath), tabLimit, undefined, undefined, { focus: false });
+        useFiles.getState().open(placeInFront(), absoluteOf(root, treePath), tabLimit, undefined, undefined, { focus: false });
     };
 
     /* Space shows the focused file in Quick Look and hides it again; Escape hides it too. A folder has none. */
@@ -635,6 +635,7 @@ export function FilesPanel() {
             return;
         }
         submittingRef.current = true;
+        const place = placeInFront();
         const { kind, parent } = creation;
         const parentPath = absoluteOf(root, parent);
         const path = newEntryPathOf(parentPath, entryName, kind);
@@ -654,7 +655,7 @@ export function FilesPanel() {
         // The machine's change report settles for a moment; asking its listing now keeps the new row from blinking out and back.
         void load(parentPath);
         if (kind === 'file') {
-            useFiles.getState().open(path, tabLimit);
+            useFiles.getState().open(place, path, tabLimit);
             useFiles.getState().requestCaret(path);
         }
     };
@@ -760,9 +761,13 @@ export function FilesPanel() {
             const staged = changedFile.state === 'staged';
             // A worktree's own changes are measured against the branch it was made from, as the git panel measures them.
             const base = worktree === null ? undefined : worktreeBase(worktree);
-            useFiles
-                .getState()
-                .open(file, tabLimit, { kind: 'diff', cwd: changedFile.cwd, scope: useGit.getState().scope, staged, ...(base === undefined ? {} : { base }) });
+            useFiles.getState().open(placeInFront(), file, tabLimit, {
+                kind: 'diff',
+                cwd: changedFile.cwd,
+                scope: useGit.getState().scope,
+                staged,
+                ...(base === undefined ? {} : { base })
+            });
         }
     };
 

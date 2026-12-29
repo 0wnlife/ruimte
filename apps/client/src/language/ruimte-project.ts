@@ -16,7 +16,7 @@ import { useTemplateRequest } from '@/language/template-request';
 import { useSettings } from '@/state/settings';
 import { useToasts } from '@/state/toasts';
 import { useUi } from '@/state/ui';
-import { openFileLink } from '@/surface/panels/file-links';
+import { openProjectFile } from '@/surface/panels/file-links';
 import { currentEditorKeymap } from '@/surface/shortcut-overrides';
 import type { Transport } from '@/transport-api/transport';
 import { fireAndForget } from '@/transport-api/transport';
@@ -47,7 +47,7 @@ export class RuimteProject {
         projectId: string,
         folder: string,
         files: DraftProjectFiles,
-        openFile: (folder: string, path: string, line: number) => void = (root, path, line) => void openFileLink(root, { path, line, directory: false })
+        openFile: (folder: string, path: string, line: number) => void = (root, path, line) => openProjectFile(projectId, root, path, line)
     ) {
         const panelBodyHeight = readPanelHeight();
         const templates = new TemplateRegistry();

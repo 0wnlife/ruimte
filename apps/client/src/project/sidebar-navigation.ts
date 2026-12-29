@@ -3,7 +3,7 @@ import { isDrawnChatView } from '@ruimte/contracts';
 import i18next from 'i18next';
 import { ignoreRefusal, perform } from '@/action-port/perform';
 import { revealNode, showInPlace, showView } from '@/project/views';
-import { useDocument, viewOfNode } from '@/state/document';
+import { viewOfNode } from '@/state/document';
 import { showDrawnChat } from '@/state/drawn-chat-shows';
 import { endpointKey } from '@/state/keys';
 import { placeOf } from '@/state/places';
@@ -11,7 +11,7 @@ import { useProject } from '@/state/project';
 import { showRoutineRun } from '@/state/routines-stage';
 import { useToasts } from '@/state/toasts';
 import { useUi } from '@/state/ui';
-import { nodesOfView } from '@/state/view-nodes';
+import { nodesOfViewIn } from '@/state/view-nodes';
 import { sidebarNavigator, type SidebarTarget } from '@/surface/sidebar-target';
 import { sidebarProjectKey, useSidebarProjects } from './sidebar-projects';
 
@@ -25,11 +25,7 @@ function currentProject(): { endpointId: string | null; projectId: string | null
 
 /* True once this window shows the project, which it may not when the project went to another window. */
 export async function showSidebarProject(endpointId: string, projectId: string): Promise<boolean> {
-    if ((await openProject(endpointId, projectId)) !== 'done') {
-        return false;
-    }
-    const current = currentProject();
-    return current.endpointId === endpointId && current.projectId === projectId;
+    return (await openProject(endpointId, projectId)) === 'done' && placeOf(projectId, endpointId) !== null;
 }
 
 /* Puts the conversation at the end of a trail of sub-agents in front in its chat, or with an empty one the chat's own. */
@@ -61,9 +57,10 @@ export const openSidebarTarget = sidebarNavigator({
             return;
         }
 
-        const view = useDocument.getState().views.find((view) => view.id === target.viewId);
+        const place = placeOf(target.projectId, target.endpointId);
+        const view = place?.document.getState().views.find((view) => view.id === target.viewId);
         // A later chat of a design is found where its design is.
-        const found = view && (!target.nodeId || viewOfNode([view], nodesOfView, target.nodeId) !== null);
+        const found = place && view && (!target.nodeId || viewOfNode([view], nodesOfViewIn(place), target.nodeId) !== null);
         if (!found) {
             useToasts.getState().show({ kind: 'error', title: i18next.t('shell:sidebar.targetGone') });
             return;
@@ -73,9 +70,9 @@ export const openSidebarTarget = sidebarNavigator({
         }
         // A canvas picked by itself opens by itself; what is on it is found where it stands.
         if (target.nodeId || target.subagent) {
-            showInPlace(target.viewId);
+            showInPlace(target.viewId, place);
         } else {
-            showView(target.viewId);
+            showView(target.viewId, {}, place);
         }
         if (target.subagent) {
             showInChat(target.endpointId, target.viewId, [target.subagent]);
@@ -85,7 +82,7 @@ export const openSidebarTarget = sidebarNavigator({
             const expanded = useUi.getState().sidebarExpanded ?? [];
             useUi.getState().setSidebarExpanded([...new Set([...expanded, target.viewId])]);
             if (view.kind === 'canvas' || view.kind === 'design') {
-                revealNode(target.nodeId);
+                revealNode(target.nodeId, place);
             }
         }
     }

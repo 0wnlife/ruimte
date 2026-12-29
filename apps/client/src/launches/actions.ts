@@ -19,6 +19,7 @@ import { revealNode } from '@/project/views';
 import { hasActiveCanvas, shownViewIds, useDocument } from '@/state/document';
 import { endpointKey } from '@/state/keys';
 import { launchApprovalPromptId } from '@/state/launch-approvals';
+import { placeInFront } from '@/state/places';
 import { placeOf, placesOnPage, workInProject } from '@/state/places';
 import { useProject, type ProjectState } from '@/state/project';
 import { toastFailure, useToasts } from '@/state/toasts';
@@ -378,12 +379,13 @@ export function openLaunchAddress(url: string): void {
         return;
     }
 
-    void (hasActiveCanvas(useDocument.getState()) ? createNodeAction('browser', { url }) : createViewAction('browser', { url }));
+    const place = placeInFront();
+    void (hasActiveCanvas(place.document.getState()) ? createNodeAction('browser', { url }, place) : createViewAction('browser', { url }, place));
 }
 
 /* The device a launch runs on: the node or view that already shows it, else a new device view. */
 export function showLaunchDevice(device: DeviceInfo): void {
     if (!revealShowing((item) => item.kind === 'device' && item.device !== undefined && deviceMatches(device, item.device))) {
-        void createViewAction('device', { device: deviceReferenceOf(device) });
+        void createViewAction('device', { device: deviceReferenceOf(device) }, placeInFront());
     }
 }

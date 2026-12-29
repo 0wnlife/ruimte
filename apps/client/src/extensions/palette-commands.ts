@@ -6,6 +6,7 @@ import { useSlotOutlines } from '@/extensions/slot-outlines';
 import { baseContext, nodeInfoOf, resolveSlot } from '@/extensions/slots';
 import { focusedCanvas } from '@/state/canvas';
 import type { Contributions } from '@/state/extension-registry';
+import { placeInFront } from '@/state/places';
 
 export type ExtensionRows = Pick<Contributions, 'commands' | 'slotEntries'>;
 
@@ -20,7 +21,7 @@ export function extensionCommands({ commands, slotEntries }: ExtensionRows): Com
               }
           ]
         : [];
-    const context = { ...baseContext(), nodes: focusedCanvas().getState().selection.map(nodeInfoOf) };
+    const context = { ...baseContext(placeInFront()), nodes: focusedCanvas().getState().selection.map(nodeInfoOf) };
 
     return [
         ...outlines,

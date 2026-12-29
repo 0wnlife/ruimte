@@ -6,7 +6,7 @@ import type { CanvasState } from '@/state/canvas';
 import { shownViewIds } from '@/state/document';
 import { bringToFront, frontStores, guestStores, ProjectStoresContext, subscribeGuests } from '@/state/front';
 import { nodesOfViewIn } from '@/state/view-nodes';
-import { defaultWorkspaceStores, storesInFront } from '@/state/workspace';
+import { defaultWorkspaceStores, storesInFront, useProjectStores } from '@/state/workspace';
 import { CellViewContext, type WorkspaceStores } from '@/state/workspace-stores';
 
 /*
@@ -25,6 +25,16 @@ export function placeInFront(): WorkspaceStores {
 /* The same set for one a component was given, which outside a canvas follows the front. */
 export function settledPlace(stores: WorkspaceStores): WorkspaceStores {
     return stores === storesInFront ? placeInFront() : stores;
+}
+
+/*
+ * What a press on a component is about, asked as it happens: the project of the cell it is drawn in, and outside one the
+ * project in front.
+ */
+export function usePressPlace(): () => WorkspaceStores {
+    const stores = useProjectStores();
+
+    return () => settledPlace(stores);
 }
 
 /* The grid, the auxiliary windows and the files a person has open are of the window's own project alone. */
@@ -74,8 +84,8 @@ export function placeOf(projectId: string, endpointId?: string): WorkspaceStores
  * What a cell of this page is called. Two projects may each have a canvas `main`, so a guest's carries its project; the
  * window's own goes by the view alone, as everything that knows no other project looks it up.
  */
-export function cellIdOf(viewId: string, stores: WorkspaceStores | null = frontStores()): string {
-    return stores === null || stores === defaultWorkspaceStores ? viewId : `${projectIdIn(stores) ?? ''}/${viewId}`;
+export function cellIdOf(viewId: string, stores: WorkspaceStores): string {
+    return isWindowPlace(stores) ? viewId : `${projectIdIn(stores) ?? ''}/${viewId}`;
 }
 
 /* The cell a component is drawn in; null outside one. */
@@ -83,7 +93,7 @@ export function useCellId(): string | null {
     const viewId = useContext(CellViewContext);
     const stores = useContext(ProjectStoresContext);
 
-    return viewId === null ? null : cellIdOf(viewId, stores ?? frontStores());
+    return viewId === null ? null : cellIdOf(viewId, stores ?? placeInFront());
 }
 
 /*

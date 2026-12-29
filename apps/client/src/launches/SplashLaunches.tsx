@@ -9,11 +9,13 @@ import { LaunchDot } from '@/launches/LaunchControls';
 import { shortAddress, type LaunchView } from '@/launches/model';
 import { launchesWithAddress } from '@/launches/page-launch';
 import { useProjectLaunches } from '@/launches/state';
+import { usePressPlace } from '@/state/places';
 
 /* The start page of a browser node, with the launches of the project that serve a page above the ports. */
 export function SplashLaunches({ id, className }: { id: string; className?: string }) {
     const { t } = useTranslation('launches');
     const { document, views } = useProjectLaunches();
+    const placeOfPress = usePressPlace();
     const launches = launchesWithAddress(views, document?.launches ?? []);
 
     function actions({ launch, phase }: LaunchView, url: string): ReactNode {
@@ -32,14 +34,16 @@ export function SplashLaunches({ id, className }: { id: string; className?: stri
                         variant="secondary"
                         size="xs"
                         aria-label={t('start', { name: launch.name })}
-                        onClick={() =>
+                        onClick={() => {
+                            const place = placeOfPress();
+
                             // The page waits for the server from here, and loads once it answers.
                             void startLaunch(launch.id).then((started) => {
                                 if (started) {
-                                    openPage(id, url);
+                                    openPage(id, url, place);
                                 }
-                            })
-                        }
+                            });
+                        }}
                     >
                         {t('page.start')}
                     </Button>
@@ -70,7 +74,7 @@ export function SplashLaunches({ id, className }: { id: string; className?: stri
                             icon={<LaunchDot view={view} />}
                             title={view.launch.name}
                             description={t('page.status', { address, status })}
-                            onClick={() => openPage(id, url)}
+                            onClick={() => openPage(id, url, placeOfPress())}
                         />
                     ),
                     actions: actions(view, url)

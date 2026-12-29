@@ -62,7 +62,7 @@ export async function placeScreenshotOnCanvas(endpointId: string, device: Device
         return true;
     }
 
-    return (await showFileOnCanvas(path, undefined, undefined, place)) !== null;
+    return (await showFileOnCanvas(path, place)) !== null;
 }
 
 /*

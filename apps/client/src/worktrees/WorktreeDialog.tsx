@@ -4,6 +4,7 @@ import { GitBranch } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { toastUncopied } from '@/controllers/uncopied-toast';
 import { focusedCanvas, useCanvas } from '@/state/canvas';
+import { placeInFront } from '@/state/places';
 import { useProject } from '@/state/project';
 import { useTransport } from '@/workspace/context';
 import { worktreeBindDialog } from '@/worktrees/dialogs';
@@ -39,7 +40,10 @@ export function WorktreeDialog() {
         }
         // The group is on the canvas in use as the person confirms, and another may be by the time the worktree is there.
         const canvas = focusedCanvas();
-        const result = await makeWorktree({ scope: scope.scope ?? 'repository', branch }, { transport, folder, projectId: project.projectId });
+        const result = await makeWorktree(
+            { scope: scope.scope ?? 'repository', branch },
+            { transport, folder, projectId: project.projectId, place: placeInFront() }
+        );
         canvas.getState().setGroupWorktree(groupId, result.worktree);
         toastUncopied(result.uncopied);
         toastSkipped(result.skipped);

@@ -7,6 +7,7 @@ import { nameOf } from '@/machines/machine-list';
 import { useMachineEntry } from '@/machines/use-machine-entry';
 import { bringBack } from '@/project/bring-back';
 import { endpointKey, endpointOfNode } from '@/state/keys';
+import { usePressPlace } from '@/state/places';
 import { useProject } from '@/state/project';
 import { useToasts } from '@/state/toasts';
 import { useWorkspace } from '@/workspace/connections';
@@ -25,6 +26,7 @@ export function BringBackItem({ node }: { node: ProjectNode }) {
     const { t } = useTranslation('canvas');
     const workspace = useWorkspace();
     const there = useTransport();
+    const placeOfPress = usePressPlace();
     const project = useProject((s) => s.current);
     const entry = useMachineEntry(endpointOfNode(node, ''));
     const key = endpointKey(endpointOfNode(node, ''), node.id);
@@ -42,6 +44,7 @@ export function BringBackItem({ node }: { node: ProjectNode }) {
     const { cwd } = node;
 
     const run = async (): Promise<void> => {
+        const place = placeOfPress();
         useBringingBack.setState((s) => ({ keys: [...s.keys, key] }));
         const toast = useToasts.getState().show({ kind: 'progress', title: t('bringBack.working', { what: node.title, machine }) });
         try {
@@ -63,7 +66,7 @@ export function BringBackItem({ node }: { node: ProjectNode }) {
                     : {
                           action: {
                               label: t('bringBack.merge'),
-                              run: () => worktreeMergeDialog.set({ folder: project.folder, paths: [result.path!] })
+                              run: () => worktreeMergeDialog.set({ place, folder: project.folder, paths: [result.path!] })
                           }
                       })
             });

@@ -86,7 +86,8 @@ export async function offerDatabaseSelection(selection: DatabaseSelection, ancho
                     }
                 }
             },
-            { x: left, y: bottom }
+            { x: left, y: bottom },
+            place
         );
     } catch (error) {
         toastFailure(i18next.t('databases:toChat.failed'), error);

@@ -3,6 +3,7 @@ import { readDraft, useDrafts } from '@adecore/agents-react/chat';
 import { providerSinkFor } from '@adecore/agents-react/state';
 import type { ProjectDocument } from '@ruimte/contracts';
 import { currentEndpointId } from '@/state/current-endpoint';
+import { defaultWorkspaceStores } from '@/state/workspace';
 import { fakeProvider } from '../../testing/fake-provider';
 import { focusedCanvas } from '../state/canvas';
 import { useDocument } from '../state/document';
@@ -27,7 +28,7 @@ afterEach(() => {
 describe('asking an agent to write an empty diagram', () => {
     test('puts the diagram and a chat on the canvas with a line from one into the other, and a first question in the prompt', async () => {
         useDocument.getState().load(document, { activeViewId: 'flow', views: {} });
-        const chat = await askAgentAboutDiagram('flow');
+        const chat = await askAgentAboutDiagram('flow', defaultWorkspaceStores);
 
         expect(chat).not.toBeNull();
         expect(useDocument.getState().activeViewId).toBe('main');
@@ -42,7 +43,7 @@ describe('asking an agent to write an empty diagram', () => {
 
     test('a view that is not a diagram or a drawing asks nothing', async () => {
         useDocument.getState().load(document, { activeViewId: 'main', views: {} });
-        expect(await askAgentAboutDiagram('main')).toBeNull();
+        expect(await askAgentAboutDiagram('main', defaultWorkspaceStores)).toBeNull();
     });
 });
 
@@ -66,7 +67,7 @@ describe('the same session in the other kind of view', () => {
 
     test('a chat opens as a terminal that resumes its session in the mode it has, right under it', async () => {
         useDocument.getState().load(withChat, { activeViewId: 'talk', views: {} });
-        const id = await openSessionInKind('talk', 'terminal', { provider: 'claude', resume: 'sess-1', cwd: '/work' });
+        const id = await openSessionInKind('talk', 'terminal', { provider: 'claude', resume: 'sess-1', cwd: '/work' }, defaultWorkspaceStores);
 
         const views = useDocument.getState().views;
         expect(views.map((view) => view.id)).toEqual(['main', 'flow', 'talk', id!, 'shell']);
@@ -77,7 +78,7 @@ describe('the same session in the other kind of view', () => {
 
     test('a terminal opens as a chat that cannot be handed to another CLI, under the account the session ran under', async () => {
         useDocument.getState().load(withChat, { activeViewId: 'shell', views: {} });
-        const id = await openSessionInKind('shell', 'chat', { provider: 'codex', resume: 'sess-2', account: 'codex_work' });
+        const id = await openSessionInKind('shell', 'chat', { provider: 'codex', resume: 'sess-2', account: 'codex_work' }, defaultWorkspaceStores);
 
         const opened = useDocument.getState().views.find((view) => view.id === id);
         expect(opened).toMatchObject({ kind: 'chat', node: { provider: 'codex', resume: 'sess-2', providerFixed: true, account: 'codex_work' } });
@@ -85,7 +86,7 @@ describe('the same session in the other kind of view', () => {
 
     test('a view that is gone opens nothing', async () => {
         useDocument.getState().load(withChat, { activeViewId: 'talk', views: {} });
-        expect(await openSessionInKind('nowhere', 'terminal', { provider: 'claude', resume: 'sess-3' })).toBeNull();
+        expect(await openSessionInKind('nowhere', 'terminal', { provider: 'claude', resume: 'sess-3' }, defaultWorkspaceStores)).toBeNull();
         expect(useDocument.getState().views).toHaveLength(4);
     });
 });
@@ -93,7 +94,7 @@ describe('the same session in the other kind of view', () => {
 describe('files dropped on the list', () => {
     test('become views in the gap they were let go of, in the order they came', async () => {
         useDocument.getState().load(document, { activeViewId: 'main', views: {} });
-        await newFileViewsAfter(['/elsewhere/a.md', '/elsewhere/b.md'], 'main');
+        await newFileViewsAfter(['/elsewhere/a.md', '/elsewhere/b.md'], 'main', defaultWorkspaceStores);
         const views = useDocument.getState().views;
         expect(views.map((view) => view.name)).toEqual(['Main', 'a.md', 'b.md', 'Flow']);
         expect(views[1]).toMatchObject({ kind: 'file', path: '/elsewhere/a.md' });
@@ -102,7 +103,7 @@ describe('files dropped on the list', () => {
 
     test('go to the very top from the gap above the first row', async () => {
         useDocument.getState().load(document, { activeViewId: 'main', views: {} });
-        await newFileViewsAfter(['/elsewhere/a.md'], null);
+        await newFileViewsAfter(['/elsewhere/a.md'], null, defaultWorkspaceStores);
         expect(useDocument.getState().views.map((view) => view.name)).toEqual(['a.md', 'Main', 'Flow']);
     });
 
@@ -123,10 +124,10 @@ describe('files dropped on the list', () => {
     test('a loose file inside a host keeps its tab in it', async () => {
         useFiles.setState({ tabs: [] });
         useDocument.getState().load(document, { activeViewId: 'main', views: {} });
-        useFiles.getState().open('/elsewhere/a.md', 5);
+        useFiles.getState().open(defaultWorkspaceStores, '/elsewhere/a.md', 5);
         // A pinned file is not replaced, so the next one grows a host with it.
         useFiles.getState().setPinned('/elsewhere/a.md', true);
-        useFiles.getState().open('/elsewhere/b.md', 5);
+        useFiles.getState().open(defaultWorkspaceStores, '/elsewhere/b.md', 5);
         await promoteLooseFile('/elsewhere/a.md', null);
         const [file] = useDocument.getState().views;
         expect(file).toMatchObject({ kind: 'file', path: '/elsewhere/a.md' });
@@ -137,7 +138,7 @@ describe('files dropped on the list', () => {
     test('a diff is no file to make a view of', async () => {
         useFiles.setState({ tabs: [] });
         useDocument.getState().load(document, { activeViewId: 'main', views: {} });
-        useFiles.getState().open('/repo/a.ts', 5, { kind: 'diff', cwd: '/repo', scope: 'worktree', staged: false });
+        useFiles.getState().open(defaultWorkspaceStores, '/repo/a.ts', 5, { kind: 'diff', cwd: '/repo', scope: 'worktree', staged: false });
         expect(await promoteLooseFile('diff:/repo/a.ts', null)).toBe(false);
         expect(useDocument.getState().views).toHaveLength(2);
         expect(useFiles.getState().tabs).toHaveLength(1);
@@ -153,7 +154,13 @@ describe('a loose table kept in the sidebar', () => {
     });
 
     function openTable(extra: Record<string, unknown> = {}): string {
-        useFiles.getState().show({ tabs: [{ key: 'database:t1', kind: 'table', pinned: false, ...ORDERS, ...extra } as never], active: 'database:t1' }, 5);
+        useFiles
+            .getState()
+            .show(
+                defaultWorkspaceStores,
+                { tabs: [{ key: 'database:t1', kind: 'table', pinned: false, ...ORDERS, ...extra } as never], active: 'database:t1' },
+                5
+            );
         return 'database:t1';
     }
 
@@ -187,7 +194,9 @@ describe('a loose table kept in the sidebar', () => {
     });
 
     test('a structure tab becomes a view of the structure', async () => {
-        useFiles.getState().show({ tabs: [{ key: 'database:t2', kind: 'structure', pinned: false, ...ORDERS }], active: 'database:t2' }, 5);
+        useFiles
+            .getState()
+            .show(defaultWorkspaceStores, { tabs: [{ key: 'database:t2', kind: 'structure', pinned: false, ...ORDERS }], active: 'database:t2' }, 5);
         await promoteLooseDatabase('database:t2');
         expect(useDocument.getState().views.at(-1)).toMatchObject({ kind: 'database', mode: 'structure', name: 'orders (structure)' });
     });
@@ -195,11 +204,17 @@ describe('a loose table kept in the sidebar', () => {
     test('the designer has no table to keep, and a table with edits nobody submitted stays loose', async () => {
         useFiles
             .getState()
-            .show({ tabs: [{ key: 'database:d', kind: 'designer', pinned: false, connectionId: 'shop', schema: 'shop' }], active: 'database:d' }, 5);
+            .show(
+                defaultWorkspaceStores,
+                { tabs: [{ key: 'database:d', kind: 'designer', pinned: false, connectionId: 'shop', schema: 'shop' }], active: 'database:d' },
+                5
+            );
         expect(await promoteLooseDatabase('database:d')).toBe(false);
         useFiles.getState().setPinned('database:d', true);
         const designer = useFiles.getState().tabs;
-        useFiles.getState().show({ tabs: [...designer, { key: 'database:t1', kind: 'table', pinned: false, ...ORDERS }], active: 'database:t1' }, 5);
+        useFiles
+            .getState()
+            .show(defaultWorkspaceStores, { tabs: [...designer, { key: 'database:t1', kind: 'table', pinned: false, ...ORDERS }], active: 'database:t1' }, 5);
         useFiles.getState().setUnsubmitted('database:t1', true);
         expect(await promoteLooseDatabase('database:t1')).toBe(false);
         expect(useDocument.getState().views).toHaveLength(2);

@@ -4,6 +4,7 @@ import { clientRegistry } from '@/action-port/perform';
 import { LOCAL_ENDPOINT_ID } from '@/state/endpoints';
 import { useServers } from '@/state/server';
 import { useSettings } from '@/state/settings';
+import { defaultWorkspaceStores } from '@/state/workspace';
 import { connectFakeMachine, FakeMachine } from '../../testing/fake-machine';
 import { settleAll } from '../../testing/settle';
 import { startServerInfo } from './server-info';
@@ -76,7 +77,7 @@ describe('startServerInfo', () => {
     });
 
     test('hands this client steering choice to a machine that differs on connect, and leaves a later change of another client alone', async () => {
-        await clientRegistry();
+        await clientRegistry(defaultWorkspaceStores);
         useSettings.getState().update({ chatSteerByDefault: true });
         const machine = new FakeMachine();
         machine.connection = { ...machine.connection, endpointInfo: { ...info('Studio'), steerMessages: false } };
@@ -100,7 +101,7 @@ describe('startServerInfo', () => {
         ['already has the choice', { steerMessages: true }],
         ['predates it', {}]
     ])('sends no steering choice to a machine that %s', async (_, kept) => {
-        await clientRegistry();
+        await clientRegistry(defaultWorkspaceStores);
         useSettings.getState().update({ chatSteerByDefault: true });
         const machine = new FakeMachine();
         machine.connection = { ...machine.connection, endpointInfo: { ...info('Studio'), ...kept } };

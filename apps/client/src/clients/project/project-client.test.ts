@@ -397,7 +397,7 @@ describe('ProjectClient', () => {
         await tick();
         expect(useDocument.getState().shared).toEqual([]);
 
-        await setViewShared('main', true);
+        await setViewShared('main', true, defaultWorkspaceStores);
         await tick(10);
         const save = lastSave(transport, 0);
         expect(save.shared).toEqual(['main']);
@@ -883,11 +883,11 @@ describe('ProjectClient', () => {
     test('a comparison tab and its place in the layout stay out of the local file, while ordinary loose tabs remain', async () => {
         const { transport, dispose } = setup();
         await tick();
-        useFiles.getState().open('/repo/readme.md', 8);
+        useFiles.getState().open(defaultWorkspaceStores, '/repo/readme.md', 8);
         // Pinned, so the comparison grows a host with it rather than taking its place.
         useFiles.getState().setPinned('/repo/readme.md', true);
         const files = useFiles.getState();
-        files.show(openCompareTab(files, '/repo', 'main', 'topic', 'tips'), 8);
+        files.show(defaultWorkspaceStores, openCompareTab(files, '/repo', 'main', 'topic', 'tips'), 8);
         await tick(10);
         const saved = lastLocal(transport).local;
 

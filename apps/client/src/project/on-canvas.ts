@@ -10,7 +10,7 @@ import type { WorkspaceStores } from '@/state/workspace-stores';
  * `at` is the node's middle in world units; without it the node lands near the middle of the view and
  * the camera travels to it. `onto` is the canvas it goes on, else the one in reach.
  */
-export async function showFileOnCanvas(path: string, at?: Point, onto?: string, place: WorkspaceStores = placeInFront()): Promise<string | null> {
+export async function showFileOnCanvas(path: string, place: WorkspaceStores, { at, onto }: { at?: Point; onto?: string } = {}): Promise<string | null> {
     const canvasViewId = onto ?? canvasInReach(place.document.getState())?.id;
     if (canvasViewId === undefined) {
         return null;

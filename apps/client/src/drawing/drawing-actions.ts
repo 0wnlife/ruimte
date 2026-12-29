@@ -5,6 +5,7 @@ import { ignoreRefusal, perform } from '@/action-port/perform';
 import { readDrawingElements } from '@/drawing/export';
 import type { DrawingState, DrawingStyle } from '@/state/drawing';
 import { placeInFront } from '@/state/places';
+import type { WorkspaceStores } from '@/state/workspace-stores';
 
 /* The store is the cell's own, never the focused one, so a split acts where it was asked. */
 
@@ -27,10 +28,10 @@ const NO_STYLE: NonNullable<ActionInput<'drawing.updateElements'>['style']> = {
     align: null
 };
 
-export async function deleteSelection(store: DrawingStore): Promise<void> {
+export async function deleteSelection(store: DrawingStore, place: WorkspaceStores): Promise<void> {
     const viewId = viewOf(store);
     if (viewId !== null) {
-        await perform('drawing.deleteElements', { viewId, elementIds: null }).catch(ignoreRefusal);
+        await perform('drawing.deleteElements', { viewId, elementIds: null }, { place }).catch(ignoreRefusal);
     }
 }
 
@@ -89,8 +90,10 @@ export async function copyDrawing(store: DrawingStore, format: 'png' | 'svg' | '
 }
 
 export async function cutSelection(store: DrawingStore): Promise<void> {
+    const place = placeInFront();
+
     if (await copyDrawing(store, 'elements')) {
-        await deleteSelection(store);
+        await deleteSelection(store, place);
     }
 }
 

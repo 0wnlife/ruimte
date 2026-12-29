@@ -12,7 +12,7 @@ import { usePageErrors } from '@/clients/browser/page-errors';
 import { useBrowser, useBrowserRow } from '@/clients/browser/registry';
 import { useEndpointId } from '@/state/current-endpoint';
 import { endpointKey } from '@/state/keys';
-import { projectOfNode } from '@/state/places';
+import { placeOfNode } from '@/state/places';
 import { browserClientFor } from '@/workspace/connections';
 
 const LEVEL: Record<PageError['level'], { icon: LucideIcon; className: string }> = {
@@ -45,7 +45,8 @@ function countOf(entries: readonly PageError[], level: PageError['level']): numb
 }
 
 function offerPageErrors(endpointId: string, id: string, since: number, entries: readonly PageError[], at: { x: number; y: number }): void {
-    const folder = projectOfNode(id)?.folder;
+    const place = placeOfNode(id);
+    const folder = place.project.getState().current?.folder;
 
     if (folder === undefined) {
         return;
@@ -60,7 +61,8 @@ function offerPageErrors(endpointId: string, id: string, since: number, entries:
             label: i18next.t('browser:pageErrors.label', { address, counts }),
             source: sourceOfHost(id, folder)
         },
-        at
+        at,
+        place
     );
 }
 

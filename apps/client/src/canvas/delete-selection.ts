@@ -6,11 +6,10 @@ import { askBeforeEndingAgents, type PendingEnd } from '@/agents/end-children';
 import type { CanvasState } from '@/state/canvas';
 import { goingWithDelete } from '@/state/canvas-model';
 import { currentEndpointId } from '@/state/current-endpoint';
-import { useDocument } from '@/state/document';
 import { endpointOfNode } from '@/state/keys';
-import { useProject } from '@/state/project';
 import { closeAfterSaving } from '@/state/unsaved-close';
-import { nodesOfView } from '@/state/view-nodes';
+import { nodesOfViewIn } from '@/state/view-nodes';
+import type { WorkspaceStores } from '@/state/workspace-stores';
 import { transportFor } from '@/transport';
 import type { Transport } from '@/transport-api/transport';
 import { machineAnswers } from '@/transport/features';
@@ -26,8 +25,9 @@ import { withoutSetMembers } from '@/worktree-rules/worktree-sets';
 export function deleteSelectionAsking(
     store: StoreApi<CanvasState>,
     transport: Pick<Transport, 'request' | 'connection'> | null,
-    folder: string | null = useProject.getState().current?.folder ?? null
+    place: WorkspaceStores
 ): Promise<void> {
+    const folder = place.project.getState().current?.folder ?? null;
     const { nodes, texts, lines, selection } = store.getState();
     const picked = [...selection];
     // A collapsed group takes what it hid along, which `deleteSelected` does as well.
@@ -58,9 +58,9 @@ export function deleteSelectionAsking(
         }
         const staying = [
             ...Object.values(nodes).filter((node) => !goingIds.has(node.id)),
-            ...useDocument
+            ...place.document
                 .getState()
-                .views.flatMap(nodesOfView)
+                .views.flatMap(nodesOfViewIn(place))
                 .filter((node) => nodes[node.id] === undefined)
         ];
         const leftBy = (worktrees: readonly Worktree[]): Worktree[] =>
@@ -92,7 +92,7 @@ export function deleteSelectionAsking(
         return node?.kind === 'file' && node.path ? (resolveStoredPath(folder, node.path) ?? []) : [];
     });
     return new Promise((resolve) => {
-        closeAfterSaving(currentEndpointId(), files, () => {
+        closeAfterSaving(place, currentEndpointId(), files, () => {
             void askBeforeEndingAgents(askerOf, sessions, what, () => deleteNodesAction(store, picked), leftBehind).finally(resolve);
         });
     });

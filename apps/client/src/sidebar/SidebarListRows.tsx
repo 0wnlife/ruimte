@@ -27,6 +27,7 @@ import { useCanvas } from '@/state/canvas';
 import { useEndpointId } from '@/state/current-endpoint';
 import { useDocument } from '@/state/document';
 import { endpointKey } from '@/state/keys';
+import { placeInFront } from '@/state/places';
 import { useProject } from '@/state/project';
 import { useServers } from '@/state/server';
 import { CellViewContext } from '@/state/workspace-stores';
@@ -137,7 +138,7 @@ export function NodeRow({ row, tabbable, snoozable }: RowProps & { row: SidebarN
                     value={node.title}
                     onDone={(next) => {
                         if (next) {
-                            renameNodeAction(row.viewId, node.id, next);
+                            renameNodeAction(row.viewId, node.id, next, placeInFront());
                         } else if (next === null) {
                             resetTitle(node.id, row.viewId);
                         }
@@ -228,7 +229,7 @@ export function SubagentRow({ row, tabbable }: RowProps & { row: SidebarSubagent
             return;
         }
 
-        showView(viewId);
+        showView(viewId, {}, placeInFront());
         showInChat(endpointId, viewId, [{ toolUseId: subagent.toolUseId, description: subagent.title }]);
     };
 
@@ -319,7 +320,7 @@ export function SubheaderRow({ row, tabbable, onDelete, onDrag }: Omit<ViewRowPr
                     onDone={(next) => {
                         // An empty field is not a heading, so the one it had stands.
                         if (next) {
-                            renameViewAction(view.id, next);
+                            renameViewAction(view.id, next, placeInFront());
                         }
                         rename(false);
                     }}
@@ -444,7 +445,7 @@ export function ViewRow({ row, tabbable, onToggle, onDrag }: Omit<ViewRowProps, 
                     value={view.name}
                     onDone={(next) => {
                         if (next) {
-                            renameViewAction(view.id, next);
+                            renameViewAction(view.id, next, placeInFront());
                         } else if (next === null) {
                             resetTitle(view.id);
                         }
@@ -477,7 +478,7 @@ export function ViewRow({ row, tabbable, onToggle, onDrag }: Omit<ViewRowProps, 
                     if (row.target && !ofThisProject) {
                         void openSidebarTarget(row.target);
                     } else {
-                        showView(view.id, { newTab: wantsNewTab(event, isApplePlatform()) });
+                        showView(view.id, { newTab: wantsNewTab(event, isApplePlatform()) }, placeInFront());
                     }
                 }}
                 onDoubleClick={() => setRenaming(true)}
@@ -488,7 +489,7 @@ export function ViewRow({ row, tabbable, onToggle, onDrag }: Omit<ViewRowProps, 
                         // A double click still renames the row in place; the key goes to the dialog,
                         // where the name and the mark sit together.
                         e.preventDefault();
-                        askViewSettings(view.id);
+                        askViewSettings(view.id, placeInFront());
                     }
                     if ((e.key === 'ArrowRight' || e.key === 'ArrowLeft') && row.expandable && row.expanded !== (e.key === 'ArrowRight')) {
                         e.preventDefault();
@@ -535,7 +536,7 @@ export function ViewRow({ row, tabbable, onToggle, onDrag }: Omit<ViewRowProps, 
             <ContextMenu.Popup>
                 {ofThisProject && (
                     <>
-                        <ContextMenu.Item onClick={() => showView(view.id, { newTab: true })}>
+                        <ContextMenu.Item onClick={() => showView(view.id, { newTab: true }, placeInFront())}>
                             <Icon icon={PanelTop} size={14} /> {t('viewMenu.openInNewTab')}
                         </ContextMenu.Item>
                         {canMoveToNewWindow(view.id) && (

@@ -10,6 +10,7 @@ import { useFiles } from '@/state/files';
 import { useGit } from '@/state/git';
 import { endpointKey } from '@/state/keys';
 import { useUi } from '@/state/ui';
+import { defaultWorkspaceStores } from '@/state/workspace';
 import { conflictsDialog, newWorktreeChatDialog, worktreeMergeDialog, worktreeRemovalDialog } from '@/worktrees/dialogs';
 import { chatInfoOf } from '../../testing/chat-info';
 import { clickOn, mount, until, type Mounted } from '../../testing/dom';
@@ -134,7 +135,7 @@ test('a row merges, and one without its folder can only be removed', async () =>
     await open(TREES);
     await until(() => group('Finished') !== null && group('Working') !== null);
     await clickOn(buttonWithText('Merge…', group('Finished')!));
-    expect(worktreeMergeDialog.get()).toEqual({ folder: FOLDER, paths: ['/trees/totals'] });
+    expect(worktreeMergeDialog.get()).toEqual({ place: defaultWorkspaceStores, folder: FOLDER, paths: ['/trees/totals'] });
 
     const rows = [...group('No agent')!.querySelectorAll<HTMLElement>('.group\\/worktree')];
     const gone = rows.find((row) => row.textContent?.includes('Folder missing') || row.textContent?.includes('folder missing'))!;
@@ -142,7 +143,7 @@ test('a row merges, and one without its folder can only be removed', async () =>
     expect(buttonWithText('View', gone)).toBeNull();
     await act(async () => worktreeMergeDialog.set(null));
     await clickOn(buttonWithText('Remove…', gone));
-    expect(worktreeRemovalDialog.get()).toEqual({ folder: FOLDER, paths: ['/trees/gone'] });
+    expect(worktreeRemovalDialog.get()).toEqual({ place: defaultWorkspaceStores, folder: FOLDER, paths: ['/trees/gone'] });
 });
 
 test('View goes into the worktree and opens its changes, and the head there says whose work it is and how much', async () => {

@@ -1,5 +1,6 @@
 import { afterAll, afterEach, expect, spyOn, test } from 'bun:test';
 import { textDrafts } from '@/state/text-drafts';
+import { defaultWorkspaceStores } from '@/state/workspace';
 import { closeWithoutSaving, retryClose, useUnsavedClose, type PendingClose } from './unsaved-close';
 
 const saves = spyOn(textDrafts, 'save');
@@ -19,6 +20,7 @@ afterEach(() => {
 test('retry keeps only the files that still fail, without closing or discarding drafts', async () => {
     let closed = false;
     const pending: PendingClose = {
+        place: defaultWorkspaceStores,
         endpointId: 'machine',
         paths: ['/a.ts', '/b.ts'],
         run: () => {
@@ -41,6 +43,7 @@ test('a dismissed close cannot finish when an old save reply arrives', async () 
     let resolve!: (saved: boolean) => void;
     let closed = false;
     const pending: PendingClose = {
+        place: defaultWorkspaceStores,
         endpointId: 'machine',
         paths: ['/a.ts'],
         run: () => {
@@ -65,6 +68,7 @@ test('discard is explicit and limited to the failed files on their own machine',
     let closed = false;
     discards.mockImplementation(() => undefined);
     closeWithoutSaving({
+        place: defaultWorkspaceStores,
         endpointId: 'machine',
         paths: ['/a.ts', '/b.ts'],
         run: () => {

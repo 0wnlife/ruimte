@@ -22,9 +22,10 @@ import { showViewWhenItLands } from '@/project/views';
 import { defaultDocumentStore } from '@/state/document';
 import { useFiles } from '@/state/files';
 import { nodesInSight } from '@/state/in-sight';
-import { placeOf } from '@/state/places';
+import { placeInFront, placeOf } from '@/state/places';
 import { defaultProjectStore, useProject } from '@/state/project';
 import { useSettings } from '@/state/settings';
+import { useToasts } from '@/state/toasts';
 import { defaultWorkspaceStores } from '@/state/workspace';
 import type { WorkspaceStores } from '@/state/workspace-stores';
 import { writePathsDrag } from '@/surface/canvas/drop';
@@ -253,7 +254,7 @@ test('a new view in another project opens that project in the window, on the vie
         return { rev: baseRev + 1 } as never;
     });
     await act(async () => {
-        await createViewAction('drawing');
+        await createViewAction('drawing', {}, placeInFront());
     });
     await until(() => canvas.page.host.querySelector('[data-main-canvas-ground]') === null);
 
@@ -336,7 +337,7 @@ test('a device made for a canvas of another project goes on it, and the main can
     await showMainCanvas();
     await until(() => node('api-note') !== null);
     await press(node('api-note')!);
-    await act(async () => void (await createOnCanvas(() => createViewAction('device', { device: deviceReferenceOf(FAKE_SIMULATOR) }))));
+    await act(async () => void (await createOnCanvas((place) => createViewAction('device', { device: deviceReferenceOf(FAKE_SIMULATOR) }, place))));
     await until(() => nodesBeside('api-note').length === 2);
 
     expect(node('shop-note')).not.toBeNull();
@@ -385,16 +386,44 @@ test('a project that was not saved says so by its name, and its button saves tha
 });
 
 test('a file opened from a canvas of another project opens in that project, and leaves the files of this one alone', async () => {
-    await showBoth();
-    await press(node('api-note')!);
+    const guest = await showBoth();
+    // The canvas of the window's own project has the focus, so the file and not the front says where it goes.
+    await press(node('shop-note')!);
 
-    await act(async () => useFiles.getState().open('/work/api/orders.ts', 10));
+    await act(async () => useFiles.getState().open(guest, '/work/api/orders.ts', 10));
     await until(() => defaultProjectStore.getState().current?.projectId === API.projectId && useFiles.getState().tabs.length > 0);
     expect(useFiles.getState().tabs.map(({ key }) => key)).toEqual(['/work/api/orders.ts']);
 
     await act(async () => void (await perform('project.switch', { endpointId: MACHINE, projectId: FAKE_PROJECT.projectId })));
     await until(() => defaultProjectStore.getState().current?.projectId === FAKE_PROJECT.projectId);
     expect(useFiles.getState().tabs).toEqual([]);
+});
+
+test('a file of this project opens here, though a canvas of another one is in front', async () => {
+    await showBoth();
+    await press(node('api-note')!);
+
+    await act(async () => useFiles.getState().open(defaultWorkspaceStores, '/work/shop/cart.ts', 10));
+
+    expect(useFiles.getState().tabs.map(({ key }) => key)).toEqual(['/work/shop/cart.ts']);
+    expect(shownProject()).toBe(FAKE_PROJECT.projectId);
+    expect(defaultDocumentStore.getState().plane).toBeNull();
+});
+
+test('a file of a project another window has says so, since nothing can open it from here', async () => {
+    const guest = await showBoth();
+    const before = window.ruimteDesktop;
+    window.ruimteDesktop = { claimWindow: async () => false, openWindow: () => undefined } as unknown as DesktopBridge;
+
+    try {
+        await act(async () => useFiles.getState().open(guest, '/work/api/orders.ts', 10));
+        await until(() => useToasts.getState().toasts.some(({ title }) => title === '“Api” is open in another window. Open this there.'));
+    } finally {
+        window.ruimteDesktop = before;
+    }
+
+    expect(useFiles.getState().tabs).toEqual([]);
+    expect(shownProject()).toBe(FAKE_PROJECT.projectId);
 });
 
 test('two diagrams with the same id each show what their own project has', async () => {
@@ -425,7 +454,7 @@ test('two diagrams with the same id each show what their own project has', async
 test('a view that lands later shows in the project it was asked for, though another one is in front by then', async () => {
     const guest = await showBoth();
     await press(node('api-note')!);
-    showViewWhenItLands('later');
+    showViewWhenItLands('later', guest);
     await press(node('shop-note')!);
 
     const later = { ...canvasView('Later', 'later-note'), id: 'later' };
@@ -447,7 +476,7 @@ test('a project another window has keeps this main canvas for the next time', as
     window.ruimteDesktop = { claimWindow: async () => false, openWindow: (...args: unknown[]) => void opened.push(args) } as unknown as DesktopBridge;
 
     try {
-        expect(await act(() => openInWindow(guest, () => undefined, 'main'))).toBe(false);
+        expect(await act(() => openInWindow(guest, () => undefined, 'main'))).toBe('elsewhere');
     } finally {
         window.ruimteDesktop = before;
     }

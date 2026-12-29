@@ -6,7 +6,10 @@ import { useTranslation } from 'react-i18next';
 import { openChatWith } from '@/action-port/chat-opening';
 import { useEndpointId } from '@/state/current-endpoint';
 import { useDocument } from '@/state/document';
+import { ProjectStoresContext } from '@/state/front';
+import { placeInFront } from '@/state/places';
 import { useProject } from '@/state/project';
+import type { WorkspaceStores } from '@/state/workspace-stores';
 import { useTransport } from '@/workspace/context';
 import { newWorktreeChatDialog } from '@/worktrees/dialogs';
 import { makeWorktree, type MadeWorktree } from '@/worktrees/make-worktree';
@@ -41,7 +44,18 @@ export function NewWorktreeChatDialog() {
     );
 }
 
+/* The chat goes in the project the dialog was opened in, however long the worktree takes. */
 function NewWorktreeChatForm({ onDone }: { onDone(): void }) {
+    const [place] = useState(placeInFront);
+
+    return (
+        <ProjectStoresContext value={place}>
+            <NewWorktreeChatFields place={place} onDone={onDone} />
+        </ProjectStoresContext>
+    );
+}
+
+function NewWorktreeChatFields({ place, onDone }: { place: WorkspaceStores; onDone(): void }) {
     const { t } = useTranslation(['shell', 'common']);
     const endpointId = useEndpointId();
     const transport = useTransport();
@@ -64,7 +78,7 @@ function NewWorktreeChatForm({ onDone }: { onDone(): void }) {
         }
 
         const account = start.accounts?.picked ?? null;
-        const chatId = await createWorktreeChat({ cwd: worktree.path, provider: start.provider, ...(account === null ? {} : { account }) });
+        const chatId = await createWorktreeChat({ cwd: worktree.path, provider: start.provider, ...(account === null ? {} : { account }) }, place);
 
         if (chatId === null) {
             throw new Error(t('newWorktreeChat.noCanvas'));
@@ -88,7 +102,7 @@ function NewWorktreeChatForm({ onDone }: { onDone(): void }) {
             await files.save();
         }
 
-        const made = await makeWorktree(wantedWorktree(start, port?.chosen ?? null), { transport, folder, projectId: project.projectId });
+        const made = await makeWorktree(wantedWorktree(start, port?.chosen ?? null), { transport, folder, projectId: project.projectId, place });
 
         if (made.uncopied.length > 0 || made.skipped.length > 0) {
             setHeld(made);

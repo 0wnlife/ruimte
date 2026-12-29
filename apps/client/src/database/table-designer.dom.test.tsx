@@ -2,6 +2,7 @@ import { afterEach, beforeEach, expect, test } from 'bun:test';
 import { fakeDatabaseTransport } from '@adecore/database/testing';
 import { act } from 'react';
 import { useFiles, type DatabaseTab } from '@/state/files';
+import { defaultWorkspaceStores } from '@/state/workspace';
 import { mount, until, type Mounted } from '../../testing/dom';
 import { FakeMachine } from '../../testing/fake-machine';
 import { openFakeWorkspace, type FakeWorkspace } from '../../testing/fake-workspace';
@@ -50,7 +51,7 @@ for (const [table, question] of [
     test(`closing the designer of ${table ?? 'a new table'} asks before its changes go`, async () => {
         const tab: DatabaseTab = { key: 'database:designer', kind: 'designer', pinned: false, connectionId: CONNECTION.id, schema: 'main', table };
         await page.renderApp();
-        await act(async () => useFiles.getState().show({ tabs: [tab], active: tab.key }, 5));
+        await act(async () => useFiles.getState().show(defaultWorkspaceStores, { tabs: [tab], active: tab.key }, 5));
         await until(() => button('Add column') !== undefined);
 
         await act(async () => button('Add column')!.click());

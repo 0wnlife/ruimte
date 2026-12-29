@@ -2,6 +2,7 @@ import { afterEach, beforeEach, expect, test } from 'bun:test';
 import type { Worktree, WorktreeTests } from '@ruimte/contracts';
 import { act } from 'react';
 import { useFiles } from '@/state/files';
+import { defaultWorkspaceStores } from '@/state/workspace';
 import { TransportError } from '@/transport-api/transport';
 import { worktreeMergeDialog, worktreeSetMergeDialog } from '@/worktrees/dialogs';
 import { clickOn, mount, until, type Mounted } from '../../testing/dom';
@@ -49,7 +50,7 @@ afterEach(async () => {
 });
 
 test('merges the worktrees asked about, without one that is gone from disk', async () => {
-    await act(async () => worktreeMergeDialog.set({ folder: '/work/atlas', paths: [GONE.path, PARSER.path] }));
+    await act(async () => worktreeMergeDialog.set({ place: defaultWorkspaceStores, folder: '/work/atlas', paths: [GONE.path, PARSER.path] }));
     await until(() => mergeButton()?.disabled === false);
     await clickOn(mergeButton() ?? null);
 
@@ -64,7 +65,7 @@ function dialog(): HTMLElement | null {
 /* The dialog over one worktree whose tests stand like this. */
 async function ask(tests: WorktreeTests): Promise<void> {
     machine.answer('git.worktree-list', () => ({ worktrees: [{ ...TESTED, tests }] }));
-    await act(async () => worktreeMergeDialog.set({ folder: '/work/atlas', paths: [TESTED.path] }));
+    await act(async () => worktreeMergeDialog.set({ place: defaultWorkspaceStores, folder: '/work/atlas', paths: [TESTED.path] }));
     await until(() => dialog()?.textContent?.includes('12 files') === true);
 }
 
@@ -115,7 +116,7 @@ test('a set says how the tests went per repository, and one left out no longer c
         { label: 'web', main: '/work/atlas/web', path: '/worktrees/set/web', work, tests: { result: { ...RUN, exitCode: 1 } } }
     ];
     machine.answer('git.worktreeSets', () => ({ sets: [{ path: '/worktrees/set', branch: 'currency', members, skipped: [] }] }));
-    await act(async () => worktreeSetMergeDialog.set({ folder: '/work/atlas', path: '/worktrees/set' }));
+    await act(async () => worktreeSetMergeDialog.set({ place: defaultWorkspaceStores, folder: '/work/atlas', path: '/worktrees/set' }));
     await until(() => buttonWithText('Merge anyway') !== null);
 
     expect(dialog()!.textContent).toContain('Unit tests passed on b81d03e');
@@ -129,7 +130,7 @@ test('says why the worktrees could not be read', async () => {
     machine.answer('git.worktree-list', () => {
         throw new TransportError('timeout', 'The machine did not answer in time.');
     });
-    await act(async () => worktreeMergeDialog.set({ folder: '/work/atlas', paths: [PARSER.path] }));
+    await act(async () => worktreeMergeDialog.set({ place: defaultWorkspaceStores, folder: '/work/atlas', paths: [PARSER.path] }));
 
     await until(() => document.querySelector('[role="dialog"]')?.textContent?.includes('The machine did not answer in time.') === true);
     expect(mergeButton()?.disabled).toBe(true);

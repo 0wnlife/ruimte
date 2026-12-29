@@ -29,6 +29,7 @@ import { useLocalDaemonId, usePage } from '@/nodes/use-page';
 import { useEndpointId } from '@/state/current-endpoint';
 import { LOCAL_ENDPOINT_ID, useEndpointLabel } from '@/state/endpoints';
 import { endpointKey } from '@/state/keys';
+import { usePressPlace } from '@/state/places';
 import { useServers } from '@/state/server';
 import { useNodeHost } from '@/surface/nodes/node-host';
 import { fireAndForget } from '@/transport-api/transport';
@@ -36,6 +37,7 @@ import { useMachineAnswers } from '@/transport/features';
 
 export function BrowserToolbar({ id, focused }: { id: string; focused: boolean }) {
     const { t } = useTranslation('canvas');
+    const placeOfPress = usePressPlace();
     const state = useBrowserRow(id, (row) => row);
     const preferredScale = useBrowserStreamQuality((store) => store.scale);
     const setScale = useBrowserStreamQuality((store) => store.setScale);
@@ -111,7 +113,7 @@ export function BrowserToolbar({ id, focused }: { id: string; focused: boolean }
                         }
                         e.stopPropagation();
                         if (e.key === 'Enter' && url.trim() !== '') {
-                            openPage(id, url);
+                            openPage(id, url, placeOfPress());
                             setDraft(null);
                             e.currentTarget.blur();
                         }

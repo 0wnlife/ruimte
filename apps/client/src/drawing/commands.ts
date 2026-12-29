@@ -3,6 +3,7 @@ import { defineBehaviors, type CommandBehavior } from '@/commands/behavior';
 import { copyDrawing, exportDrawing } from '@/drawing/drawing-actions';
 import { useDocument } from '@/state/document';
 import { focusedDrawing } from '@/state/drawing';
+import { placeInFront } from '@/state/places';
 
 function onDrawing(moment: { inWorkspace: boolean; drawing: boolean }): boolean {
     return moment.inWorkspace && moment.drawing;
@@ -16,7 +17,7 @@ export const DRAWING_BEHAVIORS = defineBehaviors({
     'drawing-show-on-canvas': acting(() => {
         const id = useDocument.getState().activeViewId;
         if (id !== null) {
-            void showViewOnCanvasAction(id);
+            void showViewOnCanvasAction(id, placeInFront());
         }
     }),
     'drawing-copy-png': acting(() => void copyDrawing(focusedDrawing(), 'png')),

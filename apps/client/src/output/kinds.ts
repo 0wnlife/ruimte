@@ -3,6 +3,7 @@ import { AppWindow, Box, FileText, Image, Sheet, Video, type LucideIcon } from '
 import { drawnKind } from '@/output/artifact-list';
 import { revealNode, showView } from '@/project/views';
 import { useDocument } from '@/state/document';
+import { placeOfNode } from '@/state/places';
 import { nodesOfView } from '@/state/view-nodes';
 
 const KIND_ICONS: Record<KnownArtifactKind, LucideIcon> = {
@@ -37,9 +38,10 @@ export function useChatName(chatId: string | undefined): string | null {
 }
 
 export function showChat(chatId: string): void {
-    if (useDocument.getState().views.some((view) => view.id === chatId)) {
-        showView(chatId);
+    const place = placeOfNode(chatId);
+    if (place.document.getState().views.some((view) => view.id === chatId)) {
+        showView(chatId, {}, place);
         return;
     }
-    revealNode(chatId);
+    revealNode(chatId, place);
 }

@@ -4,8 +4,7 @@ import { endpointById, useEndpoints } from '@/state/endpoints';
 import { endpointKey } from '@/state/keys';
 import { placeInFront, stillHolds } from '@/state/places';
 import { useSessions } from '@/state/sessions';
-import { nodesOfViewIn } from '@/state/view-nodes';
-import { type NodesOfView } from '@/state/view-nodes';
+import { nodesOfViewIn, type NodesOfView } from '@/state/view-nodes';
 import { useWindow, windowWorkspace } from '@/workspace/window';
 import { focusTerminal } from '../clients/terminal/registry';
 

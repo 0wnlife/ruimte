@@ -1,3 +1,4 @@
+import i18next from 'i18next';
 import { keepPlanes, planeOf } from '@/main-canvas/camera';
 import { viewIdsHere } from '@/main-canvas/members';
 import { keepSaves } from '@/main-canvas/saves';
@@ -6,11 +7,12 @@ import { openInWindow } from '@/main-canvas/takeover';
 import { showView } from '@/project/views';
 import { defaultDocumentStore } from '@/state/document';
 import { provideOpenElsewhere } from '@/state/files';
-import { bringToFront, frontStores, guestStores } from '@/state/front';
+import { bringToFront, guestStores } from '@/state/front';
 import { endpointKey } from '@/state/keys';
 import { useMainCanvases } from '@/state/main-canvases';
-import { followPlaces, placesOnPage } from '@/state/places';
+import { followPlaces, isWindowPlace, placesOnPage, projectIdIn } from '@/state/places';
 import { defaultProjectStore } from '@/state/project';
+import { useToasts } from '@/state/toasts';
 import { subscribeViewHomes } from '@/state/view-homes';
 import { auxWindowId } from '@/state/window-target';
 import { defaultWorkspaceStores } from '@/state/workspace';
@@ -145,24 +147,31 @@ export function startMainCanvas(): () => void {
     };
 
     const openFrom = (guest: WorkspaceStores, show: () => void, viewId: string | null): void => {
+        const name = guest.project.getState().current?.name ?? '';
         leaving.set(guest, null);
         void fireAndForget(
             'project.switch',
-            openInWindow(guest, show, viewId).finally(() => {
-                leaving.delete(guest);
-                follow();
-            })
+            openInWindow(guest, show, viewId)
+                .then((outcome) => {
+                    // The other window comes to the front with a view, and nothing can hand it a file.
+                    if (outcome === 'elsewhere' && viewId === null) {
+                        useToasts.getState().show({ kind: 'error', title: i18next.t('project:openElsewhere', { project: name }) });
+                    }
+                })
+                .finally(() => {
+                    leaving.delete(guest);
+                    follow();
+                })
         );
     };
 
-    const openElsewhere = (open: () => void): boolean => {
-        const guest = frontStores();
-
-        if (guest === null) {
+    const openElsewhere = (place: WorkspaceStores, open: () => void): boolean => {
+        // A guest the window has gone to since is its own project by now.
+        if (isWindowPlace(place) || projectIdIn(place) === projectIdIn(defaultWorkspaceStores)) {
             return false;
         }
 
-        openFrom(guest, open, null);
+        openFrom(place, open, null);
 
         return true;
     };
@@ -176,7 +185,7 @@ export function startMainCanvas(): () => void {
         }
 
         const { activeViewId } = guest.document.getState();
-        openFrom(guest, () => activeViewId !== null && showView(activeViewId), activeViewId);
+        openFrom(guest, () => activeViewId !== null && showView(activeViewId, {}, defaultWorkspaceStores), activeViewId);
     };
 
     const watchPlace = (stores: WorkspaceStores): (() => void) =>

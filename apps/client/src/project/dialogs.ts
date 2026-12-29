@@ -3,6 +3,7 @@ import { create } from 'zustand';
 import { agentCloseAsk, agentFolderAsk } from '@/project/agent-asks';
 import { createDialogState, createFlagState } from '@/registry/dialog-state';
 import type { DialogContribution } from '@/registry/dialogs';
+import type { WorkspaceStores } from '@/state/workspace-stores';
 
 /*
  * A chat in Chats that leaves it. `make` starts a new project from the chat ("Make project…"); `pick`
@@ -48,11 +49,13 @@ export const PROJECT_DIALOGS: readonly DialogContribution[] = [
     { id: 'move-chat', surface: 'dialog', component: MoveChatDialog }
 ];
 
-type ViewDialog =
+/* `place` is the project it was asked in, which stays the one it answers for. */
+type ViewDialog = { place: WorkspaceStores } & (
     | { kind: 'settings'; viewId: string }
     /* Promoting a node that has lines drawn into it. Those lines do not survive the move. */
     | { kind: 'promote'; nodeId: string }
-    | { kind: 'new-browser' };
+    | { kind: 'new-browser' }
+);
 
 export const viewDialog = createDialogState<ViewDialog>();
 

@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, expect, test } from 'bun:test';
 import type { Worktree } from '@ruimte/contracts';
 import { act } from 'react';
+import { defaultWorkspaceStores } from '@/state/workspace';
 import { TransportError } from '@/transport-api/transport';
 import { worktreeRemovalDialog } from '@/worktrees/dialogs';
 import { clickOn, mount, until, type Mounted } from '../../testing/dom';
@@ -39,7 +40,7 @@ afterEach(async () => {
 });
 
 test('a worktree whose folder has to go by hand is named, and the other ones are removed', async () => {
-    await act(async () => worktreeRemovalDialog.set({ folder: '/work/atlas', paths: [FORGOTTEN.path, CLEAN.path] }));
+    await act(async () => worktreeRemovalDialog.set({ place: defaultWorkspaceStores, folder: '/work/atlas', paths: [FORGOTTEN.path, CLEAN.path] }));
     await until(() => buttonWithText('Remove anyway')?.disabled === false);
     await clickOn(buttonWithText('Remove anyway'));
 
@@ -50,7 +51,7 @@ test('a worktree whose folder has to go by hand is named, and the other ones are
 });
 
 test('counts only the worktree asked about, and leaves out what an older machine answers beside it', async () => {
-    await act(async () => worktreeRemovalDialog.set({ folder: '/work/atlas', paths: [CLEAN.path] }));
+    await act(async () => worktreeRemovalDialog.set({ place: defaultWorkspaceStores, folder: '/work/atlas', paths: [CLEAN.path] }));
     await until(() => document.body.textContent?.includes('Remove worktree parser?') === true);
 
     expect(machine.requests('git.worktree-list').filter((request) => request.inspect)).toEqual([{ repo: '/work/atlas', inspect: true, paths: [CLEAN.path] }]);
@@ -67,7 +68,7 @@ test('removes the detached worktree that was picked, not the first one listed', 
             { path: '/worktrees/second', branch: '(detached)', work }
         ]
     }));
-    await act(async () => worktreeRemovalDialog.set({ folder: '/work/atlas', paths: ['/worktrees/second'] }));
+    await act(async () => worktreeRemovalDialog.set({ place: defaultWorkspaceStores, folder: '/work/atlas', paths: ['/worktrees/second'] }));
     await until(() => buttonWithText('Remove anyway')?.disabled === false);
     await clickOn(buttonWithText('Remove anyway'));
 
@@ -88,7 +89,7 @@ test('stopping an agent halfway through a group goes on with the worktrees that 
 
         return { branchDeleted: true };
     });
-    await act(async () => worktreeRemovalDialog.set({ folder: '/work/atlas', paths: [lexer.path, CLEAN.path] }));
+    await act(async () => worktreeRemovalDialog.set({ place: defaultWorkspaceStores, folder: '/work/atlas', paths: [lexer.path, CLEAN.path] }));
     await until(() => buttonWithText('Remove')?.disabled === false);
     await clickOn(buttonWithText('Remove'));
     await until(() => buttonWithText('Stop agent and remove')?.disabled === false);
@@ -100,7 +101,7 @@ test('stopping an agent halfway through a group goes on with the worktrees that 
 
 test('a worktree the machine no longer has is already gone', async () => {
     machine.answer('git.worktree-list', () => ({ worktrees: [] }));
-    await act(async () => worktreeRemovalDialog.set({ folder: '/work/atlas', paths: ['/worktrees/gone'] }));
+    await act(async () => worktreeRemovalDialog.set({ place: defaultWorkspaceStores, folder: '/work/atlas', paths: ['/worktrees/gone'] }));
 
     await until(() => document.body.textContent?.includes('This worktree is already gone.') === true);
 });

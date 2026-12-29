@@ -66,11 +66,11 @@ export function usePaletteFiles(context: PaletteContext, { skip, picking }: { sk
         }
         const absolute = absoluteOf(folder, path);
         if (filePick?.kind === 'node') {
-            void showFileOnCanvas(absolute, filePick.at);
+            void showFileOnCanvas(absolute, placeInFront(), { at: filePick.at });
             return;
         }
         if (filePick?.kind === 'view') {
-            void createViewAction('file', { path: absolute });
+            void createViewAction('file', { path: absolute }, placeInFront());
             return;
         }
         void perform('file.preview', { path: absolute, line, column }).catch(ignoreRefusal);

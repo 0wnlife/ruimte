@@ -4,7 +4,7 @@ import { useShallow } from 'zustand/react/shallow';
 import { shallow } from 'zustand/shallow';
 import { currentEndpointId, useEndpointId } from '@/state/current-endpoint';
 import { endpointKey } from '@/state/keys';
-import { placeInFront, projectIdIn } from '@/state/places';
+import { placesOnPage, placeOfNode, projectIdIn } from '@/state/places';
 import { useProject } from '@/state/project';
 import { useSessions, type SessionsByKey } from '@/state/sessions';
 import { childTask, useTasks, type TasksById } from '@/state/tasks';
@@ -97,7 +97,7 @@ export function useHiddenAgents(): HiddenAgent[] {
 }
 
 /* `useHiddenAgents` outside a render, as it stands now. */
-export function hiddenAgents(place: WorkspaceStores = placeInFront()): HiddenAgent[] {
+export function hiddenAgents(place: WorkspaceStores): HiddenAgent[] {
     const endpointId = currentEndpointId();
     const tasks = useTasks.getState().byEndpoint[endpointId];
     const ids = hiddenIds(tasks, projectIdIn(place), placedIds(place.document.getState().views));
@@ -107,6 +107,11 @@ export function hiddenAgents(place: WorkspaceStores = placeInFront()): HiddenAge
         tasks,
         ids.map((id) => runnerOf(endpointId, id, useChats.getState().statusByKey, useSessions.getState().byKey))
     );
+}
+
+/* The project an agent works in: a hidden one is in no document, so `placeOfNode` cannot find it. */
+export function placeOfAgent(id: string): WorkspaceStores {
+    return placesOnPage().find((place) => hiddenAgents(place).some((agent) => agent.id === id)) ?? placeOfNode(id);
 }
 
 /*

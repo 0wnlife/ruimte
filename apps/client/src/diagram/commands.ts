@@ -3,6 +3,7 @@ import { defineBehaviors, type CommandBehavior } from '@/commands/behavior';
 import { copyDiagram, exportDiagram, openDiagramJson } from '@/diagram/diagram-actions';
 import { focusedDiagram } from '@/state/diagram';
 import { useDocument } from '@/state/document';
+import { placeInFront } from '@/state/places';
 
 function onDiagram(moment: { inWorkspace: boolean; diagram: boolean }): boolean {
     return moment.inWorkspace && moment.diagram;
@@ -26,7 +27,7 @@ export const DIAGRAM_BEHAVIORS = defineBehaviors({
         run: withActiveView(openDiagramJson),
         offered: (moment) => onDiagram(moment) && moment.folder !== null
     },
-    'diagram-show-on-canvas': acting(withActiveView((id) => void showViewOnCanvasAction(id))),
+    'diagram-show-on-canvas': acting(withActiveView((id) => void showViewOnCanvasAction(id, placeInFront()))),
     'diagram-copy-json': acting(() => copyDiagram(focusedDiagram(), 'json')),
     'diagram-copy-png': acting(() => copyDiagram(focusedDiagram(), 'png')),
     'diagram-save-png': acting(() => exportDiagram(focusedDiagram(), 'png')),

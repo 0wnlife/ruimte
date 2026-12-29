@@ -12,6 +12,7 @@ import { GHOST_AREA, GHOST_FADE_MS, GHOST_FRAMES, ghostScale, type GhostKind } f
 import { SlotRow } from '@/extensions/SlotSurfaces';
 import { availableAgents } from '@/state/agent-availability';
 import { useCanvas, useCanvasStore } from '@/state/canvas';
+import { usePressPlace } from '@/state/places';
 import { useUi } from '@/state/ui';
 import { NODE_KIND_ICONS } from '@/surface/canvas/node-icons';
 import { ADD_NODE_ROWS } from '@/surface/canvas/shortcuts';
@@ -28,6 +29,7 @@ type AddNode = (kind: GhostKind, provider?: AgentKind) => void;
 export function EmptyCanvas({ empty }: { empty: boolean }) {
     const { t } = useTranslation('canvas');
     const canvasStore = useCanvasStore();
+    const placeOfPress = usePressPlace();
     const viewport = useCanvas((s) => s.viewport);
     const landed = useCanvas((s) => (s.order.length === 1 ? (s.nodes[s.order[0]!]?.kind ?? null) : null));
     const [wasEmpty, setWasEmpty] = useState(empty);
@@ -54,7 +56,7 @@ export function EmptyCanvas({ empty }: { empty: boolean }) {
     const scale = ghostScale(viewport);
 
     const add: AddNode = (kind, provider) => {
-        void createNodeAction(kind, provider === undefined ? {} : { provider }).then((nodeId) => {
+        void createNodeAction(kind, provider === undefined ? {} : { provider }, placeOfPress()).then((nodeId) => {
             // A chat is started to be typed in.
             if (nodeId !== null && kind === 'chat') {
                 canvasStore.getState().setBodyFocus(nodeId);

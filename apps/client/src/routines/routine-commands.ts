@@ -5,7 +5,7 @@ import { createNodeAction } from '@/action-port/person-actions';
 import { showInPlace } from '@/project/views';
 import { refreshRoutines } from '@/routines/routine-list';
 import { canvasSettled } from '@/state/canvas';
-import { placeInFront, placeOf } from '@/state/places';
+import { placeOf } from '@/state/places';
 import { leaveRoutines, showRoutine } from '@/state/routines-stage';
 import { useToasts } from '@/state/toasts';
 import type { WorkspaceStores } from '@/state/workspace-stores';
@@ -64,9 +64,9 @@ function routineCanvasId({ document }: WorkspaceStores): string | null {
 }
 
 export async function showRoutineOnCanvas(entry: RoutineEntry): Promise<void> {
-    const place = placeOf(entry.projectId) ?? placeInFront();
-    const viewId = routineCanvasId(place);
-    if (viewId === null) {
+    const place = placeOf(entry.projectId);
+    const viewId = place === null ? null : routineCanvasId(place);
+    if (place === null || viewId === null) {
         return;
     }
     leaveRoutines();

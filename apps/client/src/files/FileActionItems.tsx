@@ -11,6 +11,7 @@ import { FileCopyRow } from '@/files/FileCopyRow';
 import { basenameOf } from '@/paths/file-path';
 import { showFileOnCanvas } from '@/project/on-canvas';
 import { hasActiveCanvas, useDocument } from '@/state/document';
+import { usePressPlace } from '@/state/places';
 import { useProject } from '@/state/project';
 import { fileManagerName, useServer } from '@/state/server';
 import { isHtmlName } from '@/surface/panels/file-kind';
@@ -43,6 +44,7 @@ export function FileActionItems({ path, on, onRefresh, gone = false }: FileActio
     const platform = useServer((s) => s.platform);
     const folder = useProject((s) => s.current?.folder ?? null);
     const transport = useTransport();
+    const placeOfPress = usePressPlace();
     const onCanvas = useDocument(hasActiveCanvas);
     const offerShow = on !== 'node' && onCanvas;
     const offerView = on !== 'view';
@@ -51,22 +53,25 @@ export function FileActionItems({ path, on, onRefresh, gone = false }: FileActio
     return (
         <>
             {offerShow && (
-                <Menu.Item disabled={gone} onClick={() => void showFileOnCanvas(path)}>
+                <Menu.Item disabled={gone} onClick={() => void showFileOnCanvas(path, placeOfPress())}>
                     <Icon icon={Frame} size={14} /> {t('file.menu.showOnCanvas')}
                 </Menu.Item>
             )}
             {offerView && (
-                <Menu.Item disabled={gone} onClick={() => void createViewAction('file', { path })}>
+                <Menu.Item disabled={gone} onClick={() => void createViewAction('file', { path }, placeOfPress())}>
                     <Icon icon={Columns2} size={14} /> {t('file.menu.openAsView')}
                 </Menu.Item>
             )}
             {isHtmlName(name) && (
-                <Menu.Item disabled={gone} onClick={() => void createNodeAction('browser', { url: localFileUrl(path) })}>
+                <Menu.Item disabled={gone} onClick={() => void createNodeAction('browser', { url: localFileUrl(path) }, placeOfPress())}>
                     <Icon icon={Globe} size={14} /> {t('file.menu.openInBrowser')}
                 </Menu.Item>
             )}
             {on !== 'files' && (
-                <Menu.Item disabled={gone || !revealableInFiles(folder, path)} onClick={() => void perform('file.reveal', { path }).catch(ignoreRefusal)}>
+                <Menu.Item
+                    disabled={gone || !revealableInFiles(folder, path)}
+                    onClick={() => void perform('file.reveal', { path }, { place: placeOfPress() }).catch(ignoreRefusal)}
+                >
                     <Icon icon={Folder} size={14} /> {t('file.menu.revealInFiles')}
                 </Menu.Item>
             )}

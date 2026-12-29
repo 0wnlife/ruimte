@@ -19,6 +19,7 @@ import { currentEndpointId } from '@/state/current-endpoint';
 import { useEndpoints } from '@/state/endpoints';
 import { endpointKey } from '@/state/keys';
 import { endpointOfNodeId } from '@/state/node-endpoint';
+import { placeInFront } from '@/state/places';
 import { useProject } from '@/state/project';
 import { useSettings } from '@/state/settings';
 import type { VoiceActionKind } from '@/voice/state';
@@ -94,7 +95,7 @@ function completed(name: ActionName, output: Record<string, unknown>, undoToken:
 
 async function executed(name: ActionName, input: Record<string, unknown>): Promise<ActionResult> {
     const revision = voiceWorkspaceRevision();
-    const actions = await clientRegistry();
+    const actions = await clientRegistry(placeInFront());
     const result = await actions.execute(name, input, VOICE_ACTION_CALL);
     if (result.status !== 'needs_confirmation') {
         return result;

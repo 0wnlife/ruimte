@@ -7,6 +7,7 @@ import { moveToCanvas } from '@/canvas/move-to';
 import { showInPlace } from '@/project/views';
 import { carriedByGroups, defaultCanvases, type CanvasState } from '@/state/canvas';
 import { canStandInCell, useDocument } from '@/state/document';
+import type { WorkspaceStores } from '@/state/workspace-stores';
 import { startNodeDrag, type ClientPoint, type NodeDropSpot } from '@/surface/node-drag';
 
 /*
@@ -125,13 +126,14 @@ function putBack(pick: MovePick, sourceViewId: string, spot: NodeDropSpot, point
  */
 export function carrySelection(
     store: StoreApi<CanvasState>,
+    place: WorkspaceStores,
     grabbed: Point,
     pointer: ClientPoint & { pointerId: number },
     resume: (pointer: ClientPoint) => boolean
 ): void {
     const canvas = store.getState();
     const sourceViewId = canvas.viewId;
-    const pick = pickOf(store);
+    const pick = pickOf(store, place);
     const { ids } = pick;
     const frame = carriedFrame(canvas, ids);
 
@@ -147,10 +149,10 @@ export function carrySelection(
             sourceViewId,
             label: only !== undefined && only !== '' ? only : i18next.t('shell:nodeDrag.items', { count: ids.length }),
             takes: (viewId) => takesSelection(sourceViewId, viewId),
-            open: (spot) => (spot.place === 'tab' ? useDocument.getState().activateTab(spot.viewId) : showInPlace(spot.viewId)),
+            open: (spot) => (spot.place === 'tab' ? place.document.getState().activateTab(spot.viewId) : showInPlace(spot.viewId, place)),
             drop: (spot, at) => dropOn(pick, spot, at, grab),
             // Only the editor the press began in, and only over its canvas: the bar of its cell is no place to move on.
-            resume: (spot, at) => defaultCanvases.peek(sourceViewId) === store && worldPointIn(spot.element, sourceViewId, at) !== null && resume(at),
+            resume: (spot, at) => place.canvases.peek(sourceViewId) === store && worldPointIn(spot.element, sourceViewId, at) !== null && resume(at),
             back: (spot, at) => putBack(pick, sourceViewId, spot, at, grabbed)
         },
         pointer

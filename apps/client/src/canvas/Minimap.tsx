@@ -336,7 +336,7 @@ export function Minimap() {
                 </svg>
             </ContextMenu.Trigger>
             <ContextMenu.Popup>
-                <ContextMenu.Item onClick={() => fitAction()}>
+                <ContextMenu.Item onClick={() => fitAction(canvasStore.getState().viewId)}>
                     <Icon icon={Maximize} size={14} /> {t('canvasMenu.zoomToFit')}
                 </ContextMenu.Item>
                 <ContextMenu.Separator />

@@ -6,9 +6,11 @@ import { useTranslation } from 'react-i18next';
 import { machinePageRouteAvailable } from '@/clients/browser/owner-route';
 import { isDesktop } from '@/desktop/bridge';
 import { useEndpointLabel } from '@/state/endpoints';
+import { settledPlace } from '@/state/places';
 import { useServers } from '@/state/server';
 import { useSettings } from '@/state/settings';
 import { useToasts } from '@/state/toasts';
+import { useProjectStores } from '@/state/workspace';
 import { openFileLink } from '@/surface/panels/file-links';
 import { useWindow, workspaceOf } from '@/workspace/window';
 import { isTerminalLinkClick, openTerminalLink, terminalLinkTarget } from '../clients/terminal/links';
@@ -49,10 +51,13 @@ export function MachineTerminal({ endpointId, sourceId, onFileLinkHover, classNa
     const platform = useServers((state) => state.byEndpoint[endpointId]?.platform ?? null);
     // Read at hover time, so a caller's new function never rebinds the links or loses the cwd tracked from output already on screen.
     const fileLinkHover = useRef(onFileLinkHover);
+    const stores = useProjectStores();
+    const place = useRef(stores);
     useImperativeHandle(ref, () => viewRef.current!, []);
 
     useEffect(() => {
         fileLinkHover.current = onFileLinkHover;
+        place.current = stores;
     });
 
     useEffect(() => {
@@ -66,7 +71,7 @@ export function MachineTerminal({ endpointId, sourceId, onFileLinkHover, classNa
         const unbind = bindTerminalFileLinks(term, cwd.at, endpointId, {
             open: (link, event) => {
                 if (isTerminalLinkClick(event, isApplePlatform())) {
-                    void openFileLink(null, link.ref, endpointId);
+                    void openFileLink(null, link.ref, settledPlace(place.current), endpointId);
                 }
             },
             hover: (link, bounds) => {

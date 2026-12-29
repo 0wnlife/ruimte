@@ -6,6 +6,7 @@ import { act } from 'react';
 import { showView } from '@/project/views';
 import { menuContext } from '@/shell/menu/context';
 import { useSnoozes } from '@/state/snooze';
+import { defaultWorkspaceStores } from '@/state/workspace';
 import { bringPromptToFront, usePromptFold, useSnoozedList } from '@/surface/canvas/prompt-stack';
 import { menuItem, openCanvasPage, type CanvasPage } from '../../../testing/canvas-page';
 import { chatInfoOf } from '../../../testing/chat-info';
@@ -164,9 +165,9 @@ describe('the prompt stack of a canvas', () => {
 
     test('a fold outlasts a visit to another canvas', async () => {
         await clickOn(stackButton('Fold prompt'));
-        await act(async () => void showView(OTHER.id));
+        await act(async () => void showView(OTHER.id, {}, defaultWorkspaceStores));
         await until(() => document.querySelector(`[data-prompt-stack="${MAIN.id}"]`) === null);
-        await act(async () => void showView(MAIN.id));
+        await act(async () => void showView(MAIN.id, {}, defaultWorkspaceStores));
         await until(() => stackButton('Open prompt') !== null);
 
         expect(stackCard()).toBeNull();

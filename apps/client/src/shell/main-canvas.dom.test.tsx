@@ -530,8 +530,8 @@ describe('a view made for the canvas in reach', () => {
     /* `meanwhile` runs between making the view and placing it. */
     async function place(meanwhile: () => void = () => undefined): Promise<void> {
         await act(async () => {
-            await createOnCanvas(async () => {
-                const id = await createViewAction('device', { device: deviceReferenceOf(FAKE_SIMULATOR) });
+            await createOnCanvas(async (stores) => {
+                const id = await createViewAction('device', { device: deviceReferenceOf(FAKE_SIMULATOR) }, stores);
                 meanwhile();
 
                 return id;

@@ -31,6 +31,7 @@ import {
     type RuimtePrompt
 } from '@/prompts/ruimte-prompts';
 import { useFiles } from '@/state/files';
+import { placeOfAgent } from '@/state/hidden-agents';
 import { startsGroup } from '@/state/launch-approvals';
 import { useSettings } from '@/state/settings';
 import { HeldCommands } from '@/surface/HeldCommand';
@@ -398,7 +399,7 @@ function MergeProposalCard({ proposal, props }: { proposal: MergeProposal; props
         }
 
         const tab = diffTabSince(worktree.path, worktree.base);
-        useFiles.getState().open(tab.path, useSettings.getState().filesTabLimit, tab.view);
+        useFiles.getState().open(placeOfAgent(proposal.chatId), tab.path, useSettings.getState().filesTabLimit, tab.view);
     };
 
     return (

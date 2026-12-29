@@ -3,7 +3,9 @@ import { useEffect, useRef } from 'react';
 import { useGitSignal } from '@/controllers/git-watch';
 import type { EditorLanguage } from '@/language/ruimte-editor-language';
 import { useFiles } from '@/state/files';
+import { settledPlace } from '@/state/places';
 import { useSettings } from '@/state/settings';
+import { useProjectStores } from '@/state/workspace';
 import { useGitRoot } from '@/surface/panels/use-git-root';
 import { orNull } from '@/transport-api/transport';
 import { useTransport } from '@/workspace/context';
@@ -15,6 +17,7 @@ import { useTransport } from '@/workspace/context';
  */
 export function useGitBlame(language: EditorLanguage | null, path: string, disk: string): void {
     const transport = useTransport();
+    const stores = useProjectStores();
     const authors = useSettings((s) => s.codeVisionAuthors);
     const root = useGitRoot(path);
     // Goes up when the checkout moved; the head tells whether that moved the blame.
@@ -63,13 +66,17 @@ export function useGitBlame(language: EditorLanguage | null, path: string, disk:
                 blame,
                 base: disk,
                 openCommit: (hash) =>
-                    useFiles
-                        .getState()
-                        .open(root, useSettings.getState().filesTabLimit, { kind: 'diff', cwd: root, scope: 'commit', staged: false, commit: hash })
+                    useFiles.getState().open(settledPlace(stores), root, useSettings.getState().filesTabLimit, {
+                        kind: 'diff',
+                        cwd: root,
+                        scope: 'commit',
+                        staged: false,
+                        commit: hash
+                    })
             });
         })();
         return () => {
             alive = false;
         };
-    }, [language, authors, transport, root, path, signal, disk]);
+    }, [language, authors, stores, transport, root, path, signal, disk]);
 }

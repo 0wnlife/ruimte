@@ -54,7 +54,7 @@ function liveMachine(stores: WorkspaceStores): FilesMachine {
         },
         // A file tab is named by its path, so that is also what says whether it is open.
         isOpen: (path) => useFiles.getState().tabs.some((tab) => tab.key === path),
-        open: ({ path, ...position }) => useFiles.getState().open(path, useSettings.getState().filesTabLimit, undefined, position),
+        open: ({ path, ...position }) => useFiles.getState().open(stores, path, useSettings.getState().filesTabLimit, undefined, position),
         close: (path) => useFiles.getState().close(path),
         forget: (path) => {
             const endpointId = currentEndpointId();

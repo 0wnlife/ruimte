@@ -35,6 +35,7 @@ import { TerminalDictationButton } from '@/dictation/TerminalDictationButton';
 import { RoutineAddItems } from '@/routines/RoutineAddItems';
 import { maximizedNodeOf, useCanvas, useCanvasCamera, useCanvasStore } from '@/state/canvas';
 import { activeViewOf, useDocument } from '@/state/document';
+import { placeInFront } from '@/state/places';
 import { shownFolderOf, useProject } from '@/state/project';
 import { useSettings } from '@/state/settings';
 import { useUi } from '@/state/ui';
@@ -104,7 +105,9 @@ export function Dock({ onHiddenChange }: { onHiddenChange?: (hidden: boolean) =>
                 <Menu.Popup side="top" sideOffset={10} align="start">
                     <AddNodeItem kind="terminal" icon={Terminal} />
                     <AddNodeItem kind="chat" icon={MessageSquare} />
-                    <AgentSubmenus onPick={(target, provider, account) => void createNodeAction(target, { provider: provider.kind, account })} />
+                    <AgentSubmenus
+                        onPick={(target, provider, account) => void createNodeAction(target, { provider: provider.kind, account }, placeInFront())}
+                    />
                     <AddNodeItem kind="browser" icon={Globe} />
                     <RoutineAddItems />
                     <DesignAddItem at={centerOfCanvas} />
@@ -212,7 +215,7 @@ function CanvasZoomControls() {
             zoom={zoom}
             shortcuts={zoomKeys}
             onZoomChange={(next) => canvasStore.getState().zoomTo(next)}
-            onFitAll={() => fitAction()}
+            onFitAll={() => fitAction(canvasStore.getState().viewId)}
             selection={{
                 label: t('dock.zoomToSelection'),
                 shortcut: zoomSelectionKey,
@@ -226,7 +229,7 @@ function CanvasZoomControls() {
 function AddNodeItem({ kind, icon }: { kind: keyof typeof ADD_NODE_ROWS; icon: LucideIcon }) {
     const { t } = useTranslation('shell');
     return (
-        <Menu.Item onClick={() => void createNodeAction(kind)}>
+        <Menu.Item onClick={() => void createNodeAction(kind, {}, placeInFront())}>
             <Icon icon={icon} size={14} /> {t(`nodeKinds.${kind}`)} <RowKbd row={ADD_NODE_ROWS[kind]} />
         </Menu.Item>
     );

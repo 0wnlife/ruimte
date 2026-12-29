@@ -1,6 +1,7 @@
 import type { EndpointInfo } from '@ruimte/contracts';
 import { perform } from '@/action-port/perform';
 import { useSettings } from '@/state/settings';
+import { defaultWorkspaceStores } from '@/state/workspace';
 import { fireAndForget } from '@/transport-api/transport';
 
 /*
@@ -17,5 +18,5 @@ export function handOverSteering(endpointId: string, info: Pick<EndpointInfo, 's
         return;
     }
 
-    void fireAndForget('machine.setIdentity', perform('machine.setIdentity', { endpointId, steerMessages: chosen }));
+    void fireAndForget('machine.setIdentity', perform('machine.setIdentity', { endpointId, steerMessages: chosen }, { place: defaultWorkspaceStores }));
 }

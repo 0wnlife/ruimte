@@ -8,6 +8,7 @@ import { useProjectNodes } from '@/controllers/worktrees';
 import { worktreeLists } from '@/controllers/worktrees';
 import { nodeWorking } from '@/state/agent-work';
 import { useEndpointId } from '@/state/current-endpoint';
+import { ProjectStoresContext } from '@/state/front';
 import { useSessions } from '@/state/sessions';
 import { useToasts } from '@/state/toasts';
 import { nodesInWorktree, removeAllQuestion, removedToast, worktreeSessionsOf } from '@/worktree-rules/worktree-rows';
@@ -22,6 +23,16 @@ import { StoppingNote } from '@/worktrees/WorktreeDialogParts';
  * so a count that grew in between comes back as a new question.
  */
 export function RemoveWorktreeDialog() {
+    const request = worktreeRemovalDialog.useRequest();
+
+    return (
+        <ProjectStoresContext value={request?.place ?? null}>
+            <RemovalQuestion />
+        </ProjectStoresContext>
+    );
+}
+
+function RemovalQuestion() {
     const { t } = useTranslation(['shell', 'common']);
     const removal = worktreeRemovalDialog.useRequest();
     const endpointId = useEndpointId();
@@ -64,12 +75,16 @@ export function RemoveWorktreeDialog() {
         try {
             // One after the other, stopping at a refusal that asks the person again so what follows it stays as it was.
             for (const worktree of shown.worktrees) {
-                const result = await perform('worktree.remove', {
-                    path: worktree.path,
-                    branch: worktree.branch,
-                    force: question.force,
-                    stopAgent: stopping
-                }).catch((error: unknown) => {
+                const result = await perform(
+                    'worktree.remove',
+                    {
+                        path: worktree.path,
+                        branch: worktree.branch,
+                        force: question.force,
+                        stopAgent: stopping
+                    },
+                    { place: removal.place }
+                ).catch((error: unknown) => {
                     // Its folder is the person's to deal with, which says nothing about the others.
                     if (error instanceof ActionRefusal && error.code === 'worktree-refused') {
                         showRemoveFailure(error);
@@ -136,7 +151,12 @@ export function RemoveWorktreeDialog() {
                           label: t('removeWorktree.mergeFirst'),
                           onClick: () => {
                               close();
-                              worktreeMergeDialog.set({ folder: removal.folder, paths: mergeable.map((worktree) => worktree.path), remove: true });
+                              worktreeMergeDialog.set({
+                                  place: removal.place,
+                                  folder: removal.folder,
+                                  paths: mergeable.map((worktree) => worktree.path),
+                                  remove: true
+                              });
                           }
                       }
                     : undefined

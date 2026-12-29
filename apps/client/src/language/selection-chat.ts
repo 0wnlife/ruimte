@@ -6,7 +6,8 @@ import { storedPathOf, type AgentKind } from '@ruimte/contracts';
 import i18next from 'i18next';
 import { lineRangeLabel, offerSelection, selectionBlock, startLinkedChatOrTell, type SelectionOffer } from '@/chat-offer/selection-to-chat';
 import { basenameOf } from '@/paths/file-path';
-import { useProject } from '@/state/project';
+import { placeInFront, placeOfNode } from '@/state/places';
+import type { WorkspaceStores } from '@/state/workspace-stores';
 import { keyOf } from '@/surface/shortcut-overrides';
 import { isShortcut } from './shortcut-keys';
 
@@ -45,12 +46,12 @@ export class SelectionChatFeature {
         const range = this.range();
         const rect = editor.rectAt(range.end);
         const at = rect === null ? { x: window.innerWidth / 2, y: window.innerHeight / 3 } : { x: rect.left, y: rect.bottom };
-        offerSelection({ ...this.offerFor(range), shortcut: keyOf('selectionToChat'), returnFocus: () => editor.focus() }, at);
+        offerSelection({ ...this.offerFor(range), shortcut: keyOf('selectionToChat'), returnFocus: () => editor.focus() }, at, this.place());
     }
 
     /* A new chat with this agent, linked to the file, with the selection in its prompt. */
     askAbout(provider: AgentKind): void {
-        void startLinkedChatOrTell(this.offerFor(this.range()), provider);
+        void startLinkedChatOrTell(this.offerFor(this.range()), provider, this.place());
     }
 
     /* A new chat with this agent about one problem: its lines and what the server said. */
@@ -59,7 +60,12 @@ export class SelectionChatFeature {
         const offer = this.offerFor(this.wholeLines(diagnostic.range));
         const code = diagnostic.code === undefined ? '' : ` (${diagnostic.source === undefined ? '' : `${diagnostic.source} `}${diagnostic.code})`;
         const message = i18next.t('chat:selection.problem', { message: `${diagnostic.message}${code}` });
-        void startLinkedChatOrTell({ ...offer, block: `${offer.block}\n\n${message}` }, provider);
+        void startLinkedChatOrTell({ ...offer, block: `${offer.block}\n\n${message}` }, provider, this.place());
+    }
+
+    /* The project of the file, asked as a key or a menu calls for it: a node says so itself, and any other editor has the keyboard in the one in front. */
+    private place(): WorkspaceStores {
+        return this.nodeId === null ? placeInFront() : placeOfNode(this.nodeId);
     }
 
     /* The selection, or the whole line under the caret while nothing is selected. */
@@ -79,7 +85,7 @@ export class SelectionChatFeature {
     private offerFor(range: EditorRange): SelectionOffer {
         const { editor, uri, languageId } = this.language;
         const absolute = fileUriToPath(uri) ?? uri;
-        const path = storedPathOf(useProject.getState().current?.folder ?? null, absolute);
+        const path = storedPathOf(this.place().project.getState().current?.folder ?? null, absolute);
         const text = editor.textInRange(range);
         const { startLine, endLine } = lineSpanOf(range);
         const language = PLAIN_IDS.has(languageId) ? null : shikiLanguageOf(languageId);

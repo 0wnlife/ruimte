@@ -6,6 +6,7 @@ import { useChatChooser } from '@/chat-offer/chat-chooser';
 import { focusedCanvas } from '@/state/canvas';
 import { currentEndpointId } from '@/state/current-endpoint';
 import { useDocument } from '@/state/document';
+import { defaultWorkspaceStores } from '@/state/workspace';
 import { scoreDocument } from '../../testing/score-document';
 import { lineRangeLabel, offerSelection, selectionBlock, sendOffer, startLinkedChat, type SelectionOffer } from './selection-to-chat';
 
@@ -44,7 +45,7 @@ describe('adding a selection to a chat', () => {
     test('goes straight to the draft of the one chat linked to the file, below what was typed, without opening the chooser', () => {
         useDocument.getState().load(scoreDocument(['first', 'second'], [['score', 'first']]), { activeViewId: 'main', views: {} });
         writeDraft('first', { ...EMPTY_DRAFT, text: 'Why is this slow?' });
-        offerSelection(offer, { x: 0, y: 0 });
+        offerSelection(offer, { x: 0, y: 0 }, defaultWorkspaceStores);
         expect(readDraft('first').text).toBe(`Why is this slow?\n\n${offer.block}\n\n`);
         expect(readDraft('second').text).toBe('');
         expect(useChatChooser.getState().request).toBeNull();
@@ -54,7 +55,7 @@ describe('adding a selection to a chat', () => {
         useDocument.getState().load(scoreDocument(['first'], []), { activeViewId: 'main', views: {} });
         writeDraft('first', { ...EMPTY_DRAFT, text: 'Like #Sketch', references: ['sketch'], referenceNames: { sketch: 'Sketch' } });
         const id = 'artifact:art-1:ver-2';
-        sendOffer('first', { block: '#Weekly', label: 'Weekly', source: { folder: '/work' }, reference: { id, name: 'Weekly' } });
+        sendOffer('first', { block: '#Weekly', label: 'Weekly', source: { folder: '/work' }, reference: { id, name: 'Weekly' } }, defaultWorkspaceStores);
         expect(readDraft('first')).toMatchObject({
             text: 'Like #Sketch\n\n#Weekly ',
             references: ['sketch', id],
@@ -73,19 +74,19 @@ describe('adding a selection to a chat', () => {
             ),
             { activeViewId: 'main', views: {} }
         );
-        offerSelection(offer, { x: 10, y: 20 });
-        expect(useChatChooser.getState().request).toEqual({ offer, x: 10, y: 20 });
+        offerSelection(offer, { x: 10, y: 20 }, defaultWorkspaceStores);
+        expect(useChatChooser.getState().request).toEqual({ offer, x: 10, y: 20, place: defaultWorkspaceStores });
         expect(readDraft('first').text).toBe('');
 
         useChatChooser.getState().close();
         useDocument.getState().load(scoreDocument(['first'], []), { activeViewId: 'main', views: {} });
-        offerSelection(offer, { x: 0, y: 0 });
+        offerSelection(offer, { x: 0, y: 0 }, defaultWorkspaceStores);
         expect(useChatChooser.getState().request).not.toBeNull();
     });
 
     test('a file in a tab always asks, since no line can start at a tab', () => {
         useDocument.getState().load(scoreDocument(['first'], [['score', 'first']]), { activeViewId: 'main', views: {} });
-        offerSelection({ ...offer, source: { path: '/work/src/score.ts' } }, { x: 0, y: 0 });
+        offerSelection({ ...offer, source: { path: '/work/src/score.ts' } }, { x: 0, y: 0 }, defaultWorkspaceStores);
         expect(useChatChooser.getState().request).not.toBeNull();
     });
 });
@@ -93,7 +94,7 @@ describe('adding a selection to a chat', () => {
 describe('a new chat for a selection', () => {
     test('stands beside the file node with a line from it and the block in its draft', async () => {
         useDocument.getState().load(scoreDocument([], []), { activeViewId: 'main', views: {} });
-        const chat = await startLinkedChat(offer, 'claude');
+        const chat = await startLinkedChat(offer, 'claude', defaultWorkspaceStores);
         expect(chat).not.toBeNull();
         const canvas = focusedCanvas().getState();
         expect(canvas.nodes[chat!]).toMatchObject({ kind: 'chat', provider: 'claude' });
@@ -104,7 +105,7 @@ describe('a new chat for a selection', () => {
 
     test('makes the file of a tab a node first, so the line has somewhere to start', async () => {
         useDocument.getState().load(scoreDocument([], []), { activeViewId: 'main', views: {} });
-        const chat = await startLinkedChat({ ...offer, source: { path: 'src/other.ts' } }, null);
+        const chat = await startLinkedChat({ ...offer, source: { path: 'src/other.ts' } }, null, defaultWorkspaceStores);
         expect(chat).not.toBeNull();
         const canvas = focusedCanvas().getState();
         const file = Object.values(canvas.nodes).find((entry) => entry.kind === 'file' && entry.path === 'src/other.ts');
@@ -115,7 +116,7 @@ describe('a new chat for a selection', () => {
     test('starts a chat for a folder in that folder, without a line, and says the block arrived', async () => {
         useDocument.getState().load(scoreDocument([], []), { activeViewId: 'main', views: {} });
         let sent = 0;
-        const chat = await startLinkedChat({ ...offer, source: { folder: '/trees/cart' }, onSent: () => sent++ }, 'claude');
+        const chat = await startLinkedChat({ ...offer, source: { folder: '/trees/cart' }, onSent: () => sent++ }, 'claude', defaultWorkspaceStores);
         const canvas = focusedCanvas().getState();
 
         expect(canvas.nodes[chat!]).toMatchObject({ kind: 'chat', provider: 'claude', cwd: '/trees/cart' });
@@ -126,6 +127,6 @@ describe('a new chat for a selection', () => {
 
     test('gives up when there is no canvas to put it on', async () => {
         useDocument.getState().load(null, null);
-        expect(await startLinkedChat({ ...offer, source: { path: 'src/other.ts' } }, null)).toBeNull();
+        expect(await startLinkedChat({ ...offer, source: { path: 'src/other.ts' } }, null, defaultWorkspaceStores)).toBeNull();
     });
 });

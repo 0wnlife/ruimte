@@ -725,7 +725,7 @@ describe('client actions', () => {
         });
 
         test('a pasted text is a note under the pointer, made and taken back in one step', async () => {
-            const nodeId = await createNodeAction('note', { content: 'Call the printer\nabout the toner', at: { x: 480, y: 320 } });
+            const nodeId = await createNodeAction('note', { content: 'Call the printer\nabout the toner', at: { x: 480, y: 320 } }, defaultWorkspaceStores);
             const node = canvas().nodes[nodeId!]!;
             expect(node).toMatchObject({ kind: 'note', title: 'Call the printer', body: 'Call the printer\nabout the toner' });
             expect(await registry().execute('history.undo', { viewId: 'main' }, PERSON_ACTION_CALL)).toMatchObject({ status: 'completed' });
@@ -1222,7 +1222,7 @@ describe('client actions', () => {
         });
 
         test('a multi-file drop continues when its first file already fills the target', async () => {
-            useFiles.getState().open('/repo/a.ts', 5);
+            useFiles.getState().open(defaultWorkspaceStores, '/repo/a.ts', 5);
             await placeView({ paths: ['/repo/a.ts', '/repo/b.ts'], cellViewId: '/repo/a.ts', zone: 'center' });
             expect(useDocument.getState().layout!.columns[0]!.cells[0].tabs).toEqual(['/repo/a.ts', '/repo/b.ts']);
         });
