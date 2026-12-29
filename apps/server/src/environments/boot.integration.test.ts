@@ -193,6 +193,30 @@ test.skipIf(process.platform === 'win32')('the worktrees that stand somewhere ar
     await writeFile(join(fix, '.git'), 'gitdir: /nowhere\n');
     await symlink('/nowhere', join(broken, '.git'));
 
-    expect(await standingWorktrees(runner, box, [gone, fix, plain, broken])).toEqual([fix, broken]);
-    expect(await standingWorktrees(runner, box, [])).toEqual([]);
+    expect(await standingWorktrees(runner, box, [gone, fix, plain, broken])).toEqual(
+        new Map([
+            [gone, 'gone'],
+            [fix, 'stands'],
+            [plain, 'gone'],
+            [broken, 'stands']
+        ] as const)
+    );
+    expect(await standingWorktrees(runner, box, [])).toEqual(new Map());
+});
+
+// Root may look anywhere.
+test.skipIf(process.platform === 'win32' || process.getuid?.() === 0)('a worktree in a folder this user may not enter is not told as gone', async () => {
+    const runner = new InsideRunner(spawnChatProcess, { PATH: process.env.PATH ?? '/usr/bin:/bin' });
+    const box = { title: 'Box', pipe: ['env'], joinsArguments: false };
+    const closed = join(folder, 'closed');
+    const fix = join(closed, 'app.worktrees', 'fix');
+
+    await mkdir(fix, { recursive: true });
+    await writeFile(join(fix, '.git'), 'gitdir: /nowhere\n');
+    await chmod(closed, 0o000);
+    try {
+        expect([...(await standingWorktrees(runner, box, [fix, closed])).values()]).toEqual(['unknown', 'unknown']);
+    } finally {
+        await chmod(closed, 0o700);
+    }
 });

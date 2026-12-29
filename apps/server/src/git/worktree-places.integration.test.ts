@@ -29,7 +29,15 @@ function worktreesWith(remembered: RememberedElsewhere): Worktrees {
     const agents: WorktreeAgents = { in: () => [{ nodeId: 'agent', working: true, live: true }], stop: async (nodeId) => void stopped.push(nodeId) };
     const worktrees = new Worktrees(home, agents, () => 1);
 
-    worktrees.provideInside({ rootsOf: () => [], listed: async () => undefined, remembered, sharesEnvironment: () => false, writesTo: () => true });
+    worktrees.provideInside({
+        rootsOf: () => [],
+        listed: async () => [],
+        gone: async () => [],
+        taken: async () => false,
+        remembered,
+        sharesEnvironment: () => false,
+        writesTo: () => true
+    });
 
     return worktrees;
 }
@@ -110,8 +118,12 @@ describe('a worktree that exists only in the environment a project ran in', () =
         expect(await gitIn(repo, ['branch', '--list', 'fix'])).toContain('fix');
     });
 
-    test('is not pruned with one whose folder is gone', async () => {
+    test.each([true, false])('is not pruned with one whose folder is gone (locked: %p)', async (locked) => {
         const worktrees = worktreesWith(box);
+
+        if (!locked) {
+            await gitIn(repo, ['worktree', 'unlock', INSIDE]);
+        }
         const { worktree } = await new Worktrees(home, NO_WORKTREE_AGENTS, () => 1).add(repo, 'gone');
 
         await rm(worktree.path, { recursive: true });
@@ -122,11 +134,14 @@ describe('a worktree that exists only in the environment a project ran in', () =
         );
 
         try {
-            await expect(worktrees.remove(repo, worktree.path, { force: true, stopAgent: true })).rejects.toThrow('validation failed');
+            const removing = worktrees.remove(repo, worktree.path, { force: true, stopAgent: true });
+
+            // Without its lock the prune would take it along.
+            await (locked ? removing : expect(removing).rejects.toThrow('validation failed'));
         } finally {
             running.mockRestore();
         }
-        expect((await readdir(join(repo, '.git', 'worktrees'))).sort()).toEqual(['fix', 'gone']);
+        expect((await readdir(join(repo, '.git', 'worktrees'))).sort()).toEqual(locked ? ['fix'] : ['fix', 'gone']);
     });
 
     test('is removed as missing once no environment has it any more', async () => {
@@ -176,7 +191,7 @@ test('a worktree made in the environment in a folder of the machine is hidden wh
 
 test('git may list any number it does not find: only so many are looked for, those of the register first, and the rest are hidden', async () => {
     const asked: string[] = [];
-    const entry = (path: string): Listed => ({ path, printed: path, branch: null, head: null, locked: false, prunable: true });
+    const entry = (path: string): Listed => ({ path, printed: path, branch: null, head: null, lock: null, prunable: true });
     const made = Array.from({ length: 2000 }, (_, index) => entry(`/made/up/${index}`));
     const deep = entry(`/${Array.from({ length: 40 }, (_, index) => `d${index}`).join('/')}`);
     const own = entry('/workspaces/repo.worktrees/own');
@@ -200,6 +215,9 @@ test('git may list any number it does not find: only so many are looked for, tho
     expect(all.at(-1)?.standing).toEqual({ kind: 'missing' });
     expect(all.filter(({ standing }) => standing.kind === 'missing')).toHaveLength(100);
     expect(all.filter(({ standing }) => standing.kind === 'hidden')).toHaveLength(1901);
+    // One the register may have by its name only comes after the limit of what is matched, so it is not told as missing.
+    expect((await located([...made, entry('/moved/own')])).at(-1)).toMatchObject({ standing: { kind: 'hidden' }, key: null });
+    expect(await located([entry('/moved/own')])).toMatchObject([{ standing: { kind: 'missing' }, key: own.path }]);
     // Not every place it may stand was tried.
     expect((await located([deep]))[0]?.standing.kind).toBe('hidden');
 });

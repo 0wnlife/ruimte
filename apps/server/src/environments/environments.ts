@@ -5,15 +5,16 @@ import { spawnChatProcess, type SpawnChatProcess } from '@adecore/agents/chat';
 import { isWithin } from '@adecore/utils/path';
 import { ANSWER_TIMEOUT_MS, MAX_ENVIRONMENT_PATH, MAX_WORKTREES_INSIDE, type EnvironmentManageAction } from '@ruimte/contracts';
 import { bestEffort } from '../best-effort.ts';
+import { readInsideOnly } from '../disk/inside-path.ts';
 import { projectKey } from '../disk/place-key.ts';
 import { errorText } from '../error-text.ts';
 import { AgentsInside } from './agents-inside.ts';
-import { EnvironmentBindings } from './bindings.ts';
+import { EnvironmentBindings, type RememberedWorktrees } from './bindings.ts';
 import type { Mount } from './boot.ts';
 import { BoundGuests, type BoundFiles, type StartFileGuest } from './bound-files.ts';
 import { shortDetail } from './bounded-output.ts';
 import { ChatStarts } from './chat-starts.ts';
-import { DiscardCheck, DiscardError, type CheckedDiscard, type InsideWork } from './discard-check.ts';
+import { DiscardCheck, DiscardError, type BoundProject, type CheckedDiscard, type InsideWork } from './discard-check.ts';
 import { startGuestFs } from './guest-client.ts';
 import type { InsideProcess } from './inside-process.ts';
 import { InsideRunner } from './inside-runner.ts';
@@ -97,8 +98,11 @@ export class Environments {
     private readonly prepared = new Map<string, ReadyProject>();
     private readonly refreshing = new Map<string, { generation: number; done: Promise<EnvironmentStatus> }>();
     private readonly generations = new Map<string, number>();
+    private readonly runner: InsideRunner;
     // By project and environment: a project bound elsewhere meanwhile has nothing to do with the control of the one before.
     private readonly controlling = new Map<string, EnvironmentAction>();
+    // Git forgets these where it runs next. After a restart a person removes them from the list.
+    private readonly taken: RememberedWorktrees[] = [];
     private readonly listeners = new Set<(status: EnvironmentStatus) => void>();
     // Why a bound project is not ready, for the reason a refused start gives.
     private readonly failures = new Map<string, string>();
@@ -111,6 +115,7 @@ export class Environments {
         const spawn = options.spawn ?? spawnChatProcess;
         const runner = new InsideRunner(spawn, options.machineEnv);
 
+        this.runner = runner;
         this.bindings = new EnvironmentBindings(options.path);
         this.guests = new BoundGuests(runner, options.startFs ?? startGuestFs, new InsideWorktreeRoots(options.worktreesPath));
         this.agents = new AgentsInside(options.machineEnv);
@@ -128,6 +133,8 @@ export class Environments {
             files: (projectId) => this.prepared.get(projectId)?.files,
             notReady: (projectId) => this.places.notReady(projectId),
             keepWorktrees: (projectId, repository, worktrees, more) => this.keepWorktrees(projectId, repository, worktrees, more),
+            goneInside: (projectId, paths) => this.goneInside(projectId, paths),
+            taken: () => this.taken,
             environmentOf: (projectId) => this.bindings.of(projectId),
             remembered: () => this.bindings.everyWorktreeInside(),
             titleOf: (environment) => this.provider(environment)?.title ?? environment,
@@ -271,7 +278,9 @@ export class Environments {
 
     /* Starts, stops or restarts it, which keeps what is inside. */
     async control(projectId: string, action: Exclude<EnvironmentAction, EnvironmentManageAction>): Promise<EnvironmentStatus> {
-        return await this.run(projectId, action, [projectId]);
+        const environment = this.bindingOf(projectId);
+
+        return await this.run(projectId, action, environment === null ? [] : [{ projectId, environment }]);
     }
 
     /* Whether a rebuild or a removal loses work, for `discard` to go on with at once; throws a `DiscardError` when it does or nobody can tell. */
@@ -285,7 +294,7 @@ export class Environments {
      */
     discard(checked: CheckedDiscard, action: EnvironmentManageAction): Promise<EnvironmentStatus> {
         this.discards.confirm(checked);
-        if (checked.together.some((projectId) => this.isControlling(projectId))) {
+        if (checked.together.some(({ projectId }) => this.isControlling(projectId))) {
             throw new CodedError('environment-busy', 'The environment is already starting or stopping, for another project in it');
         }
 
@@ -314,7 +323,10 @@ export class Environments {
 
             await asked;
 
-            return this.withLosses(known, together);
+            return this.withLosses(
+                known,
+                together.map((each) => each.projectId)
+            );
         } catch (e) {
             if (e instanceof DiscardError) {
                 return { ...this.withLosses(known), discardRefused: e.message };
@@ -324,8 +336,11 @@ export class Environments {
         }
     }
 
-    /* `together` are the projects it is done to, the one that asks included: all of them are under the control for as long as it runs. */
-    private async run(projectId: string, action: EnvironmentAction, together: readonly string[]): Promise<EnvironmentStatus> {
+    /*
+     * `taken` are the projects it is done to, the one that asks included, each with the environment it is in now, since one may be
+     * bound elsewhere by the time it ended. All of them are under the control for as long as it runs.
+     */
+    private async run(projectId: string, action: EnvironmentAction, taken: readonly BoundProject[]): Promise<EnvironmentStatus> {
         const provider = this.boundProvider(projectId);
         const target = this.targetOf(projectId);
 
@@ -335,9 +350,6 @@ export class Environments {
         if ((action === 'rebuild' || action === 'remove') && !provider.actions.includes(action)) {
             throw new Error(`${provider.title} cannot ${action} itself`);
         }
-        // Taken now: one of them may be bound elsewhere by the time it ended.
-        const taken = together.map((each) => ({ projectId: each, environment: this.bindingOf(each) ?? provider.id }));
-
         if (taken.some((each) => this.controlling.has(controlKey(each.projectId, each.environment)))) {
             throw new Error(`${provider.title} is already starting or stopping`);
         }
@@ -359,6 +371,9 @@ export class Environments {
         }
         if (failure === null && (action === 'rebuild' || action === 'remove')) {
             for (const gone of taken) {
+                this.taken.push(
+                    ...this.bindings.everyWorktreeInside().filter((each) => each.projectId === gone.projectId && each.environment === gone.environment)
+                );
                 this.bindings.lostWorktrees(gone.projectId, gone.environment);
             }
             this.saveSeen();
@@ -763,13 +778,43 @@ export class Environments {
         };
     }
 
-    private keepWorktrees(projectId: string, repository: string, worktrees: readonly string[], more: boolean): void {
+    private async keepWorktrees(projectId: string, repository: string, worktrees: readonly string[], more: boolean): Promise<readonly string[]> {
         const environment = this.bindingOf(projectId);
 
-        if (environment !== null) {
+        if (environment === null) {
+            return [];
+        }
+
+        const { unlisted, fresh } = this.bindings.listedWorktrees(projectId, environment, repository, worktrees, more);
+
+        this.saveSeen();
+
+        const gone = await this.goneInside(projectId, unlisted);
+
+        if (gone.length > 0) {
+            this.bindings.forgetWorktrees(projectId, environment, gone);
+            // Whether these are all is told again, without the ones that are gone.
             this.bindings.listedWorktrees(projectId, environment, repository, worktrees, more);
             this.saveSeen();
         }
+
+        return fresh;
+    }
+
+    /* Which of these paths the container of a project says hold no checkout; none when it does not answer or was replaced meanwhile. */
+    private async goneInside(projectId: string, paths: readonly string[]): Promise<readonly string[]> {
+        const placement = this.prepared.get(projectId)?.placement;
+
+        if (placement === undefined || paths.length === 0) {
+            return [];
+        }
+
+        const inside = paths.map((path) => readInsideOnly(path)?.path ?? path);
+        const standing = await standingWorktrees(this.runner, placement, inside).catch(() => null);
+
+        return standing === null || this.prepared.get(projectId)?.placement !== placement
+            ? []
+            : paths.filter((_, index) => standing.get(inside[index]!) === 'gone');
     }
 
     /* What was only seen costs no answer when it cannot be written: it counts until a restart, and the next write takes it along. */

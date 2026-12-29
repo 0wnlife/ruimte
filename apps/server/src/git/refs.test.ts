@@ -36,7 +36,7 @@ describe('withOperationBranches', () => {
         await rm(root, { recursive: true, force: true });
     });
 
-    const detached = (path: string): Listed => ({ path, printed: path, branch: null, head: 'abc', locked: false, prunable: false });
+    const detached = (path: string): Listed => ({ path, printed: path, branch: null, head: 'abc', lock: null, prunable: false });
 
     test('a checkout that a rebase took off its branch is listed on that branch again', async () => {
         const main = join(root, 'main');

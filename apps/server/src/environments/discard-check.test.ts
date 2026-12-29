@@ -7,8 +7,10 @@ import { PathMap } from './path-map.ts';
 import type { Placement } from './placement.ts';
 import type { EnvironmentStatus } from './provider.ts';
 import { noWork } from './test-helpers.ts';
+import type { StandingInside } from './worktree-roots.ts';
 
 const BOX = 'docker/container';
+const ONLY_ONE = [{ projectId: 'one', environment: BOX }];
 
 /* A project bound to `environment`, whose placement is there while it is ready. */
 interface Bound {
@@ -30,6 +32,10 @@ function worktree(projectId: string, name: string, work: Partial<WorktreeWithWor
         operation: null,
         ...work
     };
+}
+
+function allAre(answer: StandingInside): DiscardHost['standingIn'] {
+    return async (_placement, paths) => new Map(paths.map((path) => [path, answer]));
 }
 
 function check(projects: Record<string, Bound>, overrides: Partial<DiscardHost> = {}): DiscardCheck {
@@ -59,7 +65,7 @@ function check(projects: Record<string, Bound>, overrides: Partial<DiscardHost> 
         lastContainerOf: (projectId) => of(projectId).last ?? null,
         execOf: async (projectId) => of(projectId).pipe ?? [projectId],
         remembered: () => [],
-        standingIn: async () => [],
+        standingIn: allAre('gone'),
         ...overrides
     });
 }
@@ -73,7 +79,8 @@ describe('taking an environment away', () => {
         expect(await check({ one: {}, two: {}, apart: { container: 'boot/mnt:[2]' } }).check('one')).toEqual({
             projectId: 'one',
             environment: BOX,
-            together: ['one', 'two']
+            together: [...ONLY_ONE, { projectId: 'two', environment: BOX }],
+            maybe: []
         });
     });
 
@@ -101,8 +108,8 @@ describe('taking an environment away', () => {
         await expect(check({ one: {}, two: { work, container: 'boot/mnt:[2]', pipe: ['one'] } }).check('one')).rejects.toThrow('TWO has');
         // One that cannot say which container it is may be the same.
         await expect(check({ one: {}, two: { work, container: null } }).check('one')).rejects.toThrow('TWO has');
-        expect((await check({ one: {}, two: { work, container: 'boot/mnt:[2]' } }).check('one')).together).toEqual(['one']);
-        expect((await check({ one: {}, two: { work, status: { state: 'stopped', ready: false } } }).check('one')).together).toEqual(['one']);
+        expect((await check({ one: {}, two: { work, container: 'boot/mnt:[2]' } }).check('one')).together).toEqual(ONLY_ONE);
+        expect((await check({ one: {}, two: { work, status: { state: 'stopped', ready: false } } }).check('one')).together).toEqual(ONLY_ONE);
     });
 
     test('is refused while an agent of any of them is in a turn, asked again right before it runs', async () => {
@@ -154,7 +161,7 @@ describe('taking an environment away', () => {
             const settling = check({ one: {}, two }, { status })
                 .check('one')
                 .then(
-                    ({ together }) => together,
+                    ({ together }) => together.map(({ projectId }) => projectId),
                     (e: unknown) => String(e)
                 );
 
@@ -175,9 +182,9 @@ describe('taking an environment away', () => {
         const status = { state: 'failed', ready: false, detail: 'no sh' } as const;
         const asking = (two: Bound, overrides: Partial<DiscardHost> = {}) => check({ one: {}, two: { status, ...two } }, overrides).check('one');
 
-        expect((await asking({})).together).toEqual(['one']);
-        expect((await asking({ last: 'boot/mnt:[2]' })).together).toEqual(['one']);
-        expect((await asking({ pipe: ['one'], environment: 'other/box' })).together).toEqual(['one']);
+        expect((await asking({})).together).toEqual(ONLY_ONE);
+        expect((await asking({ last: 'boot/mnt:[2]' })).together).toEqual(ONLY_ONE);
+        expect((await asking({ pipe: ['one'], environment: 'other/box' })).together).toEqual(ONLY_ONE);
         await expect(asking({ last: 'boot/mnt:[1]' })).rejects.toThrow(
             'TWO may run in it too, and it is not ready: no sh. Start its environment, or let TWO run elsewhere first.'
         );
@@ -188,43 +195,85 @@ describe('taking an environment away', () => {
 
     describe('with a worktree that is remembered and stands in the container', () => {
         const path = worktree('gone', 'fix').path;
-        const inside = '/workspaces/app.worktrees/fix';
         const of = (projectId: string) => ({ projectId, environment: BOX, repository: '/app', paths: [path], more: false });
-        const asking = (projectId: string, standing: string[], projects: Record<string, Bound> = { one: {} }) =>
+        const asking = (projectId: string, answer: StandingInside, projects: Record<string, Bound> = { one: {} }) =>
             check(projects, {
                 remembered: () => [of(projectId)],
-                standingIn: async (_placement, paths) => paths.filter((each) => standing.includes(each))
+                standingIn: allAre(answer)
             }).check('one');
 
         test('is refused when git of no project there looked at it, whoever it is of', async () => {
             for (const projectId of ['one', 'gone']) {
-                await expect(asking(projectId, [inside])).rejects.toMatchObject({
+                await expect(asking(projectId, 'stands')).rejects.toMatchObject({
                     code: 'environment-unchecked',
                     message: expect.stringContaining(`worktrees of ${projectId.toUpperCase()} that git does not list there.`)
                 });
             }
         });
 
+        test('is refused where nobody may look, naming the path and the way out', async () => {
+            await expect(asking('gone', 'unknown')).rejects.toMatchObject({
+                code: 'environment-unchecked',
+                message: expect.stringContaining(
+                    'may not look in there. Choose this environment again for the project they are of, so Ruimte can look: /workspaces/app.worktrees/fix.'
+                )
+            });
+        });
+
+        test('is refused when there were more than are remembered, unless that project runs in another container', async () => {
+            const more = (environment: string, two: Bound = {}): Promise<unknown> =>
+                check({ one: {}, two }, { remembered: () => [{ ...of('two'), environment, more: true }] }).check('one');
+
+            await expect(more(BOX, { environment: 'other/box', container: 'boot/mnt:[2]' })).rejects.toMatchObject({
+                code: 'environment-unchecked',
+                message: expect.stringContaining('TWO had more worktrees there than Ruimte keeps track of.')
+            });
+            await expect(more(BOX)).rejects.toThrow('at most 200 of a repository are left');
+            await more(BOX, { container: 'boot/mnt:[2]' });
+            await more('other/box');
+        });
+
         test('goes on when it stands in another container, or git looked at it for any project', async () => {
-            expect((await asking('gone', [])).together).toEqual(['one']);
+            expect((await asking('gone', 'gone')).together).toEqual(ONLY_ONE);
             // Looked at and without work, by the name another project has for it.
             const looked = noWork({ worktreesInside: async (projectId) => ({ looked: [worktree(projectId, 'fix').path], withWork: [] }) });
 
-            expect(
-                (await check({ one: {} }, { work: looked, remembered: () => [of('gone')], standingIn: async (_placement, paths) => paths }).check('one'))
-                    .together
-            ).toEqual(['one']);
+            expect((await check({ one: {} }, { work: looked, remembered: () => [of('gone')], standingIn: allAre('stands') }).check('one')).together).toEqual(
+                ONLY_ONE
+            );
         });
 
         test('goes on when it is a folder of this machine that is shown there', async () => {
             const placement = { container: null, pipe: ['one'], paths: new PathMap(projectKey('one'), [{ host: '/shared', inside: '/workspaces' }]) };
             const shown = check(
                 { one: {} },
-                { remembered: () => [of('gone')], standingIn: async (_placement, paths) => paths, placementOf: () => placement as unknown as Placement }
+                { remembered: () => [of('gone')], standingIn: allAre('stands'), placementOf: () => placement as unknown as Placement }
             );
 
-            expect((await shown.check('one')).together).toEqual(['one']);
+            expect((await shown.check('one')).together).toEqual(ONLY_ONE);
         });
+    });
+
+    test('leaves a project alone whose container cannot be told apart, and still looks at it', async () => {
+        const busy = new Set<string>();
+        const work = noWork({ hasAgentInTurn: (projectId) => busy.has(projectId) });
+        const discards = check({ one: {}, two: { container: null, environment: 'other/box' } }, { work });
+        const checked = await discards.check('one');
+
+        expect(checked).toMatchObject({ together: ONLY_ONE, maybe: [{ projectId: 'two', environment: 'other/box' }] });
+        busy.add('two');
+        expect(() => discards.confirm(checked)).toThrow('middle of a turn');
+        // The same exec leads to the same container, whether that says which one it is or not.
+        expect((await check({ one: {}, two: { container: null, pipe: ['one'] } }).check('one')).maybe).toEqual([]);
+    });
+
+    test('is not confirmed once another project in it was bound elsewhere', async () => {
+        const projects: Record<string, Bound> = { one: {}, two: {} };
+        const discards = check(projects);
+        const checked = await discards.check('one');
+
+        projects.two = { environment: 'other/box' };
+        expect(() => discards.confirm(checked)).toThrow('something about it changed');
     });
 
     test('is not confirmed once another project came into the container, or this one left it', async () => {
