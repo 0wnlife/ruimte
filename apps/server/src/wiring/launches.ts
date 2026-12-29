@@ -100,7 +100,7 @@ export function wireLaunches({ home, stores, agents, work, projects, later }: La
             });
     const worktreeTests = new WorktreeTestStore({
         path: join(home, 'worktree-tests.json'),
-        files: folderService(gitWorktreeFiles(agents.checkpoints), ['read', 'commitsSince', 'looseSubmodules', 'size']),
+        files: folderService(gitWorktreeFiles(agents.checkpoints), { byFolder: ['read', 'commitsSince', 'looseSubmodules', 'size'] }),
         owed: (path, launchId) => stores.outbox.ofKind('run-after-settle').some(({ payload }) => payload.worktree === path && payload.launchId === launchId),
         unapproved: async ({ projectId, launchId }, path) => {
             if (work.afterSettleStore.choiceOf(projectId)?.launchId !== launchId) {

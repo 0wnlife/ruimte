@@ -41,22 +41,50 @@ export async function inFolder<T>(folder: string, work: () => Promise<T>): Promi
     return await onGit(MACHINE_GIT, work);
 }
 
+/* A method without an argument would pass for one that takes a folder, so it is left out by its parameters. */
 type FolderMethod<Service> = {
-    [Name in keyof Service]: Service[Name] extends (folder: string, ...rest: never[]) => Promise<unknown> ? Name : never;
+    [Name in keyof Service]: Service[Name] extends (folder: string, ...rest: never[]) => Promise<unknown>
+        ? Parameters<Service[Name]> extends []
+            ? never
+            : Name
+        : never;
+}[keyof Service];
+
+type AsyncMethod<Service> = {
+    [Name in keyof Service]: Service[Name] extends (...asked: never[]) => Promise<unknown> ? Name : never;
 }[keyof Service];
 
 type FolderOf<Service> = {
     [Name in keyof Service]?: Service[Name] extends (asked: infer Asked, ...rest: never[]) => Promise<unknown> ? (asked: Asked) => string : never;
 };
 
+/* Where each method of a service runs. */
+interface FolderMethods<Service, Placed, Found extends keyof Service, Here> {
+    /* These take a folder first, and run where what is done in it runs. */
+    byFolder: readonly Placed[];
+    /* The same for one that takes something its folder is found in. */
+    folderOf?: Pick<FolderOf<Service>, Found>;
+    /* These run on the machine, whatever they are asked. */
+    onMachine?: readonly Here[];
+}
+
+/* Asks for the asynchronous methods that were not named, so one added later cannot run on the machine without a word. */
+type EveryOne<Unnamed> = [Unnamed] extends [never] ? unknown : { unnamed: Unnamed };
+
 /*
- * A git service for who holds it without ever naming a place: the methods named here take a folder first, or something
- * `folderOf` finds it in, and run where what is done in it runs. Every other one runs on the machine.
+ * A git service for who holds it without ever naming a place. Every asynchronous method is named here with where it runs;
+ * the others only answer from what is known, on the machine.
  */
-export function folderService<Service extends object>(service: Service, methods: readonly FolderMethod<Service>[], folderOf: FolderOf<Service> = {}): Service {
+export function folderService<
+    Service extends object,
+    const Placed extends FolderMethod<Service> = never,
+    const Found extends AsyncMethod<Service> = never,
+    const Here extends AsyncMethod<Service> = never
+>(service: Service, methods: FolderMethods<Service, Placed, Found, Here> & EveryOne<Exclude<AsyncMethod<Service>, Placed | Here | Found>>): Service {
+    const { byFolder, folderOf }: FolderMethods<Service, Placed, Found, Here> = methods;
     const asked = new Map<PropertyKey, (first: never) => string>([
-        ...methods.map((name) => [name, (folder: string) => folder] as const),
-        ...(Object.entries(folderOf) as [string, (first: never) => string][])
+        ...byFolder.map((name) => [name, (folder: string) => folder] as const),
+        ...(Object.entries(folderOf ?? {}) as [string, (first: never) => string][])
     ]);
 
     return new Proxy(service, {

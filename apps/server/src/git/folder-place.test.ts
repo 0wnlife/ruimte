@@ -14,6 +14,7 @@ import { gitArgs } from '../testing/scripted-git.ts';
 import { currentGit, gitExecutorOn, onGit } from './executor.ts';
 import { folderService, inFolder, provideFolderPlaces } from './folder-place.ts';
 import { ignoredPaths, readGit, repositoryRoot } from './machine.ts';
+import { listRepos } from './repos.ts';
 
 const said = (stdout: string, code = 0) => ({ code, stdout: new TextEncoder().encode(stdout), stderr: '' });
 
@@ -94,6 +95,40 @@ describe('git for a folder of this machine', () => {
     });
 });
 
+test('a repository added outside the project is looked at where its own work runs, and listed also while that is not ready', async () => {
+    const other = join(root, 'other');
+    const plain = join(root, 'plain');
+
+    await Promise.all([mkdir(join(other, '.git'), { recursive: true }), mkdir(plain)]);
+    answer = () => said('', 128);
+
+    const { repos } = await onGit(gitExecutorOn(mounted), () => listRepos(app, [other, plain, join(root, 'stopped')]));
+
+    expect(repos).toEqual([
+        { path: other, label: 'other', kind: 'nested', outside: true },
+        { path: join(root, 'stopped'), label: 'stopped', kind: 'nested', outside: true }
+    ]);
+});
+
+test('a service has to say of every asynchronous method where it runs', () => {
+    const service = { top: async (_folder: string) => 1, all: async () => 2, load: () => 3 };
+
+    folderService(service, { byFolder: ['top'], onMachine: ['all'] });
+    // @ts-expect-error `all` is not named.
+    folderService(service, { byFolder: ['top'] });
+    // @ts-expect-error `all` takes no folder to run by.
+    folderService(service, { byFolder: ['top', 'all'] });
+});
+
+test('a service runs a method by the folder found in what it is asked, and one it names for the machine here', async () => {
+    const service = folderService(
+        { merge: async (_asked: { repo: string }) => currentGit().fs.place.kind, port: async (_folder: string) => currentGit().fs.place.kind },
+        { byFolder: [], folderOf: { merge: ({ repo }) => repo }, onMachine: ['port'] }
+    );
+
+    expect([await service.merge({ repo: app }), await service.merge({ repo: root }), await service.port(app)]).toEqual(['mounted', 'machine', 'machine']);
+});
+
 test('a service runs the methods it names by their folder and the others here', async () => {
     const service = folderService(
         {
@@ -101,7 +136,7 @@ test('a service runs the methods it names by their folder and the others here', 
             load: () => currentGit().fs.place.kind,
             root: '/trees'
         },
-        ['top']
+        { byFolder: ['top'] }
     );
 
     expect([await service.top(app), await service.top(root), service.load(), service.root]).toEqual(['mounted', 'machine', 'machine', '/trees']);

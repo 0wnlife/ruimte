@@ -137,20 +137,31 @@ export function wireGit(
         checkoutRoot: () => identity.worktreeRoot,
         foreign: foreignWork(peers)
     });
-    const ofFolders = folderService(worktrees, [
-        'mainOf',
-        'repos',
-        'repoList',
-        'listedAndMade',
-        'agentWorktrees',
-        'list',
-        'checkoutOf',
-        'branches',
-        'add',
-        'addFresh',
-        'claim',
-        'remove'
-    ]);
+    const ofFolders = folderService(worktrees, {
+        byFolder: [
+            'mainOf',
+            'repos',
+            'repoList',
+            'listedAndMade',
+            'agentWorktrees',
+            'list',
+            'checkoutOf',
+            'checkouts',
+            'branches',
+            'roomFor',
+            'add',
+            'addFresh',
+            'copyFilesAgain',
+            'claim',
+            'describe',
+            'refuseElsewhere',
+            'operationIn',
+            'exclusive',
+            'remove',
+            'removeHeld'
+        ],
+        onMachine: ['givePort']
+    });
     worktrees.provideInside({
         rootsOf: (project) => environments.work.worktreeRootsOf(project),
         listed: (project, repository, listed) => environments.work.listedWorktrees(project, repository, listed),
@@ -213,27 +224,17 @@ export function wireGit(
         watches,
         folders,
         placed: { worktrees, sets, ignoredCopies, merges, statuses, workingIn: (checkouts) => agentsWorkingIn(everyone, checkouts) },
-        statuses: folderService(statuses, ['status']),
+        statuses: folderService(statuses, { byFolder: ['status'], onMachine: ['watch', 'placeAgain'] }),
         worktrees: ofFolders,
-        sets: folderService(sets, ['add', 'claim', 'list', 'holding', 'remove']),
+        sets: folderService(sets, { byFolder: ['add', 'claim', 'list', 'holding', 'remove'] }),
         ports,
         addedFolders,
         tests,
-        merges: folderService(merges, [], { merge: ({ repo }) => repo, hooks: ({ repo }) => repo, predict: ({ repo }) => repo }),
+        merges: folderService(merges, { byFolder: [], folderOf: { merge: ({ repo }) => repo, hooks: ({ repo }) => repo, predict: ({ repo }) => repo } }),
         mergeProposals,
-        checkouts: folderService(checkoutHost(worktrees, sets), [
-            'paths',
-            'branches',
-            'repos',
-            'checkoutOf',
-            'add',
-            'claim',
-            'remove',
-            'addSet',
-            'claimSet',
-            'removeSet',
-            'setOf'
-        ]),
+        checkouts: folderService(checkoutHost(worktrees, sets), {
+            byFolder: ['paths', 'branches', 'repos', 'checkoutOf', 'add', 'claim', 'remove', 'addSet', 'claimSet', 'removeSet', 'setOf']
+        }),
         bundles,
         checkpoints: agents.checkpoints,
         hosts,
