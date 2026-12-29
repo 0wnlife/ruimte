@@ -1,8 +1,12 @@
 import { expect, jest, test } from 'bun:test';
 import { CodedError } from '@adecore/agents';
 import { ANSWER_TIMEOUT_MS, type ServerFrame } from '@ruimte/contracts';
+import { projectKey } from '../disk/place-key.ts';
 import { Dispatcher } from '../dispatcher.ts';
 import { GitError } from '../git/run.ts';
+import { GitStatusWatcher } from '../git/status-watcher.ts';
+import { FakeProjectFs } from '../testing/fake-project-fs.ts';
+import { answer, scriptedGit } from '../testing/scripted-git.ts';
 import { settle } from '../testing/settle.ts';
 import { gitArea } from './git.ts';
 import { gitDepsWith, HOME_WITHOUT_STATE, OWNER } from './test-helpers.ts';
@@ -28,6 +32,25 @@ test('git.suggestMessage asks the machine text model with the request hint, so a
     expect(replies[0]).toMatchObject({ ok: false, error: { code: 'git-failed', message: expect.stringContaining('Codex') } });
 });
 
+test('nothing of a project bound to an environment is bundled with the git of the machine', async () => {
+    const mounted = new FakeProjectFs({ place: { kind: 'mounted', id: projectKey('bound'), life: 1 } }).seed({ '/work/app/a.ts': '' });
+    const dispatcher = new Dispatcher();
+    gitArea(gitDepsWith({ folderOf: async () => '/work/app', placeOf: async () => ({ kind: 'ready', fs: mounted }) })).handlers?.(dispatcher);
+    const frames: ServerFrame[] = [];
+    const client = { id: 'phone', closed: false, send: (frame: ServerFrame) => frames.push(frame) };
+
+    for (const [type, payload] of Object.entries({
+        'git.bundle': { path: '/work/app', from: 'files', haves: [], name: 'handoff' },
+        'git.fetchBundle': { projectId: 'bound', bundleId: 'bundle-back-1', sha256: 'a'.repeat(64), branch: 'fix', into: 'worktree' }
+    })) {
+        await dispatcher.handle(client, JSON.stringify({ id: type, type, payload }));
+    }
+
+    const refused = { ok: false, error: { code: 'git-failed', message: expect.stringContaining('work runs inside an environment') } };
+    expect(frames).toMatchObject([refused, refused]);
+    expect(mounted.ran).toEqual([]);
+});
+
 test('no git request falls back to the machine while the environment of its checkout is not ready', async () => {
     const dispatcher = new Dispatcher();
     gitArea(gitDepsWith({ placeOf: async () => ({ kind: 'not-ready', reason: 'The environment is still starting.' }) })).handlers?.(dispatcher);
@@ -36,14 +59,14 @@ test('no git request falls back to the machine while the environment of its chec
 
     await dispatcher.handle(client, JSON.stringify({ id: 'repos', type: 'git.repos', payload: { folder: '/work' } }));
 
-    expect(replies).toEqual([{ id: 'repos', ok: false, error: { code: 'not-ready', message: 'The environment is still starting.' } }]);
+    expect(replies).toEqual([{ id: 'repos', ok: false, error: { code: 'runs-inside', message: 'The environment is still starting.' } }]);
 });
 
 test('a status git does not finish in time is answered with why, before the client gives up on the request', async () => {
     jest.useFakeTimers();
 
     try {
-        const statuses = { watch: async () => undefined, status: () => new Promise<never>(() => undefined) };
+        const statuses = { expect: () => undefined, expects: () => true, watch: async () => undefined, status: () => new Promise<never>(() => undefined) };
         const dispatcher = new Dispatcher();
         gitArea(gitDepsWith({ statuses: statuses as never })).handlers?.(dispatcher);
         const replies: ServerFrame[] = [];
@@ -123,4 +146,53 @@ test('git.worktree-list reads the tests of a worktree only for a client that has
 
     expect(replies).toMatchObject([{ result: { worktrees: [worktree] } }, { result: { worktrees: [{ ...worktree, tests: {} }] } }]);
     expect(JSON.stringify(replies[0])).not.toContain('tests');
+});
+
+test('a watch asked while its environment is not ready is refused with the reason, kept, and let go like any other', async () => {
+    const statuses = new GitStatusWatcher('linux');
+    const dispatcher = new Dispatcher();
+    gitArea(gitDepsWith({ statuses, placeOf: async () => ({ kind: 'not-ready', reason: 'the container is stopped' }) })).handlers?.(dispatcher);
+    const frames: ServerFrame[] = [];
+    const client = { id: 'phone', closed: false, send: (frame: ServerFrame) => frames.push(frame) };
+    const ask = async (type: string) => await dispatcher.handle(client, JSON.stringify({ id: type, type, payload: { cwd: '/repo' } }));
+
+    await ask('git.watch');
+    expect(frames).toMatchObject([{ ok: false, error: { message: 'the container is stopped' } }]);
+    expect(statuses.expects('phone', '/repo')).toBe(true);
+
+    await ask('git.unwatch');
+    expect(frames[1]).toMatchObject({ ok: true });
+    expect(statuses.expects('phone', '/repo')).toBe(false);
+});
+
+test('git.identity asks git of each folder where the work in it runs', async () => {
+    const bound = new FakeProjectFs({
+        place: { kind: 'mounted', id: projectKey('bound'), life: 1 },
+        spawn: scriptedGit({
+            'rev-parse --show-toplevel --absolute-git-dir': answer('/bound\n/bound/.git\n'),
+            'remote get-url origin': answer('https://example.com/a.git\n')
+        })
+    }).seed({ '/bound/.git/HEAD': '' });
+    const dispatcher = new Dispatcher();
+    gitArea(
+        gitDepsWith({
+            placeOf: async (folder) => (folder === '/bound' ? { kind: 'ready', fs: bound } : { kind: 'not-ready', reason: 'stopped' })
+        })
+    ).handlers?.(dispatcher);
+    const frames: ServerFrame[] = [];
+
+    await dispatcher.handle(
+        { id: 'phone', closed: false, send: (frame: ServerFrame) => frames.push(frame) },
+        JSON.stringify({ id: 'a', type: 'git.identity', payload: { paths: ['/bound', '/stopped'] } })
+    );
+
+    expect(frames[0]).toMatchObject({
+        ok: true,
+        result: {
+            identities: [
+                { path: '/bound', remoteUrl: 'https://example.com/a.git' },
+                { path: '/stopped', error: 'timed-out' }
+            ]
+        }
+    });
 });

@@ -1,8 +1,8 @@
 import { GIT_IDENTITY_MAX_COMMITS, type GitIdentity, type GitIdentityMiss, type GitIdentityResult } from '@ruimte/contracts';
 import { RunsInsideError } from '../disk/machine-start.ts';
-import { realOrSelf } from '../disk/real-path.ts';
+import type { FsLookup } from '../disk/project-fs.ts';
 import { mapLimited } from '../map-limited.ts';
-import { nativePath } from './native-path.ts';
+import { gitExecutorOn, gitNative, onGit, realOfGit } from './executor.ts';
 import { READ_ONLY_GIT, runGit } from './run.ts';
 
 // A question about a folder that sits on a stuck volume must not hold up the others.
@@ -59,17 +59,29 @@ async function read(args: string[], cwd: string): Promise<string | null> {
     return result.code === 0 ? result.stdout : null;
 }
 
+async function realHere(path: string): Promise<string> {
+    return (await realOfGit(path)) ?? path;
+}
+
 /* What a checkout is, read without taking a lock: the history it starts from, where it came from and where its branches stand. */
 export class IdentityReader {
     private readonly roots = new Map<string, string[]>();
 
-    async read(paths: readonly string[]): Promise<GitIdentityResult> {
-        return { identities: await mapLimited(paths, PARALLEL_PATHS, (path) => this.identityOf(path)) };
+    /* The folders may be of several projects, so git runs for each where `placeOf` says the work in it runs. */
+    async read(paths: readonly string[], placeOf: (path: string) => Promise<FsLookup>): Promise<GitIdentityResult> {
+        return { identities: await mapLimited(paths, PARALLEL_PATHS, (path) => this.identityOf(path, placeOf)) };
     }
 
-    private async identityOf(path: string): Promise<GitIdentity | GitIdentityMiss> {
+    private async identityOf(path: string, placeOf: (path: string) => Promise<FsLookup>): Promise<GitIdentity | GitIdentityMiss> {
+        const place = await placeOf(path);
+
+        if (place.kind === 'not-ready') {
+            // Git cannot say now, which is not the same as no repository there.
+            return { path, error: 'timed-out' };
+        }
+
         try {
-            return (await this.readIdentity(path)) ?? { path, error: 'not-a-repository' };
+            return (await onGit(gitExecutorOn(place.fs), () => this.readIdentity(path))) ?? { path, error: 'not-a-repository' };
         } catch (e) {
             // Git that may not start here answers nothing either, which is not the same as no repository.
             if (e instanceof TimedOut || e instanceof RunsInsideError) {
@@ -80,9 +92,9 @@ export class IdentityReader {
     }
 
     private async readIdentity(path: string): Promise<GitIdentity | null> {
-        const where = linesOf(await read(['rev-parse', '--show-toplevel', '--absolute-git-dir'], path)).map((line) => nativePath(line));
+        const where = linesOf(await read(['rev-parse', '--show-toplevel', '--absolute-git-dir'], path)).map(gitNative);
         // A folder inside a repository is not a checkout of it: a dotfiles repository at the home folder would otherwise claim every project below it.
-        if (where.length < 2 || (await realOrSelf(where[0]!)) !== (await realOrSelf(path))) {
+        if (where.length < 2 || (await realHere(where[0]!)) !== (await realHere(path))) {
             return null;
         }
         const gitDir = where[1]!;

@@ -900,6 +900,7 @@
             "addCheck": "Add {{name}} to chat",
             "logFailed": "Could not read the log of {{name}}",
             "signIn": "Sign in to the GitHub CLI on {{machine}} to see pull requests.",
+            "signInInside": "Sign in to the GitHub CLI inside this project's environment to see pull requests.",
             "unreachable": "Could not read pull requests from GitHub.",
             "toChat": {
                 "check": "Check \"{{name}}\" of pull request #{{number}} failed, {{lines}}.",

@@ -142,7 +142,8 @@ export async function wireDaemon({ runtime, launcher, seams, shutdown }: WireInp
             projects.store.peers,
             (projectId) => projects.store.index.folderOf(projectId),
             () => deniedRuimtePorts([servedPort, config.lanPort, config.externalPort].filter((port) => port !== null)),
-            seams
+            seams,
+            environments.environments
         )
     );
     const devices = provide('devices', wireDevices(runtime, computer, stores.lifecycle, machine.machineHome, seams));

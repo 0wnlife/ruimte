@@ -9,7 +9,6 @@ import { chatForkDeps, forkChat, readForkInfo, readHandoff } from '../chat/fork.
 import { ChatImageFiles } from '../chat/image-files.ts';
 import { chatsLocatedIn, chatsOfViews, chatThreadsOf, ProjectChatSearch } from '../chat/project-search.ts';
 import { storedHiddenChats } from '../chat/stored-hidden-chats.ts';
-import { hostFs } from '../disk/host-fs.ts';
 import { InsideCopies } from '../fs/inside-copies.ts';
 import { InsideWatcher } from '../fs/inside-watch.ts';
 import { readServedFile } from '../fs/read.ts';
@@ -347,12 +346,11 @@ export function designDeps({ projects }: AreaInput): DesignDeps {
     };
 }
 
-export function gitDeps({ machine, providers, projects, git, agents, language }: AreaInput): GitDeps {
+export function gitDeps({ machine, providers, projects, git, agents, language, environments }: AreaInput): GitDeps {
     const store = projects.store;
 
     return {
-        // No request names an environment yet, so every checkout is one of the machine.
-        placeOf: async () => ({ kind: 'ready', fs: hostFs }),
+        placeOf: (folder) => environments.environments.work.at(folder),
         worktrees: git.placed.worktrees,
         sets: git.placed.sets,
         tests: git.tests,
