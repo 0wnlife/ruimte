@@ -10,6 +10,7 @@ import { settle as flush } from '../testing/settle.ts';
 import { BeforeStartLaunches, BeforeStartStore, SETUP_LIMIT_MS, type BeforeStartDeps } from './before-start.ts';
 import type { WorktreeRun } from './runner.ts';
 import { LaunchError, type ResolvedLaunch } from './store.ts';
+import { runnerInStoppedEnvironment } from './test-helpers.ts';
 
 const WORKTREE = resolve('/worktrees/repo-fix');
 const OTHER = resolve('/worktrees/repo-docs');
@@ -780,6 +781,48 @@ describe('a chat of a project whose environment is not ready', () => {
         await work;
 
         expect(notes()).toContain('Install ended with exit code 0.');
+    });
+
+    test('waits when the terminal of the task fails to start in an environment that stopped unseen', async () => {
+        const stopped = runnerInStoppedEnvironment();
+        const reached = deps();
+        let unseen = true;
+        ready = true;
+        setup = new BeforeStartLaunches({
+            ...reached,
+            worktreesOf: async () => {
+                asked += ready ? 0 : 1;
+                moved();
+
+                return ready ? worktrees : notReady();
+            },
+            runner: {
+                ...reached.runner,
+                startIn: (resolved, worktree) => {
+                    if (!unseen) {
+                        return reached.runner.startIn(resolved, worktree);
+                    }
+                    ready = false;
+
+                    return stopped.startIn(resolved, worktree);
+                }
+            }
+        });
+        const work = workOff(entries[0]!);
+        await until(() => asked === 1);
+        await flush();
+        expect(store.isPrepared(WORKTREE, MADE_AT)).toBe(false);
+        expect(manager.core.get('chat-1')?.isRelocating).toBe(true);
+
+        ready = true;
+        unseen = false;
+        setup.readyAgain();
+        await untilRuns(1);
+        runs[0]!.end();
+        await work;
+        stopped.close();
+
+        expect(store.isPrepared(WORKTREE, MADE_AT)).toBe(true);
     });
 
     test('prepares the worktree again when the environment stopped during the task', async () => {

@@ -38,6 +38,8 @@ export interface InsideTerminal extends InsideProcess {
 
 export interface TerminalStart {
     sessionId: string;
+    // The one environment it may start in, null for the machine, for a command that is approved there alone; absent for any.
+    onlyIn?: string | null | undefined;
     run: BootRun;
     // The kind of the CLI the terminal is started for.
     agent?: string | undefined;

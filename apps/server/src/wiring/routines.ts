@@ -156,7 +156,7 @@ interface RoutinesInput {
     projects: ProjectsBundle;
     launches: LaunchesBundle;
     artifacts: ArtifactsBundle;
-    environments: Pick<Environments, 'surroundingsOf' | 'work'>;
+    environments: Pick<Environments, 'readyWorkOf'>;
 }
 
 /* Routines on this machine: their files in each project, what ran and the clock the outbox keeps for them. */
@@ -232,10 +232,7 @@ export async function wireRoutines({ home, machineId, stores, agents, projects, 
         accountsOf: (projectId) => project.index.accountsOf(projectId),
         commands: {
             run: async (projectId, cwd, command, capBytes) => {
-                // One a person started by hand is found ready here, as it is for a terminal.
-                await environments.surroundingsOf(projectId);
-
-                return await runCommandAt(await environments.work.of(projectId), cwd, command, capBytes);
+                return await runCommandAt(await environments.readyWorkOf(projectId), cwd, command, capBytes);
             }
         },
         launches: routineLaunches(launches.store, launches.runner, async (sessionId) => (await agents.sessions.get(sessionId)?.plainText()) ?? ''),

@@ -37,6 +37,13 @@ const LOGIN_SHELL = [
     '[ -z "${SHELL-}" ] || SHELL=$ruimte_shell'
 ];
 
+const LOGIN_COMMAND_SCRIPT = [...LOGIN_SHELL, 'exec "$ruimte_shell" -lc "$1"'].join('\n');
+
+/* A command as the login shell of the user inside runs it, for a run with no terminal; the command is an argument and never part of the script. */
+export function loginCommandArgs(command: string): string[] {
+    return ['sh', '-c', LOGIN_COMMAND_SCRIPT, 'ruimte', command];
+}
+
 /*
  * What every process Ruimte starts in an environment runs first, as `sh -c BOOT_SCRIPT ruimte <env> <pidfile> <cwd> [argv...]`.
  * It notes the process, so a stop can reach it from outside the exec, takes the variables in without putting a value on a

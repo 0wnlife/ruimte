@@ -103,6 +103,8 @@ interface CreateSessionOptions {
     args?: string[];
     // Not on the wire: a launch's command, handed to the shell as its argument so the session ends with it.
     exec?: string;
+    // Not on the wire: the one environment `exec` may run in, null for the machine; it starts nowhere else.
+    onlyIn?: string | null;
     // Not on the wire: variables on top of the daemon's own, which a launch sets.
     env?: Record<string, string>;
     // Not on the wire: starts on an empty screen instead of the last one of this id.
@@ -1023,7 +1025,7 @@ export class SessionManager {
      * a shell that cannot find it.
      */
     private async insideOf(
-        { sessionId, projectId, exec, forClient }: CreateSessionOptions,
+        { sessionId, projectId, exec, onlyIn, forClient }: CreateSessionOptions,
         cwd: string,
         variables: StartVariables,
         agent: string | undefined,
@@ -1038,6 +1040,7 @@ export class SessionManager {
             owner: forClient !== undefined && projectId === undefined ? { kind: 'none' } : this.environments.ownerOf(sessionId, projectId),
             cwd,
             sessionId,
+            onlyIn,
             variables,
             run:
                 exec !== undefined

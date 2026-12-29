@@ -1,6 +1,7 @@
 import { join } from 'node:path';
 import { checkCwd } from '../agent-calls/project-paths.ts';
 import { projectKey, type PlaceKey } from '../disk/place-key.ts';
+import { MACHINE_REACH } from '../disk/port-reach.ts';
 import type { Environments } from '../environments/environments.ts';
 import { errorText } from '../error-text.ts';
 import { folderService } from '../git/folder-place.ts';
@@ -62,7 +63,8 @@ export function wireLaunches({ home, stores, agents, work, projects, environment
         projects: {
             folderOf: (projectId) => projects.index.folderOf(projectId),
             worktreePaths: (folder) => later.git().checkouts.paths(folder),
-            describedIn: async (projectId) => describedAt(await environments.surroundingsOf(projectId), await environments.work.of(projectId))
+            environmentOf: (projectId) => environments.environmentOf(projectId),
+            describedIn: async (projectId) => describedAt(await environments.readyWorkOf(projectId))
         },
         approvals: stores.commandApprovals,
         secrets: secretStore,
@@ -90,28 +92,35 @@ export function wireLaunches({ home, stores, agents, work, projects, environment
         holds: approvals,
         sessions: managerSessions(sessions, foregroundGroup),
         checkCwd: (folder, cwd) => checkCwd(folder, cwd, (inside) => later.git().checkouts.paths(inside)),
-        placeOf: async (projectId) => {
-            const around = await environments.surroundingsOf(projectId);
+        // Not `readyWorkOf`: a launch starts in an environment without Node or Bun too, where nothing reaches its files.
+        placeOf: async (projectId, anew) => {
+            const around = await environments.surroundingsOf(projectId, { anew });
 
             return around.kind === 'not-ready' ? { notReady: around.reason } : { network: around.network };
         },
-        probe: async (host, port, projectId) => {
-            const reach = environments.work.reachOf(projectId);
+        probe: async (host, port, { projectId, environment }) => {
+            // Asked where the run was started. Nobody can ask there once its project left that environment.
+            const reach =
+                environment === null ? MACHINE_REACH : environments.environmentOf(projectId) === environment ? environments.work.reachOf(projectId) : null;
 
             return reach !== null && (await probeFrom(reach, host, port));
         },
         resolveEnv: (projectId, launchId, env) => secretStore.resolveEnv(projectId, launchId, env),
         worktreePort: (projectId, worktree) => later.git().ports.portFor(projectId, worktree)
     });
-    const agentHost = agentLaunches(store, runner, (sessionId) => sessions.get(sessionId)?.plainText() ?? Promise.resolve(null), approvals);
+    const agentHost = agentLaunches(
+        store,
+        runner,
+        (sessionId) => sessions.get(sessionId)?.plainText() ?? Promise.resolve(null),
+        approvals,
+        (nodeId) => environments.environmentOfAgent(nodeId)
+    );
     // A chat closed for good (`chats.kill`) leaves no exit to observe, and a card it stood under must not wait on it.
     stores.lifecycle.on('closed', (nodeId) => approvals.forget(nodeId));
     /* Git about a project, whose environment has to be ready for it. One that stopped while git was asked is why that failed. */
     const whileReady = async <Answer>(projectId: string, ask: () => Promise<Answer>): Promise<Answer> => {
         const refuseUnready = async (): Promise<void> => {
-            // Asked first, since it makes an environment ready that nobody knows to be.
-            const around = await environments.surroundingsOf(projectId);
-            const place = around.kind === 'not-ready' ? around : await environments.work.of(projectId);
+            const place = await environments.readyWorkOf(projectId);
 
             if (place.kind === 'not-ready') {
                 throw new LaunchError('environment-not-ready', place.reason);
@@ -204,6 +213,8 @@ export function wireLaunches({ home, stores, agents, work, projects, environment
 
     // A project bound to nothing again runs on the machine, which no environment that got ready says.
     const placeMoved = (key: PlaceKey): void => {
+        // First, so a card for the place it left is marked before a start in the new one asks about it.
+        store.placeMoved(key);
         runner.placeMoved(key).catch((e: unknown) => console.error('Starting the launches of an opened project failed:', errorText(e)));
         beforeStart.readyAgain();
         afterSettle.readyAgain((projectId) => projectKey(projectId) === key);

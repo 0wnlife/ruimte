@@ -1,10 +1,51 @@
 import { randomUUID } from 'node:crypto';
-import { closeSync, constants, fstatSync, fsyncSync, readFileSync, writeFileSync } from 'node:fs';
+import { closeSync, constants, fstatSync, fsyncSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { realpath, stat } from 'node:fs/promises';
 import { basename, join, relative, sep } from 'node:path';
 import { withCreateParent } from '../disk/create-parent.ts';
 
 type HeldFolder = Parameters<Parameters<typeof withCreateParent>[3]>[0];
+
+/*
+ * The bytes of the file `open` opens, or null where there is none. Only of a regular file, up to `maxBytes`, and never
+ * waiting: a fifo under the name would hold a plain open until something writes to it.
+ */
+export function readRegularFile(path: string, open: (flags: number) => number, maxBytes = Number.POSITIVE_INFINITY): Buffer | null {
+    let descriptor: number;
+
+    try {
+        descriptor = open(constants.O_RDONLY | (constants.O_NONBLOCK ?? 0));
+    } catch (error) {
+        if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
+            return null;
+        }
+
+        throw error;
+    }
+
+    try {
+        const info = fstatSync(descriptor);
+
+        if (!info.isFile()) {
+            throw new Error(`${path} is not a file`);
+        }
+        if (info.size > maxBytes) {
+            throw new Error(`${path} is larger than ${maxBytes} bytes`);
+        }
+
+        return readFileSync(descriptor);
+    } finally {
+        closeSync(descriptor);
+    }
+}
+
+/* `heldFiles().readBytes` for a caller that cannot wait. The file has to be there, since a missing folder on the way is made. */
+export function readHeldNow(root: string, path: string, maxBytes: number): Buffer | null {
+    const parts = relative(root, path).split(sep);
+    const name = parts.pop()!;
+
+    return withCreateParent(root, statSync(root), parts, (folder) => readRegularFile(path, (flags) => folder.open(name, flags, 0), maxBytes));
+}
 
 /* Runs `work` in the folder of `path`, opened from `root` down without following a link and held until it is done. */
 async function inFolderOf<T>(root: string, path: string, work: (folder: HeldFolder, name: string) => T): Promise<T> {
@@ -22,30 +63,7 @@ async function inFolderOf<T>(root: string, path: string, work: (folder: HeldFold
  */
 export function heldFiles(root: string) {
     const readBytes = (path: string): Promise<Buffer | null> =>
-        inFolderOf(root, path, (folder, name) => {
-            let descriptor: number;
-
-            try {
-                // Nonblocking, so a fifo under the name does not wait for a writer.
-                descriptor = folder.open(name, constants.O_RDONLY | (constants.O_NONBLOCK ?? 0), 0);
-            } catch (error) {
-                if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
-                    return null;
-                }
-
-                throw error;
-            }
-
-            try {
-                if (!fstatSync(descriptor).isFile()) {
-                    throw new Error(`${path} is not a file`);
-                }
-
-                return readFileSync(descriptor);
-            } finally {
-                closeSync(descriptor);
-            }
-        });
+        inFolderOf(root, path, (folder, name) => readRegularFile(path, (flags) => folder.open(name, flags, 0)));
 
     return {
         /* The bytes of a file, or null where there is none. */

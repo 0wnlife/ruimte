@@ -8,6 +8,7 @@ import { tempHomes } from '../temp-home-test-helpers.ts';
 import { settle as flush, turnOver } from '../testing/settle.ts';
 import { AfterSettleLaunches, AfterSettleStore, type AfterSettleDeps } from './after-settle.ts';
 import { LaunchError, type ResolvedLaunch } from './store.ts';
+import { runnerInStoppedEnvironment } from './test-helpers.ts';
 
 const WORKTREE = resolve('/worktrees/repo-fix');
 
@@ -547,6 +548,17 @@ describe('a project whose environment is not ready', () => {
         expect(await settle.handle(entry)).toBe('wait');
         expect(store.handledTurn('chat-1')).toBeNull();
         expect(notes).toEqual([]);
+    });
+
+    test('keeps it when the terminal of the task fails to start in an environment that stopped unseen', async () => {
+        ready = true;
+        const runner = runnerInStoppedEnvironment();
+        settle = new AfterSettleLaunches({ ...deps(), runner });
+
+        expect(await settle.handle(entry)).toBe('wait');
+        expect(store.handledTurn('chat-1')).toBeNull();
+        expect(notes).toEqual([]);
+        runner.close();
     });
 
     test('counts a run that ended with its environment as no result', async () => {

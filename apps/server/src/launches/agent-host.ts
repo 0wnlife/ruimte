@@ -26,6 +26,9 @@ export interface LaunchReading {
 /* What an agent's save came to, as the store says it (`AgentSave`), without the rev the tools never show. */
 export type LaunchSaved = Omit<AgentSave, 'rev'>;
 
+/* `caller` is the node of the agent that saves, null for one that has none, whose save never approves. */
+export type AgentHostSaveOptions = Required<Omit<AgentSaveOptions, 'ranIn'>> & { caller: string | null };
+
 /*
  * A start as an agent hears it. A held one says where its card stands, and how the last card of that chat for the launch
  * ended when that woke nobody, which the chat hears only here.
@@ -56,7 +59,7 @@ export interface LaunchHost {
      * One that exists keeps its file. `approve` is for an agent of this machine in Full access only, which the action
      * judges, and approves only what the save decided; `expected` is the launch as the agent read it (`LaunchStore.saveByAgent`).
      */
-    save(projectId: string, launch: LaunchConfig, shared: boolean, options: Required<AgentSaveOptions>): Promise<LaunchSaved>;
+    save(projectId: string, launch: LaunchConfig, shared: boolean, options: AgentHostSaveOptions): Promise<LaunchSaved>;
 }
 
 /* Where a card stands for the chat that asked. */
@@ -82,7 +85,9 @@ export function agentLaunches(
     store: Pick<LaunchStore, 'resolveAll' | 'read' | 'saveByAgent'>,
     runner: Pick<LaunchRunner, 'list' | 'inPlace' | 'portOf' | 'ranIn' | 'sessionOf' | 'start' | 'restart' | 'stop'>,
     screenOf: (sessionId: string) => Promise<string | null>,
-    cards: Pick<LaunchApprovalRequests, 'ownerOf' | 'takeUnheard'>
+    cards: Pick<LaunchApprovalRequests, 'ownerOf' | 'takeUnheard'>,
+    /* The environment an agent was started in, null for the machine. It stays there when its project moves. */
+    environmentOfAgent: (nodeId: string) => string | null
 ): LaunchHost {
     return {
         list: async (projectId, place = null) => {
@@ -139,8 +144,12 @@ export function agentLaunches(
         },
         stop: (projectId, launchId, worktree) => runner.stop(projectId, launchId, worktree === undefined ? {} : { worktree }),
         entries: async (projectId) => (await store.read(projectId)).launches,
-        save: async (projectId, launch, shared, options) => {
-            const { rev: _rev, ...saved } = await store.saveByAgent(projectId, launch, shared, options);
+        save: async (projectId, launch, shared, { caller, approve, expected }) => {
+            const { rev: _rev, ...saved } = await store.saveByAgent(projectId, launch, shared, {
+                expected,
+                approve: approve && caller !== null,
+                ...(caller === null ? {} : { ranIn: environmentOfAgent(caller) })
+            });
 
             return saved;
         }

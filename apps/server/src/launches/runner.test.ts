@@ -11,11 +11,11 @@ import { projectKey } from '../disk/place-key.ts';
 import type { WorktreePlace } from '../git/worktree-place.ts';
 import { FakePtyAdapter } from '../pty/fake-pty.ts';
 import { CommandApprovals } from '../sessions/command-approvals.ts';
-import { SessionManager } from '../sessions/manager.ts';
+import { SessionError, SessionManager } from '../sessions/manager.ts';
 import { OPEN_BOUNDS } from '../sessions/open-bounds-test-helpers.ts';
 import { TEST_GIT_BASH } from '../sessions/test-helpers.ts';
 import { LaunchApprovalRequests, type HeldStart } from './approval-requests.ts';
-import { launchSessionIdOf, LaunchRunner, PROBE_INTERVAL_MS, STOP_GRACE_MS, STOP_WAIT_MS, type LaunchPlace } from './runner.ts';
+import { launchSessionIdOf, LaunchRunner, PROBE_INTERVAL_MS, STOP_GRACE_MS, STOP_WAIT_MS, type LaunchPlace, type LaunchSessions } from './runner.ts';
 import { managerSessions } from './sessions.ts';
 import { DESCRIBED_ON_MACHINE } from './spelling.ts';
 import { launchDigest, type LaunchStore } from './store.ts';
@@ -830,14 +830,15 @@ describe('a project whose work runs in an environment', () => {
     const NOT_READY: LaunchPlace = { notReady: 'Docker is not ready' };
     let place: LaunchPlace;
     let asked: string[];
+    let environment: string | null;
 
     /* A second project, `p2`, over the same folder, whose launches run on this machine. */
     function placed(): LaunchRunner {
         return runnerWith({
             store: storeOfTwo,
             placeOf: async (projectId) => (projectId === 'p1' ? place : { network: 'machine' }),
-            probe: async (_host, port, projectId) => {
-                asked.push(projectId);
+            probe: async (_host, port, run) => {
+                asked.push(`${run.projectId} ${run.environment}`);
 
                 return listening.has(port);
             }
@@ -848,26 +849,36 @@ describe('a project whose work runs in an environment', () => {
     beforeEach(async () => {
         place = { network: 'net:[42]' };
         asked = [];
+        environment = 'docker/container';
         const approvals = new CommandApprovals(join(root, 'home'));
         await approvals.load();
         storeOfTwo = launchStoreFor(folder, approvals, fake, {
-            projects: { folderOf: () => folder, worktreePaths: () => Promise.resolve([]), describedIn: () => Promise.resolve(DESCRIBED_ON_MACHINE) }
+            projects: {
+                folderOf: () => folder,
+                worktreePaths: () => Promise.resolve([]),
+                environmentOf: (projectId) => (projectId === 'p1' ? environment : null),
+                describedIn: () => Promise.resolve(DESCRIBED_ON_MACHINE)
+            }
         });
     });
 
-    test('has its service asked for as one of that project', async () => {
+    test('has its service asked for where it was started, also once its project moved', async () => {
         runner = placed();
         await storeOfTwo.save('p1', 0, [server]);
-        listening.add(8000);
         await runner.start('p1', 'run-server', { actor: 'person' });
+        await flush();
+        environment = null;
+        listening.add(8000);
+        timers.advance(PROBE_INTERVAL_MS);
         await until(() => runner.list()[0]?.state === 'running');
 
-        expect(asked).toEqual(['p1']);
+        expect(asked).toEqual(['p1 docker/container', 'p1 docker/container']);
     });
 
     test('shares no port with a launch on another network, and does with one on its own', async () => {
         runner = placed();
         await storeOfTwo.save('p1', 0, [server]);
+        await storeOfTwo.approveTogether('p2', (all) => all);
         await runner.start('p1', 'run-server', { actor: 'person' });
 
         expect(await runner.start('p2', 'run-server', { actor: 'person' })).toEqual({ outcome: 'started' });
@@ -985,6 +996,145 @@ describe('a project whose work runs in an environment', () => {
         away = false;
         await runner.placeMoved(projectKey('p1'));
         expect(adapter.spawned).toHaveLength(1);
+    });
+
+    /* Sessions of which those of `failing` do not start, as in an environment that stopped after it was last asked about. */
+    function failingSessions(failing: (exec: string) => boolean): LaunchSessions {
+        const sessions = managerSessions(manager, () => Promise.resolve(null));
+
+        return {
+            ...sessions,
+            create: async (options) => {
+                if (failing(options.exec)) {
+                    throw new SessionError('spawn-failed', 'the variables could not be written');
+                }
+                await sessions.create(options);
+            }
+        };
+    }
+
+    test('starts the rest once it is back when it stopped halfway, and never again what it started before', async () => {
+        let away = true;
+        const lint: LaunchConfigEntry = { id: 'lint', name: 'Lint', kind: 'task', command: 'bun lint', shared: false };
+        const both: LaunchConfigEntry = { id: 'both', name: 'Both', kind: 'group', launches: ['run-tests', 'lint'], shared: false };
+        const seed: LaunchConfigEntry = { id: 'seed', name: 'Seed', kind: 'task', command: 'bun run seed', shared: false };
+        runner = runnerWith({
+            store: storeOfTwo,
+            placeOf: async (_projectId, anew) => (anew && away ? NOT_READY : { network: 'net:[42]' }),
+            sessions: failingSessions((exec) => away && exec === lint.command)
+        });
+        await storeOfTwo.save('p1', 0, [{ ...seed, autostart: true }, tests, lint, { ...both, autostart: true }]);
+        await runner.opened('p1');
+        expect(adapter.spawned.map((pty) => pty.options.args.at(-1))).toEqual([seed.command, tests.command]);
+        ptyOf('seed').exit(0);
+        ptyOf('run-tests').exit(0);
+        await until(() => runner.running('p1') === 0);
+
+        away = false;
+        await runner.placeMoved(projectKey('p1'));
+        expect(adapter.spawned.map((pty) => pty.options.args.at(-1))).toEqual([seed.command, tests.command, lint.command]);
+    });
+
+    test('goes on after a launch that failed for a reason of its own, which it does not try again', async () => {
+        let away = false;
+        const tried: (string | undefined)[] = [];
+        const broken: LaunchConfigEntry = { id: 'broken', name: 'Broken', kind: 'task', command: 'bun broken', shared: false, autostart: true };
+        runner = runnerWith({
+            store: storeOfTwo,
+            placeOf: async (_projectId, anew) => (anew && away ? NOT_READY : { network: 'net:[42]' }),
+            sessions: failingSessions((exec) => {
+                tried.push(exec);
+                away = exec === tests.command && tried.length === 2;
+
+                return away || exec === broken.command;
+            })
+        });
+        await storeOfTwo.save('p1', 0, [broken, { ...tests, autostart: true }]);
+        await runner.opened('p1');
+        expect(adapter.spawned).toHaveLength(0);
+
+        await runner.placeMoved(projectKey('p1'));
+        expect(tried).toEqual([broken.command, tests.command, tests.command]);
+        expect(adapter.spawned).toHaveLength(1);
+    });
+
+    test('says that it is not ready when a terminal fails to start in one that stopped unseen, and what failed when it is', async () => {
+        let away = true;
+        runner = runnerWith({
+            store: storeOfTwo,
+            placeOf: async (_projectId, anew) => (anew && away ? NOT_READY : { network: 'net:[42]' }),
+            sessions: failingSessions(() => true)
+        });
+        await storeOfTwo.save('p1', 0, [server]);
+
+        await expect(runner.start('p1', 'run-server', { actor: 'person' })).rejects.toMatchObject({
+            code: 'environment-not-ready',
+            message: 'Docker is not ready'
+        });
+        away = false;
+        await expect(runner.start('p1', 'run-server', { actor: 'person' })).rejects.toMatchObject({ code: 'spawn-failed' });
+        expect(runner.list()).toEqual([]);
+    });
+
+    test('asks a person about what an agent approved inside once the project runs on the machine, and starts nothing by itself', async () => {
+        const held: HeldStart[] = [];
+        const { shared: _shared, ...launch } = tests;
+        place = NOT_READY;
+        runner = runnerWith({
+            store: storeOfTwo,
+            placeOf: async () => place,
+            holds: { held: (start) => (held.push(start), 'card-1'), answeredByStart: () => null, ended: () => undefined }
+        });
+        await storeOfTwo.saveByAgent('p1', launch, false, { approve: true, expected: null, ranIn: 'docker/container' });
+        expect((await storeOfTwo.read('p1')).approved).toEqual(['run-tests']);
+        // A process inside writes the file itself, and whether a launch starts with its project is no part of the approval.
+        await editLaunchOnDisk(fake, folder, 'private', (entry) => {
+            entry.autostart = true;
+        });
+        expect((await storeOfTwo.read('p1')).approved).toEqual(['run-tests']);
+        await runner.opened('p1');
+        expect(held).toEqual([]);
+
+        environment = null;
+        place = { network: 'machine' };
+        await runner.placeMoved(projectKey('p1'));
+
+        expect(adapter.spawned).toHaveLength(0);
+        expect(held.map(({ launchId, members }) => [launchId, members[0]!.approved])).toEqual([['run-tests', false]]);
+    });
+
+    test('starts nothing on the machine for a project that leaves its environment while a start is under way', async () => {
+        const held: string[] = [];
+        runner = runnerWith({
+            store: storeOfTwo,
+            holds: { held: ({ launchId }) => (held.push(launchId), 'card-1'), answeredByStart: () => null, ended: () => undefined },
+            placeOf: async () => place,
+            sessions: {
+                ...failingSessions(() => false),
+                // The news comes while the terminal is placed, which then refuses it.
+                create: async () => {
+                    environment = null;
+                    place = { network: 'machine' };
+                    await runner.placeMoved(projectKey('p1'));
+                    throw new SessionError('spawn-failed', 'This project runs somewhere else than where this was approved.');
+                }
+            }
+        });
+        await storeOfTwo.save('p1', 0, [{ ...tests, autostart: true }]);
+        await runner.opened('p1');
+
+        expect(held).toEqual(['run-tests']);
+        expect(adapter.spawned).toHaveLength(0);
+    });
+
+    test('refuses a start whose project moved between the look at its approval and the start', async () => {
+        await storeOfTwo.save('p1', 0, [{ ...tests, cwd: '.' }]);
+        const [approved] = await storeOfTwo.resolveAll('p1');
+        runner = placed();
+        environment = null;
+
+        await expect(runner.startIn(approved!, folder)).rejects.toMatchObject({ code: 'environment-not-ready' });
+        expect(adapter.spawned).toHaveLength(0);
     });
 
     test('starts nothing for a project that closed while it waited', async () => {

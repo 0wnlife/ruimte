@@ -1,4 +1,3 @@
-import { open } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import type { writeAtomic } from '@adecore/utils/fs';
 import { z } from 'zod';
@@ -19,19 +18,7 @@ export interface ProjectWriteIO {
     remove(path: string): Promise<void>;
 }
 
-async function removeDurable(path: string): Promise<void> {
-    await removeOwnFile(path);
-    if (process.platform !== 'win32') {
-        const directory = await open(dirname(path), 'r');
-        try {
-            await directory.sync();
-        } finally {
-            await directory.close();
-        }
-    }
-}
-
-export const PROJECT_WRITE_IO: ProjectWriteIO = { write: writeOwnFile, remove: removeDurable };
+export const PROJECT_WRITE_IO: ProjectWriteIO = { write: writeOwnFile, remove: (path) => removeOwnFile(path, { durable: true }) };
 
 export function pendingWritePathOf(path: string): string {
     return join(privateDirOf(path), 'pending-save.json');

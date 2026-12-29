@@ -7,6 +7,7 @@ import { ANSWER_TIMEOUT_MS, MAX_ENVIRONMENT_PATH, MAX_WORKTREES_INSIDE, type Env
 import { bestEffort } from '../best-effort.ts';
 import { readInsideOnly } from '../disk/inside-path.ts';
 import { projectKey } from '../disk/place-key.ts';
+import type { ProjectFs } from '../disk/project-fs.ts';
 import { errorText } from '../error-text.ts';
 import { AgentsInside } from './agents-inside.ts';
 import { EnvironmentBindings, type RememberedWorktrees } from './bindings.ts';
@@ -68,6 +69,14 @@ export type TerminalPlace = { kind: 'machine' } | { kind: 'inside'; terminal: In
 /* What the programs of a project have around them: the network their servers listen on, and inside also their home folder. */
 export type Surroundings = { kind: 'machine'; network: string } | { kind: 'inside'; network: string; home: string } | { kind: 'not-ready'; reason: string };
 
+/* Where the work of a project runs once it can: what a program finds there and how its files are reached. */
+export type ReadyWork =
+    | { kind: 'ready'; surroundings: Exclude<Surroundings, { kind: 'not-ready' }>; fs: ProjectFs }
+    | Extract<Surroundings, { kind: 'not-ready' }>;
+
+// Stands for the environment of a project while the file of bindings will not read. No provider has it, since an id of one holds a slash.
+const UNREADABLE = 'unreadable';
+
 /* A project whose environment is ready, with the way git and the searches reach its folders inside. */
 interface ReadyProject extends Prepared {
     files: BoundFiles;
@@ -99,6 +108,8 @@ export class Environments {
     private readonly installs: EnvironmentInstalls;
     private readonly discards: DiscardCheck;
     private readonly prepared = new Map<string, ReadyProject>();
+    // Which environment an agent was last started in, for those inside one. It keeps running there when its project moves.
+    private readonly agentsIn = new Map<string, string>();
     private readonly refreshing = new Map<string, { generation: number; done: Promise<EnvironmentStatus> }>();
     private readonly generations = new Map<string, number>();
     private readonly runner: InsideRunner;
@@ -190,7 +201,8 @@ export class Environments {
             {
                 ownerOf: (chatId) => this.ownerOf(chatId),
                 placeNow: (start) => this.placeNow(start),
-                boundTitle: (owner) => this.boundTitle(owner)
+                boundTitle: (owner) => this.boundTitle(owner),
+                started: (chatId, environment) => this.startedIn(chatId, environment)
             },
             this.starts,
             spawn
@@ -245,6 +257,27 @@ export class Environments {
 
     bindingOf(projectId: string): string | null {
         return this.bindings.of(projectId);
+    }
+
+    /*
+     * The environment a project belongs to, by its provider and id, ready or not; null for one that runs on the machine. What
+     * a yes to a command counts for. While nobody can read the bindings it is one of its own, where nothing starts.
+     */
+    environmentOf(projectId: string): string | null {
+        return this.bindings.unreadable === null ? this.bindingOf(projectId) : UNREADABLE;
+    }
+
+    /* The environment the agent of a node was started in, which stays the same when its project moves; null for the machine. */
+    environmentOfAgent(nodeId: string): string | null {
+        return this.agentsIn.get(nodeId) ?? null;
+    }
+
+    private startedIn(nodeId: string, environment: string | null): void {
+        if (environment === null) {
+            this.agentsIn.delete(nodeId);
+        } else {
+            this.agentsIn.set(nodeId, environment);
+        }
     }
 
     /* The environment a project is linked to, ready or not, as a person knows it; null for one that runs on the machine. */
@@ -478,12 +511,16 @@ export class Environments {
         return this.placeNow(start);
     }
 
-    /* What a program of the project finds around it, after making a bound environment ready that is not known to be. It never starts one. */
-    async surroundingsOf(projectId: string): Promise<Surroundings> {
+    /*
+     * What a program of the project finds around it, after making a bound environment ready that is not known to be. With
+     * `anew` its provider is asked whatever is known, since one that stopped outside Ruimte may still pass for ready. It never
+     * starts one.
+     */
+    async surroundingsOf(projectId: string, { anew = false } = {}): Promise<Surroundings> {
         if (this.bindings.unreadable !== null) {
             return { kind: 'not-ready', reason: this.bindings.unreadable };
         }
-        if (this.bindingOf(projectId) !== null && !this.prepared.has(projectId)) {
+        if (this.bindingOf(projectId) !== null && (anew || !this.prepared.has(projectId))) {
             await this.refresh(projectId);
         }
 
@@ -496,6 +533,29 @@ export class Environments {
         return prepared === undefined
             ? { kind: 'not-ready', reason: this.places.notReady(projectId) }
             : { kind: 'inside', network: prepared.network, home: prepared.home };
+    }
+
+    /*
+     * `surroundingsOf` and the way to the files of the project together, for work that needs both. A launch needs no files, and
+     * asks for its surroundings alone.
+     */
+    async readyWorkOf(projectId: string): Promise<ReadyWork> {
+        for (;;) {
+            const environment = this.environmentOf(projectId);
+            // First, since it makes ready what nobody knows to be, and the files only wait for what is being made ready.
+            const surroundings = await this.surroundingsOf(projectId);
+            const work = surroundings.kind === 'not-ready' ? surroundings : await this.work.of(projectId);
+
+            // A person moved the project in between, so the two may be of different places.
+            if (this.environmentOf(projectId) !== environment) {
+                continue;
+            }
+            if (surroundings.kind === 'not-ready') {
+                return surroundings;
+            }
+
+            return work.kind === 'not-ready' ? work : { kind: 'ready', surroundings, fs: work.fs };
+        }
     }
 
     /* What reaches a process inside that its caller starts itself through the placement's exec prefix, under the pid file this names. */
@@ -526,7 +586,14 @@ export class Environments {
     async placeTerminal(start: PlacedStart & TerminalStart): Promise<TerminalPlace> {
         const placing = async (): Promise<TerminalPlace> => {
             const lookup = await this.place(start);
+            const environment = lookup.kind === 'inside' ? lookup.placement.environment : null;
 
+            if (lookup.kind !== 'blocked' && start.onlyIn !== undefined && start.onlyIn !== environment) {
+                return { kind: 'blocked', reason: 'This project runs somewhere else than where this was approved.' };
+            }
+            if (lookup.kind !== 'blocked') {
+                this.startedIn(start.sessionId, environment);
+            }
             if (lookup.kind !== 'inside') {
                 return lookup;
             }

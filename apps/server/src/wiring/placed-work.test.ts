@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test';
 import { ManualClock } from '@adecore/agents/testing';
 import type { LaunchConfigEntry, ProjectContent, Routine } from '@ruimte/contracts';
 import { projectKey } from '../disk/place-key.ts';
+import { loginCommandArgs } from '../environments/boot.ts';
 import { MACHINE_NETWORK } from '../environments/preparer.ts';
 import type { RunAfterSettleEntry } from '../outbox/outbox.ts';
 import type { ProjectStore } from '../projects/project-store.ts';
@@ -64,7 +65,10 @@ test('starts what a project starts with once its environment is ready, and asks 
     const { runner } = daemon.bundles.launches;
     const surroundings = spyOn(environments, 'surroundingsOf').mockResolvedValue({ kind: 'not-ready', reason: 'Box is not ready' });
     const connects = spyOn({ connects: async (_host: string, _port: number, _timeoutMs: number) => true }, 'connects');
+    const environment = spyOn(environments, 'environmentOf').mockReturnValue('docker/box');
+    const placed = spyOn(environments, 'placeTerminal').mockResolvedValue({ kind: 'machine' });
     spyOn(environments.work, 'reachOf').mockReturnValue({ connects });
+    await daemon.bundles.launches.store.approveTogether(projectId, (all) => all);
     await runner.opened(projectId);
     expect(daemon.adapter.spawned).toHaveLength(0);
 
@@ -74,10 +78,24 @@ test('starts what a project starts with once its environment is ready, and asks 
     await running;
 
     expect(daemon.adapter.spawned).toHaveLength(1);
+    expect(placed.mock.calls.map(([start]) => start.onlyIn)).toEqual(['docker/box']);
     expect(connects.mock.calls.map(([host, port]) => [host, port])).toEqual([
         ['127.0.0.1', 5173],
         ['::1', 5173]
     ]);
+
+    // In another environment the same launch is one nobody approved, which the clients hear at once.
+    const approved: string[][] = [];
+    daemon.bundles.launches.store.subscribe('hears-approvals', (event) => {
+        if (event.event === 'launches.changed') {
+            approved.push(event.payload.document.approved);
+        }
+    });
+    environment.mockReturnValue('docker/other');
+    environments.work.moved(projectKey(projectId));
+    expect(approved).toEqual([[]]);
+    expect(await runner.restart(projectId, 'serve', { actor: 'agent' })).toMatchObject({ outcome: 'held' });
+    expect(daemon.adapter.spawned).toHaveLength(1);
 });
 
 test('starts it on this machine once the project is bound to nothing again', async () => {
@@ -119,7 +137,7 @@ test('runs the command of a routine where its project runs, one that a person ma
     await routines.save(projectId, 0, nightly, false);
 
     expect(await routines.runNow(projectId, 'nightly')).toMatchObject({ outcome: 'started' });
-    expect(await ran.promise).toEqual(['sh', '-lc', 'bun run test']);
+    expect(await ran.promise).toEqual(loginCommandArgs('bun run test'));
 
     // Its output is still written down, which the folder of the test has to outlive.
     while ((await routines.get(projectId, 'nightly')).routine.runs.some((run) => run.state === 'running')) {
