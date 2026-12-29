@@ -212,8 +212,8 @@ struct RoutineAgendaList: View {
                 open(
                     .run(
                         RoutineRunTarget(
-                            machineID: agendaRun.item.machineID, chatID: chatID, title: agendaRun.item.entry.title,
-                            due: agendaRun.at)))
+                            machineID: agendaRun.item.machineID, projectID: agendaRun.item.target.projectID,
+                            chatID: chatID, title: agendaRun.item.entry.title, due: agendaRun.at)))
             } else {
                 open(.routine(agendaRun.item.target))
             }

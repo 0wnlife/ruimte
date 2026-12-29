@@ -1,5 +1,5 @@
 import { mkdir, open, readdir, rm, stat, writeFile } from 'node:fs/promises';
-import { join } from 'node:path';
+import { join, posix } from 'node:path';
 import { KeyedSerializer } from '@adecore/utils/async';
 import {
     BUNDLE_MAX_BYTES,
@@ -11,9 +11,11 @@ import {
     type GitFetchBundlePayload,
     type GitFetchBundleResult
 } from '@ruimte/contracts';
+import { bestEffort } from '../best-effort.ts';
 import { sha256, sha256Of } from '../disk/hash.ts';
+import { ProjectFsError, READ_CHUNK, type ProjectFs } from '../disk/project-fs.ts';
 import type { CheckpointService } from './checkpoints.ts';
-import { GitError, git, gitOrThrow, runGit, toplevel, verifyRev } from './run.ts';
+import { currentGit, GitError, git, gitInside, gitOrThrow, placeKey, runGit, toplevel, verifyRev } from './run.ts';
 import type { Worktrees } from './worktrees.ts';
 
 const ID = /^[a-z0-9][a-z0-9-]{5,63}$/;
@@ -242,6 +244,113 @@ export class BundleStore {
     }
 }
 
+/*
+ * Where git inside an environment writes or reads a bundle: in the repository's own git folder there, which the
+ * guest's jail holds (the project's path and its worktree root) and `git status` never shows. The machine's
+ * bundle store stays the only place a bundle is kept; this file lives only for the one git call.
+ */
+async function insideBundleFolder(top: string): Promise<string> {
+    const common = (await gitOrThrow(['rev-parse', '--path-format=absolute', '--git-common-dir'], top)).trim();
+
+    return posix.join(common, 'ruimte-bundles');
+}
+
+/* A bundle inside an environment, for the one git call that writes or reads it. */
+interface InsideBundle {
+    fs: ProjectFs;
+    path: string;
+}
+
+/* The folders inside that hold a bundle now, by place and path. Each is cleared once, by the first that uses it. */
+const foldersInUse = new Map<string, { users: number; cleared: Promise<void> }>();
+
+/* Removes what may not be there, which is no failure. */
+async function removeInside(what: string, removal: Promise<void>): Promise<void> {
+    await bestEffort(
+        what,
+        removal.catch((e: unknown) => {
+            if (!(e instanceof ProjectFsError && e.code === 'not-found')) {
+                throw e;
+            }
+        })
+    );
+}
+
+/*
+ * Runs `work` with a path for a bundle inside, or with null for a repository on the machine, and leaves nothing there. An
+ * instance that ended halfway took its removal with it, so the first to use the folder again clears what was left.
+ */
+async function withInsideBundle<T>(top: string, name: string, work: (inside: InsideBundle | null) => Promise<T>): Promise<T> {
+    if (!gitInside()) {
+        return await work(null);
+    }
+    const { fs } = currentGit();
+    const folder = await insideBundleFolder(top);
+    const key = placeKey(folder);
+    const path = posix.join(folder, name);
+    const use = foldersInUse.get(key) ?? { users: 0, cleared: removeInside('bundles left inside', fs.deleteTree(folder)) };
+    use.users += 1;
+    foldersInUse.set(key, use);
+    try {
+        await use.cleared;
+        await fs.mkdir(folder, { recursive: true });
+        return await work({ fs, path });
+    } finally {
+        await removeInside('bundle inside', fs.delete(path));
+        use.users -= 1;
+        if (use.users === 0) {
+            foldersInUse.delete(key);
+        }
+    }
+}
+
+/* Copies a file inside out to `to` on the machine, one guest read per piece, refused past `limit` before a byte is copied. */
+async function copyOut(fs: ProjectFs, from: string, to: string, limit: number): Promise<void> {
+    const { size } = await fs.stat(from);
+    if (size > limit) {
+        throw new GitError('bundle-too-large', TOO_BIG);
+    }
+    const file = await open(to, 'w', 0o600);
+    try {
+        for (let offset = 0; offset < size;) {
+            const piece = await fs.read(from, { offset, length: Math.min(READ_CHUNK, size - offset) });
+            if (piece.byteLength === 0) {
+                throw new GitError('git-failed', 'The bundle changed while it was copied out of the environment');
+            }
+            await file.write(piece);
+            offset += piece.byteLength;
+        }
+    } finally {
+        await file.close();
+    }
+}
+
+/*
+ * Copies a bundle on the machine to `to` inside. The port writes a file whole, so it goes over in pieces of
+ * `READ_CHUNK`, each a file of its own beside `to`, which one `cat` inside joins; the pieces go either way.
+ */
+async function copyIn(fs: ProjectFs, from: string, to: string): Promise<void> {
+    const folder = posix.dirname(to);
+    const size = (await stat(from)).size;
+    const parts: string[] = [];
+    try {
+        const source = Bun.file(from);
+        for (let offset = 0; offset < size; offset += READ_CHUNK) {
+            const part = `${to}.part${parts.length}`;
+            parts.push(part);
+            await fs.write(part, new Uint8Array(await source.slice(offset, Math.min(offset + READ_CHUNK, size)).arrayBuffer()), { atomic: false, mode: 0o600 });
+        }
+        const joined = await fs.spawn(['sh', '-c', 'out=$1; shift; cat -- "$@" > "$out"', 'sh', to, ...parts], { cwd: folder });
+        if (joined.code !== 0) {
+            throw new GitError('git-failed', joined.stderr.trim() || 'The bundle could not be copied into the environment');
+        }
+    } finally {
+        for (const part of parts) {
+            await removeInside('bundle part', fs.delete(part));
+        }
+    }
+}
+
 /* The id the bundle of one piece of work always has, so sending it again replaces the earlier copy instead of adding to it. */
 export function bundleIdFor(key: string): string {
     return `bundle-${sha256(key).slice(0, 32)}`;
@@ -317,10 +426,16 @@ export async function makeBundle(
     await mkdir(store.root, { recursive: true, mode: 0o700 });
     await gitOrThrow(['update-ref', ref, commit], top);
     try {
-        const made = await runGit(['bundle', 'create', '--quiet', path, ref, ...(haves.length > 0 ? ['--not', ...haves] : [])], top);
-        if (made.code !== 0) {
-            throw new GitError('git-failed', made.stderr.trim() || 'git bundle failed');
-        }
+        // Inside an environment git writes the bundle there, and it is copied out into the store here.
+        await withInsideBundle(top, `${id}.bundle`, async (inside) => {
+            const made = await runGit(['bundle', 'create', '--quiet', inside?.path ?? path, ref, ...(haves.length > 0 ? ['--not', ...haves] : [])], top);
+            if (made.code !== 0) {
+                throw new GitError('git-failed', made.stderr.trim() || 'git bundle failed');
+            }
+            if (inside !== null) {
+                await copyOut(inside.fs, inside.path, path, BUNDLE_MAX_BYTES);
+            }
+        });
     } catch (e) {
         await rm(path, { force: true });
         throw e;
@@ -375,6 +490,22 @@ async function takeIn(
         throw new GitError('bundle-corrupt', 'The transfer did not arrive intact. Send it again.');
     }
     const top = await toplevel(folder);
+    // Inside an environment git reads the bundle there: a copy beside the repository's git folder, gone after the take-in.
+    return await withInsideBundle(top, `${payload.bundleId}.incoming.bundle`, async (inside) => {
+        if (inside !== null) {
+            await copyIn(inside.fs, file, inside.path);
+        }
+        return await takeFrom(worktrees, inside?.path ?? file, top, payload, beforeWorktree);
+    });
+}
+
+async function takeFrom(
+    worktrees: Worktrees,
+    file: string,
+    top: string,
+    payload: GitFetchBundlePayload,
+    beforeWorktree?: (path: string, branch: string) => Promise<void>
+): Promise<GitFetchBundleResult> {
     const verified = await runGit(['bundle', 'verify', file], top);
     if (verified.code !== 0) {
         throw new GitError('bundle-unverified', verified.stderr.trim() || 'The work that arrived does not fit this repository.');

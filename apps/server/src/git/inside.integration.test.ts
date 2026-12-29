@@ -1,13 +1,15 @@
 import { afterAll, describe, expect, test } from 'bun:test';
-import { mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readdir, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { spawnChatProcess } from '@adecore/agents/chat';
 import { hostFs, type ProjectFs } from '../disk/project-fs.ts';
 import { startGuestFs, type GuestFs } from '../environments/guest-client.ts';
 import { GitActions } from './actions.ts';
-import { folderKey } from './checkpoints.ts';
+import { BundleStore, fetchBundle, makeBundle } from './bundles.ts';
+import { Checkpoints, folderKey } from './checkpoints.ts';
 import { diffCheckout } from './diff.ts';
+import { IdentityReader } from './identity.ts';
 import { gitExecutorOn, onGit, type GitExecutor } from './run.ts';
 import { readStatusAt } from './status.ts';
 import { gitIn, initRepo, NO_WORKTREE_AGENTS } from './test-repo.ts';
@@ -107,6 +109,33 @@ for (const name of places) {
 
             expect(removed.branchDeleted).toBe(true);
             expect(await inside(() => worktrees.list(repo))).toEqual([]);
+        });
+
+        test('reads which repository the checkout is', async () => {
+            await gitIn(repo, ['remote', 'add', 'origin', 'https://someone:secret@example.com/app.git']);
+
+            const { identities } = await inside(() => new IdentityReader().read([repo]));
+
+            expect(identities[0]).toMatchObject({ path: repo, remoteUrl: 'https://example.com/app.git', branch: 'main' });
+            expect((identities[0] as { rootCommits: string[] }).rootCommits).toHaveLength(1);
+        });
+
+        test('hands the files over as a bundle and takes it in again as a worktree', async () => {
+            const store = new BundleStore(join(base, `${name}-bundles`));
+            await writeFile(join(repo, 'four.txt'), 'four\n');
+            const checkpoints = new Checkpoints(join(base, `${name}-checkpoints`), { stateWithin: async () => [] } as never);
+
+            const made = await inside(() => makeBundle(store, checkpoints, { path: repo, from: 'files', haves: [], name: 'handoff' }, 'bundle-round-1'));
+            const bytes = new Uint8Array(await readFile(store.pathOf('bundle-round-1')));
+            await store.receive('bundle-round-1', 0, bytes, bytes.byteLength);
+            const taken = await inside(() =>
+                fetchBundle(store, worktrees, repo, { projectId: 'p1', bundleId: 'bundle-round-1', sha256: made.sha256, branch: 'handoff', into: 'worktree' })
+            );
+
+            expect(taken.commit).toBe(made.commit);
+            expect((await gitIn(taken.path!, ['show', 'HEAD:four.txt'])).trim()).toBe('four');
+            expect(await readdir(join(repo, '.git', 'ruimte-bundles')).catch(() => [])).toEqual([]);
+            await inside(() => worktrees.remove(repo, taken.path!, { force: true }));
         });
     });
 }

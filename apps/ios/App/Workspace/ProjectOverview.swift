@@ -216,7 +216,7 @@ final class ProjectGitLines {
     func refresh(_ rows: [UnifiedProjectRow], session: (Machine) -> SharedMachineSession) async {
         let asked = rows.filter { $0.connected && !$0.summary.isChats }
         let tasks = asked.map { row in
-            let client = session(row.machine).rpc
+            let client = session(row.machine).client(for: row.summary)
             let folder = row.summary.folder
             return Task { await refresh(row.id, folder: folder, client: client) }
         }

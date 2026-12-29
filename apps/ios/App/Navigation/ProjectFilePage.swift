@@ -19,10 +19,15 @@ struct ProjectFilePage: View {
 
     var body: some View {
         Group {
-            if let workspace {
+            if let workspace, workspace.ready {
                 FileContentPage(
                     client: workspace.client, path: target.path,
                     project: FilesProject(workspace: workspace, openView: { openView(workspace, $0) }))
+            } else if let workspace {
+                // A machine reads a file inside an environment only for a client that has its project open.
+                WorkspaceOpeningStatus(
+                    workspace: workspace, failure: String(localized: "Could not open project"),
+                    opening: String(localized: "Opening project"))
             } else {
                 ContentUnavailableView.machineUnavailable
             }

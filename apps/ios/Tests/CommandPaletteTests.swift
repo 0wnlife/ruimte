@@ -78,7 +78,7 @@ final class CommandPaletteTests: XCTestCase {
         await files.search(
             "pool", projects: [row(machine("mac"), "app", name: "App"), row(machine("other"), "api", name: "API")]
         ) {
-            $0.id == "mac" ? success : failed
+            $0.machine.id == "mac" ? success : failed
         }
         XCTAssertEqual(files.results.map(\.path), ["src/pool.ts"])
         XCTAssertEqual(files.failures, ["API"])

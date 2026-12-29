@@ -230,6 +230,7 @@ struct RoutineTarget: Hashable {
 
 struct RoutineRunTarget: Hashable {
     let machineID: String
+    let projectID: String
     let chatID: String
     let title: String
     let due: Date

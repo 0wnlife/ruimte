@@ -15,7 +15,9 @@ struct RoutineRunPlace: Hashable {
 
     var route: ScheduledRoute {
         chatID.map {
-            .run(RoutineRunTarget(machineID: routine.machineID, chatID: $0, title: title, due: due))
+            .run(
+                RoutineRunTarget(
+                    machineID: routine.machineID, projectID: routine.projectID, chatID: $0, title: title, due: due))
         } ?? .routine(routine)
     }
 }

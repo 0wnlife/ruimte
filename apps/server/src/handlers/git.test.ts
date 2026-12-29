@@ -1,13 +1,18 @@
-import { expect, jest, test } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, jest, test } from 'bun:test';
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { CodedError } from '@adecore/agents';
 import { ANSWER_TIMEOUT_MS, type ServerFrame } from '@ruimte/contracts';
+import type { SpawnResult } from '../disk/project-fs.ts';
 import { Dispatcher } from '../dispatcher.ts';
 import { insideWorktreeRoot } from '../environments/location.ts';
 import { insidePlaces } from '../fs/inside-place.ts';
+import { BundleStore } from '../git/bundles.ts';
 import { currentGit, gitExecutorOn, GitError, MACHINE_GIT } from '../git/run.ts';
 import { FakeProjectFs } from '../testing/fake-project-fs.ts';
 import { settle } from '../testing/settle.ts';
-import { gitArea } from './git.ts';
+import { gitArea, type GitDeps } from './git.ts';
 import { gitDepsWith, HOME_WITHOUT_STATE, OWNER } from './test-helpers.ts';
 
 test('git.suggestMessage asks the machine text model with the request hint, so a refusal reaches the client before any CLI runs', async () => {
@@ -150,27 +155,147 @@ test('git.ignoredFiles of a checkout inside an environment is listed with git th
     expect(frames[0]).toMatchObject({ ok: true, result: { root: '/workspaces/app', files: [{ path: '.env', size: 5, link: false }] } });
 });
 
-test('nothing of a checkout inside an environment is read or bundled for another machine', async () => {
-    const guest = new FakeProjectFs({ key: 'ext/box/one' });
+const TOP = '/workspaces/atlas';
+const COMMON = `${TOP}/.git`;
+const BUNDLE_BYTES = new TextEncoder().encode('# v2 git bundle\nc0ffee1 refs/ruimte/handoff/x\n\nPACK');
+
+function answered(stdout = ''): SpawnResult {
+    return { code: 0, stdout: new TextEncoder().encode(stdout), stderr: '' };
+}
+
+/* A repository inside an environment whose git answers what an identity, a bundle and a take-in ask. */
+function insideAtlas(): FakeProjectFs {
+    const guest: FakeProjectFs = new FakeProjectFs({
+        key: 'ext/box/one',
+        spawn: async (argv) => {
+            const [command, ...args] = argv;
+            if (command === 'sh') {
+                const [out, ...parts] = args.slice(3);
+                const pieces = await Promise.all(parts.map((part) => guest.read(part!)));
+                await guest.write(out!, Buffer.concat(pieces), { atomic: false });
+                return answered();
+            }
+            const joined = args.join(' ');
+            const answers: Record<string, string> = {
+                'rev-parse --show-toplevel --absolute-git-dir': `${TOP}\n${COMMON}\n`,
+                'rev-parse --show-toplevel': `${TOP}\n`,
+                'rev-parse --path-format=absolute --git-common-dir': `${COMMON}\n`,
+                'rev-parse --verify HEAD': 'c0ffee1\n',
+                'remote get-url origin': 'https://someone:secret@example.com/atlas.git\n',
+                'symbolic-ref --short HEAD': 'main\n',
+                'for-each-ref --format=%(objectname) refs/heads': 'c0ffee1\n',
+                'rev-list --max-parents=0 c0ffee1': 'r00t\n',
+                'bundle list-heads': 'c0ffee1 refs/ruimte/handoff/x\n'
+            };
+            const answer = Object.entries(answers).find(([asked]) => joined.startsWith(asked));
+            if (answer !== undefined) {
+                return answered(answer[1]);
+            }
+            if (joined.startsWith('rev-parse --verify') || joined.includes('commit-tree')) {
+                return answered('c0ffee1\n');
+            }
+            if (args[0] === 'bundle' && args[1] === 'create') {
+                await guest.write(args[3]!, BUNDLE_BYTES, { atomic: false });
+            }
+            return answered(args[0] === 'config' ? 'Someone\n' : '');
+        }
+    }).seed({ [`${COMMON}/HEAD`]: 'ref: refs/heads/main\n', [`${TOP}/README.md`]: '' });
+    return guest;
+}
+
+async function askInside(guest: FakeProjectFs, overrides: Partial<GitDeps>, type: string, payload: unknown): Promise<ServerFrame | undefined> {
     const dispatcher = new Dispatcher();
-    gitArea(gitDepsWith({}), async () => gitExecutorOn(guest)).handlers?.(dispatcher);
+    gitArea(gitDepsWith(overrides), async () => gitExecutorOn(guest)).handlers?.(dispatcher);
     const frames: ServerFrame[] = [];
-    const client = { id: 'phone', closed: false, send: (frame: ServerFrame) => frames.push(frame) };
-    const requests = {
-        'git.identity': { paths: ['/workspaces/app'] },
-        'git.bundle': { path: '/workspaces/app', from: 'files', haves: [], name: 'handoff' },
-        'git.fetchBundle': { projectId: 'inside', bundleId: 'bundle-back-1', sha256: 'a'.repeat(64), branch: 'fix', into: 'worktree' }
-    };
+    await dispatcher.handle({ id: 'phone', closed: false, send: (frame: ServerFrame) => frames.push(frame) }, JSON.stringify({ id: 'a', type, payload }));
+    return frames.find((frame) => 'ok' in frame);
+}
 
-    for (const [type, payload] of Object.entries(requests)) {
-        await dispatcher.handle(client, JSON.stringify({ id: type, type, payload }));
-    }
+test('git.identity of a checkout inside an environment is read with git there', async () => {
+    const guest = insideAtlas();
 
-    expect(frames).toHaveLength(3);
-    for (const frame of frames) {
-        expect(frame).toMatchObject({ ok: false, error: { code: 'git-failed', message: expect.stringContaining('inside an environment') } });
-    }
-    expect(guest.spawned).toEqual([]);
+    const reply = await askInside(guest, {}, 'git.identity', { paths: [TOP] });
+
+    expect(reply).toMatchObject({
+        ok: true,
+        result: { identities: [{ path: TOP, rootCommits: ['r00t'], remoteUrl: 'https://example.com/atlas.git', branch: 'main', heads: ['c0ffee1'] }] }
+    });
+    expect(guest.spawned.every(({ argv }) => argv[0] === 'git')).toBe(true);
+});
+
+describe('a handoff of a checkout inside an environment', () => {
+    let home: string;
+
+    beforeEach(async () => {
+        home = await mkdtemp(join(tmpdir(), 'ruimte-git-handoff-inside-'));
+    });
+
+    afterEach(async () => {
+        await rm(home, { recursive: true, force: true });
+    });
+
+    test('git.bundle is made there and kept in the machine store, and work never vouched for there stays so', async () => {
+        const guest = insideAtlas();
+        const bundles = new BundleStore(home);
+        const asked: string[] = [];
+        const untrusted = (path: string): boolean => {
+            asked.push(`${currentGit().fs.key}:${path}`);
+            return true;
+        };
+
+        const reply = await askInside(guest, { bundles, checkpoints: { take: async () => 'tree1', head: async () => null }, untrusted }, 'git.bundle', {
+            path: TOP,
+            from: 'files',
+            haves: [],
+            name: 'handoff'
+        });
+
+        expect(reply).toMatchObject({ ok: true, result: { size: BUNDLE_BYTES.byteLength, commit: 'c0ffee1', untrusted: true } });
+        const { bundleId } = (reply as { result: { bundleId: string } }).result;
+        expect(new Uint8Array(await readFile(bundles.pathOf(bundleId)))).toEqual(BUNDLE_BYTES);
+        expect((await guest.list(`${COMMON}/ruimte-bundles`)).map((entry) => entry.name)).toEqual([]);
+        expect(asked).toEqual([`ext/box/one:${TOP}`]);
+    });
+
+    test('git.fetchBundle copies the bundle in, takes it in there and makes the worktree inside, untrusted there', async () => {
+        const guest = insideAtlas();
+        const bundles = new BundleStore(home);
+        await bundles.receive('bundle-back-1', 0, BUNDLE_BYTES, BUNDLE_BYTES.byteLength);
+        const untrustedAt: string[] = [];
+        const worktrees = {
+            addFresh: async (top: string, branch: string, _made: unknown, options: { beforeAdd?: (path: string, branch: string) => Promise<void> }) => {
+                const path = `/workspaces/worktree/atlas/${branch}`;
+                await options.beforeAdd?.(path, branch);
+                return { worktree: { path, branch, top } };
+            }
+        };
+
+        const reply = await askInside(
+            guest,
+            {
+                bundles,
+                worktrees: worktrees as never,
+                folderOf: async (projectId) => (projectId === 'inside' ? TOP : null),
+                untrustFolder: async (path) => {
+                    untrustedAt.push(`${currentGit().fs.key}:${path}`);
+                }
+            },
+            'git.fetchBundle',
+            {
+                projectId: 'inside',
+                bundleId: 'bundle-back-1',
+                sha256: new Bun.CryptoHasher('sha256').update(BUNDLE_BYTES).digest('hex'),
+                branch: 'fix',
+                into: 'worktree',
+                untrusted: true
+            }
+        );
+
+        expect(reply).toMatchObject({ ok: true, result: { path: '/workspaces/worktree/atlas/ruimte/fix', branch: 'ruimte/fix' } });
+        expect(guest.spawned.some(({ argv }) => argv.join(' ') === `git bundle verify ${COMMON}/ruimte-bundles/bundle-back-1.incoming.bundle`)).toBe(true);
+        expect((await guest.list(`${COMMON}/ruimte-bundles`)).map((entry) => entry.name)).toEqual([]);
+        expect(untrustedAt).toEqual(['ext/box/one:/workspaces/worktree/atlas/ruimte/fix']);
+    });
 });
 
 test('a status git does not finish in time is answered with why, before the client gives up on the request', async () => {

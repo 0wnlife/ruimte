@@ -18,6 +18,8 @@ import WebKit
 
     /// The one site of this project on this machine link, made on first use.
     static func of(client: any MachineRequesting, machineID: String, projectID: String) -> PortSite {
+        // The streams are the machine's, whichever page asks.
+        let client = client.machineClient
         let key = "\(machineID)\n\(projectID)"
         if let site = sites[key], site.client === client { return site }
         sites[key]?.dispose()

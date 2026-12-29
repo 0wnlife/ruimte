@@ -144,13 +144,6 @@ function placed(dispatcher: Dispatcher, placeOf: GitPlaceOf): Pick<Dispatcher, '
     };
 }
 
-/* Refuses a request that needs the machine's own tools or files for a checkout inside an environment. */
-function onTheMachineOnly(what: string): void {
-    if (gitInside()) {
-        throw new GitError('git-failed', `${what} is not available for a checkout inside an environment.`);
-    }
-}
-
 function registerRequests(dispatcher: Pick<Dispatcher, 'register'>, deps: GitDeps): void {
     const {
         worktrees,
@@ -342,15 +335,16 @@ function registerRequests(dispatcher: Pick<Dispatcher, 'register'>, deps: GitDep
     });
 
     dispatcher.register('git.identity', async (payload) => {
-        onTheMachineOnly('Reading the author identity');
         await refuse(...payload.paths);
         return identities.read(payload.paths);
     });
 
-    // A person's handoff is theirs to vouch for, except for work this machine never vouched for itself: that stays so where it goes.
+    /*
+     * A person's handoff is theirs to vouch for, except for work this machine never vouched for itself: that stays so where it goes.
+     * Inside an environment git writes the bundle there and it is copied out into the machine's store (`makeBundle`).
+     */
     dispatcher.register('git.bundle', async (payload, client) => {
-        onTheMachineOnly('Handing work to another machine');
-        await machineHome.refuse(payload.path);
+        await refuse(payload.path);
         const id = crypto.randomUUID();
         bundles.admit(client.id, id);
         const made = await makeBundle(bundles, checkpoints, payload, id).catch(async (error: unknown) => {
@@ -368,8 +362,8 @@ function registerRequests(dispatcher: Pick<Dispatcher, 'register'>, deps: GitDep
         received: await bundles.receive(payload.bundleId, payload.offset, Buffer.from(payload.data, 'base64'), payload.total)
     }));
 
+    // Inside an environment the bundle is copied in and taken in with git there, the worktree under the worktree root inside (`fetchBundle`).
     dispatcher.register('git.fetchBundle', async (payload) => {
-        onTheMachineOnly('Taking work from another machine');
         const folder = await folderOf(payload.projectId);
         if (folder === null) {
             throw new CodedError('project-not-found', `No project ${payload.projectId} is on this machine`);

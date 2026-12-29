@@ -1,8 +1,6 @@
 import { GIT_IDENTITY_MAX_COMMITS, type GitIdentity, type GitIdentityMiss, type GitIdentityResult } from '@ruimte/contracts';
-import { realOrSelf } from '../disk/real-path.ts';
 import { mapLimited } from '../map-limited.ts';
-import { nativePath } from './native-path.ts';
-import { READ_ONLY_GIT, runGit } from './run.ts';
+import { currentGit, gitNative, placeKey, READ_ONLY_GIT, runGit } from './run.ts';
 
 // A question about a folder that sits on a stuck volume must not hold up the others.
 const GIT_TIMEOUT_MS = 5_000;
@@ -49,6 +47,13 @@ function linesOf(output: string | null): string[] {
 
 class TimedOut extends Error {}
 
+/* Where a path leads past its links, on the file system git runs on: inside an environment the same path is another folder. */
+function realOrSelf(path: string): Promise<string> {
+    return currentGit()
+        .fs.realpath(path)
+        .catch(() => path);
+}
+
 /* Output of a git that succeeded, null for any other outcome, and a throw for one that took too long. */
 async function read(args: string[], cwd: string): Promise<string | null> {
     const result = await runGit(args, cwd, { env: READ_ONLY_GIT, timeoutMs: GIT_TIMEOUT_MS });
@@ -78,7 +83,7 @@ export class IdentityReader {
     }
 
     private async readIdentity(path: string): Promise<GitIdentity | null> {
-        const where = linesOf(await read(['rev-parse', '--show-toplevel', '--absolute-git-dir'], path)).map((line) => nativePath(line));
+        const where = linesOf(await read(['rev-parse', '--show-toplevel', '--absolute-git-dir'], path)).map((line) => gitNative(line));
         // A folder inside a repository is not a checkout of it: a dotfiles repository at the home folder would otherwise claim every project below it.
         if (where.length < 2 || (await realOrSelf(where[0]!)) !== (await realOrSelf(path))) {
             return null;
@@ -104,7 +109,7 @@ export class IdentityReader {
     }
 
     private async rootsOf(path: string, gitDir: string, head: string): Promise<string[]> {
-        const key = `${gitDir}\0${head}`;
+        const key = `${placeKey(gitDir)}\0${head}`;
         const cached = this.roots.get(key);
         if (cached !== undefined) {
             return cached;

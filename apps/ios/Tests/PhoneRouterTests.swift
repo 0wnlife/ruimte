@@ -79,7 +79,8 @@ final class PhoneRouterTests: XCTestCase {
         let routine = ScheduledRoute.routine(RoutineTarget(machineID: "mac", projectID: "app", routineID: "deps"))
         let run = ScheduledRoute.run(
             RoutineRunTarget(
-                machineID: "mac", chatID: "chat", title: "Dependency check", due: Date(timeIntervalSince1970: 0)))
+                machineID: "mac", projectID: "app", chatID: "chat", title: "Dependency check",
+                due: Date(timeIntervalSince1970: 0)))
         router.showRoutines()
         router.show(routine)
         router.show(run)

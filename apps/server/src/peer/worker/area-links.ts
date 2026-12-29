@@ -3,11 +3,11 @@ import { ToolRefusal } from '@adecore/agents/context';
 import type { AgentLineageStore } from '@adecore/agents/coordination';
 import { isCanvasView, sessionNodesOfView, type PeerLink, type ProjectCanvasView, type ProjectEdge } from '@ruimte/contracts';
 import { checkCwd } from '../../agent-calls/project-paths.ts';
+import { onProjectFs } from '../../agent-calls/project-place.ts';
 import type { Area } from '../../area.ts';
 import { type Dispatcher } from '../../dispatcher.ts';
 import { peerCanvasId, type PeerLinks } from '../../projects/peer-links.ts';
 import type { ProjectStore } from '../../projects/project-store.ts';
-import { PEER_PROJECT_INSIDE } from './peer-access.ts';
 import { idTakenOutside, nodeOf, sameCanvas, stripHidden } from './peer-canvas.ts';
 
 export interface PeerLinksDeps {
@@ -21,12 +21,13 @@ export interface PeerLinksDeps {
     };
     /* Which nodes are a task's: a window that draws a machine's nodes never rewrites those. */
     lineage: Pick<AgentLineageStore, 'peerOf'>;
-    projects: Pick<ProjectStore, 'known' | 'read' | 'mutate' | 'hold' | 'locationOf'> & { index: Pick<ProjectStore['index'], 'folderOf'> };
+    /* `fsOf` is the file system the project lives on, where a node's cwd is judged: the machine's, or the instance's it lives inside. */
+    projects: Pick<ProjectStore, 'known' | 'read' | 'mutate' | 'hold' | 'fsOf'> & { index: Pick<ProjectStore['index'], 'folderOf'> };
     /* Until when the address book vouches for a machine's peer key, null when it never worked here. */
     attestedUntil(machineId: string): Promise<number | null>;
     /* Ends the shell or the CLI behind a node, the way deleting the node does. */
     endSession(kind: 'terminal' | 'chat', nodeId: string): Promise<void>;
-    /* The worktrees of the repository in a project folder, which a node may start in as well. */
+    /* The worktrees of the repository in a project folder, which a node may start in as well; asked with git where the project lives. */
     worktreePaths(folder: string): Promise<string[]>;
 }
 
@@ -65,9 +66,6 @@ function registerRequests(dispatcher: Dispatcher, { links, lineage, tasks, proje
         const names = await namesOf();
         if (!names.has(payload.projectId)) {
             throw new CodedError('project-not-found', `No project ${payload.projectId} is on this machine`);
-        }
-        if (projects.locationOf(payload.projectId) !== null) {
-            throw new CodedError('peer-project-inside', PEER_PROJECT_INSIDE);
         }
         return withName(await links.bind(payload.machineId, payload.label, payload.projectId, payload.ceiling), names);
     });
@@ -123,9 +121,11 @@ function registerRequests(dispatcher: Dispatcher, { links, lineage, tasks, proje
         if (folder === null) {
             throw new CodedError('project-not-found', `No project ${projectId} is on this machine`);
         }
+        // Judged where the project lives, so a cwd of a project inside an environment is a folder there, never one here.
+        const fs = nodes.some((node) => node.cwd !== undefined) ? projects.fsOf(projectId) : null;
         for (const node of nodes) {
-            if (node.cwd !== undefined) {
-                await checkCwd(folder, node.cwd, worktreePaths).catch((e: unknown) => {
+            if (node.cwd !== undefined && fs !== null) {
+                await checkCwd(folder, node.cwd, (inside) => onProjectFs(fs, () => worktreePaths(inside)), fs).catch((e: unknown) => {
                     throw e instanceof ToolRefusal ? new CodedError('cwd-outside', e.message) : e;
                 });
             }

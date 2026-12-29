@@ -37,6 +37,8 @@ final class MobileWorkspace {
 
     let session: SharedMachineSession
     let projectID: String
+    /// Every request of the project's pages goes through this one, which names the project where the machine needs it.
+    let client: ProjectClient
     private let schedule: Schedule
     /// The document as it is merged and saved. The generated types read it for the screens and never write it back.
     private(set) var document = JSONValue.object([:]) { didSet { readDocument() } }
@@ -99,7 +101,6 @@ final class MobileWorkspace {
     }
     /// The machine's Chats project, which holds the chats outside any project; its folder is the machine's own.
     var isScratch: Bool { summary?.isChats == true }
-    var client: any MachineRequesting { session.rpc }
     var nodeTitles: [String: String] {
         var titles: [String: String] = [:]
         for view in storedViews {
@@ -129,6 +130,7 @@ final class MobileWorkspace {
         self.session = session
         self.projectID = projectID
         self.summary = summary
+        client = summary.map { session.client(for: $0) } ?? session.client(forProject: projectID)
         self.store = store
         self.schedule = schedule
     }

@@ -80,6 +80,41 @@ final class SessionWorkspaceTests: XCTestCase {
         XCTAssertEqual(machine.requests, [.projectOpen, .projectRelease])
     }
 
+    @MainActor func testAnOpenProjectInsideAnEnvironmentNamesItselfOnItsFileRequests() async throws {
+        let runtime = AppRuntime(connections: MachineConnections(monitorPaths: false))
+        let machine = Machine(
+            id: "inside-\(UUID().uuidString)", name: "Mac", icon: nil, publicKey: DeviceKey().publicKey,
+            brokerUrl: nil, lastSeenAt: nil)
+        let session = runtime.session(for: machine)
+        let wire = InsideWire()
+        session.rpc = wire.client
+        wire.client.setFeatures([WireRequest.environmentBrowse.rawValue])
+        defer {
+            wire.client.shutdown()
+            runtime.connections.shutdown()
+        }
+        let readme = JSONValue.object(["path": .string("/workspaces/app/README.md")])
+
+        // Held but not opened yet: the file waits for the open, which says where the project lives.
+        let client = session.client(forProject: "project")
+        session.retainProject("project")
+        _ = try? await client.request(.fsRead, payload: readme)
+        XCTAssertEqual(wire.types, [.projectOpen, .fsRead])
+        _ = try? await client.request(.gitStatus, payload: .object(["cwd": .string("/workspaces/app/src")]))
+        _ = try? await client.request(.fsRead, payload: .object(["path": .string("/Users/bas/notes.md")]))
+        _ = try? await session.rpc.request(.fsRead, payload: readme)
+
+        XCTAssertEqual(wire.payloads(.projectOpen).count, 1)
+        XCTAssertEqual(wire.payloads(.fsRead).map { $0["projectId"] }, [.string("project"), nil, nil])
+        XCTAssertEqual(wire.payloads(.gitStatus).map { $0["projectId"] }, [.string("project")])
+
+        // Not held any more: it still names the project, so the machine refuses it and never reads its own disk.
+        await session.releaseProject("project")
+        _ = try? await client.request(.fsRead, payload: readme)
+        XCTAssertEqual(wire.payloads(.projectOpen).count, 1)
+        XCTAssertEqual(wire.payloads(.fsRead).last?["projectId"], .string("project"))
+    }
+
     @MainActor func testASaveThatConflictedGoesOutAgainOnceMerged() async throws {
         let fixture = WorkspaceFixture()
         let workspace = fixture.workspace
@@ -557,5 +592,44 @@ final class SessionWorkspaceTests: XCTestCase {
 
     func releaseAll() {
         for entry in entries { entry.gate.release() }
+    }
+}
+
+/// A machine with one project living inside an environment, which hands back an empty answer to the rest.
+@MainActor private final class InsideWire {
+    private(set) var sent: [JSONValue] = []
+    lazy var client = MachineClient(send: { [weak self] text in try self?.receive(text) }, connected: true)
+
+    var types: [WireRequest] { sent.compactMap { WireRequest(rawValue: $0.text("type")) } }
+
+    func payloads(_ type: WireRequest) -> [JSONValue] {
+        sent.filter { $0.text("type") == type.rawValue }.map { $0["payload"] ?? .null }
+    }
+
+    private func receive(_ text: String) throws {
+        let frame = try JSONValue.decode(Data(text.utf8))
+        sent.append(frame)
+        let result: JSONValue =
+            WireRequest(rawValue: frame.text("type")) == .projectOpen
+            ? .object([
+                "summary": .object([
+                    "projectId": .string("project"), "name": .string("App"), "color": .string("#155dfc"),
+                    "folder": .string("/workspaces/app"), "lastOpenedAt": .number(1), "closedAt": .null,
+                    "available": .bool(true), "icon": .object(["kind": .string("initial"), "value": .string("A")]),
+                    "nameSource": .string("chosen"),
+                    "location": .object([
+                        "environment": .string("docker"), "instance": .string("dev"), "title": .string("dev"),
+                        "worktreeRoot": .string("/home/dev/worktree/app"),
+                    ]),
+                ]),
+                "document": .object([
+                    "version": .number(3), "rev": .number(1), "name": .string("App"), "color": .string("#155dfc"),
+                    "views": .array([]),
+                ]),
+                "local": .object(["activeViewId": .null, "views": .object([:])]),
+            ])
+            : .object([:])
+        let reply = JSONValue.object(["id": frame["id"] ?? .null, "ok": .bool(true), "result": result])
+        client.receive(String(decoding: try reply.encoded(), as: UTF8.self))
     }
 }

@@ -12,6 +12,7 @@ import { peerCanvasId } from '../../projects/peer-links.ts';
 import { projectLinks } from '../../projects/project-file-test-helpers.ts';
 import { ProjectStore } from '../../projects/project-store.ts';
 import { ProviderRegistry } from '../../providers/registry.ts';
+import { FakeProjectFs } from '../../testing/fake-project-fs.ts';
 import { peerLinksArea } from './area-links.ts';
 import { PeerTasks } from './peer-tasks.ts';
 
@@ -173,14 +174,11 @@ describe('linking a project to another machine', () => {
         expect(await ask('peer.list', {})).toMatchObject({ result: { links: [] } });
     });
 
-    test('a project that lives inside an environment cannot be linked', async () => {
-        store.locationOf = () => ({ environment: 'dev/containers', instance: 'box', title: 'box' }) as never;
+    test('a project that lives inside an environment is linked as one on the machine is', async () => {
+        store.locationOf = () => ({ environment: 'dev/containers', instance: 'box', title: 'box' });
 
-        expect(await ask('peer.bind', { machineId: 'machine-a', label: 'MacBook Pro', projectId })).toMatchObject({
-            ok: false,
-            error: { code: 'peer-project-inside' }
-        });
-        expect(await ask('peer.list', {})).toMatchObject({ result: { links: [] } });
+        expect(await ask('peer.bind', { machineId: 'machine-a', label: 'MacBook Pro', projectId })).toMatchObject({ ok: true, result: { projectId } });
+        expect(await ask('peer.list', {})).toMatchObject({ result: { links: [{ machineId: 'machine-a', projectId }] } });
     });
 
     test('is persisted, and a restarted machine hides the canvas of the linked machine again', async () => {
@@ -319,6 +317,17 @@ describe('the nodes another machine draws here', () => {
         await linked();
         expect(await place([{ ...TERM, cwd: tmpdir() }])).toMatchObject({ ok: false, error: { code: 'cwd-outside' } });
         expect(await place([{ ...TERM, cwd: join(root, 'repo') }])).toMatchObject({ ok: true });
+    });
+
+    test('judges a cwd of a project inside an environment there, never by the same path on the machine', async () => {
+        await linked();
+        const repo = join(root, 'repo');
+        // Inside, the project's folder holds `only-inside`, which the machine's folder of the same path does not; the machine's `tmpdir()` is not there at all.
+        const inside = new FakeProjectFs({ key: 'dev/containers/box' }).seed({ [`${repo}/only-inside/.keep`]: '' });
+        store.fsOf = () => inside;
+
+        expect(await place([{ ...TERM, cwd: join(repo, 'only-inside') }])).toMatchObject({ ok: true });
+        expect(await place([{ ...TERM, cwd: tmpdir() }])).toMatchObject({ ok: false, error: { code: 'cwd-outside' } });
     });
 
     test('lets the asking client hold the project; an empty place ends only the nodes of that machine, and letting go ends nothing', async () => {

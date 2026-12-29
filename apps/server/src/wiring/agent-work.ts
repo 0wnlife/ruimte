@@ -19,6 +19,7 @@ import { SnoozeStore } from '../push/snoozes.ts';
 import type { TaskWiring } from '../tasks/wiring.ts';
 import type { AgentStores, AgentsBundle } from './agents.ts';
 import type { ClientsBundle } from './clients.ts';
+import type { EnvironmentsBundle } from './environments.ts';
 import type { GitBundle } from './git.ts';
 import { wireOutbox, type UnlessClosed } from './outbox.ts';
 import type { ProvidersBundle } from './providers.ts';
@@ -55,6 +56,7 @@ interface AgentWorkInput {
     providers: ProvidersBundle;
     seams: Pick<DaemonSeams, 'clock' | 'random' | 'git' | 'remote' | 'peerNotify' | 'observers'>;
     later: {
+        environments(): EnvironmentsBundle;
         push(): PushService;
         git(): GitBundle;
         clients(): ClientsBundle;
@@ -129,8 +131,9 @@ export function wireAgentWork({ home, identity, stores, agents, projects, remote
         placed: (nodeId) => projects.index.locate(nodeId) !== null,
         git: () => later.git(),
         folderOf: (projectId) => projects.index.folderOf(projectId),
+        fsOf: (projectId) => projects.fsOf(projectId),
         labelOf: (projectId, machineId) => projects.remote.linksOf(projectId).find((link) => link.machineId === machineId)?.label ?? 'machine',
-        untrustFolder: (path, branch) => projects.peers.untrustFolder(path, branch),
+        untrustFolder: (path, branch, place) => projects.peers.untrustFolder(path, branch, place),
         outbox,
         enqueue: (projectId, target, work) => outboxLink.enqueue(projectId, target, work),
         wake: (target) => worker.wake(target),
@@ -168,6 +171,10 @@ export function wireAgentWork({ home, identity, stores, agents, projects, remote
     });
     worker.handle('deliver-remote-result', (entry) => peerTasks.deliver(entry));
     stores.tasks.onChange((task) => peerTasks.changed(task));
+    later.environments().environments.onReadyChange(() => {
+        remoteTasks.filesChanged();
+        peerTasks.filesChanged();
+    });
     // A machine that works for this one says its task settled; the entry that waits for the result looks again.
     remote.connections.onFrame((machineId, raw) => {
         const nodeId = settledNodeOf(raw);
