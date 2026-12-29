@@ -2,7 +2,7 @@ import { ToolRefusal } from '@adecore/agents/context';
 import { worktreeDiffOutput, type ActionHandlers, type ActionOutput } from '@ruimte/actions';
 import { designNodeChats, isCanvasView, isChatNode, type MergeHook, type ProjectContent, type Worktree } from '@ruimte/contracts';
 import { field, orNote, type AgentHost } from '../agent-calls/host.ts';
-import { onProjectFs, projectFsOf } from '../agent-calls/project-place.ts';
+import { onProjectGit } from '../agent-calls/project-place.ts';
 import { errorText } from '../error-text.ts';
 import { gitWithin } from '../git/executor.ts';
 import { GitError } from '../git/run.ts';
@@ -13,9 +13,9 @@ function worktreeHostOf(context: ServerActionContext): WorktreeHost {
     return hostService(context, 'worktrees', 'not-a-repository', 'This machine has no git to read worktrees with');
 }
 
-/* Runs work with git where the caller's project lives, asked again at every call, so an instance that restarted since is the one it reaches. */
+/* Runs work with git where the work of the caller's project runs, asked again at every call, so an instance that restarted since is the one it reaches. */
 function placeOf({ host, place }: ServerActionContext): InPlace {
-    return async (work) => await onProjectFs(projectFsOf(host.projects, place.projectId), work);
+    return async (work) => await onProjectGit(host.projects, place.projectId, work);
 }
 
 /* The worktrees of every repository of the caller's project, refusing a project that holds none. */

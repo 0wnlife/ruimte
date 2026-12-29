@@ -1,7 +1,5 @@
 import { ToolRefusal } from '@adecore/agents/context';
 import { slugOf, type GitRepo, type UncopiedFile } from '@ruimte/contracts';
-import { hostFs } from '../disk/host-fs.ts';
-import type { ProjectFs } from '../disk/project-fs.ts';
 import { errorText } from '../error-text.ts';
 import { currentGit, gitPaths, realOfGit } from '../git/executor.ts';
 import { realOfNearestGit } from '../git/repo-files.ts';
@@ -10,7 +8,7 @@ import { worktreePlaceOf, type WorktreePlace } from '../git/worktree-place.ts';
 import { makesSet } from '../git/worktree-sets.ts';
 import { field, type AgentCall, type AgentHost } from './host.ts';
 import { storedCwd } from './project-paths.ts';
-import { onProjectFs, projectFsOf } from './project-place.ts';
+import { onProjectGit } from './project-place.ts';
 
 export function branchSlug(title: string): string {
     return slugOf(title, 'agent');
@@ -29,11 +27,10 @@ export type WorktreeSource = { kind: 'repo'; repo: string; inner: string } | { k
 /*
  * Without `cwd` the repository of the project folder when that is the project's only one, else a set over all of them.
  * With `cwd`, the repository `cwd` is in, which must be one of the project's, and the agent starts at the same path
- * inside its worktree that `cwd` has inside the repository. `fs` is the file system the project lives on, where git runs
- * for one inside an environment.
+ * inside its worktree that `cwd` has inside the repository.
  */
-export function worktreeSource(call: AgentCall, folder: string, cwd: string | undefined, fs: ProjectFs = hostFs): Promise<WorktreeSource> {
-    return onProjectFs(fs, () => findSource(call, folder, cwd));
+export function worktreeSource(call: AgentCall, place: { folder: string; projectId: string }, cwd: string | undefined): Promise<WorktreeSource> {
+    return onProjectGit(call.host.projects, place.projectId, () => findSource(call, place.folder, cwd));
 }
 
 async function findSource(call: AgentCall, folder: string, cwd: string | undefined): Promise<WorktreeSource> {
@@ -104,7 +101,7 @@ async function callerFolder(host: AgentHost, caller: string, place: { folder: st
 
 /* The worktree, or the folder of the worktree set, a caller works in; null for one that works in a main checkout or outside git. */
 export function callerWorktree(host: AgentHost, caller: string, place: { folder: string; projectId: string }): Promise<string | null> {
-    return onProjectFs(projectFsOf(host.projects, place.projectId), () => findCallerWorktree(host, caller, place));
+    return onProjectGit(host.projects, place.projectId, () => findCallerWorktree(host, caller, place));
 }
 
 async function findCallerWorktree(host: AgentHost, caller: string, place: { folder: string; projectId: string }): Promise<string | null> {
@@ -127,7 +124,7 @@ async function findCallerWorktree(host: AgentHost, caller: string, place: { fold
 
 /* The caller's worktree beside the project it was made of, which finds a file or a folder of the project in it; null where `callerWorktree` is. */
 export function callerPlace(host: AgentHost, caller: string, place: { folder: string; projectId: string }): Promise<WorktreePlace | null> {
-    return onProjectFs(projectFsOf(host.projects, place.projectId), async () => {
+    return onProjectGit(host.projects, place.projectId, async () => {
         const cwd = await callerFolder(host, caller, place);
 
         return cwd === place.folder ? null : await worktreePlaceOf(host.checkouts, place.folder, cwd);
@@ -184,34 +181,34 @@ export interface StartWorktree {
 /*
  * The worktrees of one call, made before the project is written so the nodes can start in them, each new branch from
  * the caller's checkout of its repository unless `base` names another start. `undo` takes back the ones made here when
- * the write is refused; one that already existed stays. A project inside an environment (`fs`) gets them inside, under
+ * the write is refused; one that already existed stays. A project inside an environment gets them inside, under
  * its worktree root there, through git there.
  */
 export async function makeWorktrees(
     call: AgentCall,
     source: WorktreeSource,
-    place: { folder: string; projectId: string; fs?: ProjectFs },
+    place: { folder: string; projectId: string },
     wants: readonly WorktreeWant[]
 ): Promise<{ worktrees: StartWorktree[]; undo(): Promise<void> }> {
-    const fs = place.fs ?? hostFs;
+    const inPlace = <T>(work: () => T): T => onProjectGit(call.host.projects, place.projectId, work);
     const undos: Array<() => Promise<unknown>> = [];
     const worktrees: StartWorktree[] = [];
-    const parent = await onProjectFs(fs, () => callerCheckouts(call, place));
+    const parent = await inPlace(() => callerCheckouts(call, place));
     const undo = async (): Promise<void> => {
         for (const step of undos) {
-            await onProjectFs(fs, step).catch((e: unknown) => console.warn('Taking back a worktree failed:', errorText(e)));
+            await inPlace(step).catch((e: unknown) => console.warn('Taking back a worktree failed:', errorText(e)));
         }
     };
 
     for (const want of wants) {
         try {
-            const worktree = await onProjectFs(fs, () =>
+            const worktree = await inPlace(() =>
                 source.kind === 'set'
                     ? makeSet(call, source.folder, place.projectId, want, parent, undos)
                     : makeOne(call, source, place.projectId, want, parent, undos)
             );
             // The claim comes once the project is written, long after this, so it finds its own way back to the file system.
-            worktrees.push({ ...worktree, claim: (nodeId) => onProjectFs(fs, () => worktree.claim(nodeId)) });
+            worktrees.push({ ...worktree, claim: (nodeId) => inPlace(() => worktree.claim(nodeId)) });
         } catch (e) {
             await undo();
             throw new ToolRefusal('worktree-failed', `The worktree for ${nameOf(want)} could not be made: ${errorText(e)}`);

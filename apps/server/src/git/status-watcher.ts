@@ -4,12 +4,13 @@ import { bestEffort } from '../best-effort.ts';
 import { ClientSinks } from '../client-sinks.ts';
 import type { ProjectFsError } from '../disk/fs-error.ts';
 import { cacheKey, storedKey } from '../disk/fs-place.ts';
+import { hostFs } from '../disk/host-fs.ts';
 import { isInside, type PathFlavor } from '../disk/paths.ts';
-import type { FsBurst, ProjectFs } from '../disk/project-fs.ts';
+import type { FsBurst, FsLookup, ProjectFs } from '../disk/project-fs.ts';
 import { MAX_CHANGED_PATHS } from '../disk/shared-watch.ts';
 import type { SessionEvent, SessionSink } from '../wire.ts';
 import { movesStatus, statusRefs } from './checkout-paths.ts';
-import { currentGit, gitInside, gitPaths, onGit, type GitExecutor } from './executor.ts';
+import { currentGit, gitExecutorOn, gitOnMachine, gitPaths, onGit, type GitExecutor } from './executor.ts';
 import { ignoredPaths } from './ignore.ts';
 import { saveIndexRefresh } from './index-refresh.ts';
 import { RepositoryRoots } from './repository-roots.ts';
@@ -76,8 +77,8 @@ function respell(path: string, root: string, spelled: string, paths: PathFlavor)
 interface Subscription {
     clientId: string;
     cwd: string;
-    /* The life of the place it was asked in. */
-    placedIn: string;
+    /* The life of the place it is watched in; null while it waits for one. */
+    placedIn: string | null;
     ready?: Promise<void>;
     watch?: RootWatch;
 }
@@ -95,7 +96,12 @@ interface Flight {
  */
 export class GitStatusWatcher {
     private readonly sinks = new ClientSinks();
-    private readonly watches = new PerClientWatches<Subscription>((subscription) => this.leave(subscription));
+    private readonly watches = new PerClientWatches<Subscription>((subscription) => {
+        this.ofMachine.delete(subscription);
+        this.leave(subscription);
+    });
+    /* The subscriptions to folders of the machine, whose git moves when their project is bound to an environment or let go. */
+    private readonly ofMachine = new Set<Subscription>();
     private readonly roots = new Map<string, RootWatch>();
     /* Concurrent subscribers share the lookup. Only a client still listening opens the watch. */
     private readonly preparing = new Map<string, Promise<GitDirs | null>>();
@@ -169,8 +175,7 @@ export class GitStatusWatcher {
 
         // An unwatch can arrive while even the folder's access check is in flight.
         const subscription: Subscription = { clientId, cwd: path, placedIn };
-        this.watches.remove(clientId, key);
-        this.watches.put(clientId, key, subscription);
+        this.put(key, subscription);
 
         try {
             subscription.ready = this.join(subscription, key, access);
@@ -181,6 +186,64 @@ export class GitStatusWatcher {
             if (subscription.watch === undefined && this.watches.get(clientId, key) === subscription) {
                 this.watches.remove(clientId, key);
             }
+        }
+    }
+
+    /* Notes that a client watches a folder of the machine before it is known where git for it runs, so it can still leave meanwhile. */
+    expect(clientId: string, cwd: string): void {
+        const path = hostFs.path.resolve(cwd);
+
+        if (this.watches.get(clientId, path) === undefined) {
+            this.put(path, { clientId, cwd: path, placedIn: null });
+        }
+    }
+
+    /* Whether a client still watches a folder of the machine. */
+    expects(clientId: string, cwd: string): boolean {
+        return this.watches.get(clientId, hostFs.path.resolve(cwd)) !== undefined;
+    }
+
+    /*
+     * Moves every watched folder of the machine to where git for it runs now, so none goes on here for a project that was
+     * bound to an environment. One whose environment is not ready waits, and its client asks and reads why.
+     */
+    async placeAgain(placeOf: (cwd: string) => Promise<FsLookup>): Promise<void> {
+        await Promise.all([...this.ofMachine].map((subscription) => this.move(subscription, placeOf)));
+    }
+
+    private async move(subscription: Subscription, placeOf: (cwd: string) => Promise<FsLookup>): Promise<void> {
+        const { clientId, cwd } = subscription;
+        const lookup = await placeOf(cwd);
+        const placedIn = lookup.kind === 'ready' ? cacheKey(lookup.fs.place, cwd) : null;
+
+        if (!this.ofMachine.has(subscription) || placedIn === subscription.placedIn) {
+            return;
+        }
+
+        this.leave(subscription);
+        subscription.placedIn = null;
+        delete subscription.watch;
+
+        try {
+            if (lookup.kind === 'ready') {
+                await onGit(gitExecutorOn(lookup.fs), async () => {
+                    await this.watch(clientId, cwd);
+                    // Its watch published nothing yet, so this run tells the client.
+                    await this.status(cwd);
+                });
+            }
+        } finally {
+            this.sinks.to(clientId, { event: 'git.changed', payload: { cwd } });
+        }
+    }
+
+    private put(key: string, subscription: Subscription): void {
+        this.watches.remove(subscription.clientId, key);
+        this.watches.put(subscription.clientId, key, subscription);
+
+        // A key that is the plain path is a folder of the machine (`storedKey`).
+        if (key === subscription.cwd) {
+            this.ofMachine.add(subscription);
         }
     }
 
@@ -221,9 +284,9 @@ export class GitStatusWatcher {
         this.watches.remove(clientId, storedKey(currentGit().fs.place, gitPaths().resolve(cwd)));
     }
 
-    /* The checkout root of a folder; inside an environment git is asked every time, since the remembered answers look at the machine's folders. */
+    /* The checkout root of a folder; git inside an environment is asked every time, since the remembered answers are of git on the machine. */
     private rootOf(cwd: string): Promise<string | null> {
-        return gitInside() ? repositoryRoot(cwd) : this.checkouts.of(cwd);
+        return gitOnMachine() ? this.checkouts.of(cwd) : repositoryRoot(cwd);
     }
 
     detachAll(clientId: string): void {

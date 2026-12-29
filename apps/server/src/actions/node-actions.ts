@@ -33,7 +33,7 @@ import {
 } from '@ruimte/contracts';
 import { field, orNote, referencedBy, snoozedAt, type AgentCall } from '../agent-calls/host.ts';
 import { checkCwd, checkPath } from '../agent-calls/project-paths.ts';
-import { onProjectFs, workPlaceOf, type WorkPlace } from '../agent-calls/project-place.ts';
+import { checkoutPathsOf, workPlaceOf, type WorkPlace } from '../agent-calls/project-place.ts';
 import { ArtifactError } from '../artifacts/artifact-names.ts';
 import { canvasNamed } from '../canvas/canvases.ts';
 import { isChatView } from '../canvas/chat-view.ts';
@@ -269,7 +269,7 @@ async function forNode<T>(index: number | null, run: () => Promise<T>): Promise<
 
 /* A node's cwd in the project it works in, judged on the file system that project lives on, its worktrees listed by git there. */
 function checkWorkCwd(host: ServerActionCall['context']['host'], work: WorkPlace, cwd: string): Promise<string> {
-    return onProjectFs(work.fs, () => checkCwd(work.folder, cwd, (folder) => host.checkouts.paths(folder), work.fs));
+    return checkCwd(work.folder, cwd, checkoutPathsOf(host, work.projectId), work.fs);
 }
 
 /* Everything that touches the disk or git, which runs before the lock so a slow repository holds up no save. */

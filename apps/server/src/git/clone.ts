@@ -2,7 +2,7 @@ import type { GitActionPhase, GitCloneResult } from '@ruimte/contracts';
 import { bestEffort } from '../best-effort.ts';
 import { orAbsent } from '../disk/fs-error.ts';
 import type { ProjectFs } from '../disk/project-fs.ts';
-import { currentGit, gitInside } from './executor.ts';
+import { currentGit, gitInside, gitOnMachine } from './executor.ts';
 import { GitError, streamCommand } from './run.ts';
 
 /*
@@ -76,7 +76,7 @@ export async function cloneRepository(options: CloneOptions): Promise<GitCloneRe
     }
     // Inside an environment the machine's own variables say nothing, and no terminal is there to type a passphrase into either.
     const env =
-        gitInside() || (process.env.GIT_SSH_COMMAND === undefined && process.env.GIT_SSH === undefined)
+        !gitOnMachine() || (process.env.GIT_SSH_COMMAND === undefined && process.env.GIT_SSH === undefined)
             ? { GIT_SSH_COMMAND: 'ssh -o BatchMode=yes' }
             : undefined;
     onProgress('fetch', '');

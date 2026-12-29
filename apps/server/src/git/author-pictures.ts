@@ -1,7 +1,7 @@
 import { tmpdir } from 'node:os';
 import type { GitAuthorsResult } from '@ruimte/contracts';
 import { cacheKey } from '../disk/fs-place.ts';
-import { currentGit, gitInside } from './executor.ts';
+import { currentGit, gitOnMachine } from './executor.ts';
 import { ghOutput, runGh, type GhRunner } from './github.ts';
 import { git } from './run.ts';
 
@@ -34,10 +34,10 @@ export function githubSlugOf(url: string): string | null {
 
 /*
  * Where gh runs and which repository it names. gh is the machine's own CLI and fills `{owner}/{repo}` from the folder's
- * remotes, which a checkout inside an environment has only there: git inside reads `origin`, and gh is handed the name.
+ * remotes, which are read where the checkout's git runs: git there reads `origin`, and gh is handed the name.
  */
 async function ghPlace(cwd: string): Promise<{ args: string[]; cwd: string } | null> {
-    if (!gitInside()) {
+    if (gitOnMachine()) {
         return { args: COMMITS, cwd };
     }
     const remote = await git(['remote', 'get-url', 'origin'], cwd);

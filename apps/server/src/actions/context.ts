@@ -2,6 +2,7 @@ import { ToolRefusal } from '@adecore/agents/context';
 import type { ActionCall } from '@ruimte/actions';
 import type { ExternalCaller } from '../agent-calls/external-caller.ts';
 import { notInProject, type AgentHost, type ProjectHost, type AgentCall } from '../agent-calls/host.ts';
+import { placesOf } from '../agent-calls/project-place.ts';
 import { callerKind } from '../agent-calls/tasks.ts';
 import { extensionOpener, voiceOpener } from '../opener.ts';
 import type { IndexedPlace } from '../projects/project-index.ts';
@@ -129,7 +130,7 @@ function heldTo(host: AgentHost, expected: number): AgentHost {
         revision: (projectId) => projects.revision(projectId),
         showView: (projectId, viewId, by) => projects.showView(projectId, viewId, by),
         machineOfNode: (nodeId) => projects.machineOfNode(nodeId),
-        ...(projects.fsOf === undefined ? {} : { fsOf: (projectId: string) => projects.fsOf!(projectId) }),
+        ...placesOf(projects),
         mutate: (projectId, apply, expectedRev) => {
             const checked = first ? expected : expectedRev;
             first = false;

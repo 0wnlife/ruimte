@@ -185,6 +185,15 @@ export function gitExecutorOn(fs: ProjectFs): GitExecutor {
     };
 }
 
+/* Git that cannot run now, for work on files at `fs` that may need no git at all: each run throws why. */
+export function refusedGit(fs: ProjectFs, reason: unknown): GitExecutor {
+    return {
+        fs,
+        run: () => Promise.reject(reason),
+        stream: () => Promise.reject(reason)
+    };
+}
+
 /* Git on the machine. */
 export const MACHINE_GIT: GitExecutor = gitExecutorOn(hostFs);
 

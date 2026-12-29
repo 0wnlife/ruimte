@@ -13,7 +13,11 @@ import type { UiSourceHosts } from './ui-sources.ts';
 async function repositoryOf(disk: UiDisk, directory: string): Promise<string | null> {
     try {
         return await disk.real(await toplevel(directory));
-    } catch {
+    } catch (error) {
+        // Git that cannot run says nothing about the folder, and its reason is what the person reads.
+        if (error instanceof ChatUiRefusal) {
+            throw error;
+        }
         return null;
     }
 }

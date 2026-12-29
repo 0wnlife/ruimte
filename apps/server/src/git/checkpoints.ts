@@ -8,7 +8,7 @@ import type { MachineHome } from '../disk/machine-home.ts';
 import { withScratch } from '../disk/project-fs.ts';
 import { addAll } from './add-all.ts';
 import { diffTrees } from './diff.ts';
-import { currentGit, gitCacheKey, gitInside, gitPath, gitPaths } from './executor.ts';
+import { currentGit, gitCacheKey, gitInside, gitOnMachine, gitPath, gitPaths } from './executor.ts';
 import { copyRepoFile, gitPrinted, removeRepoFile, repoFileExists, repoKind } from './repo-files.ts';
 import { git, GitError, gitOrThrow, leavingOut, repositoryRoot, runGit, toplevel, verifyRev } from './run.ts';
 
@@ -235,11 +235,11 @@ export class Checkpoints implements CheckpointService {
     }
 
     /*
-     * The index a checkout's turns are written through: under the machine's own folder, or inside an environment
+     * The index a checkout's turns are written through: under the machine's own folder, or where git runs inside an environment
      * beside the checkout's git files, the one place there git can write that is the checkout's and not the person's.
      */
     private async indexFor(top: string): Promise<string | null> {
-        if (gitInside()) {
+        if (!gitOnMachine()) {
             const printed = (await git(['rev-parse', '--git-path', 'ruimte-checkpoint.index'], top))?.trim();
             return printed ? gitPrinted(top, printed) : null;
         }

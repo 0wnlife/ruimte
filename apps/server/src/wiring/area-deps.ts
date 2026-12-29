@@ -1,6 +1,6 @@
 import type { SessionFs } from '@adecore/agents/chat';
 import { usageRootsOf } from '@adecore/agents/usage';
-import { onProjectFs } from '../agent-calls/project-place.ts';
+import { onProjectGit } from '../agent-calls/project-place.ts';
 import { readArchiveEntry } from '../archive/archive.ts';
 import { ArtifactImporter } from '../artifacts/artifact-import.ts';
 import { bestEffort } from '../best-effort.ts';
@@ -261,7 +261,7 @@ export function projectDeps({ machine, agents, projects, git }: AreaInput): Proj
                 await bestEffort('chats.create', chats.create({ chatId }));
                 await projects.endSession('chat', chatId);
             },
-            worktreePaths: (projectId, folder) => onProjectFs(projects.store.fsOf(projectId), () => git.placed.checkouts.paths(folder))
+            worktreePaths: (projectId, folder) => onProjectGit(projects.store, projectId, () => git.placed.checkouts.paths(folder))
         },
         reachOpenProjects: () => machine.identity.reachOpenProjects
     };

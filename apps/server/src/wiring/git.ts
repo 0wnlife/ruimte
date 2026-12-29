@@ -36,7 +36,7 @@ import { cardPorts } from './card-ports.ts';
 import type { LaunchesBundle } from './launches.ts';
 import type { DaemonSeams } from './seams.ts';
 
-/* The git services for who runs them in the place of a project (`onProjectFs`) or of a request. Every other holder has the ones of the machine. */
+/* The git services for who runs them in the place of a project (`onProjectGit`) or of a request. Every other holder has the ones of the machine. */
 export interface PlacedGit {
     worktrees: Worktrees;
     sets: WorktreeSets;
@@ -100,6 +100,13 @@ export function wireGit(
         watches,
         () => seams.clock.now(),
         (root) => readStatusAt(root, (top) => machineHome.stateWithin(top))
+    );
+    environments.work.onMove(
+        () =>
+            void bestEffort(
+                'Moving the watched checkouts',
+                statuses.placeAgain((cwd) => environments.work.at(cwd))
+            )
     );
     const everyone = {
         chats: () => agents.chats.list(),

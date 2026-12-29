@@ -1,7 +1,7 @@
 import { ToolRefusal } from '@adecore/agents/context';
 import { field, type AgentHost } from './host.ts';
 import { checkCwd, storedCwd } from './project-paths.ts';
-import { onProjectFs, projectFsOf } from './project-place.ts';
+import { checkoutPathsOf, projectFsOf } from './project-place.ts';
 
 interface RemoteTarget {
     machineId: string;
@@ -96,5 +96,5 @@ export async function sourceCheckout(
         return place.folder;
     }
     const fs = projectFsOf(host.projects, place.projectId);
-    return await onProjectFs(fs, () => checkCwd(place.folder, cwd, (folder) => host.checkouts.paths(folder), fs)).catch(() => place.folder);
+    return await checkCwd(place.folder, cwd, checkoutPathsOf(host, place.projectId), fs).catch(() => place.folder);
 }

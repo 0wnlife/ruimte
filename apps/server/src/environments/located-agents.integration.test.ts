@@ -177,7 +177,7 @@ describe.skipIf(process.platform === 'win32' || Bun.which('node') === null)('age
         const worktrees = new Worktrees(home, NO_WORKTREE_AGENTS);
         worktrees.rootsBeside(environments.files.worktreeRootOf);
         const call = agentCall(worktrees);
-        const made = await makeWorktrees(call, await worktreeSource(call, lockedPath, undefined, fs), { folder: lockedPath, projectId, fs }, [
+        const made = await makeWorktrees(call, await worktreeSource(call, { folder: lockedPath, projectId }, undefined), { folder: lockedPath, projectId }, [
             { fresh: 'agent' }
         ]);
         const root = join(insideHome, 'worktree', 'app');
@@ -206,9 +206,12 @@ describe.skipIf(process.platform === 'win32' || Bun.which('node') === null)('age
     test('make an agent worktree inside, under the worktree root of its project there', async () => {
         const fs = environments.files.fsFor(projectIds.app);
         const call = agentCall(new Worktrees(home, NO_WORKTREE_AGENTS));
-        const made = await makeWorktrees(call, await worktreeSource(call, appPath, undefined, fs), { folder: appPath, projectId: projectIds.app, fs }, [
-            { fresh: 'agent' }
-        ]);
+        const made = await makeWorktrees(
+            call,
+            await worktreeSource(call, { folder: appPath, projectId: projectIds.app }, undefined),
+            { folder: appPath, projectId: projectIds.app },
+            [{ fresh: 'agent' }]
+        );
 
         expect(made.worktrees.map((worktree) => worktree.path)).toEqual([join(insideWorktreeRoot(appPath), 'agent')]);
         expect((await fs.stat(join(insideWorktreeRoot(appPath), 'agent', 'README.md'))).kind).toBe('file');

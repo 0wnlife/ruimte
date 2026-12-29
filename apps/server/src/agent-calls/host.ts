@@ -62,8 +62,8 @@ export interface AgentHost {
  * besides is the store's own.
  */
 export type ProjectHost = Pick<ProjectStore, 'locate' | 'read' | 'revision' | 'showView' | 'machineOfNode'> &
-    /* The file system a project lives on, the machine's or an environment's; absent on a host whose projects are all on the machine. */
-    Partial<Pick<ProjectStore, 'fsOf'>> & {
+    /* The file system a project lives on and the one its git runs through; absent on a host whose projects are all on the machine. */
+    Partial<Pick<ProjectStore, 'fsOf' | 'workFsOf'>> & {
         mutate<T>(
             projectId: string,
             apply: (content: ProjectContent, context: { readonly shared: readonly string[] }) => ProjectMutation<T> | Promise<ProjectMutation<T>>,

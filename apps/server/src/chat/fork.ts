@@ -33,7 +33,7 @@ import {
 } from '@ruimte/contracts';
 import { withDesignChat } from '../agent-calls/design-chats.ts';
 import type { AgentHost, MachineHost, ProjectHost } from '../agent-calls/host.ts';
-import { onProjectFs, projectFsOf } from '../agent-calls/project-place.ts';
+import { onProjectGit } from '../agent-calls/project-place.ts';
 import { branchSlug } from '../agent-calls/worktree.ts';
 import { agentNode, grownGroup } from '../canvas/agent-nodes.ts';
 import { MAX_CANVAS_NODES } from '../canvas/nodes.ts';
@@ -864,7 +864,7 @@ export function chatForkDeps(wiring: {
     host: {
         starts: Pick<AgentHost['starts'], 'installedAgents' | 'provider'>;
         untrusted: Pick<AgentHost['untrusted'], 'node'>;
-        projects: Pick<ProjectHost, 'locate' | 'read' | 'mutate' | 'fsOf'>;
+        projects: Pick<ProjectHost, 'locate' | 'read' | 'mutate' | 'fsOf' | 'workFsOf'>;
         machine: Pick<MachineHost, 'nodeSize'>;
     };
     titleFor(id: string): string | null;
@@ -923,7 +923,7 @@ export function chatForkDeps(wiring: {
             if (place === null) {
                 throw new ChatError('chat-not-found', `${chatId} is in no project this machine knows`);
             }
-            return await onProjectFs(projectFsOf(wiring.host.projects, place.projectId), work);
+            return await onProjectGit(wiring.host.projects, place.projectId, work);
         },
         branchesOf: (folder) => worktrees.branches(folder).catch(() => null),
         addWorktree: async ({ cwd, want, projectId, nodeId, from }) => {

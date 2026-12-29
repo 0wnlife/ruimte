@@ -1,6 +1,7 @@
 import { hostFs } from '../disk/host-fs.ts';
 import type { ProjectFs } from '../disk/project-fs.ts';
 import { gitExecutorOn, onGit } from '../git/executor.ts';
+import type { CheckoutHost } from '../git/worktree-host.ts';
 import type { IndexedPlace } from '../projects/project-index.ts';
 import type { ProjectHost } from './host.ts';
 
@@ -13,12 +14,32 @@ export function projectFsOf(projects: Pick<ProjectHost, 'fsOf'>, projectId: stri
     return projects.fsOf?.(projectId) ?? hostFs;
 }
 
+/* The projects a call works in, as far as where their files lie and where their git runs go. */
+export type PlacedProjects = Pick<ProjectHost, 'fsOf' | 'workFsOf'>;
+
 /*
- * Runs `work` with git on a project's file system, so the worktrees of a project inside are listed, made and claimed
- * there, under its worktree root inside, never on the machine at the same path.
+ * Runs `work` with git where the project's own work runs: on the machine, in the instance it lives in, or in the
+ * environment its folder is bound to. So its worktrees are listed, made and claimed there and none of its hooks run
+ * elsewhere. Asked at every call, and refused with the reason while an environment is not ready.
  */
-export function onProjectFs<T>(fs: ProjectFs, work: () => T): T {
-    return onGit(gitExecutorOn(fs), work);
+export function onProjectGit<T>(projects: PlacedProjects, projectId: string, work: () => T): T {
+    return onGit(gitExecutorOn(projects.workFsOf?.(projectId) ?? projectFsOf(projects, projectId)), work);
+}
+
+/* Where the projects of a host lie and work, for a host that stands in for it. */
+export function placesOf(projects: PlacedProjects): PlacedProjects {
+    return {
+        ...(projects.fsOf === undefined ? {} : { fsOf: (projectId: string) => projects.fsOf!(projectId) }),
+        ...(projects.workFsOf === undefined ? {} : { workFsOf: (projectId: string) => projects.workFsOf!(projectId) })
+    };
+}
+
+/* The checkouts of a repository of a project, for the checks that hold a path to them. */
+export function checkoutPathsOf(
+    host: { projects: PlacedProjects; checkouts: Pick<CheckoutHost, 'paths'> },
+    projectId: string
+): (folder: string) => Promise<string[]> {
+    return (folder) => onProjectGit(host.projects, projectId, () => host.checkouts.paths(folder));
 }
 
 /*
