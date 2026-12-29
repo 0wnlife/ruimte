@@ -1,9 +1,9 @@
-import { ANSWER_TIMEOUT_MS, LANGUAGE_ERROR_CODES, UNBOUNDED_REQUESTS, type RequestType } from '@ruimte/contracts';
+import { LANGUAGE_ERROR_CODES } from '@ruimte/contracts';
 import type { Area } from '../area.ts';
 import type { Dispatcher } from '../dispatcher.ts';
 import type { LanguageHost } from '../language/host.ts';
 import { LanguageError } from '../language/language-error.ts';
-import { withinLimit } from '../timers.ts';
+import { answeredInTime } from './in-time.ts';
 
 interface LanguageDeps {
     host: LanguageHost;
@@ -16,40 +16,13 @@ export function languageArea(deps: LanguageDeps): Area {
     return {
         name: 'language',
         sources: [host],
-        handlers: (dispatcher) => registerRequests(inTime(dispatcher), deps),
+        handlers: (dispatcher) => registerRequests(answeredInTime(dispatcher, late), deps),
         stop: [{ phase: 'end', label: 'Stopping language servers', run: () => host.close() }]
     };
 }
 
-/*
- * Answers before the client gives up on it, also when a server or an environment that is being made ready takes longer, so a
- * person reads what is slow instead of a dropped request. What was asked goes on.
- */
-function inTime(dispatcher: Dispatcher): Pick<Dispatcher, 'register'> {
-    return {
-        register<T extends RequestType>(
-            type: T,
-            handler: Parameters<typeof dispatcher.register<T>>[1],
-            options?: Parameters<typeof dispatcher.register<T>>[2]
-        ) {
-            dispatcher.register(
-                type,
-                UNBOUNDED_REQUESTS.has(type)
-                    ? handler
-                    : (payload, client) =>
-                          withinLimit(
-                              Promise.resolve(handler(payload, client)),
-                              ANSWER_TIMEOUT_MS,
-                              () =>
-                                  new LanguageError(
-                                      LANGUAGE_ERROR_CODES.unavailable,
-                                      `The language servers take longer than ${ANSWER_TIMEOUT_MS / 1000} seconds. What they started goes on.`
-                                  )
-                          ),
-                options
-            );
-        }
-    };
+function late(seconds: number): LanguageError {
+    return new LanguageError(LANGUAGE_ERROR_CODES.unavailable, `The language servers take longer than ${seconds} seconds. What they started goes on.`);
 }
 
 function registerRequests(dispatcher: Pick<Dispatcher, 'register'>, { host }: LanguageDeps): void {
