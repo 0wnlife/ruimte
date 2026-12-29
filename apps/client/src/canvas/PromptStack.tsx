@@ -5,9 +5,10 @@ import { ButtonGroup, ErrorBoundary, Icon, IconButton, Menu, Pill, Tooltip, isAp
 import { formatClock, formatMoment } from '@adecore/ui/format';
 import clsx from 'clsx';
 import { AlarmClock, AlarmClockOff, ChevronDown, ChevronLeft, ChevronRight, ChevronUp } from 'lucide-react';
-import { useEffect, useRef, type ReactNode } from 'react';
+import { useEffect, useRef, useSyncExternalStore, type ReactNode } from 'react';
 import { flushSync } from 'react-dom';
 import { useTranslation } from 'react-i18next';
+import type { StoreApi } from 'zustand';
 import { focusNodeAction, PERSON_PROMPT_CLIENTS } from '@/action-port/person-actions';
 import { idOfPrompt, stackFront, type CanvasPrompt } from '@/attention/canvas-prompts';
 import { ABOVE_DOCK_CLASS, CANVAS_FLOOR_ATTRIBUTE } from '@/canvas/overlay-attributes';
@@ -17,10 +18,11 @@ import { agentName } from '@/processes/format';
 import { designChatInFront } from '@/project/views';
 import { promptHeadline } from '@/prompts/prompt-headline';
 import { isRuimtePrompt } from '@/prompts/ruimte-prompts';
-import { useCanvas, useCanvasStore } from '@/state/canvas';
+import { useCanvasesOf, type CanvasNode, type CanvasState } from '@/state/canvas';
 import { useNodeStatus } from '@/state/chats';
 import { useEndpointId } from '@/state/current-endpoint';
-import { endpointOfNode, useEndpointOfNode } from '@/state/keys';
+import { useDocument } from '@/state/document';
+import { useEndpointOfNode } from '@/state/keys';
 import { snoozeOf, useSnoozes } from '@/state/snooze';
 import {
     bringPromptToFront,
@@ -61,18 +63,40 @@ function showProjectOwner(prompt: CanvasPrompt): void {
     showLaunchOutput(data?.kind === 'launch-approval' ? data.approval.launchId : undefined);
 }
 
+type Canvases = readonly StoreApi<CanvasState>[];
+
+function canvasWith(canvases: Canvases, nodeId: string): StoreApi<CanvasState> | undefined {
+    return canvases.find((canvas) => canvas.getState().nodes[nodeId] !== undefined);
+}
+
+/* A node on whichever of the canvases holds it. */
+function useNodeOn(canvases: Canvases, nodeId: string): CanvasNode | undefined {
+    const subscribe = (listener: () => void): (() => void) => {
+        // A camera that moves changes no node, and it moves on every frame of a pan.
+        const offs = canvases.map((canvas) => canvas.subscribe((state, previous) => state.nodes !== previous.nodes && listener()));
+
+        return () => {
+            for (const off of offs) {
+                off();
+            }
+        };
+    };
+
+    return useSyncExternalStore(subscribe, () => canvasWith(canvases, nodeId)?.getState().nodes[nodeId]);
+}
+
 /* The machine a prompt's owner runs on, which is where its snooze is kept. */
-function useOwnerMachine(ownerId: string): string {
+function useOwnerMachine(canvases: Canvases, ownerId: string): string {
     const endpointId = useEndpointId();
-    const node = useCanvas((s) => s.nodes[ownerId]);
+    const node = useNodeOn(canvases, ownerId);
     return useEndpointOfNode(node, endpointId);
 }
 
-/* Where the stack stands on its canvas: bottom center, above the dock while it shows. */
-function StackPlace({ viewId, dockShown, children }: { viewId: string; dockShown: boolean; children: ReactNode }) {
+/* Where the stack stands: bottom center, above the dock while it shows. */
+function StackPlace({ stackId, dockShown, children }: { stackId: string; dockShown: boolean; children: ReactNode }) {
     return (
         <div
-            {...{ [PROMPT_STACK_ATTRIBUTE]: viewId }}
+            {...{ [PROMPT_STACK_ATTRIBUTE]: stackId }}
             className={clsx(
                 'pointer-events-none absolute inset-x-0 flex justify-center px-4 transition-[bottom] duration-200',
                 dockShown ? ABOVE_DOCK_CLASS : 'bottom-4'
@@ -83,23 +107,46 @@ function StackPlace({ viewId, dockShown, children }: { viewId: string; dockShown
     );
 }
 
+/* A snoozed node in the list, which ends its snooze. */
+function SnoozedRow({ prompt, count, canvases }: { prompt: CanvasPrompt; count: number; canvases: Canvases }) {
+    const { t } = useTranslation(['canvas', 'shell']);
+    const { ownerId } = prompt;
+    const node = useNodeOn(canvases, ownerId);
+    const machine = useOwnerMachine(canvases, ownerId);
+    const until = useSnoozes((s) => snoozeOf(s.byKey, machine, ownerId));
+    const unsnooze = (): void => {
+        useSnoozes.getState().unsnooze(machine, ownerId);
+        bringPromptToFront(ownerId);
+    };
+
+    return (
+        <Menu.Item {...{ [SNOOZED_OWNER_ATTRIBUTE]: ownerId }} onClick={unsnooze}>
+            <Icon icon={AlarmClockOff} size={14} />
+            {/* Read as part of the row, so its name says what a press does and the count and time stay in it. */}
+            <span className="sr-only">{`${t('shell:snooze.unsnooze')} `}</span>
+            <span className="truncate">{node?.title ?? prompt.title}</span>
+            <span className="shrink-0 text-text-muted tabular-nums">{t('promptStack.prompts', { count })}</span>
+            {until !== null && <Menu.Hint>{formatMoment(until)}</Menu.Hint>}
+        </Menu.Item>
+    );
+}
+
 /* One row per snoozed node, each ending its snooze early. The snooze clock takes a row out by itself once its time runs out. */
 function SnoozedMenu({
     snoozed,
+    canvases,
     open,
     focusOwner,
     onOpenChange
 }: {
     snoozed: readonly CanvasPrompt[];
+    canvases: Canvases;
     open: boolean;
     focusOwner: string | null;
     onOpenChange(open: boolean): void;
 }) {
-    const { t } = useTranslation(['canvas', 'shell']);
-    const endpointId = useEndpointId();
-    const nodes = useCanvas((s) => s.nodes);
-    const snoozes = useSnoozes((s) => s.byKey);
-    const owners = [...new Set(snoozed.map((prompt) => prompt.ownerId))];
+    const { t } = useTranslation('canvas');
+    const owners = snoozed.filter((prompt, index) => snoozed.findIndex((other) => other.ownerId === prompt.ownerId) === index);
     // After the menu put the keyboard on its list, so the row asked for is the one that is highlighted.
     useEffect(() => {
         if (!open || focusOwner === null) {
@@ -110,10 +157,6 @@ function SnoozedMenu({
         });
         return () => cancelAnimationFrame(frame);
     }, [open, focusOwner]);
-    const unsnooze = (ownerId: string, machine: string): void => {
-        useSnoozes.getState().unsnooze(machine, ownerId);
-        bringPromptToFront(ownerId);
-    };
     return (
         <Menu.Root open={open} onOpenChange={onOpenChange}>
             <Menu.Trigger className="inline-flex items-center gap-1.5 rounded-full border border-border bg-surface-raised px-2.5 py-0.5 text-xs text-text-muted shadow-float hover:text-text">
@@ -123,32 +166,22 @@ function SnoozedMenu({
             <Menu.Popup align="end" className="min-w-56">
                 <Menu.Group>
                     <Menu.GroupLabel>{t('promptStack.snoozedList')}</Menu.GroupLabel>
-                    {owners.map((ownerId) => {
-                        const node = nodes[ownerId];
-                        const machine = node ? endpointOfNode(node, endpointId) : endpointId;
-                        const until = snoozeOf(snoozes, machine, ownerId);
-                        const title = node?.title ?? snoozed.find((prompt) => prompt.ownerId === ownerId)!.title;
-                        return (
-                            <Menu.Item key={ownerId} {...{ [SNOOZED_OWNER_ATTRIBUTE]: ownerId }} onClick={() => unsnooze(ownerId, machine)}>
-                                <Icon icon={AlarmClockOff} size={14} />
-                                {/* Read as part of the row, so its name says what a press does and the count and time stay in it. */}
-                                <span className="sr-only">{`${t('shell:snooze.unsnooze')} `}</span>
-                                <span className="truncate">{title}</span>
-                                <span className="shrink-0 text-text-muted tabular-nums">
-                                    {t('promptStack.prompts', { count: snoozed.filter((prompt) => prompt.ownerId === ownerId).length })}
-                                </span>
-                                {until !== null && <Menu.Hint>{formatMoment(until)}</Menu.Hint>}
-                            </Menu.Item>
-                        );
-                    })}
+                    {owners.map((owner) => (
+                        <SnoozedRow
+                            key={owner.ownerId}
+                            prompt={owner}
+                            count={snoozed.filter((prompt) => prompt.ownerId === owner.ownerId).length}
+                            canvases={canvases}
+                        />
+                    ))}
                 </Menu.Group>
             </Menu.Popup>
         </Menu.Root>
     );
 }
 
-function useAskingStatus(prompt: CanvasPrompt) {
-    const node = useCanvas((s) => s.nodes[prompt.sourceNodeId ?? prompt.subject.nodeId]);
+function useAskingStatus(canvases: Canvases, prompt: CanvasPrompt) {
+    const node = useNodeOn(canvases, prompt.sourceNodeId ?? prompt.subject.nodeId);
     const status = useNodeStatus(node ?? { id: prompt.sourceNodeId ?? prompt.subject.nodeId, kind: prompt.surface === 'terminal' ? 'terminal' : 'chat' });
     return isNodeless(prompt) ? undefined : status;
 }
@@ -156,6 +189,7 @@ function useAskingStatus(prompt: CanvasPrompt) {
 /* Which node is asking, and the way through the stack. Drawn only in the stack, never in a chat. */
 function SourceRow({
     prompt,
+    canvases,
     index,
     count,
     onStep,
@@ -163,6 +197,7 @@ function SourceRow({
     onFold
 }: {
     prompt: CanvasPrompt;
+    canvases: Canvases;
     index: number;
     count: number;
     onStep(delta: number): void;
@@ -170,8 +205,8 @@ function SourceRow({
     onFold(): void;
 }) {
     const { t } = useTranslation('canvas');
-    const status = useAskingStatus(prompt);
-    const machine = useOwnerMachine(prompt.ownerId);
+    const status = useAskingStatus(canvases, prompt);
+    const machine = useOwnerMachine(canvases, prompt.ownerId);
     return (
         <div className="flex min-w-0 items-center gap-2 border-b border-dashed border-border px-3 py-1.5 text-xs text-text-muted">
             {status && <StatusDot status={status} />}
@@ -207,10 +242,10 @@ function SourceRow({
  * The stack folded into one line: who asks, how many wait, and the first words of the front prompt.
  * The prompt still waits and still needs you; only the card is out of the way.
  */
-function FoldedBar({ prompt, count, onGoTo, onOpen }: { prompt: CanvasPrompt; count: number; onGoTo(): void; onOpen(): void }) {
+function FoldedBar({ prompt, canvases, count, onGoTo, onOpen }: { prompt: CanvasPrompt; canvases: Canvases; count: number; onGoTo(): void; onOpen(): void }) {
     const { t } = useTranslation('canvas');
-    const status = useAskingStatus(prompt);
-    const machine = useOwnerMachine(prompt.ownerId);
+    const status = useAskingStatus(canvases, prompt);
+    const machine = useOwnerMachine(canvases, prompt.ownerId);
     return (
         <div className="flex min-w-0 items-center gap-2 px-3 py-2 text-xs text-text-muted">
             {status && <StatusDot status={status} />}
@@ -235,17 +270,18 @@ function FoldedBar({ prompt, count, onGoTo, onOpen }: { prompt: CanvasPrompt; co
 }
 
 /*
- * What the chats and terminals on this canvas are asking, as a stack of cards above the dock. The
+ * What the chats and terminals on these canvases are asking, as a stack of cards above the dock: one canvas in a cell, or
+ * all of a main canvas. `stackId` is the view or the main canvas, under which its fold and its snoozed list are kept. The
  * front card is the whole prompt; at most two edges behind it say more are waiting. It never takes
  * the keyboard by itself, so typing in a terminal goes on while a card arrives.
  */
-export function PromptStack({ viewId, dockShown }: { viewId: string; dockShown: boolean }) {
+export function PromptStack({ stackId, viewIds, dockShown }: { stackId: string; viewIds: readonly string[]; dockShown: boolean }) {
     const { t } = useTranslation('canvas');
-    const { prompts, snoozed } = useCanvasPrompts();
-    const snoozedOpen = useSnoozedList((s) => s.openFor === viewId);
-    const focusOwner = useSnoozedList((s) => (s.openFor === viewId ? s.focusOwner : null));
-    const setSnoozedOpen = (open: boolean): void => useSnoozedList.getState().setOpen(viewId, open);
-    const canvasStore = useCanvasStore();
+    const canvases = useCanvasesOf(viewIds);
+    const { prompts, snoozed } = useCanvasPrompts(canvases);
+    const snoozedOpen = useSnoozedList((s) => s.openFor === stackId);
+    const focusOwner = useSnoozedList((s) => (s.openFor === stackId ? s.focusOwner : null));
+    const setSnoozedOpen = (open: boolean): void => useSnoozedList.getState().setOpen(stackId, open);
     const disabled = useTransportStatus() !== 'open';
     const chatHost = useChatHost();
     const providers = useProviders((row) => row.providers);
@@ -258,7 +294,7 @@ export function PromptStack({ viewId, dockShown }: { viewId: string; dockShown: 
     const { active, waiting, index } = session;
     const hasPrompt = active !== null;
 
-    useEffect(() => (hasPrompt ? registerPromptStack(viewId) : undefined), [hasPrompt, viewId]);
+    useEffect(() => (hasPrompt ? registerPromptStack(stackId) : undefined), [hasPrompt, stackId]);
 
     const container = useRef<HTMLDivElement>(null);
     // With no card left the keyboard goes back to where Mod+Shift+P took it from, or to the canvas.
@@ -273,19 +309,19 @@ export function PromptStack({ viewId, dockShown }: { viewId: string; dockShown: 
         const target = waiting.find((prompt) => asks(prompt, front.nodeId));
         if (target) {
             setActive(target.id);
-            usePromptFold.getState().open(viewId);
+            usePromptFold.getState().open(stackId);
             usePromptFront.getState().consume(front.seq);
             return;
         }
         // A snoozed node stays snoozed; the list says why its prompt is not in front, with the way back.
         const asleep = snoozed.find((prompt) => asks(prompt, front.nodeId));
         if (asleep) {
-            useSnoozedList.getState().setOpen(viewId, true, asleep.ownerId);
+            useSnoozedList.getState().setOpen(stackId, true, asleep.ownerId);
             usePromptFront.getState().consume(front.seq);
         }
-    }, [front, waiting, snoozed, setActive, viewId]);
+    }, [front, waiting, snoozed, setActive, stackId]);
 
-    const folded = usePromptFold((s) => s.folded.has(viewId));
+    const folded = usePromptFold((s) => s.folded.has(stackId));
     const empty = waiting.length === 0;
     /* Whether this stack has shown a prompt; a stack that mounts reads nothing at first, which is no quiet moment. */
     const seenWaiting = useRef(false);
@@ -297,23 +333,25 @@ export function PromptStack({ viewId, dockShown }: { viewId: string; dockShown: 
         }
         if (seenWaiting.current) {
             seenWaiting.current = false;
-            usePromptFold.getState().open(viewId);
+            usePromptFold.getState().open(stackId);
         }
-    }, [empty, viewId]);
+    }, [empty, stackId]);
 
     const noneSnoozed = snoozed.length === 0;
     // A list whose last row woke is gone, and stays closed for the next snooze.
     useEffect(() => {
         if (noneSnoozed) {
-            useSnoozedList.getState().setOpen(viewId, false);
+            useSnoozedList.getState().setOpen(stackId, false);
         }
-    }, [noneSnoozed, viewId]);
+    }, [noneSnoozed, stackId]);
 
-    const snoozedMenu = !noneSnoozed && <SnoozedMenu snoozed={snoozed} open={snoozedOpen} focusOwner={focusOwner} onOpenChange={setSnoozedOpen} />;
+    const snoozedMenu = !noneSnoozed && (
+        <SnoozedMenu snoozed={snoozed} canvases={canvases} open={snoozedOpen} focusOwner={focusOwner} onOpenChange={setSnoozedOpen} />
+    );
 
     if (active === null) {
         return snoozedMenu ? (
-            <StackPlace viewId={viewId} dockShown={dockShown}>
+            <StackPlace stackId={stackId} dockShown={dockShown}>
                 <div {...{ [CANVAS_FLOOR_ATTRIBUTE]: 'wall' }} className="pointer-events-auto">
                     {snoozedMenu}
                 </div>
@@ -330,13 +368,20 @@ export function PromptStack({ viewId, dockShown }: { viewId: string; dockShown: 
             return;
         }
 
-        focusNodeAction(viewId, designChatInFront(chatOrNodeId));
+        const nodeId = designChatInFront(chatOrNodeId);
+        const viewId = canvasWith(canvases, nodeId)?.getState().viewId ?? null;
+
+        if (viewId !== null) {
+            useDocument.getState().focusMember(viewId);
+            focusNodeAction(viewId, nodeId);
+        }
     };
     const reveal = (): void => {
         goTo();
 
         if (!isNodeless(active)) {
-            canvasStore.getState().activateNode(designChatInFront(chatOrNodeId));
+            const nodeId = designChatInFront(chatOrNodeId);
+            canvasWith(canvases, nodeId)?.getState().activateNode(nodeId);
         }
     };
     const denyReason = active.subject.kind === 'chat' && providers.find((provider) => provider.kind === active.provider)?.capabilities.denyReason === true;
@@ -356,16 +401,16 @@ export function PromptStack({ viewId, dockShown }: { viewId: string; dockShown: 
         flushSync(() => {
             const fold = usePromptFold.getState();
             if (next) {
-                fold.fold(viewId);
+                fold.fold(stackId);
             } else {
-                fold.open(viewId);
+                fold.open(stackId);
             }
         });
         container.current?.querySelector<HTMLElement>(`[${FOLD_ATTRIBUTE}]`)?.focus({ preventScroll: true });
     };
 
     return (
-        <StackPlace viewId={viewId} dockShown={dockShown}>
+        <StackPlace stackId={stackId} dockShown={dockShown}>
             <div
                 ref={container}
                 // A card at the bottom of the canvas, which what an extension draws over the canvas walks up to (`overlay-attributes.ts`).
@@ -384,7 +429,7 @@ export function PromptStack({ viewId, dockShown }: { viewId: string; dockShown: 
             >
                 {folded ? (
                     <div className={`${PROMPT_SURFACE} focus-ring-within relative`}>
-                        <FoldedBar prompt={active} count={waiting.length} onGoTo={goTo} onOpen={() => setFolded(false)} />
+                        <FoldedBar prompt={active} canvases={canvases} count={waiting.length} onGoTo={goTo} onOpen={() => setFolded(false)} />
                     </div>
                 ) : (
                     <>
@@ -417,6 +462,7 @@ export function PromptStack({ viewId, dockShown }: { viewId: string; dockShown: 
                                     top={
                                         <SourceRow
                                             prompt={active}
+                                            canvases={canvases}
                                             index={index}
                                             count={waiting.length}
                                             onStep={step}

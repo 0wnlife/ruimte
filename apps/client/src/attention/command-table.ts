@@ -1,5 +1,5 @@
 import { Hourglass, Inbox, ListChecks } from 'lucide-react';
-import { onCanvas } from '@/commands/conditions';
+import { onSomeCanvas } from '@/commands/conditions';
 import { type CommandSpec } from '@/commands/types';
 
 export const ATTENTION_COMMANDS = {
@@ -8,7 +8,7 @@ export const ATTENTION_COMMANDS = {
         icon: Inbox,
         binds: 'workspace',
         palette: false,
-        menu: { menu: 'go', group: 'prompts', order: 10, when: onCanvas, enabled: (context) => context.promptStack }
+        menu: { menu: 'go', group: 'prompts', order: 10, when: onSomeCanvas, enabled: (context) => context.promptStack }
     },
     // From anywhere, a terminal included, as the prompts key is.
     'needs-you-next': {

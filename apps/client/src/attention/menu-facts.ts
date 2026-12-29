@@ -1,7 +1,6 @@
 import { nextWaitingTitle } from '@/attention/next-waiting';
 import type { MenuFacts } from '@/commands/menu-context';
-import { useDocument } from '@/state/document';
-import { usePromptStacks } from '@/surface/canvas/prompt-stack';
+import { promptStackInReach, usePromptStacks } from '@/surface/canvas/prompt-stack';
 
 declare module '@/commands/menu-context' {
     interface MenuFacts {
@@ -11,11 +10,10 @@ declare module '@/commands/menu-context' {
 }
 
 export function attentionFacts(): Pick<MenuFacts, 'promptStack' | 'somethingWaits'> {
-    const { activeViewId, views } = useDocument.getState();
-    const onCanvas = views.some((view) => view.id === activeViewId && view.kind === 'canvas');
+    const stack = promptStackInReach();
 
     return {
-        promptStack: onCanvas && activeViewId !== null && usePromptStacks.getState().byView.has(activeViewId),
+        promptStack: stack !== null && usePromptStacks.getState().byView.has(stack),
         somethingWaits: nextWaitingTitle() !== null
     };
 }

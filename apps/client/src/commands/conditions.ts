@@ -23,6 +23,11 @@ export function onCanvas(context: MenuContext): boolean {
     return context.view === 'canvas';
 }
 
+/* On a canvas, or on a main canvas whether or not a canvas on it has the focus. */
+export function onSomeCanvas(context: MenuContext): boolean {
+    return context.mainCanvas !== null || onCanvas(context);
+}
+
 export function severalCells(context: MenuContext): boolean {
     return context.cells > 1;
 }

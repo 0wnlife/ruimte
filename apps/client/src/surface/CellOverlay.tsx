@@ -63,7 +63,8 @@ export function CellOverlayLayer() {
     const layout = useDocument((s) => s.layout);
     const plane = useDocument((s) => s.plane);
     // Kept by hand: an effect depends on it.
-    const ids = useMemo(() => shownViewIds({ layout, plane }), [layout, plane]);
+    // A main canvas has a box of its own over those of its canvases, for what belongs to no one canvas.
+    const ids = useMemo(() => [...shownViewIds({ layout, plane }), ...(plane === null ? [] : [plane.id])], [layout, plane]);
     const root = useRef<HTMLDivElement>(null);
 
     useLayoutEffect(() => {

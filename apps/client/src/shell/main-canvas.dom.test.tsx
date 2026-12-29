@@ -1,13 +1,20 @@
 import { afterEach, beforeEach, expect, test } from 'bun:test';
 import type { MainCanvas, ProjectCanvasView, ProjectNode } from '@ruimte/contracts';
 import { act } from 'react';
+import { planeOf } from '@/main-canvas/camera';
 import { shownMainCanvas } from '@/main-canvas/shown';
+import { startShowViewWatch } from '@/project/show-view-watch';
+import { revealNode } from '@/project/views';
+import { defaultCanvases } from '@/state/canvas';
+import { useSettings } from '@/state/settings';
+import { writePathsDrag } from '@/surface/canvas/drop';
+import { TransportError } from '@/transport-api/transport';
 import { menuItem, openCanvasPage, openContextMenu, type CanvasPage } from '../../testing/canvas-page';
 import { clickOn, MOD, openSubmenu, pressKey, until } from '../../testing/dom';
-import { buttonWithText } from '../../testing/dom-helpers';
+import { button, buttonWithText, everything } from '../../testing/dom-helpers';
 import { FakeMachine } from '../../testing/fake-machine';
 import { FAKE_PROJECT } from '../../testing/fake-workspace';
-import { keepMainCanvases } from '../../testing/main-canvases';
+import { keepMainCanvases, type KeptMainCanvases } from '../../testing/main-canvases';
 
 function canvasView(id: string, name: string): ProjectCanvasView {
     const note: ProjectNode = { kind: 'note', id: `${id}-note`, title: name, x: 100, y: 100, w: 300, h: 200, body: name };
@@ -18,7 +25,7 @@ function canvasView(id: string, name: string): ProjectCanvasView {
 const VIEWS = [canvasView('shop', 'Shop'), canvasView('api', 'Api'), canvasView('docs', 'Docs')];
 
 let machine: FakeMachine;
-let kept: { list(): readonly MainCanvas[] };
+let kept: KeptMainCanvases;
 let canvas: CanvasPage;
 
 async function open(start: MainCanvas[] = []): Promise<void> {
@@ -37,6 +44,14 @@ function row(viewId: string): HTMLElement {
     return canvas.page.host.querySelector<HTMLElement>(`[data-sidebar-row$="view:${viewId}"]`)!;
 }
 
+function member(viewId: string): HTMLElement {
+    return canvas.page.host.querySelector<HTMLElement>(`[data-split-cell][data-view-id="${viewId}"]`)!;
+}
+
+function nodesOn(viewId: string): string[] {
+    return [...member(viewId).querySelectorAll<HTMLElement>('[data-node-id]')].map((node) => node.dataset.nodeId ?? '');
+}
+
 function membersKept(): string[][] {
     return kept.list().map((mainCanvas) => mainCanvas.members.map((member) => member.viewId));
 }
@@ -47,12 +62,15 @@ async function combineByMenu(viewId: string, target: string): Promise<void> {
     await clickOn(menuItem(target));
 }
 
+const followed = useSettings.getState().agentsShowViews;
+
 beforeEach(() => {
     localStorage.clear();
 });
 
 afterEach(async () => {
     await canvas.close();
+    useSettings.setState({ agentsShowViews: followed });
 });
 
 test('two canvases combined from the menu stand on one main canvas, which Undo takes apart again', async () => {
@@ -110,6 +128,76 @@ function nodeOf(viewId: string): HTMLElement {
 function ground(): HTMLElement {
     return canvas.page.host.querySelector<HTMLElement>('[data-main-canvas-ground]')!;
 }
+
+test('the dock adds a node to the canvas with the focus, which stands in no cell of the grid', async () => {
+    await open();
+    await combineByMenu('shop', 'Api');
+    await until(() => onMainCanvas().length === 2);
+    await press(nodeOf('api'));
+
+    await clickOn(button('Add'));
+    await clickOn(menuItem('Note'));
+    await until(() => nodesOn('api').length === 2);
+
+    expect(nodesOn('shop')).toEqual(['shop-note']);
+    expect(onMainCanvas()).toEqual(['shop', 'api']);
+});
+
+/* The drag of files from the panel, over the canvas under the pointer and onto it. */
+async function dropFile(viewId: string, path: string): Promise<void> {
+    const surface = member(viewId).querySelector('[data-canvas-surface]')!;
+    const dataTransfer = new DataTransfer();
+    writePathsDrag(dataTransfer, [path]);
+
+    await act(async () => {
+        for (const type of ['dragover', 'drop']) {
+            const event = new MouseEvent(type, { bubbles: true, cancelable: true, clientX: 200, clientY: 200 });
+            Object.defineProperty(event, 'dataTransfer', { value: dataTransfer });
+            surface.dispatchEvent(event);
+        }
+    });
+}
+
+test('a file lands on the canvas it is dropped on, though another one has the focus', async () => {
+    await open();
+    await combineByMenu('shop', 'Api');
+    await until(() => onMainCanvas().length === 2);
+    await press(nodeOf('shop'));
+
+    await dropFile('api', '/work/atlas/readme.md');
+    await until(() => nodesOn('api').length === 2);
+
+    expect(nodesOn('shop')).toEqual(['shop-note']);
+    expect(onMainCanvas()).toEqual(['shop', 'api']);
+    expect(focusedMember()).toBe('api');
+});
+
+test('going to a node on a canvas of the main canvas leaves the main canvas up', async () => {
+    await open();
+    await combineByMenu('shop', 'Api');
+    await until(() => onMainCanvas().length === 2);
+
+    await act(async () => revealNode('api-note'));
+
+    expect(onMainCanvas()).toEqual(['shop', 'api']);
+    expect(focusedMember()).toBe('api');
+});
+
+test('a view an agent shows takes the place of the main canvas, and Back leads there again', async () => {
+    useSettings.setState({ agentsShowViews: true });
+    await open();
+    const stopWatch = startShowViewWatch();
+    await combineByMenu('shop', 'Api');
+    await until(() => onMainCanvas().length === 2);
+
+    await act(async () => machine.emit('project.showView', { projectId: FAKE_PROJECT.projectId, viewId: 'shop', by: 'term-1' }));
+    await until(() => onMainCanvas().length === 0);
+
+    await clickOn(buttonWithText('Back'));
+    stopWatch();
+
+    expect(onMainCanvas()).toEqual(['shop', 'api']);
+});
 
 test('a press on a canvas gives it the focus and a press between them gives it to the main canvas', async () => {
     await open();
@@ -243,6 +331,120 @@ test('a canvas dropped on the middle of another one goes on a main canvas with i
     await until(() => onMainCanvas().length === 2);
 
     expect(membersKept()).toEqual([['shop', 'api']]);
+});
+
+async function openBoth(start: MainCanvas[] = [orders()]): Promise<void> {
+    await open(start);
+    await until(() => mainCanvasRow() !== null);
+    await clickOn(mainCanvasRow());
+    await until(() => onMainCanvas().length === start[0]!.members.length);
+}
+
+/* The way a person moves a canvas: its title dragged from one point to another. */
+async function dragFrame(viewId: string, to: { x: number; y: number }): Promise<void> {
+    const title = member(viewId).querySelector('[data-canvas-frame] [aria-label^="Move the canvas"]')!;
+
+    await act(async () => {
+        for (const [type, at] of [
+            ['pointerdown', { x: 0, y: 0 }],
+            ['pointermove', to],
+            ['pointerup', to]
+        ] as const) {
+            title.dispatchEvent(new PointerEvent(type, { bubbles: true, button: 0, pointerId: 1, clientX: at.x, clientY: at.y }));
+        }
+    });
+}
+
+test('a canvas someone else takes off leaves the main canvas on screen, and the grid comes back once it ends', async () => {
+    const { members } = orders();
+    await openBoth([{ ...orders(), members: [...members, { ...members[0]!, viewId: 'docs', x: 2000 }] }]);
+
+    await act(async () => kept.changeElsewhere(([all]) => [{ ...all!, rev: 2, members }]));
+    expect(onMainCanvas()).toEqual(['shop', 'api']);
+
+    await act(async () => kept.changeElsewhere(() => []));
+    expect(onMainCanvas()).toEqual([]);
+    expect(member('shop')).not.toBeNull();
+});
+
+test('a move the machine refuses puts the canvas back and says so', async () => {
+    await openBoth();
+    const before = member('api').querySelector('[data-canvas-frame]')!;
+    // Another window saved in between, and the event about it is still on its way.
+    machine.answer('canvas.saveMainCanvases', () => {
+        throw new TransportError('rev-conflict', 'The main canvas both is at revision 2');
+    });
+
+    await dragFrame('api', { x: 400, y: 0 });
+    await until(() => everything().includes('Could not change the main canvas'));
+
+    expect(planeOf('both').getState().held).toEqual({});
+    expect(before.isConnected).toBe(true);
+    expect(kept.list()[0]!.members[1]).toMatchObject({ viewId: 'api', x: 1000 });
+});
+
+test('Undo of a main canvas whose canvas is gone says why, and changes nothing', async () => {
+    await openBoth();
+    await openContextMenu(mainCanvasRow()!);
+    await clickOn(menuItem('Take apart'));
+    await until(() => onMainCanvas().length === 0);
+    kept.dropCanvas('api');
+
+    await clickOn(buttonWithText('Undo'));
+    await until(() => everything().includes('Could not undo this step'));
+
+    expect(kept.list()).toEqual([]);
+    expect(onMainCanvas()).toEqual([]);
+});
+
+test('Undo of a main canvas that was not on screen leaves the grid where it is', async () => {
+    const members = ['one', 'two'].map((viewId, index) => ({ projectId: 'project-other', viewId, x: index * 1000, y: 0 }));
+    await open([{ id: 'other', rev: 1, name: 'Elsewhere', members }]);
+    await until(() => mainCanvasRow() !== null);
+    await openContextMenu(mainCanvasRow()!);
+    await clickOn(menuItem('Take apart'));
+    await until(() => mainCanvasRow() === null);
+
+    await clickOn(buttonWithText('Undo'));
+    await until(() => mainCanvasRow() !== null);
+
+    expect(canvas.page.host.querySelector('[data-main-canvas-ground]')).toBeNull();
+});
+
+test('a canvas is not offered a main canvas of another project', async () => {
+    const members = ['one', 'two'].map((viewId, index) => ({ projectId: 'project-other', viewId, x: index * 1000, y: 0 }));
+    await open([{ id: 'other', rev: 1, name: 'Elsewhere', members }]);
+    await until(() => mainCanvasRow() !== null);
+
+    await dropOnMiddle(row('docs'), mainCanvasRow()!);
+    await openContextMenu(row('shop'));
+    await openSubmenu('Combine with');
+
+    expect(menuItem('Elsewhere')).toBeNull();
+    expect(membersKept()).toEqual([['one', 'two']]);
+});
+
+test('a lock of the canvas with the focus holds for the wheel over the main canvas', async () => {
+    await openBoth();
+    await press(nodeOf('api'));
+    await clickOn(button('Lock'));
+    await clickOn(document.querySelector('[role="menuitemcheckbox"]'));
+    const locks = defaultCanvases.peek('api')!.getState().locks;
+    const at = planeOf('both').getState().camera;
+
+    const wheel = async (): Promise<void> => {
+        await act(async () => {
+            ground().dispatchEvent(new WheelEvent('wheel', { bubbles: true, cancelable: true, deltaX: 0, deltaY: 40 }));
+        });
+    };
+
+    expect(locks.pan).toBe(true);
+    await wheel();
+    await press(ground());
+    await wheel();
+    await until(() => planeOf('both').getState().camera.y !== at.y);
+
+    expect(planeOf('both').getState().camera.y).toBe(at.y - 40);
 });
 
 test('a project opens on the main canvas it had on screen', async () => {

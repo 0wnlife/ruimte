@@ -338,7 +338,7 @@ function Cell({
                     focus and nowhere else: nine docks would be nine rows of the same buttons. */}
                 {focused && !hidden && <Dock onHiddenChange={setDockHidden} />}
                 {/* A stack per canvas, not per dock: a cell without the focus has no dock, and its prompts still need a place. */}
-                {!hidden && !isLooseView(view) && isCanvasView(view) && <PromptStack viewId={viewId} dockShown={focused && !dockHidden} />}
+                {!hidden && !isLooseView(view) && isCanvasView(view) && <PromptStack stackId={viewId} viewIds={[viewId]} dockShown={focused && !dockHidden} />}
             </CellOverlay>
         </div>
     );

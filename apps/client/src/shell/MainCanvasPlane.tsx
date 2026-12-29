@@ -21,7 +21,7 @@ import { nameOfMainCanvas } from '@/main-canvas/rules';
 import { useMainCanvas, useProjectId } from '@/main-canvas/use-main-canvases';
 import { CanvasFrame } from '@/shell/CanvasFrame';
 import { Dock } from '@/shell/Dock';
-import { defaultCanvases, liveCanvas, maximizedNodeOf } from '@/state/canvas';
+import { cameraLocksOf, defaultCanvases, liveCanvas } from '@/state/canvas';
 import { useEndpointId } from '@/state/current-endpoint';
 import { useDocument } from '@/state/document';
 import { useSettings } from '@/state/settings';
@@ -60,6 +60,14 @@ function Plane({ mainCanvas }: { mainCanvas: MainCanvas }) {
     const drawn = useDocument((state) => state.plane?.members);
     const nameOfCanvas = useNameOfCanvas(useEndpointId());
     const held = useStore(plane, (state) => state.held);
+    const [dockHidden, setDockHidden] = useState(false);
+
+    /* The box over the whole main canvas, for what belongs to no one canvas on it. */
+    useLayoutEffect(() => {
+        registerCell(mainCanvas.id, areaRef.current);
+
+        return () => registerCell(mainCanvas.id, null);
+    }, [mainCanvas.id]);
 
     useLayoutEffect(() => {
         const area = areaRef.current;
@@ -105,13 +113,12 @@ function Plane({ mainCanvas }: { mainCanvas: MainCanvas }) {
     };
 
     useWheelCamera(areaRef, plane, {
-        // A maximized node fills the main canvas and stays there, so a camera moving behind it would only be lost.
+        // The canvas a person works in has its locks in its dock, and they hold for the one camera there is.
         locks: () => {
             const viewId = useDocument.getState().plane?.focused ?? null;
             const canvas = viewId === null ? null : liveCanvas(viewId);
-            const filled = canvas !== null && maximizedNodeOf(canvas) !== null;
 
-            return { pan: filled, zoom: filled };
+            return canvas === null ? { pan: false, zoom: false } : cameraLocksOf(canvas);
         },
         onPan: setPanning,
         defer: (event, zooming) => {
@@ -179,12 +186,18 @@ function Plane({ mainCanvas }: { mainCanvas: MainCanvas }) {
                             focused={focused === member.viewId}
                             plane={plane}
                             areaRef={areaRef}
+                            onDockHiddenChange={setDockHidden}
                         />
                     ) : stand === 'here' ? null : (
                         <AbsentCanvas key={key} member={member} name={name} stand={stand} plane={plane} />
                     );
                 })}
-                {focused === null && <PlaneDock plane={plane} />}
+                {focused === null && <PlaneDock plane={plane} onHiddenChange={setDockHidden} />}
+                <CellViewContext.Provider value={mainCanvas.id}>
+                    <CellOverlay slot="cell">
+                        <PromptStack stackId={mainCanvas.id} viewIds={drawn ?? []} dockShown={!dockHidden} />
+                    </CellOverlay>
+                </CellViewContext.Provider>
             </div>
         </div>
     );
@@ -264,7 +277,8 @@ function Member({
     y,
     focused,
     plane,
-    areaRef
+    areaRef,
+    onDockHiddenChange
 }: {
     viewId: string;
     name: string;
@@ -273,9 +287,9 @@ function Member({
     focused: boolean;
     plane: StoreApi<PlaneState>;
     areaRef: RefObject<HTMLDivElement | null>;
+    onDockHiddenChange: (hidden: boolean) => void;
 }) {
     const { t } = useTranslation('shell');
-    const [dockHidden, setDockHidden] = useState(false);
 
     /* The whole main canvas is the box the canvas is measured against and its pages are clipped to. */
     useLayoutEffect(() => {
@@ -304,10 +318,7 @@ function Member({
                 <ErrorBoundary label={t('viewHost.failed')} resetKeys={[viewId]}>
                     <Canvas frame={<CanvasFrame viewId={viewId} name={name} at={{ x, y }} focused={focused} plane={plane} />} />
                 </ErrorBoundary>
-                <CellOverlay slot="cell">
-                    {focused && <Dock onHiddenChange={setDockHidden} />}
-                    <PromptStack viewId={viewId} dockShown={focused && !dockHidden} />
-                </CellOverlay>
+                <CellOverlay slot="cell">{focused && <Dock onHiddenChange={onDockHiddenChange} />}</CellOverlay>
             </div>
         </CellViewContext.Provider>
     );
@@ -348,13 +359,13 @@ function AbsentCanvas({
 }
 
 /* The zoom of the main canvas itself, where a canvas with the focus has its own dock. */
-function PlaneDock({ plane }: { plane: StoreApi<PlaneState> }) {
+function PlaneDock({ plane, onHiddenChange }: { plane: StoreApi<PlaneState>; onHiddenChange: (hidden: boolean) => void }) {
     const zoom = useStore(plane, (state) => state.camera.zoom);
     const autoHide = useSettings((state) => state.dockAutoHide);
     const shortcuts = { zoomReset: useKeyOf('zoom-reset'), fitAll: useKeyOf('fit') };
 
     return (
-        <DockShell className="px-4" autoHide={autoHide}>
+        <DockShell className="px-4" autoHide={autoHide} onHiddenChange={onHiddenChange}>
             <ZoomControls zoom={zoom} shortcuts={shortcuts} onZoomChange={(next) => plane.getState().zoomTo(next)} onFitAll={() => plane.getState().fitAll()} />
         </DockShell>
     );
