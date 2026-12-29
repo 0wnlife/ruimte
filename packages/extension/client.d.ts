@@ -1078,3 +1078,31 @@ export const canvas: {
     select(nodes: NodeRef[]): void;
     reveal(target: NodeRef): void;
 };
+
+/** The calls of one project, as {@link forProject} hands them out. */
+export interface ProjectApi {
+    files: typeof files;
+    git: typeof git;
+    chats: typeof chats;
+    launches: typeof launches;
+    routines: typeof routines;
+    artifacts: typeof artifacts;
+    browser: typeof browser;
+    devices: typeof devices;
+    terminals: typeof terminals;
+    database: typeof database;
+    views: typeof views;
+    context: typeof context;
+    agents: typeof agents;
+    canvas: typeof canvas;
+    host: Pick<typeof host, 'render' | 'print'>;
+}
+
+/**
+ * The same calls, for one project whatever is in front when they run. A window can show canvases of several projects at
+ * once, so a node, a view or an action that calls after an `await`, in a timer or in an effect uses
+ * `forProject(useProject())` or `forProject(context.project)`. A call made without it while the extension is at work in
+ * another project than the one in front answers `unavailable`, unless it names a node or view.
+ * Every call answers `unavailable` once that project is no longer open in this window.
+ */
+export function forProject(project: ProjectRef): ProjectApi;

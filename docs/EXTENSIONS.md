@@ -37,6 +37,17 @@ The contract suite keeps the test hosts from drifting from the real ones. `exten
 
 `extensions/limits` is a worked example on the public API alone. Try it with `bun run dev` in that folder while Ruimte runs.
 
+## Which project a call works on
+
+A main canvas shows canvases of several projects, and an extension draws in all of them from one module, so an imported call cannot tell from which it was made. `extensions/host/extension-places.ts` keeps per extension the projects it drew something in while they are open, and those an action of it is running in. A call resolves like this:
+
+- `forProject(project)` is bound to that project and answers `unavailable` once it is not open in the window.
+- A call that names a node or view goes to the project that has it. When two have one with that id, it counts as a call that names none.
+- Any other call goes to the project in front, unless the extension is at work in another one. It then answers `unavailable`, since a write in the wrong project is worse than a refused call.
+- The part of an action, menu, command or palette source before its first `await` runs in the project it was started in.
+
+One gap stays: a node of a guest project that closed while an unbound call of it was still waiting counts as gone, so that call goes to the project in front, as it does when a window turns to another project.
+
 ## Slots
 
 A slot is a place, with a function that gets what is true there and answers `false`, `true` or changes (`title`, `icon`, `disabled`, `badge`, `order`). `defineAction`, `defineMenu` and `defineWidget` all go in slots: a button or menu item, a menu of the extension's own, and its own React. An action without slots only shows where a menu puts it.

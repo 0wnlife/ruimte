@@ -6,6 +6,14 @@ export const metadata = { title: 'Changes to the API' };
 
 API version `1` is a preview. It goes to a small group of invited developers first, and it can still change before Ruimte offers extensions to everyone. Every change lands on this page, newest first, with what an extension has to do about it.
 
+## 1, preview, calls for one project (December 2026)
+
+- A window can show canvases of several projects at once. `forProject(project)` hands out the calls of the client part for one of them, whatever is in front when they run.
+- A call without it that names no node or view answers `unavailable` while the extension is drawn or runs in another project than the one in front. It used to go to the project in front.
+- In a window with one project nothing changes.
+- An extension that calls after an `await`, in a timer or in an effect should make those calls with `forProject(useProject())`, or with the `project` of the context in an action. [Which project a call works on](/docs/extensions/machine#which-project-a-call-works-on) shows how.
+- The test host has `forProject` too. An older Ruimte does not, so an extension that uses it needs this version.
+
 ## 1, preview, answers that say when nothing happened (December 2026)
 
 - `canvas.link` answers `not-found` for a node that is not on that canvas, and `refused` for a node to itself or a line to or from a folded one. It used to answer ok without drawing a line. Two nodes that are linked already still answer ok.

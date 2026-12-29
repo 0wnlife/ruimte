@@ -8126,6 +8126,22 @@ function ask(answer, options, fallback) {
 function iteratorOf(pieces) {
   return Symbol.asyncIterator in pieces ? pieces[Symbol.asyncIterator]() : pieces[Symbol.iterator]();
 }
+function elsewhere(host) {
+  const ignore = () => {
+    return;
+  };
+  return Object.assign(Object.create(host), {
+    permitCall(what) {
+      host.permitCall(what);
+      throw new TestRefusal("unavailable", "That project is not open in this window");
+    },
+    openView: ignore,
+    select: ignore,
+    opened: [],
+    focused: [],
+    revealed: []
+  });
+}
 function clientApi(host) {
   const fullId = (id) => `${host.id}/${id}`;
   const inFolder = (what, path, args) => host.settle(what, args, () => {
@@ -8146,7 +8162,7 @@ function clientApi(host) {
       return host.runs.some((run) => run.actionId === id);
     }
   });
-  return {
+  const api = {
     definePanel(panel) {
       assertLazy(panel, `definePanel ${panel.id}`);
       host.record("panel", panel);
@@ -8946,6 +8962,7 @@ function clientApi(host) {
       }
     }
   };
+  return { ...api, forProject: (project) => project.id === host.project?.id ? api : clientApi(elsewhere(host)) };
 }
 
 // apps/server/src/extensions/test-hosts.ts
