@@ -18,7 +18,6 @@ export type FsErrorCode =
     // The program or its folder could not be found or started.
     | 'not-started'
     | 'canceled'
-    // The environment runs as many programs without a deadline as it may.
     | 'timeout'
     // The environment's file guest is gone, and every call to it fails from here on.
     | 'ended'

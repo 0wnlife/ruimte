@@ -493,7 +493,8 @@ export class Environments implements InstanceHost {
         const copied = mounts.some((mount) => mount.as === 'copy' && shares.some((share) => isWithin(mount.host, share.host)));
 
         if (unit.kind === 'bound') {
-            this.bindings.showedAccounts(unit.projectId, copied);
+            // Of the one that was asked: its answer may land after the project was bound elsewhere.
+            this.bindings.showedAccounts(unit.projectId, unit.environment, copied);
         } else {
             this.instanceMounts.showedAccounts(unit.key, copied);
         }
@@ -762,6 +763,14 @@ export class Environments implements InstanceHost {
         };
     }
 
+    /* What a control under way is announced as, and what its request answers. */
+    controllingStatus(projectId: string, environment: string, action: EnvironmentAction): EnvironmentStatus {
+        const unit = this.units.of(projectId);
+        const status = controllingStatus(action);
+
+        return unit === null ? { projectId, environment, ...status } : this.statusFor(unit, projectId, status);
+    }
+
     /* The placements of providers that are gone or were defined again, which may run a different exec than the one prepared. */
     private dropReplaced(): void {
         for (const [key, prepared] of [...this.prepared]) {
@@ -820,12 +829,7 @@ export class Environments implements InstanceHost {
     }
 
     private accountsCopied(unit: Unit): boolean {
-        if (unit.kind === 'instance') {
-            return this.instanceMounts.accountsCopied(unit.key);
-        }
-
-        // A project bound elsewhere meanwhile has another environment's answer.
-        return this.bindingOf(unit.projectId) === unit.environment && this.bindings.accountsCopied(unit.projectId);
+        return unit.kind === 'instance' ? this.instanceMounts.accountsCopied(unit.key) : this.bindings.accountsCopied(unit.projectId, unit.environment);
     }
 
     private titleOf(unit: Unit): string {
