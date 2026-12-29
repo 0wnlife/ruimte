@@ -229,12 +229,12 @@ private struct PadProjectCell<Bar: ToolbarContent>: View {
     }
 
     @ViewBuilder private var shown: some View {
-        if let path = router.file {
+        if !workspace.ready {
+            opening
+        } else if let path = router.file {
             FileContentPage(
                 client: workspace.client, path: path, initialLine: router.fileLine,
                 project: FilesProject(workspace: workspace, openView: { router.show(view: $0) }))
-        } else if !workspace.ready {
-            opening
         } else if let subagent = router.subagent {
             PadSubagentPage(workspace: workspace, subagent: subagent) { router.show(view: subagent.chatID) }
         } else if let id = navigation.selectedViewID, let item = workspace.item(id) {

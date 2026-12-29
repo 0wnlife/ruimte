@@ -85,7 +85,9 @@ struct SearchPage: View {
             if typed.count >= PaletteFiles.shortest {
                 do { try await Task.sleep(for: .milliseconds(250)) } catch { return }
             }
-            async let found: Void = files.search(typed, projects: projects.open) { runtime.session(for: $0).rpc }
+            async let found: Void = files.search(typed, projects: projects.open) {
+                runtime.session(for: $0.machine).client(for: $0.summary)
+            }
             async let said: Void = messages.search(typed, projects: projects.open) { runtime.session(for: $0).rpc }
             _ = await (found, said)
         }

@@ -3,6 +3,9 @@ import RuimtePulsar
 import os
 
 @MainActor public protocol MachineRequesting: AnyObject {
+    /// The client of the machine itself: this one, or the one a project's client sends through. What is kept per
+    /// machine is told apart by this one.
+    var machineClient: any MachineRequesting { get }
     func request(_ type: WireRequest, payload: JSONValue) async throws -> JSONValue
     func request(_ type: WireRequest, payload: JSONValue, onResult: @escaping @MainActor @Sendable (JSONValue) -> Void)
         async throws -> JSONValue
@@ -92,6 +95,8 @@ public enum AttachmentArea: String, Sendable {
 }
 
 @MainActor extension MachineRequesting {
+    public var machineClient: any MachineRequesting { self }
+
     public func request(
         _ type: WireRequest, payload: JSONValue, onResult: @escaping @MainActor @Sendable (JSONValue) -> Void
     ) async throws -> JSONValue {
@@ -192,6 +197,8 @@ public enum MachineClientError: Error, LocalizedError, Sendable, Equatable {
         let stop: WireRequest
         let payload: JSONValue
         let stopPayload: JSONValue
+        // Whose requests these are; nil for the machine's own.
+        let project: ProjectClient?
     }
     private var remoteSubscriptions: [String: Subscription] = [:]
     private let send: (String) throws -> Void
@@ -215,7 +222,6 @@ public enum MachineClientError: Error, LocalizedError, Sendable, Equatable {
     // From `linkOpened` until `connected`; nil while no link is opening.
     private var held: [HeldFrame]?
     private var features: Set<String> = []
-    private var projectScope = ProjectScope()
     private var route: LinkRoute?
     public private(set) var isConnected: Bool
     public var pendingRequestCount: Int { pending.count }
@@ -253,17 +259,6 @@ public enum MachineClientError: Error, LocalizedError, Sendable, Equatable {
         features.contains(type.rawValue)
     }
 
-    /// A project living inside an environment is open in this app, its `folder` the POSIX path there. From now on its
-    /// file, byte, archive and git requests name it, on a machine that answers `environment.browse`.
-    public func holdInside(projectId: String, folder: String, worktreeRoot: String?) {
-        projectScope.hold(projectId: projectId, folder: folder, worktreeRoot: worktreeRoot)
-    }
-
-    /// The project is no longer open in this app, or no longer lives inside an environment.
-    public func releaseInside(projectId: String) {
-        projectScope.release(projectId: projectId)
-    }
-
     public func connected() {
         guard !isConnected else { return }
         isConnected = true
@@ -294,40 +289,56 @@ public enum MachineClientError: Error, LocalizedError, Sendable, Equatable {
         attachments.removeAll()
         remoteSubscriptions.removeAll()
         observers.removeAll()
-        projectScope = ProjectScope()
     }
 
     public func request(_ type: WireRequest, payload: JSONValue) async throws -> JSONValue {
-        try await routedRequest(type, payload: payload, onResult: nil)
+        try await request(type, payload: payload, onResult: nil, for: nil)
     }
 
     public func request(
         _ type: WireRequest, payload: JSONValue, onResult: @escaping @MainActor @Sendable (JSONValue) -> Void
     ) async throws -> JSONValue {
-        try await routedRequest(type, payload: payload, onResult: onResult)
+        try await request(type, payload: payload, onResult: onResult, for: nil)
     }
 
     public func readBytes(_ payload: JSONValue) async throws -> BytesPiece {
+        try await readBytes(payload, for: nil)
+    }
+
+    func readBytes(_ payload: JSONValue, for project: ProjectClient?) async throws -> BytesPiece {
         guard case .object(var fields) = payload else { throw MachineClientError.invalid("Invalid bytes request") }
         fields["binary"] = .bool(true)
         let id = UUID().uuidString
-        let result = try await routedRequest(
-            .bytesRead, payload: .object(fields), onResult: nil, id: id, binary: true)
+        let result = try await request(
+            .bytesRead, payload: .object(fields), onResult: nil, for: project, id: id, binary: true)
         guard let data = binaryBodies.removeValue(forKey: id) else {
             throw MachineClientError.invalid(TransportWords.unreadablePiece)
         }
         return try BytesPiece(header: result, data: data)
     }
 
-    private func routedRequest(
+    /// The payload as it goes to the machine. One of a project inside an environment names it and waits until this link
+    /// has it open. A machine from before those projects gets exactly the payload it was given.
+    private func addressed(_ type: WireRequest, payload: JSONValue, for project: ProjectClient?) async throws
+        -> JSONValue
+    {
+        guard let project, answers(.environmentBrowse), project.scope.naming(type, payload: payload) != nil else {
+            return payload
+        }
+        try await project.opened()
+        // Asked again: opening it is what says where it lives.
+        return project.scope.naming(type, payload: payload) ?? payload
+    }
+
+    func request(
         _ type: WireRequest, payload: JSONValue, onResult: (@MainActor @Sendable (JSONValue) -> Void)?,
+        for project: ProjectClient?,
         id: String = UUID().uuidString, binary: Bool = false
     ) async throws -> JSONValue {
         try Task.checkCancellation()
         guard isConnected else { throw MachineClientError.disconnected }
-        // A machine from before projects inside environments gets exactly the payload it was given.
-        let scoped = answers(.environmentBrowse) ? projectScope.scoped(type, payload: payload) : payload
-        let checked = try type.validatePayload(scoped)
+        let checked = try type.validatePayload(try await addressed(type, payload: payload, for: project))
+        guard isConnected else { throw MachineClientError.disconnected }
         let frame = JSONValue.object(["id": .string(id), "type": .string(type.rawValue), "payload": checked])
         let text = String(decoding: try frame.encoded(), as: UTF8.self)
         return try await withTaskCancellationHandler {
@@ -370,11 +381,20 @@ public enum MachineClientError: Error, LocalizedError, Sendable, Equatable {
     public func acquireSubscription(start: WireRequest, stop: WireRequest, payload: JSONValue, stopPayload: JSONValue)
         -> MachineSubscription
     {
-        let key = stop.rawValue + ":" + String(decoding: (try? stopPayload.encoded()) ?? Data(), as: UTF8.self)
+        acquireSubscription(start: start, stop: stop, payload: payload, stopPayload: stopPayload, for: nil)
+    }
+
+    func acquireSubscription(
+        start: WireRequest, stop: WireRequest, payload: JSONValue, stopPayload: JSONValue, for project: ProjectClient?
+    ) -> MachineSubscription {
+        // With the project it names, so a folder inside and the same path on the machine are two watches.
+        let watched = project?.scope.naming(stop, payload: stopPayload) ?? stopPayload
+        let key = stop.rawValue + ":" + String(decoding: (try? watched.encoded()) ?? Data(), as: UTF8.self)
         let owner = UUID()
         if remoteSubscriptions[key] == nil {
             remoteSubscriptions[key] = Subscription(
-                owners: [], start: start, stop: stop, payload: payload, stopPayload: stopPayload)
+                owners: [], start: start, stop: stop, payload: payload, stopPayload: stopPayload,
+                project: project)
         }
         remoteSubscriptions[key]?.owners.insert(owner)
         return MachineSubscription(
@@ -382,17 +402,18 @@ public enum MachineClientError: Error, LocalizedError, Sendable, Equatable {
                 guard let self, self.remoteSubscriptions[key]?.owners.contains(owner) == true else {
                     throw MachineClientError.disconnected
                 }
-                return try await self.request(start, payload: payload)
+                return try await self.request(start, payload: payload, onResult: nil, for: project)
             },
             release: { [weak self] in
                 guard let self, self.remoteSubscriptions[key]?.owners.remove(owner) != nil,
                     self.remoteSubscriptions[key]?.owners.isEmpty == true
                 else { return }
                 self.remoteSubscriptions.removeValue(forKey: key)
-                _ = try? await self.request(stop, payload: stopPayload)
+                _ = try? await self.request(stop, payload: stopPayload, onResult: nil, for: project)
                 // A recursive file watch may have replaced its children's watches on the daemon.
                 for subscription in Array(self.remoteSubscriptions.values) where subscription.stop == stop {
-                    _ = try? await self.request(subscription.start, payload: subscription.payload)
+                    _ = try? await self.request(
+                        subscription.start, payload: subscription.payload, onResult: nil, for: subscription.project)
                 }
             })
     }
@@ -406,7 +427,7 @@ public enum MachineClientError: Error, LocalizedError, Sendable, Equatable {
                 guard let self, self.attachments[key]?.contains(owner) == true else {
                     throw MachineClientError.disconnected
                 }
-                return try await self.routedRequest(area.attach, payload: payload, onResult: onSnapshot)
+                return try await self.request(area.attach, payload: payload, onResult: onSnapshot, for: nil)
             },
             release: { [weak self] in
                 guard let self, self.attachments[key]?.remove(owner) != nil else { return }

@@ -195,19 +195,21 @@ final class PaletteFiles {
         searching = self.query.count >= Self.shortest
     }
 
-    func search(_ query: String, projects: [UnifiedProjectRow], client: (Machine) -> any MachineRequesting) async {
+    func search(_ query: String, projects: [UnifiedProjectRow], client: (UnifiedProjectRow) -> any MachineRequesting)
+        async
+    {
         invalidate(query)
         let current = generation
         let typed = self.query
         guard typed.count >= Self.shortest else { return }
         let asked = projects.filter { $0.connected && !$0.summary.isChats }
         let tasks = asked.map { row in
-            let machineClient = client(row.machine)
+            let projectClient = client(row)
             let folder = row.summary.folder
             let name = row.summary.name
             return Task { () -> ([PaletteFile], failed: String?) in
                 do {
-                    let answer = try await machineClient.request(
+                    let answer = try await projectClient.request(
                         .fsSearch,
                         payload: .object([
                             "cwd": .string(folder), "query": .string(typed),

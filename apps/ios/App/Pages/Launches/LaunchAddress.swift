@@ -8,7 +8,7 @@ struct MachineSessions {
 
     @MainActor func session(of client: any MachineRequesting) -> SharedMachineSession? {
         guard let runtime else { return nil }
-        return runtime.machines.lazy.map(runtime.session(for:)).first { $0.rpc === client }
+        return runtime.machines.lazy.map(runtime.session(for:)).first { $0.rpc === client.machineClient }
     }
 }
 

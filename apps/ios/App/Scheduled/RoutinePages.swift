@@ -322,7 +322,8 @@ struct RoutineDetailPage: View {
                 open(
                     .run(
                         RoutineRunTarget(
-                            machineID: target.machineID, chatID: chatID, title: entry.title, due: run.dueDate)))
+                            machineID: target.machineID, projectID: target.projectID, chatID: chatID,
+                            title: entry.title, due: run.dueDate)))
             } label: {
                 label
             }
@@ -441,7 +442,8 @@ struct RoutineRunPage: View {
         Group {
             if let session {
                 ChatScreen(
-                    client: session.rpc, chatID: target.chatID, title: target.title, session: session,
+                    client: session.client(forProject: target.projectID), chatID: target.chatID, title: target.title,
+                    session: session,
                     subtitle: String(
                         localized: "Routine run · \(Format.moment(target.due))",
                         comment: "%@ is when the run was due"))

@@ -95,16 +95,24 @@ final class SessionWorkspaceTests: XCTestCase {
         }
         let readme = JSONValue.object(["path": .string("/workspaces/app/README.md")])
 
+        // Held but not opened yet: the file waits for the open, which says where the project lives.
+        let client = session.client(forProject: "project")
         session.retainProject("project")
-        _ = try await session.openProject("project")
-        _ = try? await session.rpc.request(.fsRead, payload: readme)
-        _ = try? await session.rpc.request(.gitStatus, payload: .object(["cwd": .string("/workspaces/app/src")]))
-        _ = try? await session.rpc.request(.fsRead, payload: .object(["path": .string("/Users/bas/notes.md")]))
-        await session.releaseProject("project")
+        _ = try? await client.request(.fsRead, payload: readme)
+        XCTAssertEqual(wire.types, [.projectOpen, .fsRead])
+        _ = try? await client.request(.gitStatus, payload: .object(["cwd": .string("/workspaces/app/src")]))
+        _ = try? await client.request(.fsRead, payload: .object(["path": .string("/Users/bas/notes.md")]))
         _ = try? await session.rpc.request(.fsRead, payload: readme)
 
+        XCTAssertEqual(wire.payloads(.projectOpen).count, 1)
         XCTAssertEqual(wire.payloads(.fsRead).map { $0["projectId"] }, [.string("project"), nil, nil])
         XCTAssertEqual(wire.payloads(.gitStatus).map { $0["projectId"] }, [.string("project")])
+
+        // Not held any more: it still names the project, so the machine refuses it and never reads its own disk.
+        await session.releaseProject("project")
+        _ = try? await client.request(.fsRead, payload: readme)
+        XCTAssertEqual(wire.payloads(.projectOpen).count, 1)
+        XCTAssertEqual(wire.payloads(.fsRead).last?["projectId"], .string("project"))
     }
 
     @MainActor func testASaveThatConflictedGoesOutAgainOnceMerged() async throws {
@@ -591,6 +599,8 @@ final class SessionWorkspaceTests: XCTestCase {
 @MainActor private final class InsideWire {
     private(set) var sent: [JSONValue] = []
     lazy var client = MachineClient(send: { [weak self] text in try self?.receive(text) }, connected: true)
+
+    var types: [WireRequest] { sent.compactMap { WireRequest(rawValue: $0.text("type")) } }
 
     func payloads(_ type: WireRequest) -> [JSONValue] {
         sent.filter { $0.text("type") == type.rawValue }.map { $0["payload"] ?? .null }

@@ -36,6 +36,7 @@ final class SharedMachineSession {
         guard let self else { throw CancellationError() }
         return try await self.rpc.request(type, payload: payload)
     }
+    @ObservationIgnored private var projectClients: [String: ProjectClient] = [:]
     private weak var runtime: AppRuntime?
     @ObservationIgnored lazy var attention = AttentionStore(client: rpc)
     @ObservationIgnored lazy var alerts = ProcessAlertStore(client: rpc)
@@ -93,6 +94,7 @@ final class SharedMachineSession {
             closed: { [weak self] error in
                 guard let self else { return }
                 linkEpoch += 1
+                projectSubscriptions.linkClosed()
                 if error != nil || !connected { failedAttempts += 1 }
                 connected = false
                 route = nil
@@ -156,6 +158,7 @@ final class SharedMachineSession {
         lease?.release()
         lease = nil
         linkEpoch += 1
+        projectSubscriptions.linkClosed()
         connected = false
         rpc.disconnected(error: nil)
     }
@@ -181,6 +184,8 @@ final class SharedMachineSession {
 
     func retainChat(_ fallback: ChatModel) -> ChatModel {
         let id = fallback.chatID
+        // Kept from a page that did not know the chat's project, whose requests would not name it.
+        if let held = chats[id], held.viewers == 0, held.model.client !== fallback.client { removeChat(id) }
         var entry = chats[id] ?? ChatEntry(model: fallback, viewers: 0)
         entry.expiry?.cancel()
         entry.expiry = nil
@@ -230,21 +235,32 @@ final class SharedMachineSession {
 
     func openProject(_ id: String) async throws -> JSONValue {
         let result = try await projectSubscriptions.open(id)
-        // A project inside an environment names its files by paths inside, so its file requests name it from now on.
-        let summary = result["summary"]
-        if projectSubscriptions.holds(id), let location = summary?["location"]?.objectValue,
-            let folder = summary?["folder"]?.stringValue
-        {
-            rpc.holdInside(projectId: id, folder: folder, worktreeRoot: location["worktreeRoot"]?.stringValue)
-        } else {
-            rpc.releaseInside(projectId: id)
-        }
+        if let summary = try? result["summary"]?.decoded(as: ProjectSummary.self) { client(for: summary) }
         return result
     }
 
     func releaseProject(_ id: String) async {
         await projectSubscriptions.release(id, connected: connected).value
-        if !projectSubscriptions.holds(id) { rpc.releaseInside(projectId: id) }
+    }
+
+    /// The client everything about one project goes through: its pages, its row in a list and a search in it. One per
+    /// project, so what one page heard of where it lives counts for all of them. The machine's own pages use `rpc`.
+    func client(forProject id: String) -> ProjectClient {
+        if let client = projectClients[id] { return client }
+        let client = ProjectClient(client: rpc, projectId: id) { [weak self] in
+            guard let self else { throw CancellationError() }
+            // Through `openProject`, so where it lives is known before the request that waited goes out.
+            guard await projectSubscriptions.needsOpen(id) else { return }
+            _ = try await openProject(id)
+        }
+        projectClients[id] = client
+        return client
+    }
+
+    @discardableResult func client(for summary: ProjectSummary) -> ProjectClient {
+        let client = client(forProject: summary.projectId)
+        client.place(summary)
+        return client
     }
 
     func invalidate() {
@@ -319,21 +335,40 @@ final class ProjectSubscriptions {
     private let request: (WireRequest, JSONValue) async throws -> JSONValue
     private var references: [String: Int] = [:]
     private var operations: [String: Task<JSONValue, Error>] = [:]
+    /// The projects the machine has open for this app on the link there is now.
+    private var opened: Set<String> = []
+    private var link = 0
 
     init(request: @escaping (WireRequest, JSONValue) async throws -> JSONValue) { self.request = request }
 
     func retain(_ id: String) { references[id, default: 0] += 1 }
 
-    func holds(_ id: String) -> Bool { references[id, default: 0] > 0 }
+    func invalidate() {
+        references.removeAll()
+        linkClosed()
+    }
 
-    func invalidate() { references.removeAll() }
+    /// The machine forgets what a client had open once its link goes.
+    func linkClosed() {
+        link += 1
+        opened.removeAll()
+    }
+
+    /// Whether a project held here still has to be opened on this link, once what is under way for it is done.
+    func needsOpen(_ id: String) async -> Bool {
+        _ = try? await operations[id]?.value
+        return references[id, default: 0] > 0 && !opened.contains(id)
+    }
 
     func open(_ id: String) async throws -> JSONValue {
         let previous = operations[id]
         let task = Task {
             _ = try? await previous?.value
             guard references[id, default: 0] > 0 else { throw CancellationError() }
-            return try await request(.projectOpen, .object(["projectId": .string(id)]))
+            let asked = link
+            let result = try await request(.projectOpen, .object(["projectId": .string(id)]))
+            if asked == link { opened.insert(id) }
+            return result
         }
         operations[id] = task
         return try await task.value
@@ -347,6 +382,7 @@ final class ProjectSubscriptions {
             // The daemon registers a viewer only after its asynchronous open completes.
             _ = try? await previous?.value
             guard connected, references[id, default: 0] == 0 else { return JSONValue.object([:]) }
+            opened.remove(id)
             return try await request(.projectRelease, .object(["projectId": .string(id)]))
         }
         operations[id] = task

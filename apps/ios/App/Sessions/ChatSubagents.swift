@@ -325,7 +325,7 @@ enum SubagentWatches {
     private static var counts: [String: Int] = [:]
 
     static func key(_ client: any MachineRequesting, chatID: String, toolUseID: String) -> String {
-        "\(ObjectIdentifier(client).hashValue)\n\(chatID)\n\(toolUseID)"
+        "\(ObjectIdentifier(client.machineClient).hashValue)\n\(chatID)\n\(toolUseID)"
     }
 
     static func acquire(_ key: String) { counts[key, default: 0] += 1 }
