@@ -10,6 +10,7 @@ import { ChatImageFiles } from '../chat/image-files.ts';
 import { chatsLocatedIn, chatsOfViews, chatThreadsOf, ProjectChatSearch } from '../chat/project-search.ts';
 import { storedHiddenChats } from '../chat/stored-hidden-chats.ts';
 import { hostFs } from '../disk/host-fs.ts';
+import { InsideWatcher } from '../fs/inside-watch.ts';
 import { readServedFile } from '../fs/read.ts';
 import { worktreeListsOnce, type WriteBoundary } from '../fs/write.ts';
 import type { ArchiveDeps } from '../handlers/archive.ts';
@@ -294,6 +295,11 @@ export function remoteDeps({ runtime, machine, stores, projects, work, remote }:
 export function fsDeps(input: AreaInput): FsDeps {
     return {
         watcher: input.git.folders,
+        inside: {
+            places: input.environments.inside,
+            watcher: new InsideWatcher({ places: input.environments.inside, work: input.environments.environments.work }),
+            copies: input.environments.copies
+        },
         boundaryOf: boundaryOf(input),
         machineHome: input.machine.machineHome,
         language: input.language.host,
@@ -305,8 +311,11 @@ export function archiveDeps(input: AreaInput): ArchiveDeps {
     return { boundaryOf: boundaryOf(input), machineHome: input.machine.machineHome, language: input.language.host };
 }
 
-export function bytesDeps({ agents, projects, git, artifacts, machine }: AreaInput): BytesDeps {
+export function bytesDeps(input: AreaInput): BytesDeps {
+    const { agents, projects, git, artifacts, machine } = input;
+
     return {
+        inside: input.environments.inside,
         sources: {
             attachment: (chatId, id) => agents.chatManager.findAttachment(chatId, id),
             projectIcon: (projectId, theme) => projects.store.iconFile(projectId, theme),

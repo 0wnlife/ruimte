@@ -1,14 +1,15 @@
-import { realpath, stat } from 'node:fs/promises';
+import { realpath } from 'node:fs/promises';
 import { basename, dirname, isAbsolute, relative, resolve } from 'node:path';
 import { ChatUiRefusal, type ChatUiDiffRequest } from '@adecore/agents/chat';
 import type { UiLinkResolution, UiLinkTarget } from '@adecore/intelligent-ui/links';
 import { isNotFound } from '@adecore/utils/errors';
-import { fileExists } from '@adecore/utils/fs';
 import { isWithin } from '@adecore/utils/path';
 import type { ChatInfo } from '@ruimte/contracts';
 import { checkCwd } from '../agent-calls/project-paths.ts';
 import type { DatabasePlace } from '../database/agent-databases.ts';
+import { isAbsent } from '../disk/fs-error.ts';
 import { nullUnlessInside, RunsInsideError } from '../disk/machine-start.ts';
+import { findAt, isGone, liesIn, namedInside, realAt } from '../fs/inside-lookup.ts';
 import { locateFile } from '../fs/locate.ts';
 import { cachedRepos, git, toplevel } from '../git/machine.ts';
 import { GitError } from '../git/run.ts';
@@ -126,7 +127,15 @@ async function resolveCommit(host: UiSourceHosts, place: DatabasePlace, access: 
 /* Where the agent's own folder has no such file, the first of the other folders `fs.locate` tries that holds it. */
 async function locatedPath(place: DatabasePlace, access: UiSourceAccess, wanted: string): Promise<string> {
     const own = resolve(access.cwd, wanted);
-    if (isAbsolute(wanted) || (await fileExists(own))) {
+    // An agent inside an environment writes a path as it sees it there, which may be another file on this machine.
+    const named = namedInside(place.folder, wanted, access.cwd);
+    if (named.kind !== 'here' && !(await liesIn(access.roots, own))) {
+        if (named.kind === 'not-ready') {
+            throw new ChatUiRefusal('target-unavailable', named.reason);
+        }
+        return named.path ?? own;
+    }
+    if (isAbsolute(wanted) || !(await isGone(own))) {
         return own;
     }
     const { matches } = await locateFile({ path: wanted, cwd: access.cwd, folder: place.folder });
@@ -147,10 +156,10 @@ async function resolvePath(
     let real: string;
     while (true) {
         try {
-            real = await realpath(parent);
+            real = await realAt(parent);
             break;
         } catch (error) {
-            if (target.type !== 'Diff' || !isNotFound(error) || dirname(parent) === parent) {
+            if (target.type !== 'Diff' || !(isNotFound(error) || isAbsent(error)) || dirname(parent) === parent) {
                 throw new ChatUiRefusal('target-unavailable', 'This file is no longer available.');
             }
             missing.unshift(basename(parent));
@@ -161,7 +170,7 @@ async function resolvePath(
     if (!access.roots.some((root) => isWithin(root, path))) {
         throw new ChatUiRefusal('outside-project', 'This file is outside the project the agent wrote this in.');
     }
-    if (target.type === 'File' && !(await stat(real)).isFile()) {
+    if (target.type === 'File' && (await findAt(real))?.stat.kind !== 'file') {
         throw new ChatUiRefusal('link-unsupported', 'This target is not a file.');
     }
     await checkCwd(place.folder, missing.length ? real : dirname(real), host.worktreePaths);

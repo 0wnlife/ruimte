@@ -1,7 +1,7 @@
 import { realpathSync } from 'node:fs';
+import { readInsideOnly } from '../disk/inside-path.ts';
 import { errorText } from '../error-text.ts';
 import type { EnvironmentBindings } from './bindings.ts';
-import { insidePath } from './boot.ts';
 import type { PlaceLookup, Placement } from './placement.ts';
 import type { StartOwner } from './start-owner.ts';
 
@@ -36,7 +36,16 @@ export class PlaceResolver {
         this.known = known;
     }
 
-    placeNow({ owner, cwd }: PlacedStart): PlaceLookup {
+    placeNow(start: PlacedStart): PlaceLookup {
+        const place = this.placeOf(start);
+        const only = readInsideOnly(start.cwd);
+
+        return place.kind === 'machine' && only !== null
+            ? { kind: 'blocked', reason: `${only.path} exists only inside an environment, and this does not run in one.` }
+            : place;
+    }
+
+    private placeOf({ owner, cwd }: PlacedStart): PlaceLookup {
         if (owner.kind === 'none') {
             return { kind: 'machine' };
         }
@@ -57,31 +66,36 @@ export class PlaceResolver {
         return environment === null ? { kind: 'machine' } : this.placeBound(owner.projectId, this.known.title(environment), cwd);
     }
 
+    /* Why nothing of a bound project runs inside now. */
+    notReady(projectId: string): string {
+        const environment = this.bindings.of(projectId);
+        const title = environment === null ? 'an environment' : this.known.title(environment);
+        const failure = this.known.failure(projectId);
+
+        return failure === undefined ? `This project runs in ${title}, which is not ready. Start it from the Run menu.` : `${title} is not ready: ${failure}`;
+    }
+
     private placeBound(projectId: string, title: string, cwd: string): PlaceLookup {
         const placement = this.known.prepared(projectId);
 
         if (placement === undefined) {
-            const failure = this.known.failure(projectId);
-
-            return {
-                kind: 'blocked',
-                reason:
-                    failure === undefined
-                        ? `This project runs in ${title}, which is not ready. Start it from the Run menu.`
-                        : `${title} is not ready: ${failure}`
-            };
+            return { kind: 'blocked', reason: this.notReady(projectId) };
         }
 
+        const only = readInsideOnly(cwd);
         let real: string;
 
         try {
-            real = realpathSync(cwd);
+            real = only === null ? realpathSync(cwd) : cwd;
         } catch (e) {
             return { kind: 'blocked', reason: `Ruimte cannot tell where ${cwd} is inside ${title}: ${errorText(e)}` };
         }
 
-        const inside = insidePath(real, placement.mounts);
+        const inside = placement.paths.toInside(real);
 
+        if (inside === null && only !== null) {
+            return { kind: 'blocked', reason: `${only.path} is inside the environment of another project.` };
+        }
         if (inside === null) {
             return {
                 kind: 'blocked',

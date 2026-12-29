@@ -1,7 +1,7 @@
 import { ContextMenu, FileTree, Icon, PanelEmpty, useFileTree, type FoldKeyOf } from '@adecore/ui';
 import { formatNumber } from '@adecore/ui/format';
 import type { FileTreeVisibleRow } from '@pierre/trees';
-import { absoluteOf } from '@ruimte/contracts';
+import { absoluteOf, shownPath } from '@ruimte/contracts';
 import type { GitFile, GitStatus } from '@ruimte/contracts';
 import {
     ChevronsDownUp,
@@ -54,7 +54,7 @@ import { useGit } from '@/state/git';
 import { useProject } from '@/state/project';
 import { fileManagerName, useServer } from '@/state/server';
 import { revealableInFiles } from '@/surface/panels/files-tree';
-import { revealFile } from '@/surface/reveal-file';
+import { revealFile, revealFileLabel } from '@/surface/reveal-file';
 import { GitScene } from '@/ui/EmptyScenes';
 import { useTransport } from '@/workspace/context';
 
@@ -214,7 +214,7 @@ function GitTree({
             return <GitTreeMarks parts={[{ text: String(node.items.length), kind: 'count' }]} />;
         }
         if (node.kind === 'repo') {
-            const path = outside.has(node.cwd) ? [{ text: node.cwd, color: COUNT_COLOR }] : [];
+            const path = outside.has(node.cwd) ? [{ text: shownPath(node.cwd), color: COUNT_COLOR }] : [];
             const count = node.items.length === 0 ? [] : [{ text: String(node.items.length), color: COUNT_COLOR, kind: 'count' as const }];
             return <GitTreeMarks parts={[...path, ...count, ...repoParts(statuses.get(node.cwd) ?? null)]} />;
         }
@@ -618,7 +618,7 @@ function RowPathItems({ absolute, relative, folder, platform }: { absolute: stri
                 <Icon icon={Folder} size={14} /> {t('file.menu.revealInFiles')}
             </ContextMenu.Item>
             <ContextMenu.Item onClick={() => revealFile(transport, absolute)}>
-                <Icon icon={CornerUpRight} size={14} /> {t('file.revealIn', { app: fileManagerName(platform) })}
+                <Icon icon={CornerUpRight} size={14} /> {revealFileLabel(absolute, fileManagerName(platform))}
             </ContextMenu.Item>
             <ContextMenu.Separator />
             <FileCopyRow targets={[{ absolute, relative, gone: false }]} />

@@ -1,3 +1,4 @@
+import { messageOf } from '@adecore/ui';
 import { FileLocationSchema, type FileLocation, absoluteOf, isAbsolutePath } from '@ruimte/contracts';
 import i18next from 'i18next';
 import { create } from 'zustand';
@@ -6,6 +7,7 @@ import { basenameOf } from '@/paths/file-path';
 import { currentEndpointId } from '@/state/current-endpoint';
 import { useProject } from '@/state/project';
 import { useToasts } from '@/state/toasts';
+import { TransportError } from '@/transport-api/transport';
 import { machineAnswers } from '@/transport/features';
 import { machineTransport } from '@/transport/index';
 
@@ -397,7 +399,8 @@ export const useFileChoice = create<{ choice: FileChoice | null }>(() => ({ choi
 
 /*
  * Where the machine finds what the link names. Null when it cannot tell (an older machine, a failed
- * ask), and the link opens where it points, as it always did.
+ * ask), and the link opens where it points, as it always did. An environment that is not ready is no such ask:
+ * the path is one of there, and this machine may have another file under it.
  */
 async function located(cwd: string | null, ref: FileRef, path: string, endpointId: string): Promise<string[] | null> {
     const transport = machineTransport(endpointId);
@@ -414,7 +417,10 @@ async function located(cwd: string | null, ref: FileRef, path: string, endpointI
             ...(ref.directory ? { directory: true } : {})
         });
         return matches;
-    } catch {
+    } catch (e) {
+        if (e instanceof TransportError && e.code === 'environment-not-ready') {
+            throw e;
+        }
         return null;
     }
 }
@@ -442,7 +448,13 @@ export async function openFileLink(cwd: string | null, ref: FileRef, endpointId 
     if (path === null) {
         return;
     }
-    const matches = await located(cwd, ref, path, endpointId);
+    let matches: string[] | null;
+    try {
+        matches = await located(cwd, ref, path, endpointId);
+    } catch (e) {
+        useToasts.getState().show({ kind: 'error', title: messageOf(e) });
+        return;
+    }
     if (matches === null) {
         await openLocatedFile(path, ref, endpointId);
     } else if (matches.length === 0) {

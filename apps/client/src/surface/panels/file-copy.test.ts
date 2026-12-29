@@ -24,6 +24,14 @@ describe('copiedText', () => {
         expect(copiedText('/work/app', targets, 'mention')).toBe('@src/main.ts @docs');
     });
 
+    test('a file that exists only inside an environment is copied by its path there', () => {
+        const absolute = '/.ruimte-inside/0123456789ab/workspaces/app.worktrees/fix/a.ts';
+
+        expect(copiedText('/work/app', [{ absolute, relative: 'a.ts' }], 'path')).toBe('/workspaces/app.worktrees/fix/a.ts');
+        // Outside the project folder there is nothing to be relative to, so the row hands over the whole path.
+        expect(copiedText('/work/app', [{ absolute, relative: absolute }], 'relative')).toBe('/workspaces/app.worktrees/fix/a.ts');
+    });
+
     test('nothing to copy when no target has the kind', () => {
         expect(copiedText(null, targets, 'mention')).toBeNull();
         expect(copiedText('/work/app', [{ absolute: '/elsewhere/a.ts', relative: null }], 'relative')).toBeNull();

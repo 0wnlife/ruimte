@@ -54,7 +54,7 @@ async function locate(
     return served ? { path: resource.path, mime: served.mime } : null;
 }
 
-interface BytesPieceRead extends BytesReadHeader {
+export interface BytesPieceRead extends BytesReadHeader {
     bytes: Uint8Array;
 }
 
@@ -102,6 +102,34 @@ export async function readBytes(sources: ByteSources, payload: BytesReadPayload,
         version: found.version ?? `${Math.trunc(info.mtimeMs)}-${info.size}`,
         offset: payload.offset,
         bytes: piece
+    };
+}
+
+/* A file that is not on the machine's disk: one that exists only inside an environment, read through its file guest. */
+export interface GuestFile {
+    mime: string;
+    size: number;
+    mtime: number;
+    read(offset: number, length: number): Promise<Uint8Array>;
+}
+
+/* A piece of such a file; null is a file this machine does not serve. */
+export async function readGuestPiece(served: GuestFile | null, payload: BytesReadPayload): Promise<BytesPieceRead> {
+    if (served === null) {
+        throw new BytesError('not-found', 'Not a file this machine serves');
+    }
+    if (payload.offset > served.size) {
+        throw new BytesError('bad-offset', `Offset ${payload.offset} is past the end of a file of ${served.size} bytes`);
+    }
+
+    const length = Math.min(payload.length, served.size - payload.offset);
+
+    return {
+        mime: served.mime,
+        size: served.size,
+        version: `${served.mtime}-${served.size}`,
+        offset: payload.offset,
+        bytes: length > 0 ? await served.read(payload.offset, length) : new Uint8Array()
     };
 }
 

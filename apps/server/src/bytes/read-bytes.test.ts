@@ -8,7 +8,7 @@ import { MachineHome } from '../disk/machine-home.ts';
 import { Dispatcher } from '../dispatcher.ts';
 import { readServedFile } from '../fs/read.ts';
 import { bytesArea } from '../handlers/bytes.ts';
-import { byteSourcesWith } from '../handlers/test-helpers.ts';
+import { byteSourcesWith, NOTHING_INSIDE } from '../handlers/test-helpers.ts';
 import type { ClientAccess, ClientConnection } from '../wire.ts';
 import { readBytes, type ByteSources } from './read-bytes.ts';
 
@@ -68,7 +68,7 @@ async function readAll(resource: ByteResource): Promise<Uint8Array> {
 
 function bytesDispatcher(served: ByteSources = sources): Dispatcher {
     const dispatcher = new Dispatcher();
-    bytesArea({ sources: served, machineHome: new MachineHome(join(folder, 'home')) }).handlers?.(dispatcher);
+    bytesArea({ sources: served, machineHome: new MachineHome(join(folder, 'home')), inside: NOTHING_INSIDE }).handlers?.(dispatcher);
     return dispatcher;
 }
 

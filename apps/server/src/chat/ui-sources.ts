@@ -22,7 +22,7 @@ import { checkCwd } from '../agent-calls/project-paths.ts';
 import { UI_SOURCE_ARGS } from '../context/ui-source-args.ts';
 import type { AgentDatabases, DatabasePlace } from '../database/agent-databases.ts';
 import { ifInside } from '../disk/machine-start.ts';
-import { realOrNull } from '../disk/real-path.ts';
+import { findAt, insideRootsOf, isGone, realAt } from '../fs/inside-lookup.ts';
 import type { FileChangeOptions } from '../git/diff.ts';
 import type { WorktreePlace } from '../git/worktree-place.ts';
 import { UiSourceAccessSchema } from './ui-access.ts';
@@ -122,7 +122,7 @@ export function ruimteUiSources(host: UiSourceHosts): ChatUiHost {
     const repository = async (info: ChatInfo, input: unknown, args: Record<string, unknown>) => {
         const access = await authorize(info, input);
         const cwd = await checkCwd(place(info).folder, resolve(access.cwd, String(args.repo)), host.worktreePaths);
-        const real = await realpath(cwd);
+        const real = await realAt(cwd);
         if (!access.roots.some((root) => isWithin(root, real))) {
             throw new ChatUiRefusal('outside-project', 'This repository is outside the project the agent wrote this in.');
         }
@@ -137,7 +137,7 @@ export function ruimteUiSources(host: UiSourceHosts): ChatUiHost {
      */
     const authorizeRepository = async (info: ChatInfo, input: unknown, args: Record<string, unknown>) => {
         const access = await authorize(info, input);
-        if ((await realOrNull(resolve(access.cwd, String(args.repo)))) === null) {
+        if (await isGone(resolve(access.cwd, String(args.repo)))) {
             return;
         }
         await repository(info, input, args);
@@ -229,8 +229,9 @@ export function ruimteUiSources(host: UiSourceHosts): ChatUiHost {
         }
     } satisfies Record<string, ChatUiSource>;
     const capturePlace = async (info: ChatInfo, current: DatabasePlace) => {
-        const [folder, cwd, trees] = await Promise.all([realpath(current.folder), realpath(info.cwd), host.worktreePaths(current.folder).catch(ifInside([]))]);
-        const roots = [folder, ...(await Promise.all(trees.map(realOrNull))).filter((tree): tree is string => tree !== null)];
+        const [folder, cwd, trees] = await Promise.all([realpath(current.folder), realAt(info.cwd), host.worktreePaths(current.folder).catch(ifInside([]))]);
+        const found = await Promise.all([...trees, ...insideRootsOf(current.folder)].map((path) => findAt(path).catch(() => null)));
+        const roots = [folder, ...new Set(found.filter((tree) => tree !== null).map(({ real }) => real))];
         if (!roots.some((root) => isWithin(root, cwd))) {
             throw new ChatUiRefusal('outside-project', "The agent's chat is outside its project.");
         }

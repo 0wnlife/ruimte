@@ -17,6 +17,7 @@ import {
     type ProjectFs,
     type RunOptions,
     type RunResult,
+    type ShownFolder,
     type SpawnOptions,
     type SpawnResult,
     type Unwatch,
@@ -25,7 +26,8 @@ import {
 } from '../disk/project-fs.ts';
 
 interface Node {
-    kind: 'file' | 'directory';
+    kind: 'file' | 'directory' | 'symlink';
+    /* The text of a file, and the absolute path a link leads to. */
     bytes: Uint8Array;
     mode: number;
     mtimeMs: number;
@@ -79,9 +81,17 @@ export class FakeProjectFs implements ProjectFs {
         return this;
     }
 
+    /* Puts a link in place that leads to an absolute path, telling no watch. */
+    link(path: string, target: string): this {
+        this.makeParents(path);
+        this.nodes.set(posix.resolve(path), { ...this.fileNode(new TextEncoder().encode(target), 0o777), kind: 'symlink' });
+
+        return this;
+    }
+
     /* The text of a file, or null when it is not there. */
     text(path: string): string | null {
-        const node = this.nodes.get(posix.resolve(path));
+        const node = this.nodes.get(this.resolved(path));
 
         return node?.kind === 'file' ? new TextDecoder().decode(node.bytes) : null;
     }
@@ -112,18 +122,30 @@ export class FakeProjectFs implements ProjectFs {
         this.tell(paths.map((path) => ({ path: posix.resolve(path), kind: 'changed' })));
     }
 
+    toProgram(path: string): string {
+        return path;
+    }
+
+    fromProgram(path: string): string {
+        return path;
+    }
+
+    machineFoldersIn(): readonly ShownFolder[] {
+        return [];
+    }
+
     async stat(path: string): Promise<FsStat> {
         return this.statOf(this.node(path));
     }
 
     async lstat(path: string): Promise<FsStat> {
-        return this.statOf(this.node(path));
+        return this.statOf(this.entry(path));
     }
 
     async realpath(path: string): Promise<string> {
         this.node(path);
 
-        return posix.resolve(path);
+        return this.resolved(path);
     }
 
     async read(path: string, options: { offset?: number; length?: number } = {}): Promise<Uint8Array> {
@@ -142,13 +164,14 @@ export class FakeProjectFs implements ProjectFs {
     async names(dir: string): Promise<FsName[]> {
         this.folder(dir);
 
-        return this.children(posix.resolve(dir)).map((path) => ({ name: posix.basename(path), kind: this.nodes.get(path)!.kind }));
+        return this.children(this.resolved(dir)).map((path) => ({ name: posix.basename(path), kind: this.nodes.get(path)!.kind }));
     }
 
     async list(dir: string, options: ListOptions = {}): Promise<FsListing> {
-        const root = posix.resolve(dir);
-
         this.folder(dir);
+
+        const asked = posix.resolve(dir);
+        const root = this.resolved(dir);
 
         const depth = options.depth ?? 1;
         const limit = Math.min(options.limit ?? MAX_LIST_ENTRIES, MAX_LIST_ENTRIES);
@@ -163,7 +186,7 @@ export class FakeProjectFs implements ProjectFs {
             if (options.hidden === false && names.some((name) => name.startsWith('.'))) {
                 continue;
             }
-            entries.push({ path, name: posix.basename(path), ...this.statOf(node) });
+            entries.push({ path: posix.join(asked, ...names), name: posix.basename(path), ...this.statOf(node) });
         }
 
         return { entries: entries.slice(0, limit), truncated: entries.length > limit };
@@ -230,7 +253,7 @@ export class FakeProjectFs implements ProjectFs {
         const source = posix.resolve(from);
         const target = posix.resolve(to);
 
-        this.node(from);
+        this.entry(from);
         this.folder(posix.dirname(target));
         if (options.noReplace && this.nodes.has(target)) {
             throw new ProjectFsError('exists', `${to} is already there`);
@@ -250,7 +273,7 @@ export class FakeProjectFs implements ProjectFs {
     async delete(path: string): Promise<void> {
         const full = posix.resolve(path);
 
-        if (this.node(path).kind === 'directory' && this.children(full).length > 0) {
+        if (this.entry(path).kind === 'directory' && this.children(full).length > 0) {
             throw new ProjectFsError('exists', `${path} is not empty`);
         }
         this.nodes.delete(full);
@@ -260,7 +283,7 @@ export class FakeProjectFs implements ProjectFs {
     async deleteTree(path: string): Promise<void> {
         const full = posix.resolve(path);
 
-        this.node(path);
+        this.entry(path);
         for (const key of [...this.nodes.keys()]) {
             if (key === full || key.startsWith(`${full}/`)) {
                 this.nodes.delete(key);
@@ -326,8 +349,29 @@ export class FakeProjectFs implements ProjectFs {
         return [...this.nodes.keys()].filter((path) => path !== folder && posix.dirname(path) === folder);
     }
 
+    /* A path past every link in it, or past those above its last name only. */
+    private resolved(path: string, last: 'follow' | 'keep' = 'follow'): string {
+        const names = posix.resolve(path).split('/').filter(Boolean);
+        let current = '/';
+
+        for (const [i, name] of names.entries()) {
+            const next = posix.join(current, name);
+            const node = this.nodes.get(next);
+
+            current = node?.kind === 'symlink' && (last === 'follow' || i < names.length - 1) ? this.resolved(new TextDecoder().decode(node.bytes)) : next;
+        }
+
+        return current;
+    }
+
+    /* What a path leads to. */
     private node(path: string): Node {
-        const full = posix.resolve(path);
+        return this.entry(this.resolved(path));
+    }
+
+    /* What stands at the path itself, a link included. */
+    private entry(path: string): Node {
+        const full = this.resolved(path, 'keep');
         const refusal = this.refused.get(full);
 
         if (refusal !== undefined) {

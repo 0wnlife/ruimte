@@ -6,10 +6,12 @@ export const MAX_FILE_BYTES = 2 * 1024 * 1024;
 // A hit on a line this long is one nothing can show; the line is a minified bundle, not source.
 export const MAX_LINE_LENGTH = 500;
 
+/* What a search goes through: files of the machine, which the worker opens itself, or the text of a file read elsewhere. */
+export type GrepSource = { kind: 'files'; root: SearchRoot; paths: string[] } | { kind: 'text'; path: string; content: string };
+
 export interface GrepWorkerRequest {
-    root: SearchRoot;
-    paths: string[];
-    source: string;
+    source: GrepSource;
+    pattern: string;
     flags: string;
     limit: number;
 }

@@ -127,16 +127,37 @@ export interface WatchListener {
 /* Stops a watch, which tells nothing from then on; calling it twice is fine. */
 export type Unwatch = () => void;
 
+/* A folder of this machine shown inside another: where, by its names from that one joined with `/`, and its path on the machine. */
+export interface ShownFolder {
+    at: string;
+    folder: string;
+}
+
 export interface ProjectFs {
     readonly place: FsPlace;
     readonly path: PathFlavor;
+    /*
+     * A path of this port as a program that `run` starts knows it, for one that goes in an argument or a variable, and a
+     * path such a program printed as this port has it. The same path, except where the port names a folder of the machine
+     * that its programs have elsewhere (`MountedFs`). `run` maps its own `cwd`.
+     */
+    toProgram(path: string): string;
+    fromProgram(path: string): string;
+    /*
+     * The folders of this machine that an environment shows in a folder that exists only inside it, however deep: what acts on
+     * everything in that folder acts on them as well. None for any other port.
+     */
+    machineFoldersIn(folder: string): readonly ShownFolder[];
     stat(path: string): Promise<FsStat>;
     lstat(path: string): Promise<FsStat>;
     realpath(path: string): Promise<string>;
     /* At most `READ_CHUNK` bytes of a regular file from `offset`; fewer only at its end. */
     read(path: string, options?: { offset?: number; length?: number }): Promise<Uint8Array>;
-    /* Every name in a folder with what it is, however many, at the cost of one directory read. */
-    names(dir: string): Promise<FsName[]>;
+    /*
+     * Every name in a folder with what it is, however many, at the cost of one directory read. A name inside an environment
+     * that is none on this machine is left out, or fails the call with `whole`, for a caller that copies or removes by it.
+     */
+    names(dir: string, options?: { whole?: boolean }): Promise<FsName[]>;
     list(dir: string, options?: ListOptions): Promise<FsListing>;
     /* A link at the end of the path is followed, and stays a link; one that leads nowhere fails with `not-found`. */
     write(path: string, bytes: Uint8Array, options: WriteOptions): Promise<void>;

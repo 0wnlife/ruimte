@@ -10,7 +10,7 @@ import { Dispatcher } from '../dispatcher.ts';
 import { readServedFile } from '../fs/read.ts';
 import { archiveArea } from './archive.ts';
 import { bytesArea } from './bytes.ts';
-import { askOnce, byteSourcesWith, NO_LANGUAGE_SERVERS } from './test-helpers.ts';
+import { askOnce, byteSourcesWith, NO_LANGUAGE_SERVERS, NOTHING_INSIDE } from './test-helpers.ts';
 
 const ZIP = buildZip([{ name: 'docs/readme.md', data: '# Read me' }]);
 
@@ -36,7 +36,9 @@ beforeEach(async () => {
         machineHome,
         language: NO_LANGUAGE_SERVERS
     }).handlers?.(dispatcher);
-    bytesArea({ sources: byteSourcesWith({ file: readServedFile, archiveEntry: readArchiveEntry }), machineHome }).handlers?.(dispatcher);
+    bytesArea({ sources: byteSourcesWith({ file: readServedFile, archiveEntry: readArchiveEntry }), machineHome, inside: NOTHING_INSIDE }).handlers?.(
+        dispatcher
+    );
 });
 
 afterEach(async () => {

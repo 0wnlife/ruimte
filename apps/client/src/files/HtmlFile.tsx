@@ -1,5 +1,5 @@
 import { Button, EmptyState } from '@adecore/ui';
-import type { FsReadText } from '@ruimte/contracts';
+import { insideOnlyPath, type FsReadText } from '@ruimte/contracts';
 import { PREVIEW_PARTITION } from '@ruimte/desktop-bridge';
 import { Eye, FileWarning } from 'lucide-react';
 import { useContext, useEffect, useRef, useState } from 'react';
@@ -19,6 +19,7 @@ import { isPageReady, trackPageReady, usePreviewFind, type FindablePage, type Fo
 import { useSourceToggle } from '@/files/use-source-toggle';
 import { FindBar } from '@/find/FindBar';
 import { useFind } from '@/find/use-find';
+import { unnamedChange } from '@/state/changed-paths';
 import { useEndpointId } from '@/state/current-endpoint';
 import { useEndpoints } from '@/state/endpoints';
 import { endpointKey } from '@/state/keys';
@@ -64,7 +65,8 @@ function describeFailure(description: string): string {
 export function HtmlFile({ path, name, read }: { path: string; name: string; read: FsReadText }) {
     const { t } = useTranslation('panels');
     const onThisMachine = useEndpoints((state) => state.endpoints.find((endpoint) => endpoint.id === state.activeId)?.reachability === 'loopback');
-    const nativePreview = isDesktop() && onThisMachine;
+    // The webview loads the page from this computer's disk, which has no file that exists only inside an environment.
+    const nativePreview = isDesktop() && onThisMachine && insideOnlyPath(path) === null;
     const { source, toggle } = useSourceToggle(path, Eye, { label: t('file.view.preview'), afterSave: t('file.view.previewAfterSave') });
     const [loading, setLoading] = useState(nativePreview);
     const [error, setError] = useState<string | null>(null);
@@ -173,7 +175,7 @@ export function HtmlFile({ path, name, read }: { path: string; name: string; rea
         }, PREVIEW_RELOAD_MS);
 
         const off = transport.on('fs.changed', (payload) => {
-            if (payload.paths.some((changed) => changeTouchesPage(path, changed))) {
+            if (unnamedChange(payload, path) || payload.paths.some((changed) => changeTouchesPage(path, changed))) {
                 reload.request();
             }
         });

@@ -9,6 +9,7 @@ import { DeviceDriver } from '../devices/agent-driver.ts';
 import { CLAIM_IDLE_MS } from '../devices/device-claims.ts';
 import { nextTurn, OPEN_GATE, pngOf, ReadingBackend, RecordingBackend, SIMULATOR } from '../devices/device-test-helpers.ts';
 import { DEVICE_READY_WAIT_MS, DeviceManager } from '../devices/manager.ts';
+import { fakeInsideProject } from '../fs/inside-lookup-test-helpers.ts';
 import { deviceToolkit } from './device-tools.ts';
 import { toolAnswer, toolCall } from './tool-test-helpers.ts';
 
@@ -589,6 +590,16 @@ describe('the tools of a device', () => {
             ).toStartWith('done\tmedia\t');
             expect((await run('device_media', { device: 'phone-1', paths: [join(another, 'x.png')] }))[0]).toStartWith('refused\tdevice-path-refused\t');
             expect(backend.actions).toHaveLength(1);
+
+            // An agent inside an environment means the temp folder it has there.
+            const inside = fakeInsideProject('app', project, {});
+
+            try {
+                expect((await run('device_media', { device: 'phone-1', paths: [join(temp, 'c.png')] }))[0]).toStartWith('refused\tdevice-path-refused\t');
+                expect((await run('device_media', { device: 'phone-1', paths: [join(attachments, 'a.png')] }))[0]).toStartWith('done\tmedia\t');
+            } finally {
+                inside.stop();
+            }
         } finally {
             await rm(temp, { recursive: true, force: true });
         }

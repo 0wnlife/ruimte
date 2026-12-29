@@ -2,6 +2,7 @@ import { join } from 'node:path';
 import type { Area } from '../area.ts';
 import { sweepStaleChatWrites } from '../chat/stale-writes.ts';
 import { sweepComputerScreenshots } from '../computer/screenshots.ts';
+import type { InsideCopies } from '../fs/inside-copies.ts';
 import { sweepPhpCache, type PhpCacheSweepOptions } from '../language/php-cache.ts';
 import { Maintenance, type Sweeper } from '../maintenance/maintenance.ts';
 import { sweepCommitChats } from '../provenance/commit-register.ts';
@@ -15,7 +16,7 @@ import type { ProcessesBundle } from './processes.ts';
 type MaintenanceLater = Later<Pick<DaemonBundles, 'language' | 'projects'>>;
 
 /* The disposable files of this machine, each on the rule of the code that writes it. */
-function sweepersOf(home: string, later: MaintenanceLater): Sweeper[] {
+function sweepersOf(home: string, copies: Pick<InsideCopies, 'sweep'>, later: MaintenanceLater): Sweeper[] {
     const php: PhpCacheSweepOptions = {
         cache: () => later.language().host.phpCache(),
         sightingsFile: join(home, 'language-servers', 'php-native', 'cache-sightings.json'),
@@ -29,7 +30,8 @@ function sweepersOf(home: string, later: MaintenanceLater): Sweeper[] {
         { name: 'stale chat writes', sweep: (now, signal) => sweepStaleChatWrites(home, now, signal) },
         { name: 'PHP index caches', sweep: (now, signal) => sweepPhpCache(php, now, signal) },
         { name: 'secret files', sweep: (now, signal) => sweepSecretFiles(home, now, signal) },
-        { name: 'chats behind commits', sweep: (now, signal) => sweepCommitChats(home, now, signal) }
+        { name: 'chats behind commits', sweep: (now, signal) => sweepCommitChats(home, now, signal) },
+        { name: 'copies out of environments', sweep: (_now, signal) => copies.sweep({ signal }) }
     ];
 }
 
@@ -37,9 +39,9 @@ function sweepersOf(home: string, later: MaintenanceLater): Sweeper[] {
  * Idle means no agent in a turn, since an agent may still read a shot it asked for. A terminal does not
  * count: a dev server never ends, and a pass that waited on one would never run.
  */
-export function wireMaintenance(home: string, processes: ProcessesBundle, later: MaintenanceLater): Maintenance {
+export function wireMaintenance(home: string, processes: ProcessesBundle, copies: Pick<InsideCopies, 'sweep'>, later: MaintenanceLater): Maintenance {
     return new Maintenance({
-        sweepers: sweepersOf(home, later),
+        sweepers: sweepersOf(home, copies, later),
         idle: () => processes.machineWork().agents === 0,
         now: Date.now,
         log: (line) => console.log(line)

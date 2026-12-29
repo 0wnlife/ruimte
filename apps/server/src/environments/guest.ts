@@ -95,6 +95,7 @@ function files() {
     const PIPES_GRACE_MS = 2000;
     const COALESCE_MS = 100;
     const POLL_MS = 2000;
+    const STREAM_START_MS = 200;
     const { O_RDONLY, O_WRONLY, O_CREAT, O_EXCL, O_APPEND } = fs.constants;
     // A pipe opened without O_NONBLOCK waits for its other end, and with it everything asked of this process.
     const O_SAFE = (fs.constants.O_NONBLOCK || 0) | (fs.constants.O_NOFOLLOW || 0);
@@ -425,6 +426,17 @@ function files() {
     };
     const kill = (args) => { const run = runs.get(Number(args.run)); if (run) run.stop(); return null; };
 
+    /*
+     * On a Mac all watchers of this process share one stream of events, which starts over whenever one joins or leaves
+     * and tells nothing of what happens until it runs. So every watch then hears that anything may have changed.
+     */
+    let restarting = null;
+    const streamRestarted = () => {
+        if (process.platform !== 'darwin') return;
+        clearTimeout(restarting);
+        restarting = setTimeout(() => { for (const held of watches.values()) held.tell(null); }, STREAM_START_MS);
+    };
+
     function watch(args) {
         const id = Number(args.id);
         const recursive = args.recursive !== false;
@@ -434,8 +446,11 @@ function files() {
         let overflow = false;
         let flush = null;
         let close = () => {};
-        const finish = () => { watches.delete(id); clearTimeout(flush); close(); };
+        const finish = () => { watches.delete(id); clearTimeout(flush); clearInterval(present); close(); };
         const end = (error) => { if (watches.has(id)) { finish(); send({ w: id, end: errorOf(error) }); } };
+        // A watcher stays silent once its folder is gone, and on a Mac about its going too.
+        const checkPresent = () => { try { fs.lstatSync(actual); } catch (error) { end(error); } };
+        const present = setInterval(checkPresent, POLL_MS);
         const at = (rel) => rel === '' ? actual : path.join(actual, rel);
         const kindNow = (rel, told) => {
             if (told !== 'moved') return told;
@@ -451,8 +466,7 @@ function files() {
                 send(overflow ? { w: id, overflow: true } : { w: id, changes });
                 pending.clear();
                 overflow = false;
-                // A watcher stays silent once its folder is gone.
-                try { fs.lstatSync(actual); } catch (error) { end(error); }
+                checkPresent();
             }, COALESCE_MS);
         };
         const poll = () => {
@@ -484,19 +498,21 @@ function files() {
             }, POLL_MS);
             close = () => clearInterval(timer);
         };
-        watches.set(id, { finish });
+        watches.set(id, { finish, tell });
         try {
             const watcher = fs.watch(actual, { recursive }, (event, filename) => tell(filename ? String(filename) : null, event === 'rename' ? 'moved' : 'changed'));
-            close = () => watcher.close();
+            close = () => { watcher.close(); streamRestarted(); };
             watcher.on('error', () => {
                 if (!watches.has(id)) return;
-                watcher.close();
+                close();
                 // What came between is not known, so it reads as everything.
                 try { poll(); tell(null); } catch (error) { end(error); }
             });
         } catch {
-            try { poll(); } catch (error) { watches.delete(id); throw error; }
+            try { poll(); } catch (error) { finish(); throw error; }
+            return null;
         }
+        streamRestarted();
         return null;
     }
 
@@ -522,6 +538,7 @@ function files() {
         feed,
         kill,
         watch,
+        allow: (args) => { for (const root of Array.isArray(args.roots) ? args.roots : []) { if (typeof root === 'string' && path.isAbsolute(root)) roots.push(path.resolve(root)); } return null; },
         unwatch: (args) => { const held = watches.get(Number(args.id)); if (held) held.finish(); return null; }
     };
 

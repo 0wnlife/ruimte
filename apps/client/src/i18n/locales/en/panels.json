@@ -142,6 +142,8 @@
         "readFailed": "Could not read the file",
         "reading": "Reading {{name}}…",
         "revealIn": "Reveal in {{app}}",
+        "revealCopyIn": "Reveal a copy in {{app}}",
+        "openInBrowserFailed": "Could not open this page",
         "tab": {
             "close": "Close tab",
             "closeAll": "Close all tabs",

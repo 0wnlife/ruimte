@@ -1,6 +1,13 @@
+import { messageOf } from '@adecore/ui';
 import { useEffect, useMemo } from 'react';
 import { desktop } from '@/desktop/bridge';
+import { machinePathOf } from '@/files/machine-copy';
 import { LOCAL_ENDPOINT_ID } from '@/state/endpoints';
+import { useToasts } from '@/state/toasts';
+import type { Transport } from '@/transport-api/transport';
+
+// Quick Look follows the focus, so a row passed on the way never copies a large file out of an environment.
+const PREVIEW_COPY_MAX_BYTES = 64 * 1024 * 1024;
 
 export interface QuickLookShell {
     previewFile(path: string): Promise<boolean>;
@@ -85,13 +92,44 @@ export class QuickLook {
     }
 }
 
+/*
+ * The shell's Quick Look over what the machine has of a file (`machinePathOf`), since the shell sees only its disk. A row
+ * the focus left before its copy came is not shown any more.
+ */
+export function copyingShell(shell: QuickLookShell, copyOf: (path: string) => Promise<string>): QuickLookShell {
+    let latest = 0;
+
+    return {
+        previewFile: async (path) => {
+            const mine = ++latest;
+            const copy = await copyOf(path);
+
+            return mine === latest ? await shell.previewFile(copy) : false;
+        },
+        closeFilePreview: () => {
+            latest++;
+            shell.closeFilePreview();
+        }
+    };
+}
+
+async function previewCopyOf(transport: Transport, path: string): Promise<string> {
+    try {
+        return await machinePathOf(transport, path, PREVIEW_COPY_MAX_BYTES);
+    } catch (e) {
+        useToasts.getState().show({ kind: 'error', title: messageOf(e) });
+        throw e;
+    }
+}
+
 /* Quick Look for the files of one project folder, closed again when the folder or the panel goes. */
-export function useQuickLook(endpointId: string, folder: string | null): QuickLook | null {
+export function useQuickLook(endpointId: string, folder: string | null, transport: Transport): QuickLook | null {
     // Kept by hand: an effect depends on it.
     const quickLook = useMemo(() => {
         const shell = folder === null ? null : quickLookShell(endpointId);
-        return shell === null ? null : new QuickLook(shell);
-    }, [endpointId, folder]);
+
+        return shell === null ? null : new QuickLook(copyingShell(shell, (path) => previewCopyOf(transport, path)));
+    }, [endpointId, folder, transport]);
 
     useEffect(() => {
         if (quickLook === null) {

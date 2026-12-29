@@ -1,3 +1,4 @@
+import { shownPath } from '@ruimte/contracts';
 import { desktop, type DesktopBridge } from '@/desktop/bridge';
 import { basenameOf } from '@/paths/file-path';
 import { LOCAL_ENDPOINT_ID } from '@/state/endpoints';
@@ -19,9 +20,10 @@ function lineOf(folder: string | null, target: CopyTarget, kind: CopyTextKind): 
         case 'name':
             return basenameOf(target.absolute);
         case 'path':
-            return target.absolute;
+            return shownPath(target.absolute);
         case 'relative':
-            return target.relative;
+            // Whole for a file outside the folder it would be relative to, such as one only an environment has.
+            return target.relative === null ? null : shownPath(target.relative);
         case 'mention':
             return target.gone === true ? null : mentionOf(folder, target.absolute);
     }

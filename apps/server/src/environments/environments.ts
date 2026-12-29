@@ -9,8 +9,10 @@ import { errorText } from '../error-text.ts';
 import { AgentsInside } from './agents-inside.ts';
 import { EnvironmentBindings } from './bindings.ts';
 import type { Mount } from './boot.ts';
+import { BoundGuests, type BoundFiles, type StartFileGuest } from './bound-files.ts';
 import { shortDetail } from './bounded-output.ts';
 import { ChatStarts } from './chat-starts.ts';
+import { startGuestFs } from './guest-client.ts';
 import { InsideRunner } from './inside-runner.ts';
 import { InsideStarts, type InsideTerminal, type TerminalStart } from './inside-starts.ts';
 import { EnvironmentInstalls } from './installs.ts';
@@ -28,6 +30,8 @@ import {
 } from './provider.ts';
 import { ReadySignal } from './ready-signal.ts';
 import { ownerOfNode, type StartOwner } from './start-owner.ts';
+import { WorkPlaces, type WritingProject } from './work-places.ts';
+import { InsideWorktreeRoots } from './worktree-roots.ts';
 
 // Status, prepare and relay together end within the wait of the request that asked, so the person reads the machine's reason.
 const READY_DEADLINE_MS = ANSWER_TIMEOUT_MS - 5_000;
@@ -37,7 +41,11 @@ const TERMINAL_DEADLINE_MS = ANSWER_TIMEOUT_MS - 2_000;
 export interface EnvironmentsOptions {
     // `$RUIMTE_HOME/environments.json`; absent keeps the bindings in memory, as a test does.
     path?: string;
+    // `$RUIMTE_HOME/environment-worktrees.json`, absent for the same reason.
+    worktreesPath?: string;
     spawn?: SpawnChatProcess;
+    // Starts the file guest of a bound project; absent, the one that runs inside over an exec.
+    startFs?: StartFileGuest;
     connect(port: number): Socket;
     // The project's folder on this machine now; null for a project it does not know.
     folderOf(projectId: string): string | null;
@@ -53,6 +61,11 @@ export interface EnvironmentsOptions {
 /* Where a terminal runs, settled within one deadline: the terminal inside, ready to spawn, or why it cannot. */
 export type TerminalPlace = { kind: 'machine' } | { kind: 'inside'; terminal: InsideTerminal } | { kind: 'blocked'; reason: string };
 
+/* A project whose environment is ready, with the way git and the searches reach its folders inside. */
+interface ReadyProject extends Prepared {
+    files: BoundFiles;
+}
+
 /*
  * The environments of this machine: which project runs in which, whether each is ready, and how a process gets
  * inside. A binding is a person's and lives under `$RUIMTE_HOME`, never in `project.json`, which an agent with a
@@ -65,16 +78,19 @@ export type TerminalPlace = { kind: 'machine' } | { kind: 'inside'; terminal: In
 export class Environments {
     /* Whether each bound project's environment is ready, for whoever keeps something running inside. */
     readonly ready = new ReadySignal();
+    /* Where the commands Ruimte runs for a project run. */
+    readonly work: WorkPlaces;
     /* How each kind of chat starts where its project runs. */
     readonly chats: ChatStarts;
     private readonly options: EnvironmentsOptions;
     private readonly bindings: EnvironmentBindings;
+    private readonly guests: BoundGuests;
     private readonly agents: AgentsInside;
     private readonly starts: InsideStarts;
     private readonly preparer: EnvironmentPreparer;
     private readonly places: PlaceResolver;
     private readonly installs: EnvironmentInstalls;
-    private readonly prepared = new Map<string, Prepared>();
+    private readonly prepared = new Map<string, ReadyProject>();
     private readonly refreshing = new Map<string, { generation: number; done: Promise<EnvironmentStatus> }>();
     private readonly generations = new Map<string, number>();
     // By project and environment: a project bound elsewhere meanwhile has nothing to do with the control of the one before.
@@ -92,6 +108,7 @@ export class Environments {
         const runner = new InsideRunner(spawn, options.machineEnv);
 
         this.bindings = new EnvironmentBindings(options.path);
+        this.guests = new BoundGuests(runner, options.startFs ?? startGuestFs, new InsideWorktreeRoots(options.worktreesPath));
         this.agents = new AgentsInside(options.machineEnv);
         this.starts = new InsideStarts(runner, this.agents, options.log);
         this.preparer = new EnvironmentPreparer(runner, this.agents, options.connect, options.log);
@@ -100,6 +117,14 @@ export class Environments {
             failure: (projectId) => this.failures.get(projectId),
             title: (environment) => this.provider(environment)?.title ?? environment,
             projectsInside: () => options.hasProjectsInside()
+        });
+        this.work = new WorkPlaces({
+            unreadable: this.bindings.unreadable,
+            isBound: (projectId) => this.bindings.of(projectId) !== null,
+            writing: () => this.writing(),
+            files: (projectId) => this.prepared.get(projectId)?.files,
+            notReady: (projectId) => this.places.notReady(projectId),
+            settled: async (projectId) => await this.refreshing.get(projectId)?.done
         });
         this.installs = new EnvironmentInstalls(runner, this.agents, {
             settled: async (projectId) => {
@@ -196,6 +221,7 @@ export class Environments {
         }
         this.installs.stop(projectId);
         this.invalidate(projectId);
+        this.work.moved(projectKey(projectId));
 
         return await this.refresh(projectId);
     }
@@ -319,6 +345,22 @@ export class Environments {
     }
 
     /*
+     * Makes the environment of a start ready, and the way to its files, for a check before the start that reads them. What
+     * could not be made ready is told by whoever asks for it next.
+     */
+    async readyFiles(owner: StartOwner): Promise<void> {
+        if (owner.kind !== 'project' || this.bindingOf(owner.projectId) === null) {
+            return;
+        }
+
+        if (this.prepared.get(owner.projectId)?.files.isClosed !== false) {
+            await this.refresh(owner.projectId);
+        }
+
+        await this.prepared.get(owner.projectId)?.files.whenSettled();
+    }
+
+    /*
      * A terminal, its environment made ready and its variables written inside, all within one deadline. With `agent`, the
      * kind of the CLI it starts, a terminal whose environment lacks that CLI does not start.
      */
@@ -361,10 +403,16 @@ export class Environments {
             return null;
         }
 
-        return this.bindings.projects().flatMap((projectId) => {
-            const folder = this.options.folderOf(projectId);
+        return [...new Set(this.writing().flatMap(({ folders }) => folders))];
+    }
 
-            return [...new Set([...(folder === null ? [] : [folder]), ...this.bindings.foldersOf(projectId)].map(realOf))];
+    /* Every bound project with the folders of this machine its environments can write, its own first. */
+    private writing(): WritingProject[] {
+        return this.bindings.projects().map((projectId) => {
+            const folder = this.options.folderOf(projectId);
+            const own = folder === null ? null : realOf(folder);
+
+            return { projectId, own, folders: [...new Set([...(own === null ? [] : [own]), ...this.bindings.foldersOf(projectId).map(realOf)])] };
         });
     }
 
@@ -408,7 +456,7 @@ export class Environments {
         this.endings.push(run);
     }
 
-    /* Ends every relay; the environments themselves keep running, as a person left them. */
+    /* Ends every relay and file guest; the environments themselves keep running, as a person left them. */
     dispose(): void {
         this.installs.dispose();
         for (const projectId of [...this.prepared.keys()]) {
@@ -507,11 +555,32 @@ export class Environments {
 
                 return { projectId, environment: provider.id, state: 'running', ready: false };
             }
-            this.prepared.set(projectId, prepared);
+            this.prepared.set(projectId, { ...prepared, files: this.open(projectId, prepared, target) });
             this.ready.set(projectKey(projectId), true);
+            this.work.moved(projectKey(projectId));
+        } else {
+            this.reopen(projectId, target);
         }
 
         return this.settle(generation, this.readyStatus(projectId));
+    }
+
+    private open(projectId: string, prepared: Prepared, target: EnvironmentTarget): BoundFiles {
+        const key = projectKey(projectId);
+
+        return this.guests.open(key, prepared, target, () => this.work.moved(key));
+    }
+
+    /*
+     * Tries again to reach the folders of a project whose terminals ran on meanwhile. Asked for by a refresh alone, so a guest
+     * that keeps failing never loops.
+     */
+    private reopen(projectId: string, target: EnvironmentTarget): void {
+        const prepared = this.prepared.get(projectId);
+
+        if (prepared?.files.isClosed === true) {
+            prepared.files = this.open(projectId, prepared, target);
+        }
     }
 
     /* Announces a status only while nothing changed the project since the refresh began. */
@@ -607,7 +676,11 @@ export class Environments {
         // running inside hears it before the way there is let go of.
         this.prepared.delete(projectId);
         this.ready.set(projectKey(projectId), false);
-        prepared?.relay?.end();
+        if (prepared !== undefined) {
+            prepared.files.end();
+            prepared.relay?.end();
+            this.work.moved(projectKey(projectId));
+        }
     }
 
     private announce(status: EnvironmentStatus): void {

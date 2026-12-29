@@ -3,6 +3,7 @@ import { cp, mkdir, mkdtemp, realpath, rm, symlink, unlink, writeFile } from 'no
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { ChatInfo, GitStatus } from '@ruimte/contracts';
+import { fakeInsideProject } from '../fs/inside-lookup-test-helpers.ts';
 import { fileChange } from '../git/machine.ts';
 import { gitIn, initRepo } from '../git/test-repo.ts';
 import { ruimteUiSources, type UiSourceHosts } from './ui-sources.ts';
@@ -161,6 +162,31 @@ test('file links resolve to a canonical project file, and refuse symlinks outsid
         reason: 'link-unsupported',
         message: 'This target is not a file.'
     });
+});
+
+test('a link to a path inside an environment that is stopped says so, and one into the project still opens', async () => {
+    await writeFile(join(folder, 'a.md'), 'a');
+    const app = fakeInsideProject('p', folder, {});
+    const host = ruimteUiSources(hosts);
+    const access = await host.capture(info());
+
+    try {
+        app.refuse('Box is stopped');
+
+        await expect(host.link!(info(), access, { type: 'File', path: '/workspaces/app/a.md' })).rejects.toThrow('Box is stopped');
+        expect(await host.link!(info(), access, { type: 'File', path: join(folder, 'a.md') })).toMatchObject({ state: 'chip' });
+
+        app.refuse(null);
+
+        expect(await host.link!(info(), access, { type: 'File', path: '/workspaces/app/a.md' })).toMatchObject({ target: { path: join(folder, 'a.md') } });
+
+        // Beside the project here, and somewhere else inside.
+        await expect(host.link!(info(), access, { type: 'File', path: '../beside.md' })).rejects.toThrow('no longer available');
+        app.refuse('Box is stopped');
+        await expect(host.link!(info(), access, { type: 'File', path: '../beside.md' })).rejects.toThrow('Box is stopped');
+    } finally {
+        app.stop();
+    }
 });
 
 test('node links never cross a project and are checked again after removal', async () => {

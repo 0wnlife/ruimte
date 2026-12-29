@@ -97,7 +97,8 @@ async function boot(): Promise<Daemon> {
     const checkCwd = startCwdGuard({
         madeByAgent: (nodeId) => lineage.madeBy(nodeId) !== null,
         folderOf: (nodeId) => store.index.locate(nodeId)?.folder ?? null,
-        worktreePaths: async () => []
+        worktreePaths: async () => [],
+        ready: async () => undefined
     });
     const modeCeiling = (id: string) => lineage.ceilingOf(id);
     const sessions = new SessionManager({

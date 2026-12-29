@@ -5,9 +5,12 @@ import * as machine from './machine.ts';
 
 const SOURCE = join(import.meta.dir, '..');
 
-test('only the git requests call git in a place of their own; everyone else asks for the machine', async () => {
+/* What sets the place of its git itself. A file is added here only once every caller of its git does. */
+const IN_PLACE = new Set(['handlers/git.ts', 'fs/inside-files.ts', 'fs/inside-search.ts', 'environments/mounted-fs.test.ts']);
+
+test('only what sets a place itself calls git without asking for the machine', async () => {
     const files = (await readdir(SOURCE, { recursive: true })).map((name) => name.replaceAll('\\', '/'));
-    const others = files.filter((name) => name.endsWith('.ts') && !name.startsWith('git/') && name !== 'handlers/git.ts');
+    const others = files.filter((name) => name.endsWith('.ts') && !name.startsWith('git/') && !IN_PLACE.has(name));
     const placeless: string[] = [];
 
     for (const file of others) {

@@ -7,6 +7,7 @@ import { checkDevicePath } from '../agent-calls/project-paths.ts';
 import { refuseOtherMachine } from '../canvas/remote-node.ts';
 import type { DeviceActionBody } from '../devices/agent-driver.ts';
 import type { DeviceDriveHost } from '../devices/agent-host.ts';
+import { runsInside } from '../fs/inside-lookup.ts';
 import type { ServerActionContext } from './context.ts';
 
 const NO_DEVICES = 'This machine has no simulator, emulator or phone right now; the person brings one';
@@ -129,7 +130,12 @@ export async function machineDevice(host: AgentHost, deviceId: string): Promise<
 
 /* A path an agent hands a device: inside the project folder, one of its worktrees, the caller's own chat folders or the system's temporary ones. */
 function devicePath({ host, place }: ServerActionContext, caller: string, path: string): Promise<string> {
-    return checkDevicePath(place.folder, path, (folder) => host.checkouts.paths(folder), driverOf(host).pathFolders(caller));
+    return checkDevicePath(
+        place.folder,
+        path,
+        (folder) => host.checkouts.paths(folder),
+        driverOf(host).pathFolders(caller, { inside: runsInside(place.folder) })
+    );
 }
 
 /* What device set asks for, one action per thing it changes, in the order a person would set them. */

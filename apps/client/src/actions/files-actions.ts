@@ -1,9 +1,10 @@
 import { ActionRefusal, FILE_READ_MAX_LINES, type ActionActorKind, type ActionHandlers } from '@ruimte/actions';
-import { absoluteOf, isAbsolutePath, isPathBelow, relativeTo } from '@ruimte/contracts';
+import { absoluteOf, isAbsolutePath, isPathBelow, relativeTo, shownPath } from '@ruimte/contracts';
 import type { FileLocation } from '@ruimte/contracts';
 import { connectedTo, refusing, type Requester } from '@/actions/refusal';
 import { copyTextOrRefuse } from '@/clipboard';
 import { desktop } from '@/desktop/bridge';
+import { machinePathOf } from '@/files/machine-copy';
 import { basenameOf } from '@/paths/file-path';
 import { currentEndpointId } from '@/state/current-endpoint';
 import { forgetDeleted, moveFile } from '@/state/file-moves';
@@ -45,7 +46,11 @@ const LIVE_MACHINE: FilesMachine = {
         if (!canCopyFilesOn(currentEndpointId()) || copyFiles === undefined) {
             throw new ActionRefusal('not-this-computer', 'Only files of a project on this computer, in the desktop app, can be copied as files.');
         }
-        if (!(await copyFiles(paths))) {
+
+        const transport = machineFor(currentEndpointId())?.transport;
+        const copies = transport === undefined ? paths : await Promise.all(paths.map((path) => machinePathOf(transport, path)));
+
+        if (!(await copyFiles(copies))) {
             throw new ActionRefusal('not-copied', 'The files could not be copied; one of them may no longer exist.');
         }
     },
@@ -230,7 +235,7 @@ export function filesActions(overrides: Partial<FilesMachine> = {}): ActionHandl
         },
         'file.copyPath': async ({ path, relative }, { actor }) => {
             const absolute = resolvedPath(machine, path, actor.kind);
-            const copied = relative ? relativeTo(projectFolder(), absolute) : absolute;
+            const copied = shownPath(relative ? relativeTo(projectFolder(), absolute) : absolute);
             await machine.writeText(copied);
             return { output: { path: absolute, copied } };
         },

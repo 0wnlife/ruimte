@@ -1,6 +1,6 @@
 import { Button, Dialog, messageOf } from '@adecore/ui';
 import { ActionRefusal } from '@ruimte/actions';
-import type { TerminalPreparePreview } from '@ruimte/contracts';
+import { shownPath, type TerminalPreparePreview } from '@ruimte/contracts';
 import type { TFunction } from 'i18next';
 import { useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -92,7 +92,7 @@ export function PrepareTerminalDialog({
                     </div>
                     <div>
                         <dt className="text-text-muted">{t('prepare.cwd')}</dt>
-                        <dd className="break-all font-mono">{preview.cwd}</dd>
+                        <dd className="break-all font-mono">{shownPath(preview.cwd)}</dd>
                     </div>
                 </dl>
                 <pre className="my-4 whitespace-pre-wrap break-all rounded-lg border border-border p-3 text-sm">

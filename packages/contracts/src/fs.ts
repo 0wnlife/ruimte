@@ -28,9 +28,24 @@ export const FsBrowseResultSchema = z.object({
 });
 export type FsBrowseResult = z.infer<typeof FsBrowseResultSchema>;
 
+/*
+ * Opens the machine's file manager on `path`. A file that exists only inside an environment, which that file manager
+ * cannot see, is copied to the machine's temporary folder first and the copy is what opens, answered as `copy`. `copyOnly`
+ * opens nothing and only makes that copy, of a folder as well, for what needs a file of the machine (Quick Look, the
+ * clipboard, a browser); a path of the machine needs none, so it answers without one, and a link inside that leads to one
+ * is answered with that path as `copy`. `maxBytes` refuses a larger copy than what asks for it is worth, never allows a
+ * larger one than the machine does.
+ */
 export const FsRevealPayloadSchema = z.object({
-    path: z.string().min(1)
+    path: z.string().min(1),
+    copyOnly: z.boolean().optional(),
+    maxBytes: z.number().int().positive().optional()
 });
+
+export const FsRevealResultSchema = z.object({
+    copy: z.string().optional()
+});
+export type FsRevealResult = z.infer<typeof FsRevealResultSchema>;
 
 // Past this a link names nothing a person would pick from.
 export const FS_LOCATE_MAX_MATCHES = 20;
@@ -228,7 +243,7 @@ export const FsWatchPayloadSchema = z.object({
 export const FsChangedEventSchema = z.object({
     root: z.string(),
     paths: z.array(z.string()),
-    // Absolute files or directories; absent when a watcher could not name every change.
+    // Absolute files or directories; absent when a watcher could not name every change. With `root` among `paths` as well, anything below it may have changed.
     changedPaths: z.array(z.string()).optional()
 });
 export type FsChangedEvent = z.infer<typeof FsChangedEventSchema>;
@@ -482,7 +497,7 @@ export function isArchiveMime(mime: string): boolean {
 
 export const FS_REQUEST_SCHEMAS = {
     'fs.browse': { payload: FsBrowsePayloadSchema, result: FsBrowseResultSchema },
-    'fs.reveal': { payload: FsRevealPayloadSchema, result: EmptySchema },
+    'fs.reveal': { payload: FsRevealPayloadSchema, result: FsRevealResultSchema },
     'fs.search': { payload: FsSearchPayloadSchema, result: FsSearchResultSchema },
     'fs.grep': { payload: FsGrepPayloadSchema, result: FsGrepResultSchema },
     'fs.lineIndex': { payload: FsLineIndexPayloadSchema, result: FsLineIndexResultSchema },

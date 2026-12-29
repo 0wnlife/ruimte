@@ -1,5 +1,6 @@
 import type { Connection, DatabaseClient } from '@adecore/database';
 import { dirnameOf } from '@/paths/file-path';
+import { unnamedChange } from '@/state/changed-paths';
 import { orNull, type Transport } from '@/transport-api/transport';
 
 /* Goes up when another connection than the one that asks committed something, and not for a file that was only opened. */
@@ -52,8 +53,12 @@ function follow({ client, connection, path, transport }: SqliteFile): () => void
                 read(true);
             }
         }),
-        transport.on('fs.changed', ({ paths, changedPaths }) => {
-            if (paths.includes(folder) && (changedPaths === undefined || changedPaths.some((changed) => changed === path || changed === `${path}-wal`))) {
+        transport.on('fs.changed', (payload) => {
+            const { paths, changedPaths } = payload;
+            const named =
+                paths.includes(folder) && (changedPaths === undefined || changedPaths.some((changed) => changed === path || changed === `${path}-wal`));
+
+            if (named || unnamedChange(payload, folder)) {
                 read(false);
             }
         })

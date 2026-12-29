@@ -14,11 +14,14 @@ const FOLDER = '/work/atlas';
 const API = `${FOLDER}/api`;
 const WEB = `${FOLDER}/web`;
 const WORKTREE = '/home/bas/.ruimte/worktrees/atlas/lexer';
+const INSIDE = '/.ruimte-inside/0123456789ab/workspaces/atlas.worktrees/parser';
 const MAIN = emptyCanvas();
 
 const LISTINGS: Record<string, FsEntry[]> = {
     [FOLDER]: [directory(API), directory(WEB), file(`${FOLDER}/Makefile`)],
-    [WORKTREE]: [file(`${WORKTREE}/lexer.ts`)]
+    [WORKTREE]: [file(`${WORKTREE}/lexer.ts`)],
+    [INSIDE]: [directory(`${INSIDE}/src`), file(`${INSIDE}/parser.ts`)],
+    [`${INSIDE}/src`]: [file(`${INSIDE}/src/token.ts`)]
 };
 
 let machine: FakeMachine;
@@ -190,6 +193,20 @@ describe('the files panel', () => {
         await until(() => emptyLine() === null);
     });
 
+    test('a change that names only the root lists every folder that is open again', async () => {
+        await clickOn(treeRow('web/'));
+        await until(() => emptyLine() !== null);
+        machine.answer('fs.list', ({ path }) => ({
+            path,
+            entries: path === WEB ? [file(`${WEB}/FeedList.vue`)] : (LISTINGS[path] ?? []),
+            truncated: false
+        }));
+        await act(async () => machine.emit('fs.changed', { root: FOLDER, paths: [FOLDER] }));
+        await until(() => treeRow('web/FeedList.vue') !== null);
+        expect(emptyLine()).toBeNull();
+        await clickOn(treeRow('web/'));
+    });
+
     test('a folder that cannot be read says so under its row', async () => {
         machine.answer('fs.list', ({ path }) => {
             if (path === WEB) {
@@ -200,6 +217,61 @@ describe('the files panel', () => {
         await clickOn(treeRow('web/'));
         await until(() => emptyLine() !== null);
         expect(emptyLine()).toBe('Could not read web: You may not read this folder.');
+    });
+
+    describe('in a worktree that exists only inside the environment', () => {
+        beforeEach(() => {
+            machine.answer('git.worktree-list', () => ({ worktrees: [{ path: INSIDE, branch: 'parser' }] }));
+        });
+
+        async function enter(): Promise<void> {
+            await clickOn(chip('2 repos'));
+            await until(() => menuItem('parser') !== null);
+            await clickOn(menuItem('parser'));
+        }
+
+        test('lists, searches and opens its files by the path the machine knows them by, and never shows that path', async () => {
+            machine.answer('fs.read', () => ({ kind: 'text' as const, text: 'export {};', encoding: 'utf-8' as const, size: 10, mtime: 0 }));
+            await enter();
+            await until(() => treeRow('parser.ts') !== null);
+            await clickOn(treeRow('src/'));
+            await until(() => treeRow('src/token.ts') !== null);
+
+            expect(machine.requests('fs.list')).toContainEqual({ path: INSIDE, hidden: true });
+            expect(machine.requests('fs.list')).toContainEqual({ path: `${INSIDE}/src`, hidden: true });
+            expect(machine.requests('fs.watch').at(-1)).toMatchObject({ path: INSIDE });
+
+            await typeInto(filterField(), 'tok');
+            await until(() => machine.requests('fs.search').length > 0);
+            expect(machine.requests('fs.search').at(-1)).toEqual({ cwd: INSIDE, query: 'tok', limit: 200 });
+            await typeInto(filterField(), '');
+            await until(() => treeRow('parser.ts') !== null);
+
+            await clickOn(treeRow('parser.ts'));
+            await until(() => machine.requests('fs.read').length > 0);
+            expect(machine.requests('fs.read')[0]).toMatchObject({ path: `${INSIDE}/parser.ts` });
+            await until(() => document.querySelector('[aria-label="Code file /workspaces/atlas.worktrees/parser/parser.ts"]') !== null);
+            const labels = [...document.querySelectorAll('[aria-label], [title]')].map((each) => [each.getAttribute('aria-label'), each.getAttribute('title')]);
+            expect(everything()).not.toContain('.ruimte-inside');
+            expect(labels.flat().join()).not.toContain('.ruimte-inside');
+        });
+
+        test('says why it cannot be read while the environment is stopped, and lists nothing of the machine instead', async () => {
+            machine.answer('fs.list', ({ path }) => {
+                if (path.startsWith(INSIDE)) {
+                    throw new TransportError('environment-not-ready', 'This project runs in Docker, which is not ready.');
+                }
+                return { path, entries: LISTINGS[path] ?? [], truncated: false };
+            });
+            await enter();
+            await until(() => everything().includes('Could not read parser: This project runs in Docker, which is not ready.'));
+            expect(treeRow('Makefile')).toBeNull();
+
+            // It started meanwhile.
+            machine.answer('fs.list', ({ path }) => ({ path, entries: LISTINGS[path] ?? [], truncated: false }));
+            await clickOn(buttonWithText('Try again'));
+            await until(() => treeRow('parser.ts') !== null);
+        });
     });
 
     test('a root that cannot be read says why, and Try again reads it anew', async () => {

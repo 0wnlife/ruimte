@@ -2,9 +2,13 @@ import { connect } from 'node:net';
 import { join } from 'node:path';
 import type { AgentKind } from '@ruimte/contracts';
 import { homeFolder } from '@ruimte/service/home';
+import { MachineHome } from '../disk/machine-home.ts';
 import { provideInsideFolders } from '../disk/machine-start.ts';
 import { Environments } from '../environments/environments.ts';
 import type { EnvironmentAgents, EnvironmentProviders } from '../environments/provider.ts';
+import { InsideCopies } from '../fs/inside-copies.ts';
+import { provideInsidePlaces } from '../fs/inside-lookup.ts';
+import { insidePlaces, type InsidePlaces } from '../fs/inside-place.ts';
 import type { ChatPlaces } from '../providers/chat-places.ts';
 import { installLineInside } from '../providers/install-line.ts';
 import { withRuimteMcp } from '../ruimte-mcp.ts';
@@ -17,6 +21,10 @@ export interface EnvironmentsBundle {
     environments: Environments;
     /* What the daemon adds to every launch of a chat: Ruimte's MCP server, then where its project's environment runs it. */
     places: ChatPlaces;
+    /* How a request and a check reach the files that exist only inside the environment of a project. */
+    inside: InsidePlaces;
+    /* The copies on the machine of files in there, for what reads only its disk. */
+    copies: InsideCopies;
 }
 
 /*
@@ -31,6 +39,7 @@ export function wireEnvironments(
 ): EnvironmentsBundle {
     const environments = new Environments({
         path: join(home, 'environments.json'),
+        worktreesPath: join(home, 'environment-worktrees.json'),
         // Asked at every lookup, so a moved project is found where it is now, never by the folder it had when it was bound.
         folderOf: (projectId) => later.projects().store.index.folderOf(projectId),
         projectsHolding: (nodeId) => later.projects().store.index.projectsPlacing(nodeId),
@@ -55,8 +64,24 @@ export function wireEnvironments(
         })
     );
 
+    const inside = insidePlaces({
+        work: environments.work,
+        folderOf: (projectId) => later.projects().store.index.folderOf(projectId),
+        projectOfFolder: (folder) => later.projects().store.index.projectOfFolder(folder),
+        holdersOf: (projectId) => later.projects().store.holdersOf(projectId),
+        home: new MachineHome(home)
+    });
+
+    environments.onDispose(provideInsidePlaces(inside));
+
+    const copies = new InsideCopies();
+
+    environments.onDispose(copies.follow(environments.work));
+
     return {
         environments,
+        inside,
+        copies,
         places: {
             ofProcess: (launch) => environments.chats.ofProcess(withRuimteMcp(launch)),
             ofProtocol: (launch) => environments.chats.ofProtocol(withRuimteMcp(launch)),
