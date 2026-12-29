@@ -114,7 +114,7 @@ function setUp(ripgrep = true, language: FsDeps['language'] = NO_LANGUAGE_SERVER
         home: machineHome
     });
 
-    const insideWatcher = new InsideWatcher();
+    const insideWatcher = new InsideWatcher({ places: inside, work: { onMove: () => () => undefined } });
 
     insideWatcher.subscribe('client', (event) => events.push(event));
     dispatcher = new Dispatcher();
@@ -205,7 +205,7 @@ describe('a folder of the machine that an environment shows', () => {
     test('goes by its path on the machine, whichever way it is named', async () => {
         expect(await ask('fs.list', { path: inApp('.') })).toMatchObject({ ok: true, result: { path: machineFolder } });
         expect(await ask('fs.read', { path: inApp('notes.md') })).toMatchObject({ ok: true, result: { kind: 'text', text: 'of the project itself' } });
-        expect(await ask('fs.watch', { path: inApp('.') })).toMatchObject({ ok: false, error: { code: 'not-inside' } });
+        expect(await ask('fs.watch', { path: inApp('.') })).toMatchObject({ ok: false, error: { code: 'bad-path' } });
     });
 });
 

@@ -25,7 +25,7 @@ import {
     readInside,
     writeInside
 } from '../fs/inside-files.ts';
-import { judgeFolder, type InsidePlaces } from '../fs/inside-place.ts';
+import type { InsidePlaces } from '../fs/inside-place.ts';
 import { grepInside, listInsideFiles, searchInside } from '../fs/inside-search.ts';
 import type { InsideWatcher } from '../fs/inside-watch.ts';
 import { indexLines } from '../fs/line-index.ts';
@@ -122,20 +122,8 @@ function refuseClosed(client: ClientConnection): void {
 /* The watches, each kept under the path the client asked for: that is what it hears of and lets go by. */
 function registerWatches(dispatcher: Dispatcher, { watcher, inside, machineHome }: Pick<FsDeps, 'watcher' | 'inside' | 'machineHome'>): void {
     dispatcher.register('fs.watch', async (payload, client) => {
-        const place = await inside.places.heldPlaceOf(client.id, payload.path);
-
-        if (place !== null) {
-            const { asked, real } = await judgeFolder(place, payload.path);
-
-            // The client hears of the folder it named, and one of the machine is told of under its own name only.
-            if (readInsideOnly(real) === null) {
-                throw new NotInsideError('not-inside', `That folder is one of this machine, watched under its own path: ${real}`);
-            }
-            inside.watcher.watch(client.id, place, asked);
-
-            if (client.closed) {
-                inside.watcher.detachAll(client.id);
-            }
+        if (readInsideOnly(payload.path) !== null) {
+            await inside.watcher.watch(client.id, payload.path);
 
             return {};
         }

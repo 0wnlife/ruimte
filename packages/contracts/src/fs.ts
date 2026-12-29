@@ -240,7 +240,7 @@ export const FsWatchPayloadSchema = z.object({
 export const FsChangedEventSchema = z.object({
     root: z.string(),
     paths: z.array(z.string()),
-    // Absolute files or directories; absent when a watcher could not name every change.
+    // Absolute files or directories; absent when a watcher could not name every change. With `root` among `paths` as well, anything below it may have changed.
     changedPaths: z.array(z.string()).optional()
 });
 export type FsChangedEvent = z.infer<typeof FsChangedEventSchema>;

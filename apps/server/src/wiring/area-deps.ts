@@ -296,7 +296,11 @@ export function remoteDeps({ runtime, machine, stores, projects, work, remote }:
 export function fsDeps(input: AreaInput): FsDeps {
     return {
         watcher: input.git.folders,
-        inside: { places: input.environments.inside, watcher: new InsideWatcher(), copies: new InsideCopies() },
+        inside: {
+            places: input.environments.inside,
+            watcher: new InsideWatcher({ places: input.environments.inside, work: input.environments.environments.work }),
+            copies: new InsideCopies()
+        },
         boundaryOf: boundaryOf(input),
         machineHome: input.machine.machineHome,
         language: input.language.host,

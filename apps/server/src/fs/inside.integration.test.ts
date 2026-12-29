@@ -169,7 +169,7 @@ describe.skipIf(process.platform === 'win32')('a worktree that exists only insid
     });
 
     test('watches a change made inside', async () => {
-        const watcher = new InsideWatcher();
+        const watcher = new InsideWatcher({ places: { heldPlaceOf: async () => place }, work: { onMove: () => () => undefined } });
         const changed: string[][] = [];
 
         watcher.subscribe('client', (event) => {
@@ -177,7 +177,7 @@ describe.skipIf(process.platform === 'win32')('a worktree that exists only insid
                 changed.push((event.payload as { changedPaths?: string[] }).changedPaths ?? []);
             }
         });
-        watcher.watch('client', place, folder);
+        await watcher.watch('client', folder);
         // The guest's watch is up once it answers a request sent after it.
         await guest.stat(inside);
         await writeFile(join(inside, 'src', 'later.ts'), 'export {};\n');

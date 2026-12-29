@@ -45,6 +45,7 @@ import { NewEntryRow } from '@/files/NewEntryRow';
 import { isQuickLookKey, useQuickLook } from '@/files/quick-look';
 import { basenameOf, dirnameOf } from '@/paths/file-path';
 import { useCanvas } from '@/state/canvas';
+import { unnamedChange } from '@/state/changed-paths';
 import { useEndpointId } from '@/state/current-endpoint';
 import { useFiles } from '@/state/files';
 import { filesRootOf, useFilesRoot } from '@/state/files-root';
@@ -361,9 +362,9 @@ export function FilesPanel() {
             return;
         }
         return transport.on('fs.changed', (payload) => {
-            for (const path of payload.paths) {
-                if (cacheRef.current.has(path)) {
-                    void load(path);
+            for (const dir of cacheRef.current.keys()) {
+                if (payload.paths.includes(dir) || unnamedChange(payload, dir)) {
+                    void load(dir);
                 }
             }
         });

@@ -39,7 +39,11 @@ export const NOTHING_INSIDE: InsidePlaces = {
 };
 
 export function noInsideFiles(): InsideFiles {
-    return { places: NOTHING_INSIDE, watcher: new InsideWatcher(), copies: new InsideCopies() };
+    return {
+        places: NOTHING_INSIDE,
+        watcher: new InsideWatcher({ places: NOTHING_INSIDE, work: { onMove: () => () => undefined } }),
+        copies: new InsideCopies()
+    };
 }
 
 /* The git handlers over what a test names; a service it names nothing for fails the test that reaches it. */
