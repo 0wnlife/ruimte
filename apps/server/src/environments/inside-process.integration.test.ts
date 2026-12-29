@@ -1,6 +1,7 @@
 import { afterAll, describe, expect, test } from 'bun:test';
 import { spawn, type ChildProcess } from 'node:child_process';
 import { once } from 'node:events';
+import { existsSync } from 'node:fs';
 import { mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -70,7 +71,8 @@ describe.skipIf(process.platform === 'win32')('a process inside', () => {
         expect(await there(inside.pidFile)).toBe(false);
     });
 
-    test('takes what it started along, also a job in a process group of its own', async () => {
+    // Without /proc a stop reaches the process group alone. An environment runs Linux, so only this machine as the inside can lack it.
+    test.skipIf(!existsSync('/proc/self/stat'))('takes what it started along, also a job in a process group of its own', async () => {
         const inside = insideProcess('job', run);
         const child = start(inside, ['bash', '-c', 'set -m; sleep 300 & echo $!; wait']);
         const job = Number(await firstLine(child));
