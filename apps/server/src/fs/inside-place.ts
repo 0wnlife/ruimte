@@ -2,7 +2,7 @@ import { isAbsolute, join, posix, resolve } from 'node:path';
 import { CodedError } from '@adecore/agents';
 import { isWithin } from '@adecore/utils/path';
 import { PROJECT_DIR, shownPath } from '@ruimte/contracts';
-import { orAbsent, orUnseen, ProjectFsError } from '../disk/fs-error.ts';
+import { isUnanswered, orAbsent, orUnseen, ProjectFsError } from '../disk/fs-error.ts';
 import { readInsideOnly } from '../disk/inside-path.ts';
 import { isMachineStatePath, MachineHomeError, type MachineHome } from '../disk/machine-home.ts';
 import { isInside } from '../disk/paths.ts';
@@ -23,6 +23,11 @@ export interface InsidePlace {
     fs: ProjectFs;
     /* The folders a change may land in: where the worktrees of the project go inside. */
     roots: readonly string[];
+    /*
+     * The worktrees of the project that lie on this machine and that its environment shows, a change may land in as well.
+     * Asked only for a path in none of the roots, since git has to list them.
+     */
+    shownWorktrees(): Promise<readonly string[]>;
     /* What a read may land in besides, past a link: the project's own folder, which a client that holds it reads anyway. */
     folder: string;
     /* The one folder a request keeps to besides, with its links resolved; null for a request that names none. */
@@ -41,6 +46,8 @@ export interface InsidePlacesDeps {
     folderOf(projectId: string): string | null;
     projectOfFolder(folder: string): string | null;
     holdersOf(projectId: string): readonly string[];
+    /* The worktrees git lists for the project in its folder that Ruimte made for it, wherever they are. */
+    worktreesOf(projectId: string, folder: string): Promise<readonly string[]>;
     home: InsidePlace['home'];
 }
 
@@ -73,6 +80,14 @@ export interface InsidePlaces {
      * holds. `within` is the folder the request keeps to, past every link.
      */
     heldPlaceOf(clientId: string, path: string, within?: string): Promise<InsidePlace | null>;
+    /*
+     * The whole of a project whose work runs inside, for a change a program of there names, such as the edit of a language
+     * server: its own folder besides its worktrees, all reached inside. A link made there then leads no further than its
+     * maker reaches, also one that changes after it was judged. Null for a project that runs on the machine.
+     */
+    wholePlaceOf(projectId: string): Promise<InsidePlace | null>;
+    /* The same for a client, held as above. */
+    projectPlaceOf(clientId: string, projectId: string, within?: string): Promise<InsidePlace | null>;
     /* What a path stands for that a process of the project in `folder` names, a relative one from `cwd`, the project's folder without it. */
     nameOf(folder: string, path: string, cwd?: string): NamedPath;
     /* Whether the project in `folder` runs inside an environment, also while that is not ready. */
@@ -81,8 +96,32 @@ export interface InsidePlaces {
     rootsOf(folder: string): readonly string[];
 }
 
-export function insidePlaces({ work, folderOf, projectOfFolder, holdersOf, home }: InsidePlacesDeps): InsidePlaces {
+/*
+ * Where a request lands that carries out an edit of a project's servers. A server inside an environment chose the path, so
+ * the machine never opens it by its name here: whatever runs inside could put a link there after it was judged. A request
+ * without `editOf` is a person's own and goes by its path.
+ */
+export async function placeFor(
+    places: Pick<InsidePlaces, 'heldPlaceOf' | 'projectPlaceOf'>,
+    clientId: string,
+    editOf: string | undefined,
+    path: string,
+    within?: string
+): Promise<InsidePlace | null> {
+    const place = editOf === undefined ? null : await places.projectPlaceOf(clientId, editOf, within);
+
+    return place ?? (await places.heldPlaceOf(clientId, path, within));
+}
+
+export function insidePlaces({ work, folderOf, projectOfFolder, holdersOf, worktreesOf, home }: InsidePlacesDeps): InsidePlaces {
     const rootsOf = (projectId: string): readonly string[] => work.worktreeFoldersOf(projectId);
+    const heldBy = async (clientId: string, place: InsidePlace, within?: string): Promise<InsidePlace> => {
+        if (!holdersOf(place.projectId).includes(clientId)) {
+            throw new InsideError('not-held', 'That project is not open here');
+        }
+
+        return within === undefined ? place : await keptWithin(place, within);
+    };
     const placeOf = async (path: string): Promise<InsidePlace | null> => {
         const only = readInsideOnly(path);
 
@@ -103,7 +142,38 @@ export function insidePlaces({ work, folderOf, projectOfFolder, holdersOf, home 
             throw new InsideError('environment-not-ready', lookup.reason);
         }
 
-        return { projectId, fs: lookup.fs, roots: rootsOf(projectId), folder, within: null, home };
+        return { projectId, fs: lookup.fs, roots: rootsOf(projectId), shownWorktrees: async () => [], folder, within: null, home };
+    };
+    const wholePlaceOf = async (projectId: string): Promise<InsidePlace | null> => {
+        const lookup = await work.of(projectId);
+
+        if (lookup.kind === 'not-ready') {
+            throw new InsideError('environment-not-ready', lookup.reason);
+        }
+
+        const { fs } = lookup;
+
+        if (fs.place.kind === 'machine') {
+            return null;
+        }
+
+        const folder = folderOf(projectId);
+
+        if (folder === null) {
+            throw new InsideError('project-not-found', 'This machine does not know that project');
+        }
+
+        let listed: Promise<readonly string[]> | undefined;
+
+        return {
+            projectId,
+            fs,
+            roots: [folder, ...rootsOf(projectId)],
+            shownWorktrees: () => (listed ??= worktreesOf(projectId, folder).then((worktrees) => shownOf(fs, worktrees))),
+            folder,
+            within: null,
+            home
+        };
     };
 
     /* What the project in a folder of the machine runs in now, or null for one that runs on the machine. */
@@ -125,11 +195,13 @@ export function insidePlaces({ work, folderOf, projectOfFolder, holdersOf, home 
         heldPlaceOf: async (clientId, path, within) => {
             const place = await placeOf(path);
 
-            if (place !== null && !holdersOf(place.projectId).includes(clientId)) {
-                throw new InsideError('not-held', 'That project is not open here');
-            }
+            return place === null ? null : await heldBy(clientId, place, within);
+        },
+        wholePlaceOf,
+        projectPlaceOf: async (clientId, projectId, within) => {
+            const place = await wholePlaceOf(projectId);
 
-            return place === null || within === undefined ? place : await keptWithin(place, within);
+            return place === null ? null : await heldBy(clientId, place, within);
         },
         nameOf: (folder, path, cwd = folder) => {
             const lookup = insideOf(folder);
@@ -152,6 +224,28 @@ export function insidePlaces({ work, folderOf, projectOfFolder, holdersOf, home 
             return projectId === null ? [] : rootsOf(projectId);
         }
     };
+}
+
+/*
+ * Which of these worktrees of the machine an environment shows, by their own paths and never by where those lead: whatever
+ * runs inside can put a link in the place of a worktree, and would then choose what counts as the project. A change is
+ * judged by its real path, so one through such a link lies in none of them.
+ */
+function shownOf(fs: ProjectFs, worktrees: readonly string[]): string[] {
+    return worktrees.flatMap((worktree) => (readInsideOnly(worktree) === null ? (shownAs(fs, worktree) ?? []) : []));
+}
+
+/* The name a folder of the machine goes by through its environment; null for one that is not shown there. */
+function shownAs(fs: ProjectFs, path: string): string | null {
+    try {
+        return fs.fromProgram(fs.toProgram(path));
+    } catch (e) {
+        if (e instanceof ProjectFsError && e.code === 'outside-root') {
+            return null;
+        }
+
+        throw e;
+    }
 }
 
 /* Whether a path written from `cwd` needs no environment to say what it is: it stays in one of these folders, or is no path of a program inside. */
@@ -285,7 +379,8 @@ function rootIn({ fs }: Pick<InsidePlace, 'fs'>, roots: readonly string[], real:
  * folder of the machine is shown inside, however it was asked for, so what lies there is held to the machine's own rule.
  */
 async function landIn(place: InsidePlace, roots: readonly string[], real: string, named: string): Promise<string> {
-    const root = rootIn(place, roots, real, named);
+    const isIn = (root: string): boolean => isInside(place.fs.path, root, real);
+    const root = rootIn(place, roots.some(isIn) ? roots : await place.shownWorktrees(), real, named);
 
     if (place.within !== null) {
         rootIn(place, [place.within], real, named);
@@ -397,10 +492,16 @@ export async function judgeRead(place: InsidePlace, path: string): Promise<strin
  * What a change may touch: inside the project's worktrees there, never `.git` or Ruimte's own state, which moves only
  * through `project.save` and its rev. Answers the real path, its root and whether it is there.
  */
-export async function judgeChange(place: InsidePlace, path: string, verb: string, keepLink = true): Promise<{ real: string; root: string; exists: boolean }> {
+export async function judgeChange(
+    place: InsidePlace,
+    path: string,
+    verb: string,
+    keepLink = true,
+    known?: readonly string[]
+): Promise<{ real: string; root: string; exists: boolean }> {
     const asked = insidePath(place, path);
     const { real, exists } = await realInside(place.fs, asked, keepLink);
-    const root = await landIn(place, await realRootsOf(place), real, asked);
+    const root = await landIn(place, known ?? (await realRootsOf(place)), real, asked);
 
     await refuseTakingMachine(place, real);
 
@@ -414,6 +515,25 @@ export async function judgeChange(place: InsidePlace, path: string, verb: string
     }
 
     return { real, root, exists };
+}
+
+/* Why none of a list of changes may be made, by where each path really lands; null when all may. Rejects when the environment does not answer. */
+export async function changeRefusal(place: InsidePlace, paths: readonly string[]): Promise<string | null> {
+    try {
+        const roots = await realRootsOf(place);
+
+        for (const path of paths) {
+            await judgeChange(place, path, 'changed', true, roots);
+        }
+
+        return null;
+    } catch (e) {
+        if (isUnanswered(e)) {
+            throw e;
+        }
+
+        return errorText(e);
+    }
 }
 
 /* A failure of the guest in the words of the request, with its code where the port has one. */

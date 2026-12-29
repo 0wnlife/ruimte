@@ -39,6 +39,7 @@ export function fakeInsideProject(projectId: string, folder: string, files: Reco
         folderOf: (asked) => (asked === projectId ? folder : null),
         projectOfFolder: (asked) => (asked === folder ? projectId : null),
         holdersOf: () => [],
+        worktreesOf: async () => [],
         home: new MachineHome(join(folder, 'no-home'))
     });
 

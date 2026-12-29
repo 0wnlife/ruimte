@@ -1,6 +1,7 @@
 import { stat } from 'node:fs/promises';
 import { CodedError } from '@adecore/agents';
 import { BUNDLE_MAX_BYTES, type BytesReadHeader, type BytesReadPayload, type ByteResource, type ChatAttachment } from '@ruimte/contracts';
+import { mtimeOf } from '../disk/mtime.ts';
 
 type BytesErrorCode = 'not-found' | 'bad-offset' | 'bundle-too-large';
 
@@ -99,7 +100,7 @@ export async function readBytes(sources: ByteSources, payload: BytesReadPayload,
     return {
         mime: found.mime,
         size: info.size,
-        version: found.version ?? `${Math.trunc(info.mtimeMs)}-${info.size}`,
+        version: found.version ?? `${mtimeOf(info)}-${info.size}`,
         offset: payload.offset,
         bytes: piece
     };

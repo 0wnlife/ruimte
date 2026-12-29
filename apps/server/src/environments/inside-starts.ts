@@ -171,7 +171,7 @@ export class InsideStarts {
     }
 
     /* A process inside that holds the way back to the machine until it ended; throws when that way is gone. */
-    private process(id: string, placement: Placement, leftovers: readonly string[] = []): InsideProcess {
+    process(id: string, placement: Placement, leftovers: readonly string[] = []): InsideProcess {
         const release = placement.holdRelay();
         const process = insideProcess(id, (argv) => this.runner.run(placement, argv), leftovers);
 

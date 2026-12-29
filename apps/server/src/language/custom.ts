@@ -271,6 +271,10 @@ function replaced(servers: StoredServer[], server: CustomLanguageServer): Stored
         : [...servers, stored];
 }
 
+export function runsFor(server: CustomLanguageServer, folder: string): boolean {
+    return server.projects === undefined || server.projects.includes(folder);
+}
+
 /* What a server of a person's own runs: one process, named by its id on the wire. */
 export function customProfile(server: CustomLanguageServer): KindProfile {
     return {
@@ -285,7 +289,7 @@ export function customProfile(server: CustomLanguageServer): KindProfile {
                 command: server.command,
                 args: () => server.args,
                 initializationOptions: () => server.initializationOptions ?? {},
-                env: server.env,
+                approvedEnv: server.env,
                 // A server that offers the pull expects it, since the daemon says it pulls; one that does not is never asked.
                 pullDiagnostics: true
             }

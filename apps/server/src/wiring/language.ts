@@ -3,11 +3,18 @@ import type { AgentLineageStore } from '@adecore/agents/coordination';
 import { bestEffort } from '../best-effort.ts';
 import type { SqlAnalysis } from '../database/sql-analysis.ts';
 import type { MachineHome } from '../disk/machine-home.ts';
+import { projectKey } from '../disk/place-key.ts';
+import { readyFs } from '../disk/project-fs.ts';
 import type { SharedWatch } from '../disk/shared-watch.ts';
 import { EditorAssistModel } from '../editor-assist/model.ts';
 import type { Environments } from '../environments/environments.ts';
+import { refuseClosed } from '../fs/inside-lookup.ts';
+import { changeRefusal, type InsidePlaces } from '../fs/inside-place.ts';
 import { LanguageHost } from '../language/host.ts';
+import { environmentLanguage } from '../language/inside-exec.ts';
+import type { InsideHome } from '../language/inside.ts';
 import { NativePolicy, phpLanguageServerCheckout, sqlLanguageServerCheckout } from '../language/native.ts';
+import { spawnLanguageProcess } from '../language/runtime.ts';
 import type { ProjectStore } from '../projects/project-store.ts';
 import { provenanceChat } from '../provenance/chat-facts.ts';
 import { CommitOrigins } from '../provenance/commit-origins.ts';
@@ -37,8 +44,16 @@ interface LanguageInput {
     providers: ProvidersBundle;
     lineage: Pick<AgentLineageStore, 'madeBy'>;
     seams: Pick<DaemonSeams, 'clock' | 'language' | 'git'>;
-    git: Pick<GitBundle, 'worktrees' | 'checkouts' | 'merges'>;
-    environments: Pick<Environments, 'onInsideGrew'>;
+    git: Pick<GitBundle, 'worktrees' | 'placed' | 'checkouts' | 'merges'>;
+    environments: Pick<Environments, 'place' | 'processIn' | 'ready' | 'work' | 'linkOf' | 'onInsideGrew'>;
+    places: Pick<InsidePlaces, 'wholePlaceOf'>;
+}
+
+/* Where the servers of a project run: the environment it is linked to, or null for this machine. */
+function languageHomeOf(environments: Pick<Environments, 'linkOf'>, projectId: string): InsideHome | null {
+    const link = environments.linkOf(projectId);
+
+    return link === null ? null : { key: projectKey(projectId), ...link };
 }
 
 export async function wireLanguage({
@@ -53,7 +68,8 @@ export async function wireLanguage({
     lineage,
     seams,
     git,
-    environments
+    environments,
+    places
 }: LanguageInput): Promise<LanguageBundle> {
     const host = new LanguageHost({
         root: join(home, 'language-servers'),
@@ -62,12 +78,31 @@ export async function wireLanguage({
         watch: { seams: watches },
         folderOf: (projectId) => projects.index.folderOf(projectId),
         holders: (projectId) => projects.holdersOf(projectId),
-        machineHome,
+        machineHome: { refuse: (path) => refuseClosed(machineHome, path) },
         // A compiled daemon ignores local sources and installs the pinned native releases.
         native: new NativePolicy({ checkouts: { 'php-native': phpLanguageServerCheckout(compiled), 'sql-native': sqlLanguageServerCheckout(compiled) } }),
         sqlSettings: (projectId) => sqlAnalysis.settingsOf(projectId),
         untrusted: (path) => agents.untrusted.inFolder(path),
-        agentWorktrees: (folder) => git.worktrees.agentWorktrees(folder)
+        agentWorktrees: (folder) => git.worktrees.agentWorktrees(folder),
+        inside: environmentLanguage({
+            place: (start) => environments.place(start),
+            processIn: (placement, id) => environments.processIn(placement, id),
+            homeOf: (projectId) => languageHomeOf(environments, projectId),
+            fsOf: (projectId) => readyFs(environments.work.now(projectId)),
+            settled: (projectId) => environments.work.of(projectId),
+            changeRefusal: async (projectId, paths) => {
+                const place = await places.wholePlaceOf(projectId);
+
+                return place === null ? 'The project no longer runs inside an environment' : await changeRefusal(place, paths);
+            },
+            agentWorktrees: (folder) => git.placed.worktrees.agentWorktrees(folder),
+            spawn: spawnLanguageProcess,
+            onChange: (listener) => {
+                const stops = [environments.ready.onReadyChange(listener), environments.work.onMove(listener)];
+
+                return () => stops.forEach((stop) => stop());
+            }
+        })
     });
     await host.load();
     environments.onInsideGrew(() => void bestEffort('Stopping the language servers of a folder an environment shows', host.stopRefused()));

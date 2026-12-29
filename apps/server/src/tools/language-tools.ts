@@ -144,7 +144,11 @@ function sqlLines(answer: ActionOutput<'language.sql'>): string[] {
         ...(answer.dialect === null ? [] : [`dialect\t${answer.dialect}\t${answer.version ?? '-'}`]),
         ...(answer.snapshot === null ? missing : [`snapshot\t${field(answer.snapshot)}\t${answer.takenAt ?? '-'}`]),
         `check\t${answer.command}`,
-        ...(answer.installed ? [] : ['note\tThe SQL server is not installed on this machine, so the command is not there yet; a person installs it in the app'])
+        ...(answer.installed
+            ? []
+            : [
+                  `note\t${field(answer.missing ?? 'The SQL server is not installed on this machine, so the command is not there yet; a person installs it in the app')}`
+              ])
     ];
 }
 

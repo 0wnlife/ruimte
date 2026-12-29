@@ -7,6 +7,7 @@ import { homeFolder } from '@ruimte/service/home';
 import { bestEffort } from '../best-effort.ts';
 import { ClientSinks } from '../client-sinks.ts';
 import { readInsideOnly } from '../disk/inside-path.ts';
+import { isInside } from '../disk/paths.ts';
 import type { PlaceKey } from '../disk/place-key.ts';
 import type { StandingInside, Standings } from '../disk/standing-inside.ts';
 import { errorText } from '../error-text.ts';
@@ -20,7 +21,7 @@ import type { NewWorktree } from './ignored-copies.ts';
 import { localBranch, parseWorktreeList, withOperationBranches, type Listed } from './refs.ts';
 import { cachedRepos } from './repo-cache.ts';
 import { makeRepoFolder, refuseHoldingMachine, repoFileExists, worktreeFolderMode } from './repo-files.ts';
-import { GitError, READ_ONLY_GIT, git, gitOrThrow as run, runGit, toplevel, verifyRev } from './run.ts';
+import { GitError, isOutsideRepository, READ_ONLY_GIT, git, gitOrThrow as run, runGit, toplevel, verifyRev } from './run.ts';
 import { parsePorcelain, resolveBase } from './status.ts';
 import { heldLock, lockWorktree, readLocks, withoutLock } from './worktree-lock.ts';
 import type { WorktreeAgent, WorktreeAgents } from './worktree-merge.ts';
@@ -444,8 +445,39 @@ export class Worktrees {
     }
 
     /*
+     * The worktrees git lists for the repositories of a folder that were made for one project. One made without a project
+     * belongs to the folder its repository is in, so it counts only while that repository lies in this folder. A folder git
+     * calls no repository has none, which only ever keeps a change out; a git that failed otherwise throws.
+     */
+    async madeForProject(folder: string, projectId: string): Promise<string[]> {
+        const { path } = currentGit().fs;
+        const found = await this.repos(folder);
+        const lists = await Promise.all(
+            (found.length === 0 ? [folder] : found.map((repo) => repo.path)).map(async (repo) => {
+                try {
+                    const { main, entries } = await this.read(repo);
+                    const records = await this.registerOf(main).read();
+                    const isOwn = (record: WorktreeRecord | undefined): boolean =>
+                        record !== undefined && (record.projectId === projectId || (record.projectId === undefined && isInside(path, folder, main)));
+
+                    return entries.map((entry) => entry.path).filter((listed) => isOwn(records.get(listed)));
+                } catch (error) {
+                    if (error instanceof GitError && error.code === 'not-a-repo') {
+                        return [];
+                    }
+
+                    throw error;
+                }
+            })
+        );
+
+        return [...new Set(lists.flat())];
+    }
+
+    /*
      * The main checkout of the repository a folder is in, and the worktrees the register made for an
-     * agent's node. A worktree a person made themselves is not among them; null outside a repository.
+     * agent's node. A worktree a person made themselves is not among them; null outside a repository. Inside an environment a
+     * git that failed otherwise throws, since what it lists there decides which programs may run the code of an agent.
      */
     async agentWorktrees(folder: string): Promise<{ main: string; paths: string[] } | null> {
         try {
@@ -454,11 +486,14 @@ export class Worktrees {
 
             return { main, paths: [...records].filter(([, record]) => record.madeBy !== 'client' && record.nodeId !== undefined).map(([path]) => path) };
         } catch (error) {
-            if (error instanceof GitError) {
-                return null;
+            if (!(error instanceof GitError)) {
+                throw error;
+            }
+            if (currentGit().fs.place.kind === 'mounted' && !(await isOutsideRepository(folder))) {
+                throw new GitError('git-failed', `Git could not list the worktrees of ${folder}`);
             }
 
-            throw error;
+            return null;
         }
     }
 

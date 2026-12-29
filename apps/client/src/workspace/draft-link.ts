@@ -10,12 +10,13 @@ export function liveDraftLink(endpointId: string): DraftLink | null {
         return null;
     }
     return {
-        read: async (path) => {
-            const read = await transport.request('fs.read', { path });
+        read: async (path, editOf) => {
+            const edit = editOf === null ? {} : { editOf };
+            const read = await transport.request('fs.read', { path, ...edit });
 
-            return read.kind === 'too-large' ? readLargeText(endpointId, path, read, null) : read;
+            return read.kind === 'too-large' ? readLargeText(endpointId, path, read, null, edit) : read;
         },
-        write: (path, text, expectedMtime) => writeMachineText(transport, path, text, expectedMtime),
+        write: (path, text, expectedMtime, editOf) => writeMachineText(transport, path, text, expectedMtime, editOf),
         projectOpen: () => {
             const connection = windowWorkspace()?.connection;
             return connection?.endpointId === endpointId ? connection.projects.whenOpen() : Promise.resolve();

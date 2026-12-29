@@ -182,7 +182,7 @@ function files() {
 
     const kindOf = (stats) => stats.isFile() ? 'file' : stats.isDirectory() ? 'directory' : stats.isSymbolicLink() ? 'symlink' : 'other';
     const identityOf = (stats) => stats.dev + ':' + stats.ino + ':' + stats.birthtimeMs;
-    const statOf = (stats) => ({ kind: kindOf(stats), size: stats.size, mtimeMs: Math.floor(stats.mtimeMs), mode: stats.mode & 0o7777, identity: identityOf(stats) });
+    const statOf = (stats) => ({ kind: kindOf(stats), size: stats.size, mtimeMs: stats.mtimeMs, mode: stats.mode & 0o7777, identity: identityOf(stats) });
     const bytesOf = (data) => Buffer.from(typeof data === 'string' ? data : '', 'base64');
 
     // Opens a regular file at a path that was just resolved, and looks again once it is open: a folder on the way that

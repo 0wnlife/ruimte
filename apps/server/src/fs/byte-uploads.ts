@@ -7,6 +7,7 @@ import { CodedError } from '@adecore/agents';
 import { KeyedSerializer } from '@adecore/utils/async';
 import type { FsWriteBytesStartPayload, FsWriteResult } from '@ruimte/contracts';
 import { bestEffort } from '../best-effort.ts';
+import { mtimeOf } from '../disk/mtime.ts';
 import { withCreateParent } from './create-parent.ts';
 import { deepestExisting } from './create.ts';
 import { assertOpenGround, inTurnOfFile, realRoots, rootOf, type WriteBoundary } from './write.ts';
@@ -230,7 +231,7 @@ export async function publishBytes(write: ByteWrite, bytes: Uint8Array, boundary
 
             const published = await lstat(place.real);
 
-            return { size: published.size, mtime: Math.round(published.mtimeMs) };
+            return { size: published.size, mtime: mtimeOf(published) };
         };
 
         return await publishes.run(place.real, () => (found === null ? publish() : inTurnOfFile(found, publish)));

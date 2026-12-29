@@ -18,8 +18,9 @@ export const languageFeature = defineAgentFeature({
         language: new AgentLanguage({
             host: {
                 forAgent: (projectId, request, work) => later.language().host.forAgent(projectId, request, work),
-                programOf: (kind) => later.language().host.programOf(kind),
-                cachedWorkspaceProblems: (projectId) => later.language().host.cachedWorkspaceProblems(projectId)
+                shellCallOf: (projectId, kind, path) => later.language().host.shellCallOf(projectId, kind, path),
+                cachedWorkspaceProblems: (projectId) => later.language().host.cachedWorkspaceProblems(projectId),
+                readProjectText: (projectId, path) => later.language().host.readProjectText(projectId, path)
             },
             sql: databases.sqlAnalysis
         })

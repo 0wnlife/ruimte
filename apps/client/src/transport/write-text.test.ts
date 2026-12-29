@@ -47,6 +47,15 @@ describe('a save to a machine', () => {
         expect(asked.at(-1)?.type).toBe('fs.writeCommit');
     });
 
+    test('says whose edit the text holds, in one frame and in pieces', async () => {
+        const { transport, asked } = machine(['fs.writeStart']);
+
+        await writeMachineText(transport, '/a.txt', 'small', 1, 'p1');
+        await writeMachineText(transport, '/a.txt', LARGE, 1, 'p1');
+
+        expect(asked.filter(({ type }) => type === 'fs.write' || type === 'fs.writeStart').map(({ payload }) => payload.editOf)).toEqual(['p1', 'p1']);
+    });
+
     test('refuses past one frame on a machine that takes no pieces, and asks it nothing', async () => {
         const { transport, asked } = machine([]);
 

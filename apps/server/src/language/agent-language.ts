@@ -1,10 +1,10 @@
 import { basename } from 'node:path';
 import { ToolRefusal } from '@adecore/agents/context';
 import { fileUriToPath, lspLanguageId, type Diagnostic, type Range } from '@adecore/lsp';
-import { storedPathOf, type LanguageMethod, type SqlChoice } from '@ruimte/contracts';
+import { shownPath, storedPathOf, type LanguageMethod, type SqlChoice } from '@ruimte/contracts';
 import { languageOf } from '../disk/language-of.ts';
 import { shellQuote } from '../shell-quote.ts';
-import { readTextOrNull, type AgentDocument, type LanguageHost } from './host.ts';
+import type { AgentDocument, LanguageHost } from './host.ts';
 import { KIND_PROFILES } from './profiles.ts';
 import type { SqlFileContext } from './sql-file-context.ts';
 import { BUILD_HELD_MESSAGE } from './worktree-build.ts';
@@ -103,8 +103,10 @@ interface AgentSqlFile {
     takenAt: string | null;
     /* The command that checks the file from a shell, with the dialect and the snapshot it is read against. */
     command: string;
-    /* Whether the program of the command is installed on this machine; without it the command names it bare. */
+    /* Whether the program of the command is there, where the project runs; without it the command names it bare. */
     installed: boolean;
+    /* Why it is not, and what installs it, for a project that runs inside an environment. */
+    missing?: string;
 }
 
 interface AgentLanguagePlace {
@@ -285,10 +287,14 @@ function kindOfProcess(process: string): string {
     return kind?.kind ?? process;
 }
 
+/* A path as an agent reads and writes it: from the project's folder, or in full, and one that exists only inside as it is there. */
+function namedBy({ folder }: AgentLanguagePlace, path: string): string {
+    return shownPath(storedPathOf(folder, path));
+}
+
 interface AgentLanguageOptions {
-    host: Pick<LanguageHost, 'forAgent' | 'programOf' | 'cachedWorkspaceProblems'>;
+    host: Pick<LanguageHost, 'forAgent' | 'shellCallOf' | 'cachedWorkspaceProblems' | 'readProjectText'>;
     sql: { fileContext(projectId: string, path: string): Promise<SqlFileContext> };
-    readText?: (path: string) => Promise<string | null>;
 }
 
 function isSql(path: string): boolean {
@@ -364,7 +370,7 @@ export class AgentLanguage {
     }
 
     async sqlFile(place: AgentLanguagePlace, path: string): Promise<AgentSqlFile> {
-        const stored = storedPathOf(place.folder, path);
+        const stored = namedBy(place, path);
         if (!isSql(path)) {
             throw new ToolRefusal(
                 'not-sql',
@@ -379,13 +385,13 @@ export class AgentLanguage {
             choice.source === 'unbound'
                 ? 'generic'
                 : (snapshot?.dialect ?? (connection === null ? null : connection.config.engine === 'sqlite' ? 'sqlite' : 'mysql'));
-        const program = this.options.host.programOf('sql-native');
+        const { program, file, seesMachine, missing } = await this.options.host.shellCallOf(place.projectId, 'sql-native', path);
         const command = [
             `${program === null ? 'sql-language-server' : shellQuote(program)} check`,
             ...(dialect === null ? [] : [`--dialect ${dialect}`]),
             ...(snapshot?.version === undefined ? [] : [`--version ${shellQuote(snapshot.version)}`]),
-            ...(snapshot === null ? [] : [`--schema ${shellQuote(snapshot.path)}`]),
-            shellQuote(path)
+            ...(snapshot === null || !seesMachine ? [] : [`--schema ${shellQuote(snapshot.path)}`]),
+            shellQuote(shownPath(file))
         ].join(' ');
         return {
             path: stored,
@@ -397,7 +403,8 @@ export class AgentLanguage {
             snapshot: snapshot?.path ?? null,
             takenAt: snapshot?.takenAt ?? null,
             command,
-            installed: program !== null
+            installed: program !== null,
+            ...(missing === undefined ? {} : { missing })
         };
     }
 
@@ -411,7 +418,7 @@ export class AgentLanguage {
             );
         }
 
-        const textOf = this.textReader();
+        const textOf = this.textReader(place);
         const withheld = new Set<string>();
         const found: AgentDiagnostic[] = [];
 
@@ -464,7 +471,7 @@ export class AgentLanguage {
 
             const answer = await document.request(method, { item });
             const items = Array.isArray(answer.result) ? (answer.result as TypeItem[]) : [];
-            const textOf = this.textReader(document);
+            const textOf = this.textReader(place, document);
             const typeOf = async (entry: TypeItem): Promise<AgentType | null> => {
                 const target = fileUriToPath(entry.uri);
 
@@ -473,7 +480,7 @@ export class AgentLanguage {
                 }
 
                 return {
-                    ...spanOf(storedPathOf(place.folder, target), entry.selectionRange ?? entry.range, await textOf(target)),
+                    ...spanOf(namedBy(place, target), entry.selectionRange ?? entry.range, await textOf(target)),
                     name: entry.name,
                     kind: SYMBOL_KINDS[entry.kind - 1] ?? 'symbol',
                     detail: entry.detail ?? null
@@ -503,14 +510,14 @@ export class AgentLanguage {
     ): Promise<AgentAnswerHead & { locations: AgentSpan[] }> {
         return this.ask(place, caller, path, async (document, head) => {
             const answer = await document.request(method, { position: positionIn(document.text, at), ...extra });
-            const textOf = this.textReader(document);
+            const textOf = this.textReader(place, document);
             const locations: AgentSpan[] = [];
             for (const { uri, range } of locationsOf(answer.result)) {
                 const target = fileUriToPath(uri);
                 if (target === null) {
                     continue;
                 }
-                locations.push(spanOf(storedPathOf(place.folder, target), range, await textOf(target)));
+                locations.push(spanOf(namedBy(place, target), range, await textOf(target)));
             }
             return { ...head, locations };
         });
@@ -522,8 +529,8 @@ export class AgentLanguage {
         path: string,
         work: (document: AgentDocument, head: AgentAnswerHead) => Promise<T>
     ): Promise<T> {
-        const stored = storedPathOf(place.folder, path);
-        const disk = await this.readText(path);
+        const stored = namedBy(place, path);
+        const disk = await this.readText(place, path);
         if (disk === null) {
             throw new ToolRefusal('bad-path', `${stored} cannot be read as text`);
         }
@@ -561,6 +568,13 @@ export class AgentLanguage {
         }
         const missing = document.servers.filter((server) => server.state === 'not-installed').map((server) => server.kind);
         if (missing.length === document.servers.length) {
+            const inside = document.servers.flatMap((server) => server.missingInside ?? []);
+            if (inside.length > 0) {
+                throw new ToolRefusal(
+                    'language-server-not-installed',
+                    `The ${missing.join(' and ')} language server does not run where this project lives. ${[...new Set(inside)].join('. ')}`
+                );
+            }
             throw new ToolRefusal(
                 'language-server-not-installed',
                 `The ${missing.join(' and ')} language server is not installed on this machine; a person installs it in the app, in Settings under Language servers, which an agent cannot do`
@@ -576,12 +590,12 @@ export class AgentLanguage {
         throw new ToolRefusal('language-server-starting', `The language server of ${stored} did not come up in time; ask again in a moment`);
     }
 
-    private readText(path: string): Promise<string | null> {
-        return (this.options.readText ?? readTextOrNull)(path);
+    private readText(place: AgentLanguagePlace, path: string): Promise<string | null> {
+        return this.options.host.readProjectText(place.projectId, path);
     }
 
     /* Reads each file once; the document that is open answers with its own text, which may be newer than the disk. */
-    private textReader(open?: AgentDocument): (path: string) => Promise<string | null> {
+    private textReader(place: AgentLanguagePlace, open?: AgentDocument): (path: string) => Promise<string | null> {
         const texts = new Map<string, string | null>(open === undefined ? [] : [[open.absolutePath, open.text]]);
 
         return async (path) => {
@@ -591,7 +605,7 @@ export class AgentLanguage {
                 return known;
             }
 
-            const text = await this.readText(path);
+            const text = await this.readText(place, path);
             texts.set(path, text);
 
             return text;

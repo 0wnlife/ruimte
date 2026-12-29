@@ -1,14 +1,16 @@
 import { afterAll, describe, expect, test } from 'bun:test';
 import { createHash } from 'node:crypto';
-import { chmod, mkdir, mkdtemp, readdir, readFile, realpath, rm, stat, symlink, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, readdir, readFile, realpath, rm, stat, symlink, utimes, writeFile } from 'node:fs/promises';
 import { connect } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { spawnChatProcess, type SpawnChatProcess } from '@adecore/agents/chat';
 import { ProjectFsError } from '../disk/fs-error.ts';
 import { hostFs } from '../disk/host-fs.ts';
+import { mtimeOf } from '../disk/mtime.ts';
 import { projectKey } from '../disk/place-key.ts';
 import { withScratch, type FsBurst, type FsChange } from '../disk/project-fs.ts';
+import { readFile as readMachineFile } from '../fs/read.ts';
 import { startGuestFs, type GuestFs } from './guest-client.ts';
 import { relayGuestArgs } from './relay.ts';
 
@@ -119,6 +121,19 @@ for (const runtime of runtimes) {
             await guest.delete(join(root, 'c.ts'));
             await guest.deleteTree(join(root, 'src'));
             expect(await codeOf(guest.stat(join(root, 'src')))).toBe('not-found');
+        });
+
+        test.each([0.3, 0.7])('tells the time of a file as the machine does, also %s ms into a millisecond', async (fraction) => {
+            const path = join(root, 'timed.ts');
+
+            await writeFile(path, 'a');
+            await utimes(path, 1_000, (1_000_000 + fraction) / 1_000);
+
+            const { mtime } = await readMachineFile(path);
+
+            expect(mtime).toBe(mtimeOf(await guest.stat(path)));
+            expect(mtime).toBe(mtimeOf(await hostFs.stat(path)));
+            await rm(path);
         });
 
         test('refuses everything outside its roots, through links too', async () => {

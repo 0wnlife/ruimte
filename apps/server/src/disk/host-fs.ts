@@ -44,7 +44,7 @@ function statOf(stats: Stats): FsStat {
     return {
         kind: kindOf(stats),
         size: Number(stats.size),
-        mtimeMs: Math.floor(Number(stats.mtimeMs)),
+        mtimeMs: Number(stats.mtimeMs),
         mode: Number(stats.mode) & 0o7777,
         identity: `${stats.dev}:${stats.ino}:${stats.birthtimeMs}`
     };

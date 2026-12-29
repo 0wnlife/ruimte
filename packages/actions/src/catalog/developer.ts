@@ -1092,7 +1092,8 @@ export const DEVELOPER_ACTIONS = {
             snapshot: z.string().nullable(),
             takenAt: z.string().nullable(),
             command: z.string(),
-            installed: z.boolean()
+            installed: z.boolean(),
+            missing: z.string().optional()
         })
     },
     'template.list': {

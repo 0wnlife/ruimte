@@ -14,6 +14,7 @@ export type FsKind = 'file' | 'directory' | 'symlink' | 'other';
 export interface FsStat {
     kind: FsKind;
     size: number;
+    /* As the system tells it, with its fraction; what a client is told of it is `mtimeOf`. */
     mtimeMs: number;
     /* The permission bits. */
     mode: number;

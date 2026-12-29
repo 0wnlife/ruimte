@@ -27,11 +27,25 @@ describe('the files a workspace edit creates', () => {
         const transport = fakeTransport();
         expect(await draftFiles('local', transport, 'p1').create!('/work/src/UserInterface.php', '<?php\n')).toBeNull();
         expect(transport.calls).toEqual([
-            { type: 'fs.create', payload: { path: '/work/src/UserInterface.php', kind: 'file', text: '<?php\n', projectId: 'p1', edits: false } }
+            { type: 'fs.create', payload: { path: '/work/src/UserInterface.php', kind: 'file', text: '<?php\n', projectId: 'p1', edits: false, editOf: 'p1' } }
         ]);
         const refused = fakeTransport('That path is already there');
         expect(await draftFiles('local', refused, 'p1').create!('/work/src/User.php', '')).toBe('That path is already there');
     });
+});
+
+test('what an edit reads is asked for as a read of that edit, and not where no project is', async () => {
+    const transport = fakeTransport();
+
+    await draftFiles('local', transport, 'p1').read('/work/a.ts');
+    await draftFiles('local', transport, 'p1').exists!('/work/a.ts');
+    await draftFiles('local', transport).read('/work/a.ts');
+
+    expect(transport.callsOf('fs.read').map(({ payload }) => payload)).toEqual([
+        { path: '/work/a.ts', editOf: 'p1' },
+        { path: '/work/a.ts', editOf: 'p1' },
+        { path: '/work/a.ts' }
+    ]);
 });
 
 describe('overwriting', () => {
@@ -62,7 +76,10 @@ describe('overwriting', () => {
             ).toEqual({ applied: true });
             expect(transport.callsOf('fs.read').length).toBeGreaterThan(0);
             expect(transport.callsOf('fs.create')).toEqual([
-                { type: 'fs.create', payload: { path: '/work/src/a.php', kind: 'file', text: 'new', projectId: 'p1', edits: false, overwrite: true } }
+                {
+                    type: 'fs.create',
+                    payload: { path: '/work/src/a.php', kind: 'file', text: 'new', projectId: 'p1', edits: false, editOf: 'p1', overwrite: true }
+                }
             ]);
             expect(disk.text).toBe('new');
         } finally {
@@ -76,7 +93,7 @@ describe('overwriting', () => {
         const files = draftFiles('local', transport, 'p1');
         expect(await files.rename('/work/src/new.php', '/work/src/old.php', { overwrite: true })).toBeNull();
         expect(transport.calls).toEqual([
-            { type: 'fs.rename', payload: { path: '/work/src/new.php', to: '/work/src/old.php', projectId: 'p1', edits: false, overwrite: true } }
+            { type: 'fs.rename', payload: { path: '/work/src/new.php', to: '/work/src/old.php', projectId: 'p1', edits: false, editOf: 'p1', overwrite: true } }
         ]);
         expect(textDrafts.isUnsaved('local', '/work/src/old.php')).toBe(false);
         textDrafts.discard('local', '/work/src/old.php');
@@ -96,7 +113,7 @@ describe('the files a workspace edit deletes', () => {
     test('are deleted through the machine, or say why the machine did not delete them', async () => {
         const transport = fakeTransport();
         expect(await draftFiles('local', transport, 'p1').delete!('/work/src/Old.php', { recursive: false })).toBeNull();
-        expect(transport.calls).toEqual([{ type: 'fs.delete', payload: { path: '/work/src/Old.php', projectId: 'p1', edits: false } }]);
+        expect(transport.calls).toEqual([{ type: 'fs.delete', payload: { path: '/work/src/Old.php', projectId: 'p1', edits: false, editOf: 'p1' } }]);
         const refused = fakeTransport('That path is not there');
         expect(await draftFiles('local', refused, 'p1').delete!('/work/src/Old.php', { recursive: true })).toBe('That path is not there');
     });
@@ -183,6 +200,46 @@ describe('a file that moves and is edited while it has an unsaved draft', () => 
         expect(await files.save!([{ path: '/work/moved/new.php', disk: read, text: 'draft edited' }])).toBeNull();
         expect(file()).toMatchObject({ path: '/work/moved/new.php', text: 'draft edited' });
         expect(drafts.isUnsaved('local', '/work/moved/new.php')).toBe(false);
+    });
+
+    test('is saved as the edit of the server under the old name and the new one, when the edit changes it, moves it and changes it again', async () => {
+        const [from, to] = ['/work/moved/old.php', '/work/moved/new.php'];
+        const written: unknown[] = [];
+        const drafts = new TextDrafts(() => ({
+            read: async () => ({ kind: 'text', text: 'disk', mtime: 1 }) as never,
+            write: async (path, text, expectedMtime, editOf) => {
+                written.push([path, text, editOf]);
+                return { mtime: expectedMtime + 1 } as never;
+            },
+            projectOpen: async () => undefined
+        }));
+        const files = draftFiles('local', fakeTransport(), 'p1', drafts);
+        const release = [drafts.hold('local', from), drafts.hold('local', to)];
+        const documentChanges = [
+            { textDocument: { uri: `file://${from}`, version: null }, edits: [] },
+            { kind: 'rename' as const, oldUri: `file://${from}`, newUri: `file://${to}` },
+            { textDocument: { uri: `file://${to}`, version: null }, edits: [] }
+        ];
+
+        drafts.open('local', from, { text: 'disk', mtime: 1 });
+        // The steps of the edit as the editors that are open take them; the moved file opens under its new name halfway.
+        for (const changes of [documentChanges, documentChanges.slice(1, 2)]) {
+            await files.asServerEdit({ documentChanges: changes }, async () => {
+                drafts.edit('local', from, `changed ${changes.length}`);
+                expect(await files.rename(from, to)).toBeNull();
+                drafts.open('local', to, { text: 'disk', mtime: 2 });
+                drafts.edit('local', to, `changed again ${changes.length}`);
+            });
+            await drafts.save('local', to);
+        }
+
+        expect(written).toEqual([
+            [from, 'changed 3', 'p1'],
+            [to, 'changed again 3', 'p1'],
+            [from, 'changed 1', 'p1'],
+            [to, 'changed again 1', 'p1']
+        ]);
+        release.forEach((done) => done());
     });
 
     test('catches a change of the file that came with the move, before anything read it there', async () => {

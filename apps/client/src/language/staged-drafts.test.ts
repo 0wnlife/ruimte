@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import { settle } from '@adecore/editor-react/testing';
 import { FakeEditorEngine } from '@adecore/editor/fake';
 import type { WorkspaceEdit } from '@adecore/lsp';
+import { mountDraftEditor } from '@/files/draft-editor';
 import { TextDrafts, useTextDrafts, type DraftLink } from '@/state/text-drafts';
 import { useToasts } from '@/state/toasts';
 import { installWorkspaceRegistries } from '@/wiring/workspace-registries';
@@ -42,9 +43,11 @@ function setup() {
         [MAIN, { text: mainText('greetAll'), mtime: 1 }]
     ]);
     let clock = 1;
+    const written: [string, string | null][] = [];
     const link: DraftLink = {
         read: async (path) => ({ kind: 'text', path, ...disk.get(path)! }) as never,
-        write: async (path, text) => {
+        write: async (path, text, _expectedMtime, editOf) => {
+            written.push([path, editOf]);
             clock += 1;
             disk.set(path, { text, mtime: clock });
             return { mtime: clock } as never;
@@ -55,7 +58,7 @@ function setup() {
     const transport = new FakeLanguageTransport();
     transport.answers.set('fs.read', ((payload: { path: string }) => ({ kind: 'text', path: payload.path, ...disk.get(payload.path)! })) as never);
     const project = new RuimteProject(transport, 'p1', '/work/app', draftFiles('local', transport, 'p1', drafts));
-    return { disk, drafts, transport, project };
+    return { disk, drafts, transport, project, written };
 }
 
 beforeEach(() => {
@@ -123,6 +126,43 @@ describe('a rename that changes a file no editor holds', () => {
         expect(transport.documents.has('src/main.ts')).toBe(false);
 
         language.dispose();
+        project.dispose();
+    });
+
+    test('is saved as the edit of that server, in the file no editor holds and in the open one, and typing after it as the own text', async () => {
+        const { drafts, project, written } = setup();
+        // The surface that draws the file.
+        drafts.hold('local', GREETING);
+        const { editor, unmount } = mountDraftEditor(
+            new FakeEditorEngine(),
+            {} as HTMLElement,
+            drafts,
+            { endpointId: 'local', path: GREETING, disk: { text: greetingText('greetAll'), mtime: 1 } },
+            { theme: 'light' }
+        );
+        const language = createEditorLanguage(project, editor, greetingUri, 'typescript');
+        await language.document.ready;
+
+        await project.language.applyWorkspaceEdit(renameEdit('greetAll', 'greetEveryone'));
+        expect(await drafts.save('local', GREETING)).toBe(true);
+        expect(await drafts.save('local', MAIN)).toBe(true);
+        expect(written).toEqual([
+            [GREETING, 'p1'],
+            [MAIN, 'p1']
+        ]);
+
+        drafts.edit('local', GREETING, 'typed\n');
+        expect(await drafts.save('local', GREETING)).toBe(true);
+        expect(written.at(-1)).toEqual([GREETING, null]);
+
+        // An edit that does not fit changes nothing, so the typing stays the person's.
+        drafts.edit('local', GREETING, 'typed on\n');
+        expect(await project.language.applyWorkspaceEdit(renameEdit('greetAll', 'greetEveryone'))).toMatchObject({ applied: false });
+        expect(await drafts.save('local', GREETING)).toBe(true);
+        expect(written.at(-1)).toEqual([GREETING, null]);
+
+        language.dispose();
+        unmount();
         project.dispose();
     });
 

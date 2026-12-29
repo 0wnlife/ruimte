@@ -110,7 +110,8 @@ export function readOnlyFiles(texts: Record<string, string> = {}): DraftProjectF
         stage: () => undefined,
         save: async () => null,
         rename: async () => null,
-        watchUnsaved: () => () => undefined
+        watchUnsaved: () => () => undefined,
+        asServerEdit: (_edit, run) => run()
     };
 }
 

@@ -50,6 +50,7 @@ function placeOn(fs: FakeProjectFs): InsidePlace {
         fs,
         folder: FOLDER,
         roots: [FOLDER],
+        shownWorktrees: async () => [],
         within: null,
         home: { refuse: async () => undefined, refuseHolding: async () => undefined, policy: async () => NO_MACHINE_HOME }
     };

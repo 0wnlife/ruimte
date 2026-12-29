@@ -172,7 +172,8 @@ function rig(options: RigOptions = {}): Rig {
             resolve: (command) => (['nimlsp', 'taplo'].includes(command) ? `/bin/${command}` : null)
         }),
         exists: options.exists ?? (async (path) => (options.files ?? []).includes(path) || (options.folders ?? []).includes(path)),
-        isFolder: async (path) => (options.folders ?? []).includes(path),
+        // Only a test that names its folders needs them made up; the rest have theirs on the disk.
+        ...(options.folders === undefined ? {} : { isFolder: async (path: string) => options.folders!.includes(path) }),
         readText: async (path) => (path === join(WORK, 'package.json') ? (options.packageJson ?? null) : (options.texts?.[path] ?? null)),
         ...(options.sqlSettings === undefined ? {} : { sqlSettings: options.sqlSettings }),
         untrusted: (path) => (options.untrusted ?? []).some((folder) => path === folder || path.startsWith(`${folder}${sep}`))
@@ -878,7 +879,7 @@ describe('language servers of a person', () => {
         expect(opened.servers).toEqual([saved.id]);
         await ready(host, saved.id);
         const [process] = spawner.of('nimlsp');
-        expect(process!.spec).toMatchObject({ command: 'nimlsp', args: ['--stdio'], cwd: WORK, env: { ZLS_LOG: '1' } });
+        expect(process!.spec).toMatchObject({ command: 'nimlsp', args: ['--stdio'], cwd: WORK, approvedEnv: { ZLS_LOG: '1' } });
         expect(process!.spec.env.BUN_BE_BUN).toBeUndefined();
         expect(process!.server.received.find((message) => message.method === 'initialize')?.params).toMatchObject({
             initializationOptions: { snippets: true }
@@ -1036,6 +1037,39 @@ describe('commands', () => {
         host.answerEdit('client-2', { projectId: 'p1', editId, applied: true });
         host.answerEdit('client-1', { projectId: 'p1', editId, applied: false, failureReason: 'Not open' });
         expect((await running).result).toEqual({ applied: { applied: false, failureReason: 'Not open' } });
+    });
+
+    it('lets a server have so many edits and questions wait for a client, and answers the next at once', async () => {
+        const { host, server, events } = await runningServer();
+        const answered: unknown[] = [];
+        const { promise: ended, resolve: end } = Promise.withResolvers<void>();
+        const askOften = (method: string, params: object): void => {
+            for (let i = 0; i < 51; i++) {
+                void server.request(method, params).then(
+                    (answer) => answered.push(answer),
+                    () => undefined
+                );
+            }
+        };
+        server.handle('workspace/executeCommand', async () => {
+            askOften('workspace/applyEdit', { edit });
+            askOften('window/showMessageRequest', { type: 2, message: 'Sure?', actions: [{ title: 'Yes' }] });
+            await ended;
+        });
+
+        const running = host.command('client-1', { projectId: 'p1', path: 'src/a.ts', command: 'fix.all' });
+        // More messages than one settle carries over.
+        for (let i = 0; i < 20; i++) {
+            await settle();
+        }
+
+        expect(kinds(events['client-1'], 'language.edit')).toHaveLength(50);
+        expect(kinds(events['client-1'], 'language.message')).toHaveLength(50);
+        expect(answered).toHaveLength(2);
+        expect(answered).toContainEqual({ applied: false, failureReason: 'The client still has other edits to answer' });
+        expect(answered).toContain(null);
+        end();
+        await running;
     });
 
     it('refuses an edit while no command runs, and one the client leaves unanswered', async () => {
@@ -1522,8 +1556,14 @@ function importEdit(path: string, text: string) {
 function recordingFile() {
     const calls: string[] = [];
     const written: Array<{ path: string; text: string }> = [];
+    const refusals: { asked: string[][]; answer: () => Promise<string | null> } = { asked: [], answer: async () => null };
     const file = {
         move: async () => void calls.push('move'),
+        refusal: (paths: readonly string[]) => {
+            refusals.asked.push([...paths]);
+
+            return refusals.answer();
+        },
         write: async (path: string, text: string) => {
             calls.push('write');
             written.push({ path, text });
@@ -1536,7 +1576,7 @@ function recordingFile() {
         delete: async (path: string) => void calls.push(`delete ${path}`)
     };
 
-    return { calls, written, file };
+    return { calls, written, refusals, file };
 }
 
 describe('files that move', () => {
@@ -1553,6 +1593,26 @@ describe('files that move', () => {
     }
 
     const importEdits = () => ({ documentChanges: [importEdit(join(WORK, 'src/a.ts'), './c'), importEdit(join(WORK, 'src/b.ts'), './c')] });
+
+    it('leaves out an edit that reaches where it may not before any editor or file takes a step of it, and still moves', async () => {
+        const { host, calls, refusals, file, events } = await moveRig(importEdits);
+        refusals.answer = async () => 'outside the project';
+
+        expect(await host.renameFiles('client-1', 'p1', aToC.from, aToC.to, true, file)).toEqual([]);
+
+        expect(refusals.asked).toEqual([[join(WORK, 'src/b.ts')]]);
+        expect(calls).toEqual(['move']);
+        expect(kinds(events['client-1'], 'language.edit')).toEqual([]);
+        expect((await host.log('p1', 'typescript')).some((line) => line.text.includes('outside the project'))).toBe(true);
+    });
+
+    it('moves nothing when nobody can tell whether an edit may be made', async () => {
+        const { host, calls, refusals, file } = await moveRig(importEdits);
+        refusals.answer = () => Promise.reject(new Error('Box is stopped'));
+
+        await expect(host.renameFiles('client-1', 'p1', aToC.from, aToC.to, true, file)).rejects.toThrow('Box is stopped');
+        expect(calls).toEqual([]);
+    });
 
     it('makes what a server would change before the move, in the open editor and in the file nobody has open, and tells it afterwards', async () => {
         const { host, server, calls, written, file, events } = await moveRig(importEdits);
@@ -2555,6 +2615,14 @@ describe('build code in the worktree of an agent', () => {
             await host.stopRefused();
             expect((await host.status('p2')).find((status) => status.server === 'rust')).toMatchObject({ state: 'crashed' });
             expect((await host.status('p1')).find((status) => status.server === 'rust')).toMatchObject({ state: 'ready' });
+
+            // It says why it does not run, which is not that building is held, and a press on start changes nothing.
+            const started = spawner.of('rust').length;
+            await host.restart('p2', 'rust');
+            const refused = (await host.status('p2')).find((status) => status.server === 'rust');
+            expect(refused).toMatchObject({ state: 'crashed', message: expect.stringContaining('does not start here') });
+            expect(refused?.buildHeld).not.toBe(true);
+            expect(spawner.of('rust')).toHaveLength(started);
 
             // The project that comes last in the list still hears the choice.
             await host.end('p1');

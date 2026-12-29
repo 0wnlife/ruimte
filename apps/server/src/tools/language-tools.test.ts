@@ -3,6 +3,7 @@ import { mkdir, mkdtemp, realpath, rm, symlink, writeFile } from 'node:fs/promis
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { AgentHost } from '../agent-calls/host.ts';
+import { fakeInsideProject } from '../fs/inside-lookup-test-helpers.ts';
 import type { LanguageAgentHost } from '../language/agent-language.ts';
 import { toolAnswer, toolCall } from './tool-test-helpers.ts';
 
@@ -10,6 +11,7 @@ let root = '';
 let folder = '';
 let asked: { action: string; path: string; position?: { line: number; column: number } }[] = [];
 let pulled = true;
+let sqlMissing: { missing?: string } = {};
 let host: AgentHost;
 
 const SERVERS = [{ kind: 'sql-native', state: 'ready' }];
@@ -123,7 +125,8 @@ beforeEach(async () => {
             snapshot: '/home/snap/shop.json',
             takenAt: '2026-10-07T09:00:00.000Z',
             command: 'sql-language-server check --dialect mariadb --version 11.4.2-MariaDB --schema /home/snap/shop.json /repo/db/report.sql',
-            installed: false
+            installed: false,
+            ...sqlMissing
         })
     };
     host = {
@@ -218,6 +221,9 @@ describe('language tools', () => {
             'check\tsql-language-server check --dialect mariadb --version 11.4.2-MariaDB --schema /home/snap/shop.json /repo/db/report.sql',
             'note\tThe SQL server is not installed on this machine, so the command is not there yet; a person installs it in the app'
         ]);
+        sqlMissing = { missing: 'sql-language-server is not installed in Box' };
+        expect((await file('sql', 'db/report.sql')).at(-1)).toBe('note\tsql-language-server is not installed in Box');
+        sqlMissing = {};
     });
 
     test('a path outside the project folder or its worktrees is refused, a link out of it too', async () => {
@@ -226,5 +232,25 @@ describe('language tools', () => {
         expect((await file('diagnostics', 'db/missing.sql'))[0]).toStartWith('refused\tbad-path\t');
         expect((await file('diagnostics', 'db'))[0]).toStartWith('refused\tbad-path\t');
         expect(asked).toEqual([]);
+    });
+
+    test('asks about a file that exists only inside by the path an agent has there, held to its project', async () => {
+        const box = fakeInsideProject('p1', folder, {
+            '/workspaces/app.worktrees/fix/report.sql': 'SELECT 1;\n',
+            '/workspaces/secret/report.sql': 'SELECT 2;\n'
+        });
+
+        try {
+            await file('diagnostics', '/workspaces/app.worktrees/fix/report.sql');
+            await file('diagnostics', '/workspaces/app/db/report.sql');
+            expect((await file('diagnostics', '/workspaces/secret/report.sql'))[0]).toStartWith('refused\t');
+        } finally {
+            box.stop();
+        }
+
+        expect(asked).toEqual([
+            { action: 'diagnostics', path: box.at('/workspaces/app.worktrees/fix/report.sql') },
+            { action: 'diagnostics', path: join(folder, 'db', 'report.sql') }
+        ]);
     });
 });
