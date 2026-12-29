@@ -64,6 +64,11 @@ export function carriesFiles(types: readonly string[]): boolean {
     return types.includes('Files');
 }
 
+/* Whether this drag brings files a canvas can show, from inside the app or out of the file manager. */
+export function carriesFilesToShow(types: readonly string[]): boolean {
+    return carriesPaths(types) || carriesFiles(types);
+}
+
 export type FinderRefusal = 'no-bridge' | 'other-machine';
 
 /*

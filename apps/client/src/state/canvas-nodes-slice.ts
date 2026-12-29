@@ -1,5 +1,6 @@
 import { DEFAULT_TITLES, emptyCanvasGroupIds, groupFrame, isUnknownNode, nodeColorPatch, withMemberIds } from '@ruimte/contracts';
 import { centerWorld, containsPoint, snapToGrid } from '@/canvas-model/math';
+import { folderIn } from '@/paths/machine-path';
 import { arrangedPlacement, arrangeGroupMembers } from '@/state/arrange-group';
 import type { CanvasState } from '@/state/canvas';
 import { withoutStep } from '@/state/canvas-history';
@@ -161,7 +162,7 @@ export function createCanvasNodesSlice(
                 url: options.url,
                 ...(options.browserOwner ? { browserOwner: options.browserOwner } : {}),
                 device: options.device,
-                cwd: options.cwd ?? host?.worktree?.path,
+                cwd: options.cwd ?? host?.worktree?.path ?? (options.homeFolder === undefined ? undefined : folderIn(options.homeFolder, id)),
                 command: options.command,
                 resume: options.resume,
                 provider: options.provider,

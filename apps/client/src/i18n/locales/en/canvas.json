@@ -459,6 +459,8 @@
         "ended": "“{{name}}” ended, since one canvas was left",
         "takenApart": "Took “{{name}}” apart",
         "saveFailed": "Could not change the main canvas",
+        "addFailed": "Could not add this to the main canvas",
+        "ownNodes": "On the main canvas itself",
         "undoFailed": "Could not undo this step",
         "redoFailed": "Could not redo this step",
         "overtaken": "The main canvas changed since.",

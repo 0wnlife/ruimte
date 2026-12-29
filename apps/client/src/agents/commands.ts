@@ -10,9 +10,9 @@ import { availableAgents, type AgentTarget } from '@/state/agent-availability';
  * One command per agent CLI per kind of node, from the daemon's catalog. A CLI that is not installed is
  * left out: the Agents settings pane is where that gets fixed, not the palette.
  */
-function agentCommands(target: AgentTarget, providers: ProviderInfo[], onCanvas: boolean): Command[] {
+function agentCommands(target: AgentTarget, providers: ProviderInfo[], takesNodes: boolean): Command[] {
     return availableAgents(providers, target).flatMap((provider) => [
-        ...(onCanvas
+        ...(takesNodes
             ? [
                   {
                       id: `agent-${target}-${provider.kind}`,
@@ -38,5 +38,5 @@ export function agentPaletteRows(moment: CommandMoment): Command[] {
     }
     const { providers } = providersOf(moment.endpointId);
 
-    return [...agentCommands('chat', providers, moment.onCanvas), ...agentCommands('terminal', providers, moment.onCanvas)];
+    return [...agentCommands('chat', providers, moment.takesNodes), ...agentCommands('terminal', providers, moment.takesNodes)];
 }

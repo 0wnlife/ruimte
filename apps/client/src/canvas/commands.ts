@@ -31,6 +31,7 @@ import { cameraHistoryStep } from '@/state/canvas-camera-history';
 import { focusedDiagram } from '@/state/diagram';
 import { activeViewOf, useDocument } from '@/state/document';
 import { focusedDrawing } from '@/state/drawing';
+import { addsToGround } from '@/state/ground';
 import { useUi } from '@/state/ui';
 import { isTypingTarget } from '@/surface/canvas/typing-target';
 
@@ -100,8 +101,12 @@ function addingNode(kind: Parameters<typeof createNodeAction>[0]): CommandBehavi
     return {
         keyTier: 'canvas',
         run: () => void createNodeAction(kind),
-        offered: (moment) => moment.onCanvas,
-        key: onCanvasKey(() => void createNodeAction(kind))
+        offered: (moment) => moment.takesNodes,
+        key: onCanvasKey(
+            () => void createNodeAction(kind),
+            undefined,
+            () => addsToGround() && void createNodeAction(kind)
+        )
     };
 }
 
@@ -248,10 +253,11 @@ export const CANVAS_BEHAVIORS = defineBehaviors({
     'add-browser': addingNode('browser'),
     'add-note': addingNode('note'),
     'add-group': addingNode('group'),
-    'add-text': { run: () => createTextAction(), offered: (moment) => moment.onCanvas },
+    'add-text': { run: () => void createTextAction(), offered: (moment) => moment.takesNodes },
     'add-file': {
-        run: () => useUi.getState().openFilePicker({ kind: 'node', at: centerWorld(focusedCanvas().getState()) }),
-        offered: (moment) => moment.onCanvas && moment.folder !== null && { hint: i18next.t('shell:palette.hints.readOnly') }
+        run: () =>
+            useUi.getState().openFilePicker(addsToGround() ? { kind: 'mainCanvas', at: null } : { kind: 'node', at: centerWorld(focusedCanvas().getState()) }),
+        offered: (moment) => moment.takesNodes && moment.folder !== null && { hint: i18next.t('shell:palette.hints.readOnly') }
     },
     'group-selection': {
         keyTier: 'canvas',

@@ -21,7 +21,8 @@ export type CanvasRef = Pick<MainCanvasMember, 'projectId' | 'viewId'>;
 
 type MainCanvases = readonly MainCanvas[];
 
-function contentOf({ id: _id, rev: _rev, ...content }: MainCanvas): MainCanvasContent {
+/* What a person decides about a main canvas. Its ground is the machine's, so getting one is no change that stands in the way of an undo. */
+function contentOf({ id: _id, rev: _rev, ground: _ground, ...content }: MainCanvas): MainCanvasContent {
     return content;
 }
 

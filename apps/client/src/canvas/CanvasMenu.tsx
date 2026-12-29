@@ -83,7 +83,7 @@ export function CanvasCreateItems({ at }: { at: () => Point }) {
                 <ContextMenu.Item onClick={() => canvasStore.getState().setLineTool('line')}>
                     <Icon icon={Minus} size={14} /> {t('drawing:tools.line')}
                 </ContextMenu.Item>
-                <ContextMenu.Item onClick={() => createTextAction(at())}>
+                <ContextMenu.Item onClick={() => void createTextAction(at())}>
                     <Icon icon={Type} size={14} /> {t('kinds.text')} <ContextMenu.Hint>{t('menu.doubleClick')}</ContextMenu.Hint>
                 </ContextMenu.Item>
             </ContextMenu.Group>

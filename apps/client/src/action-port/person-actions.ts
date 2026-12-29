@@ -28,6 +28,7 @@ import type { AgentSession } from '@/state/agent-availability';
 import { focusedCanvas, type CanvasState, type Locks } from '@/state/canvas';
 import { activeViewId, activeViewOf, useDocument, viewOfNode } from '@/state/document';
 import { lastFlagColor, rememberFlagColor } from '@/state/flag-color';
+import { addsToGround, openGround } from '@/state/ground';
 import { placeInFront, placeOfCanvas } from '@/state/places';
 import { backOffer, showMoveToast } from '@/state/show-toast';
 import { useToasts } from '@/state/toasts';
@@ -312,7 +313,7 @@ export function fitAction(viewId: string | null = activeViewId()): void {
 }
 
 interface CreateNodeOptions extends AgentSession {
-    /* The canvas it goes on, when that is not the one in the focused cell. */
+    /* The canvas it goes on. Without one it is the one in the focused cell, else the main canvas on screen itself. */
     viewId?: string | null;
     title?: string;
     /* Notes only: the body it starts with. */
@@ -341,6 +342,10 @@ export async function createNodeAction(
     options: CreateNodeOptions = {},
     place: WorkspaceStores = placeInFront()
 ): Promise<string | null> {
+    if (options.viewId === undefined && addsToGround()) {
+        const ground = await openGround();
+        return ground === null ? null : createNodeAction(kind, { ...options, viewId: ground.viewId }, ground.stores);
+    }
     const viewId = options.viewId ?? place.document.getState().activeViewId;
     if (viewId === null) {
         return null;
@@ -375,10 +380,11 @@ export async function linkNodesAction(viewId: string, from: string, to: string, 
 }
 
 /* Empty and open for typing, the way a double-click on the canvas starts one. */
-export function createTextAction(at: Point | null = null): void {
-    const viewId = activeViewId();
+export async function createTextAction(at: Point | null = null): Promise<void> {
+    const ground = addsToGround() ? await openGround() : null;
+    const viewId = ground?.viewId ?? activeViewId();
     if (viewId !== null) {
-        void perform('canvasText.create', { viewId, text: null, at }).catch(ignoreRefusal);
+        await perform('canvasText.create', { viewId, text: null, at }, { place: ground?.stores ?? placeInFront() }).catch(ignoreRefusal);
     }
 }
 

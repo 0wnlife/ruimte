@@ -53,11 +53,10 @@ import { showFileOnCanvas } from '@/project/on-canvas';
 import { cameraLocksOf, isNodeActive, maximizedNodeOf, useCanvas, useCanvasCamera, useCanvasStore, type CanvasState } from '@/state/canvas';
 import { useEndpointId } from '@/state/current-endpoint';
 import { canLink } from '@/state/edge-lines';
-import { defaultNodeSize } from '@/state/node-size';
 import { cellIdOf, settledPlace } from '@/state/places';
 import { useProjectStores } from '@/state/workspace';
-import { carriesFiles, carriesPaths, dropEffectFor, dropPoints, droppedPaths } from '@/surface/canvas/drop';
-import { finderPaths } from '@/surface/canvas/finder-drop';
+import { carriesFilesToShow, dropEffectFor } from '@/surface/canvas/drop';
+import { filesOfDrop, spotsOfFiles } from '@/surface/canvas/finder-drop';
 import { derivedCardOf, derivedOwnerOf } from '@/surface/canvas/node-body';
 import { isSpaceDown, subscribeSpacePan } from '@/surface/canvas/space-pan';
 import { useWheelCamera } from '@/surface/canvas/use-wheel-camera';
@@ -119,12 +118,6 @@ function resizedTogether(state: Pick<CanvasState, 'nodes' | 'selection' | 'locks
     );
 
     return Object.keys(rects).length < 2 ? null : rects;
-}
-
-/* World units between two files dropped at once: a node's own width and a gutter, so the second one
-   stands beside the first instead of over it. */
-function dropStep(): number {
-    return defaultNodeSize('file').w + 24;
 }
 
 /*
@@ -221,7 +214,8 @@ function selectPressed(s: CanvasState, id: string, additive: boolean): boolean {
 
 /*
  * A canvas in a cell, or with a `frame` one of the canvases on a main canvas. There it fills the main canvas and lets every
- * press outside its frame and its nodes through, and the main canvas owns the camera, the ground and the wheel.
+ * press outside its frame and its nodes through, and the main canvas owns the camera, the ground and the wheel. A `frame` of
+ * null is for what stands on the main canvas itself.
  */
 export function Canvas({ frame }: { frame?: ReactNode }) {
     const framed = frame !== undefined;
@@ -455,9 +449,11 @@ export function Canvas({ frame }: { frame?: ReactNode }) {
         }
     };
 
+    /* What stands on the main canvas itself has no frame to leave, and moves over the canvases there. */
+    const homeOfMove = (): Rect | null => (frame === undefined || frame === null ? null : frameOf(contentOfEditor(canvasStore.getState())));
+
     const startMove = (point: Point, e: ReactPointerEvent): void => {
-        const home = framed ? frameOf(contentOfEditor(canvasStore.getState())) : null;
-        startGesture({ kind: 'move', start: point, applied: { x: 0, y: 0 }, moved: false, home }, e);
+        startGesture({ kind: 'move', start: point, applied: { x: 0, y: 0 }, moved: false, home: homeOfMove() }, e);
     };
 
     /*
@@ -539,7 +535,7 @@ export function Canvas({ frame }: { frame?: ReactNode }) {
             start: { x: grabbed.x * camera.zoom + camera.x, y: grabbed.y * camera.zoom + camera.y },
             applied: { x: 0, y: 0 },
             moved: false,
-            home: framed ? frameOf(contentOfEditor(canvasStore.getState())) : null
+            home: homeOfMove()
         };
 
         gestureRef.current = resumed;
@@ -926,7 +922,7 @@ export function Canvas({ frame }: { frame?: ReactNode }) {
             setDropping(false);
             return;
         }
-        if (!carriesPaths(e.dataTransfer.types) && !carriesFiles(e.dataTransfer.types)) {
+        if (!carriesFilesToShow(e.dataTransfer.types)) {
             return;
         }
         e.preventDefault();
@@ -943,20 +939,17 @@ export function Canvas({ frame }: { frame?: ReactNode }) {
 
     const onDrop = (e: React.DragEvent): void => {
         setDropping(false);
-        if (e.defaultPrevented || gridTakesPath() || (!carriesPaths(e.dataTransfer.types) && !carriesFiles(e.dataTransfer.types))) {
+        if (e.defaultPrevented || gridTakesPath() || !carriesFilesToShow(e.dataTransfer.types)) {
             return;
         }
         e.preventDefault();
-        /* A drag out of the file manager is read here and not in `droppedPaths`: naming its files
-           takes the desktop shell and the machine this project runs on, and it has to happen before
-           the event is over. */
-        const paths = carriesPaths(e.dataTransfer.types) ? droppedPaths(e.dataTransfer) : finderPaths(e.dataTransfer, endpointId);
+        const paths = filesOfDrop(e.dataTransfer, endpointId);
         if (paths.length === 0) {
             return;
         }
         // The drop names no focus, so the canvas under the pointer says itself that it takes the files.
         const { camera, viewId: onto } = canvasStore.getState();
-        const points = dropPoints(toWorld(camera, screenPoint(e)), paths.length, dropStep());
+        const points = spotsOfFiles(toWorld(camera, screenPoint(e)), paths.length);
         for (const [index, path] of paths.entries()) {
             void showFileOnCanvas(path, points[index]!, onto ?? undefined, settledPlace(stores));
         }
@@ -995,7 +988,7 @@ export function Canvas({ frame }: { frame?: ReactNode }) {
         ) {
             return;
         }
-        createTextAction(toWorld(canvasStore.getState().camera, screenPoint(e)));
+        void createTextAction(toWorld(canvasStore.getState().camera, screenPoint(e)));
     };
 
     return (

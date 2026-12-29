@@ -1,7 +1,7 @@
 import { createStore, type StoreApi } from 'zustand';
 import { createCameraSlice, type CameraSlice } from '@/canvas-model/camera-slice';
 import { unionOf, type Camera, type Point } from '@/canvas-model/math';
-import { canvasKeyOf, frameOfMember } from '@/main-canvas/members';
+import { boundsOfMainCanvas, canvasKeyOf } from '@/main-canvas/members';
 import type { CanvasRef } from '@/main-canvas/rules';
 import type { CanvasState } from '@/state/canvas';
 import { currentEndpointId } from '@/state/current-endpoint';
@@ -28,7 +28,7 @@ function createPlane(id: string): StoreApi<PlaneState> {
             boundsOfAll: () => {
                 const mainCanvas = mainCanvasesOf(useMainCanvases.getState(), currentEndpointId()).find((candidate) => candidate.id === id);
 
-                return mainCanvas === undefined ? null : unionOf(mainCanvas.members.map(frameOfMember));
+                return mainCanvas === undefined ? null : unionOf(boundsOfMainCanvas(mainCanvas));
             },
             boundsOfSelection: () => null
         }),

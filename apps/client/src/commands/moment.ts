@@ -2,6 +2,7 @@ import { isCanvasView, isDiagramView, isDrawingView, type ProjectView } from '@r
 import { focusedCanvas, type CanvasNode, type CanvasState } from '@/state/canvas';
 import { currentEndpointId } from '@/state/current-endpoint';
 import { useDocument, type DocumentState } from '@/state/document';
+import { addsToGround } from '@/state/ground';
 import { isScratchProject, shownFolderOf, useProject } from '@/state/project';
 import { windowWorkspace } from '@/workspace/window';
 
@@ -48,6 +49,11 @@ export class CommandMoment {
         const view = this.activeView;
 
         return view !== null && isCanvasView(view);
+    }
+
+    /* What a person adds goes on the canvas with the focus, or on the main canvas itself. */
+    get takesNodes(): boolean {
+        return this.onCanvas || addsToGround();
     }
 
     get drawing(): boolean {

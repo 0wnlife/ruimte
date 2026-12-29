@@ -459,6 +459,8 @@
         "ended": "“{{name}}” is opgeheven, omdat er één canvas overbleef",
         "takenApart": "“{{name}}” is uit elkaar gehaald",
         "saveFailed": "Het hoofdcanvas wijzigen is mislukt",
+        "addFailed": "Dit op het hoofdcanvas zetten is mislukt",
+        "ownNodes": "Op het hoofdcanvas zelf",
         "undoFailed": "Deze stap ongedaan maken is mislukt",
         "redoFailed": "Deze stap opnieuw doen is mislukt",
         "overtaken": "Het hoofdcanvas is sindsdien veranderd.",

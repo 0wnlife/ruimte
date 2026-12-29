@@ -74,8 +74,13 @@ interface SettingsState {
 type PaletteMode = 'default' | 'grep' | 'chats' | 'file';
 
 /* What a picked file becomes. A node carries where it lands, in world units, because the menu that
-   asked knows the point that was right-clicked and the palette does not. */
-type FilePick = { kind: 'node'; at: { x: number; y: number } } | { kind: 'view' } | { kind: 'tab' };
+   asked knows the point that was right-clicked and the palette does not. On a main canvas itself
+   the free space near the middle will do, which `at` null asks for. */
+type FilePick =
+    | { kind: 'node'; at: { x: number; y: number } }
+    | { kind: 'mainCanvas'; at: { x: number; y: number } | null }
+    | { kind: 'view' }
+    | { kind: 'tab' };
 
 interface UiStore {
     paletteOpen: boolean;

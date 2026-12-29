@@ -1,12 +1,12 @@
 import { UNDO_MS } from '@adecore/ui';
-import { MAIN_CANVAS_MAX_MEMBERS, type MainCanvas, type MainCanvasChange, type MainCanvasMember } from '@ruimte/contracts';
+import { MAIN_CANVAS_MAX_MEMBERS, type MainCanvas, type MainCanvasChange } from '@ruimte/contracts';
 import i18next from 'i18next';
 import { toWorld, visibleRect, type Camera, type Point, type Rect } from '@/canvas-model/math';
 import { focusedPlane, planeOf } from '@/main-canvas/camera';
 import { cameraAfter, type CanvasDrop } from '@/main-canvas/drop';
 import { besideAll, centeredOn, contains, frameOf, placeBeside, shifted } from '@/main-canvas/frames';
 import { touches, type HistoryMove, type MadeStep, type StepChoice } from '@/main-canvas/history';
-import { contentOfCanvas, framesNow } from '@/main-canvas/members';
+import { contentOfCanvas, roomNow } from '@/main-canvas/members';
 import { currentNameOf } from '@/main-canvas/names';
 import { combine, join, leave, place, rename, takeApart, type CanvasRef } from '@/main-canvas/rules';
 import { savesOf, type MainCanvasSaves } from '@/main-canvas/saves';
@@ -146,14 +146,14 @@ interface Joining {
     frame: Rect;
     /* False for a canvas of a closed project, whose frame is not known until a person opens it. */
     measured: boolean;
-    /* The frame of a canvas that stands there already. */
-    frameOfOther: (member: MainCanvasMember) => Rect;
+    /* The room a main canvas has taken. */
+    roomOf: (mainCanvas: MainCanvas) => Rect[];
 }
 
 function joiningOf({ projectId, viewId }: CanvasRef): Joining {
     const content = contentOfCanvas({ projectId, viewId });
 
-    return { member: { projectId, viewId }, frame: frameOf(content), measured: content !== null, frameOfOther: framesNow() };
+    return { member: { projectId, viewId }, frame: frameOf(content), measured: content !== null, roomOf: roomNow() };
 }
 
 /*
@@ -178,7 +178,7 @@ function holdProjects({ saves }: Here, canvases: readonly CanvasRef[]): Promise<
 function joinChanges(
     mainCanvases: readonly MainCanvas[],
     id: string,
-    { member, frame, measured, frameOfOther }: Joining,
+    { member, frame, measured, roomOf }: Joining,
     spot: Point | null
 ): MainCanvasChange[] | null {
     const mainCanvas = mainCanvases.find((candidate) => candidate.id === id);
@@ -193,7 +193,7 @@ function joinChanges(
         return null;
     }
 
-    const others = mainCanvas.members.map(frameOfOther);
+    const others = roomOf(mainCanvas);
     // What a closed project has on its canvas is not known here, so the pointer cannot be in the middle of it.
     const place = spot === null || !measured ? besideAll(frame, others) : placeBeside(frame, centeredOn(frame, spot), others);
 

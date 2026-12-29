@@ -1,5 +1,5 @@
 import { messageOf } from '@adecore/ui';
-import { isRecentProject } from '@ruimte/contracts';
+import { isRecentProject, type MainCanvas } from '@ruimte/contracts';
 import i18next from 'i18next';
 import { create, useStore } from 'zustand';
 import { openGuestId } from '@/clients/project/guest-ids';
@@ -222,16 +222,30 @@ async function leaveAll(): Promise<void> {
     await Promise.all(leaving.values());
 }
 
-/* The projects of the canvases on the main canvas on screen, the window's own left out. */
-function projectsOnScreen(endpointId: string, own: string): Set<string> {
+function mainCanvasOnScreen(endpointId: string): MainCanvas | undefined {
     const { plane } = defaultDocumentStore.getState();
-    const mainCanvas = plane === null ? undefined : mainCanvasesOf(useMainCanvases.getState(), endpointId).find(({ id }) => id === plane.id);
 
-    return new Set(mainCanvas?.members.map((member) => member.projectId).filter((projectId) => projectId !== own));
+    return plane === null ? undefined : mainCanvasesOf(useMainCanvases.getState(), endpointId).find(({ id }) => id === plane.id);
 }
 
-/* Whether a project is in use on its machine, so showing it starts nothing a person did not ask for. */
+/* The projects of the canvases on the main canvas on screen, the window's own left out. */
+function projectsOnScreen(endpointId: string, own: string): Set<string> {
+    const mainCanvas = mainCanvasOnScreen(endpointId);
+    const ground = mainCanvas?.ground;
+    const projectIds = [...(mainCanvas?.members ?? []), ...(ground === undefined ? [] : [ground])].map(({ projectId }) => projectId);
+
+    return new Set(projectIds.filter((projectId) => projectId !== own));
+}
+
+/*
+ * Whether showing a project starts nothing a person did not ask for: one in use on its machine. The project that holds what
+ * stands on the main canvas itself is no project a person opens or closes there, so it always is.
+ */
 function isInUse(endpointId: string, projectId: string): boolean {
+    if (mainCanvasOnScreen(endpointId)?.ground?.projectId === projectId) {
+        return true;
+    }
+
     return useProjectList
         .getState()
         .projects.some(

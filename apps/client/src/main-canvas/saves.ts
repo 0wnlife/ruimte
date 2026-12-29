@@ -2,7 +2,7 @@ import type { MainCanvas, MainCanvasChange } from '@ruimte/contracts';
 import i18next from 'i18next';
 import { MainCanvasHistory, type HistoryMove, type MadeStep, type StepChoice } from '@/main-canvas/history';
 import { stepOf } from '@/main-canvas/rules';
-import { mainCanvasesOf, saveMainCanvases, useMainCanvases } from '@/state/main-canvases';
+import { mainCanvasesOf, makeGround, saveMainCanvases, useMainCanvases } from '@/state/main-canvases';
 import { toastFailure, useToasts } from '@/state/toasts';
 import { TransportError, type Transport } from '@/transport-api/transport';
 
@@ -89,6 +89,21 @@ export class MainCanvasSaves {
             this.history.moved(way, taken.step);
 
             return taken.step;
+        });
+    }
+
+    /* Gives a main canvas its ground, after the saves before it. False when it has none, which is said here. */
+    makeGround(id: string): Promise<boolean> {
+        return this.inTurn(async () => {
+            try {
+                await makeGround(this.endpointId, this.transport, id);
+            } catch (e) {
+                toastFailure(i18next.t('canvas:mainCanvas.addFailed'), e);
+
+                return false;
+            }
+
+            return true;
         });
     }
 

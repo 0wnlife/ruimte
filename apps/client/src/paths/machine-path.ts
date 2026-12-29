@@ -8,6 +8,13 @@ export function endsWithSeparator(path: string): boolean {
     return path.endsWith('/') || path.endsWith('\\');
 }
 
+/* A folder inside one the machine named, which says itself which separator it uses. */
+export function folderIn(folder: string, name: string): string {
+    const sep = !folder.includes('/') && folder.includes('\\') ? '\\' : '/';
+
+    return endsWithSeparator(folder) ? `${folder}${name}` : `${folder}${sep}${name}`;
+}
+
 /* A Windows machine takes a forward slash as a separator too, so a path typed that way splits like one the machine wrote. */
 function isSeparator(char: string, sep: string): boolean {
     return char === sep || (sep === '\\' && char === '/');
