@@ -54,11 +54,7 @@ export function wireEnvironments(
                           folder
                       }))
                 : [],
-        projectOfNode: (nodeId) => {
-            const store = later.projects().store;
-
-            return store.placementOf(nodeId)?.projectId ?? store.index.locate(nodeId)?.projectId ?? null;
-        },
+        projectOfNode: (nodeId) => later.projects().store.index.locate(nodeId)?.projectId ?? null,
         spawn: seams.chatSpawn,
         connect: (port) => connect(port, '127.0.0.1'),
         machineEnv: seams.env,

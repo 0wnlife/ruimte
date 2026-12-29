@@ -17,7 +17,6 @@ import i18next from 'i18next';
 import type { StoreApi } from 'zustand';
 import type { LooseStrip } from '@/layout/legacy-files-cell';
 import { openableViewIds } from '@/layout/split';
-import { canvasOfNode } from '@/state/canvas';
 import type { CanvasPatch } from '@/state/canvas-model';
 import { LOCAL_ENDPOINT_ID } from '@/state/endpoints';
 import { stripOf } from '@/state/panel-state';
@@ -35,7 +34,6 @@ import { projectIconAppearance } from './icon-appearance';
 import { rememberProject } from './last-project';
 import { mergeProject } from './merge';
 import type { PanelsPort } from './panels-port';
-import { restorePlacements } from './placement-refusal';
 import { dropProjectDraft, readProjectDraft, writeProjectDraft } from './project-draft';
 import { withoutSessionLayout } from './session-local';
 
@@ -927,17 +925,6 @@ export class ProjectClient {
                     restoreDesignFolders({ views: this.base.views, shared: this.baseShared }, this.documents)
                 ) {
                     useToasts.getState().show({ kind: 'error', title: i18next.t('project:error.projectNotSaved'), description: e.message });
-                    return 'failed' as const;
-                }
-                // The same for a node named to run in a project it cannot run in: it runs where the last save had it.
-                if (
-                    e instanceof TransportError &&
-                    e.code === 'placed-node-invalid' &&
-                    this.base !== null &&
-                    restorePlacements(this.base.views, content.views, (nodeId, runsIn) => canvasOfNode(nodeId)?.getState().updateNode(nodeId, { runsIn }))
-                ) {
-                    useToasts.getState().show({ kind: 'error', title: i18next.t('canvas:runsIn.refused'), description: e.message });
-                    this.scheduleSave();
                     return 'failed' as const;
                 }
                 this.sink.setError(messageOf(e, i18next.t('project:error.projectNotSaved')));

@@ -241,7 +241,7 @@ export interface EnvironmentsOptions {
     folderOf(projectId: string): string | null;
     // The projects that live inside an instance, read from the registry at every lookup; none when absent.
     located?(): readonly LocatedProject[];
-    // The project a node runs in (the one a person placed it in, else its canvas's); null for one no project holds.
+    // The project that holds a node; null for one no project holds.
     projectOfNode?(nodeId: string): string | null;
     // Where the exec client of a process inside runs on the machine, since a path inside means nothing here.
     hostCwd?: string;

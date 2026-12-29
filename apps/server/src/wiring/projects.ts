@@ -83,32 +83,16 @@ export async function wireProjects({ home, machineId, machineHome, stores, agent
     };
 
     const overlays = projectOverlays(home, machineHome);
-    /*
-     * What a node's approvals are kept under: the folder of the project it runs in, or that project's instance and path
-     * when it lives inside an environment. Null for a node placed in a project this machine no longer knows, which nothing
-     * is approved for.
-     */
-    const runPlaceOf = (nodeId: string, canvas: { projectId: string; folder: string }): string | null => {
-        const placement = store.placementOf(nodeId);
-        const { projectId, folder } = placement ?? canvas;
-
-        return folder === null ? null : approvalPlace(folder, store.locationOf(projectId));
-    };
     const links: ProjectLinks = {
         tracked: isTrackedPath,
         endSession,
         personSaved: async (folder, before, after, projectId) => {
-            const canvas = { projectId, folder };
+            const place = approvalPlace(folder, store.locationOf(projectId));
             for (const { nodeId, command, cwd: nodeCwd } of commandsSet(before, after)) {
-                // Approved against the place the node runs in, which is another project's for a node a person placed there.
-                const runPlace = runPlaceOf(nodeId, canvas);
-                if (runPlace === null) {
-                    continue;
-                }
                 // A terminal without a cwd of its own starts in the project folder, as the client creates it.
-                const cwd = nodeCwd ?? store.placementOf(nodeId)?.folder ?? folder;
+                const cwd = nodeCwd ?? folder;
                 try {
-                    await stores.commandApprovals.approve(runPlace, nodeId, command, cwd);
+                    await stores.commandApprovals.approve(place, nodeId, command, cwd);
                 } catch (e) {
                     // Not approved is only asked again; the save itself already landed.
                     console.error(`Approving the command of ${nodeId} failed:`, errorText(e));
@@ -117,13 +101,9 @@ export async function wireProjects({ home, machineId, machineHome, stores, agent
                 sessions.runApproved(nodeId, command, cwd);
             }
             for (const { nodeId, mode } of modesSet(before, after)) {
-                const runPlace = runPlaceOf(nodeId, canvas);
-                if (runPlace === null) {
-                    continue;
-                }
                 // Not written down narrows the node to the mode its person picks for new terminals, which is safe to retry.
                 await stores.modeApprovals
-                    .approve(runPlace, nodeId, mode)
+                    .approve(place, nodeId, mode)
                     .catch((e: unknown) => console.error(`Approving the mode of ${nodeId} failed:`, errorText(e)));
             }
         },
@@ -149,8 +129,7 @@ export async function wireProjects({ home, machineId, machineHome, stores, agent
         templates: { closeProject: (projectId) => later.templates().store.closeProject(projectId) },
         bindings: {
             machineId,
-            started: async (nodeId) => sessions.get(nodeId) !== undefined || stores.lineage.madeBy(nodeId) !== null || (await chats.readChat(nodeId)) !== null,
-            startedIn: (nodeId) => sessions.get(nodeId)?.cwd ?? chats.get(nodeId)?.info.cwd ?? null
+            started: async (nodeId) => sessions.get(nodeId) !== undefined || stores.lineage.madeBy(nodeId) !== null || (await chats.readChat(nodeId)) !== null
         },
         viewFiles: () => [drawings, diagrams],
         closing: (name, nodeIds) =>
@@ -171,7 +150,6 @@ export async function wireProjects({ home, machineId, machineHome, stores, agent
     store.useFiles(later.environments().environments);
     await store.hiddenAgents.load();
     await store.remote.load();
-    await store.placed.load();
     await store.peers.load();
     // Not awaited, so a folder on a slow network mount never holds up the boot.
     void bestEffort('Forgetting projects whose folder is gone', store.forgetMissingFolders());

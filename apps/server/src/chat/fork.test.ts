@@ -518,34 +518,6 @@ describe('forkChat', () => {
         expect(items.filter((item) => kept.item(item.id)).map((item) => item.id)).toEqual(['turn-1', 'user-1']);
     });
 
-    test('a fork of a chat that runs in another project runs there too, on the canvas only', async () => {
-        const items = [turn('turn-1', { lastUuid: 'u-1' }), user('user-1', 'turn-1')];
-        const { deps } = stub({ info: info('claude'), items });
-        const bound: Array<ReadonlyMap<string, string> | undefined> = [];
-        const placed: ChatForkDeps = {
-            ...deps,
-            placementOf: (id) => (id === 'chat-lead' ? { projectId: 'backend', folder: '/work/backend' } : null),
-            mutate: (projectId, apply) =>
-                deps.mutate(projectId, async (content, context) => {
-                    const mutation = await apply(content, context);
-                    bound.push(mutation.bindProjects);
-                    return mutation;
-                })
-        };
-
-        const onCanvas = await forkChat(placed, { chatId: 'chat-lead', turnId: 'turn-1' });
-        expect(onCanvas.nodeId).toBe(onCanvas.info.chatId);
-        expect([...(bound[0] ?? [])]).toEqual([[onCanvas.info.chatId, 'backend']]);
-
-        // A view of its own has no frame to show the project, so the store would refuse a placement there.
-        await forkChat(placed, { chatId: 'chat-lead', turnId: 'turn-1', asView: true });
-        expect(bound[1]).toBeUndefined();
-
-        // A chat that runs in the project of its canvas gives its fork no placement.
-        await forkChat({ ...placed, placementOf: () => null }, { chatId: 'chat-lead', turnId: 'turn-1' });
-        expect(bound[2]).toBeUndefined();
-    });
-
     test('a quote keeps its source in a fork, with the reply it names', async () => {
         const reply: ChatItem = { id: 'answer-1', kind: 'assistant', createdAt: 0, turnId: 'turn-1', streaming: false, text: 'An earlier reply' };
         const quoting: ChatItem = {

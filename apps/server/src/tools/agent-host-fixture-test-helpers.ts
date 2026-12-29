@@ -536,8 +536,7 @@ const PARTS: readonly HostSource<CanvasFixture>[] = [
                         expectedRev
                     ),
                 showView: (projectId, viewId, by) => fixture.store.showView(projectId, viewId, by),
-                machineOfNode: (nodeId) => (fixture.elsewhere.has(nodeId) ? 'machine-b' : fixture.store.machineOfNode(nodeId)),
-                placementOf: (nodeId) => fixture.store.placementOf(nodeId)
+                machineOfNode: (nodeId) => (fixture.elsewhere.has(nodeId) ? 'machine-b' : fixture.store.machineOfNode(nodeId))
             },
             checkouts: {
                 paths: async () => fixture.knobs.worktrees,

@@ -34,13 +34,6 @@ The root `CLAUDE.md` names the invariants; this file holds how the two files kee
 - A canvas kept for another machine's nodes is `hidden` the same way. `splitContent` and `mergeFiles` drop it from both files, and a save that shares one is refused (`hidden-view-shared`). A hidden chat view is stored.
 - A save binds a node to another machine only for a terminal, chat or device node that started nothing here (no live session, chat record or lineage), never to this machine's own id, and never to another machine than the one it is bound to (`remote-node-invalid`).
 
-## Nodes that run in another project
-
-- Which node of a canvas runs in another project of this machine lives in `PlacedStore` under `$RUIMTE_HOME/placed/<projectId>.json`, never in a project file (`placed-store.ts`, on the model of `RemoteStore`). `ProjectStore` lays it over a document as `runsIn: { projectId, name, folder }` only on the way out, with the name and folder the registry holds; the index, every verb and both files see none (`withoutPlacements`, `withoutMachine` in `project-split.ts`). A save that names none keeps the binding, `runsIn: null` takes it back, a node leaving the document takes it along, and a verb's `runsIn` is dropped.
-- A save places a node only for a terminal or chat, never together with `machine`, never in its own project, the Chats project or one the registry does not know, and only changes or takes back a binding of a node that started nothing, or whose live session or chat already works inside the folder it is placed in (the client starts the node before its first save lands) (`placed-node-invalid`). Such a node stays a node on a canvas, like one on another machine.
-- `ProjectMutation.bindProjects` is the daemon's own way to place a node it adds: a child that `agent_start`, `agent_team` or `agent_fork` opens from a placed node inherits the placement.
-- `ProjectStore.placementOf` is where a start reads the project a node runs in; its folder is null for a project the registry no longer knows, which approves and starts nothing in the canvas project's folder instead.
-
 ## Projects that live in an environment
 
 - A project is a folder on the machine or a folder inside an instance of an environment, never mounted. The instance is the registry entry's `location` (`$RUIMTE_HOME/projects.json`), never `project.json`; its `folder` is then the POSIX path inside. An entry is the project at a place only for the same instance and path (`entryAt`), so a path inside never matches a folder on the machine of the same name.

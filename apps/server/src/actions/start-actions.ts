@@ -575,7 +575,7 @@ const startAgentNow: StartHandler = async (input, call) => {
         requireInstalled(host.starts, await host.starts.installedAgents(), kind);
     }
 
-    const work = workPlaceOf(host.projects, caller.caller, place, remote === null && !hidden && !loose && context.origin === undefined);
+    const work = workPlaceOf(host.projects, place);
 
     // Everything that touches the disk or git runs before the lock, so a slow repository holds up no save.
     const onLine = !chat || input.machine != null;
@@ -814,7 +814,6 @@ const startAgentNow: StartHandler = async (input, call) => {
                       ? { ...content, views: withView(content.views, chatView) }
                       : null,
                 ...(remote === null ? {} : { bindMachines: new Map([[id, remote.machineId]]) }),
-                ...(work.projectId === place.projectId ? {} : { bindProjects: new Map([[id, work.projectId]]) }),
                 // Started is not done: the outbox starts the agent, and its task or its first turn says how it went.
                 result: { output, operation: { id: operationIdOf('agent.start', [id]), status: 'running' } }
             };
@@ -927,7 +926,7 @@ async function startTeam(...[input, call]: Parameters<TeamHandler>): Promise<Awa
         roles.forEach((role, index) => requireInstalled(host.starts, installed, role.provider, `role ${index} (${role.provider})`));
     }
 
-    const work = workPlaceOf(host.projects, caller.caller, place, remote === null && !hidden && context.origin === undefined);
+    const work = workPlaceOf(host.projects, place);
 
     // Everything that touches the disk or git runs before the lock, so a slow repository holds up no save.
     const cwd = input.cwd === null ? undefined : await checkWorkCwd(host, work, input.cwd);
@@ -1154,7 +1153,6 @@ async function startTeam(...[input, call]: Parameters<TeamHandler>): Promise<Awa
                       }
                     : null,
                 ...(remote === null ? {} : { bindMachines: new Map(output.agents.map((made) => [made.nodeId, remote.machineId])) }),
-                ...(work.projectId === place.projectId ? {} : { bindProjects: new Map(output.agents.map((made) => [made.nodeId, work.projectId])) }),
                 result: {
                     output,
                     operation: {

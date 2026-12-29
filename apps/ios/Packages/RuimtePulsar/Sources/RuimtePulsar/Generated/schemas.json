@@ -70196,31 +70196,6 @@
                               },
                               "additionalProperties": {}
                             }
-                          },
-                          "runsIn": {
-                            "anyOf": [
-                              {
-                                "type": "object",
-                                "properties": {
-                                  "projectId": {
-                                    "type": "string",
-                                    "minLength": 1
-                                  },
-                                  "name": {
-                                    "type": "string"
-                                  },
-                                  "folder": {
-                                    "type": "string"
-                                  }
-                                },
-                                "required": [
-                                  "projectId"
-                                ]
-                              },
-                              {
-                                "type": "null"
-                              }
-                            ]
                           }
                         },
                         "required": [
@@ -78709,31 +78684,6 @@
                               },
                               "additionalProperties": {}
                             }
-                          },
-                          "runsIn": {
-                            "anyOf": [
-                              {
-                                "type": "object",
-                                "properties": {
-                                  "projectId": {
-                                    "type": "string",
-                                    "minLength": 1
-                                  },
-                                  "name": {
-                                    "type": "string"
-                                  },
-                                  "folder": {
-                                    "type": "string"
-                                  }
-                                },
-                                "required": [
-                                  "projectId"
-                                ]
-                              },
-                              {
-                                "type": "null"
-                              }
-                            ]
                           }
                         },
                         "required": [
@@ -118248,31 +118198,6 @@
                               },
                               "additionalProperties": {}
                             }
-                          },
-                          "runsIn": {
-                            "anyOf": [
-                              {
-                                "type": "object",
-                                "properties": {
-                                  "projectId": {
-                                    "type": "string",
-                                    "minLength": 1
-                                  },
-                                  "name": {
-                                    "type": "string"
-                                  },
-                                  "folder": {
-                                    "type": "string"
-                                  }
-                                },
-                                "required": [
-                                  "projectId"
-                                ]
-                              },
-                              {
-                                "type": "null"
-                              }
-                            ]
                           }
                         },
                         "required": [

@@ -34,7 +34,7 @@ const TWO: InsideLocation = { environment: 'test/box', instance: 'two' };
 const THREE: InsideLocation = { environment: 'test/box', instance: 'three' };
 const appPath = join(base, 'one', 'app');
 const webPath = join(base, 'two', 'web');
-const canvasFolder = join(base, 'canvas');
+const otherFolder = join(base, 'canvas');
 // A folder the user inside may not write in, as `/workspaces` often is the system's, holding a project of its own.
 const locked = join(base, 'locked');
 const lockedPath = join(locked, 'app');
@@ -60,7 +60,7 @@ function provider(): EnvironmentProvider {
 
 let store: ProjectStore;
 let environments: Environments;
-const projectIds: Record<'app' | 'web' | 'canvas', string> = { app: '', web: '', canvas: '' };
+const projectIds: Record<'app' | 'web', string> = { app: '', web: '' };
 
 afterAll(async () => {
     await chmod(locked, 0o755).catch(() => undefined);
@@ -108,7 +108,7 @@ describe.skipIf(process.platform === 'win32' || Bun.which('node') === null)('age
         await initRepo(appPath, { 'README.md': 'app\n' });
         await mkdir(join(appPath, 'src'));
         await mkdir(webPath, { recursive: true });
-        await mkdir(canvasFolder, { recursive: true });
+        await mkdir(otherFolder, { recursive: true });
         await mkdir(insideHome, { recursive: true });
         store = new ProjectStore(home, projectLinks(), projectOverlays(home), new FakeWatch());
         environments = new Environments({
@@ -120,7 +120,7 @@ describe.skipIf(process.platform === 'win32' || Bun.which('node') === null)('age
                     location: { environment: location.environment, instance: location.instance },
                     folder
                 })),
-            projectOfNode: (nodeId) => store.placementOf(nodeId)?.projectId ?? store.index.locate(nodeId)?.projectId ?? null,
+            projectOfNode: (nodeId) => store.index.locate(nodeId)?.projectId ?? null,
             hostCwd: base,
             machineEnv: { PATH: process.env.PATH ?? '/usr/bin:/bin', HOME: insideHome, SHELL: '/bin/sh' },
             log: () => undefined
@@ -130,7 +130,6 @@ describe.skipIf(process.platform === 'win32' || Bun.which('node') === null)('age
 
         projectIds.app = (await store.openProject({ folder: appPath, location: { ...ONE, title: 'one' } })).summary.projectId;
         projectIds.web = (await store.openProject({ folder: webPath, location: { ...TWO, title: 'two' } })).summary.projectId;
-        projectIds.canvas = (await store.openProject({ folder: canvasFolder })).summary.projectId;
         // Ruimte never starts an instance itself: these run, and opening a project there made them ready.
         expect(await environments.status(projectIds.app)).toMatchObject({ ready: true });
         expect(await environments.status(projectIds.web)).toMatchObject({ ready: true });
@@ -221,7 +220,7 @@ describe.skipIf(process.platform === 'win32' || Bun.which('node') === null)('age
         await expect(bounds.checkCwd('agent', join(appPath, 'src'))).resolves.toBeUndefined();
         await expect(bounds.checkCwd('agent', join(insideWorktreeRoot(appPath), 'agent'))).resolves.toBeUndefined();
         // A folder that is there, but outside the project's own folders inside: the guest's jail does not reach it either.
-        await expect(bounds.checkCwd('agent', canvasFolder)).rejects.toMatchObject({ code: 'cwd-outside-project' });
+        await expect(bounds.checkCwd('agent', otherFolder)).rejects.toMatchObject({ code: 'cwd-outside-project' });
         await expect(bounds.checkCwd('agent', join(appPath, '..', '..'))).rejects.toMatchObject({ code: 'cwd-outside-project' });
 
         await bounds.commands.approve('agent', 'bun dev', appPath);
@@ -229,28 +228,23 @@ describe.skipIf(process.platform === 'win32' || Bun.which('node') === null)('age
         expect(approvals.has(appPath, 'agent', 'bun dev', appPath)).toBe(false);
     });
 
-    test('run two nodes of one canvas each in the instance of the project it was placed in', async () => {
-        const canvas = emptyCanvasView('main', 'Canvas');
-        const content: ProjectContent = {
-            name: 'canvas',
-            color: '#123456',
-            views: [
-                {
-                    ...canvas,
-                    nodes: [
-                        { id: 'n-app', kind: 'terminal', title: 'app', x: 0, y: 0, w: 560, h: 360, runsIn: { projectId: projectIds.app } },
-                        { id: 'n-web', kind: 'terminal', title: 'web', x: 600, y: 0, w: 560, h: 360, runsIn: { projectId: projectIds.web } }
-                    ]
-                }
-            ]
-        };
-        await store.save(projectIds.canvas, 0, content);
-
-        expect(store.placementOf('n-app')).toEqual({ projectId: projectIds.app, folder: appPath });
-        expect(store.placementOf('n-web')).toEqual({ projectId: projectIds.web, folder: webPath });
-
+    test('run a node of each project in the instance that project lives in', async () => {
         const script = 'printf "%s|%s|%s" "$RUIMTE_TEST_INSTANCE" "$(pwd)" "$PROJECT_DIR"';
-        expect(await runTerminal('n-app', appPath, { PROJECT_DIR: appPath }, script)).toBe(`one|${appPath}|${appPath}`);
-        expect(await runTerminal('n-web', webPath, { PROJECT_DIR: webPath }, script)).toBe(`two|${webPath}|${webPath}`);
+
+        for (const [nodeId, projectId, folder, instance] of [
+            ['n-app', projectIds.app, appPath, 'one'],
+            ['n-web', projectIds.web, webPath, 'two']
+        ] as const) {
+            const content: ProjectContent = {
+                name: nodeId,
+                color: '#123456',
+                views: [
+                    { ...emptyCanvasView(`main-${nodeId}`, 'Canvas'), nodes: [{ id: nodeId, kind: 'terminal', title: nodeId, x: 0, y: 0, w: 560, h: 360 }] }
+                ]
+            };
+            await store.save(projectId, await store.revision(projectId), content);
+
+            expect(await runTerminal(nodeId, folder, { PROJECT_DIR: folder }, script)).toBe(`${instance}|${folder}|${folder}`);
+        }
     });
 });

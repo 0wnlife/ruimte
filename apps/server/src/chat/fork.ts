@@ -92,8 +92,6 @@ export interface ChatForkDeps {
     /* The model and mode a chat of this CLI starts with (the one named, else the newest composer pick). */
     startingPoint(provider: AgentKind, selection?: ModelSelection): { selection: ModelSelection; runtimeMode?: RuntimeMode; contextWindow: number | null };
     locate(id: string): IndexedPlace | null;
-    /* The other project of this machine a node runs in, which its fork inherits; absent where every node runs in the project of its canvas. */
-    placementOf?(id: string): { projectId: string; folder: string | null } | null;
     titleFor(id: string): string | null;
     read: ProjectHost['read'];
     mutate: ProjectHost['mutate'];
@@ -471,9 +469,7 @@ export async function forkChat(deps: ChatForkDeps, payload: ChatForkPayload, ope
     const forkId = newId('chat', await deps.read(place.projectId));
 
     const undo = new UndoSteps();
-    // A fork of a chat that runs in another project runs there too, and its worktree is that project's.
-    const placedIn = deps.placementOf?.(payload.chatId)?.projectId ?? null;
-    const folder = await forkFolder(deps, payload, source, { id: forkId, title, projectId: placedIn ?? place.projectId }, undo);
+    const folder = await forkFolder(deps, payload, source, { id: forkId, title, projectId: place.projectId }, undo);
     const { files, cwd } = folder;
     const agentSessionId = asText ? null : await undo.guard(() => copyConversation(deps, info, cut, native, cwd, undo), cliRefusal);
     // Without a copy of the CLI's own, the fork's agent reads the conversation as text in front of its first prompt.
@@ -536,24 +532,9 @@ export async function forkChat(deps: ChatForkDeps, payload: ChatForkPayload, ope
         await deps.copySidecars(payload.chatId, forkId, { item: (itemId) => copiedIds.has(itemId), visual: visualKept(copied, turn) });
     });
     return undo.guard(() =>
-        deps.mutate(place.projectId, async (content) => {
-            const landing = await landFork(content, {
-                deps,
-                payload,
-                place,
-                forkId,
-                forkInfo,
-                title,
-                provider,
-                account,
-                cwd,
-                worktree: folder.worktree,
-                opener,
-                takesOver
-            });
-            const onCanvas = landing.content !== null && landing.result.viewId !== forkId && landing.result.nodeId === forkId;
-            return placedIn !== null && onCanvas ? { ...landing, bindProjects: new Map([[forkId, placedIn]]) } : landing;
-        })
+        deps.mutate(place.projectId, (content) =>
+            landFork(content, { deps, payload, place, forkId, forkInfo, title, provider, account, cwd, worktree: folder.worktree, opener, takesOver })
+        )
     );
 }
 
@@ -872,7 +853,7 @@ export function chatForkDeps(wiring: {
     host: {
         starts: Pick<AgentHost['starts'], 'installedAgents' | 'provider'>;
         untrusted: Pick<AgentHost['untrusted'], 'node'>;
-        projects: Pick<ProjectHost, 'locate' | 'read' | 'mutate' | 'placementOf'>;
+        projects: Pick<ProjectHost, 'locate' | 'read' | 'mutate'>;
         machine: Pick<MachineHost, 'nodeSize'>;
     };
     titleFor(id: string): string | null;
@@ -889,7 +870,6 @@ export function chatForkDeps(wiring: {
         relocating: (chatId) => wiring.chats.core.isRelocating(chatId),
         startingPoint: (provider, selection) => wiring.chats.core.startingPoint(provider, selection),
         locate: (id) => wiring.host.projects.locate(id),
-        placementOf: (id) => wiring.host.projects.placementOf?.(id) ?? null,
         titleFor: (id) => wiring.titleFor(id),
         read: (projectId) => wiring.host.projects.read(projectId),
         mutate: (projectId, apply) => wiring.host.projects.mutate(projectId, apply),
