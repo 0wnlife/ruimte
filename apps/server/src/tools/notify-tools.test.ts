@@ -275,17 +275,8 @@ describe('two canvases of one main canvas', () => {
     describe('with agents on the main canvas itself', () => {
         beforeEach(async () => {
             const nodes = [box('chat-itself', 0, 0, { kind: 'chat', title: 'Lead' }), box('term-itself', 0, 400, { kind: 'terminal', title: 'Shell' })];
-            await fx.store.mutate(otherId, (content) => ({
-                content: {
-                    ...content,
-                    views: [
-                        ...content.views,
-                        { kind: 'canvas', id: 'ground', name: 'Main canvas', nodes, texts: [], edges: [], layouts: [], mainCanvas: 'm-1' }
-                    ]
-                },
-                result: null
-            }));
-            fx.mainCanvases = fx.mainCanvases.map((mainCanvas) => ({ ...mainCanvas, ground: { projectId: otherId, viewId: 'ground' } }));
+            const ground = await fx.openGround('m-1', nodes);
+            fx.mainCanvases = fx.mainCanvases.map((mainCanvas) => ({ ...mainCanvas, ground }));
             TOKENS['itself'] = 'chat-itself';
         });
 
@@ -303,11 +294,15 @@ describe('two canvases of one main canvas', () => {
         });
 
         test('one there starts with nobody outside it, a # and the switch included', async () => {
-            fx.hashed['chat-itself'] = ['chat-1', 'chat-b'];
-            expect((await fx.invoke('notify', { id: 'chat-1', text: 'hi' }, 'itself', fx.reaching())).lines[0]).toStartWith(
-                'refused\tunknown-node\tchat-1 is no terminal or chat you can message; from a main canvas itself you message '
-            );
-            expect((await fx.invoke('notify', { id: 'chat-b', text: 'hi' }, 'itself', fx.reaching())).lines[0]).toStartWith('refused\tnot-on-your-canvas\t');
+            fx.hashed['chat-itself'] = ['chat-1', 'chat-b', 'chat-kept'];
+
+            for (const id of ['chat-1', 'chat-b']) {
+                expect((await fx.invoke('notify', { id, text: 'hi' }, 'itself', fx.reaching())).lines[0]).toStartWith(
+                    `refused\tunknown-node\t${id} is no terminal or chat you can message; from a main canvas itself you message `
+                );
+            }
+
+            expect((await fx.invoke('notify', { id: 'chat-kept', text: 'hi' }, 'itself', fx.reaching())).lines[0]).toStartWith('refused\tnot-on-your-canvas\t');
         });
 
         test('one on a canvas starts with one there only after a # or with the switch', async () => {
@@ -320,7 +315,7 @@ describe('two canvases of one main canvas', () => {
         });
 
         test('a chat of the project that keeps them does not find them by itself', async () => {
-            TOKENS['kept-beside'] = 'chat-b';
+            TOKENS['kept-beside'] = 'chat-kept';
 
             try {
                 expect((await fx.invoke('notify', { id: 'chat-itself', text: 'hi' }, 'kept-beside')).lines[0]).toStartWith('refused\tunknown-node\t');

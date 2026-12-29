@@ -9,7 +9,7 @@ import { projectOverlays } from '../projects/overlays.ts';
 import { projectLinks } from '../projects/project-file-test-helpers.ts';
 import { ProjectStore } from '../projects/project-store.ts';
 import type { SessionEvent } from '../wire.ts';
-import { CANVAS_LINES, agentHostFixture, type CanvasFixture, content, madeId, revisionOf } from './agent-host-fixture-test-helpers.ts';
+import { agentHostFixture, box, CANVAS_LINES, type CanvasFixture, content, madeId, revisionOf, TOKENS } from './agent-host-fixture-test-helpers.ts';
 
 let fx: CanvasFixture;
 
@@ -656,26 +656,27 @@ describe('reaching another open project', () => {
 });
 
 describe('the ground of a main canvas', () => {
-    async function withGround(viewId: string): Promise<void> {
-        const changed = content();
-        changed.views = changed.views.map((view) => (view.id === viewId && view.kind === 'canvas' ? { ...view, mainCanvas: 'm' } : view));
-        await fx.replaceContent(changed);
-    }
+    beforeEach(async () => {
+        await fx.openGround('m', [box('chat-itself', 0, 0, { kind: 'chat' })]);
+        TOKENS['itself'] = 'chat-itself';
+        TOKENS['kept'] = 'chat-kept';
+    });
+
+    afterEach(() => {
+        delete TOKENS['itself'];
+        delete TOKENS['kept'];
+    });
 
     test('is no canvas to an agent that stands off it', async () => {
-        await withGround('board');
-
-        expect((await fx.invoke('view_list', {})).lines.join('\n')).not.toContain('board');
-        const refused = await fx.invoke('node_list', { view: 'board' });
-        expect(refused.lines[0]).toBe('refused\tnot-a-canvas\tboard is not a canvas of this project');
-        expect(refused.lines.slice(1).join('\n')).not.toContain('board');
+        expect((await fx.invoke('view_list', {}, 'kept')).lines.join('\n')).not.toContain('ground');
+        const refused = await fx.invoke('node_list', { view: 'ground' }, 'kept');
+        expect(refused.lines[0]).toBe('refused\tnot-a-canvas\tground is not a canvas of this project');
+        expect(refused.lines.slice(1).join('\n')).not.toContain('ground');
     });
 
     test('is the canvas an agent on it works on', async () => {
-        await withGround('main');
-
-        expect((await fx.invoke('node_list', {})).status).toBe(200);
-        expect((await fx.invoke('node_new', { kind: 'note', text: 'here' })).status).toBe(200);
-        expect((await fx.invoke('node_new', { kind: 'note', text: 'here', view: 'main' })).status).toBe(200);
+        expect((await fx.invoke('node_list', {}, 'itself')).status).toBe(200);
+        expect((await fx.invoke('node_new', { kind: 'note', text: 'here' }, 'itself')).status).toBe(200);
+        expect((await fx.invoke('node_new', { kind: 'note', text: 'here', view: 'ground' }, 'itself')).status).toBe(200);
     });
 });

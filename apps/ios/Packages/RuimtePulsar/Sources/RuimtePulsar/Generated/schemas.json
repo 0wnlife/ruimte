@@ -11310,57 +11310,80 @@
                   "maximum": 9007199254740991
                 },
                 "content": {
-                  "anyOf": [
-                    {
-                      "type": "object",
-                      "properties": {
-                        "name": {
-                          "type": "string",
-                          "minLength": 1,
-                          "maxLength": 200
-                        },
-                        "members": {
-                          "minItems": 2,
-                          "maxItems": 50,
-                          "type": "array",
-                          "items": {
-                            "type": "object",
-                            "properties": {
-                              "projectId": {
-                                "type": "string",
-                                "minLength": 1
-                              },
-                              "viewId": {
-                                "type": "string",
-                                "minLength": 1,
-                                "maxLength": 256
-                              },
-                              "x": {
-                                "type": "number"
-                              },
-                              "y": {
-                                "type": "number"
-                              }
-                            },
-                            "required": [
-                              "projectId",
-                              "viewId",
-                              "x",
-                              "y"
-                            ],
-                            "additionalProperties": {}
-                          }
-                        }
-                      },
-                      "required": [
-                        "members"
-                      ],
-                      "additionalProperties": {}
+                  "type": "object",
+                  "properties": {
+                    "name": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 200
                     },
-                    {
-                      "type": "null"
+                    "members": {
+                      "minItems": 2,
+                      "maxItems": 50,
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "projectId": {
+                            "type": "string",
+                            "minLength": 1
+                          },
+                          "viewId": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 256
+                          },
+                          "x": {
+                            "type": "number"
+                          },
+                          "y": {
+                            "type": "number"
+                          }
+                        },
+                        "required": [
+                          "projectId",
+                          "viewId",
+                          "x",
+                          "y"
+                        ],
+                        "additionalProperties": {}
+                      }
                     }
-                  ]
+                  },
+                  "required": [
+                    "members"
+                  ],
+                  "additionalProperties": {}
+                }
+              },
+              "required": [
+                "id",
+                "baseRev",
+                "content"
+              ]
+            },
+            {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 256
+                },
+                "baseRev": {
+                  "type": "integer",
+                  "exclusiveMinimum": 0,
+                  "maximum": 9007199254740991
+                },
+                "content": {
+                  "type": "null"
+                },
+                "confirmed": {
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "minLength": 1
+                  }
                 }
               },
               "required": [

@@ -1,8 +1,13 @@
 import { describe, expect, spyOn, test } from 'bun:test';
+import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { ManualClock } from '@adecore/agents/testing';
+import { emptyCanvasView, isUnlistedView } from '@ruimte/contracts';
 import { runStop } from './area.ts';
+import { ensureScratchProject } from './chat/scratch-project.ts';
 import { tempHomes } from './temp-home-test-helpers.ts';
+import { chatNode } from './testing/canvas-content.ts';
+import { bootTestDaemon, releasedProject, stopAll } from './testing/test-daemon.ts';
 import { testRuntime, testSeams } from './testing/test-seams.ts';
 import { wireDaemon } from './wire-daemon.ts';
 
@@ -249,4 +254,21 @@ describe('wireDaemon', () => {
             await wired.stop();
         }
     });
+});
+
+test('at the start a canvas in Chats whose main canvas is gone is shown again, with what stands on it', async () => {
+    const place = await releasedProject('ruimte-wire-daemon-', { name: 'shop', color: '#123456', views: [] });
+    const { projectId } = await ensureScratchProject(place.store, async () => false);
+    const ground = { ...emptyCanvasView('ground', 'Main canvas'), nodes: [chatNode('chat-itself', 'Lead', 0)], mainCanvas: 'gone' };
+    await place.store.mutate(projectId, (content) => ({ content: { ...content, views: [ground] }, result: null }));
+    await writeFile(join(place.home, 'main-canvases.json'), 'not json');
+    const daemon = await bootTestDaemon({ home: place.home, store: place.store, clock: new ManualClock(), installed: ['claude'] });
+
+    try {
+        const { views } = await place.store.read(projectId);
+        expect(views).toMatchObject([{ id: 'ground', nodes: [{ id: 'chat-itself' }] }]);
+        expect(views.some((view) => isUnlistedView(view))).toBe(false);
+    } finally {
+        await stopAll([daemon], place.store, place.root);
+    }
 });

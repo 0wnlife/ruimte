@@ -55,6 +55,7 @@ import { errorText } from '../error-text.ts';
 import type { SessionEvent, SessionSink } from '../wire.ts';
 import { moveDesignFolders, settleDesignFolders, takenDesignFolders, type DesignAtWork } from './design-folders.ts';
 import { folderToOpen } from './folder-to-open.ts';
+import { withKeptGroundMarks, withoutGroundMarks } from './ground-marks.ts';
 import type { HiddenAgentStore } from './hidden-agents.ts';
 import { splitLegacy, type LoadedFiles, type TrackedProbe } from './legacy-split.ts';
 import type { ProjectOverlays } from './overlays.ts';
@@ -809,7 +810,7 @@ export class ProjectStore {
     private async saveUnlocked(
         projectId: string,
         baseRev: number,
-        content: ProjectContent,
+        sent: ProjectContent,
         shared: readonly string[] | undefined,
         origin: string | null
     ): Promise<number> {
@@ -817,13 +818,14 @@ export class ProjectStore {
         if (baseRev !== state.rev) {
             throw new ProjectError('rev-conflict', `The canvas is at rev ${state.rev}, the save was based on ${baseRev}`);
         }
-        const duplicate = duplicateIdIn(content.views);
+        const duplicate = duplicateIdIn(sent.views);
         if (duplicate) {
             throw new ProjectError('project-invalid', `The save would give two things the id "${duplicate}"`);
         }
         await this.refuseOverOutsideEdit(state);
         // What the machine held until now; a project it has open is always indexed.
         const before = this.index.viewsOf(projectId) ?? [];
+        const content = withKeptGroundMarks(sent, before);
         /* Only a person's save moves a view between the two files. A payload without a list leaves
            the folder as it is, which is what an older client and every other writer amount to. */
         const ids = [...(shared ?? state.shared)];
@@ -890,7 +892,8 @@ export class ProjectStore {
                     this.publish(state.entry);
                 }
             },
-            origin
+            // The sender has it otherwise than it was saved, so it hears of this one too.
+            content === sent ? origin : null
         );
         return document.rev;
     }
@@ -1955,7 +1958,9 @@ export class ProjectStore {
      * other machines hidden, which no file says.
      */
     private fromDisk<T extends ProjectContent>(projectId: string, content: T, folder: string): T {
-        return withHiddenCanvases(fromPortable(content, folder), this.peers.canvasIdsOf(projectId));
+        const read = fromPortable(content, folder);
+
+        return withHiddenCanvases(folder === this.scratchFolder ? read : withoutGroundMarks(read), this.peers.canvasIdsOf(projectId));
     }
 
     /* A client reads the machine of a node off the document; the daemon keeps it apart from what it indexes. */

@@ -6,6 +6,8 @@ export interface KeptMainCanvases {
     list(): readonly MainCanvas[];
     /* What another client saved meanwhile, which every client hears. */
     changeElsewhere(change: (mainCanvases: readonly MainCanvas[]) => MainCanvas[]): void;
+    /* What stands on the main canvas itself by now, as the machine has it: an end that does not name all of it is refused. */
+    standsOnIt(ids: string[]): void;
     /* The canvas left its project's file, so it can no longer join. */
     dropCanvas(viewId: string): void;
 }
@@ -22,6 +24,7 @@ function noGround(id: string): MainCanvasGround {
 export function keepMainCanvases(machine: FakeMachine, start: MainCanvas[] = [], groundFor: (id: string) => MainCanvasGround = noGround): KeptMainCanvases {
     let mainCanvases: readonly MainCanvas[] = start;
     const dropped = new Set<string>();
+    let standing: string[] = [];
     const tell = (): void => machine.emit('canvas.mainCanvasesChanged', { mainCanvases: [...mainCanvases] });
     const keyOf = ({ projectId, viewId }: MainCanvasMember): string => JSON.stringify([projectId, viewId]);
 
@@ -30,12 +33,17 @@ export function keepMainCanvases(machine: FakeMachine, start: MainCanvas[] = [],
         const known = new Set(mainCanvases.flatMap(({ members }) => members.map(keyOf)));
         let next = mainCanvases;
 
-        for (const { id, baseRev, content } of changes) {
+        for (const change of changes) {
+            const { id, baseRev, content } = change;
             const current = next.find((candidate) => candidate.id === id);
             const rev = current?.rev ?? null;
 
             if (rev !== baseRev) {
                 throw new TransportError('rev-conflict', `The main canvas ${id} is at another revision`);
+            }
+
+            if (change.content === null && standing.some((nodeId) => !change.confirmed?.includes(nodeId))) {
+                throw new TransportError('ground-changed', 'Something was put on the main canvas itself');
             }
 
             const others = next.filter((candidate) => candidate.id !== id);
@@ -69,6 +77,7 @@ export function keepMainCanvases(machine: FakeMachine, start: MainCanvas[] = [],
             mainCanvases = change(mainCanvases);
             tell();
         },
+        standsOnIt: (ids) => void (standing = ids),
         dropCanvas: (viewId) => void dropped.add(viewId)
     };
 }

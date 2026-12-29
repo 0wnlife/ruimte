@@ -1,19 +1,21 @@
 import { mkdir } from 'node:fs/promises';
-import { basename, dirname, join } from 'node:path';
+import { CodedError } from '@adecore/agents';
 import {
     emptyCanvasView,
-    isChatHostView,
     isGroundView,
     nodeChats,
     outlivesMainCanvas,
     withNodeAsView,
-    withoutView,
     withView,
     type MainCanvasGround,
     type ProjectCanvasView,
+    type ProjectNode,
     type ProjectView
 } from '@ruimte/contracts';
+import { isOwnFolder } from '../canvas/own-folder.ts';
+import { withoutGroundMark } from '../projects/ground-marks.ts';
 import { newId } from '../projects/ids.ts';
+import type { GroundEnding } from '../projects/main-canvas-store.ts';
 import type { ProjectStore } from '../projects/project-store.ts';
 import { ensureScratchProject } from './scratch-project.ts';
 
@@ -25,6 +27,21 @@ interface MainCanvasGroundDeps {
 
 function groundIn(views: readonly ProjectView[], mainCanvasId: string): (ProjectCanvasView & { mainCanvas: string }) | null {
     return views.filter(isGroundView).find((view) => view.mainCanvas === mainCanvasId) ?? null;
+}
+
+/* Everything a person or an agent can put on it; a line between two nodes goes with them. */
+function idsOn({ nodes, texts, lines = [] }: ProjectCanvasView): string[] {
+    return [...nodes, ...texts, ...lines].map(({ id }) => id);
+}
+
+function movedToChats(views: readonly ProjectView[], { id }: Pick<ProjectNode, 'id'>): readonly ProjectView[] {
+    const moved = withNodeAsView(views, id);
+
+    if (moved === null) {
+        throw new Error(`${id} cannot go on in Chats, so its main canvas stays`);
+    }
+
+    return moved.views;
 }
 
 /*
@@ -60,69 +77,109 @@ export class MainCanvasGrounds {
     }
 
     /*
-     * Ends the ground with its main canvas: its chats go on in Chats, under the same id and in the same folder, and every
-     * other node closes. One write, so no moment has a chat in neither place.
+     * Ends the grounds of these main canvases: their chats go on in Chats, under the same id and in the same folder, and
+     * every other node closes. One write for all, so no moment has a chat in neither place and one that is refused ends
+     * nothing. `confirmed` names what the person was asked about, and anything else on a ground refuses it.
      */
-    async end(mainCanvasId: string, { projectId }: MainCanvasGround): Promise<void> {
+    async end(endings: readonly GroundEnding[]): Promise<void> {
         const { store, endSession } = this.deps;
+        const projectId = this.chats();
+
+        if (projectId === null) {
+            return;
+        }
 
         await store.mutate(projectId, async (content) => {
-            const ground = groundIn(content.views, mainCanvasId);
+            const grounds = endings.flatMap(({ mainCanvasId, confirmed }) => {
+                const ground = groundIn(content.views, mainCanvasId);
 
-            if (ground === null) {
+                return ground === null ? [] : [{ ground, confirmed: new Set(confirmed) }];
+            });
+
+            if (grounds.length === 0) {
                 return { content: null, result: undefined };
             }
 
-            const going = ground.nodes.filter(outlivesMainCanvas);
-            let views: readonly ProjectView[] = content.views;
-
-            for (const { id } of going) {
-                const moved = withNodeAsView(views, id);
-
-                if (moved === null) {
-                    throw new Error(`${id} cannot go on in Chats, so its main canvas stays`);
-                }
-
-                views = moved.views;
+            if (grounds.some(({ ground, confirmed }) => idsOn(ground).some((id) => !confirmed.has(id)))) {
+                throw new CodedError('ground-changed', 'Something was put on the main canvas itself since the person was asked');
             }
 
-            const ids = new Set(going.map(({ id }) => id));
-            const chats = views.filter((view) => ids.has(view.id)).map((view) => this.inOwnFolder(view));
-            const others = views.filter((view) => !ids.has(view.id));
+            const nodes = grounds.flatMap(({ ground }) => ground.nodes);
+            const going = nodes.filter(outlivesMainCanvas);
+            const views = going.reduce<readonly ProjectView[]>(movedToChats, content.views);
+            const goingIds = new Set(going.map(({ id }) => id));
+            const groundIds = new Set(grounds.map(({ ground }) => ground.id));
 
-            for (const node of ground.nodes.filter(({ id }) => !ids.has(id))) {
-                // Before the write, as every close does: a shell that outlived its node would answer to nothing.
-                if (node.kind === 'terminal') {
-                    await endSession('terminal', node.id);
-                }
-
-                for (const chat of nodeChats(node)) {
-                    await endSession('chat', chat.id);
+            for (const { id, cwd } of going) {
+                // One that never started has no folder yet, and nothing makes it once it is a chat of Chats.
+                if (cwd !== undefined && isOwnFolder(store.scratchFolder, id, cwd)) {
+                    await mkdir(cwd, { recursive: true });
                 }
             }
 
-            // On top, as a new chat.
-            return { content: { ...content, views: [...chats, ...(withoutView(others, ground.id)?.views ?? others)] }, result: undefined };
+            return {
+                content: {
+                    ...content,
+                    // On top, as a new chat.
+                    views: [...views.filter(({ id }) => goingIds.has(id)), ...views.filter(({ id }) => !goingIds.has(id) && !groundIds.has(id))]
+                },
+                result: undefined,
+                // Only after the write, so one that fails has ended nothing.
+                landed: async () => {
+                    for (const node of nodes.filter(({ id }) => !goingIds.has(id))) {
+                        if (node.kind === 'terminal') {
+                            await endSession('terminal', node.id);
+                        }
+
+                        for (const chat of nodeChats(node)) {
+                            await endSession('chat', chat.id);
+                        }
+                    }
+                }
+            };
         });
     }
 
     /*
-     * Makes the folder a chat or terminal on a ground starts in: one of its own under Chats, named after it. The client only
-     * names it, since the node is on the canvas before the machine hears of it. Any other folder is left as it is.
+     * Makes every ground whose main canvas is not among these an ordinary canvas of Chats, and answers the others by their
+     * main canvas. Nothing on it closes: the list may be short because its file could not be read, and then nobody asked.
+     */
+    async release(mainCanvasIds: ReadonlySet<string>): Promise<ReadonlyMap<string, MainCanvasGround>> {
+        const { store } = this.deps;
+        const projectId = this.chats();
+        const grounds = projectId === null ? [] : (store.index.viewsOf(projectId) ?? []).filter(isGroundView);
+
+        if (projectId === null || grounds.length === 0) {
+            return new Map();
+        }
+
+        const isGone = (view: ProjectView): boolean => isGroundView(view) && !mainCanvasIds.has(view.mainCanvas);
+
+        if (grounds.some(isGone)) {
+            await store.mutate(projectId, (content) => ({
+                content: { ...content, views: content.views.map((view) => (isGone(view) ? withoutGroundMark(view) : view)) },
+                result: undefined
+            }));
+        }
+
+        return new Map(grounds.filter((view) => !isGone(view)).map((view) => [view.mainCanvas, { projectId, viewId: view.id }]));
+    }
+
+    /*
+     * Makes the folder of its own a chat or terminal on a ground starts in (`ownFolderOn`). A client names it for a node a
+     * person adds, since that starts before the machine hears of the node. Any other folder is left as it is.
      */
     async prepareFolder(nodeId: string, cwd: string): Promise<void> {
         const { store } = this.deps;
         const place = store.locate(nodeId);
 
-        if (dirname(cwd) === store.scratchFolder && basename(cwd) === nodeId && (place === null || place.canvasId !== null)) {
+        if (isOwnFolder(store.scratchFolder, nodeId, cwd) && (place === null || place.canvasId !== null)) {
             await mkdir(cwd, { recursive: true });
         }
     }
 
-    /* A chat without a folder ran in that of Chats itself, which no chat view there does. */
-    private inOwnFolder(view: ProjectView): ProjectView {
-        return isChatHostView(view) && view.node.cwd === undefined
-            ? { ...view, node: { ...view.node, cwd: join(this.deps.store.scratchFolder, view.id) } }
-            : view;
+    /* The Chats project; null while this machine has none, and so no ground either. */
+    private chats(): string | null {
+        return this.deps.store.index.projectOfFolder(this.deps.store.scratchFolder);
     }
 }

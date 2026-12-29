@@ -167,6 +167,42 @@ test('taking it apart names what goes on in Chats and what closes, with what a t
     await until(() => question() !== null);
     await clickOn(buttonWithText('End main canvas'));
     await until(() => kept.list().length === 0);
+    expect(machine.requests('canvas.saveMainCanvases')).toMatchObject([{ changes: [{ content: null, confirmed: ['server', 'plan', 'todo'] }] }]);
+});
+
+test('it is asked again when something was put there while the person looked', async () => {
+    const todo = { ...noteNode('todo'), title: 'To do' };
+    await open([todo]);
+    await showMainCanvas('todo');
+    await takeApart();
+    await until(() => question() !== null);
+
+    kept.standsOnIt(['todo', 'late']);
+    const views = [groundOf([todo, { ...noteNode('late', 400, 0), title: 'Latecomer' }])];
+    await act(async () =>
+        machine.emit('project.changed', {
+            projectId: CHATS.projectId,
+            document: { version: 3, rev: 2, name: CHATS.name, color: CHATS.color, views }
+        } as never)
+    );
+    expect(question()).not.toContain('Latecomer');
+    await clickOn(buttonWithText('End main canvas'));
+
+    await until(() => question()?.includes('Latecomer') === true);
+    expect(kept.list()).toHaveLength(1);
+    await clickOn(buttonWithText('End main canvas'));
+    await until(() => kept.list().length === 0);
+});
+
+test('a chat that works on another machine is among what closes', async () => {
+    await open([{ id: 'afar', kind: 'chat', title: 'Work afar', x: 0, y: 0, w: 300, h: 200, machine: 'machine-b' }]);
+    await showMainCanvas('afar');
+
+    await takeApart();
+    await until(() => question() !== null);
+
+    expect(question()).toContain('Work afar');
+    expect(question()).not.toContain('in Chats: Work afar');
 });
 
 test('taking a canvas off asks too when only one canvas would be left', async () => {

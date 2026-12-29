@@ -1,10 +1,10 @@
 import { expect, test } from 'bun:test';
-import { readFile } from 'node:fs/promises';
+import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { MainCanvasChange, MainCanvasGround, MainCanvasMember } from '@ruimte/contracts';
 import { tempHomes } from '../temp-home-test-helpers.ts';
 import type { SessionEvent } from '../wire.ts';
-import { MainCanvasStore } from './main-canvas-store.ts';
+import { MainCanvasStore, type GroundEnding } from './main-canvas-store.ts';
 
 const newHome = tempHomes('ruimte-main-canvas-');
 
@@ -13,7 +13,7 @@ function member(viewId: string, projectId = 'shop'): MainCanvasMember {
 }
 
 const GROUND: MainCanvasGround = { projectId: 'chats', viewId: 'ground' };
-const NO_GROUNDS = { make: () => Promise.resolve(GROUND), end: () => Promise.resolve() };
+const NO_GROUNDS = { make: () => Promise.resolve(GROUND), end: () => Promise.resolve(), release: () => Promise.resolve(new Map<string, MainCanvasGround>()) };
 
 function storeWith(
     missing: readonly string[] = [],
@@ -101,16 +101,16 @@ test('nodes of its own come with a ground the machine names, which no save chang
 });
 
 test('a main canvas ends only once its ground did, and a save that is refused ends none', async () => {
-    const ended: string[] = [];
+    const ended: GroundEnding[] = [];
     let failing = true;
     const store = storeWith([], undefined, {
         ...NO_GROUNDS,
-        end: async (id) => {
+        end: async (endings) => {
             if (failing) {
                 throw new Error('The disk is full');
             }
 
-            ended.push(id);
+            ended.push(...endings);
         }
     });
     await store.save([{ id: 'm', baseRev: null, content: { members: [member('a'), member('b')] } }]);
@@ -124,7 +124,40 @@ test('a main canvas ends only once its ground did, and a save that is refused en
     expect(ended).toEqual([]);
 
     // The second one waits for the first and then finds nothing to end.
-    const both = await Promise.allSettled([store.save([{ id: 'm', baseRev: 2, content: null }]), store.save([{ id: 'm', baseRev: 2, content: null }])]);
+    const both = await Promise.allSettled([
+        store.save([{ id: 'm', baseRev: 2, content: null, confirmed: ['note'] }]),
+        store.save([{ id: 'm', baseRev: 2, content: null }])
+    ]);
     expect(both.map(({ status }) => status)).toEqual(['fulfilled', 'rejected']);
-    expect(ended).toEqual(['m']);
+    expect(ended).toEqual([{ mainCanvasId: 'm', confirmed: ['note'] }]);
+});
+
+test('at the start the canvases in Chats say which main canvas holds nodes of its own', async () => {
+    const home = await newHome();
+    const members = [member('a'), member('b')];
+    const file = join(home, 'main-canvases.json');
+    const asked: string[][] = [];
+    const grounds = { ...NO_GROUNDS, release: async (ids: ReadonlySet<string>) => (asked.push([...ids]), new Map([['m', GROUND]])) };
+    await writeFile(
+        file,
+        JSON.stringify({
+            mainCanvases: [
+                { id: 'm', rev: 1, members },
+                { id: 'n', rev: 4, members: [member('c'), member('d')], ground: { projectId: 'chats', viewId: 'gone' } }
+            ]
+        })
+    );
+    const store = storeWith([], home, grounds);
+    await store.settleGrounds();
+    expect(asked).toEqual([['m', 'n']]);
+    expect(store.list()).toMatchObject([
+        { id: 'm', rev: 2, ground: GROUND },
+        { id: 'n', rev: 5 }
+    ]);
+    expect(store.list()[1]).not.toHaveProperty('ground');
+
+    // A file that will not read leaves no main canvas, so every canvas in Chats is let go.
+    await writeFile(file, 'not json');
+    await storeWith([], home, grounds).settleGrounds();
+    expect(asked[1]).toEqual([]);
 });

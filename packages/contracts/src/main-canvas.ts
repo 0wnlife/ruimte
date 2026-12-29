@@ -46,10 +46,15 @@ export type MainCanvas = z.infer<typeof MainCanvasSchema>;
 
 export const MainCanvasListSchema = z.object({ mainCanvases: z.array(MainCanvasSchema) });
 
-/* One main canvas as it has to become. A null `baseRev` makes a new one, a null `content` takes it apart. */
+/*
+ * One main canvas as it has to become. A null `baseRev` makes a new one, a null `content` takes it apart. `confirmed` then
+ * names every node, text and line of the main canvas itself the person was asked about; with anything else on it the machine
+ * changes nothing (`ground-changed`), so nothing closes that no question named.
+ */
 export const MainCanvasChangeSchema = z.union([
     z.object({ id: MainCanvasIdSchema, baseRev: z.null(), content: MainCanvasContentSchema }),
-    z.object({ id: MainCanvasIdSchema, baseRev: z.number().int().positive(), content: MainCanvasContentSchema.nullable() })
+    z.object({ id: MainCanvasIdSchema, baseRev: z.number().int().positive(), content: MainCanvasContentSchema }),
+    z.object({ id: MainCanvasIdSchema, baseRev: z.number().int().positive(), content: z.null(), confirmed: z.array(z.string().min(1)).optional() })
 ]);
 export type MainCanvasChange = z.infer<typeof MainCanvasChangeSchema>;
 
@@ -62,7 +67,12 @@ export const MainCanvasSavePayloadSchema = z.object({
  * Whether a node of the main canvas itself goes on in Chats when the main canvas ends; any other closes. The machine that
  * ends it and the confirmation that names what closes both ask this.
  */
-export function outlivesMainCanvas(node: Pick<ProjectNode, 'kind' | 'path'>): boolean {
+export function outlivesMainCanvas(node: Pick<ProjectNode, 'kind' | 'path' | 'machine'>): boolean {
+    // Chats keeps conversations of this machine alone: a chat bound to another one is a node of a canvas and never a view.
+    if (node.machine !== undefined) {
+        return false;
+    }
+
     // A design is the chats that work on its folder, so one without a folder has nothing to go on with.
     return node.kind === 'chat' || (node.kind === 'design' && node.path !== undefined && isDesignPath(node.path));
 }

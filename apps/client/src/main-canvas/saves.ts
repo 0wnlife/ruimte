@@ -42,12 +42,14 @@ export class MainCanvasSaves {
             const mainCanvases = this.list();
             const changes = work(mainCanvases);
 
-            if (changes === null || !(await this.mayEnd(changes))) {
+            if (changes === null) {
                 return null;
             }
 
             try {
-                await saveMainCanvases(this.endpointId, this.transport, changes);
+                if (!(await this.send(changes))) {
+                    return null;
+                }
             } catch (e) {
                 toastFailure(i18next.t('canvas:mainCanvas.saveFailed'), e);
 
@@ -71,12 +73,14 @@ export class MainCanvasSaves {
                 useToasts.getState().show({ kind: 'error', title: failed, description: i18next.t('canvas:mainCanvas.overtaken') });
             }
 
-            if (taken.kind !== 'changes' || !(await this.mayEnd(taken.changes))) {
+            if (taken.kind !== 'changes') {
                 return null;
             }
 
             try {
-                await saveMainCanvases(this.endpointId, this.transport, taken.changes);
+                if (!(await this.send(taken.changes))) {
+                    return null;
+                }
             } catch (e) {
                 if (refusedForGood(e)) {
                     this.history.drop(taken.step);
@@ -108,15 +112,29 @@ export class MainCanvasSaves {
         });
     }
 
-    /* Asks the person about the nodes of the main canvases these changes end. An undo or a redo may end one too. */
-    private mayEnd(changes: readonly MainCanvasChange[]): Promise<boolean> {
-        const ended = changes.filter(({ content }) => content === null).map(({ id }) => id);
+    /*
+     * Saves these changes once the person confirmed what they end, which an undo or a redo may do too. Asks again when
+     * something was put there meanwhile. False when a main canvas stays because of that question.
+     */
+    private async send(changes: readonly MainCanvasChange[]): Promise<boolean> {
+        for (let isRetry = false; ; isRetry = true) {
+            const confirmed = await confirmEnding(this.endpointId, this.transport, this.list(), changes);
 
-        return confirmEnding(
-            this.endpointId,
-            this.transport,
-            this.list().filter(({ id }) => ended.includes(id))
-        );
+            if (confirmed === null) {
+                return false;
+            }
+
+            try {
+                await saveMainCanvases(this.endpointId, this.transport, confirmed.changes);
+
+                return true;
+            } catch (e) {
+                // Another round without a question would only repeat the same save.
+                if (!(e instanceof TransportError) || e.code !== 'ground-changed' || (isRetry && !confirmed.asked)) {
+                    throw e;
+                }
+            }
+        }
     }
 
     private inTurn<Result>(run: () => Promise<Result>): Promise<Result> {

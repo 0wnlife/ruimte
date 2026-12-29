@@ -1,6 +1,6 @@
 import { join } from 'node:path';
 import { CodedError } from '@adecore/agents';
-import { MainCanvasListSchema, type MainCanvas, type MainCanvasChange, type MainCanvasGround, type MainCanvasMember } from '@ruimte/contracts';
+import { isSameCanvas, MainCanvasListSchema, type MainCanvas, type MainCanvasChange, type MainCanvasGround, type MainCanvasMember } from '@ruimte/contracts';
 import { ClientSinks } from '../client-sinks.ts';
 import { JsonFileStore } from '../json-file-store.ts';
 import type { SessionSink } from '../wire.ts';
@@ -13,10 +13,17 @@ interface MainCanvasStoreOptions {
     grounds: Grounds;
 }
 
+/* A main canvas that ends, with the ids of what stood on it when the person was asked. */
+export interface GroundEnding {
+    mainCanvasId: string;
+    confirmed: readonly string[];
+}
+
 /* What keeps the nodes a person put on a main canvas itself. */
 interface Grounds {
     make(mainCanvasId: string): Promise<MainCanvasGround>;
-    end(mainCanvasId: string, ground: MainCanvasGround): Promise<void>;
+    end(endings: readonly GroundEnding[]): Promise<void>;
+    release(mainCanvasIds: ReadonlySet<string>): Promise<ReadonlyMap<string, MainCanvasGround>>;
 }
 
 type Membership = Pick<MainCanvasMember, 'projectId' | 'viewId'>;
@@ -60,11 +67,11 @@ export class MainCanvasStore {
             this.refuseNewMembers(next);
             refuseSharedMembers(next);
 
-            for (const { id, ground } of this.mainCanvases) {
+            const endings = changes.flatMap((change) => (change.content === null ? [{ mainCanvasId: change.id, confirmed: change.confirmed ?? [] }] : []));
+
+            if (endings.length > 0) {
                 // First, so a stop in between leaves a main canvas without its nodes and never nodes without their main canvas.
-                if (ground !== undefined && !next.some((mainCanvas) => mainCanvas.id === id)) {
-                    await this.grounds.end(id, ground);
-                }
+                await this.grounds.end(endings);
             }
 
             return this.keep(next);
@@ -83,13 +90,24 @@ export class MainCanvasStore {
             // Asked also when it has one, since a person may have removed that canvas in an older Ruimte.
             const ground = await this.grounds.make(id);
 
-            if (mainCanvas.ground?.projectId === ground.projectId && mainCanvas.ground.viewId === ground.viewId) {
-                return this.list();
+            const next = withGround(mainCanvas, ground);
+
+            return next === mainCanvas ? this.list() : this.keep(this.mainCanvases.map((candidate) => (candidate === mainCanvas ? next : candidate)));
+        });
+    }
+
+    /*
+     * At the start of the machine, holds the main canvases against the grounds in Chats: they are two files, and a stop
+     * between two writes or a file that would not read leaves them apart. Which canvas holds the nodes is what Chats says.
+     */
+    settleGrounds(): Promise<void> {
+        return this.inTurn(async () => {
+            const grounds = await this.grounds.release(new Set(this.mainCanvases.map(({ id }) => id)));
+            const next = this.mainCanvases.map((mainCanvas) => withGround(mainCanvas, grounds.get(mainCanvas.id)));
+
+            if (next.some((mainCanvas, index) => mainCanvas !== this.mainCanvases[index])) {
+                this.keep(next);
             }
-
-            const rev = mainCanvas.rev + 1;
-
-            return this.keep(this.mainCanvases.map((candidate) => (candidate === mainCanvas ? { ...mainCanvas, rev, ground } : candidate)));
         });
     }
 
@@ -118,6 +136,17 @@ export class MainCanvasStore {
             throw new CodedError('canvas-not-found', `No project here has a canvas ${missing.viewId} that can join a main canvas`);
         }
     }
+}
+
+/* The same main canvas when it has this ground already. */
+function withGround(mainCanvas: MainCanvas, ground: MainCanvasGround | undefined): MainCanvas {
+    const { ground: held, ...rest } = mainCanvas;
+
+    if (held === ground || (held !== undefined && ground !== undefined && isSameCanvas(held, ground))) {
+        return mainCanvas;
+    }
+
+    return { ...rest, rev: mainCanvas.rev + 1, ...(ground === undefined ? {} : { ground }) };
 }
 
 function changed(mainCanvases: readonly MainCanvas[], { id, baseRev, content }: MainCanvasChange): readonly MainCanvas[] {
