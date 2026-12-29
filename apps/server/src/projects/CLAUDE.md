@@ -28,6 +28,10 @@ The root `CLAUDE.md` names the invariants; this file holds how the two files kee
 
 - A chat outside any project is a chat view in the machine's Chats project at `$RUIMTE_HOME/scratch`, in a folder of its own that no screen shows (`scratch-project.ts`, `scratch` on a summary, `apps/client/src/project/new-chat.ts`). It leaves only through `chat.move` (`apps/server/src/chat/CLAUDE.md`).
 
+## Main canvases
+
+- `MainCanvasStore` keeps which canvases stand together, under `$RUIMTE_HOME` and never in a project file: it is one person's, and its canvases may be stored in several projects. It never removes a member by itself, and only a person's client writes it.
+
 ## Nodes on another machine
 
 - Which node runs on another machine lives in `RemoteStore` under `$RUIMTE_HOME/remote`, never in a project file. `ProjectStore` lays it over a document as `machine` only on the way out (open, `project.changed`); the index and every verb see none. A save that names none keeps the binding, a node leaving the document takes it along, and a verb's change keeps the store's machines and drops any other.

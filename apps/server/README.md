@@ -168,6 +168,7 @@ $RUIMTE_HOME/
   accounts/<id>/                   0700, the config folder of an account the daemon made (a shadow home for Codex)
   accounts/antigravity/            0700, the GEMINI_HOME of the default Antigravity account, apart from agy's keyring like every other
   snoozes.json                     the nodes a person put aside, with when each snooze ends
+  main-canvases.json               the canvases a person put together on one plane, with where each stands
   chat-drafts.json                 per chat, what a person typed and did not send, without its files, for their other devices
   launch-before-start.json         per project, the task a person chose to run in a new worktree before its first chat starts, and the worktrees it ran in
   launch-after-settle.json         per project, the task a person chose to run after a worktree chat settles, and the last turn each chat ran it for
@@ -293,6 +294,10 @@ Root `CLAUDE.md` and `src/projects/CLAUDE.md` cover the two project files, shari
 - Without a chosen icon the daemon looks in the folder (`.ruimte/icon.*`, IDE icons, favicons), jailed to it, sniffed by magic bytes, at most 256 KB. `GET /projects/<projectId>/icon` serves it behind the `/ws` access rules, with `nosniff` and, for an SVG, a policy that runs nothing.
 - A view's image is a blob under its digest in `.ruimte/view-icons/` (or `.ruimte/private/view-icons/` for a private view), set with `project.setViewImage`. `GET /projects/<projectId>/views/<viewId>/icon?v=<digest>&theme=dark` serves it behind the same rules, only when the bytes hash to `v`.
 - An inline edit in the editor runs in a hidden chat view in the private project file (`src/projects/inline-chat.ts`). The client asks to remove old ones after seven days.
+
+### Main canvases
+
+A main canvas holds two or more canvases a person put on one plane. It has no project and no project file names it: the machine keeps the member canvases and their places in `main-canvases.json` (`src/projects/main-canvas-store.ts`), and each canvas stays where it is stored. `canvas.mainCanvases` answers them all and `canvas.mainCanvasesChanged` tells every client after a save. `canvas.saveMainCanvases` takes a list of changes, each against the revision it read (`rev-conflict`), and writes all or none, so a canvas can go from one to another in one step. A canvas stands on one main canvas at most (`canvas-taken`), and one that joins has to exist (`canvas-not-found`); a member whose canvas is gone stays until a person takes it out. No peer and no agent tool reaches these requests.
 
 ## Drawings
 
