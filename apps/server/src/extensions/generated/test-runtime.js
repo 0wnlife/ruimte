@@ -8149,12 +8149,14 @@ function clientApi(host) {
     return host.scripted(what, args);
   });
   const entry = (definition, details) => host.addEntry(definition, { ...details, slots: details.slots ?? {} });
+  const isHere = (of) => of?.project?.id === undefined || of.project.id === host.project?.id;
   const actionHandle = (id) => ({
     actionId: id,
     run: async (context) => {
       const found = host.entries.find((each) => each.id === id);
-      if (found !== undefined) {
-        await host.runEntry(found, found.title, { ...host.baseContext(), ...context }, "code");
+      if (found !== undefined && isHere(context)) {
+        const base = host.baseContext();
+        await host.runEntry(found, found.title, { ...base, ...context, project: base.project }, "code");
       }
     },
     useRunning: () => {
@@ -8196,7 +8198,10 @@ function clientApi(host) {
       assertLazy(view, `defineView ${view.id}`);
       host.record("view", view);
       return {
-        open: (params) => {
+        open: (params, options) => {
+          if (!isHere(options)) {
+            return;
+          }
           const { id } = host.addView("unknown", view.title);
           host.opened.push({ kind: "view", id: view.id, params });
           host.openView(id);

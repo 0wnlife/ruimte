@@ -41,6 +41,23 @@ globalThis.cancelIdleCallback = (id) => {
     idle.delete(id);
 };
 
+// happy-dom never says which event is being handled, which a browser does in `window.event`.
+// Its nodes stand on an event target of their own, not on the one the global of that name is.
+const targets = Object.getPrototypeOf(Node.prototype) as EventTarget;
+const dispatchTo = targets.dispatchEvent;
+
+targets.dispatchEvent = function (this: EventTarget, event) {
+    const before = window.event;
+
+    window.event = event;
+
+    try {
+        return dispatchTo.call(this, event);
+    } finally {
+        window.event = before;
+    }
+};
+
 // happy-dom 21 fires selectionchange inside Selection.collapse(), reentering CodeMirror mid-update.
 // Deliver one change after the edits. happy-dom also calls dispatchEvent for each propagation phase.
 const dispatch = document.dispatchEvent.bind(document);

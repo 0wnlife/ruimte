@@ -386,13 +386,17 @@ export function clientApi(host: TestHost): typeof PublicClient {
         });
     const entry = (definition: object, details: Omit<Entry, 'slots'> & { slots?: Slots }): void =>
         host.addEntry(definition, { ...details, slots: details.slots ?? {} });
+    /* A test has one project open, so what names another works nowhere, as in a window without that project. */
+    const isHere = (of: { project?: { id?: string } } | undefined): boolean => of?.project?.id === undefined || of.project.id === host.project?.id;
     const actionHandle = (id: string): PublicClient.ActionHandle & { actionId: string } => ({
         actionId: id,
         run: async (context?: object) => {
             const found = host.entries.find((each) => each.id === id);
 
-            if (found !== undefined) {
-                await host.runEntry(found, found.title, { ...host.baseContext(), ...context }, 'code');
+            if (found !== undefined && isHere(context)) {
+                const base = host.baseContext();
+
+                await host.runEntry(found, found.title, { ...base, ...context, project: base.project }, 'code');
             }
         },
         useRunning: () => {
@@ -434,12 +438,16 @@ export function clientApi(host: TestHost): typeof PublicClient {
             assertLazy(card, `defineSidebarCard ${card.id}`);
             host.record('sidebarCard', card);
         },
-        defineView<Params>(view: { id: string; title: string } & Lazy): { open(params?: Params): void } {
+        defineView<Params>(view: { id: string; title: string } & Lazy): { open(params?: Params, options?: { project?: { id: string } }): void } {
             assertLazy(view, `defineView ${view.id}`);
             host.record('view', view);
 
             return {
-                open: (params?: Params) => {
+                open: (params?: Params, options?: { project?: { id: string } }) => {
+                    if (!isHere(options)) {
+                        return;
+                    }
+
                     // Kept as a view of a kind Ruimte does not know, as the client's project keeps it, and so `useViews` reads it.
                     const { id } = host.addView('unknown', view.title);
 
