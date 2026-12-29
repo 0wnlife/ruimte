@@ -104,7 +104,7 @@ export async function wireLanguage({
                 ...(openedBy ? { openedBy } : {})
             };
         },
-        projectOf: (chatId) => projects.index.locate(chatId)?.projectId ?? null,
+        locate: (chatId) => projects.index.locate(chatId),
         holders: (projectId) => projects.holdersOf(projectId)
     });
     agents.chats.observe((event) => origins.consume(event));

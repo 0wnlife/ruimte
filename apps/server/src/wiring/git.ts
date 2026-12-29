@@ -5,6 +5,7 @@ import { SharedWatch } from '../disk/shared-watch.ts';
 import type { EndpointIdentity } from '../endpoint-id.ts';
 import type { Environments } from '../environments/environments.ts';
 import { errorText } from '../error-text.ts';
+import { isGone } from '../fs/inside-lookup.ts';
 import { forgetSearchCache } from '../fs/search.ts';
 import { FolderWatcher } from '../fs/watch.ts';
 import { BundleStore } from '../git/bundles.ts';
@@ -170,7 +171,8 @@ export function wireGit(
         path: join(home, 'worktree-ports.json'),
         denied: ownPorts,
         launchPorts: namedPorts,
-        answers: seams.git.portAnswers
+        answers: seams.git.portAnswers,
+        exists: async (path) => !(await isGone(path))
     });
     worktrees.providePorts(async (projectId, path, wanted) => (await ports.portFor(projectId, path, wanted))?.port ?? null);
     worktrees.onRemoved((path) => ports.forget(path));

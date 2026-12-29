@@ -72,6 +72,14 @@ describe('a folder that exists only inside an environment', () => {
         await expect(checkCwd(project, app.at(`${FIX}/prompt.md`), noWorktrees)).rejects.toMatchObject({ code: 'bad-cwd' });
     });
 
+    test('is stored as where it really is, so a link inside does not hide that it holds work of another machine', async () => {
+        const link = '/workspaces/app.worktrees/link';
+        app.guest.seed({ [`${link}/prompt.md`]: 'do this' });
+        app.guest.realpath = async (path) => path.replace(link, FIX);
+
+        expect(await checkCwd(project, app.at(link), noWorktrees)).toBe(app.at(FIX));
+    });
+
     test('is none of another project, whose environment has the same path', async () => {
         await expect(checkCwd(project, twin.at(FIX), noWorktrees)).rejects.toMatchObject({ code: 'cwd-outside-project' });
         await expect(checkCwd(project, app.at('/etc'), noWorktrees)).rejects.toMatchObject({ code: 'cwd-outside-project' });
