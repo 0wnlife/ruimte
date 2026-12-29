@@ -11,7 +11,7 @@ const WANTED: WantedProgram[] = [
 
 /* An environment whose looks answer when a test says so. */
 function rig() {
-    const looks: Array<PromiseWithResolvers<Set<LanguageServerId>>> = [];
+    const looks: Array<{ resolve(found: Set<LanguageServerId>): void; reject(error: Error): void }> = [];
     const changes: LanguageServerId[][] = [];
     const exec: InsideExec = {
         title: 'Box',

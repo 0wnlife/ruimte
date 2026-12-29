@@ -1,4 +1,4 @@
-import { isAbsolute, join, posix } from 'node:path';
+import { isAbsolute, join } from 'node:path';
 import { CodedError } from '@adecore/agents';
 import {
     ErrorCodes,
@@ -100,7 +100,7 @@ import {
     type ProjectFacts,
     type ProjectSqlSettings
 } from './profiles.ts';
-import { InsideFiles, MachineFiles, type AgentWorktrees, type MachineFilesOptions, type ProjectFiles } from './project-files.ts';
+import { InsideFiles, MachineFiles, type AgentWorktrees, type MachineFilesOptions } from './project-files.ts';
 import { bunRuntime, runCommand, spawnLanguageProcess, type LanguageRuntime, type RunCommand, type SpawnLanguageProcess } from './runtime.ts';
 import { LanguageServer, levelOf, MERGE_DEADLINE_MS, titleOf, type LanguageServerHooks, type SharedDocument } from './server.ts';
 import { StorageGate } from './storage-gate.ts';
