@@ -4,12 +4,15 @@ import { insideOwnerOf, readInsideOnly } from '../disk/inside-path.ts';
 import { projectKey } from '../disk/place-key.ts';
 import type { InsideWork } from '../environments/discard-check.ts';
 import type { Environments } from '../environments/environments.ts';
-import { inFolder } from '../git/folder-place.ts';
-import { listRepos } from '../git/repos.ts';
+import { onGit } from '../git/executor.ts';
+import { gitAt } from '../git/folder-place.ts';
 import { agentsInTurn } from '../git/worktree-agents.ts';
-import { runsFor, worktreeLosses } from '../git/worktree-losses.ts';
+import { repositoriesInside, worktreeLosses } from '../git/worktree-losses.ts';
+import { mapLimited } from '../map-limited.ts';
 import type { DaemonBundles } from './bundles.ts';
 import type { Later } from './later.ts';
+
+const MAX_REPOSITORIES_AT_ONCE = 4;
 
 /* What a rebuild or removal of an environment would lose, read with git inside and from the agents of this machine. */
 export function insideWork(later: Later<Pick<DaemonBundles, 'projects' | 'git' | 'agents' | 'environments'>>): InsideWork {
@@ -29,24 +32,33 @@ export function insideWork(later: Later<Pick<DaemonBundles, 'projects' | 'git' |
             const { index } = later.projects().store;
             const known = (await later.projects().store.known()).find((project) => project.projectId === projectId);
 
-            return known?.name ?? basename(index.folderOf(projectId) ?? projectId);
+            const folder = index.folderOf(projectId);
+
+            return known?.name ?? (folder === null ? null : basename(folder));
         },
-        async worktreesWithWork(projectId) {
+        async worktreesInside(projectId, repositories) {
             const folder = folderOf(projectId);
             const key = projectKey(projectId);
-            // Listed anew and all of them: an agent may have made a repository or a worktree a moment ago.
-            const { repos } = await inFolder(folder, () => listRepos(folder, later.git().addedFolders.ofFolder(folder), Number.POSITIVE_INFINITY));
-            const losses = await Promise.all(
-                repos.map(({ path }) =>
-                    // One that belongs to another project, or to the machine, is not in the way of this one.
-                    inFolder(path, async () =>
-                        runsFor(key) ? await worktreeLosses(later.git().placed.worktrees, path, (at) => environments().work.isCopy(key, at)) : []
-                    )
-                )
-            );
+            const { work } = environments();
+            // In the environment of this very project: by its path alone a repository may count as another project's, in a container of its own.
+            const git = gitAt(await work.of(projectId));
 
-            // A repository is found once from each of its checkouts in the folder.
-            return [...new Map(losses.flat().map((loss) => [loss.path, loss])).values()];
+            if (git.fs.place.kind === 'machine') {
+                throw new Error('the project runs on the machine now.');
+            }
+
+            return await onGit(git, async () => {
+                const named = [...later.git().addedFolders.ofFolder(folder), ...repositories];
+                const found = await mapLimited(await repositoriesInside(folder, named), MAX_REPOSITORIES_AT_ONCE, (path) =>
+                    worktreeLosses(later.git().placed.worktrees, path, (at) => work.isCopy(key, at))
+                );
+
+                return {
+                    looked: found.flatMap(({ looked }) => looked),
+                    // A repository is found once from each of its checkouts in the folder.
+                    withWork: [...new Map(found.flatMap(({ withWork }) => withWork).map((loss) => [loss.path, loss])).values()]
+                };
+            });
         },
         hasAgentInTurn(projectId) {
             const { index } = later.projects().store;

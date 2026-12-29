@@ -97,6 +97,7 @@ export function projectLinks(links: Partial<ProjectLinks> = {}): ProjectLinks {
         launches: { opened: () => undefined, running: () => 0, end: async () => 0 },
         language: { end: async () => undefined },
         provenance: { forget: async () => undefined },
+        environments: { forget: () => undefined },
         databases: { closeProject: () => undefined, forgetProject: async () => undefined },
         templates: { closeProject: () => undefined },
         bindings: { machineId: 'machine-a', started: async () => false },

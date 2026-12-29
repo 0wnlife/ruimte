@@ -1,9 +1,9 @@
 import { describe, expect } from 'bun:test';
-import { rm, writeFile } from 'node:fs/promises';
+import { mkdir, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { afterAll, beforeAll, beforeEach, test } from '../testing/machine-test.ts';
 import { gitIn, initRepo, NO_WORKTREE_AGENTS, repoSnapshots, type RepoSnapshots } from './test-repo.ts';
-import { worktreeLosses } from './worktree-losses.ts';
+import { repositoriesInside, worktreeLosses } from './worktree-losses.ts';
 import { Worktrees } from './worktrees.ts';
 
 /* A repository with one worktree, which counts as one that goes with its environment. */
@@ -12,7 +12,7 @@ let repo: string;
 let fix: string;
 let worktrees: Worktrees;
 
-const losses = () => worktreeLosses(worktrees, repo, (path) => path === fix);
+const losses = async () => (await worktreeLosses(worktrees, repo, (path) => path === fix)).withWork;
 
 beforeAll(async () => {
     snapshots = await repoSnapshots('ruimte-git-losses');
@@ -48,7 +48,7 @@ describe('what a worktree takes along', () => {
         await writeFile(join(fix, 'new.txt'), 'new\n');
         expect(await losses()).toEqual([{ path: fix, changed: 1, untracked: 1, commits: 0, operation: null }]);
         // The same worktree on this machine stays.
-        expect(await worktreeLosses(worktrees, repo, () => false)).toEqual([]);
+        expect(await worktreeLosses(worktrees, repo, () => false)).toEqual({ looked: [], withWork: [] });
     });
 
     test('is a commit only its detached HEAD leads to, until a branch or a tag does', async () => {
@@ -69,9 +69,33 @@ describe('what a worktree takes along', () => {
         expect(await losses()).toMatchObject([{ path: fix, operation: 'merge' }]);
     });
 
-    test('cannot be told when the repository is a copy itself, and is nothing of a worktree that is gone already', async () => {
-        await expect(worktreeLosses(worktrees, repo, () => true)).rejects.toThrow('itself only inside');
+    test('names what it looked at, and is nothing of a worktree that is gone already', async () => {
+        expect((await worktreeLosses(worktrees, repo, (path) => path === fix)).looked).toEqual([fix]);
         await rm(fix, { recursive: true });
         expect(await losses()).toEqual([]);
+    });
+});
+
+describe('the repositories a check looks at', () => {
+    test('are that of the folder, those in it and the named ones, also where the panel does not look', async () => {
+        const src = join(repo, 'src');
+        const nested = join(src, 'vendor');
+        const deep = join(src, 'packages', 'a', 'api');
+
+        await initRepo(nested, { 'v.txt': 'v\n' });
+        await initRepo(deep, { 'd.txt': 'd\n' });
+        expect(new Set(await repositoriesInside(src, []))).toEqual(new Set([repo, nested]));
+        expect(new Set(await repositoriesInside(src, [deep, join(src, 'gone')]))).toEqual(new Set([repo, nested, deep]));
+    });
+
+    test('are none of a folder in no repository, and a failure when git cannot read one', async () => {
+        const plain = join(snapshots.root, 'home', 'plain');
+
+        await mkdir(plain, { recursive: true });
+        expect(await repositoriesInside(plain, [])).toEqual([]);
+        await writeFile(join(repo, '.git', 'config'), 'not a config\n');
+        await expect(repositoriesInside(repo, [])).rejects.toThrow('bad config');
+        await rm(join(repo, '.git', 'HEAD'));
+        await expect(repositoriesInside(repo, [])).rejects.toThrow('cannot read the repository');
     });
 });

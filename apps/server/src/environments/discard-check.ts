@@ -1,5 +1,6 @@
 import { CodedError } from '@adecore/agents';
 import { MAX_ENVIRONMENT_DETAIL, shownPath } from '@ruimte/contracts';
+import { readInsideOnly } from '../disk/inside-path.ts';
 import { errorText } from '../error-text.ts';
 import { withinLimit } from '../timers.ts';
 import type { RememberedWorktrees } from './bindings.ts';
@@ -17,27 +18,40 @@ export interface WorktreeWithWork {
     operation: string | null;
 }
 
+/* What git inside says of the worktrees a project has only there. */
+export interface WorkInside {
+    /* Every worktree it looked at. */
+    looked: readonly string[];
+    /* Those of them that hold work. */
+    withWork: readonly WorktreeWithWork[];
+}
+
 /* What the work of a project inside is, for whoever is about to take its environment away. */
 export interface InsideWork {
-    /* The name a person knows a project by. */
-    nameOf(projectId: string): Promise<string>;
-    /* Has git look inside, and throws when it cannot say. Only the worktrees that hold work. */
-    worktreesWithWork(projectId: string): Promise<readonly WorktreeWithWork[]>;
+    /* The name a person knows a project by; null for one this machine does not know now. */
+    nameOf(projectId: string): Promise<string | null>;
+    /* Has git look in the environment of the project, also at these repositories, and throws when it cannot say. */
+    worktreesInside(projectId: string, repositories: readonly string[]): Promise<WorkInside>;
     /* Whether an agent of the project is in a turn, one that waits for the person included. */
     hasAgentInTurn(projectId: string): boolean;
 }
 
 export interface DiscardHost {
     readonly work: InsideWork;
+    /* The bound projects this machine has a folder of. */
     bound(): readonly string[];
     bindingOf(projectId: string): string | null;
     titleOf(environment: string): string;
     /* Asks the provider and makes it ready when it runs. */
     status(projectId: string): Promise<EnvironmentStatus>;
     placementOf(projectId: string): Placement | undefined;
-    /* The exec prefix the provider of an environment has for a project; null when it does not say. */
-    execOf(projectId: string, environment: string): Promise<readonly string[] | null>;
+    /* The container a bound project was last ready in; null when that is not known. */
+    lastContainerOf(projectId: string): string | null;
+    /* The exec prefix the environment of a bound project has for it. */
+    execOf(projectId: string): Promise<readonly string[]>;
     remembered(): readonly RememberedWorktrees[];
+    /* Which of these paths inside hold a checkout in the container. */
+    standingIn(placement: Placement, paths: readonly string[]): Promise<readonly string[]>;
 }
 
 /* That nothing is lost, just now, by taking the environment of a project away. */
@@ -50,8 +64,17 @@ export interface CheckedDiscard {
 
 export class DiscardError extends CodedError<'environment-holds-work' | 'environment-unchecked'> {}
 
-// Long enough for git to read a few large worktrees, and well within the wait of the person's request.
-const CHECK_LIMIT_MS = 10_000;
+/* How long each step waits. They follow one another, and together stay under the wait of the request that asks. */
+export const DISCARD_LIMITS_MS = {
+    // Its own environment, which is made ready first when it was not.
+    own: 15_000,
+    // Another project, twice: its status and its exec.
+    other: 5_000,
+    // Git, in the worktrees of one project.
+    work: 18_000,
+    // One short program inside.
+    standing: 5_000
+};
 // More than these make the reason too long to read.
 const NAMED_WORKTREES = 5;
 
@@ -71,118 +94,177 @@ export class DiscardCheck {
         const environment = this.host.bindingOf(projectId);
 
         if (environment === null) {
-            throw this.unchecked('this environment', 'the project runs on the machine.');
+            throw unchecked('this environment', 'the project runs on the machine.');
         }
 
         const title = this.host.titleOf(environment);
-        const late = () => this.unchecked(title, `it did not answer within ${CHECK_LIMIT_MS / 1000} seconds.`);
 
         try {
-            return await withinLimit(this.checkNow(projectId, environment, title), CHECK_LIMIT_MS, late);
+            return await this.checkNow(projectId, environment, title);
         } catch (e) {
-            throw e instanceof DiscardError ? e : this.unchecked(title, errorText(e));
+            throw e instanceof DiscardError ? e : unchecked(title, errorText(e));
         }
     }
 
-    /* The part that changes from one moment to the next, for right before the environment goes: it answers without a wait. */
-    refuseAgents({ environment, together }: CheckedDiscard): void {
-        if (together.some((projectId) => this.host.work.hasAgentInTurn(projectId))) {
-            throw holdsWork(this.host.titleOf(environment), ['An agent inside is in the middle of a turn.']);
+    /* What changes from one moment to the next, for right before the environment goes: it answers without a wait. */
+    confirm({ projectId, environment, together }: CheckedDiscard): void {
+        const title = this.host.titleOf(environment);
+        const placement = this.host.placementOf(projectId);
+
+        if (this.host.bindingOf(projectId) !== environment) {
+            throw unchecked(title, 'this project was bound to another environment meanwhile.');
+        }
+        if (placement === undefined || this.host.bound().some((other) => !together.includes(other) && this.isReadyIn(other, placement))) {
+            throw unchecked(title, 'something about it changed during the check. Try again.');
+        }
+        if (together.some((each) => this.host.work.hasAgentInTurn(each))) {
+            throw holdsWork(title, ['An agent inside is in the middle of a turn.']);
         }
     }
 
     private async checkNow(projectId: string, environment: string, title: string): Promise<CheckedDiscard> {
-        const status = await this.host.status(projectId);
+        const status = await within(this.host.status(projectId), DISCARD_LIMITS_MS.own, title);
         const placement = this.host.placementOf(projectId);
 
         if (!status.ready || placement === undefined) {
-            throw this.unchecked(title, notReady(status));
+            throw unchecked(title, notReady(status));
         }
 
-        const beside = await Promise.all(
-            this.host.bound().map(async (other) => ((await this.isBeside(other, projectId, environment, placement)) ? other : null))
-        );
-        const together = beside.filter((other) => other !== null);
-
-        await this.refuseLeftBehind(environment, title, placement);
-
-        const held = (await Promise.all(together.map((each) => this.heldBy(each)))).filter((sentence) => sentence !== null);
+        const others = this.host.bound().filter((other) => other !== projectId);
+        const beside = await Promise.all(others.map(async (other) => ((await this.isBeside(other, environment, placement)) ? other : null)));
+        const together = [projectId, ...beside.filter((other) => other !== null)];
+        const found = await Promise.all(together.map((each) => this.workOf(each)));
+        const held = found.flatMap(({ sentence }) => (sentence === null ? [] : [sentence]));
 
         if (held.length > 0) {
             throw holdsWork(title, held);
         }
 
+        await this.refuseUnseen(title, placement, new Set(found.flatMap(({ looked }) => looked.map(pathInside))));
+
         return { projectId, environment, together };
     }
 
-    /* Whether a bound project runs in the same container; throws when it may and nobody can look. */
-    private async isBeside(other: string, projectId: string, environment: string, placement: Placement): Promise<boolean> {
-        if (other === projectId) {
-            return true;
+    private isReadyIn(projectId: string, placement: Placement): boolean {
+        const other = this.host.placementOf(projectId);
+
+        return other !== undefined && isSameContainer(placement, other);
+    }
+
+    /* Whether another bound project runs in the same container; throws when it may and nobody can look. */
+    private async isBeside(other: string, environment: string, placement: Placement): Promise<boolean> {
+        const title = this.host.titleOf(environment);
+        const name = await this.nameOf(other);
+        const answered = await within(this.host.status(other), DISCARD_LIMITS_MS.other, name).catch((e: unknown) => ({ failure: errorText(e) }));
+        const mayBe = (reason: string): DiscardError =>
+            unchecked(title, `${name} may run in it too, and ${reason} Start its environment, or let ${name} run elsewhere first.`);
+
+        if (!('failure' in answered)) {
+            if (answered.ready && this.host.placementOf(other) !== undefined) {
+                return this.isReadyIn(other, placement);
+            }
+            // The very same one runs, since the project that asks is in it.
+            if (answered.state === 'stopped') {
+                return false;
+            }
         }
 
-        const status = await this.host.status(other);
-        const beside = this.host.placementOf(other);
+        const reason = 'failure' in answered ? answered.failure : notReady(answered);
 
-        if (status.ready && beside !== undefined) {
-            return isSameContainer(placement, beside);
+        // Ready a moment ago, or when it was last seen.
+        if (this.isReadyIn(other, placement) || (placement.container !== null && this.host.lastContainerOf(other) === placement.container)) {
+            throw mayBe(reason);
         }
-        // The very same one runs, since the project that asks is in it.
-        if (status.state === 'stopped' || this.host.bindingOf(other) !== environment) {
+        // It fails in a container of its own more often than in this one. Only one of the same provider can be reached the same way.
+        if (this.host.bindingOf(other) !== environment) {
             return false;
         }
 
-        // It fails in an environment of its own more often than in this one, so what is known of it decides.
-        const mayLose =
-            this.host.work.hasAgentInTurn(other) ||
-            this.host.remembered().some((remembered) => remembered.projectId === other && remembered.environment === environment) ||
-            isSameExec(await this.host.execOf(other, environment), placement.pipe);
+        const exec = await within(this.host.execOf(other), DISCARD_LIMITS_MS.other, name).catch((e: unknown) => {
+            throw mayBe(`Ruimte cannot tell how it is reached: ${errorText(e)}${/[.!?]$/.test(errorText(e)) ? '' : '.'}`);
+        });
 
-        if (mayLose) {
-            throw this.unchecked(this.host.titleOf(environment), `${await this.host.work.nameOf(other)} may run in it too, and ${notReady(status)}`);
+        if (isSameExec(exec, placement.pipe)) {
+            throw mayBe(reason);
         }
 
         return false;
     }
 
-    /* A project that was in this container before and runs elsewhere now left worktrees git has no way to look at. */
-    private async refuseLeftBehind(environment: string, title: string, placement: Placement): Promise<void> {
-        const left = this.host
+    /*
+     * A worktree that is remembered from any project, stands in this container and was looked at by git of no project in it: one
+     * of a project that left or that this machine no longer has, or of a repository git does not find any more. The container
+     * itself is asked, since what else is known of it, such as its namespaces, changes whenever it starts.
+     */
+    private async refuseUnseen(title: string, placement: Placement, looked: ReadonlySet<string>): Promise<void> {
+        const unseen = this.host
             .remembered()
-            .filter((remembered) => remembered.environment === environment && this.host.bindingOf(remembered.projectId) !== environment);
+            .flatMap(({ projectId, paths }) => paths.map((path) => ({ projectId, path: pathInside(path) })))
+            // A folder of this machine that is shown there stays.
+            .filter(({ path }) => !looked.has(path) && !isShown(placement, path));
 
-        for (const { projectId, paths } of left) {
-            if (isSameExec(await this.host.execOf(projectId, environment), placement.pipe)) {
-                const name = await this.host.work.nameOf(projectId);
+        if (unseen.length === 0) {
+            return;
+        }
 
-                throw this.unchecked(
-                    title,
-                    `${name} left worktrees in it and runs elsewhere now: ${listed(paths.map(shownPath))}. Choose this environment for ${name} again, so they can be checked or removed.`
-                );
-            }
+        const standing = new Set(
+            await within(this.host.standingIn(placement, [...new Set(unseen.map(({ path }) => path))]), DISCARD_LIMITS_MS.standing, title)
+        );
+        const left = unseen.filter(({ path }) => standing.has(path));
+
+        if (left.length > 0) {
+            const names = await Promise.all([...new Set(left.map(({ projectId }) => projectId))].map((each) => this.nameOf(each)));
+
+            throw unchecked(
+                title,
+                `it still has worktrees of ${names.join(', ')} that git does not list there. Keep what you need of them and remove them in a terminal there, or choose this environment again for a project that runs elsewhere now: ${listed([...new Set(left.map(({ path }) => path))])}.`
+            );
         }
     }
 
-    private async heldBy(projectId: string): Promise<string | null> {
+    /* What a project would lose, as a sentence. */
+    private async workOf(projectId: string): Promise<{ looked: readonly string[]; sentence: string | null }> {
+        const environment = this.host.bindingOf(projectId);
+        const name = await this.nameOf(projectId);
+        const repositories = this.host
+            .remembered()
+            .flatMap((kept) => (kept.projectId === projectId && kept.environment === environment ? [kept.repository] : []));
         const inTurn = this.host.work.hasAgentInTurn(projectId);
-        const worktrees = await this.host.work.worktreesWithWork(projectId);
+        const { looked, withWork } = await within(this.host.work.worktreesInside(projectId, repositories), DISCARD_LIMITS_MS.work, `git for ${name}`);
         const held = [
             ...(inTurn ? ['an agent in the middle of a turn'] : []),
-            ...(worktrees.length === 0 ? [] : [`${worktrees.length === 1 ? 'the worktree' : 'the worktrees'} ${listed(worktrees.map(worktreeWords))}`])
+            ...(withWork.length === 0 ? [] : [`${withWork.length === 1 ? 'the worktree' : 'the worktrees'} ${listed(withWork.map(worktreeWords))}`])
         ];
 
-        return held.length === 0 ? null : `${await this.host.work.nameOf(projectId)} has ${held.join(', and ')}.`;
+        return { looked, sentence: held.length === 0 ? null : `${name} has ${held.join(', and ')}.` };
     }
 
-    private unchecked(title: string, reason: string): DiscardError {
-        return new DiscardError(
-            'environment-unchecked',
-            `${title} cannot be rebuilt or removed now, because Ruimte cannot check whether work inside would be lost: ${reason}`.slice(
-                0,
-                MAX_ENVIRONMENT_DETAIL
-            )
-        );
+    private async nameOf(projectId: string): Promise<string> {
+        return (await this.host.work.nameOf(projectId)) ?? 'a project that is not on this machine now';
     }
+}
+
+/* The answer of one step, or a failure that names who kept it waiting. */
+function within<T>(work: Promise<T>, ms: number, who: string): Promise<T> {
+    return withinLimit(work, ms, () => new Error(`${who} did not answer within ${ms / 1000} seconds.`));
+}
+
+/* A path that exists only inside as its programs name it, which is one path whichever project it is known by. */
+function pathInside(path: string): string {
+    return readInsideOnly(path)?.path ?? path;
+}
+
+function isShown({ paths }: Placement, inside: string): boolean {
+    const here = paths.fromInside(inside);
+
+    return here !== null && readInsideOnly(here) === null && !paths.isCopy(here);
+}
+
+function unchecked(title: string, reason: string): DiscardError {
+    return new DiscardError(
+        'environment-unchecked',
+        `${title} cannot be rebuilt or removed now, because Ruimte cannot check whether work inside would be lost: ${reason}`.slice(0, MAX_ENVIRONMENT_DETAIL)
+    );
 }
 
 function holdsWork(title: string, held: readonly string[]): DiscardError {
@@ -207,8 +289,8 @@ function isSameContainer(left: Placement, right: Placement): boolean {
     return left.container === null || right.container === null || left.container === right.container || isSameExec(left.pipe, right.pipe);
 }
 
-function isSameExec(left: readonly string[] | null, right: readonly string[]): boolean {
-    return left !== null && left.length === right.length && left.every((part, index) => part === right[index]);
+function isSameExec(left: readonly string[], right: readonly string[]): boolean {
+    return left.length === right.length && left.every((part, index) => part === right[index]);
 }
 
 function listed(names: readonly string[]): string {

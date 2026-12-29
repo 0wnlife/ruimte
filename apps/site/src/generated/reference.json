@@ -839,7 +839,7 @@
                 "name": "EnvironmentMount",
                 "kind": "interface",
                 "doc": "A folder of this machine that is inside, and where.",
-                "code": "export interface EnvironmentMount {\n    host: string;\n    inside: string;\n    /**\n     * Set when nothing inside can change the folder on this machine: `copy` for a copy of it, `read-only` for a mount that\n     * cannot be written. Without it Ruimte counts the folder as one a process inside can change, and starts no git, language\n     * server or other command of its own there on this machine. The project's own folder always counts.\n     */\n    as?: 'copy' | 'read-only';\n}"
+                "code": "export interface EnvironmentMount {\n    host: string;\n    inside: string;\n    /**\n     * Set when nothing inside can change the folder on this machine: `copy` for a copy of it, `read-only` for a mount that\n     * cannot be written. Without it Ruimte counts the folder as one a process inside can change, and starts no git, language\n     * server or other command of its own there on this machine. The project's own folder always counts, and has to be the folder itself:\n     * with a copy of it, or of the repository it is a part of, the environment never gets ready.\n     */\n    as?: 'copy' | 'read-only';\n}"
             },
             {
                 "name": "EnvironmentState",

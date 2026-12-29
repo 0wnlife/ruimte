@@ -6,6 +6,7 @@ import type { ChatInfo } from '@ruimte/contracts';
 import { hostFs } from '../disk/host-fs.ts';
 import { insideOnlyFrom } from '../disk/inside-path.ts';
 import { projectKey } from '../disk/place-key.ts';
+import type { FsLookup } from '../disk/project-fs.ts';
 import { MountedFs } from '../environments/mounted-fs.ts';
 import { PathMap } from '../environments/path-map.ts';
 import { provideFolderPlaces } from '../git/folder-place.ts';
@@ -19,6 +20,8 @@ let app: string;
 let forget: () => void;
 let chats: ChatInfo[];
 let status: ReturnType<typeof answer>;
+let toplevel: ReturnType<typeof answer>;
+let lookup: FsLookup;
 
 const key = projectKey('one');
 const FIX = insideOnlyFrom(key, ['w', 'app.worktrees', 'fix']);
@@ -37,7 +40,7 @@ function work() {
         }),
         git: () => ({ addedFolders: { ofFolder: () => [] }, placed: { worktrees: new Worktrees(home, { in: () => [], stop: async () => undefined }) } }),
         agents: () => ({ chats: { list: () => chats }, sessions: { list: () => [] } }),
-        environments: () => ({ environments: { work: { isCopy: () => false } } })
+        environments: () => ({ environments: { work: { isCopy: () => false, of: async () => lookup } } })
     };
 
     return insideWork(later as unknown as Parameters<typeof insideWork>[0]);
@@ -49,10 +52,11 @@ beforeEach(async () => {
     await mkdir(app);
     chats = [];
     status = answer();
+    toplevel = answer('/w/app\n');
     const inside = new FakeProjectFs({
         place: { kind: 'environment', id: key, life: 1 },
         spawn: scriptedGit({
-            'rev-parse --show-toplevel': answer('/w/app\n'),
+            'rev-parse --show-toplevel': () => toplevel,
             'worktree list --porcelain': answer(
                 'worktree /w/app\nHEAD abc\nbranch refs/heads/main\n\nworktree /w/app.worktrees/fix\nHEAD abc\nbranch refs/heads/fix\n\n'
             ),
@@ -63,9 +67,9 @@ beforeEach(async () => {
             'rev-parse': answer('/w/app/.git/worktrees/fix\n')
         })
     }).seed({ '/w/app/README.md': 'hi', '/w/app.worktrees/fix/a.ts': 'a' });
-    const mounted = new MountedFs(inside, { life: 1, paths: new PathMap(key, [{ host: app, inside: '/w/app' }]), title: 'Box' });
-
-    forget = provideFolderPlaces(async (folder) => ({ kind: 'ready', fs: folder === app ? mounted : hostFs }));
+    // By its path alone everything here is the machine's, where a unit test starts no git.
+    forget = provideFolderPlaces(async () => ({ kind: 'ready', fs: hostFs }));
+    lookup = { kind: 'ready', fs: new MountedFs(inside, { life: 1, paths: new PathMap(key, [{ host: app, inside: '/w/app' }]), title: 'Box' }) };
 });
 
 afterEach(async () => {
@@ -73,13 +77,20 @@ afterEach(async () => {
     await rm(home, { recursive: true, force: true });
 });
 
-test('the work of a project is what git inside says of the worktrees that exist only there', async () => {
-    expect(await work().worktreesWithWork('one')).toEqual([]);
+test("the work of a project is what git in its own environment says, also of a repository whose path counts as another project's", async () => {
+    expect(await work().worktreesInside('one', [])).toEqual({ looked: [FIX], withWork: [] });
     status = answer('? new.ts\0');
-    expect(await work().worktreesWithWork('one')).toEqual([{ path: FIX, changed: 0, untracked: 1, commits: 0, operation: null }]);
+    expect(await work().worktreesInside('one', [])).toEqual({
+        looked: [FIX],
+        withWork: [{ path: FIX, changed: 0, untracked: 1, commits: 0, operation: null }]
+    });
     status = answer('', 128, 'fatal: index file corrupt');
-    await expect(work().worktreesWithWork('one')).rejects.toThrow('index file corrupt');
-    await expect(work().worktreesWithWork('unknown')).rejects.toThrow('not open on this machine');
+    await expect(work().worktreesInside('one', [])).rejects.toThrow('index file corrupt');
+    await expect(work().worktreesInside('unknown', [])).rejects.toThrow('not open on this machine');
+    toplevel = answer('', 128, 'fatal: bad config line 1 in file .git/config');
+    await expect(work().worktreesInside('one', [])).rejects.toThrow('bad config line 1');
+    lookup = { kind: 'not-ready', reason: 'It is being rebuilt.' };
+    await expect(work().worktreesInside('one', [])).rejects.toThrow('being rebuilt');
 });
 
 test('an agent in a turn counts for the project that holds it, and an unsaved one for the folder it works in', () => {
@@ -97,6 +108,6 @@ test('an agent in a turn counts for the project that holds it, and an unsaved on
     expect(inTurn('new', insideOnlyFrom(projectKey('two'), ['w', 'app.worktrees', 'fix']))).toBe(false);
 });
 
-test('a project goes by its name, and one that is not known any more by its id', async () => {
-    expect([await work().nameOf('one'), await work().nameOf('gone')]).toEqual(['App', 'gone']);
+test('a project goes by its name, and one that is not known any more has none', async () => {
+    expect([await work().nameOf('one'), await work().nameOf('gone')]).toEqual(['App', null]);
 });

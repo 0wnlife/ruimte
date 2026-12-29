@@ -102,7 +102,7 @@ export function scriptOf(argv: string[]): string {
 
 export function insideAnswers(
     missing = '',
-    inside: { path?: string; found?: string; afterInstall?: { path?: string; found: string }; network?: string } = {}
+    inside: { path?: string; found?: string; afterInstall?: { path?: string; found: string }; network?: string; container?: string } = {}
 ): (argv: string[]) => Answer {
     let installed = false;
 
@@ -117,7 +117,7 @@ export function insideAnswers(
             return { stdout: 'gone' };
         }
         if (script.includes('missing=')) {
-            return { stdout: `/home/dev\n${missing}\n${inside.path ?? ''}\n${inside.found ?? ''}\n${inside.network ?? ''}` };
+            return { stdout: `/home/dev\n${missing}\n${inside.path ?? ''}\n${inside.found ?? ''}\n${inside.network ?? ''}\n${inside.container ?? ''}` };
         }
         if (script.includes(INSTALL_LINE)) {
             installed = true;
@@ -136,7 +136,7 @@ export function insideAnswers(
 
 /* Projects that hold no work inside, but for what a test says. */
 export function noWork(overrides: Partial<InsideWork> = {}): InsideWork {
-    return { nameOf: async (projectId) => projectId, worktreesWithWork: async () => [], hasAgentInTurn: () => false, ...overrides };
+    return { nameOf: async (projectId) => projectId, worktreesInside: async () => ({ looked: [], withWork: [] }), hasAgentInTurn: () => false, ...overrides };
 }
 
 /* A file guest over a file system in memory, which a test ends. */

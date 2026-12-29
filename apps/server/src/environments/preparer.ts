@@ -2,9 +2,10 @@ import { realpath } from 'node:fs/promises';
 import type { Socket } from 'node:net';
 import type { AgentKind } from '@ruimte/contracts';
 import { mergeHooks, posixHookPlace } from '../agents/install.ts';
+import { gitFolderOf } from '../disk/machine-start.ts';
 import { projectKey } from '../disk/place-key.ts';
 import type { AgentsInside } from './agents-inside.ts';
-import { hooksInput, insideCommand, insidePath, PREPARE_SCRIPT, preparedOf, WRITE_HOOKS_SCRIPT, type Mount } from './boot.ts';
+import { hooksInput, insideCommand, insidePath, mountOf, PREPARE_SCRIPT, preparedOf, WRITE_HOOKS_SCRIPT, type Mount } from './boot.ts';
 import type { InsideRunner } from './inside-runner.ts';
 import { PathMap } from './path-map.ts';
 import type { InsideExec, Placement } from './placement.ts';
@@ -78,6 +79,14 @@ export class EnvironmentPreparer {
 
         if (shared === null) {
             throw new Error(`${provider.title} does not share the project folder ${target.folder}`);
+        }
+
+        for (const own of new Set([target.folder, (await gitFolderOf(target.folder)) ?? target.folder])) {
+            if (mountOf(own, shared)?.mount.as === 'copy') {
+                throw new Error(
+                    `${provider.title} has only a copy of ${own}. The files and commits of a project stay on this machine, so share the folder itself and not a copy.`
+                );
+            }
         }
 
         const exec: InsideExec = { title: provider.title, pipe, joinsArguments: provider.joinsArguments };
@@ -234,7 +243,8 @@ async function sharedMounts(folder: string, mounts: readonly Mount[]): Promise<M
         return shared;
     }
 
-    const inside = insidePath(await real(folder), shared);
+    const found = await real(folder);
+    const inside = insidePath(found, shared);
 
-    return inside === null ? null : [...shared, { host: folder, inside }];
+    return inside === null ? null : [...shared, { ...mountOf(found, shared)?.mount, host: folder, inside }];
 }

@@ -72,7 +72,8 @@ export interface EnvironmentMount {
     /**
      * Set when nothing inside can change the folder on this machine: `copy` for a copy of it, `read-only` for a mount that
      * cannot be written. Without it Ruimte counts the folder as one a process inside can change, and starts no git, language
-     * server or other command of its own there on this machine. The project's own folder always counts.
+     * server or other command of its own there on this machine. The project's own folder always counts, and has to be the folder itself:
+     * with a copy of it, or of the repository it is a part of, the environment never gets ready.
      */
     as?: 'copy' | 'read-only';
 }

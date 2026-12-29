@@ -1,7 +1,9 @@
 import { afterEach, describe, expect, jest, test } from 'bun:test';
+import { ANSWER_TIMEOUT_MS } from '@ruimte/contracts';
 import { insideOnlyFrom } from '../disk/inside-path.ts';
 import { projectKey } from '../disk/place-key.ts';
-import { DiscardCheck, type DiscardHost, type WorktreeWithWork } from './discard-check.ts';
+import { DISCARD_LIMITS_MS, DiscardCheck, type DiscardHost, type WorktreeWithWork } from './discard-check.ts';
+import { PathMap } from './path-map.ts';
 import type { Placement } from './placement.ts';
 import type { EnvironmentStatus } from './provider.ts';
 import { noWork } from './test-helpers.ts';
@@ -15,6 +17,8 @@ interface Bound {
     pipe?: string[];
     status?: Partial<EnvironmentStatus>;
     work?: WorktreeWithWork[];
+    /* The container it was in when it was last ready. */
+    last?: string;
 }
 
 function worktree(projectId: string, name: string, work: Partial<WorktreeWithWork> = { changed: 1 }): WorktreeWithWork {
@@ -39,7 +43,10 @@ function check(projects: Record<string, Bound>, overrides: Partial<DiscardHost> 
     });
 
     return new DiscardCheck({
-        work: noWork({ nameOf: async (projectId) => projectId.toUpperCase(), worktreesWithWork: async (projectId) => of(projectId).work ?? [] }),
+        work: noWork({
+            nameOf: async (projectId) => projectId.toUpperCase(),
+            worktreesInside: async (projectId) => ({ looked: (of(projectId).work ?? []).map(({ path }) => path), withWork: of(projectId).work ?? [] })
+        }),
         bound: () => Object.keys(projects),
         bindingOf: (projectId) => (projectId in projects ? (of(projectId).environment ?? BOX) : null),
         titleOf: () => 'Docker',
@@ -47,10 +54,12 @@ function check(projects: Record<string, Bound>, overrides: Partial<DiscardHost> 
         placementOf: (projectId) => {
             const { container = 'boot/mnt:[1]', pipe = [projectId] } = of(projectId);
 
-            return status(projectId).ready ? ({ container, pipe } as unknown as Placement) : undefined;
+            return status(projectId).ready ? ({ container, pipe, paths: new PathMap(projectKey(projectId), []) } as unknown as Placement) : undefined;
         },
+        lastContainerOf: (projectId) => of(projectId).last ?? null,
         execOf: async (projectId) => of(projectId).pipe ?? [projectId],
         remembered: () => [],
+        standingIn: async () => [],
         ...overrides
     });
 }
@@ -109,47 +118,132 @@ describe('taking an environment away', () => {
         busy.clear();
         const checked = await discards.check('one');
 
-        discards.refuseAgents(checked);
+        discards.confirm(checked);
         busy.add('two');
-        expect(() => discards.refuseAgents(checked)).toThrow('middle of a turn');
+        expect(() => discards.confirm(checked)).toThrow('middle of a turn');
     });
 
     test('is refused with the reason when nobody can look', async () => {
         const unchecked = (reason: string) => ({ code: 'environment-unchecked', message: expect.stringContaining(reason) });
-        const failing = noWork({ worktreesWithWork: () => Promise.reject(new Error('git is gone')) });
+        const failing = noWork({ worktreesInside: () => Promise.reject(new Error('git is gone')) });
 
         await expect(check({ one: { status: { state: 'stopped', ready: false } } }).check('one')).rejects.toMatchObject(unchecked('Start it first.'));
         await expect(check({ one: { status: { state: 'failed', ready: false, detail: 'no sh' } } }).check('one')).rejects.toMatchObject(unchecked('no sh'));
         await expect(check({ one: {} }, { work: failing }).check('one')).rejects.toMatchObject(unchecked('git is gone'));
     });
 
-    test('is refused when git does not answer within a few seconds', async () => {
+    test('is refused when git does not answer in time, naming the project it was asked for, and every step fits the wait of a request', async () => {
         jest.useFakeTimers();
-        const checking = check({ one: {} }, { work: noWork({ worktreesWithWork: () => new Promise(() => undefined) }) }).check('one');
-        const refused = expect(checking).rejects.toMatchObject({ code: 'environment-unchecked', message: expect.stringContaining('within 10 seconds') });
-
-        jest.advanceTimersByTime(10_000);
-        await refused;
-    });
-
-    test('is refused for another project that is not ready only when it may be in there with something to lose', async () => {
-        const failed = { state: 'failed', ready: false, detail: 'no sh' } as const;
-        const remembered = () => [{ projectId: 'two', environment: BOX, repository: '/app', paths: [worktree('two', 'fix').path], more: false }];
-
-        expect((await check({ one: {}, two: { status: failed } }).check('one')).together).toEqual(['one']);
-        expect((await check({ one: {}, two: { status: failed, environment: 'other/box' } }, { remembered }).check('one')).together).toEqual(['one']);
-        await expect(check({ one: {}, two: { status: failed } }, { remembered }).check('one')).rejects.toThrow('TWO may run in it too');
-        await expect(check({ one: {}, two: { status: failed, pipe: ['one'] } }).check('one')).rejects.toThrow('TWO may run in it too');
-    });
-
-    test('is refused for worktrees a project left in this container before it went elsewhere', async () => {
-        const left = { projectId: 'gone', environment: BOX, repository: '/app', paths: [worktree('gone', 'fix').path], more: false };
-        const execOf = (same: boolean) => async (projectId: string) => (same ? ['one'] : [projectId]);
-
-        await expect(check({ one: {} }, { remembered: () => [left], execOf: execOf(true) }).check('one')).rejects.toMatchObject({
+        const checking = check({ one: {} }, { work: noWork({ nameOf: async () => 'ONE', worktreesInside: () => new Promise(() => undefined) }) }).check('one');
+        const refused = expect(checking).rejects.toMatchObject({
             code: 'environment-unchecked',
-            message: expect.stringContaining('GONE left worktrees in it and runs elsewhere now: /workspaces/app.worktrees/fix.')
+            message: expect.stringContaining('git for ONE did not answer within 18 seconds')
         });
-        expect((await check({ one: {} }, { remembered: () => [left], execOf: execOf(false) }).check('one')).together).toEqual(['one']);
+
+        await settled();
+        jest.advanceTimersByTime(DISCARD_LIMITS_MS.work);
+        await refused;
+        expect(DISCARD_LIMITS_MS.own + 2 * DISCARD_LIMITS_MS.other + DISCARD_LIMITS_MS.work + DISCARD_LIMITS_MS.standing).toBeLessThan(ANSWER_TIMEOUT_MS);
+    });
+
+    test('goes on past another project whose environment never answers, unless that may be this one, which is named', async () => {
+        jest.useFakeTimers();
+        const hanging = (two: Bound): Promise<unknown> => {
+            const status = async (projectId: string): Promise<EnvironmentStatus> =>
+                projectId === 'two' ? await new Promise(() => undefined) : { projectId, environment: BOX, state: 'running', ready: true };
+            const settling = check({ one: {}, two }, { status })
+                .check('one')
+                .then(
+                    ({ together }) => together,
+                    (e: unknown) => String(e)
+                );
+
+            return settled().then(() => {
+                jest.advanceTimersByTime(DISCARD_LIMITS_MS.other);
+
+                return settling;
+            });
+        };
+
+        expect(await hanging({ environment: 'other/box', container: 'boot/mnt:[2]' })).toEqual(['one']);
+        expect(await hanging({ container: 'boot/mnt:[2]' })).toEqual(['one']);
+        expect(await hanging({ container: null, environment: 'other/box' })).toContain('TWO may run in it too');
+        expect(await hanging({ container: 'boot/mnt:[2]', last: 'boot/mnt:[1]' })).toContain('TWO may run in it too, and TWO did not answer within 5 seconds.');
+    });
+
+    test('is refused for another project that is not ready only when it can be in this very container, with the way out', async () => {
+        const status = { state: 'failed', ready: false, detail: 'no sh' } as const;
+        const asking = (two: Bound, overrides: Partial<DiscardHost> = {}) => check({ one: {}, two: { status, ...two } }, overrides).check('one');
+
+        expect((await asking({})).together).toEqual(['one']);
+        expect((await asking({ last: 'boot/mnt:[2]' })).together).toEqual(['one']);
+        expect((await asking({ pipe: ['one'], environment: 'other/box' })).together).toEqual(['one']);
+        await expect(asking({ last: 'boot/mnt:[1]' })).rejects.toThrow(
+            'TWO may run in it too, and it is not ready: no sh. Start its environment, or let TWO run elsewhere first.'
+        );
+        await expect(asking({ last: 'boot/mnt:[1]', environment: 'other/box' })).rejects.toThrow('TWO may run in it too');
+        await expect(asking({ pipe: ['one'] })).rejects.toThrow('TWO may run in it too');
+        await expect(asking({}, { execOf: () => Promise.reject(new Error('no engine')) })).rejects.toThrow('Ruimte cannot tell how it is reached: no engine.');
+    });
+
+    describe('with a worktree that is remembered and stands in the container', () => {
+        const path = worktree('gone', 'fix').path;
+        const inside = '/workspaces/app.worktrees/fix';
+        const of = (projectId: string) => ({ projectId, environment: BOX, repository: '/app', paths: [path], more: false });
+        const asking = (projectId: string, standing: string[], projects: Record<string, Bound> = { one: {} }) =>
+            check(projects, {
+                remembered: () => [of(projectId)],
+                standingIn: async (_placement, paths) => paths.filter((each) => standing.includes(each))
+            }).check('one');
+
+        test('is refused when git of no project there looked at it, whoever it is of', async () => {
+            for (const projectId of ['one', 'gone']) {
+                await expect(asking(projectId, [inside])).rejects.toMatchObject({
+                    code: 'environment-unchecked',
+                    message: expect.stringContaining(`worktrees of ${projectId.toUpperCase()} that git does not list there.`)
+                });
+            }
+        });
+
+        test('goes on when it stands in another container, or git looked at it for any project', async () => {
+            expect((await asking('gone', [])).together).toEqual(['one']);
+            // Looked at and without work, by the name another project has for it.
+            const looked = noWork({ worktreesInside: async (projectId) => ({ looked: [worktree(projectId, 'fix').path], withWork: [] }) });
+
+            expect(
+                (await check({ one: {} }, { work: looked, remembered: () => [of('gone')], standingIn: async (_placement, paths) => paths }).check('one'))
+                    .together
+            ).toEqual(['one']);
+        });
+
+        test('goes on when it is a folder of this machine that is shown there', async () => {
+            const placement = { container: null, pipe: ['one'], paths: new PathMap(projectKey('one'), [{ host: '/shared', inside: '/workspaces' }]) };
+            const shown = check(
+                { one: {} },
+                { remembered: () => [of('gone')], standingIn: async (_placement, paths) => paths, placementOf: () => placement as unknown as Placement }
+            );
+
+            expect((await shown.check('one')).together).toEqual(['one']);
+        });
+    });
+
+    test('is not confirmed once another project came into the container, or this one left it', async () => {
+        const projects: Record<string, Bound> = { one: {} };
+        const discards = check(projects);
+        const checked = await discards.check('one');
+
+        projects.two = {};
+        expect(() => discards.confirm(checked)).toThrow('something about it changed');
+        delete projects.two;
+        discards.confirm(checked);
+        projects.one = { environment: 'other/box' };
+        expect(() => discards.confirm(checked)).toThrow('bound to another environment');
     });
 });
+
+/* Lets what is only waiting on promises go on, with the clock standing still. */
+async function settled(): Promise<void> {
+    for (let turn = 0; turn < 50; turn++) {
+        await Promise.resolve();
+    }
+}

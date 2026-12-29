@@ -8,6 +8,8 @@ const BindingsSchema = z.record(
     // Null for a project on the machine, kept only for what is still known of the environments it was in.
     z.object({
         environment: z.string().nullable(),
+        // The container it was last ready in there, for whoever asks while it is not ready.
+        container: z.string().optional(),
         folders: z.array(z.string()).optional(),
         accountsCopiedIn: z.array(z.string()).optional(),
         // By the environment they are in and the repository they are of.
@@ -56,6 +58,24 @@ export class EnvironmentBindings {
 
     of(projectId: string): string | null {
         return this.bindings[projectId]?.environment ?? null;
+    }
+
+    /* The container a project was last ready in, in the environment it has now; null when that could not be told. */
+    containerOf(projectId: string): string | null {
+        return this.bindings[projectId]?.container ?? null;
+    }
+
+    /* Whoever calls this calls `save` after it. */
+    ranIn(projectId: string, container: string | null): void {
+        const binding = this.bindings[projectId];
+
+        if (this.unreadable !== null || binding === undefined || container === this.containerOf(projectId)) {
+            return;
+        }
+        const { container: _before, ...rest } = binding;
+
+        this.bindings = { ...this.bindings, [projectId]: container === null ? rest : { ...rest, container } };
+        this.unwritten = true;
     }
 
     /*
@@ -193,12 +213,26 @@ export class EnvironmentBindings {
         const { [projectId]: before, ...others } = this.bindings;
 
         if (environment !== null) {
-            this.write({ ...others, [projectId]: { ...before, environment } });
+            const { container, ...rest } = before ?? {};
+
+            this.write({
+                ...others,
+                [projectId]: { ...rest, environment, ...(container !== undefined && environment === before?.environment ? { container } : {}) }
+            });
         } else {
             const { accountsCopiedIn = [], worktreesIn = {}, moreWorktreesIn = {} } = before ?? {};
             const known = accountsCopiedIn.length > 0 || Object.keys(worktreesIn).length > 0;
 
             this.write(known ? { ...others, [projectId]: { environment, accountsCopiedIn, worktreesIn, moreWorktreesIn } } : others);
+        }
+    }
+
+    /* Everything of a project a person deleted. One whose folder is only missing keeps it, or it would come back on the machine. */
+    forget(projectId: string): void {
+        if (this.unreadable === null && projectId in this.bindings) {
+            const { [projectId]: _gone, ...others } = this.bindings;
+
+            this.write(others);
         }
     }
 
