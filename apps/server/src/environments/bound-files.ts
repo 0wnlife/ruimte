@@ -1,12 +1,15 @@
-import { basename, dirname } from 'node:path';
+import { basename, dirname, posix } from 'node:path';
+import { isWithin } from '@adecore/utils/path';
+import { readInsideOnly } from '../disk/inside-path.ts';
 import { gitFolderOf } from '../disk/machine-start.ts';
+import { isInside } from '../disk/paths.ts';
 import type { PlaceKey } from '../disk/place-key.ts';
 import type { FsLookup, ProjectFs } from '../disk/project-fs.ts';
 import { errorText } from '../error-text.ts';
-import { insidePath, type Mount } from './boot.ts';
 import type { StartGuestFsOptions } from './guest-client.ts';
 import type { InsideRunner } from './inside-runner.ts';
 import { MountedFs } from './mounted-fs.ts';
+import type { PathMap } from './path-map.ts';
 import type { Placement } from './placement.ts';
 import type { Prepared } from './preparer.ts';
 import type { EnvironmentTarget } from './provider.ts';
@@ -33,6 +36,8 @@ interface OpenFiles {
     fs: MountedFs;
     guest: FileGuest;
     worktreeRoots: readonly WorktreeRoot[];
+    /* Whether the guest may be let into a folder, as it is named inside. */
+    mayReach(folder: string): boolean;
 }
 
 type Reached = { kind: 'opening' } | ({ kind: 'open' } & OpenFiles) | { kind: 'closed'; reason: string };
@@ -47,6 +52,8 @@ export class BoundFiles {
     private readonly changed: () => void;
     private readonly settled: Promise<void>;
     private reached: Reached = { kind: 'opening' };
+    /* The worktrees a person made elsewhere inside, as the machine writes them. */
+    private readonly elsewhere = new Set<string>();
 
     /* `changed` hears that it opened, or ended by itself. */
     constructor(title: string, open: Promise<OpenFiles>, changed: () => void) {
@@ -82,6 +89,35 @@ export class BoundFiles {
     /* Where worktrees go inside, none until it is open. */
     get worktreeRoots(): readonly WorktreeRoot[] {
         return this.reached.kind === 'open' ? this.reached.worktreeRoots : [];
+    }
+
+    /* Every folder that holds worktrees of the project and exists only inside. */
+    get worktreeFolders(): readonly string[] {
+        return [...this.worktreeRoots.map(({ root }) => root), ...(this.reached.kind === 'open' ? this.elsewhere : [])];
+    }
+
+    /*
+     * Opens worktrees that git lists and that exist only inside, wherever a person made them there. One in a folder that is
+     * open already changes nothing, and one that would open more than itself stays closed.
+     */
+    async openWorktrees(worktrees: readonly string[]): Promise<void> {
+        const { reached } = this;
+
+        if (reached.kind !== 'open') {
+            return;
+        }
+
+        const closed = worktrees.filter(
+            (path) =>
+                readInsideOnly(path) !== null && !this.worktreeFolders.some((open) => isWithin(open, path)) && reached.mayReach(reached.fs.toProgram(path))
+        );
+
+        if (closed.length === 0) {
+            return;
+        }
+
+        await reached.guest.allow(closed.map((path) => reached.fs.toProgram(path)));
+        closed.forEach((path) => this.elsewhere.add(path));
     }
 
     /* Whether it ended or never opened, so only another one reaches inside. */
@@ -146,10 +182,11 @@ export class BoundGuests {
     }
 
     private async reach(key: PlaceKey, life: number, placement: Placement, home: string, { folder, shares }: EnvironmentTarget): Promise<OpenFiles> {
-        const { pipe, joinsArguments, mounts, title } = placement;
+        const { pipe, joinsArguments, paths, title } = placement;
         const signIn = new Set(shares.map((share) => share.inside));
-        const repositories = await insideRepositories(folder, mounts);
+        const repositories = await insideRepositories(folder, paths);
         const place = { project: key, environment: placement.environment };
+        const folderInside = paths.toInside(folder) ?? folder;
 
         // As the user processes run as inside, since the guest is held to roots already decided.
         await this.roots.decide(place, repositories, home, (args) => this.runner.run(placement, ['sh', '-c', WORKTREE_PROBE_SCRIPT, 'ruimte', ...args]));
@@ -160,7 +197,7 @@ export class BoundGuests {
             joinsArguments,
             roots: [
                 ...new Set([
-                    ...mounts.map((mount) => mount.inside).filter((inside) => !signIn.has(inside)),
+                    ...paths.mounts.map((mount) => mount.inside).filter((inside) => !signIn.has(inside)),
                     ...repositories.map((repository) => this.roots.rootOf(place, repository))
                 ])
             ],
@@ -168,11 +205,15 @@ export class BoundGuests {
             env: this.runner.env,
             cwd: folder
         });
-        const fs = new MountedFs(guest, { id: key, life, mounts, title });
+        const fs = new MountedFs(guest, { life, paths, title });
 
         return {
             fs,
             guest,
+            // Around the sign-in or the project it would open those as well, and in the sign-in only that.
+            mayReach: (worktree) =>
+                !isInside(posix, worktree, folderInside) &&
+                [...signIn].every((shared) => !isInside(posix, worktree, shared) && !isInside(posix, shared, worktree)),
             worktreeRoots: repositories.map((repository) => ({
                 repository: fs.fromProgram(repository),
                 root: fs.fromProgram(this.roots.rootOf(place, repository))
@@ -182,9 +223,9 @@ export class BoundGuests {
 }
 
 /* The project's folder inside, and the top of the repository it is a part of, where git keeps the worktrees of all of it. */
-async function insideRepositories(folder: string, mounts: readonly Mount[]): Promise<string[]> {
+async function insideRepositories(folder: string, paths: PathMap): Promise<string[]> {
     const git = await gitFolderOf(folder);
     const tops = git !== null && basename(git) === '.git' ? [folder, dirname(git)] : [folder];
 
-    return [...new Set(tops.map((top) => insidePath(top, mounts)).filter((inside) => inside !== null))];
+    return [...new Set(tops.map((top) => paths.toInside(top)).filter((inside) => inside !== null))];
 }

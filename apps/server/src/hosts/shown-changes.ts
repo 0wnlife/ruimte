@@ -1,4 +1,4 @@
-import type { HostBranchChange, HostChange, HostCheckLogResult, HostUnreachableReason } from '@ruimte/contracts';
+import type { HostBranchChange, HostBranchesResult, HostChange, HostCheckLogResult, HostUnreachableReason } from '@ruimte/contracts';
 import { RunsInsideError } from '../disk/machine-start.ts';
 import { HostError, type HostCheckout, type HostProvider } from './provider.ts';
 import type { HostRegistry } from './registry.ts';
@@ -47,9 +47,15 @@ class ShortCache<Value> {
     }
 }
 
-interface ShownBranch {
-    cwd: string;
-    change?: HostBranchChange;
+/* Whose sign-in the host's CLI has where it runs: what one of them may read, or fails on, never answers for another. */
+export interface HostSignIn {
+    key: string;
+    /* Whether that is inside an environment, whose sign-in is not the machine's. */
+    inside: boolean;
+}
+
+function unreachableFields(found: { reason: HostUnreachableReason; inside: boolean } | null): Partial<HostBranchesResult> {
+    return found === null ? {} : { unreachable: found.reason, ...(found.inside ? { unreachableInside: true } : {}) };
 }
 
 /* What a person sees of the changes on a host. It reads only when a client asks, and one read serves every client that asks shortly after. */
@@ -57,9 +63,11 @@ export class ShownChanges {
     private readonly registry: Pick<HostRegistry, 'here' | 'checkouts' | 'resolve'>;
     private readonly ofBranch: ShortCache<HostBranchChange | null>;
     private readonly whole: ShortCache<HostChange>;
+    private readonly signInAt: (path: string) => Promise<HostSignIn>;
 
-    constructor(registry: Pick<HostRegistry, 'here' | 'checkouts' | 'resolve'>, now: () => number) {
+    constructor(registry: Pick<HostRegistry, 'here' | 'checkouts' | 'resolve'>, now: () => number, signInAt: (path: string) => Promise<HostSignIn>) {
         this.registry = registry;
+        this.signInAt = signInAt;
         this.ofBranch = new ShortCache(now);
         this.whole = new ShortCache(now);
     }
@@ -68,7 +76,7 @@ export class ShownChanges {
      * The change of the branch checked out in each folder, read in one go per repository. A folder on no host, or a
      * branch without a change, comes back without one; a host that is out of reach is said once for all of them.
      */
-    async branches(cwds: readonly string[], retry: boolean): Promise<{ branches: ShownBranch[]; unreachable?: HostUnreachableReason }> {
+    async branches(cwds: readonly string[], retry: boolean): Promise<HostBranchesResult> {
         const refused: RunsInsideError[] = [];
         const places = await Promise.all(
             cwds.map(async (cwd) => {
@@ -80,7 +88,13 @@ export class ShownChanges {
                     return null;
                 });
 
-                return { cwd, here };
+                if (here === null) {
+                    return { cwd, here };
+                }
+
+                const signIn = await this.signInAt(cwd);
+
+                return { cwd, here: { ...here, signIn, repo: `${signIn.key}\n${here.provider.id}:${here.checkout.locator}` } };
             })
         );
 
@@ -89,22 +103,21 @@ export class ShownChanges {
             throw refused[0]!;
         }
 
-        const repos = new Map<string, { provider: HostProvider; checkout: HostCheckout; names: Set<string> }>();
+        const repos = new Map<string, { provider: HostProvider; checkout: HostCheckout; inside: boolean; names: Set<string> }>();
 
         for (const { here } of places) {
             if (here !== null && here.branch !== null) {
-                const key = `${here.provider.id}:${here.checkout.locator}`;
-                const repo = repos.get(key) ?? { provider: here.provider, checkout: here.checkout, names: new Set() };
+                const repo = repos.get(here.repo) ?? { provider: here.provider, checkout: here.checkout, inside: here.signIn.inside, names: new Set() };
                 repo.names.add(here.branch);
-                repos.set(key, repo);
+                repos.set(here.repo, repo);
             }
         }
 
         const found = new Map<string, HostBranchChange>();
-        let unreachable: HostUnreachableReason | null = null;
+        let unreachable: { reason: HostUnreachableReason; inside: boolean } | null = null;
 
         await Promise.all(
-            [...repos].map(async ([repo, { provider, checkout, names }]) => {
+            [...repos].map(async ([repo, { provider, checkout, inside, names }]) => {
                 try {
                     for (const [name, change] of await this.changesOf(repo, provider, checkout, [...names], retry)) {
                         found.set(`${repo}\n${name}`, change);
@@ -117,18 +130,18 @@ export class ShownChanges {
                         throw e;
                     }
 
-                    unreachable ??= reason;
+                    unreachable ??= reason === null ? null : { reason, inside };
                 }
             })
         );
 
         return {
             branches: places.map(({ cwd, here }) => {
-                const change = here === null ? undefined : found.get(`${here.provider.id}:${here.checkout.locator}\n${here.branch}`);
+                const change = here === null ? undefined : found.get(`${here.repo}\n${here.branch}`);
 
                 return { cwd, ...(change === undefined ? {} : { change }) };
             }),
-            ...(unreachable === null ? {} : { unreachable })
+            ...unreachableFields(unreachable)
         };
     }
 
@@ -161,7 +174,7 @@ export class ShownChanges {
             throw new HostError('unknown-ref', `${ref} is not in a repository of this project`);
         }
 
-        const key = `${provider.id}:${checkout.locator}#${number}`;
+        const key = `${(await this.signInAt(checkout.path)).key}\n${provider.id}:${checkout.locator}#${number}`;
         const change = await (this.whole.get(key, true) ?? this.whole.keep(key, provider.change(checkout, number)));
 
         return { change, provider, checkout };

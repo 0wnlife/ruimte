@@ -1,4 +1,4 @@
-import { gitNative, gitPaths } from './executor.ts';
+import { gitNative, gitPath, gitPaths } from './executor.ts';
 import { makeRepoFolder, removeRepoTree, repoFileExists, repoKind } from './repo-files.ts';
 import { git, GitError, gitOrThrow, READ_ONLY_GIT, runGit } from './run.ts';
 
@@ -63,7 +63,7 @@ export async function initSubmodules(from: string, worktree: string, branch: str
             continue;
         }
 
-        const cloned = await runGit(['-c', `submodule.${name}.url=${source}`, 'submodule', 'update', '--init', '--', path], worktree, {
+        const cloned = await runGit(['-c', `submodule.${name}.url=${gitPath(source)}`, 'submodule', 'update', '--init', '--', path], worktree, {
             env: LOCAL_ONLY_ENV
         });
 

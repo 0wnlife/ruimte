@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, test } from 'bun:test';
 import type { DesktopBridge } from '@/desktop/bridge';
-import { isQuickLookKey, QuickLook, quickLookShell, type QuickLookShell } from './quick-look';
+import { copyingShell, isQuickLookKey, QuickLook, quickLookShell, type QuickLookShell } from './quick-look';
 
 function recordingShell(answer: (path: string) => Promise<boolean> = async () => true): QuickLookShell & { calls: string[] } {
     const calls: string[] = [];
@@ -113,5 +113,27 @@ describe('quick look shell', () => {
         expect(quickLookShell('local')).toBeNull();
         globals.window = undefined;
         expect(quickLookShell('local')).toBeNull();
+    });
+});
+
+describe('quick look over copies', () => {
+    test('shows the copy of a file, and not a copy that came after the focus moved on', async () => {
+        const shell = recordingShell();
+        const waiting: Array<() => void> = [];
+        const copying = copyingShell(shell, (path) => new Promise((resolve) => waiting.push(() => resolve(`/tmp/copy${path}`))));
+
+        const first = copying.previewFile('/inside/a.png');
+        const second = copying.previewFile('/inside/b.png');
+        waiting[1]!();
+        expect(await second).toBe(true);
+        waiting[0]!();
+        expect(await first).toBe(false);
+        expect(shell.calls).toEqual(['show /tmp/copy/inside/b.png']);
+
+        const late = copying.previewFile('/inside/c.png');
+        copying.closeFilePreview();
+        waiting[2]!();
+        expect(await late).toBe(false);
+        expect(shell.calls).toEqual(['show /tmp/copy/inside/b.png', 'close']);
     });
 });

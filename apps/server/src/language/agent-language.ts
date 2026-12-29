@@ -3,7 +3,6 @@ import { ToolRefusal } from '@adecore/agents/context';
 import { fileUriToPath, lspLanguageId, type Diagnostic, type Range } from '@adecore/lsp';
 import { shownPath, storedPathOf, type LanguageMethod, type SqlChoice } from '@ruimte/contracts';
 import { languageOf } from '../disk/language-of.ts';
-import { type NamedFile, type NameFile } from '../fs/file-named-inside.ts';
 import { shellQuote } from '../shell-quote.ts';
 import type { AgentDocument, LanguageHost } from './host.ts';
 import { KIND_PROFILES } from './profiles.ts';
@@ -13,7 +12,7 @@ import { BUILD_HELD_MESSAGE } from './worktree-build.ts';
 /* The project's running language servers as an agent may ask them; absent on a host without them. */
 export type LanguageAgentHost = Pick<
     AgentLanguage,
-    'nameFile' | 'diagnostics' | 'hover' | 'definition' | 'references' | 'symbols' | 'sqlFile' | 'problems' | 'supertypes' | 'subtypes'
+    'diagnostics' | 'hover' | 'definition' | 'references' | 'symbols' | 'sqlFile' | 'problems' | 'supertypes' | 'subtypes'
 >;
 
 /* A place in a file as an agent writes it: lines and columns from 1, a column counting characters. */
@@ -292,7 +291,6 @@ function namedBy({ folder }: AgentLanguagePlace, path: string): string {
 }
 
 interface AgentLanguageOptions {
-    nameFile: NameFile;
     host: Pick<LanguageHost, 'forAgent' | 'programOf' | 'cachedWorkspaceProblems' | 'readProjectText'>;
     sql: { fileContext(projectId: string, path: string): Promise<SqlFileContext> };
 }
@@ -312,11 +310,6 @@ export class AgentLanguage {
 
     constructor(options: AgentLanguageOptions) {
         this.options = options;
-    }
-
-    /* The file an agent names, in the spelling of this machine. */
-    nameFile(place: AgentLanguagePlace, path: string): Promise<NamedFile> {
-        return this.options.nameFile(place, path);
     }
 
     async diagnostics(place: AgentLanguagePlace, caller: string, path: string): Promise<AgentAnswerHead & { diagnostics: AgentDiagnostic[] }> {

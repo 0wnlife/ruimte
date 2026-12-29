@@ -20,7 +20,7 @@ import {
     messageOf
 } from '@adecore/ui';
 import { ActionRefusal, REVISION_CONFLICT } from '@ruimte/actions';
-import { isSecretReference, type LaunchConfigEntry, type LaunchesDocument, type LaunchSuggestion } from '@ruimte/contracts';
+import { isSecretReference, shownPath, type LaunchConfigEntry, type LaunchesDocument, type LaunchSuggestion } from '@ruimte/contracts';
 import clsx from 'clsx';
 import { KeyRound, Lock, Plus, Rocket, Search, TriangleAlert, Users, X } from 'lucide-react';
 import { useState } from 'react';
@@ -382,7 +382,7 @@ function LaunchForm({
                                 <Icon icon={LAUNCH_KIND_ICON[member.entry.kind]} size={14} className="text-text-muted" />
                                 <span className="min-w-0 truncate text-text">{name}</span>
                                 {member.entry.cwd !== undefined && member.entry.cwd !== '' && (
-                                    <span className="min-w-0 truncate font-mono text-xs text-text-faint">{member.entry.cwd}</span>
+                                    <span className="min-w-0 truncate font-mono text-xs text-text-faint">{shownPath(member.entry.cwd)}</span>
                                 )}
                             </label>
                         );
@@ -660,7 +660,7 @@ function SuggestionRow({ suggestion, checked, onCheckedChange }: { suggestion: L
                 </span>
                 {launch.command !== undefined && (
                     <code className="truncate font-mono text-xs text-text-muted">
-                        {launch.cwd !== undefined && <span className="text-text-faint">{launch.cwd} $ </span>}
+                        {launch.cwd !== undefined && <span className="text-text-faint">{shownPath(launch.cwd)} $ </span>}
                         {launch.command}
                     </code>
                 )}

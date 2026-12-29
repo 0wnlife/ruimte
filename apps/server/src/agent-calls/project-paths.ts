@@ -1,10 +1,23 @@
-import { lstat, readdir, stat } from 'node:fs/promises';
+import { lstat, readdir } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { ToolRefusal } from '@adecore/agents/context';
 import { isWithin } from '@adecore/utils/path';
 import { designNodeChats, isCanvasView, isChatHostView, isDesignView, type ProjectContent } from '@ruimte/contracts';
+import { readInsideOnly } from '../disk/inside-path.ts';
+import { readAll, type ProjectFs } from '../disk/project-fs.ts';
 import { realOrNull } from '../disk/real-path.ts';
+import { findAt, insidePlaceAt, isGone, namedInside, type Found } from '../fs/inside-lookup.ts';
+import { InsideError, type InsidePlace } from '../fs/inside-place.ts';
 import type { HiddenAgentStore } from '../projects/hidden-agents.ts';
+
+/* A path that passed: as it was asked, where it really is and what stands there. `inside` when the machine does not have it. */
+interface Checked extends Found {
+    resolved: string;
+    inside: InsidePlace | null;
+}
+
+// A prompt or a result larger than this is none, and one from inside an environment crosses its file guest whole.
+const MAX_INSIDE_TEXT_BYTES = 4 * 1024 * 1024;
 
 interface InsideRule {
     flag: string;
@@ -37,15 +50,65 @@ async function checkInsideProject(
     path: string,
     worktreePaths: (folder: string) => Promise<string[]>,
     also: readonly string[] = []
-): Promise<{ resolved: string; real: string }> {
-    const resolved = resolve(folder, path);
-    const real = await realOrNull(resolved);
-    if (real === null) {
-        throw new ToolRefusal(rule.badCode, `${resolved} is not there; ${rule.flag} is resolved against the project folder unless it is absolute`);
+): Promise<Checked> {
+    const check = (resolved: string): Promise<Checked> =>
+        readInsideOnly(resolved) === null ? checkOnMachine(folder, rule, resolved, worktreePaths, also) : checkOnlyInside(folder, rule, resolved);
+
+    try {
+        return await check(resolve(folder, path));
+    } catch (e) {
+        // An agent inside an environment names a file by its path there. The answer to the path as given is the one it can act on.
+        const named = namedInside(folder, path);
+
+        if (named === null) {
+            throw e;
+        }
+
+        return await check(named).catch(() => {
+            throw e;
+        });
     }
+}
+
+function notThere(rule: InsideRule, resolved: string): ToolRefusal {
+    return new ToolRefusal(rule.badCode, `${resolved} is not there; ${rule.flag} is resolved against the project folder unless it is absolute`);
+}
+
+/* A path that exists only inside the environment the project runs in, held to that project's own folders there. */
+async function checkOnlyInside(folder: string, rule: InsideRule, resolved: string): Promise<Checked & { inside: InsidePlace }> {
+    const refused = (e: unknown): never => {
+        throw e instanceof InsideError ? new ToolRefusal(e.code === 'outside-project' ? rule.outsideCode : e.code, e.message) : e;
+    };
+    const place = await insidePlaceAt(resolved).catch(refused);
+
+    if (place === null || resolve(place.folder) !== resolve(folder)) {
+        throw new ToolRefusal(rule.outsideCode, `${resolved} is inside the environment of another project than the one in ${folder}`);
+    }
+
+    const found = await findAt(resolved).catch(refused);
+
+    if (found === null) {
+        throw notThere(rule, resolved);
+    }
+
+    return { ...found, resolved, inside: place };
+}
+
+async function checkOnMachine(
+    folder: string,
+    rule: InsideRule,
+    resolved: string,
+    worktreePaths: (folder: string) => Promise<string[]>,
+    also: readonly string[]
+): Promise<Checked> {
+    const found = await findAt(resolved);
+    if (found === null) {
+        throw notThere(rule, resolved);
+    }
+    const { real } = found;
     const realFolder = await realOrNull(folder);
     if (realFolder !== null && isWithin(realFolder, real)) {
-        return { resolved, real };
+        return { ...found, resolved, inside: null };
     }
     const paths = await worktreePaths(folder);
     const roots = await Promise.all([...paths, ...also].map(realOrNull));
@@ -61,7 +124,7 @@ async function checkInsideProject(
             ]
         );
     }
-    return { resolved, real };
+    return { ...found, resolved, inside: null };
 }
 
 const CWD_RULE: InsideRule = { flag: 'cwd', badCode: 'bad-cwd', outsideCode: 'cwd-outside-project' };
@@ -71,11 +134,12 @@ const FILE_RULE: InsideRule = { flag: 'the path', badCode: 'bad-path', outsideCo
 const DEVICE_PATH_RULE: InsideRule = { flag: 'path', badCode: 'device-path-refused', outsideCode: 'device-path-refused' };
 
 export async function checkCwd(folder: string, cwd: string, worktreePaths: (folder: string) => Promise<string[]>): Promise<string> {
-    const { resolved, real } = await checkInsideProject(folder, CWD_RULE, cwd, worktreePaths);
-    if (!(await stat(real)).isDirectory()) {
+    const { resolved, real, stat, inside } = await checkInsideProject(folder, CWD_RULE, cwd, worktreePaths);
+    if (stat.kind !== 'directory') {
         throw new ToolRefusal('bad-cwd', `${resolved} is not a folder; cwd is resolved against the project folder unless it is absolute`);
     }
-    return resolved;
+    // Whether a folder holds work of another machine is asked by its path alone, and the machine cannot follow a link inside.
+    return inside === null ? resolved : real;
 }
 
 /*
@@ -121,7 +185,7 @@ export function startCwdGuard(deps: StartCwdDeps) {
         }
         // A stored folder was put through the tool's check once; one that is gone now is no path to fix, such as a removed worktree.
         const resolved = resolve(folder, cwd);
-        if ((await realOrNull(resolved)) === null) {
+        if (await isGone(resolved)) {
             throw new ToolRefusal(
                 CWD_RULE.badCode,
                 `The folder ${resolved} is gone, so nothing can start in it until it is back or the chat moves to another folder`
@@ -131,26 +195,32 @@ export function startCwdGuard(deps: StartCwdDeps) {
     };
 }
 
-async function insideFile(
-    rule: InsideRule,
-    folder: string,
-    path: string,
-    worktreePaths: (folder: string) => Promise<string[]>
-): Promise<{ resolved: string; real: string }> {
+async function insideFile(rule: InsideRule, folder: string, path: string, worktreePaths: (folder: string) => Promise<string[]>): Promise<Checked> {
     const inside = await checkInsideProject(folder, rule, path, worktreePaths);
-    if (!(await stat(inside.real)).isFile()) {
+    if (inside.stat.kind !== 'file') {
         throw new ToolRefusal(rule.badCode, `${inside.resolved} is not a file; ${rule.flag} is resolved against the project folder unless it is absolute`);
     }
     return inside;
 }
 
 async function readInsideFile(rule: InsideRule, folder: string, path: string, worktreePaths: (folder: string) => Promise<string[]>): Promise<string> {
-    return Bun.file((await insideFile(rule, folder, path, worktreePaths)).real).text();
+    const { real, inside } = await insideFile(rule, folder, path, worktreePaths);
+
+    return inside === null ? await Bun.file(real).text() : new TextDecoder().decode(await readAll(inside.fs, real, MAX_INSIDE_TEXT_BYTES));
 }
 
 /* A file of the project or of a worktree of it, as the path a caller gave resolves; a link that leads out of them is refused. */
 export async function checkInsideFile(folder: string, path: string, worktreePaths: (folder: string) => Promise<string[]>): Promise<string> {
     return (await insideFile(FILE_RULE, folder, path, worktreePaths)).resolved;
+}
+
+/* A file that exists only inside the environment the project in `folder` runs in, with the file system to read it from. */
+export async function checkInsideOnlyFile(folder: string, path: string): Promise<{ real: string; fs: ProjectFs }> {
+    const { real, stat, inside } = await checkOnlyInside(folder, FILE_RULE, resolve(path));
+    if (stat.kind !== 'file') {
+        throw new ToolRefusal(FILE_RULE.badCode, `${path} is not a file`);
+    }
+    return { real, fs: inside.fs };
 }
 
 /*
@@ -164,8 +234,14 @@ export async function checkDevicePath(
     worktreePaths: (folder: string) => Promise<string[]>,
     also: readonly string[] = []
 ): Promise<string> {
-    const { real } = await checkInsideProject(folder, DEVICE_PATH_RULE, path, worktreePaths, also);
-    if (!(await stat(real)).isDirectory()) {
+    const { real, stat, inside } = await checkInsideProject(folder, DEVICE_PATH_RULE, path, worktreePaths, also);
+    if (inside !== null) {
+        throw new ToolRefusal(
+            DEVICE_PATH_RULE.badCode,
+            `${path} exists only inside an environment, and a device takes a file from this machine; put it in the project folder first`
+        );
+    }
+    if (stat.kind !== 'directory') {
         return real;
     }
     for (const name of await readdir(real, { recursive: true })) {
@@ -190,10 +266,21 @@ export function readResultFile(folder: string, path: string, worktreePaths: (fol
  * onto the canvas from anywhere, and the node then keeps the absolute path.
  */
 export async function checkPath(folder: string, path: string): Promise<string> {
-    const resolved = resolve(folder, path);
-    const info = await stat(resolved).catch(() => null);
-    if (!info?.isFile()) {
-        throw new ToolRefusal('bad-path', `${resolved} is not a file; path is resolved against the project folder unless it is absolute`);
+    const asked = resolve(folder, path);
+    const named = namedInside(folder, path);
+    for (const candidate of [asked, ...(named === null ? [] : [named])]) {
+        const found =
+            readInsideOnly(candidate) === null
+                ? await findAt(candidate).catch(() => null)
+                : await checkOnlyInside(folder, FILE_RULE, candidate).catch((e: unknown) => {
+                      if (e instanceof ToolRefusal) {
+                          return null;
+                      }
+                      throw e;
+                  });
+        if (found?.stat.kind === 'file') {
+            return candidate;
+        }
     }
-    return resolved;
+    throw new ToolRefusal('bad-path', `${asked} is not a file; path is resolved against the project folder unless it is absolute`);
 }

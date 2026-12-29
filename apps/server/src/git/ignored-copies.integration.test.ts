@@ -3,9 +3,12 @@ import { chmod, lstat, mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFil
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileExists } from '@adecore/utils/fs';
+import { hostFs } from '../disk/host-fs.ts';
 import { MachineHome } from '../disk/machine-home.ts';
 import { provideInsideFolders } from '../disk/machine-start.ts';
+import { projectKey } from '../disk/place-key.ts';
 import { afterAll, beforeAll, beforeEach, test } from '../testing/machine-test.ts';
+import { gitExecutorOn, onGit } from './executor.ts';
 import { IgnoredCopies } from './ignored-copies.ts';
 import { gitIn, initRepo, NO_WORKTREE_AGENTS, testWorktrees } from './test-repo.ts';
 import { WorktreeSets } from './worktree-sets.ts';
@@ -105,6 +108,23 @@ test('every new worktree gets the chosen files with their permissions, also one 
     const unnamed = await worktrees.add(app, 'unnamed');
 
     expect(await fileExists(join(unnamed.worktree.path, '.env'))).toBe(true);
+});
+
+test('a project bound to an environment gets the files of its folder on this machine, and its worktrees are told as the ones of the machine', async () => {
+    const mounted = gitExecutorOn(Object.assign(Object.create(hostFs), { place: { kind: 'mounted', id: projectKey('app'), life: 1 } }));
+    const told: unknown[] = [];
+
+    worktrees.subscribe('c1', (event) => told.push(event.payload));
+    copies.save('app', { files: ['.env'], peers: false });
+
+    for (const origin of [PERSON, undefined]) {
+        const { worktree, uncopied } = await onGit(mounted, () => worktrees.add(app, `bound-${origin === undefined ? 'unnamed' : 'named'}`, origin));
+
+        expect(uncopied ?? []).toEqual([]);
+        expect(await readFile(join(worktree.path, '.env'), 'utf8')).toBe('KEY=1\n');
+    }
+
+    expect(told).toEqual([{ repo: app }, { repo: app }]);
 });
 
 test('nothing in the worktree is overwritten, and a branch that already has one gets nothing', async () => {

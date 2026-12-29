@@ -9,7 +9,6 @@ import { chatForkDeps, forkChat, readForkInfo, readHandoff } from '../chat/fork.
 import { ChatImageFiles } from '../chat/image-files.ts';
 import { chatsLocatedIn, chatsOfViews, chatThreadsOf, ProjectChatSearch } from '../chat/project-search.ts';
 import { storedHiddenChats } from '../chat/stored-hidden-chats.ts';
-import { hostFs } from '../disk/host-fs.ts';
 import { InsideCopies } from '../fs/inside-copies.ts';
 import { InsideWatcher } from '../fs/inside-watch.ts';
 import { readServedFile } from '../fs/read.ts';
@@ -36,7 +35,6 @@ import { PrepareTerminal, shellSyntax } from '../sessions/prepare-terminal.ts';
 import { realTimers } from '../timers.ts';
 import { VERSION } from '../version.ts';
 import type { DaemonBundles } from './bundles.ts';
-import { insidePlacesOf } from './inside-places.ts';
 import type { Later } from './later.ts';
 import { projectSearch } from './project-search.ts';
 import type { DaemonRuntime } from './runtime.ts';
@@ -297,7 +295,7 @@ export function remoteDeps({ runtime, machine, stores, projects, work, remote }:
 export function fsDeps(input: AreaInput): FsDeps {
     return {
         watcher: input.git.folders,
-        inside: { places: insidePlacesOf(input), watcher: new InsideWatcher(), copies: new InsideCopies() },
+        inside: { places: input.environments.inside, watcher: new InsideWatcher(), copies: new InsideCopies() },
         boundaryOf: boundaryOf(input),
         machineHome: input.machine.machineHome,
         language: input.language.host,
@@ -313,7 +311,7 @@ export function bytesDeps(input: AreaInput): BytesDeps {
     const { agents, projects, git, artifacts, machine } = input;
 
     return {
-        inside: insidePlacesOf(input),
+        inside: input.environments.inside,
         sources: {
             attachment: (chatId, id) => agents.chatManager.findAttachment(chatId, id),
             projectIcon: (projectId, theme) => projects.store.iconFile(projectId, theme),
@@ -348,12 +346,11 @@ export function designDeps({ projects }: AreaInput): DesignDeps {
     };
 }
 
-export function gitDeps({ machine, providers, projects, git, agents, language }: AreaInput): GitDeps {
+export function gitDeps({ machine, providers, projects, git, agents, language, environments }: AreaInput): GitDeps {
     const store = projects.store;
 
     return {
-        // No request names an environment yet, so every checkout is one of the machine.
-        placeOf: async () => ({ kind: 'ready', fs: hostFs }),
+        placeOf: (folder) => environments.environments.work.at(folder),
         worktrees: git.placed.worktrees,
         sets: git.placed.sets,
         tests: git.tests,

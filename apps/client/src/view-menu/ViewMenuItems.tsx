@@ -38,7 +38,7 @@ import { cellViewOf, hasActiveCanvas, useDocument } from '@/state/document';
 import { isScratchProject, useProject } from '@/state/project';
 import { fileManagerName, useServer } from '@/state/server';
 import { useSessionRow } from '@/state/sessions';
-import { revealFile } from '@/surface/reveal-file';
+import { canRevealFolder, revealFile } from '@/surface/reveal-file';
 import { RowKbd } from '@/surface/RowKbd';
 import { useMachineAnswers } from '@/transport/features';
 import { sessionHandoffs, viewOffers, workingFolderOf } from '@/views/view-offers';
@@ -164,7 +164,7 @@ export function ViewMenuItems({ viewId, kind, onSidebar = false }: ViewMenuItems
             {/* A file offers the same things wherever it is drawn, so a view of one says what a node
                 of it says: show it, reveal it, copy its path. */}
             {filePath !== null && <FileActionItems path={filePath} on="view" />}
-            {workingFolder !== null && (
+            {workingFolder !== null && canRevealFolder(workingFolder) && (
                 <Menu.Item onClick={() => revealFile(transport, workingFolder)}>
                     <Icon icon={CornerUpRight} size={14} /> {t('viewMenu.openIn', { app: fileManagerName(platform) })}
                 </Menu.Item>

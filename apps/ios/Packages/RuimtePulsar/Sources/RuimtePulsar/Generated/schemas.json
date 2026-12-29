@@ -59341,6 +59341,9 @@
           "gh-unauthenticated",
           "gh-failed"
         ]
+      },
+      "unreachableInside": {
+        "type": "boolean"
       }
     },
     "required": [

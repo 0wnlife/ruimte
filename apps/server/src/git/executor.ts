@@ -2,6 +2,7 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 import { orAbsent, ProjectFsError } from '../disk/fs-error.ts';
 import { cacheKey } from '../disk/fs-place.ts';
 import { hostFs } from '../disk/host-fs.ts';
+import { readInsideOnly } from '../disk/inside-path.ts';
 import { gitFolderOf, RunsInsideError } from '../disk/machine-start.ts';
 import { isBelow, isInside, type PathFlavor } from '../disk/paths.ts';
 import type { OutputStream, ProjectFs } from '../disk/project-fs.ts';
@@ -317,6 +318,11 @@ export function gitCacheKey(path: string): string {
  */
 export function gitInside(): boolean {
     return currentGit().fs.place.kind === 'environment';
+}
+
+/* Whether a path git works on can be read on the machine as well, beside the file system git runs on. */
+export function gitSharesDisk(path: string): boolean {
+    return !gitInside() && readInsideOnly(path) === null;
 }
 
 /* Whether git runs on the machine itself, so what it is given and leaves behind may lie anywhere here. */

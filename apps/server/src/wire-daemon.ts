@@ -115,7 +115,19 @@ export async function wireDaemon({ runtime, launcher, seams, shutdown }: WireInp
             later
         })
     );
-    const projects = provide('projects', await wireProjects({ home, machineId: identity.id, machineHome: machine.machineHome, stores, agents, seams, later }));
+    const projects = provide(
+        'projects',
+        await wireProjects({
+            home,
+            machineId: identity.id,
+            machineHome: machine.machineHome,
+            stores,
+            agents,
+            environments: environments.environments,
+            seams,
+            later
+        })
+    );
     const templates = provide('templates', wireTemplates(home, projects));
     seams.redactions.projects(projects.store);
     const artifacts = provide(
@@ -142,7 +154,8 @@ export async function wireDaemon({ runtime, launcher, seams, shutdown }: WireInp
             projects.store.peers,
             (projectId) => projects.store.index.folderOf(projectId),
             () => deniedRuimtePorts([servedPort, config.lanPort, config.externalPort].filter((port) => port !== null)),
-            seams
+            seams,
+            environments.environments
         )
     );
     const devices = provide('devices', wireDevices(runtime, computer, stores.lifecycle, machine.machineHome, seams));
@@ -173,7 +186,6 @@ export async function wireDaemon({ runtime, launcher, seams, shutdown }: WireInp
             launches,
             secrets,
             git,
-            environments,
             devices,
             databases,
             remote,

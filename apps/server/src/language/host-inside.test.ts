@@ -6,6 +6,7 @@ import type { LanguageServerStatus } from '@ruimte/contracts';
 import { provideInsideFolders } from '../disk/machine-start.ts';
 import { projectKey } from '../disk/place-key.ts';
 import { MountedFs } from '../environments/mounted-fs.ts';
+import { PathMap } from '../environments/path-map.ts';
 import * as reporter from '../telemetry/reporter.ts';
 import { tempHomes } from '../temp-home-test-helpers.ts';
 import { FakeProjectFs } from '../testing/fake-project-fs.ts';
@@ -73,7 +74,7 @@ function insideRig(
     const fs: FakeProjectFs = new FakeProjectFs({
         ...(options.home === undefined ? {} : { spawn: fakeStubScripts(() => fs, options.home) })
     }).seed({ [`${INSIDE}/src/a.ts`]: 'let a = 1;\n' });
-    const mounted = new MountedFs(fs, { id: KEY, life: 1, mounts: [{ host: app, inside: INSIDE }], title: 'Box' });
+    const mounted = new MountedFs(fs, { life: 1, paths: new PathMap(KEY, [{ host: app, inside: INSIDE }]), title: 'Box' });
     const specs: LanguageProcessSpec[] = [];
     const programs = new Set(options.programs ?? ['tsgo']);
     const listeners = new Set<(status: LanguageServerStatus) => void>();

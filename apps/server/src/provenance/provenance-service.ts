@@ -21,6 +21,7 @@ import { ClientSinks } from '../client-sinks.ts';
 import { ifInside } from '../disk/machine-start.ts';
 import { realOfNearest, realOrSelf } from '../disk/real-path.ts';
 import { errorText } from '../error-text.ts';
+import { namedInside } from '../fs/inside-lookup.ts';
 import { repositoryRoot } from '../git/machine.ts';
 import { mapLimited } from '../map-limited.ts';
 import type { SessionSink } from '../wire.ts';
@@ -48,9 +49,19 @@ class ProvenanceError extends CodedError<'forbidden'> {}
  * agent may report the real path of a project opened through a symlink, and a symlink in the project may lead out of it.
  */
 async function pathInProject(folder: string, path: string): Promise<string | null> {
-    const [realFolder, real] = await Promise.all([realOrSelf(folder), realOfNearest(path)]);
+    const realFolder = await realOrSelf(folder);
+    const named = namedInside(folder, path);
 
-    return isWithin(realFolder, real) ? join(folder, relative(realFolder, real)) : null;
+    // An agent inside an environment names a file by its path there.
+    for (const candidate of named === null ? [path] : [path, named]) {
+        const real = await realOfNearest(candidate);
+
+        if (isWithin(realFolder, real)) {
+            return join(folder, relative(realFolder, real));
+        }
+    }
+
+    return null;
 }
 
 /* Runs older than this are dropped; whoever wrote the lines is in the history of the checkout by then. */

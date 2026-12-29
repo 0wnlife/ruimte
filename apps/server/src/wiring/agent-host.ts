@@ -1,6 +1,5 @@
 import type { AgentHost } from '../agent-calls/host.ts';
 import type { EndpointIdentity } from '../endpoint-id.ts';
-import type { InsidePlaces } from '../fs/inside-place.ts';
 import type { ProjectStore } from '../projects/project-store.ts';
 import type { PushService } from '../push/service.ts';
 import type { AgentWorkBundle } from './agent-work.ts';
@@ -8,9 +7,7 @@ import type { AgentStores, AgentsBundle } from './agents.ts';
 import type { ArtifactsBundle } from './artifacts.ts';
 import type { DatabasesBundle } from './databases.ts';
 import type { DevicesBundle } from './devices.ts';
-import type { EnvironmentsBundle } from './environments.ts';
 import type { GitBundle } from './git.ts';
-import { insidePlacesOf } from './inside-places.ts';
 import type { LanguageBundle } from './language.ts';
 import type { LaunchesBundle } from './launches.ts';
 import type { ProjectsBundle } from './projects.ts';
@@ -32,7 +29,6 @@ interface AgentHostInput {
     launches: LaunchesBundle;
     secrets: SecretsBundle;
     git: GitBundle;
-    environments: EnvironmentsBundle;
     devices: DevicesBundle;
     databases: DatabasesBundle;
     extensions: NonNullable<AgentHost['extensions']>;
@@ -51,8 +47,6 @@ interface AgentHostInput {
 /* What the part builders of the agent features read: the bundles, and the two things most of them need from them. */
 export interface AgentHostDeps extends AgentHostInput {
     store: ProjectStore;
-    /* The files that exist only inside the environment of a project. */
-    places: InsidePlaces;
     enqueue: AgentsBundle['outboxLink']['enqueue'];
 }
 
@@ -88,7 +82,6 @@ export function wireAgentHost(features: readonly HostSource<AgentHostDeps>[], in
     return composeHost(features, {
         ...input,
         store: input.projects.store,
-        places: insidePlacesOf(input),
         enqueue: input.agents.outboxLink.enqueue.bind(input.agents.outboxLink)
     });
 }

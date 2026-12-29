@@ -80,8 +80,8 @@ export class AgentsInside {
         const homes = this.clis().flatMap((cli) => (cli.home === null ? [] : [cli.home]));
 
         return {
-            ...signInEnv(variables.base, homes, started?.home ?? null, placement.mounts),
-            ...insideVariables(variables, this.machineEnv, placement.mounts)
+            ...signInEnv(variables.base, homes, started?.home ?? null, (path) => placement.paths.toInside(path)),
+            ...insideVariables(variables, this.machineEnv, (path) => placement.paths.toInside(path))
         };
     }
 }

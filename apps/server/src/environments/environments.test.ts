@@ -1,10 +1,11 @@
 import { afterEach, beforeEach, describe, expect, jest, test } from 'bun:test';
 import { mkdir, mkdtemp, realpath, rm, stat, symlink } from 'node:fs/promises';
 import { Socket } from 'node:net';
-import { tmpdir } from 'node:os';
+import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { BackendLaunch, ChatSpawnOptions, SpawnChatProcess } from '@adecore/agents/chat';
 import { ANSWER_TIMEOUT_MS, MAX_ENVIRONMENT_DETAIL } from '@ruimte/contracts';
+import { insideOnlyFrom } from '../disk/inside-path.ts';
 import { provideInsideFolders, startRefusal } from '../disk/machine-start.ts';
 import { projectKey } from '../disk/place-key.ts';
 import { Dispatcher } from '../dispatcher.ts';
@@ -808,6 +809,50 @@ describe('who a start belongs to', () => {
 
     test('goes no further than here: the CLI never sees the id of its chat', () => {
         expect(environments.chats.ofProcess(chatLaunch(folder)).env).toEqual({});
+    });
+});
+
+describe('a folder that exists only inside', () => {
+    const FIX = insideOnlyFrom(projectKey('p1'), ['workspaces', 'app.worktrees', 'fix']);
+
+    test('has its terminals there, which tell of it by the path it goes by here', async () => {
+        await environments.bind('p1', 'docker/container');
+        const place = await placeTerminal('node-1', { cwd: FIX });
+
+        if (place.kind !== 'inside') {
+            throw new Error('not inside');
+        }
+
+        expect(place.terminal.args.at(-1)).toBe('/workspaces/app.worktrees/fix');
+        expect(place.terminal.hostPath('/workspaces/app.worktrees/fix/src')).toBe(join(FIX, 'src'));
+        expect(place.terminal.hostPath('/workspaces/app/src')).toBe(join(folder, 'src'));
+    });
+
+    test('has its chats there, whose exec client starts in a folder the machine does have', async () => {
+        await environments.bind('p1', 'docker/container');
+
+        startChat(environments.chats.ofProcess(chatLaunch(FIX)), { command: ['claude', '--add-dir', join(FIX, 'docs')] });
+
+        const { options } = fake.spawned.at(-1)!;
+        expect(options.cwd).toBe(homedir());
+        expect(options.command.slice(-4)).toEqual(['/workspaces/app.worktrees/fix', 'claude', '--add-dir', '/workspaces/app.worktrees/fix/docs']);
+    });
+
+    test('is told to an agent by its path inside', async () => {
+        await environments.bind('p1', 'docker/container');
+        const launch = environments.chats.ofProtocol(chatLaunch(FIX));
+
+        expect(launch.cwd).toBe('/workspaces/app.worktrees/fix');
+        startChat(launch);
+        expect(fake.spawned.at(-1)!.options.command.at(-2)).toBe('/workspaces/app.worktrees/fix');
+    });
+
+    test('starts nothing for another project, nor on the machine', async () => {
+        folders.set('p2', folder);
+        await environments.bind('p2', 'docker/container');
+
+        expect(placeOf(FIX, 'p2')).toMatchObject({ kind: 'blocked' });
+        expect(placeOf(FIX, 'p1')).toMatchObject({ kind: 'blocked' });
     });
 });
 

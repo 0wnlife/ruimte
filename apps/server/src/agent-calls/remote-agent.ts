@@ -20,6 +20,13 @@ function machineLines(machines: ReturnType<NonNullable<AgentHost['remote']>['mac
  * a machine nobody opened to it.
  */
 export function resolveMachine(host: Pick<AgentHost, 'remote'>, projectId: string, name: string): RemoteTarget {
+    // The checkout that goes along is made with git on this machine, which never runs in a folder an environment can write.
+    if (host.remote?.worksOnMachine(projectId) === false) {
+        throw new ToolRefusal(
+            'project-inside',
+            'The work of this project runs inside an environment, and only a project whose work runs on this machine gives a task to another one; leave out machine'
+        );
+    }
     const machines = host.remote?.machines(projectId) ?? [];
     const byLabel = machines.filter((machine) => machine.label.toLowerCase() === name.toLowerCase());
     const found = machines.find((machine) => machine.machineId === name) ?? (byLabel.length === 1 ? byLabel[0] : undefined);

@@ -1,6 +1,7 @@
 import { describe, expect, spyOn } from 'bun:test';
 import { appendFile, chmod, mkdir, realpath, stat, symlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { hostFs } from '../disk/host-fs.ts';
 import { provideInsideFolders, startRefusal } from '../disk/machine-start.ts';
 import { grepFiles } from '../fs/grep.ts';
 import { listDirectory } from '../fs/list.ts';
@@ -113,7 +114,11 @@ describe('a repository a process inside an environment can write', () => {
 
     test('says why its pull requests do not show, unless others in the list do', async () => {
         const registry = { here: async (cwd: string) => (await runGit(['status'], cwd)) && null };
-        const changes = new ShownChanges(registry as never, () => 0);
+        const changes = new ShownChanges(
+            registry as never,
+            () => 0,
+            async () => ({ key: '', inside: false })
+        );
         await expect(changes.branches([repo], false)).rejects.toMatchObject(REFUSED);
         expect(await changes.branches([repo, join(root, 'other')], false)).toEqual({ branches: [{ cwd: repo }, { cwd: join(root, 'other') }] });
     });
@@ -126,7 +131,7 @@ describe('a repository a process inside an environment can write', () => {
         await expect(checkoutHost(testWorktrees(join(root, 'home')), null as never).checkoutOf(repo)).rejects.toMatchObject(REFUSED);
         await expect(checkoutHost(testWorktrees(join(root, 'home')), null as never).paths(repo)).rejects.toMatchObject(REFUSED);
         // One such path does not take the answers of the others with it.
-        const { identities } = await new IdentityReader().read([repo, join(root, 'other')]);
+        const { identities } = await new IdentityReader().read([repo, join(root, 'other')], async () => ({ kind: 'ready', fs: hostFs }));
         expect(identities[0]).toEqual({ path: repo, error: 'timed-out' });
         expect(identities[1]).not.toHaveProperty('error');
     });

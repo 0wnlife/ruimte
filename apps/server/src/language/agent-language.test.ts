@@ -102,8 +102,7 @@ function rig(options: RigOptions = {}): Rig {
             cachedWorkspaceProblems: () => options.workspace ?? { servers: [], pulled: true, files: 0, reports: [] },
             readProjectText: async () => text
         },
-        sql: { fileContext: async () => context },
-        nameFile: async (_place, path) => ({ path, judged: false })
+        sql: { fileContext: async () => context }
     });
     return { agent, asked };
 }

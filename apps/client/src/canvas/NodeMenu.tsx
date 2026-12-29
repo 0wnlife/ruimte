@@ -67,7 +67,7 @@ import { useToasts } from '@/state/toasts';
 import { useUi } from '@/state/ui';
 import { useViewNodes } from '@/state/view-nodes';
 import { WORKSPACE_SHORTCUTS } from '@/surface/canvas/shortcuts';
-import { revealFile } from '@/surface/reveal-file';
+import { canRevealFolder, revealFile } from '@/surface/reveal-file';
 import { RowKbd } from '@/surface/RowKbd';
 import { useWorkspace } from '@/workspace/connections';
 import { useTransport } from '@/workspace/context';
@@ -446,7 +446,7 @@ function NodeMenuContent({ id, viewId: targetViewId, node, onRename, snooze, cre
                     <ContextMenu.Hint>{t('menu.openAsViewHint')}</ContextMenu.Hint>
                 </ContextMenu.Item>
             )}
-            {workingFolder && (
+            {workingFolder && canRevealFolder(workingFolder) && (
                 <ContextMenu.Item onClick={() => revealFile(transport, workingFolder)}>
                     <Icon icon={CornerUpRight} size={14} /> {t('menu.openIn', { app: fileManagerName(platform) })}
                 </ContextMenu.Item>

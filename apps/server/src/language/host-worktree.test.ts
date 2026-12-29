@@ -8,11 +8,16 @@ import { insideOnlyFrom } from '../disk/inside-path.ts';
 import { projectKey, type PlaceKey } from '../disk/place-key.ts';
 import { MAX_WATCH_PATHS, type ProjectFs } from '../disk/project-fs.ts';
 import { MountedFs } from '../environments/mounted-fs.ts';
+import { PathMap } from '../environments/path-map.ts';
+import { gitExecutorOn, onGit } from '../git/executor.ts';
+import { Worktrees } from '../git/worktrees.ts';
 import { tempHomes } from '../temp-home-test-helpers.ts';
 import { FakeProjectFs } from '../testing/fake-project-fs.ts';
+import { answer, scriptedGit } from '../testing/scripted-git.ts';
 import { CustomLanguageServers } from './custom.ts';
 import { LanguageHost } from './host.ts';
 import { mappedTransport } from './inside-paths.ts';
+import type { LanguageInside } from './inside.ts';
 import { fakeSpawner, FULL_CAPABILITIES, settle, type FakeProcess } from './test-fakes.ts';
 
 /* A worktree on the disk of the container alone, beside where it shows the project's folder. Both projects here have one at this path. */
@@ -33,7 +38,12 @@ function inWorktree(projectId: string, ...names: string[]): string {
 }
 
 function worktreeRig(
-    options: { linked?: boolean; handlers?: Record<string, RequestHandler>; agentWorktree?: boolean; untrusted?: (path: string) => boolean } = {}
+    options: {
+        linked?: boolean;
+        handlers?: Record<string, RequestHandler>;
+        agentWorktrees?: LanguageInside['agentWorktrees'];
+        untrusted?: (path: string) => boolean;
+    } = {}
 ) {
     const filters = [{ pattern: { glob: '**/*' } }];
     const spawner = fakeSpawner(
@@ -62,7 +72,11 @@ function worktreeRig(
         files.set(projectId, fs);
         mounted.set(
             projectId,
-            new MountedFs(fs, { id: projectKey(projectId), life: 1, mounts: [{ host: join(root, projectId), inside: '/workspaces/app' }], title: 'Box' })
+            new MountedFs(fs, {
+                life: 1,
+                paths: new PathMap(projectKey(projectId), [{ host: join(root, projectId), inside: '/workspaces/app' }]),
+                title: 'Box'
+            })
         );
     }
 
@@ -99,10 +113,10 @@ function worktreeRig(
         inside: {
             homeOf: (projectId) => (options.linked === false ? null : { key: projectKey(projectId), environment: 'ext/box', title: 'Box' }),
             fsOf,
-            agentWorktrees: async (projectId) => {
+            agentWorktrees: async (projectId, folder) => {
                 fsOf(projectId);
 
-                return { main: join(root, projectId), paths: options.agentWorktree === true ? [inWorktree(projectId)] : [] };
+                return (await options.agentWorktrees?.(projectId, folder)) ?? { main: folder, paths: [] };
             },
             exec: async (projectId) => {
                 const fs = fsOf(projectId);
@@ -275,11 +289,42 @@ describe('the language servers of a worktree that exists only inside an environm
     });
 
     it('build no code there while it is the worktree of an agent', async () => {
-        const { host, open, status } = worktreeRig({ agentWorktree: true });
+        const app = join(root, 'p1');
+        const inside = new FakeProjectFs({
+            spawn: scriptedGit({
+                'worktree list --porcelain': answer('worktree /workspaces/app\nHEAD abc\nbranch refs/heads/main\n\n'),
+                'rev-parse --show-toplevel': answer('/workspaces/app\n'),
+                'rev-parse --verify --quiet --end-of-options refs/heads/fix': answer('', 1),
+                'for-each-ref --format=%(refname:lstrip=2) refs/heads': answer('main\n'),
+                'rev-parse --abbrev-ref HEAD': answer('main\n'),
+                'rev-parse HEAD': answer('abc\n'),
+                'config --get checkout.workers': answer('1\n'),
+                'worktree add': answer()
+            })
+        }).seed({ '/workspaces/app/a.ts': TEXT });
+        const git = gitExecutorOn(
+            new MountedFs(inside, { life: 1, paths: new PathMap(projectKey('p1'), [{ host: app, inside: '/workspaces/app' }]), title: 'Box' })
+        );
+        const worktrees = new Worktrees(join(root, 'home'), { in: () => [], stop: async () => undefined });
+        worktrees.provideInside({
+            rootsOf: (key) => [{ repository: app, root: insideOnlyFrom(key, ['workspaces', 'app.worktrees']) }],
+            open: async () => undefined
+        });
+        const rig = (): ReturnType<typeof worktreeRig> =>
+            worktreeRig({ agentWorktrees: (_projectId, folder) => onGit(git, () => worktrees.agentWorktrees(folder)) });
 
-        expect(await open('p1', inWorktree('p1', 'main.zig'), 'zig')).toEqual([]);
-        expect(await status('zig')).toMatchObject({ buildHeld: true });
-        await host.close();
+        const { worktree } = await onGit(git, () => worktrees.add(app, 'fix', { madeBy: 'verb', projectId: 'p1' }));
+        expect(worktree.path).toBe(inWorktree('p1'));
+        // No agent works in it yet.
+        const before = rig();
+        expect(await before.open('p1', inWorktree('p1', 'main.zig'), 'zig')).toEqual(['zig']);
+        await before.host.close();
+
+        await onGit(git, () => worktrees.claim(app, worktree.path, 'chat-1'));
+        const agents = rig();
+        expect(await agents.open('p1', inWorktree('p1', 'main.zig'), 'zig')).toEqual([]);
+        expect(await agents.status('zig')).toMatchObject({ buildHeld: true });
+        await agents.host.close();
     });
 
     it("run no server of a person's own on another machine's work, by where a link there leads", async () => {

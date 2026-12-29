@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'bun:test';
 import { hostFs } from '../disk/host-fs.ts';
+import { projectKey } from '../disk/place-key.ts';
 import type { SpawnResult } from '../disk/project-fs.ts';
 import { BOOT_SCRIPT } from '../environments/boot.ts';
+import { PathMap } from '../environments/path-map.ts';
 import type { PlacedStart } from '../environments/place-resolver.ts';
 import type { Placement, PlaceLookup } from '../environments/placement.ts';
 import { FakeProjectFs } from '../testing/fake-project-fs.ts';
@@ -16,7 +18,7 @@ const PLACEMENT: Placement = {
     tty: ['box', 'exec', '-it', 'c1'],
     pipe: ['box', 'exec', '-i', 'c1'],
     joinsArguments: false,
-    mounts: [{ host: '/Users/me/.claude', inside: '/ruimte/accounts/claude-1' }],
+    paths: new PathMap(projectKey('p1'), [{ host: '/Users/me/.claude', inside: '/ruimte/accounts/claude-1' }]),
     path: '/usr/local/bin:/usr/bin:/home/me/.local/bin',
     clis: new Set(),
     sharesSignIn: true,

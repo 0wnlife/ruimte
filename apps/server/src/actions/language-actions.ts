@@ -1,5 +1,3 @@
-import { CodedError } from '@adecore/agents';
-import { ToolRefusal } from '@adecore/agents/context';
 import type { ActionHandlers } from '@ruimte/actions';
 import { checkInsideFile } from '../agent-calls/project-paths.ts';
 import type { LanguageAgentHost } from '../language/agent-language.ts';
@@ -9,18 +7,9 @@ function languageOf(context: ServerActionContext): LanguageAgentHost {
     return hostService(context, 'language', 'no-language-servers', 'This machine runs no language servers');
 }
 
-/*
- * The file the call names, held to the project folder and its worktrees the way every tool's path is. An agent that works
- * in an environment names it as it is there, and one that exists only there is held to the project there.
- */
-async function fileOf(context: ServerActionContext, path: string): Promise<string> {
-    const named = await languageOf(context)
-        .nameFile(context.place, path)
-        .catch((error: unknown) => {
-            throw error instanceof CodedError ? new ToolRefusal(error.code, error.message) : error;
-        });
-
-    return named.judged ? named.path : await checkInsideFile(context.place.folder, named.path, context.host.checkouts.paths);
+/* The file the call names, held to the project folder and its worktrees the way every tool's path is. */
+function fileOf(context: ServerActionContext, path: string): Promise<string> {
+    return checkInsideFile(context.place.folder, path, context.host.checkouts.paths);
 }
 
 export const languageActions: ActionHandlers<ServerActionContext> = {

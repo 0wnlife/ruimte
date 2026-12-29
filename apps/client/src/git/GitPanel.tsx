@@ -8,7 +8,8 @@ import {
     type GitStash,
     type GitWorkingAgent,
     type Worktree,
-    absoluteOf
+    absoluteOf,
+    shownPath
 } from '@ruimte/contracts';
 import i18next from 'i18next';
 import { Archive, ChevronsDownUp, ChevronsUpDown, Folder, GitBranch, GitMerge, MoreHorizontal, RefreshCw } from 'lucide-react';
@@ -740,7 +741,7 @@ export function GitPanel() {
                     />
                 </div>
             )}
-            <PullRequestsUnreachable reason={pullRequests.unreachable} onRetry={() => pullRequests.ask(true)} />
+            <PullRequestsUnreachable host={pullRequests.unreachable} onRetry={() => pullRequests.ask(true)} />
             {showsWorktrees ? (
                 <WorktreeList
                     entries={entries}
@@ -756,7 +757,11 @@ export function GitPanel() {
                         <WorktreeHead
                             entry={inside}
                             repo={several && insideSet === null ? folderRepo : null}
-                            tooltip={followedNode === null ? inside.worktree.path : t('git.follow.label', { node: followedNode.title || followedNode.kind })}
+                            tooltip={
+                                followedNode === null
+                                    ? shownPath(inside.worktree.path)
+                                    : t('git.follow.label', { node: followedNode.title || followedNode.kind })
+                            }
                             following={followedNode !== null}
                             disabled={busy || !connected}
                             pullRequests={pullRequests}

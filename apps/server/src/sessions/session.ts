@@ -9,6 +9,7 @@ import {
 } from '@ruimte/contracts';
 import { Unicode11Addon } from '@xterm/addon-unicode11';
 import { Terminal } from '@xterm/headless';
+import { machineCwdOf } from '../disk/inside-path.ts';
 import type { InsideTerminal } from '../environments/inside-starts.ts';
 import { shellName, type PtyAdapter, type PtyProcess } from '../pty/pty.ts';
 import { fitScreen } from './fit-screen.ts';
@@ -209,7 +210,7 @@ export class Session {
             this.pty = options.adapter.spawn({
                 shell: options.shell,
                 args: options.args,
-                cwd: options.cwd,
+                cwd: machineCwdOf(options.cwd),
                 cols: options.cols,
                 rows: options.rows,
                 env: this.inside === null ? { ...options.env, ...lineVariables } : options.env

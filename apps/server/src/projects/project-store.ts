@@ -268,6 +268,8 @@ export interface ProjectLinks {
     databases: ProjectDatabases;
     templates: ProjectTemplates;
     bindings: ProjectBindings;
+    /* Whether the work of a project runs on this machine, and not inside an environment. */
+    worksOnMachine(projectId: string): boolean;
     /* The stores of drawing and diagram files, which are made from this one and so are asked for when a write or a release reaches them. */
     viewFiles(): readonly ProjectViewFiles[];
     /* Whether a chat is in a turn or runs work beside it, and so may still write to a design folder that moved; nothing is without it. */
@@ -952,6 +954,11 @@ export class ProjectStore {
             }
         }
         return null;
+    }
+
+    /* Whether the work of a project runs on this machine, which is the only kind another machine takes part in. */
+    worksOnMachine(projectId: string): boolean {
+        return this.links.worksOnMachine(projectId);
     }
 
     /* The document as it stands, open or not, in its daemon-side form; a copy, so a caller may change it. */

@@ -2,7 +2,7 @@ import { isWithin } from '@adecore/utils/path';
 import { hostFs } from '../disk/host-fs.ts';
 import { insideOwnerOf, readInsideOnly } from '../disk/inside-path.ts';
 import { startPlaceOf } from '../disk/machine-start.ts';
-import { projectKey, type PlaceKey } from '../disk/place-key.ts';
+import { projectKey, projectOfKey, type PlaceKey } from '../disk/place-key.ts';
 import type { FsLookup } from '../disk/project-fs.ts';
 import { realOfNearest } from '../disk/real-path.ts';
 import type { BoundFiles, WorktreeRoot } from './bound-files.ts';
@@ -54,7 +54,14 @@ export class WorkPlaces {
         return this.host.files(projectId)?.lookup() ?? { kind: 'not-ready', reason: this.host.notReady(projectId) };
     }
 
-    /* The same for a caller that can wait for an environment that is just being made ready. It never starts one. */
+    /* Whether the work of a project runs on the machine itself; false as well while that cannot be told. */
+    onMachine(projectId: string): boolean {
+        const lookup = this.now(projectId);
+
+        return lookup.kind === 'ready' && lookup.fs.place.kind === 'machine';
+    }
+
+    /* Where a project's work runs, for a caller that can wait for an environment that is just being made ready. It never starts one. */
     async of(projectId: string): Promise<FsLookup> {
         if (this.host.isBound(projectId)) {
             await this.host.settled(projectId);
@@ -95,8 +102,18 @@ export class WorkPlaces {
     }
 
     /* Where the worktrees of a project go that exist only inside; none for one on the machine or whose environment is not ready. */
-    worktreeRootsOf(projectId: string): readonly WorktreeRoot[] {
-        return this.host.files(projectId)?.worktreeRoots ?? [];
+    worktreeRootsOf(key: PlaceKey): readonly WorktreeRoot[] {
+        return this.filesOf(key)?.worktreeRoots ?? [];
+    }
+
+    /* Every folder that holds worktrees of a project and exists only inside: those roots, and each worktree a person made elsewhere there. */
+    worktreeFoldersOf(projectId: string): readonly string[] {
+        return this.host.files(projectId)?.worktreeFolders ?? [];
+    }
+
+    /* Opens the worktrees git lists for a project that exist only inside, so their files can be reached. */
+    async openWorktrees(key: PlaceKey, worktrees: readonly string[]): Promise<void> {
+        await this.filesOf(key)?.openWorktrees(worktrees);
     }
 
     /* The bound project a path that exists only inside belongs to; null for a path of the machine and one of no project bound now. */
@@ -119,6 +136,12 @@ export class WorkPlaces {
         for (const listener of [...this.listeners]) {
             listener(key);
         }
+    }
+
+    private filesOf(key: PlaceKey): BoundFiles | undefined {
+        const projectId = projectOfKey(key);
+
+        return projectId === null ? undefined : this.host.files(projectId);
     }
 
     /*

@@ -30,7 +30,7 @@ import { grepInside, listInsideFiles, searchInside } from '../fs/inside-search.t
 import type { InsideWatcher } from '../fs/inside-watch.ts';
 import { indexLines } from '../fs/line-index.ts';
 import { listDirectory } from '../fs/list.ts';
-import { locateFile } from '../fs/locate.ts';
+import { locateFile, type LocateDeps } from '../fs/locate.ts';
 import { readBytesWithin } from '../fs/read-bytes-within.ts';
 import { readFile } from '../fs/read.ts';
 import { planRename } from '../fs/rename.ts';
@@ -238,11 +238,23 @@ function registerRequests(
         }
 
         await machineHome.refuse(payload.cwd);
-        return locateFile(payload, {
+
+        const deps: LocateDeps = {
             repos: (folder) => cachedRepos(folder),
             policy: await machineHome.policy(),
             list: async (folder) => (await listSearchableFiles(folder)).files
-        });
+        };
+        const found = await locateFile(payload, deps);
+        // An agent inside names a file by its path there, which this machine has under another name or not at all.
+        const named = found.matches.length > 0 ? null : inside.places.nameOf(payload.folder ?? payload.cwd, payload.path);
+
+        if (named === null) {
+            return found;
+        }
+
+        const other = await inside.places.heldPlaceOf(client.id, named);
+
+        return other === null ? await locateFile({ ...payload, path: named }, deps) : await locateInside(other, { ...payload, path: named }, async () => []);
     });
 
     dispatcher.register('fs.list', async (payload, client) => {

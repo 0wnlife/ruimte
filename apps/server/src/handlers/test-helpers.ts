@@ -30,7 +30,7 @@ export const HOME_WITHOUT_STATE: GitDeps['machineHome'] = {
 };
 
 /* A machine whose projects all run on it, so no path exists only inside an environment. */
-export const NOTHING_INSIDE: InsidePlaces = { placeOf: async () => null, heldPlaceOf: async () => null };
+export const NOTHING_INSIDE: InsidePlaces = { placeOf: async () => null, heldPlaceOf: async () => null, nameOf: () => null, rootsOf: () => [] };
 
 export function noInsideFiles(): InsideFiles {
     return { places: NOTHING_INSIDE, watcher: new InsideWatcher(), copies: new InsideCopies() };

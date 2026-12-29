@@ -216,7 +216,7 @@ class CanvasFixture {
     readonly root: string;
     readonly folder: string;
     readonly outside: string;
-    readonly worktree: string;
+    worktree: string;
     readonly shotPath: string;
     readonly startClaims: StartClaims;
     readonly devices: DeviceDriver;

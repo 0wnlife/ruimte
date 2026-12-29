@@ -1,11 +1,23 @@
 import { constants, open, stat, type FileHandle } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
 import { resolve } from 'node:path';
 import { ToolRefusal } from '@adecore/agents/context';
 import { isWithin } from '@adecore/utils/path';
-import { outsidePath } from '../agent-calls/project-paths.ts';
+import { checkInsideOnlyFile, outsidePath } from '../agent-calls/project-paths.ts';
 import { tempFolders } from '../disk/agent-folders.ts';
+import { copyOut, type CopyOutRules } from '../disk/copy-out.ts';
+import { readInsideOnly } from '../disk/inside-path.ts';
 import { realOrNull } from '../disk/real-path.ts';
+import { namedInside } from '../fs/inside-lookup.ts';
 import type { ImageFiles } from './visual-images.ts';
+
+const COPY_RULES: CopyOutRules = {
+    maxBytes: 512 * 1024 * 1024,
+    maxEntries: 1,
+    links: 'refuse',
+    refuse: (message) => new ToolRefusal('bad-path', message),
+    prefix: 'ruimte-agent-file-'
+};
 
 /* A file the caller may hand a tool, open, which its user reads from and closes. */
 export interface OpenedFile {
@@ -156,35 +168,75 @@ export class AgentFiles {
 
     private async openInside(path: string, roots: readonly string[]): Promise<OpenedFile> {
         const resolved = resolve(this.folder, path);
-        const notFile = () => new ToolRefusal('bad-path', `${resolved} is no file; a path is resolved against the project folder unless it is absolute`);
-        // Nonblocking, so a fifo planted under the name opens without waiting for a writer, and is then refused.
-        const handle = await open(resolved, constants.O_RDONLY | (constants.O_NONBLOCK ?? 0)).catch(() => null);
 
-        if (handle === null) {
-            throw notFile();
+        if (readInsideOnly(resolved) !== null) {
+            return await this.openCopy(path);
         }
 
         try {
-            const info = await handle.stat();
-            const real = info.isFile() ? await openedPath(handle, resolved) : null;
-
-            if (real === null) {
-                throw notFile();
-            }
-
-            if (!roots.some((root) => isWithin(root, real))) {
-                throw new ToolRefusal(
-                    'path-outside',
-                    `${await outsidePath(resolved, real)} outside the folders a tool reads from: the project folder, its worktrees, your chat folder and the temp folder`,
-                    roots.map((root) => `folder\t${root}`)
-                );
-            }
-
-            return { path: real, size: info.size, handle };
+            return await openOnMachine(resolved, roots);
         } catch (e) {
-            await handle.close();
+            // An agent inside an environment names a file by its path there. The answer to the path as given is the one it can act on.
+            const named = namedInside(this.folder, path);
 
-            throw e;
+            if (named === null) {
+                throw e;
+            }
+
+            return await (readInsideOnly(named) === null ? openOnMachine(named, roots) : this.openCopy(named)).catch(() => {
+                throw e;
+            });
         }
+    }
+
+    /*
+     * A file that exists only inside an environment, through a copy: the readers of this take a handle of this machine. The
+     * copy goes once it is open, which leaves the handle as it was; where a system keeps an open file, it stays behind among
+     * the temporary ones.
+     */
+    private async openCopy(path: string): Promise<OpenedFile> {
+        const { real, fs } = await checkInsideOnlyFile(this.folder, path);
+        const copy = await copyOut(fs, real, tmpdir(), COPY_RULES);
+
+        try {
+            const handle = await open(copy.path, constants.O_RDONLY);
+
+            return { path: copy.path, size: (await handle.stat()).size, handle };
+        } finally {
+            await copy.remove();
+        }
+    }
+}
+
+async function openOnMachine(resolved: string, roots: readonly string[]): Promise<OpenedFile> {
+    const notFile = () => new ToolRefusal('bad-path', `${resolved} is no file; a path is resolved against the project folder unless it is absolute`);
+    // Nonblocking, so a fifo planted under the name opens without waiting for a writer, and is then refused.
+    const handle = await open(resolved, constants.O_RDONLY | (constants.O_NONBLOCK ?? 0)).catch(() => null);
+
+    if (handle === null) {
+        throw notFile();
+    }
+
+    try {
+        const info = await handle.stat();
+        const real = info.isFile() ? await openedPath(handle, resolved) : null;
+
+        if (real === null) {
+            throw notFile();
+        }
+
+        if (!roots.some((root) => isWithin(root, real))) {
+            throw new ToolRefusal(
+                'path-outside',
+                `${await outsidePath(resolved, real)} outside the folders a tool reads from: the project folder, its worktrees, your chat folder and the temp folder`,
+                roots.map((root) => `folder\t${root}`)
+            );
+        }
+
+        return { path: real, size: info.size, handle };
+    } catch (e) {
+        await handle.close();
+
+        throw e;
     }
 }

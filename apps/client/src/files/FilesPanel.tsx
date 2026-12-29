@@ -4,7 +4,7 @@ import { Button, ButtonGroup, EmptyState, Icon, IconButton, Input, Menu, PanelEm
 import { formatNumber } from '@adecore/ui/format';
 import type { FileTreeDropResult, FileTreeVisibleRow } from '@pierre/trees';
 import { ActionRefusal } from '@ruimte/actions';
-import { absoluteOf, relativeTo } from '@ruimte/contracts';
+import { absoluteOf, relativeTo, shownPath } from '@ruimte/contracts';
 import type { Worktree } from '@ruimte/contracts';
 import {
     ArrowLeft,
@@ -88,7 +88,7 @@ import {
     sameEntries,
     type EntryCache
 } from '@/surface/panels/files-tree';
-import { revealFile } from '@/surface/reveal-file';
+import { canRevealFolder, revealFile } from '@/surface/reveal-file';
 import { RowKbd } from '@/surface/RowKbd';
 import { FilesScene } from '@/ui/EmptyScenes';
 import { useTransport } from '@/workspace/context';
@@ -220,7 +220,7 @@ export function FilesPanel() {
     const answeredReveal = useRef(0);
     const { byDir: cache, failed } = listedOf(listed, root);
     const reveal = useFiles((s) => s.reveal);
-    const quickLook = useQuickLook(endpointId, folder);
+    const quickLook = useQuickLook(endpointId, folder, transport);
 
     const { model } = useFileTree({
         paths: [],
@@ -936,7 +936,7 @@ export function FilesPanel() {
                 </PanelHeaderActions>
             </PanelHeaderSlot>
             {worktree !== null && (
-                <WorktreeBar label={several ? folderRepo : t('git.worktree.label')} names={insideNames} tooltip={worktree.path}>
+                <WorktreeBar label={several ? folderRepo : t('git.worktree.label')} names={insideNames} tooltip={shownPath(worktree.path)}>
                     <Button size="xs" onClick={leaveWorktree}>
                         <Icon icon={ArrowLeft} size={12} />
                         {t('files.root.project')}
@@ -1074,10 +1074,14 @@ export function FilesPanel() {
                                             <ContextMenu.Separator />
                                             {isDirectoryPath(menuPath) ? (
                                                 <>
-                                                    <ContextMenu.Item onClick={onMenuPath((absolute) => revealFile(transport, absolute))}>
-                                                        <Icon icon={CornerUpRight} size={14} /> {t('file.revealIn', { app: fileManagerName(platform) })}
-                                                    </ContextMenu.Item>
-                                                    <ContextMenu.Separator />
+                                                    {canRevealFolder(root) && (
+                                                        <>
+                                                            <ContextMenu.Item onClick={onMenuPath((absolute) => revealFile(transport, absolute))}>
+                                                                <Icon icon={CornerUpRight} size={14} /> {t('file.revealIn', { app: fileManagerName(platform) })}
+                                                            </ContextMenu.Item>
+                                                            <ContextMenu.Separator />
+                                                        </>
+                                                    )}
                                                     <FileCopyRow targets={copyTargets} />
                                                 </>
                                             ) : (
