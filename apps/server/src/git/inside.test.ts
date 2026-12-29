@@ -194,17 +194,6 @@ describe.skipIf(process.platform === 'win32')('worktrees of a folder of the mach
 
 describe('worktrees inside an environment', () => {
     const MAIN = 'worktree /work/app\nHEAD abc\nbranch refs/heads/main\n\n';
-    const git = scriptedGit({
-        'worktree list --porcelain': answer(MAIN),
-        'rev-parse --show-toplevel': answer('/work/app\n'),
-        'rev-parse --verify --quiet --end-of-options refs/heads/feature': answer('', 1),
-        'for-each-ref --format=%(refname:lstrip=2) refs/heads': answer('main\n'),
-        'rev-parse --abbrev-ref HEAD': answer('main\n'),
-        'rev-parse HEAD': answer('abc\n'),
-        // A number of its own, so the machine's processors do not show in the arguments.
-        'config --get checkout.workers': answer('1\n'),
-        'worktree add': answer()
-    });
     const worktreesOf = (): Worktrees =>
         new Worktrees(
             home,
@@ -212,30 +201,6 @@ describe('worktrees inside an environment', () => {
             () => 5,
             () => '/machine/worktrees'
         );
-
-    test('go beside the repository there, and are still known once the environment is defined again', async () => {
-        const fs = environment(git).seed({ '/work/app/README.md': 'hi' });
-        const made = await onGit(gitExecutorOn(fs), () => worktreesOf().add('/work/app', 'feature'));
-
-        expect(made.worktree.path).toBe('/work/worktree/app/feature');
-        expect(made.worktree.from).toEqual({ branch: 'main', commit: 'abc' });
-        expect(fs.exists('/work/worktree/app')).toBe(true);
-        expect(fs.ran.map(({ argv }) => gitArgs(argv)).find((args) => args[0] === 'worktree' && args[1] === 'add')).toEqual([
-            'worktree',
-            'add',
-            '-b',
-            'feature',
-            '/work/worktree/app/feature',
-            'abc'
-        ]);
-        // The register is the machine's, apart from that of a repository of the same path on the machine.
-        expect(await readdir(join(home, 'worktrees', 'inside'))).toHaveLength(1);
-
-        const next = environment(git, 2).seed({ '/work/app/README.md': 'hi' });
-        const known = await onGit(gitExecutorOn(next), () => worktreesOf().listedAndMade('/work/app'));
-
-        expect(known.made).toEqual(['/work/worktree/app/feature']);
-    });
 
     test('are listed without their work and never removed as missing, in a folder the environment does not show', async () => {
         const listed = `${MAIN}worktree /elsewhere/feature\nHEAD def\nbranch refs/heads/feature\n\n`;

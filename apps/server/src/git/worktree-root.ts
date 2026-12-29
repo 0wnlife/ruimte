@@ -1,7 +1,7 @@
 import { constants } from 'node:fs';
 import { access, stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
-import { dirname, isAbsolute, parse, posix, resolve } from 'node:path';
+import { dirname, isAbsolute, parse, resolve } from 'node:path';
 import { isWithin } from '@adecore/utils/path';
 import { homeFolder } from '@ruimte/service/home';
 import { realOfNearest, realOrSelf } from '../disk/real-path.ts';
@@ -61,13 +61,4 @@ export async function checkWorktreeRoot(path: string, home: string, userHome: st
         return { refusal: 'not-a-folder', message: `${path} cannot be written to` };
     }
     return { root: wanted };
-}
-
-/*
- * Where the worktrees of a repository inside an environment go: beside the repository as
- * `<its folder>/worktree/<its name>`, so they stay on the same volume and inside the environment's jail. POSIX, as
- * every path inside is; the branch's folder goes below it.
- */
-export function insideWorktreeFolder(main: string): string {
-    return posix.join(posix.dirname(main), 'worktree', posix.basename(main));
 }

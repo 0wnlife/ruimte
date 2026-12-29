@@ -312,17 +312,9 @@ export function gitCacheKey(path: string): string {
     return cacheKey(currentGit().fs.place, path);
 }
 
-/*
- * Whether the repository lies inside an environment, where the machine's own files are out of reach. False for a folder of
- * the machine whose git runs inside: its paths, registers and checks are the machine's (`gitOnMachine`).
- */
-export function gitInside(): boolean {
-    return currentGit().fs.place.kind === 'environment';
-}
-
 /* Whether a path git works on can be read on the machine as well, beside the file system git runs on. */
 export function gitSharesDisk(path: string): boolean {
-    return !gitInside() && readInsideOnly(path) === null;
+    return readInsideOnly(path) === null;
 }
 
 /* Whether git runs on the machine itself, so what it is given and leaves behind may lie anywhere here. */

@@ -17,8 +17,6 @@ export interface KnownPlaces {
     /* Why a bound project is not ready, for the reason a refused start gives. */
     failure(projectId: string): string | undefined;
     title(environment: string): string;
-    /* Whether a project of this machine lives inside an environment, which no binding says. */
-    projectsInside(): boolean;
 }
 
 /*
@@ -53,7 +51,7 @@ export class PlaceResolver {
             return { kind: 'blocked', reason: this.bindings.unreadable };
         }
         if (owner.kind === 'unknown') {
-            return this.bindings.projects().length > 0 || this.known.projectsInside()
+            return this.bindings.projects().length > 0
                 ? {
                       kind: 'blocked',
                       reason: 'Ruimte cannot tell which project this belongs to, and a project on this machine runs in an environment. Save the project and start it again.'

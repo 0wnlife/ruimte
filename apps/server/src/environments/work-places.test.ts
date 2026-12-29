@@ -37,7 +37,6 @@ function makeEnvironments(mounted = (folder: string): string => folder): Environ
         spawn: fakeSpawn(insideAnswers()).spawn,
         connect: () => new Socket(),
         folderOf: (projectId) => folders[projectId] ?? null,
-        hasProjectsInside: () => false,
         projectsHolding: () => [],
         startFs: async (options) => {
             if (failing !== null) {

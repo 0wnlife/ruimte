@@ -64,7 +64,13 @@ for (const name of places) {
         test('reads the status of a change', async () => {
             await initRepo(repo, { 'one.txt': 'one\n' });
             git = gitExecutorOn(await placeOf(name));
-            worktrees = new Worktrees(join(base, `${name}-home`), NO_WORKTREE_AGENTS);
+            // In the folder the guest may reach, as an environment that shows the machine's worktree folder has it.
+            worktrees = new Worktrees(
+                join(base, `${name}-home`),
+                NO_WORKTREE_AGENTS,
+                () => 1,
+                () => join(folder, 'worktrees')
+            );
             merges = new WorktreeMerge(worktrees, NO_WORKTREE_AGENTS);
             merges.provideNotes({
                 done: async ({ branch }) => {
@@ -109,12 +115,11 @@ for (const name of places) {
             }
         });
 
-        test('adds a worktree beside the repository and lists it', async () => {
+        test('adds a worktree in the worktree folder and lists it', async () => {
             const { worktree: made } = await inside(() => worktrees.add(repo, 'feature'));
             worktree = made.path;
 
-            // The machine's own file system keeps the machine's worktree folder; inside, they go beside the repository.
-            expect(worktree).toBe(name === 'host' ? join(worktrees.root, folderKey(repo), 'feature') : join(folder, 'worktree', 'app', 'feature'));
+            expect(worktree).toBe(join(folder, 'worktrees', folderKey(repo), 'feature'));
             const listed = await inside(() => worktrees.list(repo, { inspect: true }));
             expect(listed.map((entry) => [entry.path, entry.branch])).toEqual([[worktree, 'feature']]);
         });
