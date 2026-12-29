@@ -39,7 +39,7 @@ import {
     type WorkspaceEdit
 } from '@adecore/lsp';
 import type { LanguageServerId, LanguageServerState } from '@ruimte/contracts';
-import { refuseStartInside } from '../disk/machine-start.ts';
+import { refuseStartInside, RunsInsideError, startRefusal } from '../disk/machine-start.ts';
 import { errorText } from '../error-text.ts';
 import { reportHelperExit } from '../telemetry/reporter.ts';
 import { realTimers, type Timers } from '../timers.ts';
@@ -971,13 +971,14 @@ export class LanguageServer {
 
         this.context = context;
         try {
-            // A server loads the plugins and settings of the folder it works in.
-            await refuseStartInside(this.options.folder, `The ${this.label} language server`);
             for (const profile of this.options.profile.components.filter((candidate) => candidate.sidecar !== true)) {
                 if (generation !== this.generation) {
                     return;
                 }
-                const component = this.spawnComponent(profile, context, generation);
+                const component = await this.spawnComponent(profile, context, generation);
+                if (component === null) {
+                    return;
+                }
                 this.components.push(component);
                 if (profile.name === 'vue') {
                     const typescript = this.components.find((candidate) => candidate.profile.name === 'typescript');
@@ -1003,7 +1004,7 @@ export class LanguageServer {
         } catch (error) {
             // A stop that came while the handshake ran closed the connection under it, which is no crash.
             if (generation === this.generation) {
-                await this.fail(`The ${this.label} language server did not start: ${errorText(error)}`);
+                await this.fail(error instanceof RunsInsideError ? error.message : `The ${this.label} language server did not start: ${errorText(error)}`);
             }
         }
     }
@@ -1080,7 +1081,18 @@ export class LanguageServer {
             return null;
         }
         this.notify();
-        const component = this.spawnComponent(profile, context, generation);
+        let component: Component | null;
+        try {
+            component = await this.spawnComponent(profile, context, generation);
+        } catch (error) {
+            if (generation === this.generation) {
+                await this.fail(errorText(error));
+            }
+            return null;
+        }
+        if (component === null) {
+            return null;
+        }
         this.components.push(component);
         this.notify();
         try {
@@ -1115,7 +1127,36 @@ export class LanguageServer {
         this.notify();
     }
 
-    private spawnComponent(profile: ComponentProfile, context: LaunchContext, generation: number): Component {
+    /* What the refusal of a start calls this server. */
+    private get program(): string {
+        return `The ${this.label} language server`;
+    }
+
+    /* Ends the server when nothing may start in its folder anymore, with the reason as its failure. */
+    async stopIfRefused(): Promise<void> {
+        if (this.phase === 'stopped' || this.phase === 'crashed') {
+            return;
+        }
+
+        const { generation } = this;
+        const refusal = await startRefusal(this.options.folder, this.program);
+
+        if (refusal !== null && generation === this.generation) {
+            await this.fail(refusal);
+        }
+    }
+
+    /*
+     * Starts one process of the server, the only place that does. It loads the plugins and settings of the folder it works
+     * in, so it is refused where a process inside an environment can write them. Null when the server stopped meanwhile.
+     */
+    private async spawnComponent(profile: ComponentProfile, context: LaunchContext, generation: number): Promise<Component | null> {
+        const cwd = await refuseStartInside(this.options.folder, this.program);
+
+        if (generation !== this.generation) {
+            return null;
+        }
+
         const { runtime } = this.options;
         const own = profile.native ? context.typescriptExecutable : (profile.program?.(context) ?? profile.command);
         const env = { ...profile.env, ...(context.buildHeld === true ? this.options.profile.runsBuildCode?.env : {}) };
@@ -1124,10 +1165,10 @@ export class LanguageServer {
                 ? {
                       command: runtime.command,
                       args: [`${context.installDirectory}/node_modules/${profile.entry}`, ...profile.args(context)],
-                      cwd: this.options.folder,
+                      cwd,
                       env: { ...runtime.env, ...env }
                   }
-                : { command: own, args: profile.args(context), cwd: this.options.folder, env }
+                : { command: own, args: profile.args(context), cwd, env }
         );
         const rootUri = pathToFileUri(this.options.folder);
         const configuration = configurationOf(profile, context);

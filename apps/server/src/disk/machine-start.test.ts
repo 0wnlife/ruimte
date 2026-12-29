@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import { mkdir, mkdtemp, realpath, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { noneIfInside, nullUnlessInside, provideInsideFolders, refuseStartInside, RunsInsideError, startRefusal } from './machine-start.ts';
+import { ifInside, nullUnlessInside, provideInsideFolders, refuseStartInside, RunsInsideError, startRefusal } from './machine-start.ts';
 
 let root: string;
 let folders: string[] | null;
@@ -52,9 +52,27 @@ describe('where a program may start on the machine', () => {
         await symlink(at('app'), at('linked'));
 
         for (const folder of [at('app'), at('app', 'src'), at('linked'), at('app', 'gone')]) {
-            expect(await startRefusal(folder)).toStartWith('Git for this project runs inside its environment.');
+            expect(await startRefusal(folder)).toStartWith(`Git does not start here, since a process inside an environment can write ${at('app')}.`);
         }
         expect(await startRefusal(at('other'))).toBeNull();
+    });
+
+    test('not through a link in the folder, wherever it leads now, nor through a link to such a link', async () => {
+        await symlink(at('other'), at('app', 'sub'));
+        await symlink(at('app', 'sub'), at('around'));
+        await mkdir(at('other', 'src'));
+
+        for (const folder of [at('app', 'sub'), at('app', 'sub', 'src'), at('around'), at('around', 'src')]) {
+            expect(await startRefusal(folder)).toContain(at('app'));
+        }
+    });
+
+    test('hands back the folder it judged, so a link that changes later leads nowhere else', async () => {
+        await symlink(at('other'), at('linked'));
+        expect(await refuseStartInside(at('linked'))).toBe(at('other'));
+        // With nothing in an environment nobody changes a link behind the person's back.
+        folders = [];
+        expect(await refuseStartInside(at('linked'))).toBe(at('linked'));
     });
 
     test('not in the repository above the folder, whichever folder of it asks', async () => {
@@ -89,7 +107,7 @@ describe('where a program may start on the machine', () => {
 
     test('git may start in a folder of no repository with such a folder below it, another program may not', async () => {
         expect(await startRefusal(root)).toBeNull();
-        expect(await startRefusal(root, 'An agent')).toStartWith('An agent for this project runs inside its environment.');
+        expect(await startRefusal(root, 'An agent')).toStartWith('An agent does not start here,');
     });
 
     test('a folder that cannot be judged is refused and says so', async () => {
@@ -116,6 +134,6 @@ test('a refusal is an error of its own, which a read that answers null or nothin
     expect(refused).toMatchObject({ code: 'runs-inside' });
     expect(() => nullUnlessInside(refused)).toThrow(RunsInsideError);
     expect(nullUnlessInside(new Error('no repository'))).toBeNull();
-    expect(noneIfInside(refused)).toEqual([]);
-    expect(() => noneIfInside(new Error('broken'))).toThrow('broken');
+    expect(ifInside('without git')(refused)).toBe('without git');
+    expect(() => ifInside(null)(new Error('broken'))).toThrow('broken');
 });

@@ -65,6 +65,18 @@ export interface EnvironmentTarget {
     shares?: { host: string; inside: string }[];
 }
 
+/** A folder of this machine that is inside, and where. */
+export interface EnvironmentMount {
+    host: string;
+    inside: string;
+    /**
+     * Set when nothing inside can change the folder on this machine: `copy` for a copy of it, `read-only` for a mount that
+     * cannot be written. Without it Ruimte counts the folder as one a process inside can change, and starts no git, language
+     * server or other command of its own there on this machine. The project's own folder always counts.
+     */
+    as?: 'copy' | 'read-only';
+}
+
 /** Where an environment is. `unknown` when it cannot tell; a throw from `status` shows as `failed` with its message. */
 export type EnvironmentState = 'stopped' | 'starting' | 'running' | 'stopping' | 'failed' | 'unknown';
 
@@ -110,7 +122,7 @@ export function defineEnvironment(environment: {
      */
     exec(target: EnvironmentTarget, options: { tty: boolean }): string[] | Promise<string[]>;
     /** The folders of this machine that are inside, and where, an account folder also as a copy. The project's folder has to be among them. */
-    mounts(target: EnvironmentTarget): { host: string; inside: string }[] | Promise<{ host: string; inside: string }[]>;
+    mounts(target: EnvironmentTarget): EnvironmentMount[] | Promise<EnvironmentMount[]>;
 }): void;
 
 /** Needs the permission `clock`. Runs on this process's own clock: `every` is like 30s, 5m or 1h, of at least 10 seconds and at most 596 hours. */

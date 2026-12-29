@@ -1,9 +1,11 @@
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } from 'bun:test';
-import { appendFile, chmod, mkdir, realpath, stat, writeFile } from 'node:fs/promises';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, spyOn, test } from 'bun:test';
+import { appendFile, chmod, mkdir, realpath, stat, symlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { provideInsideFolders, startRefusal } from '../disk/machine-start.ts';
+import { grepFiles } from '../fs/grep.ts';
 import { listDirectory } from '../fs/list.ts';
 import { listSearchableFiles } from '../fs/search.ts';
+import { ShownChanges } from '../hosts/shown-changes.ts';
 import { runCommand } from '../routines/command-run.ts';
 import { GitActions } from './actions.ts';
 import { findCommits } from './find-commits.ts';
@@ -50,7 +52,7 @@ describe('a repository a process inside an environment can write', () => {
         await expect(runGit(['status'], repo)).rejects.toMatchObject(REFUSED);
         await expect(streamCommand('git', ['fetch'], repo)).rejects.toMatchObject(REFUSED);
         await expect(streamCommand('gh', ['pr', 'list'], repo)).rejects.toMatchObject(REFUSED);
-        await expect(streamCommand('/usr/bin/claude', ['-p'], repo)).rejects.toThrow(/^claude for this project runs inside/);
+        await expect(streamCommand('/usr/bin/claude', ['-p'], repo)).rejects.toThrow(/^claude does not start here/);
         await expect(runCommand(repo, 'echo ran', 100)).rejects.toMatchObject(REFUSED);
         expect((await runGit(['status'], join(root, 'other'))).code).toBe(0);
     });
@@ -66,6 +68,53 @@ describe('a repository a process inside an environment can write', () => {
             REFUSED
         );
         await expect(stat(ran)).rejects.toThrow();
+    });
+
+    test.skipIf(process.platform === 'win32')('a program starts in the folder that was judged, not where its path leads a moment later', async () => {
+        const linked = join(root, 'linked');
+        await symlink(join(root, 'other'), linked);
+        const spawned = spyOn(Bun, 'spawn');
+
+        try {
+            await runGit(['status'], linked);
+            await streamCommand('git', ['status'], linked);
+            expect(spawned.mock.calls.map((call) => (call[1] as { cwd: string }).cwd)).toEqual(spawned.mock.calls.map(() => join(root, 'other')));
+        } finally {
+            spawned.mockRestore();
+        }
+    });
+
+    test.skipIf(process.platform === 'win32')('is still searched for text with ripgrep, which runs nothing from the folder', async () => {
+        await writeFile(join(repo, '.env.sample'), 'needle\n');
+        const events = [
+            { type: 'begin', data: { path: { text: './.env.sample' } } },
+            { type: 'match', data: { lines: { text: 'needle\n' }, line_number: 1, submatches: [{ start: 0, end: 6 }] } },
+            { type: 'end', data: {} },
+            { type: 'summary', data: {} }
+        ];
+        // In place of ripgrep, which not every machine has: it finds a dot name only when it is asked to look for those.
+        const program = join(root, 'bin', 'rg');
+        await mkdir(join(root, 'bin'));
+        await writeFile(
+            program,
+            `#!/bin/sh\ncase "$*" in *--hidden*) cat <<'EVENTS'\n${events.map((event) => JSON.stringify(event)).join('\n')}\nEVENTS\n;; esac\n`
+        );
+        await chmod(program, 0o755);
+        const path = process.env.PATH;
+        process.env.PATH = `${join(root, 'bin')}:${path}`;
+
+        try {
+            expect((await grepFiles(repo, 'needle')).matches.map((match) => match.path)).toEqual(['.env.sample']);
+        } finally {
+            process.env.PATH = path;
+        }
+    });
+
+    test('says why its pull requests do not show, unless others in the list do', async () => {
+        const registry = { here: async (cwd: string) => (await runGit(['status'], cwd)) && null };
+        const changes = new ShownChanges(registry as never, () => 0);
+        await expect(changes.branches([repo], false)).rejects.toMatchObject(REFUSED);
+        expect(await changes.branches([repo, join(root, 'other')], false)).toEqual({ branches: [{ cwd: repo }, { cwd: join(root, 'other') }] });
     });
 
     test('is never read as no repository', async () => {

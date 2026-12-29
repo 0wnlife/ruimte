@@ -1,6 +1,6 @@
 import { constants } from 'node:fs';
-import { lstat, open, stat } from 'node:fs/promises';
-import { dirname, join, resolve } from 'node:path';
+import { lstat, open, readlink, stat } from 'node:fs/promises';
+import { dirname, isAbsolute, join, parse, resolve, sep } from 'node:path';
 import { CodedError } from '@adecore/agents';
 import { isWithin } from '@adecore/utils/path';
 import { realOfNearest, realOrNull } from './real-path.ts';
@@ -35,13 +35,15 @@ export function nullUnlessInside(e: unknown): null {
     return null;
 }
 
-/* For a list that something else goes on without, such as the worktrees beside a project's folder: none where git may not start. */
-export function noneIfInside(e: unknown): [] {
-    if (e instanceof RunsInsideError) {
-        return [];
-    }
+/* A catch for whoever goes on without the program: `answer` stands in for a refused start, and any other failure goes on. */
+export function ifInside<Answer>(answer: Answer): (e: unknown) => Answer {
+    return (e) => {
+        if (e instanceof RunsInsideError) {
+            return answer;
+        }
 
-    throw e;
+        throw e;
+    };
 }
 
 const known = new Set<InsideFolders>();
@@ -152,32 +154,78 @@ async function sharedGitFolder(folder: string): Promise<string | null> {
     }
 }
 
-async function reaches(inside: InsideFolders, folders: readonly string[], folder: string, isGit: boolean): Promise<boolean> {
+// As many links as Linux follows in one path.
+const MAX_LINKS = 40;
+
+/*
+ * Every folder and link the system passes on its way to a path, by its real place. A link in a folder a process inside can
+ * write leads wherever that process says at that moment, so where it leads now tells nothing.
+ */
+async function passedOnTheWay(path: string): Promise<string[]> {
+    const passed: string[] = [];
+    let { root: current } = parse(path);
+    let names = path.slice(current.length).split(sep);
+
+    for (let links = 0; names.length > 0;) {
+        const [name = '', ...rest] = names;
+        const next = resolve(current, name);
+        // A name that is not there yet leads nowhere else.
+        const target = next === current ? null : await readlink(next).catch(() => null);
+
+        passed.push(next);
+
+        if (target === null) {
+            current = next;
+            names = rest;
+            continue;
+        }
+
+        if (++links > MAX_LINKS) {
+            throw new Unreadable();
+        }
+
+        const start = isAbsolute(target) ? parse(target).root : current;
+
+        names = [...target.slice(isAbsolute(target) ? start.length : 0).split(sep), ...rest];
+        current = start;
+    }
+
+    return passed;
+}
+
+/* The folder a process inside can write through which it has a say in what starts in `folder`; null when none has. */
+async function reaches(inside: InsideFolders, folders: readonly string[], folder: string, isGit: boolean): Promise<string | null> {
     const checkout = await checkoutOf(folder);
     // Git at the top of a checkout goes into its submodules, and another program into any folder below the one it starts in.
     const top = checkout?.top ?? (isGit ? null : folder);
     const places = checkout === null ? [folder] : [folder, checkout.own, checkout.common];
 
-    if (folders.some((written) => (top !== null && isWithin(top, written)) || places.some((place) => isWithin(written, place)))) {
-        return true;
+    const reached = folders.find((written) => (top !== null && isWithin(top, written)) || places.some((place) => isWithin(written, place)));
+
+    if (reached !== undefined) {
+        return reached;
     }
 
     if (checkout === null) {
-        return false;
+        return null;
     }
 
     const worktrees = await Promise.all(inside.worktreeFolders().map((path) => realOfNearest(path)));
 
     if (worktrees.some((path) => isWithin(path, checkout.own))) {
-        return true;
+        return checkout.own;
     }
 
-    return (await Promise.all(folders.map(sharedGitFolder))).includes(checkout.common);
+    const shared = await Promise.all(folders.map(sharedGitFolder));
+
+    return folders[shared.indexOf(checkout.common)] ?? null;
 }
 
-/* Why git, or the program called `program`, may not start on this machine in a folder; null when it may. */
-export async function startRefusal(folder: string, program?: string): Promise<string | null> {
+type Judged = { folder: string; refusal: null } | { refusal: string };
+
+async function judge(folder: string, program: string | undefined): Promise<Judged> {
     const what = program ?? 'Git';
+    let judged = folder;
 
     for (const inside of known) {
         const folders = inside.folders();
@@ -191,22 +239,42 @@ export async function startRefusal(folder: string, program?: string): Promise<st
                 throw new Unreadable();
             }
 
-            if (await reaches(inside, folders, await realOfNearest(resolve(folder)), program === undefined)) {
-                return `${what} for this project runs inside its environment. That is not built yet, so use a terminal of the project.`;
+            const asked = resolve(folder);
+            const passed = await passedOnTheWay(asked);
+            judged = await realOfNearest(asked);
+            const reached =
+                folders.find((written) => passed.some((place) => isWithin(written, place))) ?? (await reaches(inside, folders, judged, program === undefined));
+
+            if (reached !== null) {
+                return {
+                    refusal: `${what} does not start here, since a process inside an environment can write ${reached}. It has to run inside, which is not built yet, so use a terminal of the project.`
+                };
             }
         } catch {
-            return `${what} does not start in ${folder}: Ruimte cannot tell whether a process inside an environment can write there. Use a terminal of the project.`;
+            return {
+                refusal: `${what} does not start in ${folder}: Ruimte cannot tell whether a process inside an environment can write there. Use a terminal of the project.`
+            };
         }
     }
 
-    return null;
+    return { folder: judged, refusal: null };
 }
 
-/* Throws when a program may not start on this machine in a folder. */
-export async function refuseStartInside(folder: string, program?: string): Promise<void> {
-    const refusal = await startRefusal(folder, program);
+/* Why git, or the program called `program`, may not start on this machine in a folder; null when it may. */
+export async function startRefusal(folder: string, program?: string): Promise<string | null> {
+    return (await judge(folder, program)).refusal;
+}
 
-    if (refusal !== null) {
-        throw new RunsInsideError('runs-inside', refusal);
+/*
+ * Throws when a program may not start on this machine in a folder, and answers the folder to start it in: the one that was
+ * judged, by its real path, so a link that changes between the two leads nowhere else.
+ */
+export async function refuseStartInside(folder: string, program?: string): Promise<string> {
+    const judged = await judge(folder, program);
+
+    if (judged.refusal !== null) {
+        throw new RunsInsideError('runs-inside', judged.refusal);
     }
+
+    return judged.folder;
 }

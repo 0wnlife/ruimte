@@ -7,6 +7,8 @@ import { isWithin } from '@adecore/utils/path';
 export interface Mount {
     host: string;
     inside: string;
+    /* What is inside is a copy, or read-only there, so nothing inside changes the host folder. Without it a process inside can write there. */
+    as?: 'copy' | 'read-only' | undefined;
 }
 
 // Reads `/proc/<pid>/stat` into variables. The command name in it may hold spaces, `)` and line ends, so the fields count from the last `) `.

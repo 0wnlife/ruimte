@@ -49,9 +49,13 @@ export async function discoveryOf(cwd: string): Promise<string | null> {
     return [real, ...holding].join(SEPARATOR);
 }
 
-/* Whether a discovery found a `.git` at all. */
-export function holdsGit(discovery: string): boolean {
+function holdsGit(discovery: string): boolean {
     return discovery.includes(SEPARATOR);
+}
+
+/* Whether a folder or one above it holds a `.git`, told without starting git. */
+export async function isBelowGit(folder: string): Promise<boolean> {
+    return holdsGit((await discoveryOf(folder)) ?? '');
 }
 
 /*

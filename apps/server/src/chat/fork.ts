@@ -38,7 +38,7 @@ import { branchSlug } from '../agent-calls/worktree.ts';
 import { agentNode, grownGroup } from '../canvas/agent-nodes.ts';
 import { MAX_CANVAS_NODES } from '../canvas/nodes.ts';
 import { containersOf, groupMembers, placeFree, placeInGroup } from '../canvas/placement.ts';
-import { nullUnlessInside, RunsInsideError } from '../disk/machine-start.ts';
+import { ifInside, nullUnlessInside } from '../disk/machine-start.ts';
 import { errorText } from '../error-text.ts';
 import type { Checkpoints } from '../git/checkpoints.ts';
 import { uncopiedSentence } from '../git/ignored-copies.ts';
@@ -286,12 +286,7 @@ async function forkSource(deps: ChatForkDeps, chatId: string, turnId: string): P
 export async function readForkInfo(deps: ChatForkDeps, payload: ChatForkInfoPayload): Promise<ChatForkInfoResult> {
     const { info, turns, index } = await forkSource(deps, payload.chatId, payload.turnId);
     // Where git may not start the conversation still forks, only not into a worktree.
-    const branches = await deps.branchesOf(info.cwd).catch((e: unknown) => {
-        if (e instanceof RunsInsideError) {
-            return null;
-        }
-        throw e;
-    });
+    const branches = await deps.branchesOf(info.cwd).catch(ifInside(null));
     if (branches === null) {
         return { repository: false, branches: [], branch: null, filesAfterTurn: false };
     }
@@ -348,15 +343,8 @@ interface ForkFolder {
 }
 
 /* A folder git may not start in counts as a repository: the fork is told to mind the files it shares. */
-async function inRepository(deps: ChatForkDeps, cwd: string): Promise<boolean> {
-    try {
-        return (await deps.branchesOf(cwd)) !== null;
-    } catch (e) {
-        if (e instanceof RunsInsideError) {
-            return true;
-        }
-        throw e;
-    }
+function inRepository(deps: ChatForkDeps, cwd: string): Promise<boolean> {
+    return deps.branchesOf(cwd).then((branches) => branches !== null, ifInside(true));
 }
 
 /* The folder the fork works in: the original's, or a worktree of its own with the files of the turn put to it when asked. */

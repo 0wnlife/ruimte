@@ -427,7 +427,7 @@ export interface TestServer<Api> {
         stop(target: TestEnvironmentTarget): Promise<void>;
         restart(target: TestEnvironmentTarget): Promise<void>;
         exec(target: TestEnvironmentTarget, options: { tty: boolean }): Promise<string[]>;
-        mounts(target: TestEnvironmentTarget): Promise<{ host: string; inside: string }[]>;
+        mounts(target: TestEnvironmentTarget): Promise<{ host: string; inside: string; as?: 'copy' | 'read-only' }[]>;
         /** `network` as the machine reads it for this project, the function form answered. */
         network(target: TestEnvironmentTarget): Promise<'isolated' | 'host'>;
     };

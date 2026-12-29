@@ -9,6 +9,7 @@ import {
     type ShowDocumentParams,
     type ShowMessageRequestParams
 } from '@adecore/lsp';
+import { provideInsideFolders } from '../disk/machine-start.ts';
 import { KIND_PROFILES, type CatalogKind, type ProjectSqlSettings } from './profiles.ts';
 import { INITIALIZE_TIMEOUT_MS, LanguageServer, STABLE_AFTER_MS, type LanguageServerHooks, type LanguageServerOptions, type SharedDocument } from './server.ts';
 import { fakeSpawner, ManualClock, settle, type FakeSpawner } from './test-fakes.ts';
@@ -763,6 +764,36 @@ describe('the sidecar of code actions beside the native TypeScript server', () =
         expect(sidecar!.server.documents.get('file:///work/src/a.ts')).toEqual({ languageId: 'typescript', text: 'let a = 1;\n', version: 1 });
         expect(server.state).toBe('ready');
         expect(server.sidecars[0]!.state).toBe('ready');
+    });
+
+    it('ends both processes once a process inside an environment can write the folder, and starts neither again', async () => {
+        const { server, spawner, main } = await started({ 'textDocument/codeAction': () => [] });
+        await server.request(main, 'textDocument/codeAction', params);
+        const inside = provideInsideFolders({ folders: () => ['/work'], worktreeFolders: () => [] });
+
+        try {
+            await server.stopIfRefused();
+            expect(server.state).toBe('crashed');
+            expect(server.message).toStartWith('The typescript language server does not start here,');
+            expect(spawner.processes.map((process) => process.kills)).toEqual([['SIGTERM'], ['SIGTERM']]);
+            await server.restart();
+            expect(spawner.processes).toHaveLength(2);
+        } finally {
+            inside();
+        }
+    });
+
+    it('does not start the sidecar in a folder that went into an environment while the native server ran', async () => {
+        const { server, spawner, main } = await started({ 'textDocument/codeAction': () => [] });
+        const inside = provideInsideFolders({ folders: () => ['/work'], worktreeFolders: () => [] });
+
+        try {
+            await server.request(main, 'textDocument/codeAction', params).catch(() => undefined);
+            expect(spawner.processes.map((process) => process.name)).toEqual(['typescript']);
+            expect(server.state).toBe('crashed');
+        } finally {
+            inside();
+        }
     });
 
     it('merges its actions with the native ones, the native first, and drops one with the same title and kind', async () => {

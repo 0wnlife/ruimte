@@ -544,6 +544,66 @@ describe('a bound project', () => {
         expect([environments.hasBound(), environments.insideFolders()]).toEqual([false, []]);
     });
 
+    test('a folder counts as soon as the provider names it, also when the environment never gets ready', async () => {
+        const beside = join(folder, 'beside');
+        await mkdir(beside);
+        setUp(insideAnswers('base64'));
+        const grew: (string[] | null)[] = [];
+        environments.onInsideGrew(() => grew.push(environments.insideFolders()));
+        const mounts = (host: string) => () =>
+            Promise.resolve([
+                { host: folder, inside: '/workspaces/app' },
+                { host, inside: '/workspaces/beside' }
+            ]);
+        withProviders(provider(state, { mounts: mounts(beside) }));
+
+        expect(await environments.bind('p1', 'docker/container')).toMatchObject({ state: 'failed' });
+        expect(environments.insideFolders()).toContain(beside);
+        // Once for the binding and once for the folders it showed.
+        expect(grew).toHaveLength(2);
+        expect(grew[1]).toContain(beside);
+    });
+
+    test('keeps the folders of the environment before when a project moves to another', async () => {
+        const [first, second] = [join(folder, 'first'), join(folder, 'second')];
+        await mkdir(first);
+        await mkdir(second);
+        const showing = (id: string, host: string) =>
+            provider(state, {
+                id,
+                mounts: () =>
+                    Promise.resolve([
+                        { host: folder, inside: '/workspaces/app' },
+                        { host, inside: '/beside' }
+                    ])
+            });
+        withProviders(showing('docker/container', first), showing('podman/container', second));
+        await environments.bind('p1', 'docker/container');
+        await environments.bind('p1', 'podman/container');
+        expect(environments.insideFolders()).toEqual(expect.arrayContaining([first, second]));
+
+        await environments.bind('p1', null);
+        expect(environments.insideFolders()).toEqual([]);
+    });
+
+    test('a copy or a read-only mount is no folder a process inside can write, the project itself always is', async () => {
+        const [copied, readOnly] = [join(folder, 'copied'), join(folder, 'read-only')];
+        await mkdir(copied);
+        await mkdir(readOnly);
+        withProviders(
+            provider(state, {
+                mounts: () =>
+                    Promise.resolve([
+                        { host: folder, inside: '/workspaces/app', as: 'copy' },
+                        { host: copied, inside: '/copied', as: 'copy' },
+                        { host: readOnly, inside: '/read-only', as: 'read-only' }
+                    ])
+            })
+        );
+        expect(await environments.bind('p1', 'docker/container')).toMatchObject({ ready: true });
+        expect(new Set(environments.insideFolders())).toEqual(new Set([folder]));
+    });
+
     test('the next daemon knows what an environment showed before that answered it once', () => {
         const path = join(folder, 'environments.json');
         const bindings = new EnvironmentBindings(path);

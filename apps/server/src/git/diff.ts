@@ -214,7 +214,7 @@ async function readTreePatches(
     fileLimit: number,
     totalLimit: number
 ): Promise<Array<string | null> | null> {
-    await refuseStartInside(top);
+    const cwd = await refuseStartInside(top);
 
     try {
         const child = Bun.spawn(
@@ -233,7 +233,7 @@ async function readTreePatches(
                 '--',
                 ...files.map((file) => `:(literal)${file.path}`)
             ],
-            { cwd: top, stdin: 'ignore', stdout: 'pipe', stderr: 'ignore' }
+            { cwd, stdin: 'ignore', stdout: 'pipe', stderr: 'ignore' }
         );
         const collecting =
             files.length === 1

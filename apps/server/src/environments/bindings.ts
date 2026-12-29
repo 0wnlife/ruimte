@@ -32,22 +32,26 @@ export class EnvironmentBindings {
     }
 
     /*
-     * The folders of this machine its environment was last seen to show. They outlive a restart: what a process inside
-     * wrote there stays, and the environment may answer long after the first git runs.
+     * The folders of this machine its environments were seen to show since it was bound. They outlive a restart and the move
+     * to another environment: what a process inside wrote there stays, and one in the environment before may still run.
      */
     foldersOf(projectId: string): readonly string[] {
         return this.bindings[projectId]?.folders ?? [];
     }
 
-    showed(projectId: string, folders: readonly string[]): void {
+    /* Answers whether one of them is new. */
+    showed(projectId: string, folders: readonly string[]): boolean {
         const binding = this.bindings[projectId];
+        const all = new Set([...(binding?.folders ?? []), ...folders]);
 
-        if (this.unreadable !== null || binding === undefined || JSON.stringify(binding.folders ?? []) === JSON.stringify(folders)) {
-            return;
+        if (this.unreadable !== null || binding === undefined || all.size === (binding.folders?.length ?? 0)) {
+            return false;
         }
 
-        this.bindings[projectId] = { ...binding, folders: [...folders] };
+        this.bindings[projectId] = { ...binding, folders: [...all] };
         this.store.write(this.bindings);
+
+        return true;
     }
 
     projects(): string[] {
@@ -62,7 +66,7 @@ export class EnvironmentBindings {
         if (environment === null) {
             delete this.bindings[projectId];
         } else {
-            this.bindings[projectId] = { environment };
+            this.bindings[projectId] = { ...this.bindings[projectId], environment };
         }
         this.store.write(this.bindings);
     }

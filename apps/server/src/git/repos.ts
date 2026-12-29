@@ -3,7 +3,7 @@ import { basename, join, posix, win32 } from 'node:path';
 import { fileExists } from '@adecore/utils/fs';
 import { isBelow } from '@adecore/utils/path';
 import { PROJECT_DIR, type GitRepo, type GitReposResult } from '@ruimte/contracts';
-import { noneIfInside } from '../disk/machine-start.ts';
+import { ifInside } from '../disk/machine-start.ts';
 import { parseSharedFile, PROJECT_FILE } from '../projects/project-files.ts';
 import { readIdeaName } from '../projects/project-identity.ts';
 import { ignoredPaths } from './ignore.ts';
@@ -120,7 +120,7 @@ async function addSubmodules(folder: string, checkouts: readonly string[], add: 
     const lists = await Promise.all(
         checkouts.map(async (checkout) => {
             // One checkout git may not start in does not take the others with it: it is listed, and its own status says why.
-            const paths: string[] = await initializedSubmodules(checkout).catch(noneIfInside);
+            const paths: string[] = await initializedSubmodules(checkout).catch(ifInside([]));
 
             return paths.map((path) => join(checkout, path));
         })

@@ -48,11 +48,21 @@ export class EnvironmentPreparer {
         this.port = port;
     }
 
-    async prepare(provider: EnvironmentProvider, target: EnvironmentTarget, onRelayEnd: RelayEnded): Promise<Prepared> {
+    /* `onMounts` hears the mounts as soon as they are known, also when what follows fails: a process inside can write them by then. */
+    async prepare(
+        provider: EnvironmentProvider,
+        target: EnvironmentTarget,
+        onMounts: (mounts: readonly Mount[]) => void,
+        onRelayEnd: RelayEnded
+    ): Promise<Prepared> {
         const [tty, pipe, mounts, network] = await Promise.all([
             provider.exec(target, { tty: true }),
             provider.exec(target, { tty: false }),
-            provider.mounts(target),
+            provider.mounts(target).then((known) => {
+                onMounts(known);
+
+                return known;
+            }),
             provider.network(target)
         ]);
 
@@ -211,7 +221,7 @@ async function sharedMounts(folder: string, mounts: readonly Mount[]): Promise<M
         const host = await real(mount.host);
 
         if (host !== mount.host) {
-            shared.push({ host, inside: mount.inside });
+            shared.push({ ...mount, host });
         }
     }
     if (insidePath(folder, shared) !== null) {

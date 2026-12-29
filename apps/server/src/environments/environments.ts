@@ -7,6 +7,7 @@ import { projectKey } from '../disk/place-key.ts';
 import { errorText } from '../error-text.ts';
 import { AgentsInside } from './agents-inside.ts';
 import { EnvironmentBindings } from './bindings.ts';
+import type { Mount } from './boot.ts';
 import { ChatStarts } from './chat-starts.ts';
 import { InsideRunner } from './inside-runner.ts';
 import { InsideStarts, type InsideTerminal, type TerminalStart } from './inside-starts.ts';
@@ -77,6 +78,7 @@ export class Environments {
     private readonly listeners = new Set<(status: EnvironmentStatus) => void>();
     // Why a bound project is not ready, for the reason a refused start gives.
     private readonly failures = new Map<string, string>();
+    private readonly growthListeners = new Set<() => void>();
     private readonly endings: (() => void)[] = [];
     private source: EnvironmentProviders | null = null;
 
@@ -162,6 +164,9 @@ export class Environments {
             throw new Error(`No environment ${environment} on this machine`);
         }
         this.bindings.set(projectId, environment);
+        if (environment !== null) {
+            this.insideGrew();
+        }
         this.invalidate(projectId);
 
         return await this.refresh(projectId);
@@ -297,7 +302,7 @@ export class Environments {
 
     /*
      * The folders of this machine a process inside an environment can write, by their real paths: that of every bound project,
-     * and what its environment was last seen to show. Null while the file of bindings will not read, since nobody can tell then.
+     * and what its environments were seen to show in a way that can be written. Null while the file of bindings will not read, since nobody can tell then.
      */
     insideFolders(): string[] | null {
         if (this.bindings.unreadable !== null) {
@@ -309,6 +314,32 @@ export class Environments {
 
             return [...(folder === null ? [] : [realOf(folder)]), ...this.bindings.foldersOf(projectId).map(realOf)];
         });
+    }
+
+    /* Whenever a project is bound or its environment shows another folder, for whoever keeps a program running in one of them. */
+    onInsideGrew(listener: () => void): () => void {
+        this.growthListeners.add(listener);
+
+        return () => {
+            this.growthListeners.delete(listener);
+        };
+    }
+
+    private insideGrew(): void {
+        for (const listener of this.growthListeners) {
+            listener();
+        }
+    }
+
+    private showed(projectId: string, mounts: readonly Mount[]): void {
+        if (
+            this.bindings.showed(
+                projectId,
+                mounts.filter((mount) => mount.as === undefined).map(({ host }) => host)
+            )
+        ) {
+            this.insideGrew();
+        }
     }
 
     /* What to run once the daemon lets go of the environments. */
@@ -395,13 +426,18 @@ export class Environments {
         }
         if (this.prepared.get(projectId)?.instance !== provider.instance) {
             this.drop(projectId);
-            const prepared = await this.preparer.prepare(provider, target, (lease, reason) => {
-                if (this.prepared.get(projectId)?.relay !== lease) {
-                    return;
+            const prepared = await this.preparer.prepare(
+                provider,
+                target,
+                (mounts) => this.showed(projectId, mounts),
+                (lease, reason) => {
+                    if (this.prepared.get(projectId)?.relay !== lease) {
+                        return;
+                    }
+                    this.drop(projectId);
+                    this.announce(failed(projectId, provider.id, reason));
                 }
-                this.drop(projectId);
-                this.announce(failed(projectId, provider.id, reason));
-            });
+            );
 
             if (generation !== this.generationOf(projectId)) {
                 // A bind or control came between: this placement may be of the old state, so it is not kept.
@@ -410,10 +446,6 @@ export class Environments {
                 return { projectId, environment: provider.id, state: 'running', ready: false };
             }
             this.prepared.set(projectId, prepared);
-            this.bindings.showed(
-                projectId,
-                prepared.placement.mounts.map(({ host }) => host)
-            );
             this.ready.set(projectKey(projectId), true);
         }
 
