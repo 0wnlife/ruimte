@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { realpathSync } from 'node:fs';
 import { isAbsolute, join, posix, relative, sep } from 'node:path';
+import { isWithin } from '@adecore/utils/path';
 
 /* A host folder an environment shows inside, and where. */
 export interface Mount {
@@ -295,13 +296,6 @@ export function exportScript(env: Readonly<Record<string, string>>): string {
 
 export function stdinLine(env: Readonly<Record<string, string>>): string {
     return `${Buffer.from(exportScript(env)).toString('base64')}\n`;
-}
-
-/* Whether `path` is `folder` or under it; a name that only starts with two dots, such as `..cache`, is under it. */
-export function isWithin(folder: string, path: string): boolean {
-    const rest = relative(folder, path);
-
-    return rest !== '..' && !rest.startsWith(`..${sep}`) && !isAbsolute(rest);
 }
 
 /* A host path inside the environment, by the longest mount that holds it; null for a path no mount shows. */
