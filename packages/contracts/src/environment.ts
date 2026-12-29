@@ -19,6 +19,9 @@ export const EnvironmentInfoSchema = z.object({
 });
 export type EnvironmentInfo = z.infer<typeof EnvironmentInfoSchema>;
 
+// How long the reason of a state may be; a machine keeps the end of a longer one, where a failed command says why.
+export const MAX_ENVIRONMENT_DETAIL = 4000;
+
 export const EnvironmentStatusSchema = z.object({
     projectId: ProjectIdSchema,
     // Null while the project runs on the machine.
@@ -26,7 +29,9 @@ export const EnvironmentStatusSchema = z.object({
     state: EnvironmentStateSchema,
     // Whether a terminal or agent started now runs inside: running, with Ruimte's way in and hooks in place.
     ready: z.boolean(),
-    detail: z.string().max(4000).optional()
+    // A start or stop Ruimte runs is under way, which refuses another one until it ended.
+    busy: z.boolean().optional(),
+    detail: z.string().max(MAX_ENVIRONMENT_DETAIL).optional()
 });
 export type EnvironmentStatus = z.infer<typeof EnvironmentStatusSchema>;
 
@@ -51,6 +56,6 @@ export const ENVIRONMENT_REQUEST_SCHEMAS = {
 } as const;
 
 export const ENVIRONMENT_EVENT_SCHEMAS = {
-    // To every client, whenever a project's environment changes state.
+    // To the clients that hold the project, whenever its environment changes state.
     'environment.changed': EnvironmentStatusSchema
 } as const;

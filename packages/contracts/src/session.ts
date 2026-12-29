@@ -59,7 +59,10 @@ export const SessionCreatePayloadSchema = z.object({
     agent: AgentLaunchSchema.optional(),
     // A plain shell no node stands for, which ends when the client that asked for it leaves. A machine
     // before this field ignores it and keeps the shell until it is killed.
-    endsWithClient: z.boolean().optional()
+    endsWithClient: z.boolean().optional(),
+    // The project the terminal belongs to, which decides whether it runs inside an environment. The machine goes by the
+    // project that holds the node once it is saved, and refuses another one named here (`wrong-project`).
+    projectId: z.string().min(1).max(256).optional()
 });
 
 // A shell in the home folder that runs a CLI's own login under one of its accounts, for a person
