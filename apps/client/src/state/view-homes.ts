@@ -1,3 +1,5 @@
+import { createListeners } from '@/listeners';
+
 /*
  * A view of a project stands in one window at a time. The grid asks here before it puts a view in a
  * cell, and `view-windows` answers, so the grid imports nothing of the windows.
@@ -15,6 +17,12 @@ interface ViewHomes {
 const ALL_HERE: ViewHomes = { elsewhere: () => false, reach: () => undefined };
 
 let homes = ALL_HERE;
+
+const listeners = createListeners();
+
+/* Fires when a view may have gone to another window or come back; `view-windows` says so. */
+export const subscribeViewHomes = listeners.subscribe;
+export const viewHomesChanged = listeners.notify;
 
 /* Null is a page without other windows, where every view is its own. */
 export function provideViewHomes(next: ViewHomes | null): void {

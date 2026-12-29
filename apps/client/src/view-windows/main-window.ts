@@ -8,7 +8,7 @@ import { useDocument } from '@/state/document';
 import { splitKey } from '@/state/keys';
 import { currentProjectKey, useProject } from '@/state/project';
 import { browserStorage } from '@/state/stored-json';
-import { provideViewHomes } from '@/state/view-homes';
+import { provideViewHomes, viewHomesChanged } from '@/state/view-homes';
 import { fireAndForget } from '@/transport-api/transport';
 import { windowWorkspace } from '@/workspace/window';
 import { dropHandedDeletion, followHandedDeletions, readHandedDeletions } from './handed-deletions';
@@ -61,6 +61,7 @@ function recompute(): void {
 
     ungrant(settled);
     heal();
+    viewHomesChanged();
 }
 
 /* Never while the app quits: an auxiliary window that closes then is not in `alive`, and still comes back at the next start. */
