@@ -6,6 +6,7 @@ import { moveTargetsOf, pickOf } from '@/canvas/move-pick';
 import { askMoveToNewCanvas, moveToCanvas } from '@/canvas/move-to';
 import { useCanvasStore } from '@/state/canvas';
 import { useDocument } from '@/state/document';
+import { usePressPlace } from '@/state/places';
 
 /*
  * Move to, for every menu of the canvas: a node's, a text's, a line's and the background's. A menu
@@ -15,7 +16,8 @@ import { useDocument } from '@/state/document';
 export function MoveToSubmenu({ clickedId }: { clickedId?: string }) {
     const { t } = useTranslation('canvas');
     const store = useCanvasStore();
-    const [pick] = useState(() => pickOf(store, clickedId));
+    const placeOfPress = usePressPlace();
+    const [pick] = useState(() => pickOf(store, placeOfPress(), clickedId));
     const views = useDocument((s) => s.views);
     const sourceViewId = pick.store.getState().viewId;
 

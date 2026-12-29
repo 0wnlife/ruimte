@@ -18,9 +18,10 @@ import type { LooseStrip } from '@/layout/legacy-files-cell';
 import { openableViewIds } from '@/layout/split';
 import type { CanvasPatch } from '@/state/canvas-model';
 import { LOCAL_ENDPOINT_ID } from '@/state/endpoints';
+import { endpointKey } from '@/state/keys';
 import { stripOf } from '@/state/panel-state';
 import { same } from '@/state/same';
-import { browserStorage, type KeyValueStorage } from '@/state/stored-json';
+import { browserStorage } from '@/state/stored-json';
 import { useToasts } from '@/state/toasts';
 import { auxWindowId } from '@/state/window-target';
 import { fireAndForget, orNull } from '@/transport-api/transport';
@@ -32,8 +33,9 @@ import { restoreDesignFolders } from './design-folder-refusal';
 import { projectIconAppearance } from './icon-appearance';
 import { rememberProject } from './last-project';
 import { mergeProject } from './merge';
-import type { PanelsPort } from './panels-port';
-import { dropProjectDraft, readProjectDraft, writeProjectDraft } from './project-draft';
+import { holdWindowProject, openProjects } from './open-projects';
+import type { PanelsAccess } from './panels-port';
+import { dropProjectDraft, takeProjectDraft, writeProjectDraft, type DraftKeeper, type DraftStorage } from './project-draft';
 import { withoutSessionLayout } from './session-local';
 
 type SaveOutcome = 'saved' | 'offline' | 'failed';
@@ -165,9 +167,13 @@ interface DrawingsAccess {
 interface ProjectClientOptions {
     saveDelayMs?: number;
     localDelayMs?: number;
-    storage?: KeyValueStorage;
+    storage?: DraftStorage;
     /* An auxiliary window keeps its grid on this client only, so the machine's copy stays the one of the window that has the project. Null is that window. */
     aux?: string | null;
+    /* A project that only stands on a main canvas: not the one the window opens again next time, and its draft is not that of the window that has the project. */
+    guest?: boolean;
+    /* Whether another place in this page has the project open. The machine counts a page once, so a release would take it from there too. */
+    openBeside?: () => boolean;
     /* Which daemon the client is talking to; what it remembers about a project is that daemon's. */
     endpointId?: () => string;
     drawings?: DrawingsAccess;
@@ -232,10 +238,12 @@ function sameContent(left: ProjectContent, right: ProjectContent): boolean {
 export class ProjectClient {
     private readonly transport: Transport;
     private readonly documents: DocumentAccess;
-    private readonly panels: PanelsPort;
+    private readonly panels: PanelsAccess;
     private readonly sink: ProjectSink;
-    private readonly storage: KeyValueStorage | null;
+    private readonly storage: DraftStorage | null;
     private readonly aux: string | null;
+    private readonly guest: boolean;
+    private readonly openBeside: () => boolean;
     private readonly endpointId: () => string;
     private readonly saveDelayMs: number;
     private readonly localDelayMs: number;
@@ -254,6 +262,8 @@ export class ProjectClient {
      * replaces, and an edit there is not this client's to save on its machine.
      */
     private opened = false;
+    /* Says no longer that this window has its project. */
+    private letGo: (() => void) | null = null;
     /* What the daemon's file holds at the rev this client is on, which a merge measures against. */
     private base: ProjectContent | null = null;
     private baseRev = 0;
@@ -279,7 +289,7 @@ export class ProjectClient {
         transport: Transport,
         canvases: CanvasesAccess,
         documents: DocumentAccess,
-        panels: PanelsPort,
+        panels: PanelsAccess,
         sink: ProjectSink,
         options: ProjectClientOptions = {}
     ) {
@@ -289,6 +299,8 @@ export class ProjectClient {
         this.sink = sink;
         this.storage = options.storage ?? browserStorage();
         this.aux = options.aux === undefined ? auxWindowId() : options.aux;
+        this.guest = options.guest ?? false;
+        this.openBeside = options.openBeside ?? ((): boolean => false);
         this.endpointId = options.endpointId ?? (() => LOCAL_ENDPOINT_ID);
         this.saveDelayMs = options.saveDelayMs ?? 400;
         this.localDelayMs = options.localDelayMs ?? 1000;
@@ -373,8 +385,9 @@ export class ProjectClient {
         await this.flush();
         this.flushLocal();
         this.opened = false;
+        this.letGo?.();
         this.remote.release();
-        if (current && this.transport.status === 'open' && !this.locallyDrafted) {
+        if (current && this.transport.status === 'open' && !this.locallyDrafted && !this.openBeside()) {
             await fireAndForget('project.release', this.transport.request('project.release', { projectId: current.projectId }));
         }
     }
@@ -383,12 +396,22 @@ export class ProjectClient {
      * Puts this project away. What is on screen is written first, so the daemon counts and ends the
      * sessions of the document as it stands. Whether anything ends is the daemon's call: another
      * client with the same project open keeps it running. Closing is this client's either way, so
-     * the row moves under Recent here even while the machine still has the project in use.
+     * the row moves under Recent here even while the machine still has the project in use. The edits
+     * of an open conflict go with it, since whoever closes asked about those first.
      */
     async closeProject(): Promise<void> {
         this.takeHeldChange();
         this.takeBackUnverified();
-        const current = this.sink.getState().current;
+        const { current, conflict } = this.sink.getState();
+        if (current && conflict) {
+            this.stopSaveTimer();
+            this.sink.setConflict(null);
+            this.setBase(conflict);
+            this.documents.getState().reload(conflict, this.localOfScreen());
+            this.sink.setRev(conflict.rev);
+            this.sink.setDirty(false);
+            this.forgetDraft(current.projectId);
+        }
         if (this.opened) {
             this.documents.getState().purgeTrash();
         }
@@ -406,6 +429,7 @@ export class ProjectClient {
         }
         this.remember(null);
         this.opened = false;
+        this.letGo?.();
         this.base = null;
         this.documents.getState().load(null, null);
         this.panels.load(undefined);
@@ -557,6 +581,7 @@ export class ProjectClient {
 
     /* Lets go of the machine. No more events, and no timer that would write to a daemon the client left. */
     dispose(): void {
+        this.letGo?.();
         this.cancelHeld?.();
         this.cancelHeld = null;
         this.heldChange = null;
@@ -595,7 +620,9 @@ export class ProjectClient {
 
     /* What is open on this endpoint now; the other endpoints keep what they had. */
     private remember(projectId: string | null): void {
-        rememberProject(this.endpointId(), projectId, this.storage);
+        if (!this.guest) {
+            rememberProject(this.endpointId(), projectId, this.storage);
+        }
     }
 
     private async open(payload: { projectId?: string; folder?: string; createFolder?: boolean }): Promise<void> {
@@ -606,8 +633,9 @@ export class ProjectClient {
         this.lostSave = null;
         this.sink.setSwitching(true);
         try {
-            const result = await this.transport.request('project.open', payload);
-            const draft = readProjectDraft(this.storage, this.endpointId(), result.summary.projectId);
+            const [result, open] = await Promise.all([this.transport.request('project.open', payload), openProjects()]);
+            this.holdWindow(result.summary.projectId);
+            const draft = takeProjectDraft(this.storage, this.draftKeeper(), open, this.endpointId(), result.summary.projectId);
             forgetClosedProject(this.endpointId(), result.summary.projectId, this.storage);
             this.setBase(draft?.base ?? result.document);
             this.locallyDrafted = draft !== null;
@@ -642,6 +670,9 @@ export class ProjectClient {
             // The open reply carries the fresh summary, and the full list already loads when the link opens.
             this.sink.patchProject(result.summary);
         } finally {
+            if (!this.opened) {
+                this.letGo?.();
+            }
             this.sink.setSwitching(false);
         }
     }
@@ -828,13 +859,15 @@ export class ProjectClient {
         return { ...this.documents.getState().exportLocal(), panels: this.panels.export() };
     }
 
-    private keepDraft(): void {
+    /* Keeps what could not be saved in this browser, so the next open of the project takes it up again. */
+    keepDraft(): void {
         const { current, rev } = this.sink.getState();
         if (!this.opened || !current || !this.base) {
             return;
         }
         writeProjectDraft(
             this.storage,
+            this.draftKeeper(),
             this.endpointId(),
             current.projectId,
             { version: PROJECT_VERSION, ...this.base, rev: this.baseRev, shared: this.baseShared },
@@ -843,8 +876,20 @@ export class ProjectClient {
         this.locallyDrafted = true;
     }
 
+    private draftKeeper(): DraftKeeper {
+        return this.guest && this.aux !== null ? { guest: this.aux } : 'window';
+    }
+
+    /* A guest elsewhere takes over a draft nobody works on, so a window says which project it has. */
+    private holdWindow(projectId: string): void {
+        this.letGo?.();
+        if (this.draftKeeper() === 'window') {
+            this.letGo = holdWindowProject(endpointKey(this.endpointId(), projectId));
+        }
+    }
+
     private forgetDraft(projectId: string): void {
-        dropProjectDraft(this.storage, this.endpointId(), projectId);
+        dropProjectDraft(this.storage, this.draftKeeper(), this.endpointId(), projectId);
         this.locallyDrafted = false;
     }
 

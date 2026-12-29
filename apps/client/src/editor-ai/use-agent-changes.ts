@@ -9,8 +9,10 @@ import { focusChat } from '@/plan/plan-actions';
 import { useProjectSource } from '@/project/project-source';
 import { useEndpointId } from '@/state/current-endpoint';
 import { chatWrittenTo, hiddenAgents } from '@/state/hidden-agents';
+import { settledPlace } from '@/state/places';
 import { useProject } from '@/state/project';
 import { useSettings } from '@/state/settings';
+import { useProjectStores } from '@/state/workspace';
 import { useGitRoot } from '@/surface/panels/use-git-root';
 import { useTransport } from '@/workspace/context';
 import type { AgentChanges, AgentChangesState } from './agent-changes';
@@ -36,6 +38,7 @@ interface AgentChangesView extends AgentChangesState {
 export function useAgentChanges(editor: Editor | null, path: string, language: string | undefined): AgentChangesView {
     const transport = useTransport();
     const endpointId = useEndpointId();
+    const stores = useProjectStores();
     const projectId = useProject((s) => s.current?.projectId ?? null);
     const mode = useSettings((s) => s.aiAgentChanges);
     const attribution = useSettings((s) => s.aiAttribution);
@@ -62,10 +65,13 @@ export function useAgentChanges(editor: Editor | null, path: string, language: s
             return;
         }
         const mounted = mountAgentChanges(editor, transport, { endpointId, projectId, path }, () => providersNow.current, {
-            offer: offerToChat,
+            offer: (chatId, text) => offerToChat(chatId, text, settledPlace(stores)),
             // After a comment, so the chat whose draft got it comes into view.
-            focusChat: (chatId) => focusChat(chatWrittenTo(chatId, hiddenAgents())),
-            chatExists: (chatId) => writableChats(app.current.chats, hiddenAgents()).some((chat) => chat.id === chatId),
+            focusChat: (chatId) => {
+                const place = settledPlace(stores);
+                focusChat(chatWrittenTo(chatId, hiddenAgents(place)), place);
+            },
+            chatExists: (chatId) => writableChats(app.current.chats, hiddenAgents(settledPlace(stores))).some((chat) => chat.id === chatId),
             language: () => app.current.language,
             folder: () => app.current.folder
         });
@@ -76,7 +82,7 @@ export function useAgentChanges(editor: Editor | null, path: string, language: s
             reviews.set(null);
             holder.set(null);
         };
-    }, [editor, transport, endpointId, projectId, path, holder, reviews]);
+    }, [editor, transport, endpointId, projectId, path, stores, holder, reviews]);
 
     const changes = useSyncExternalStore(holder.subscribe, holder.get);
 

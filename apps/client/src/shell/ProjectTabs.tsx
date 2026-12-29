@@ -3,6 +3,7 @@ import { ContextMenu, Icon, Menu, Tabs, tabDropIndex, Tooltip, useTabDrag } from
 import { ArrowLeft, ArrowRight, Pin, PinOff } from 'lucide-react';
 import { useEffect, useState, type MouseEvent } from 'react';
 import { useTranslation } from 'react-i18next';
+import { useStore } from 'zustand';
 import { WaitingCount } from '@/attention/WaitingCount';
 import { desktop } from '@/desktop/bridge';
 import { SlotMenuItems } from '@/extensions/SlotSurfaces';
@@ -26,7 +27,7 @@ import { canDragTabs, canOpenWindows, endTabDrag, openInNewWindow, startWindowDr
 import { sidebarWaitingCount, useWaitingCount } from '@/state/attention';
 import { LOCAL_ENDPOINT_ID, useEndpoints } from '@/state/endpoints';
 import { endpointKey, splitKey } from '@/state/keys';
-import { useProject } from '@/state/project';
+import { defaultProjectStore } from '@/state/project';
 import { useProjectList, type ProjectRow } from '@/state/project-list';
 import { useServers } from '@/state/server';
 import { useSessions } from '@/state/sessions';
@@ -58,8 +59,8 @@ export function ProjectTabs({ dirty }: { readonly dirty: boolean }) {
     const tabs = useWindowTabs((s) => s.tabs);
     const pins = pinnedOf(tabs);
     const rows = useProjectList((s) => s.projects);
-    const current = useProject((s) => s.current);
-    const currentEndpointId = useProject((state) => state.currentEndpointId);
+    const current = useStore(defaultProjectStore, (s) => s.current);
+    const currentEndpointId = useStore(defaultProjectStore, (state) => state.currentEndpointId);
     const machines = useSidebarMachines(
         true,
         [

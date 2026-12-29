@@ -14,7 +14,7 @@ import { desktop, type BrowserContextAction } from '@/desktop/bridge';
 import { SlotMenuItems } from '@/extensions/SlotSurfaces';
 import { currentEndpointId } from '@/state/current-endpoint';
 import { splitKey } from '@/state/keys';
-import { useProject } from '@/state/project';
+import { placeOfNode } from '@/state/places';
 
 interface MenuTarget {
     webContentsId: number;
@@ -26,10 +26,11 @@ interface MenuTarget {
 }
 
 function addPageTextToChat({ key, url }: MenuTarget, text: string, at: { x: number; y: number }): void {
-    const folder = useProject.getState().current?.folder;
     const page = key === null ? null : splitKey(key);
+    const place = page === null ? null : placeOfNode(page.id);
+    const folder = place?.project.getState().current?.folder;
 
-    if (page === null || page.endpointId !== currentEndpointId() || folder === undefined) {
+    if (page === null || place === null || page.endpointId !== currentEndpointId() || folder === undefined) {
         return;
     }
 
@@ -41,7 +42,8 @@ function addPageTextToChat({ key, url }: MenuTarget, text: string, at: { x: numb
             label: i18next.t('chat:selection.pageLabel', { address }),
             source: sourceOfHost(page.id, folder)
         },
-        at
+        at,
+        place
     );
 }
 

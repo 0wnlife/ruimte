@@ -44,6 +44,7 @@ import { useNodeSecretRequests } from '@/secrets/secrets';
 import { useDesignHidesToolCalls } from '@/state/design-tool-calls';
 import { useNodeLaunchApprovals } from '@/state/launch-approvals';
 import { useNodeMergeProposals } from '@/state/merge-proposals';
+import { placeInFront } from '@/state/places';
 import { useToasts } from '@/state/toasts';
 import { useNodeTunnelProposals } from '@/state/tunnel-proposals';
 import { openFileLink, parseChatFileRef, resolveFileRef, type FileRef } from '@/surface/panels/file-links';
@@ -77,7 +78,7 @@ export const WORKSPACE_CHAT_HOST: ChatHostLayer = {
                 useToasts.getState().show({ kind: 'error', title: i18next.t('panels:file.locationUnavailable') });
                 return;
             }
-            void openFileLink(cwd, ref, scopeId);
+            void openFileLink(cwd, ref, placeInFront(), scopeId);
         }
     },
     useCommitLink,

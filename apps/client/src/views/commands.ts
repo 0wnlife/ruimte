@@ -7,6 +7,7 @@ import { viewDialog } from '@/project/dialogs';
 import { askDeleteView, askViewSettings, newSubheaderView, openSessionInKind, setViewShared, showView, viewAtIndex } from '@/project/views';
 import { currentEndpointId } from '@/state/current-endpoint';
 import { activeViewId } from '@/state/document';
+import { placeInFront } from '@/state/places';
 import { useUi } from '@/state/ui';
 import { VIEW_SHORTCUTS } from '@/surface/canvas/shortcuts';
 import { revealFile } from '@/surface/reveal-file';
@@ -14,31 +15,31 @@ import { transportFor } from '@/transport';
 import { withActiveView } from '@/views/active-view';
 
 function creating(kind: Parameters<typeof createViewAction>[0]): CommandBehavior {
-    return { run: () => void createViewAction(kind), offered: (moment) => moment.inWorkspace };
+    return { run: () => void createViewAction(kind, {}, placeInFront()), offered: (moment) => moment.inWorkspace };
 }
 
 export const VIEW_BEHAVIORS = defineBehaviors({
-    'view-new': { ...creating('canvas'), key: (press) => takeKey(press, () => void createViewAction('canvas')) },
+    'view-new': { ...creating('canvas'), key: (press) => takeKey(press, () => void createViewAction('canvas', {}, placeInFront())) },
     'view-new-drawing': creating('drawing'),
     'view-new-diagram': creating('diagram'),
     'view-new-terminal': creating('terminal'),
     'view-new-separator': creating('separator'),
-    'view-new-subheader': { run: () => void newSubheaderView(), offered: (moment) => moment.inWorkspace },
+    'view-new-subheader': { run: () => void newSubheaderView(placeInFront()), offered: (moment) => moment.inWorkspace },
     'view-new-file': {
         run: () => useUi.getState().openFilePicker({ kind: 'view' }),
         offered: (moment) => moment.inWorkspace && moment.folder !== null
     },
     'view-new-browser': {
-        run: () => viewDialog.set({ kind: 'new-browser' }),
+        run: () => viewDialog.set({ kind: 'new-browser', place: placeInFront() }),
         offered: (moment) => moment.inWorkspace
     },
-    'view-put-on-canvas': { run: withActiveView(({ view }) => placeViewOnCanvasAction(view.id)) },
+    'view-put-on-canvas': { run: withActiveView(({ view }) => placeViewOnCanvasAction(view.id, null, placeInFront())) },
     // The palette's own way to the same thing as Put on Canvas, for a session view only.
     'view-demote': {
         run: () => {
             const id = activeViewId();
             if (id !== null) {
-                placeViewOnCanvasAction(id);
+                placeViewOnCanvasAction(id, null, placeInFront());
             }
         },
         offered: (moment) => {
@@ -56,7 +57,7 @@ export const VIEW_BEHAVIORS = defineBehaviors({
             }
         })
     },
-    'view-share': { run: withActiveView(({ view, shared }) => void setViewShared(view.id, !shared)) },
+    'view-share': { run: withActiveView(({ view, shared }) => void setViewShared(view.id, !shared, placeInFront())) },
     'flag-toggle': {
         run: toggleFlagAction,
         offered: (moment) => moment.inWorkspace && moment.document.activeViewId !== null && { hint: i18next.t('shell:palette.hints.toggleFlag') },
@@ -73,7 +74,7 @@ export const VIEW_BEHAVIORS = defineBehaviors({
         run: () => {
             const id = activeViewId();
             if (id !== null) {
-                askViewSettings(id);
+                askViewSettings(id, placeInFront());
             }
         },
         offered: (moment) => moment.inWorkspace && moment.document.activeViewId !== null
@@ -82,23 +83,23 @@ export const VIEW_BEHAVIORS = defineBehaviors({
         run: () => {
             const id = activeViewId();
             if (id !== null) {
-                askDeleteView(id);
+                askDeleteView(id, placeInFront());
             }
         },
         offered: (moment) => moment.inWorkspace && moment.document.activeViewId !== null
     },
-    'view-duplicate': { run: withActiveView(({ view }) => duplicateViewAction(view.id)) },
+    'view-duplicate': { run: withActiveView(({ view }) => duplicateViewAction(view.id, placeInFront())) },
     'view-open-in-chat': {
         run: withActiveView(({ view, asChat }) => {
             if (asChat !== null) {
-                void openSessionInKind(view.id, 'chat', asChat);
+                void openSessionInKind(view.id, 'chat', asChat, placeInFront());
             }
         })
     },
     'view-open-in-terminal': {
         run: withActiveView(({ view, asTerminal }) => {
             if (asTerminal !== null) {
-                void openSessionInKind(view.id, 'terminal', asTerminal);
+                void openSessionInKind(view.id, 'terminal', asTerminal, placeInFront());
             }
         })
     }
@@ -114,7 +115,7 @@ export const VIEW_KEY_HANDLERS: readonly KeyHandler[] = [
         press.event.preventDefault();
         const view = viewAtIndex(index + 1);
         if (view) {
-            showView(view.id);
+            showView(view.id, {}, placeInFront());
         }
 
         return true;

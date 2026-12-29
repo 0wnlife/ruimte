@@ -34,8 +34,9 @@ import { createCanvasSelectionSlice } from '@/state/canvas-selection-slice';
 import { createCanvasTextsSlice } from '@/state/canvas-texts-slice';
 import { textRect } from '@/state/edge-lines';
 import { editorBindings } from '@/state/editor-bindings';
-import { createEditorRegistry } from '@/state/editors';
-import { useEditorsOf, type EditorHook } from '@/state/workspace-stores';
+import { createEditorRegistry, type EditorRegistry } from '@/state/editors';
+import { guestStores } from '@/state/front';
+import { frontRegistry, type EditorHook, type WorkspaceStores } from '@/state/workspace-stores';
 import type { CanvasPatch } from './canvas-model';
 
 export type { AgentStatus, NodeKind } from '@ruimte/contracts';
@@ -316,7 +317,10 @@ export function createCanvasStore(): StoreApi<CanvasState> {
 /* The blank canvas of the window: what a view that is not a canvas reads, and what a unit test reads. */
 const defaultCanvasStore = createCanvasStore();
 
-export const defaultCanvases = createEditorRegistry(createCanvasStore, defaultCanvasStore);
+/* The editors of the window's own project, and those of the project in front, which is what nearly every reader means. */
+export const windowCanvases = createEditorRegistry(createCanvasStore, defaultCanvasStore);
+
+export const defaultCanvases = frontRegistry(windowCanvases, (stores) => stores.canvases);
 
 /*
  * `focusedCanvas` is the canvas a shortcut, a window menu or a palette row means. Inside a cell it is
@@ -328,16 +332,11 @@ export const {
     focused: focusedCanvas,
     live: liveCanvas,
     subscribe: subscribeCanvases
-} = editorBindings(defaultCanvases);
-
-/* The canvases of these views that are on screen, for what a main canvas shows of all of its canvases together. */
-export function useCanvasesOf(viewIds: readonly string[]): readonly StoreApi<CanvasState>[] {
-    return useEditorsOf(defaultCanvases, viewIds);
-}
+} = editorBindings(defaultCanvases, (stores) => stores.canvases);
 
 /* What the editor of a view on screen holds. An editor made for a cell holds nothing until its view is loaded into it, so before that this is null too. */
-export function loadedCanvas(viewId: string): CanvasState | null {
-    const canvas = liveCanvas(viewId);
+export function loadedCanvas(viewId: string, canvases: EditorRegistry<CanvasState>): CanvasState | null {
+    const canvas = canvases.peek(viewId)?.getState();
 
     return canvas?.viewId === viewId ? canvas : null;
 }
@@ -378,12 +377,23 @@ export const useCanvas = (<U>(selector?: (state: CanvasState) => U): CanvasState
     useStore(quietCameraOf(useCanvasStore()), selector as (state: CanvasState) => U)) as EditorHook<CanvasState>;
 
 /*
- * The editor of the view a node stands on, out of every canvas on screen. What arrives for one node
- * (a title from its CLI, a close, a page's url) is about that node's own view, which in a split is
- * not always the one with the focus.
+ * The editor of the view a node stands on, out of every canvas on screen, those of a guest on a main canvas
+ * included. What arrives for one node (a title from its CLI, a close, a page's url) is about that node's own
+ * view, which in a split is not always the one with the focus. Two projects may hold the same id, so a caller drawn in a
+ * cell gives the stores of that cell, and one that has none hears of the project in front first.
  */
-export function canvasOfNode(nodeId: string): StoreApi<CanvasState> | null {
-    return defaultCanvases.live().find(([, store]) => store.getState().nodes[nodeId] !== undefined)?.[1] ?? null;
+export function canvasOfNode(nodeId: string, place?: Pick<WorkspaceStores, 'canvases'>): StoreApi<CanvasState> | null {
+    const canvasesToAsk = place === undefined ? [defaultCanvases, windowCanvases, ...guestStores().map((stores) => stores.canvases)] : [place.canvases];
+
+    for (const canvases of canvasesToAsk) {
+        const found = canvases.live().find(([, store]) => store.getState().nodes[nodeId] !== undefined);
+
+        if (found !== undefined) {
+            return found[1];
+        }
+    }
+
+    return null;
 }
 
 /*
@@ -391,8 +401,8 @@ export function canvasOfNode(nodeId: string): StoreApi<CanvasState> | null {
  * (a fork) and that arrives with the next `project.changed`. Nothing happens for a canvas not on screen.
  * Answers how to stop waiting, for a caller that learns the node will never come.
  */
-export function revealWhenItLands(viewId: string, nodeId: string, onLanded?: () => void): () => void {
-    const store = defaultCanvases.peek(viewId);
+export function revealWhenItLands(viewId: string, nodeId: string, canvases: EditorRegistry<CanvasState>, onLanded?: () => void): () => void {
+    const store = canvases.peek(viewId);
     if (!store) {
         return () => {};
     }
@@ -417,13 +427,13 @@ export function revealWhenItLands(viewId: string, nodeId: string, onLanded?: () 
  * node placed in free space before then lands in the corner of an editor one frame old. False when the
  * canvas left the screen first.
  */
-export function canvasSettled(viewId: string): Promise<boolean> {
+export function canvasSettled(viewId: string, canvases: EditorRegistry<CanvasState>): Promise<boolean> {
     const settled = (state: CanvasState): boolean => !state.loading && isMeasured(state.viewport) && state.pendingCamera === null;
     return new Promise((resolve) => {
         let seen = false;
         const offs: (() => void)[] = [];
         const check = (): void => {
-            const store = defaultCanvases.peek(viewId);
+            const store = canvases.peek(viewId);
             seen ||= store !== null;
             const done = store !== null && settled(store.getState());
             if (done || (seen && store === null)) {
@@ -433,7 +443,7 @@ export function canvasSettled(viewId: string): Promise<boolean> {
                 resolve(done);
             }
         };
-        offs.push(defaultCanvases.subscribe(check), defaultCanvases.subscribeShape(check));
+        offs.push(canvases.subscribe(check), canvases.subscribeShape(check));
         check();
     });
 }

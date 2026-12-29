@@ -1,6 +1,6 @@
 import type { StoreApi } from 'zustand';
 import type { EditorRegistry } from '@/state/editors';
-import { editorHook, focusedEditor, useEditorStoreOf, type EditorHook } from '@/state/workspace-stores';
+import { editorHook, focusedEditor, useEditorStoreOf, type EditorHook, type WorkspaceStores } from '@/state/workspace-stores';
 
 /* The five ways into a registry of editors. A canvas, a drawing and a diagram each offer all five. */
 interface EditorBindings<T> {
@@ -15,10 +15,11 @@ interface EditorBindings<T> {
     subscribe(listener: (viewId: string, state: T, previous: T) => void): () => void;
 }
 
-export function editorBindings<T>(registry: EditorRegistry<T>): EditorBindings<T> {
+/* `registry` holds the editors of the project in front, and `pick` finds the same kind in the project a component is drawn for. */
+export function editorBindings<T>(registry: EditorRegistry<T>, pick: (stores: WorkspaceStores) => EditorRegistry<T>): EditorBindings<T> {
     return {
-        use: editorHook(registry),
-        useStore: () => useEditorStoreOf(registry),
+        use: editorHook(registry, pick),
+        useStore: () => useEditorStoreOf(registry, pick),
         focused: () => focusedEditor(registry),
         live: (viewId) => registry.peek(viewId)?.getState() ?? null,
         subscribe: (listener) => registry.subscribe(listener)

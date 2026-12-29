@@ -3,6 +3,7 @@ import { PROJECT_SEARCH_KINDS, type ProjectSearchHit, type ProjectSearchKind, ty
 import { useEffect, useRef, useState } from 'react';
 import { perform } from '@/action-port/perform';
 import { currentEndpointId } from '@/state/current-endpoint';
+import { placeInFront } from '@/state/places';
 import { fireAndForget } from '@/transport-api/transport';
 import { machineFor } from '@/workspace/connections';
 
@@ -71,11 +72,12 @@ export function useProjectSearch(projectId: string | null, query: string): Proje
                 setAnswers((current) => ({ ...current, [kind]: { ...answer, projectId, query: trimmed } }));
             }
         };
+        const place = placeInFront();
         const timer = window.setTimeout(() => {
             started = true;
 
             for (const kind of PROJECT_SEARCH_KINDS) {
-                perform('project.search', { query: trimmed, kind, searchId })
+                perform('project.search', { query: trimmed, kind, searchId }, { place })
                     .then(({ hits, truncated, failed }) => settle(kind, { hits, truncated, failed, failure: null }))
                     .catch((e: unknown) => settle(kind, { hits: [], truncated: false, failed: [], failure: messageOf(e) }));
             }

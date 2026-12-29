@@ -2,10 +2,14 @@ import type { ActionRegistry } from '@ruimte/actions';
 import i18next from 'i18next';
 import { createListeners } from '@/listeners';
 import { useToasts } from '@/state/toasts';
+import type { WorkspaceStores } from '@/state/workspace-stores';
 
-type ImportRegistry = () => Promise<ActionRegistry<void>>;
+/* The registry of one project on this page. An action so writes in the project it began in, whichever is in front by the time it ends. */
+export type ClientActions = (place: WorkspaceStores) => ActionRegistry<void>;
 
-let loaded: ActionRegistry<void> | null = null;
+type ImportRegistry = () => Promise<ClientActions>;
+
+let loaded: ClientActions | null = null;
 let importer: ImportRegistry | null = null;
 const failures = createListeners();
 
@@ -31,18 +35,25 @@ export async function loadClientActionsWithWorkspace(): Promise<void> {
 }
 
 /* A registry built up front, as the tests do, never goes through a load. */
-export function registerClientActionRegistry(registry: ActionRegistry<void>): ActionRegistry<void> {
-    loaded = registry;
+export function registerClientActionRegistry(build: ClientActions): ClientActions {
+    const made = new WeakMap<WorkspaceStores, ActionRegistry<void>>();
+    const registryOf: ClientActions = (place) => {
+        const actions = made.get(place) ?? build(place);
+        made.set(place, actions);
 
-    return registry;
+        return actions;
+    };
+    loaded = registryOf;
+
+    return registryOf;
 }
 
-export function loadedClientActionRegistry(): ActionRegistry<void> | null {
+export function loadedClientActionRegistry(): ClientActions | null {
     return loaded;
 }
 
 /* This load always comes from an action, even when a separate workspace prefetch is in flight. */
-export async function loadClientActionRegistry(importRegistry: ImportRegistry | null = importer): Promise<ActionRegistry<void>> {
+export async function loadClientActionRegistry(importRegistry: ImportRegistry | null = importer): Promise<ClientActions> {
     if (importRegistry === null) {
         throw new Error('No action registry is installed: run installClientHooks (wiring/client-hooks.ts) before the first action.');
     }

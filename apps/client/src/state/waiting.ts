@@ -3,11 +3,13 @@ import { chatWaitAsk, sessionStatus, terminalWaitAsk, type WaitAsk } from '@ruim
 import { create } from 'zustand';
 import { groupAttention, useAttention } from '@/state/attention';
 import { endpointKey, endpointOfNode } from '@/state/keys';
+import { followPlaces, projectIdIn, placesOnPage } from '@/state/places';
 import { useProject } from '@/state/project';
 import { useSessions, type SessionsByKey, type StatusOf } from '@/state/sessions';
 import { useSnoozes } from '@/state/snooze';
 import { useTasks } from '@/state/tasks';
-import { projectNodes, subscribeViewNodes } from '@/state/view-nodes';
+import { projectNodesOf, subscribeViewNodes } from '@/state/view-nodes';
+import type { WorkspaceStores } from '@/state/workspace-stores';
 import { currentEndpointId } from './current-endpoint';
 import { waitDate } from './waiting-date';
 
@@ -52,13 +54,13 @@ function updateWaitingSince(): void {
     const before = useWaitingSince.getState().byKey;
     const background = new Map([...backgroundWaitingSince.values()].flatMap((dates) => [...dates]));
     const endpointId = currentEndpointId();
-    // A tab's reader can leave before its new live session list arrives; the current document keeps that observed date through the handoff.
+    // A tab's reader can leave before its new live session list arrives; a document on this page keeps that observed date through the handoff.
     const retained = new Set(
-        useProject.getState().current === null
-            ? []
-            : projectNodes()
-                  .filter((node) => node.kind === 'terminal')
-                  .map((node) => endpointKey(endpointOfNode(node, endpointId), node.id))
+        placesOnPage()
+            .filter((place) => projectIdIn(place) !== null)
+            .flatMap(projectNodesOf)
+            .filter((node) => node.kind === 'terminal')
+            .map((node) => endpointKey(endpointOfNode(node, endpointId), node.id))
     );
     const next = nextWaitingSince(useSessions.getState().byKey, before, background, retained);
 
@@ -83,7 +85,7 @@ export function startWaitingSinceWatch(): () => void {
     updateWaitingSince();
     const stops = [
         useSessions.subscribe(updateWaitingSince),
-        subscribeViewNodes(updateWaitingSince),
+        followPlaces((stores) => subscribeViewNodes(updateWaitingSince, stores), updateWaitingSince),
         useProject.subscribe((state, before) => {
             if (state.currentEndpointId !== before.currentEndpointId || state.current?.projectId !== before.current?.projectId) {
                 updateWaitingSince();
@@ -187,8 +189,8 @@ export function oldestWaitingFirst(
 }
 
 /* What waits on a person in the open project now, oldest first. A snoozed node waits too, but was put aside, so it is left out as every count leaves it out. */
-export function projectWaiting(cards: ReadonlyMap<string, number>): Waiting[] {
-    const nodes = projectNodes();
+export function projectWaiting(cards: ReadonlyMap<string, number>, place: WorkspaceStores): Waiting[] {
+    const nodes = projectNodesOf(place);
     const endpointId = currentEndpointId();
     const sessions = useSessions.getState().byKey;
     const chats = useChats.getState().statusByKey;

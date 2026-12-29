@@ -7,6 +7,7 @@ import { HostOverlays } from '@/extensions/host/host-dialogs';
 import { baseContext } from '@/extensions/slots';
 import { useContributions } from '@/state/extension-registry';
 import { useToasts } from '@/state/toasts';
+import { defaultWorkspaceStores } from '@/state/workspace';
 import { clickOn, mount, until, type Mounted } from '../../testing/dom';
 import { buttonWithText } from '../../testing/dom-helpers';
 import { loadPoc } from '../../testing/poc';
@@ -55,12 +56,12 @@ describe('poc-workspace', () => {
         const kind = 'extension:poc.workspace/workspace';
         const entry = () => useContributions.getState().panels.find((each) => each.kind === kind);
 
-        await runAction(action('badge'), baseContext(), 'test');
+        await runAction(action('badge'), baseContext(defaultWorkspaceStores), 'test');
 
         expect(entry()?.label()).toBe('POC workspace (3)');
         expect(entry()?.badge?.()).toBe('3');
 
-        await runAction(action('open-panel'), baseContext(), 'commandPalette');
+        await runAction(action('open-panel'), baseContext(defaultWorkspaceStores), 'commandPalette');
         // Loaded ahead, so the lazy panel resolves from the module cache: reading and compiling the file is
         // disk work, which no count of event-loop turns bounds on a busy machine.
         await import('../../../../extensions/poc/workspace/client/WorkspacePanel');
@@ -76,7 +77,7 @@ describe('poc-workspace', () => {
         mounted = mount();
         await mounted.render(<HostOverlays />);
 
-        const { pending } = await act(async () => ({ pending: runAction(action('overlay'), baseContext(), 'test') }));
+        const { pending } = await act(async () => ({ pending: runAction(action('overlay'), baseContext(defaultWorkspaceStores), 'test') }));
 
         await until(() => document.body.textContent?.includes('Which one?') ?? false);
 

@@ -40,6 +40,10 @@ async function open(start: MainCanvas[] = []): Promise<void> {
     canvas = await openCanvasPage(machine, VIEWS, (host) => host.querySelector('[data-split-cell][data-view-id="shop"]') !== null);
 }
 
+function own(viewId: string): { projectId: string; viewId: string } {
+    return { projectId: FAKE_PROJECT.projectId, viewId };
+}
+
 function onMainCanvas(): string[] {
     const plane = canvas.page.host.querySelector('[data-main-canvas-ground]')?.parentElement;
 
@@ -417,19 +421,6 @@ test('Undo of a main canvas that was not on screen leaves the grid where it is',
     expect(canvas.page.host.querySelector('[data-main-canvas-ground]')).toBeNull();
 });
 
-test('a canvas is not offered a main canvas of another project', async () => {
-    const members = ['one', 'two'].map((viewId, index) => ({ projectId: 'project-other', viewId, x: index * 1000, y: 0 }));
-    await open([{ id: 'other', rev: 1, name: 'Elsewhere', members }]);
-    await until(() => mainCanvasRow() !== null);
-
-    await dropOnMiddle(row('docs'), mainCanvasRow()!);
-    await openContextMenu(row('shop'));
-    await openSubmenu('Combine with');
-
-    expect(menuItem('Elsewhere')).toBeNull();
-    expect(membersKept()).toEqual([['one', 'two']]);
-});
-
 test('a lock of the canvas with the focus holds for the wheel over the main canvas', async () => {
     await openBoth();
     await press(nodeOf('api'));
@@ -467,7 +458,7 @@ test('two canvases combined with one before the machine answered stand on one ma
     await open();
 
     await act(async () => {
-        await Promise.all([combineCanvases('shop', 'api'), combineCanvases('shop', 'docs')]);
+        await Promise.all([combineCanvases(own('shop'), own('api')), combineCanvases(own('shop'), own('docs'))]);
     });
 
     expect(membersKept()).toEqual([['shop', 'api', 'docs']]);
@@ -485,7 +476,7 @@ test('a canvas keeps clear of the ones on the main canvas when another project i
     );
 
     await act(async () => {
-        const joined = joinMainCanvas('both', 'docs');
+        const joined = joinMainCanvas('both', own('docs'));
         useProject.setState({ current: { ...useProject.getState().current!, projectId: 'project-next' } });
         await joined;
     });
@@ -539,8 +530,8 @@ describe('a view made for the canvas in reach', () => {
     /* `meanwhile` runs between making the view and placing it. */
     async function place(meanwhile: () => void = () => undefined): Promise<void> {
         await act(async () => {
-            await createOnCanvas(async () => {
-                const id = await createViewAction('device', { device: deviceReferenceOf(FAKE_SIMULATOR) });
+            await createOnCanvas(async (stores) => {
+                const id = await createViewAction('device', { device: deviceReferenceOf(FAKE_SIMULATOR) }, stores);
                 meanwhile();
 
                 return id;

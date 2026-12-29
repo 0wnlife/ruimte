@@ -20,11 +20,14 @@
         "held_one": "Still open on another device, so nothing stops. It closes only here.",
         "held_other": "Still open on {{count}} other devices, so nothing stops. It closes only here."
     },
+    "openElsewhere": "“{{project}}” is open in another window. Open this there.",
     "showView": {
         "someone": "An agent",
         "alreadyThere": "{{agent}} pointed at {{view}}, already in view",
         "follow": "{{agent}} showed {{view}} where you were working",
         "go": "{{agent}} asked you to look at {{view}}",
+        "guest": "{{agent}} in {{project}} asked you to look at {{view}}",
+        "guestAlreadyThere": "{{agent}} in {{project}} pointed at {{view}}, already in view",
         "newTab": "Opened {{view}} as a tab"
     },
     "showProject": {

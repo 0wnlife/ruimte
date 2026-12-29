@@ -11,9 +11,11 @@ import {
     type ProjectView
 } from '@ruimte/contracts';
 import { useRef, useSyncExternalStore } from 'react';
-import { defaultCanvases, loadedCanvas, subscribeCanvases, type CanvasNode } from '@/state/canvas';
+import { defaultCanvases, loadedCanvas, type CanvasNode } from '@/state/canvas';
 import { useDocument } from '@/state/document';
 import type { StatusOf } from '@/state/sessions';
+import { useProjectStores } from '@/state/workspace';
+import type { WorkspaceStores } from '@/state/workspace-stores';
 
 /* A reader of a view's nodes, handed to a pure helper so a test can pass its own. Empty for a view that is no canvas. */
 export type NodesOfView<Node = ProjectNode> = (view: ProjectView) => readonly Node[];
@@ -39,11 +41,26 @@ function listOf(order: readonly string[], nodes: Record<string, CanvasNode>): re
  * document reads it directly (`view-nodes.test.ts` keeps that list).
  */
 export function nodesOfView(view: ProjectView): readonly CanvasNode[] {
+    return nodesIn(view, defaultCanvases);
+}
+
+/* `nodesOfView` for a view of one project, out of the editors of that project. */
+function nodesIn(view: ProjectView, canvases: WorkspaceStores['canvases']): readonly CanvasNode[] {
     if (!isCanvasView(view)) {
         return NO_NODES;
     }
-    const canvas = loadedCanvas(view.id);
+    const canvas = loadedCanvas(view.id, canvases);
     return canvas === null ? view.nodes : listOf(canvas.order, canvas.nodes);
+}
+
+/* The reader for a project that is not always the one in front. */
+export function nodesOfViewIn({ canvases }: Pick<WorkspaceStores, 'canvases'>): NodesOfView<CanvasNode> {
+    return (view) => nodesIn(view, canvases);
+}
+
+/* The nodes of a view as `exportViews` wrote it, which already holds what its editor has, whichever project is in front. */
+export function exportedNodesOf(view: ProjectView): readonly CanvasNode[] {
+    return isCanvasView(view) ? view.nodes : NO_NODES;
 }
 
 /* A node as the whole project sees it: enough to have a status and a name, never a place. */
@@ -52,14 +69,14 @@ export interface ProjectNodeRef extends StatusOf {
 }
 
 /* What a view holds in the words the status needs: a standalone view is one node under its own id. */
-export function nodeRefsOfView(view: ProjectView): readonly ProjectNodeRef[] {
+export function nodeRefsOfView(view: ProjectView, nodesOf: NodesOfView<CanvasNode>): readonly ProjectNodeRef[] {
     if (isDesignView(view)) {
         return viewChats(view).map((chat) => ({ id: chat.id, kind: 'chat', title: chat.name }));
     }
     if (isSessionView(view)) {
         return [{ id: view.id, kind: sessionKindOfView(view), title: view.name }];
     }
-    return nodeRefsOf(nodesOfView(view));
+    return nodeRefsOf(nodesOf(view));
 }
 
 /* Every node a compact row of the sidebar stands for: the ones it holds, and its own when the view is one node. */
@@ -83,15 +100,20 @@ export function nodeRefsOf(nodes: readonly ProjectNode[]): readonly ProjectNodeR
  * out: they are that machine's to show, and nothing here could open a view for them.
  */
 export function projectNodes(): ProjectNodeRef[] {
-    return projectNodesIn(useDocument.getState().views);
+    return projectNodesIn(useDocument.getState().views, nodesOfView);
+}
+
+/* `projectNodes` of one project. */
+export function projectNodesOf(stores: Pick<WorkspaceStores, 'document' | 'canvases'>): ProjectNodeRef[] {
+    return projectNodesIn(stores.document.getState().views, nodesOfViewIn(stores));
 }
 
 export function useProjectNodes(): readonly ProjectNodeRef[] {
     return useViewNodes(projectNodesIn, sameNodeRefs);
 }
 
-function projectNodesIn(views: readonly ProjectView[]): ProjectNodeRef[] {
-    return views.filter((view) => !isHiddenCanvasView(view)).flatMap(nodeRefsOfView);
+export function projectNodesIn(views: readonly ProjectView[], nodesOf: NodesOfView<CanvasNode>): ProjectNodeRef[] {
+    return views.filter((view) => !isHiddenCanvasView(view)).flatMap((view) => nodeRefsOfView(view, nodesOf));
 }
 
 function sameNodeRef(before: ProjectNodeRef, next: ProjectNodeRef | undefined): boolean {
@@ -110,19 +132,20 @@ function sameNodeRefs(before: readonly ProjectNodeRef[], next: readonly ProjectN
     return before.length === next.length && before.every((ref, i) => sameNodeRef(ref, next[i]));
 }
 
-export function subscribeViewNodes(listener: () => void): () => void {
-    const offDocument = useDocument.subscribe((state, previous) => {
+/* The nodes of one project, or with `storesInFront` of whichever is in front. */
+export function subscribeViewNodes(listener: () => void, { document, canvases }: Pick<WorkspaceStores, 'document' | 'canvases'>): () => void {
+    const offDocument = document.subscribe((state, previous) => {
         if (state.views !== previous.views) {
             listener();
         }
     });
     // A pan or a selection changes no node, and a canvas hears one on every frame.
-    const offCanvases = subscribeCanvases((_viewId, state, previous) => {
+    const offCanvases = canvases.subscribe((_viewId, state, previous) => {
         if (state.nodes !== previous.nodes || state.order !== previous.order || state.viewId !== previous.viewId) {
             listener();
         }
     });
-    const offShape = defaultCanvases.subscribeShape(listener);
+    const offShape = canvases.subscribeShape(listener);
     return () => {
         offDocument();
         offCanvases();
@@ -140,14 +163,16 @@ export function useViewNodes<T>(
     select: (views: readonly ProjectView[], nodesOf: NodesOfView<CanvasNode>) => T,
     equal: (before: T, next: T) => boolean = Object.is
 ): T {
+    const stores = useProjectStores();
+    const nodesOf = nodesOfViewIn(stores);
     const last = useRef<{ value: T } | null>(null);
     const snapshot = (): T => {
-        const next = select(useDocument.getState().views, nodesOfView);
+        const next = select(stores.document.getState().views, nodesOf);
         if (last.current !== null && equal(last.current.value, next)) {
             return last.current.value;
         }
         last.current = { value: next };
         return next;
     };
-    return useSyncExternalStore(subscribeViewNodes, snapshot);
+    return useSyncExternalStore((listener) => subscribeViewNodes(listener, stores), snapshot);
 }

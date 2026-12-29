@@ -4,8 +4,9 @@ import { create } from 'zustand';
 import { ignoreRefusal, perform } from '@/action-port/perform';
 import { basenameOf } from '@/paths/file-path';
 import { currentEndpointId } from '@/state/current-endpoint';
-import { useProject } from '@/state/project';
+import { placeOf } from '@/state/places';
 import { useToasts } from '@/state/toasts';
+import type { WorkspaceStores } from '@/state/workspace-stores';
 import { machineAnswers } from '@/transport/features';
 import { machineTransport } from '@/transport/index';
 
@@ -391,6 +392,8 @@ interface FileChoice {
     matches: string[];
     ref: FileRef;
     endpointId: string;
+    /* The project the reference was followed in, which may not be in front any more once a person chose. */
+    place: WorkspaceStores;
 }
 
 export const useFileChoice = create<{ choice: FileChoice | null }>(() => ({ choice: null }));
@@ -399,12 +402,12 @@ export const useFileChoice = create<{ choice: FileChoice | null }>(() => ({ choi
  * Where the machine finds what the link names. Null when it cannot tell (an older machine, a failed
  * ask), and the link opens where it points, as it always did.
  */
-async function located(cwd: string | null, ref: FileRef, path: string, endpointId: string): Promise<string[] | null> {
+async function located(cwd: string | null, ref: FileRef, path: string, endpointId: string, { project }: WorkspaceStores): Promise<string[] | null> {
     const transport = machineTransport(endpointId);
     if (!machineAnswers(transport.connection, 'fs.locate')) {
         return null;
     }
-    const { current, currentEndpointId } = useProject.getState();
+    const { current, currentEndpointId } = project.getState();
     const folder = currentEndpointId === endpointId ? (current?.folder ?? null) : null;
     try {
         const { matches } = await transport.request('fs.locate', {
@@ -420,12 +423,12 @@ async function located(cwd: string | null, ref: FileRef, path: string, endpointI
 }
 
 /* A file opens as a tab in the preview, a folder is brought into view in the files panel, which is the only one of the two that can draw a directory. */
-export async function openLocatedFile(path: string, ref: FileRef, endpointId: string): Promise<void> {
+export async function openLocatedFile(path: string, ref: FileRef, endpointId: string, place: WorkspaceStores): Promise<void> {
     if (ref.directory) {
-        await perform('file.reveal', { path }).catch(ignoreRefusal);
+        await perform('file.reveal', { path }, { place }).catch(ignoreRefusal);
         return;
     }
-    await perform('file.preview', { path, line: ref.line, column: ref.column, endLine: ref.endLine, endpointId }).catch(ignoreRefusal);
+    await perform('file.preview', { path, line: ref.line, column: ref.column, endLine: ref.endLine, endpointId }, { place }).catch(ignoreRefusal);
 }
 
 /*
@@ -433,7 +436,12 @@ export async function openLocatedFile(path: string, ref: FileRef, endpointId: st
  * every path of every message would cost a request and a message of yesterday may name a file gone
  * since. One place opens, more ask a person, none says so.
  */
-export async function openFileLink(cwd: string | null, ref: FileRef, endpointId = ref.endpointId ?? currentEndpointId()): Promise<void> {
+export async function openFileLink(
+    cwd: string | null,
+    ref: FileRef,
+    place: WorkspaceStores,
+    endpointId = ref.endpointId ?? currentEndpointId()
+): Promise<void> {
     if (endpointId !== currentEndpointId()) {
         useToasts.getState().show({ kind: 'error', title: i18next.t('panels:file.wrongMachine') });
         return;
@@ -442,14 +450,23 @@ export async function openFileLink(cwd: string | null, ref: FileRef, endpointId 
     if (path === null) {
         return;
     }
-    const matches = await located(cwd, ref, path, endpointId);
+    const matches = await located(cwd, ref, path, endpointId, place);
     if (matches === null) {
-        await openLocatedFile(path, ref, endpointId);
+        await openLocatedFile(path, ref, endpointId, place);
     } else if (matches.length === 0) {
         useToasts.getState().show({ kind: 'error', title: i18next.t('panels:file.notFound', { path: ref.path }) });
     } else if (matches.length === 1) {
-        await openLocatedFile(matches[0]!, ref, endpointId);
+        await openLocatedFile(matches[0]!, ref, endpointId, place);
     } else {
-        useFileChoice.setState({ choice: { matches, ref, endpointId } });
+        useFileChoice.setState({ choice: { matches, ref, endpointId, place } });
+    }
+}
+
+/* A file a language server of a project points at, for as long as that project is on this page. */
+export function openProjectFile(projectId: string, root: string, path: string, line: number): void {
+    const place = placeOf(projectId);
+
+    if (place !== null) {
+        void openFileLink(root, { path, line, directory: false }, place);
     }
 }

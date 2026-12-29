@@ -12,6 +12,7 @@ import { pool } from '@/transport/index';
 import { startViewWindows } from '@/view-windows/start';
 import { stopVoice } from '@/voice/controller';
 import { watchEveryMachine } from '@/workspace/connections';
+import { startGuests } from '@/workspace/guests';
 
 export function installWorkspaceEffects(): void {
     workspaceEffects.add(
@@ -32,6 +33,7 @@ export function installWorkspaceEffects(): void {
         },
         // After the windows, which say where a canvas stands.
         { id: 'main-canvas', mounted: () => startMainCanvas() },
+        { id: 'main-canvas-projects', mounted: () => startGuests() },
         // Only a chat in a workspace offers Ruimte's skills, so the start screen's chunk does without them.
         {
             id: 'host-skills',

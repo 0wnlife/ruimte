@@ -13,14 +13,16 @@ import { showViewOnceThere } from '@/project/show-view-once';
 import { LOCAL_ENDPOINT_ID, useEndpoints } from '@/state/endpoints';
 import { endpointKey } from '@/state/keys';
 import { hasLocalMachine, isRealMachine } from '@/state/local-machine';
-import { useProject } from '@/state/project';
+import { workInProject } from '@/state/places';
+import { defaultProjectStore } from '@/state/project';
 import { useProjectList } from '@/state/project-list';
 import { browserStorage, type KeyValueStorage } from '@/state/stored-json';
 import { textDrafts } from '@/state/text-drafts';
 import { auxWindowId, pageWindowTarget, type WindowTarget } from '@/state/window-target';
+import { defaultWorkspaceStores } from '@/state/workspace';
 import { transportFor } from '@/transport';
 import { fireAndForget, orNull } from '@/transport-api/transport';
-import { enterWorkspace, leaveWorkspace, machineFor, showStart, workspaceIsLive, type OpenRequest } from '@/workspace/connections';
+import { guestProjects, enterWorkspace, leaveWorkspace, machineFor, showStart, workspaceIsLive, type OpenRequest } from '@/workspace/connections';
 import { ensureMachine } from '@/workspace/reach';
 import { useWindow, windowWorkspace } from '@/workspace/window';
 
@@ -49,7 +51,7 @@ export interface SwitchDeps {
 const REAL_DEPS: SwitchDeps = {
     ensure: ensureMachine,
     current: () => {
-        const { current, currentEndpointId } = useProject.getState();
+        const { current, currentEndpointId } = defaultProjectStore.getState();
         return windowWorkspace() && current && currentEndpointId ? { endpointId: currentEndpointId, projectId: current.projectId } : null;
     },
     live: workspaceIsLive,
@@ -177,6 +179,10 @@ async function begin(plan: SwitchPlan): Promise<SwitchOutcome> {
     if (!stays && !(await confirmLeavingConflict())) {
         return 'cancelled';
     }
+    // A canvas of another project may have the focus on the main canvas, and picking this project is going back to it.
+    if (stays) {
+        workInProject(defaultWorkspaceStores);
+    }
     return projectSwitch.start(targetOf(plan), () => switchRun(plan));
 }
 
@@ -211,7 +217,7 @@ export async function closeProject(): Promise<void> {
 }
 
 export function isOpenHere(endpointId: string, projectId: string): boolean {
-    const { current, currentEndpointId } = useProject.getState();
+    const { current, currentEndpointId } = defaultProjectStore.getState();
     return windowWorkspace() !== null && current?.projectId === projectId && currentEndpointId === endpointId;
 }
 
@@ -264,6 +270,8 @@ export async function deleteProject(endpointId: string, projectId: string, remov
     // Deleting takes the unsaved edits of an open conflict with it, which the person already agreed to.
     if (isOpenHere(endpointId, projectId)) {
         await closeProject();
+    } else if (guestProjects().has(endpointId, projectId) && !(await guestProjects().close(projectId))) {
+        throw new Error(i18next.t('project:error.projectNotSaved'));
     }
     const machine = machineFor(endpointId);
     if (!machine) {

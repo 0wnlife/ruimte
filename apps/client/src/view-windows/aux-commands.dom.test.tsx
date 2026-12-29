@@ -9,6 +9,7 @@ import { showChatIn } from '@/project/new-chat';
 import { useDocument } from '@/state/document';
 import { currentProjectKey } from '@/state/project';
 import { setAuxWindowId } from '@/state/window-target';
+import { defaultWorkspaceStores } from '@/state/workspace';
 import { usePendingViews } from '@/view-windows/pending-views';
 import { useVoice } from '@/voice/state';
 import { MOD, clickOn, mount, pressKey, until, type Mounted } from '../../testing/dom';
@@ -112,7 +113,7 @@ describe('a command about a view, given in an auxiliary window', () => {
         await runFromMenu('view-duplicate', () => useDocument.getState().views.length === 4);
         await runFromMenu('view-settings', () => viewDialog.get() !== null);
 
-        expect(viewDialog.get()).toEqual({ kind: 'settings', viewId: 'other' });
+        expect(viewDialog.get()).toEqual({ place: defaultWorkspaceStores, kind: 'settings', viewId: 'other' });
         expect(relayed).toEqual([]);
 
         await act(async () => viewDialog.set(null));

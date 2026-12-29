@@ -4,6 +4,7 @@ import { splitAction } from '@/action-port/person-actions';
 import { cellCount } from '@/layout/split';
 import { viewDialog } from '@/project/dialogs';
 import { useDocument } from '@/state/document';
+import { defaultWorkspaceStores } from '@/state/workspace';
 import { MOD, mount, pressKey, until, type Mounted } from '../../testing/dom';
 import { FakeMachine } from '../../testing/fake-machine';
 import { openFakeWorkspace, type FakeWorkspace } from '../../testing/fake-workspace';
@@ -42,7 +43,7 @@ describe('the close key', () => {
     });
 
     test('closes nothing behind an open dialog', async () => {
-        await act(async () => viewDialog.set({ kind: 'settings', viewId: 'one' }));
+        await act(async () => viewDialog.set({ place: defaultWorkspaceStores, kind: 'settings', viewId: 'one' }));
         await until(() => document.querySelector('[role="dialog"] button') !== null);
         await pressKey(document.querySelector('[role="dialog"] button')!, 'w', MOD);
         expect(cells()).toBe(2);

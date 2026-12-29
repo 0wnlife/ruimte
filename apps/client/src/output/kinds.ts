@@ -2,8 +2,8 @@ import { chatNameOf, type KnownArtifactKind, type ProjectView } from '@ruimte/co
 import { AppWindow, Box, FileText, Image, Sheet, Video, type LucideIcon } from 'lucide-react';
 import { drawnKind } from '@/output/artifact-list';
 import { revealNode, showView } from '@/project/views';
-import { useDocument } from '@/state/document';
-import { nodesOfView } from '@/state/view-nodes';
+import { placeOfNode } from '@/state/places';
+import { useViewNodes, type NodesOfView } from '@/state/view-nodes';
 
 const KIND_ICONS: Record<KnownArtifactKind, LucideIcon> = {
     report: FileText,
@@ -18,12 +18,12 @@ export function kindIcon(kind: string): LucideIcon {
     return KIND_ICONS[drawnKind(kind)];
 }
 
-function chatNameIn(views: readonly ProjectView[], chatId: string): string | null {
+function chatNameIn(views: readonly ProjectView[], nodesOf: NodesOfView, chatId: string): string | null {
     for (const view of views) {
         if (view.id === chatId) {
             return view.name ?? '';
         }
-        const node = nodesOfView(view).find((candidate) => candidate.id === chatId);
+        const node = nodesOf(view).find((candidate) => candidate.id === chatId);
         if (node !== undefined) {
             return node.title;
         }
@@ -33,13 +33,14 @@ function chatNameIn(views: readonly ProjectView[], chatId: string): string | nul
 }
 
 export function useChatName(chatId: string | undefined): string | null {
-    return useDocument((s) => (chatId === undefined ? null : chatNameIn(s.views, chatId)));
+    return useViewNodes((views, nodesOf) => (chatId === undefined ? null : chatNameIn(views, nodesOf, chatId)));
 }
 
 export function showChat(chatId: string): void {
-    if (useDocument.getState().views.some((view) => view.id === chatId)) {
-        showView(chatId);
+    const place = placeOfNode(chatId);
+    if (place.document.getState().views.some((view) => view.id === chatId)) {
+        showView(chatId, {}, place);
         return;
     }
-    revealNode(chatId);
+    revealNode(chatId, place);
 }

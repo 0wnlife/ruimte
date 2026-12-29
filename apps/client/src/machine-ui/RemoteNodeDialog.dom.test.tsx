@@ -10,8 +10,10 @@ import { linkPeer } from '@/pulsar/peer-link';
 import { defaultCanvases } from '@/state/canvas';
 import { useDocument } from '@/state/document';
 import { LOCAL_ENDPOINT_ID, useEndpoints } from '@/state/endpoints';
+import { bringToFront } from '@/state/front';
+import { defaultWorkspaceStores } from '@/state/workspace';
 import { setMachineProviders } from '@/transport/machine-providers';
-import { remoteMirror } from '@/workspace/connections';
+import { remoteMirrorOf } from '@/workspace/connections';
 import { openContextMenu } from '../../testing/canvas-page';
 import { clickOn, mount, openSubmenu, until, type Mounted } from '../../testing/dom';
 import { dialog, dialogButton, menuItem } from '../../testing/dom-helpers';
@@ -21,7 +23,8 @@ import { connectFakeMachine, FakeMachine } from '../../testing/fake-machine';
 import { fakeProvider } from '../../testing/fake-provider';
 import { openFakeWorkspace, type FakeWorkspace } from '../../testing/fake-workspace';
 import { CLAUDE } from '../../testing/fork-page';
-import { gitIdentity, projectSummary } from '../../testing/project-fixtures';
+import { GUEST_PROJECT, showGuest } from '../../testing/guest-page';
+import { canvasOf, gitIdentity, projectDocument, projectSummary } from '../../testing/project-fixtures';
 
 const REMOTE = 'machine-b';
 const REQUEST_TYPES = Object.keys(REQUEST_SCHEMAS) as RequestType[];
@@ -201,6 +204,36 @@ describe('a new node on another machine', () => {
         await until(() => dialog() === null);
     });
 
+    test('the node lands in the project the dialog was opened for, though another one is in front by the answer', async () => {
+        const answered = Promise.withResolvers<void>();
+        there.answer('peer.bind', async (payload) => {
+            order.push('peer.bind');
+            await answered.promise;
+            return { ...payload, projectName: 'ruimte', ceiling: 'supervised' as const, createdAt: 1 };
+        });
+        here.answer('project.open', () => ({
+            summary: GUEST_PROJECT,
+            document: { ...projectDocument([canvasOf('main')]), name: GUEST_PROJECT.name },
+            local: { activeViewId: null, views: {} }
+        }));
+        await act(async () => bringToFront(await showGuest()));
+        await openDialog();
+        await until(() => dialogButton('Create')?.hasAttribute('disabled') === false);
+        await clickOn(dialogButton('Create'));
+        await until(() => order.includes('peer.bind'));
+
+        await act(async () => bringToFront(null));
+        answered.resolve();
+        await until(() => order.includes('peer.placeNodes'));
+
+        const saves = here.requests('project.save').map(({ projectId, content }) => {
+            const [canvas] = content.views as ProjectCanvasView[];
+            return [projectId, canvas!.nodes.filter((node) => node.machine === REMOTE).length];
+        });
+        expect(saves).toEqual([[GUEST_PROJECT.projectId, 1]]);
+        expect(defaultWorkspaceStores.canvases.peek('main')!.getState().order).toEqual([SHELL.id]);
+    });
+
     test.each([
         ['the CLI of the default model, where the machine has it', [CLAUDE, fakeProvider('codex', 'Codex')], 'codex'],
         ['a CLI the machine has, where it lacks that one', [fakeProvider('grok', 'Grok')], 'grok']
@@ -289,7 +322,7 @@ describe('a new node on another machine', () => {
         expect(here.requests('project.save').length).toBeGreaterThan(0);
         // The next change of the canvas sends the nodes again, which asks for a renewal; a link that was just refused is not tried a second time.
         const placed = there.requests('peer.placeNodes').length;
-        await act(async () => remoteMirror()?.resend(REMOTE));
+        await act(async () => remoteMirrorOf(defaultWorkspaceStores)?.resend(REMOTE));
         await until(() => there.requests('peer.placeNodes').length > placed);
         for (let i = 0; i < 10; i++) {
             await act(async () => {

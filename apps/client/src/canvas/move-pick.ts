@@ -1,6 +1,7 @@
 import { isShownCanvasView, type ProjectView } from '@ruimte/contracts';
 import type { StoreApi } from 'zustand';
 import type { CanvasState } from '@/state/canvas';
+import type { WorkspaceStores } from '@/state/workspace-stores';
 import { nameOf } from '@/views/active-view';
 
 /*
@@ -12,6 +13,8 @@ import { nameOf } from '@/views/active-view';
 export interface MovePick {
     store: StoreApi<CanvasState>;
     ids: string[];
+    // The project the canvas is of, taken at the pick: a canvas that left the screen since then is found in none.
+    place: WorkspaceStores;
 }
 
 export interface MoveTarget {
@@ -33,8 +36,8 @@ export function moveIdsOf(canvas: Pick<CanvasState, 'selection' | 'nodes' | 'tex
     return canvas.selection.filter(movable);
 }
 
-export function pickOf(store: StoreApi<CanvasState>, clickedId?: string): MovePick {
-    return { store, ids: moveIdsOf(store.getState(), clickedId) };
+export function pickOf(store: StoreApi<CanvasState>, place: WorkspaceStores, clickedId?: string): MovePick {
+    return { store, ids: moveIdsOf(store.getState(), clickedId), place };
 }
 
 /* The canvases of the project in the sidebar's order, without the one moved from and without hidden ones. */

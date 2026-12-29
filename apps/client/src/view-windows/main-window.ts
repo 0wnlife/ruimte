@@ -1,12 +1,13 @@
 import { auxWindowKey, splitAuxWindowKey } from '@ruimte/desktop-bridge';
 import { dropAuxLocals } from '@/clients/project/client-local';
+import { openProjects } from '@/clients/project/open-projects';
 import { runMenuCommand } from '@/commands/run';
 import { desktop } from '@/desktop/bridge';
 import { locateView } from '@/layout/split';
 import { offerViewUndo } from '@/project/view-trash';
-import { useDocument } from '@/state/document';
+import { defaultDocumentStore } from '@/state/document';
 import { splitKey } from '@/state/keys';
-import { currentProjectKey, useProject } from '@/state/project';
+import { windowProjectKey, defaultProjectStore } from '@/state/project';
 import { browserStorage } from '@/state/stored-json';
 import { provideViewHomes, viewHomesChanged } from '@/state/view-homes';
 import { fireAndForget } from '@/transport-api/transport';
@@ -42,10 +43,10 @@ function awayWindowOf(viewId: string): string | null {
 /* The list is right and this grid is not: a view an auxiliary window has leaves this one. */
 function heal(): void {
     for (const viewId of state.away.keys()) {
-        const { layout } = useDocument.getState();
+        const { layout } = defaultDocumentStore.getState();
 
         if (!isGranted(viewId) && layout !== null && locateView(layout, viewId) !== null) {
-            useDocument.getState().closeViewTab(viewId);
+            defaultDocumentStore.getState().closeViewTab(viewId);
         }
     }
 }
@@ -54,7 +55,7 @@ function recompute(): void {
     state.away = state.project === null ? new Map() : awayViewsOf(state.project, state.alive);
 
     // A grant only bridges the moment before the list agrees that a view is this window's.
-    const settled = useDocument
+    const settled = defaultDocumentStore
         .getState()
         .views.map((view) => view.id)
         .filter((viewId) => isGranted(viewId) && !state.away.has(viewId));
@@ -65,11 +66,18 @@ function recompute(): void {
 }
 
 /* Never while the app quits: an auxiliary window that closes then is not in `alive`, and still comes back at the next start. */
-function prune(project: string, alive: readonly string[]): void {
+async function prune(project: string, alive: readonly string[]): Promise<void> {
     const { endpointId, id } = splitKey(project);
-    dropAuxLocals(browserStorage(), endpointId, id, alive);
     pruneAuxViews(project, alive);
-    windowWorkspace()?.connection.projects.finishAuxDeletions(alive);
+    // The project may also stand on the main canvas of another window, which can still undo what was deleted there.
+    const kept = [...alive, ...(await openProjects()).guests];
+
+    if (state.project !== project) {
+        return;
+    }
+
+    dropAuxLocals(browserStorage(), endpointId, id, kept);
+    windowWorkspace()?.connection.projects.finishAuxDeletions(kept);
 }
 
 async function refresh(opened: boolean): Promise<void> {
@@ -91,7 +99,11 @@ async function refresh(opened: boolean): Promise<void> {
     state.alive = alive;
 
     if (opened) {
-        prune(project, alive);
+        await prune(project, alive);
+
+        if (state.project !== project) {
+            return;
+        }
 
         for (const aux of alive) {
             tellWindow(auxWindowKey(project, aux), { type: 'ready' });
@@ -121,7 +133,7 @@ function takeDeletions(opened: boolean): void {
     }
 
     for (const { viewId, aux } of readHandedDeletions(project)) {
-        const view = useDocument.getState().views.find((candidate) => candidate.id === viewId);
+        const view = defaultDocumentStore.getState().views.find((candidate) => candidate.id === viewId);
 
         if (view === undefined) {
             if (opened) {
@@ -132,15 +144,15 @@ function takeDeletions(opened: boolean): void {
         }
 
         reopenIn.set(viewId, aux);
-        useDocument.getState().trashView(viewId);
+        defaultDocumentStore.getState().trashView(viewId);
         dropHandedDeletion(project, viewId);
-        offerViewUndo(useDocument, viewId, view.name ?? viewId);
+        offerViewUndo(defaultDocumentStore, viewId, view.name ?? viewId);
     }
 }
 
 /* A view an Undo brought back is in the list again, and goes to a window of its own as it had one. */
 function reopenRestored(): void {
-    const { trashed, views } = useDocument.getState();
+    const { trashed, views } = defaultDocumentStore.getState();
 
     for (const [viewId, aux] of reopenIn) {
         if (trashed.some((entry) => entry.view.id === viewId)) {
@@ -156,7 +168,7 @@ function reopenRestored(): void {
 }
 
 function follow(): void {
-    const project = currentProjectKey();
+    const project = windowProjectKey();
 
     if (project === state.project) {
         return;
@@ -183,7 +195,7 @@ function forget(key: string): void {
     }
 
     state.alive = state.alive.filter((other) => other !== aux.id);
-    prune(aux.project, state.alive);
+    void fireAndForget('prune', prune(aux.project, state.alive));
     recompute();
 }
 
@@ -261,11 +273,11 @@ export function startMainWindow(): () => void {
     takeHeld();
 
     const stops = [
-        useProject.subscribe(() => {
+        defaultProjectStore.subscribe(() => {
             follow();
             takeHeld();
         }),
-        useDocument.subscribe((document, before) => {
+        defaultDocumentStore.subscribe((document, before) => {
             if (document.trashed !== before.trashed) {
                 reopenRestored();
             }

@@ -29,7 +29,11 @@ export function provideViewHomes(next: ViewHomes | null): void {
     homes = next ?? ALL_HERE;
 }
 
-export function isElsewhere(viewId: string): boolean {
+/*
+ * Whether a view of the window's own project is in another window. The windows know no other project, so whoever may hold
+ * a view of another one asks its document (`DocumentState.isElsewhere`).
+ */
+export function isOwnElsewhere(viewId: string): boolean {
     return homes.elsewhere(viewId);
 }
 
@@ -37,6 +41,7 @@ export function reachElsewhere(viewId: string): void {
     homes.reach(viewId);
 }
 
+/* Only for a view of the window's own project. */
 export function handDeletionElsewhere(viewId: string): boolean {
     return homes.handDeletion?.(viewId) ?? false;
 }

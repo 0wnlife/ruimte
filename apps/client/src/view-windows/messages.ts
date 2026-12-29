@@ -3,7 +3,7 @@ import { z } from 'zod';
 import { desktop } from '@/desktop/bridge';
 import type { CellAt, SplitZone } from '@/layout/split';
 import type { Tab } from '@/state/files';
-import { currentProjectKey } from '@/state/project';
+import { windowProjectKey } from '@/state/project';
 import { auxWindowId } from '@/state/window-target';
 import { fireAndForget } from '@/transport-api/transport';
 
@@ -60,7 +60,7 @@ export function readWindowMessage(text: string): WindowMessage | null {
 
 /* The key this window claimed for the project on screen. */
 export function ownWindowKey(): string | null {
-    const project = currentProjectKey();
+    const project = windowProjectKey();
     const aux = auxWindowId();
 
     return project === null || aux === null ? project : auxWindowKey(project, aux);

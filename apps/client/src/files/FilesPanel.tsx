@@ -51,6 +51,7 @@ import { filesRootOf, useFilesRoot } from '@/state/files-root';
 import { useGit } from '@/state/git';
 import { boundGroupsOf, gitTargets, type BoundGroup, type GitTarget } from '@/state/git-target';
 import { endpointKey } from '@/state/keys';
+import { placeInFront } from '@/state/places';
 import { useProject } from '@/state/project';
 import { fileManagerName, useServer } from '@/state/server';
 import { useSettings } from '@/state/settings';
@@ -534,9 +535,10 @@ export function FilesPanel() {
             flow.invalidate();
             return;
         }
+        const place = placeInFront();
         const timer = window.setTimeout(() => {
             void flow
-                .search(() => perform('file.search', { query: query.trim(), limit: SEARCH_LIMIT, ...(root === folder ? {} : { folder: root }) }))
+                .search(() => perform('file.search', { query: query.trim(), limit: SEARCH_LIMIT, ...(root === folder ? {} : { folder: root }) }, { place }))
                 .then((result) => {
                     if (result !== null) {
                         setSearchResult({ key: searchKey, result });
@@ -558,7 +560,7 @@ export function FilesPanel() {
         if (!root || !treePath || isDirectoryPath(treePath)) {
             return;
         }
-        useFiles.getState().open(absoluteOf(root, treePath), tabLimit, undefined, undefined, { focus: false });
+        useFiles.getState().open(placeInFront(), absoluteOf(root, treePath), tabLimit, undefined, undefined, { focus: false });
     };
 
     /* Space shows the focused file in Quick Look and hides it again; Escape hides it too. A folder has none. */
@@ -633,6 +635,7 @@ export function FilesPanel() {
             return;
         }
         submittingRef.current = true;
+        const place = placeInFront();
         const { kind, parent } = creation;
         const parentPath = absoluteOf(root, parent);
         const path = newEntryPathOf(parentPath, entryName, kind);
@@ -652,8 +655,8 @@ export function FilesPanel() {
         // The machine's change report settles for a moment; asking its listing now keeps the new row from blinking out and back.
         void load(parentPath);
         if (kind === 'file') {
-            useFiles.getState().open(path, tabLimit);
-            useFiles.getState().requestCaret(path);
+            // Once it is open: a project of its own takes a moment, and loading it forgets a caret asked for before.
+            useFiles.getState().open(place, path, tabLimit, undefined, undefined, { opened: () => useFiles.getState().requestCaret(path) });
         }
     };
 
@@ -758,9 +761,13 @@ export function FilesPanel() {
             const staged = changedFile.state === 'staged';
             // A worktree's own changes are measured against the branch it was made from, as the git panel measures them.
             const base = worktree === null ? undefined : worktreeBase(worktree);
-            useFiles
-                .getState()
-                .open(file, tabLimit, { kind: 'diff', cwd: changedFile.cwd, scope: useGit.getState().scope, staged, ...(base === undefined ? {} : { base }) });
+            useFiles.getState().open(placeInFront(), file, tabLimit, {
+                kind: 'diff',
+                cwd: changedFile.cwd,
+                scope: useGit.getState().scope,
+                staged,
+                ...(base === undefined ? {} : { base })
+            });
         }
     };
 

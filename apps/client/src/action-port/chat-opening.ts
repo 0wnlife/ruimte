@@ -2,6 +2,7 @@ import { useChats } from '@adecore/agents-react/state';
 import { RuntimeModeSchema, type AgentKind, type ModelSelection, type RuntimeMode } from '@ruimte/contracts';
 import { perform } from '@/action-port/perform';
 import { endpointKey } from '@/state/keys';
+import { placeOfNode } from '@/state/places';
 import { fireAndForget } from '@/transport-api/transport';
 
 /* What a new chat opens with in place of the defaults of the settings, which it leaves alone. */
@@ -65,13 +66,14 @@ export function settleOpening(endpointId: string, chatId: string): void {
 
 function apply(chatId: string, current: OpenedChat, wanted: ChatOpening): void {
     const { model, runtimeMode } = wanted;
+    const place = placeOfNode(chatId);
     const otherProvider = model !== undefined && model.provider !== current.provider;
     const selection = model !== undefined && !otherProvider && !sameSelection(model.selection, current.selection) ? model.selection : undefined;
     const mode = runtimeMode !== undefined && runtimeMode !== current.runtimeMode ? runtimeMode : undefined;
 
     // A chat that opened on another CLI moves first, so the mode lands on the chat it ends up as.
     const moved = otherProvider
-        ? perform('chat.setProvider', { chatId, provider: model.provider, model: null, selection: model.selection }).then(() => undefined)
+        ? perform('chat.setProvider', { chatId, provider: model.provider, model: null, selection: model.selection }, { place }).then(() => undefined)
         : Promise.resolve();
 
     if (selection === undefined && mode === undefined) {
@@ -81,13 +83,17 @@ function apply(chatId: string, current: OpenedChat, wanted: ChatOpening): void {
     }
 
     const configured = moved.then(() =>
-        perform('chat.configure', {
-            chatId,
-            model: null,
-            option: null,
-            ...(selection === undefined ? {} : { selection }),
-            ...(mode === undefined ? {} : { runtimeMode: mode })
-        })
+        perform(
+            'chat.configure',
+            {
+                chatId,
+                model: null,
+                option: null,
+                ...(selection === undefined ? {} : { selection }),
+                ...(mode === undefined ? {} : { runtimeMode: mode })
+            },
+            { place }
+        )
     );
 
     void fireAndForget('chat.configure', configured);

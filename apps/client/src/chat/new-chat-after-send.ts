@@ -2,11 +2,12 @@ import { useChats } from '@adecore/agents-react/state';
 import { knownRuntimeMode, openChatWith, type ChatOpening } from '@/action-port/chat-opening';
 import { createNodeAction, createViewAction } from '@/action-port/person-actions';
 import { newChatOn } from '@/project/new-chat';
-import { canvasOfNode, liveCanvases } from '@/state/canvas';
+import { canvasOfNode } from '@/state/canvas';
 import { currentEndpointId } from '@/state/current-endpoint';
-import { useDocument } from '@/state/document';
 import { endpointKey } from '@/state/keys';
-import { isScratchProject, useProject } from '@/state/project';
+import { placeOfNode } from '@/state/places';
+import { isScratchProject } from '@/state/project';
+import { defaultWorkspaceStores } from '@/state/workspace';
 import { readNodeHost } from '@/surface/nodes/node-host';
 
 /*
@@ -20,7 +21,8 @@ export async function openNewChatAfterSend(endpointId: string, chatId: string): 
         return;
     }
     const info = useChats.getState().byKey[endpointKey(endpointId, chatId)]?.info;
-    const host = readNodeHost(chatId);
+    const place = placeOfNode(chatId);
+    const host = readNodeHost(chatId, place);
     if (info === undefined || host === null) {
         return;
     }
@@ -28,25 +30,26 @@ export async function openNewChatAfterSend(endpointId: string, chatId: string): 
     const agent = host.provider === undefined ? {} : { provider: info.provider, ...(info.account === undefined ? {} : { account: info.account }) };
     // The model and mode go to the new chat alone; the defaults of the settings stay. A mode of a newer machine leaves the new chat on its own.
     const opening: ChatOpening = { model: { provider: info.provider, selection: info.selection }, runtimeMode: knownRuntimeMode(info.runtimeMode) };
-    if (isScratchProject(useProject.getState().current)) {
+    if (isScratchProject(place.project.getState().current)) {
+        // Goes to the Chats project, which the window then has as its own.
         if (await newChatOn(endpointId, agent, opening)) {
-            useDocument.getState().setBodyFocused(true);
+            defaultWorkspaceStores.document.getState().setBodyFocused(true);
         }
         return;
     }
     const session = { ...agent, ...(host.cwd === undefined ? {} : { cwd: host.cwd }) };
     if (!host.onCanvas) {
-        const viewId = await createViewAction('chat', session);
+        const viewId = await createViewAction('chat', session, place);
         if (viewId !== null) {
             openChatWith(endpointId, viewId, opening);
-            useDocument.getState().setBodyFocused(true);
+            place.document.getState().setBodyFocused(true);
         }
         return;
     }
-    const canvasViewId = liveCanvases().find(([, canvas]) => canvas.nodes[chatId] !== undefined)?.[0];
-    const nodeId = await createNodeAction('chat', { ...session, viewId: canvasViewId ?? null });
+    const canvasViewId = canvasOfNode(chatId, place)?.getState().viewId;
+    const nodeId = await createNodeAction('chat', { ...session, viewId: canvasViewId ?? null }, place);
     if (nodeId !== null) {
         openChatWith(endpointId, nodeId, opening);
-        canvasOfNode(nodeId)?.getState().setBodyFocus(nodeId);
+        canvasOfNode(nodeId, place)?.getState().setBodyFocus(nodeId);
     }
 }

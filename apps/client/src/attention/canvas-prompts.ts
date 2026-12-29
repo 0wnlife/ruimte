@@ -64,8 +64,8 @@ export interface CanvasPromptsInput {
     mergeProposals?: readonly MergeProposal[];
     /* The held starts that ask a person to approve a launch: a chat's the same way, on every machine a node runs on. */
     launchApprovals?: readonly LaunchApproval[];
-    /* The project on this canvas, on `endpointId`, whose own cards (a person's start, the project opening) stand in the stack with no node. */
-    project?: { projectId: string; approvals: readonly LaunchApproval[] };
+    /* The projects of these canvases, on `endpointId`, whose own cards (a person's start, the project opening) stand in the stack with no node. */
+    projects?: { ids: readonly string[]; approvals: readonly LaunchApproval[] };
     /* When each waiting terminal was first seen waiting, by session key, as the previous call returned it. */
     waitingSince: ReadonlyMap<string, number>;
     /* The snoozes that stand; a prompt whose owner is snoozed goes to `snoozed`, out of the stack. */
@@ -97,7 +97,7 @@ export function canvasPrompts({
     tunnelProposals = [],
     mergeProposals = [],
     launchApprovals = [],
-    project,
+    projects,
     waitingSince,
     snoozes = {}
 }: CanvasPromptsInput): CanvasPrompts {
@@ -186,11 +186,11 @@ export function canvasPrompts({
         }
     }
 
-    if (project !== undefined) {
-        const ownerId = projectLaunchesOwner(project.projectId);
+    for (const projectId of projects?.ids ?? []) {
+        const ownerId = projectLaunchesOwner(projectId);
 
-        for (const approval of project.approvals) {
-            if (approval.chatId === undefined && approval.projectId === project.projectId) {
+        for (const approval of projects!.approvals) {
+            if (approval.chatId === undefined && approval.projectId === projectId) {
                 const subject: PromptSubject = { kind: 'host', nodeId: ownerId, prompt: launchApprovalPrompt(endpointId, approval) };
 
                 prompts.push({

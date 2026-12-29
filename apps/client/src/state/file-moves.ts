@@ -2,10 +2,10 @@ import { followViewStates } from '@adecore/editor-react';
 import { isPathBelow } from '@ruimte/contracts';
 import i18next from 'i18next';
 import { basenameOf } from '@/paths/file-path';
-import { useDocument } from '@/state/document';
+import { defaultDocumentStore } from '@/state/document';
 import { isFileTab, useFiles } from '@/state/files';
 import { endpointKey, splitKey } from '@/state/keys';
-import { useProject } from '@/state/project';
+import { placesOnPage } from '@/state/places';
 import { isUnsavedDraft, textDrafts, useTextDrafts, type TextDrafts } from '@/state/text-drafts';
 import type { Transport } from '@/transport-api/transport';
 
@@ -44,10 +44,16 @@ export function forgetDeleted(endpointId: string, path: string, drafts: TextDraf
 
 /* The editors, tabs and places of a file or folder that moved follow it; with `focus` the keyboard goes to the editor of the active tab again. */
 export function followMove(endpointId: string, from: string, to: string, focus = false): void {
-    const { activeViewId } = useDocument.getState();
+    const { activeViewId } = defaultDocumentStore.getState();
     const renamed = useFiles.getState().moved(from, to);
     followViewStates(endpointId, from, to);
-    useDocument.getState().followMovedFiles(useProject.getState().current?.folder ?? null, from, to);
+    // A file may stand on a canvas of any project on this page, each by its own folder.
+    for (const { document, project } of placesOnPage()) {
+        const { current, currentEndpointId } = project.getState();
+        if (currentEndpointId === endpointId) {
+            document.getState().followMovedFiles(current?.folder ?? null, from, to);
+        }
+    }
     const moved = activeViewId === null ? undefined : renamed.get(activeViewId);
     if (focus && moved !== undefined && moved !== activeViewId) {
         useFiles.getState().requestCaret(moved);

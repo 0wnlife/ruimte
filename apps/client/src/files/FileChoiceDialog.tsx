@@ -23,7 +23,7 @@ export function FileChoiceDialog() {
                                 className="w-full justify-start"
                                 onClick={() => {
                                     close();
-                                    void openLocatedFile(path, choice.ref, choice.endpointId);
+                                    void openLocatedFile(path, choice.ref, choice.endpointId, choice.place);
                                 }}
                             >
                                 <FileIcon path={path} size={14} />

@@ -12,10 +12,10 @@ import { useTranslation } from 'react-i18next';
 import { useChatsById } from '@/chat-offer/chat-chooser';
 import { focusChat } from '@/plan/plan-actions';
 import { showInChat } from '@/project/sidebar-navigation';
-import { useDocument, viewOfNode } from '@/state/document';
+import { viewOfNode } from '@/state/document';
 import { endpointKey } from '@/state/keys';
 import { useToasts } from '@/state/toasts';
-import { nodesOfView } from '@/state/view-nodes';
+import { useViewNodes } from '@/state/view-nodes';
 import { waitAskLine } from '@/state/wait-ask';
 import { foundTextDialog } from '@/surface/found-text';
 import { machineTransport, transportFor } from '@/transport';
@@ -374,7 +374,7 @@ function stepOf(agent: TreeAgent): SubagentStep {
 
 /* The chat of an agent where it stands, a hidden one over the window; for one that was cleaned up, the result it left. */
 function useOpenAgent(agent: TreeAgent, above: SubagentTrail, chatId: string, listed: boolean): (() => void) | null {
-    const placed = useDocument((state) => viewOfNode(state.views, nodesOfView, agent.id) !== null);
+    const placed = useViewNodes((views, nodesOf) => viewOfNode(views, nodesOf, agent.id) !== null);
     const refused = useSubagentSupport((state) => state.unsupported[agent.openerMachine] === true);
     const { task, call } = agent;
 

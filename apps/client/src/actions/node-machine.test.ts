@@ -4,6 +4,7 @@ import type { ProjectCanvasView } from '@ruimte/contracts';
 import { VOICE_ACTION_CALL } from '@/action-port/perform';
 import { useDocument } from '@/state/document';
 import type { SessionState } from '@/state/sessions';
+import { defaultWorkspaceStores } from '@/state/workspace';
 import { pool } from '@/transport';
 import { chatScopeOf } from '@/workspace/chat-scope';
 import { fakeProvider } from '../../testing/fake-provider';
@@ -44,7 +45,7 @@ function expectNothingSent(): void {
 }
 
 test('chat actions for a node on a machine this client does not know refuse instead of reaching the active machine', async () => {
-    const registry = createClientActionRegistry(useDocument);
+    const registry = createClientActionRegistry(defaultWorkspaceStores);
 
     expect(await registry.execute('chat.send', { chatId: 'chat-far', prompt: 'hello' }, VOICE_ACTION_CALL)).toMatchObject(refused);
     expect(await registry.execute('chat.read', { chatId: 'chat-far', limit: null }, VOICE_ACTION_CALL)).toMatchObject(refused);
@@ -53,7 +54,7 @@ test('chat actions for a node on a machine this client does not know refuse inst
 });
 
 test('terminal actions for such a node refuse the same way', async () => {
-    const registry = createClientActionRegistry(useDocument, {
+    const registry = createClientActionRegistry(defaultWorkspaceStores, {
         sessions: { terminal: () => ({ exited: 0 }) as unknown as SessionState, terminalHost: () => null }
     });
 
@@ -63,7 +64,7 @@ test('terminal actions for such a node refuse the same way', async () => {
 });
 
 test('switching the CLI of such a chat refuses', async () => {
-    const registry = createClientActionRegistry(useDocument, {
+    const registry = createClientActionRegistry(defaultWorkspaceStores, {
         sessions: { chat: () => fresh, providers: () => [fakeProvider('codex', 'Codex')], providerFixed: () => false }
     });
 

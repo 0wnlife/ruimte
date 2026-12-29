@@ -10,6 +10,7 @@ import { useGit } from '@/state/git';
 import { endpointKey } from '@/state/keys';
 import { useTasks } from '@/state/tasks';
 import { useUi } from '@/state/ui';
+import { defaultWorkspaceStores } from '@/state/workspace';
 import { TransportError } from '@/transport-api/transport';
 import { worktreeMergeDialog } from '@/worktrees/dialogs';
 import { mergeWithToasts } from '@/worktrees/merge-toasts';
@@ -60,7 +61,13 @@ function dialog(): HTMLElement | null {
 
 async function merge(): Promise<void> {
     await act(async () =>
-        mergeWithToasts(machine, FOLDER, [{ worktree: TREE, payload: { repo: FOLDER, path: TREE.path, strategy: 'squash' } }], () => undefined)
+        mergeWithToasts(
+            defaultWorkspaceStores,
+            machine,
+            FOLDER,
+            [{ worktree: TREE, payload: { repo: FOLDER, path: TREE.path, strategy: 'squash' } }],
+            () => undefined
+        )
     );
 }
 
@@ -87,7 +94,7 @@ afterEach(async () => {
 
 test('the merge dialog names a working agent that stands in no view, stops it and opens its chat', async () => {
     await openWith();
-    await act(async () => worktreeMergeDialog.set({ folder: FOLDER, paths: [TREE.path] }));
+    await act(async () => worktreeMergeDialog.set({ place: defaultWorkspaceStores, folder: FOLDER, paths: [TREE.path] }));
     await until(() => dialog()?.textContent?.includes('Import customers is still working.') === true);
     expect(dialog()!.querySelector<HTMLInputElement>('input:not([type="checkbox"])')?.value).toBe('Import customers: work of the agent');
 
@@ -95,7 +102,7 @@ test('the merge dialog names a working agent that stands in no view, stops it an
     await until(() => dialog()?.textContent?.includes('Opened by Checkout cleanup') === true);
     expect(worktreeMergeDialog.get()).toBeNull();
 
-    await act(async () => worktreeMergeDialog.set({ folder: FOLDER, paths: [TREE.path] }));
+    await act(async () => worktreeMergeDialog.set({ place: defaultWorkspaceStores, folder: FOLDER, paths: [TREE.path] }));
     await until(() => buttonWithText('Stop and merge')?.disabled === false);
     await clickOn(buttonWithText('Stop and merge'));
     await until(() => machine.requests('git.worktree-merge').length > 0);
@@ -135,7 +142,7 @@ test('the worktree list names the agent and opens its chat', async () => {
 
 test('text for the agent waits in its own draft, and nobody is sent anything', async () => {
     await openWith({ status: 'done', settledAt: 2 }, { cwd: TREE.path });
-    await act(async () => useChatChooser.getState().open(OFFER, { x: 0, y: 0 }));
+    await act(async () => useChatChooser.getState().open(OFFER, { x: 0, y: 0 }, defaultWorkspaceStores));
     await until(() => menuItem('Import customers') !== null);
     await clickOn(menuItem('Import customers'));
     await until(() => dialog()?.querySelector('[contenteditable="true"], textarea') != null);
@@ -146,7 +153,7 @@ test('text for the agent waits in its own draft, and nobody is sent anything', a
 
 test('text for an agent that was stopped goes to the chat that opened it, with the name of the agent', async () => {
     await openWith({ status: 'cancelled', settledAt: 2 }, { cwd: TREE.path });
-    await act(async () => sendOffer('importer', OFFER));
+    await act(async () => sendOffer('importer', OFFER, defaultWorkspaceStores));
 
     expect(readDraft('importer').text).toBe('');
     expect(readDraft('opener').text).toBe('About the work of the agent "Import customers":\n\nRename this.\n\n');

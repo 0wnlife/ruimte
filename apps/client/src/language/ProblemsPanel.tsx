@@ -12,6 +12,7 @@ import { oneLine, outsideBlock } from '@/chat-offer/outside-text';
 import { offerSelection } from '@/chat-offer/selection-to-chat';
 import { basenameOf, dirnameOf } from '@/paths/file-path';
 import { useEndpointId } from '@/state/current-endpoint';
+import { placeInFront } from '@/state/places';
 import { useProject } from '@/state/project';
 import { PanelHeaderActions, PanelHeaderSlot } from '@/surface/PanelHeaderSlot';
 import { useMachineAnswers } from '@/transport/features';
@@ -114,7 +115,8 @@ export function ProblemsPanel() {
                 label: `${basenameOf(path)}:${place}`,
                 source: { path: absolute }
             },
-            at
+            at,
+            placeInFront()
         );
     }
 

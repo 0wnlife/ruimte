@@ -1,11 +1,10 @@
 import { clampColumnSize } from '@adecore/ui';
 import { PlanPanelRules } from '@/plan/panel-rules';
 import { findPlan, subscribePlanCreated, usePlans } from '@/plan/plans';
-import { subscribeCanvases } from '@/state/canvas';
-import { useDocument } from '@/state/document';
-import { chatsInSight, liveSight } from '@/state/in-sight';
+import { chatsInSightNow } from '@/state/in-sight';
 import { endpointKey } from '@/state/keys';
 import { endpointOfNodeId } from '@/state/node-endpoint';
+import { followPlaces } from '@/state/places';
 import { useUi } from '@/state/ui';
 import { MIN_CANVAS_WIDTH } from '@/surface/useWindowWidth';
 
@@ -48,7 +47,7 @@ export function startPlanPanelWatch(): () => void {
     const pass = (): void => {
         const ui = useUi.getState();
         const planWidth = ui.planOpen ? drawnPlanWidth(ui.planWidth, window.innerWidth) : 0;
-        rules.sight(chatsInSight(liveSight(), { planWidth }));
+        rules.sight(chatsInSightNow({ planWidth }));
         const { planAnchor, planOpen } = useUi.getState();
         if (planAnchor === null) {
             return;
@@ -83,8 +82,15 @@ export function startPlanPanelWatch(): () => void {
             usePlans.getState().markUnseen(endpointId, chatId, planId);
         }
     });
-    const offCanvases = subscribeCanvases(schedule);
-    const offDocument = useDocument.subscribe(schedule);
+    const offPlaces = followPlaces(({ canvases, document }) => {
+        const offCanvases = canvases.subscribe(schedule);
+        const offDocument = document.subscribe(schedule);
+
+        return () => {
+            offCanvases();
+            offDocument();
+        };
+    }, schedule);
     const offPlans = usePlans.subscribe(schedule);
     const offUi = useUi.subscribe((state, before) => {
         if (state.planAnchor !== before.planAnchor || state.planOpen !== before.planOpen || state.planWidth !== before.planWidth) {
@@ -94,8 +100,7 @@ export function startPlanPanelWatch(): () => void {
     pass();
     return () => {
         offCreated();
-        offCanvases();
-        offDocument();
+        offPlaces();
         offPlans();
         offUi();
         rules.dispose();

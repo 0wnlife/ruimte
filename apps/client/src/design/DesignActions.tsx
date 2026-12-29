@@ -16,6 +16,7 @@ import { activeDesignChat, designVersionKey, useDesignChat } from '@/state/desig
 import { useDesignFolder } from '@/state/design-places';
 import { useDocument } from '@/state/document';
 import { endpointKey } from '@/state/keys';
+import { usePressPlace } from '@/state/places';
 import { useProject } from '@/state/project';
 import { useToasts } from '@/state/toasts';
 import { machineTransport } from '@/transport';
@@ -60,6 +61,7 @@ export function DesignActions({ design, compact = false }: { design: DesignPlace
     const shown = useDesignChat((state) => state.pages[design.id] ?? null);
     const keeps = useMachineAnswers(endpointId, 'artifact.saveFolder');
     const start = useStartLikeShownChat(design);
+    const placeOfPress = usePressPlace();
     const [busy, setBusy] = useState(false);
     const { location, folder } = useDesignFolder(design);
 
@@ -106,7 +108,7 @@ export function DesignActions({ design, compact = false }: { design: DesignPlace
             if (shown === null) {
                 return;
             }
-            const chatId = await createViewAction('chat', start);
+            const chatId = await createViewAction('chat', start, placeOfPress());
             if (chatId !== null) {
                 offerDraft(chatId, implementPrompt(location, shown));
             }

@@ -6,8 +6,7 @@ import { recordingKey, useDevices } from '@/clients/devices/state';
 import { downloadBlob } from '@/download';
 import { showFileOnCanvas } from '@/project/on-canvas';
 import { canvasInReach } from '@/state/canvas-target';
-import { useDocument } from '@/state/document';
-import { currentProjectKey } from '@/state/project';
+import { placeInFront, projectIdIn, stillHolds } from '@/state/places';
 import { useToasts } from '@/state/toasts';
 import { isConnectionError } from '@/transport-api/transport';
 import { machineAnswers } from '@/transport/features';
@@ -47,22 +46,23 @@ export async function saveScreenshot(endpointId: string, device: Device): Promis
 
 /* False when no canvas is in reach to put it on. */
 export async function placeScreenshotOnCanvas(endpointId: string, device: Device): Promise<boolean> {
-    if (canvasInReach(useDocument.getState()) === null) {
+    const place = placeInFront();
+    if (canvasInReach(place.document.getState()) === null) {
         return false;
     }
-    const project = currentProjectKey();
+    const projectId = projectIdIn(place);
     const workspace = windowWorkspace();
     const capture = await requireClient(endpointId).capture(device);
     const path = await onWorkspaceMachine(workspace, endpointId, device, capture);
     // The file is on the machine of the project the person took it for, which the one open now may not reach.
-    if (currentProjectKey() !== project) {
+    if (!stillHolds(place, projectId)) {
         // A toast, since the panel that would show the reason went with that project.
         useToasts.getState().show({ kind: 'error', title: i18next.t('machines:device.tools.capture.projectLeft') });
 
         return true;
     }
 
-    return (await showFileOnCanvas(path)) !== null;
+    return (await showFileOnCanvas(path, place)) !== null;
 }
 
 /*

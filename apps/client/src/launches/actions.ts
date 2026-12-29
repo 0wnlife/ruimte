@@ -14,15 +14,17 @@ import { createNodeAction, createViewAction } from '@/action-port/person-actions
 import type { Translate } from '@/i18n/translate';
 import { chosenLaunch, EMPTY_DOCUMENT, launchViews, worktreeRunKey, type LaunchView } from '@/launches/model';
 import { originOf } from '@/launches/page-launch';
-import { useLaunches, type LaunchOwner } from '@/launches/state';
+import { useLaunches, type LaunchAsk, type LaunchOwner } from '@/launches/state';
 import { revealNode } from '@/project/views';
-import { hasActiveCanvas, shownViewIds, useDocument } from '@/state/document';
+import { hasActiveCanvas, shownViewIds } from '@/state/document';
 import { endpointKey } from '@/state/keys';
 import { launchApprovalPromptId } from '@/state/launch-approvals';
-import { defaultProjectStore } from '@/state/project';
+import { placeOf, placesOnPage, workInProject } from '@/state/places';
+import { useProject, type ProjectState } from '@/state/project';
 import { toastFailure, useToasts } from '@/state/toasts';
 import { useUi } from '@/state/ui';
-import { nodesOfView } from '@/state/view-nodes';
+import { nodesOfViewIn } from '@/state/view-nodes';
+import type { WorkspaceStores } from '@/state/workspace-stores';
 import { bringPromptToFront } from '@/surface/canvas/prompt-stack';
 import { transportFor } from '@/transport';
 import { machineAnswers } from '@/transport/features';
@@ -33,8 +35,8 @@ interface Target {
     key: string;
 }
 
-/* Launches belong to the project on screen, on the machine it came from. One that names its owner acts
-   only while that project is the one on screen, and does nothing once a person switched away. */
+/* Launches belong to the project in front, on the machine it came from. One that names its owner acts
+   only while that project is on screen, and does nothing once a person switched away. */
 export function launchTarget(onScreen: LaunchOwner | null, owner?: LaunchOwner): Target | null {
     if (onScreen === null) {
         return null;
@@ -45,13 +47,35 @@ export function launchTarget(onScreen: LaunchOwner | null, owner?: LaunchOwner):
     return { ...onScreen, key: endpointKey(onScreen.endpointId, onScreen.projectId) };
 }
 
-export function projectOnScreen(): LaunchOwner | null {
-    const { current, currentEndpointId } = defaultProjectStore.getState();
+function ownerOf({ current, currentEndpointId }: Pick<ProjectState, 'current' | 'currentEndpointId'>): LaunchOwner | null {
     return current === null || currentEndpointId === null ? null : { endpointId: currentEndpointId, projectId: current.projectId };
 }
 
+/* The project in front, whose launches the chip, the panel and the keys are about. */
+export function projectOnScreen(): LaunchOwner | null {
+    return ownerOf(useProject.getState());
+}
+
+/* Every project on this page: on a main canvas more than one is on screen. */
+export function projectsOnScreen(): LaunchOwner[] {
+    return placesOnPage().flatMap(({ project }) => ownerOf(project.getState()) ?? []);
+}
+
+export function isOnScreen({ endpointId, projectId }: LaunchOwner): boolean {
+    return projectsOnScreen().some((open) => open.endpointId === endpointId && open.projectId === projectId);
+}
+
 function target(owner?: LaunchOwner): Target | null {
-    return launchTarget(projectOnScreen(), owner);
+    return launchTarget(owner !== undefined && isOnScreen(owner) ? owner : projectOnScreen(), owner);
+}
+
+/* The panel and the questions show the launches of the project in front, so one of another project on screen comes to the front first. */
+function bringForward({ projectId }: LaunchOwner): void {
+    const place = placeOf(projectId);
+
+    if (projectOnScreen()?.projectId !== projectId && place !== null) {
+        workInProject(place);
+    }
 }
 
 function linkedTarget(owner?: LaunchOwner): (Target & { link: NonNullable<ReturnType<typeof transportFor>> }) | null {
@@ -75,12 +99,14 @@ interface StartOptions {
     owner?: LaunchOwner;
 }
 
-/* Whether a canvas of the project stands in this window, whose prompt stack shows the project's cards. */
+/* Whether a canvas stands in this window, whose prompt stack shows the project's cards. On a main canvas one stack has those of all its projects. */
 function promptStackShown(): boolean {
-    const state = useDocument.getState();
-    const shown = state.maximized !== null ? [state.maximized] : shownViewIds(state);
+    return placesOnPage().some(({ document }) => {
+        const state = document.getState();
+        const shown = state.maximized !== null ? [state.maximized] : shownViewIds(state);
 
-    return state.views.some((view) => shown.includes(view.id) && isCanvasView(view));
+        return state.views.some((view) => shown.includes(view.id) && isCanvasView(view));
+    });
 }
 
 /*
@@ -118,7 +144,10 @@ export function followStart(
         return;
     }
 
-    const { setAsk } = useLaunches.getState();
+    const setAsk = (ask: LaunchAsk): void => {
+        bringForward(owner);
+        useLaunches.getState().setAsk(ask);
+    };
 
     if (result.outcome === 'busy' && result.busy !== undefined) {
         // Stopping the holder sends the start again, with the yes a machine before the cards needs once more.
@@ -147,7 +176,8 @@ export async function startLaunch(launchId: string, options: StartOptions = {}):
         return false;
     }
     // The chip shows the launch a person used last.
-    chooseLaunch(launchId);
+    useUi.getState().chooseLaunch(at.key, launchId);
+    useLaunches.getState().showRun(at.key, null);
     const restart = options.restart === true;
     const payload = { projectId: at.projectId, launchId, approve: options.approve, replace: options.replace };
     try {
@@ -321,6 +351,9 @@ export function showLaunchOutput(launchId?: string, owner?: LaunchOwner, worktre
     if (owner !== undefined && target(owner) === null) {
         return;
     }
+    if (owner !== undefined) {
+        bringForward(owner);
+    }
     if (launchId !== undefined) {
         chooseLaunch(launchId, worktree);
     }
@@ -328,11 +361,13 @@ export function showLaunchOutput(launchId?: string, owner?: LaunchOwner, worktre
 }
 
 /* Reveals the first view, or else node within it, that shows what `shows` looks for; false when none does. */
-function revealShowing(shows: (item: { kind: string; url?: unknown; device?: DeviceReference }) => boolean): boolean {
-    for (const view of useDocument.getState().views) {
-        const found = shows(view) ? view : nodesOfView(view).find(shows);
+function revealShowing(place: WorkspaceStores, shows: (item: { kind: string; url?: unknown; device?: DeviceReference }) => boolean): boolean {
+    const nodesOf = nodesOfViewIn(place);
+
+    for (const view of place.document.getState().views) {
+        const found = shows(view) ? view : nodesOf(view).find(shows);
         if (found !== undefined) {
-            revealNode(found.id);
+            revealNode(found.id, place);
             return true;
         }
     }
@@ -340,18 +375,18 @@ function revealShowing(shows: (item: { kind: string; url?: unknown; device?: Dev
 }
 
 /* The page at a launch's address: the browser that already shows it, else a new one on the canvas on screen, or as a view where there is none. */
-export function openLaunchAddress(url: string): void {
+export function openLaunchAddress(url: string, place: WorkspaceStores): void {
     const origin = originOf(url);
-    if (origin !== null && revealShowing((item) => item.kind === 'browser' && typeof item.url === 'string' && originOf(item.url) === origin)) {
+    if (origin !== null && revealShowing(place, (item) => item.kind === 'browser' && typeof item.url === 'string' && originOf(item.url) === origin)) {
         return;
     }
 
-    void (hasActiveCanvas(useDocument.getState()) ? createNodeAction('browser', { url }) : createViewAction('browser', { url }));
+    void (hasActiveCanvas(place.document.getState()) ? createNodeAction('browser', { url }, place) : createViewAction('browser', { url }, place));
 }
 
 /* The device a launch runs on: the node or view that already shows it, else a new device view. */
-export function showLaunchDevice(device: DeviceInfo): void {
-    if (!revealShowing((item) => item.kind === 'device' && item.device !== undefined && deviceMatches(device, item.device))) {
-        void createViewAction('device', { device: deviceReferenceOf(device) });
+export function showLaunchDevice(device: DeviceInfo, place: WorkspaceStores): void {
+    if (!revealShowing(place, (item) => item.kind === 'device' && item.device !== undefined && deviceMatches(device, item.device))) {
+        void createViewAction('device', { device: deviceReferenceOf(device) }, place);
     }
 }

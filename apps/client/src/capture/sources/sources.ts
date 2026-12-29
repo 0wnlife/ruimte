@@ -6,10 +6,10 @@ import { guestDrawn, webContentsIdOf } from '@/clients/browser/preview-guests';
 import { browserRegistry } from '@/clients/browser/registry';
 import { desktop } from '@/desktop/bridge';
 import { cellElement, subscribeCells } from '@/layout/cell-rects';
-import { maximizedNodeOf, subscribeCanvases } from '@/state/canvas';
+import { maximizedNodeOf } from '@/state/canvas';
 import { currentEndpointId } from '@/state/current-endpoint';
-import { useDocument } from '@/state/document';
 import { endpointKey } from '@/state/keys';
+import { followPlaces } from '@/state/places';
 import { aimAtPoint, aimBox, aimRect, aimZoom, labelOf, liveWorld, type AimWorld, type Box } from './aim';
 import { assemble, DRAWN_DEADLINE_MS, watchTarget, type TargetState } from './opened';
 import { cutTo, liveStreamDeps, openTargetStream, pointerInFramesOf, stopStream, type StreamDeps, type StreamSettings, type TargetStream } from './stream';
@@ -78,7 +78,19 @@ function liveSourceEnv(): SourceEnv {
             return cell.querySelector<HTMLElement>(`[data-node-id="${CSS.escape(aim.nodeId)}"]`);
         },
         drawn: guestDrawn,
-        layoutChanges: [subscribeCanvases, subscribeCells, (listener) => useDocument.subscribe(listener)]
+        layoutChanges: [
+            subscribeCells,
+            (listener) =>
+                followPlaces((stores) => {
+                    const offCanvases = stores.canvases.subscribe(listener);
+                    const offDocument = stores.document.subscribe(listener);
+
+                    return () => {
+                        offCanvases();
+                        offDocument();
+                    };
+                }, listener)
+        ]
     };
 }
 

@@ -1,11 +1,13 @@
 import { useEffect } from 'react';
 import { create } from 'zustand';
-import { currentEndpointId, useEndpointId } from '@/state/current-endpoint';
-import { dropEndpoint, endpointKey, isOfEndpoint, patchIn, splitKey } from '@/state/keys';
-import { useProject } from '@/state/project';
+import { useEndpointId } from '@/state/current-endpoint';
+import { dropEndpoint, endpointKey, isOfEndpoint, patchIn } from '@/state/keys';
+import { followPlaces, placeOf, projectIdIn } from '@/state/places';
+import { defaultProjectStore, useProject } from '@/state/project';
+import type { WorkspaceStores } from '@/state/workspace-stores';
 import { isConnectionError, readOnEveryOpen, TransportError, type Transport } from '@/transport-api/transport';
 import { transportFor } from '@/transport/index';
-import { windowWorkspace } from '@/workspace/window';
+import { connectionOf } from '@/workspace/connections';
 
 /* What one node shows of the view it points at. `snapshot` is null until the file has been read. */
 interface ViewMirror<TSnapshot> {
@@ -18,23 +20,27 @@ interface ViewMirror<TSnapshot> {
 }
 
 interface MirrorState<TSnapshot> {
-    /* Keyed with `endpointKey` over the view id: a view belongs to a project on one machine. */
+    /* Keyed with `mirrorKey`: a view belongs to a project on one machine, and two projects may each have one of the same id. */
     byKey: Record<string, ViewMirror<TSnapshot>>;
 }
 
 interface ViewMirrorKind<TSnapshot> {
     /*
-     * Every change to what an editor of this kind shows, in every cell, since the view a node mirrors
+     * Every change to what an editor of this kind shows, in every cell of a project, since the view a node mirrors
      * may stand in the cell beside it. An editor emptied on its way off screen reports nothing.
      */
-    subscribeSnapshots(listener: (viewId: string, snapshot: TSnapshot) => void): () => void;
-    /* What the editor of this view holds right now, with its unsaved edits, or null when none has it. */
-    liveSnapshot(viewId: string): TSnapshot | null;
+    subscribeSnapshots(place: WorkspaceStores, listener: (viewId: string, snapshot: TSnapshot) => void): () => void;
+    /* What the editor of this view in a project holds right now, with its unsaved edits, or null when none has it. */
+    liveSnapshot(place: WorkspaceStores, viewId: string): TSnapshot | null;
     /* The code the machine refuses `open` with when the project has no such view. */
     notFound: string;
     open(link: Transport, projectId: string, viewId: string): Promise<TSnapshot>;
     /* The writes of an agent, another client or an editor on disk. */
-    onChanged(link: Transport, listener: (viewId: string, snapshot: TSnapshot) => void): void;
+    onChanged(link: Transport, listener: (projectId: string, viewId: string, snapshot: TSnapshot) => void): void;
+}
+
+function mirrorKey(endpointId: string, projectId: string, viewId: string): string {
+    return endpointKey(endpointId, `${projectId}/${viewId}`);
 }
 
 interface ViewMirrorHook<TSnapshot> {
@@ -54,7 +60,8 @@ export function createViewMirror<TSnapshot>(kind: ViewMirrorKind<TSnapshot>): Vi
         useMirrors.setState((state) => ({ byKey: patchIn(state.byKey, key, empty, patch) }));
     };
 
-    const watchers = new Map<string, number>();
+    /* How many nodes show a view, by its key. */
+    const watchers = new Map<string, { count: number; projectId: string; viewId: string }>();
     const refresh = (key: string, snapshot: TSnapshot): void => {
         if (watchers.has(key)) {
             put(key, { snapshot, gone: false, failed: false, loading: false });
@@ -69,11 +76,19 @@ export function createViewMirror<TSnapshot>(kind: ViewMirrorKind<TSnapshot>): Vi
             return;
         }
         wiredStores = true;
-        kind.subscribeSnapshots((viewId, snapshot) => refresh(endpointKey(currentEndpointId(), viewId), snapshot));
-        useProject.subscribe((state, previous) => {
-            // Another project has other views; whatever was mirrored belongs to the one that left.
+        followPlaces((place) =>
+            kind.subscribeSnapshots(place, (viewId, snapshot) => {
+                const projectId = projectIdIn(place);
+                const { currentEndpointId } = place.project.getState();
+                if (projectId !== null && currentEndpointId !== null) {
+                    refresh(mirrorKey(currentEndpointId, projectId, viewId), snapshot);
+                }
+            })
+        );
+        defaultProjectStore.subscribe((state, previous) => {
+            // The window's other project has other views; whatever was mirrored belongs to the one that left.
             if (state.current?.projectId !== previous.current?.projectId) {
-                const endpointId = currentEndpointId();
+                const endpointId = previous.currentEndpointId ?? '';
                 useMirrors.setState((mirrors) => ({ byKey: dropEndpoint(mirrors.byKey, endpointId) }));
             }
         });
@@ -85,23 +100,23 @@ export function createViewMirror<TSnapshot>(kind: ViewMirrorKind<TSnapshot>): Vi
             return;
         }
         wired.set(endpointId, link);
-        kind.onChanged(link, (viewId, snapshot) => refresh(endpointKey(endpointId, viewId), snapshot));
+        kind.onChanged(link, (projectId, viewId, snapshot) => refresh(mirrorKey(endpointId, projectId, viewId), snapshot));
         readOnEveryOpen(link, () => {
             if ([...watchers.keys()].some((key) => isOfEndpoint(key, endpointId))) {
-                void reload(endpointId);
+                reload(endpointId);
             }
         });
     };
 
-    const load = (endpointId: string, viewId: string): void => {
-        const projectId = useProject.getState().current?.projectId;
+    const load = (endpointId: string, projectId: string, viewId: string): void => {
         const link = transportFor(endpointId);
-        if (!projectId || !link) {
+        if (!link) {
             return;
         }
-        const key = endpointKey(endpointId, viewId);
+        const key = mirrorKey(endpointId, projectId, viewId);
+        const place = placeOf(projectId, endpointId);
         // A view already open in a cell is in that editor, with the edits it has not saved yet.
-        const editor = kind.liveSnapshot(viewId);
+        const editor = place === null ? null : kind.liveSnapshot(place, viewId);
         if (editor !== null) {
             put(key, { snapshot: editor, gone: false, failed: false, loading: false });
             return;
@@ -124,17 +139,22 @@ export function createViewMirror<TSnapshot>(kind: ViewMirrorKind<TSnapshot>): Vi
             });
     };
 
-    const reload = async (endpointId: string): Promise<void> => {
-        const connection = windowWorkspace()?.connection;
+    const reload = (endpointId: string): void => {
+        const projects = new Set([...watchers].flatMap(([key, { projectId }]) => (isOfEndpoint(key, endpointId) ? [projectId] : [])));
 
-        // A machine that restarted has no project open until the workspace opened it there again.
-        if (connection?.endpointId === endpointId) {
-            await connection.projects.whenOpen();
+        for (const projectId of projects) {
+            void reloadProject(endpointId, projectId);
         }
+    };
 
-        for (const key of watchers.keys()) {
-            if (isOfEndpoint(key, endpointId)) {
-                load(endpointId, splitKey(key).id);
+    /* A machine that restarted has a project open only once its own client opened it there again, each at a moment of its own. */
+    const reloadProject = async (endpointId: string, projectId: string): Promise<void> => {
+        const place = placeOf(projectId, endpointId);
+        await (place === null ? null : connectionOf(place))?.projects.whenOpen();
+
+        for (const [key, watcher] of watchers) {
+            if (isOfEndpoint(key, endpointId) && watcher.projectId === projectId) {
+                load(endpointId, projectId, watcher.viewId);
             }
         }
     };
@@ -142,29 +162,30 @@ export function createViewMirror<TSnapshot>(kind: ViewMirrorKind<TSnapshot>): Vi
     /* What one node shows, kept while the node is on screen. Nothing is closed: the editor owns that. */
     return (viewId) => {
         const endpointId = useEndpointId();
-        const key = viewId ? endpointKey(endpointId, viewId) : null;
+        const projectId = useProject((state) => state.current?.projectId ?? null);
+        const key = viewId && projectId !== null ? mirrorKey(endpointId, projectId, viewId) : null;
 
         useEffect(() => {
-            if (!viewId || !key) {
+            if (!viewId || projectId === null || !key) {
                 return;
             }
             wireStores();
             wireEndpoint(endpointId);
-            const others = watchers.get(key) ?? 0;
-            watchers.set(key, others + 1);
+            const others = watchers.get(key)?.count ?? 0;
+            watchers.set(key, { count: others + 1, projectId, viewId });
             // A row nobody watched missed every change since.
             if (others === 0 || !useMirrors.getState().byKey[key]) {
-                load(endpointId, viewId);
+                load(endpointId, projectId, viewId);
             }
             return () => {
-                const left = (watchers.get(key) ?? 1) - 1;
+                const left = (watchers.get(key)?.count ?? 1) - 1;
                 if (left > 0) {
-                    watchers.set(key, left);
+                    watchers.set(key, { count: left, projectId, viewId });
                     return;
                 }
                 watchers.delete(key);
             };
-        }, [endpointId, key, viewId]);
+        }, [endpointId, key, projectId, viewId]);
 
         return useMirrors((state) => (key ? (state.byKey[key] ?? null) : null));
     };

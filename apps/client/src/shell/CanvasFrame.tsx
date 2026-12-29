@@ -9,6 +9,7 @@ import { placeCanvas } from '@/main-canvas/actions';
 import type { PlaneState } from '@/main-canvas/camera';
 import { frameOf } from '@/main-canvas/frames';
 import { contentOfEditor } from '@/main-canvas/members';
+import type { CanvasRef } from '@/main-canvas/rules';
 import { useCanvas, useCanvasStore } from '@/state/canvas';
 import { ViewMenuItems } from '@/view-menu/ViewMenuItems';
 
@@ -25,7 +26,20 @@ interface FrameDrag {
  * The frame a canvas has on a main canvas, drawn in the canvas's own world under everything on it. It goes around what the
  * canvas holds, so it grows with it. Its title names the canvas, moves it and has its menu.
  */
-export function CanvasFrame({ viewId, name, at, focused, plane }: { viewId: string; name: string; at: Point; focused: boolean; plane: StoreApi<PlaneState> }) {
+export function CanvasFrame({
+    canvas,
+    name,
+    at,
+    focused,
+    plane
+}: {
+    canvas: CanvasRef;
+    name: string;
+    at: Point;
+    focused: boolean;
+    plane: StoreApi<PlaneState>;
+}) {
+    const { projectId, viewId } = canvas;
     const { t } = useTranslation('canvas');
     const canvasStore = useCanvasStore();
     const nodes = useCanvas((state) => state.nodes);
@@ -42,10 +56,10 @@ export function CanvasFrame({ viewId, name, at, focused, plane }: { viewId: stri
             const to = dragRef.current?.to ?? null;
 
             if (to !== null) {
-                plane.getState().release(viewId, to);
+                plane.getState().release({ projectId, viewId }, to);
             }
         },
-        [plane, viewId]
+        [plane, projectId, viewId]
     );
 
     const onPointerDown = (event: ReactPointerEvent<HTMLElement>): void => {
@@ -72,7 +86,7 @@ export function CanvasFrame({ viewId, name, at, focused, plane }: { viewId: stri
 
         if (drag.to !== null || next.x !== drag.at.x || next.y !== drag.at.y) {
             drag.to = next;
-            plane.getState().hold(viewId, next);
+            plane.getState().hold(canvas, next);
         }
     };
 
@@ -85,13 +99,13 @@ export function CanvasFrame({ viewId, name, at, focused, plane }: { viewId: stri
         }
 
         if (!save) {
-            plane.getState().release(viewId, to);
+            plane.getState().release(canvas, to);
 
             return;
         }
 
         // Held until the machine answered, or the frame would jump back for that moment. A refusal puts it back.
-        void placeCanvas(viewId, to).finally(() => plane.getState().release(viewId, to));
+        void placeCanvas(canvas, to).finally(() => plane.getState().release(canvas, to));
     };
 
     return (

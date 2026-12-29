@@ -6,45 +6,51 @@ import { databaseConnections, useDatabaseConnections } from '@/database/connecti
 import { snapshotTrigger } from '@/database/snapshot-triggers';
 import { ensureSqlBindings, sqlBindings } from '@/database/sql-bindings';
 import { endpointKey } from '@/state/keys';
-import { defaultProjectStore } from '@/state/project';
+import { followPlaces, placesOnPage, projectIdIn } from '@/state/places';
 import { fireAndForget } from '@/transport-api/transport';
 import { useWindow, windowWorkspace } from '@/workspace/window';
 
-let current: { key: string; client: DatabaseClient; stop(): void } | null = null;
+const clients = new Map<string, { client: DatabaseClient; stop(): void }>();
 let following = false;
 
-/* The machine and the project of the window, which is whose client there is. */
-function windowKey(): string | null {
+/* The projects on this page, which is whose clients there are. All are on the machine of the window. */
+function keysOnPage(): Set<string> {
     const workspace = windowWorkspace();
-    const project = defaultProjectStore.getState().current;
-    return workspace === null || project === null ? null : endpointKey(workspace.connection.endpointId, project.projectId);
+
+    return new Set(
+        workspace === null
+            ? []
+            : placesOnPage().flatMap((stores) => {
+                  const projectId = projectIdIn(stores);
+
+                  return projectId === null ? [] : [endpointKey(workspace.connection.endpointId, projectId)];
+              })
+    );
 }
 
-function letGo(): void {
-    if (current !== null) {
-        current.stop();
-        void current.client.dispose();
-        current = null;
-    }
-}
-
-/* A workspace that goes, or moves to another project, takes its client with it, and the sessions it holds on the machine. */
+/* A project that leaves the page takes its client with it, and the sessions it holds on the machine. One that only goes behind another keeps them. */
 function follow(): void {
-    if (current !== null && windowKey() !== current.key) {
-        letGo();
+    const onPage = keysOnPage();
+
+    for (const [key, { client, stop }] of [...clients]) {
+        if (!onPage.has(key)) {
+            clients.delete(key);
+            stop();
+            void client.dispose();
+        }
     }
 }
 
 /*
- * One client per workspace, shared by every database surface so they use one session on the machine. Every
+ * One client per project, shared by every database surface so they use one session on the machine. Every
  * request goes as a person's action. Reading a connection's tree and a statement that changes a schema both
  * have the machine take its schema snapshots again.
  */
 export function databaseClientFor(key: string): DatabaseClient {
-    if (current?.key === key) {
-        return current.client;
+    const known = clients.get(key);
+    if (known !== undefined) {
+        return known.client;
     }
-    letGo();
     ensureSqlBindings();
     const observe = snapshotTrigger(
         () => databaseConnections.list(useDatabaseConnections.getState()),
@@ -65,11 +71,11 @@ export function databaseClientFor(key: string): DatabaseClient {
             announceChange(client, change);
         }
     });
-    current = { key, client, stop: () => stop?.() };
+    clients.set(key, { client, stop: () => stop?.() });
     if (!following) {
         following = true;
         useWindow.subscribe(follow);
-        defaultProjectStore.subscribe(follow);
+        followPlaces(({ project }) => project.subscribe(follow), follow);
     }
     return client;
 }

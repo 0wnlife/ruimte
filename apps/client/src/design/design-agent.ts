@@ -11,8 +11,11 @@ import { revealDesignWhenItLands } from '@/project/views';
 import { useDesignChat } from '@/state/design-chat';
 import { useDesignById } from '@/state/design-places';
 import { endpointKey } from '@/state/keys';
+import { settledPlace } from '@/state/places';
 import { useProject } from '@/state/project';
 import { useToasts } from '@/state/toasts';
+import { useProjectStores } from '@/state/workspace';
+import type { WorkspaceStores } from '@/state/workspace-stores';
 import { machineTransport } from '@/transport';
 import { orNull } from '@/transport-api/transport';
 import { useMachineAnswers } from '@/transport/features';
@@ -120,6 +123,7 @@ export interface KeepDesign {
 export function useKeepDesign({ endpointId, agentId, title, folder }: Pick<AgentDesign, 'endpointId' | 'agentId' | 'title' | 'folder'>): KeepDesign | null {
     const offered = useDesignOffered();
     const answers = useMachineAnswers(endpointId, 'design.keep');
+    const stores = useProjectStores();
     const projectId = useProject((state) => state.current?.projectId ?? null);
     const kept = useDesignById(agentId) !== null;
     const [busy, setBusy] = useState(false);
@@ -128,7 +132,7 @@ export function useKeepDesign({ endpointId, agentId, title, folder }: Pick<Agent
         return null;
     }
 
-    const keep = async (): Promise<boolean> => {
+    const keep = async (place: WorkspaceStores): Promise<boolean> => {
         if ((await listDesignFolder(endpointId, folder)).kind === 'missing') {
             useToasts.getState().show({ kind: 'error', title: i18next.t('shell:design.card.gone') });
 
@@ -138,14 +142,16 @@ export function useKeepDesign({ endpointId, agentId, title, folder }: Pick<Agent
         const name = clipText(title.trim(), MAX_TITLE_LENGTH) || i18next.t('shell:nodeKinds.design');
         const { designId } = await machineTransport(endpointId).request('design.keep', { projectId, agentId, name });
 
-        revealDesignWhenItLands(designId);
+        revealDesignWhenItLands(designId, place);
 
         return true;
     };
 
     const run = async (): Promise<boolean> => {
+        const place = settledPlace(stores);
+
         if (kept) {
-            revealDesignWhenItLands(agentId);
+            revealDesignWhenItLands(agentId, place);
 
             return true;
         }
@@ -153,7 +159,7 @@ export function useKeepDesign({ endpointId, agentId, title, folder }: Pick<Agent
         setBusy(true);
 
         try {
-            return await keep();
+            return await keep(place);
         } catch (error) {
             useToasts.getState().show({ kind: 'error', title: i18next.t('shell:design.failedAction'), description: messageOf(error) });
 

@@ -9,6 +9,7 @@ import { useProjectNodes, worktreeLists, type WorktreeNode } from '@/controllers
 import { nodeWorking } from '@/state/agent-work';
 import { useEndpointId } from '@/state/current-endpoint';
 import { useFiles } from '@/state/files';
+import { ProjectStoresContext } from '@/state/front';
 import { endpointKey } from '@/state/keys';
 import { useSessions } from '@/state/sessions';
 import { useSettings } from '@/state/settings';
@@ -26,6 +27,16 @@ import { CommitFirstRow, MergeConfirm, MergeStrategyField, MergeSummary, WorkedB
  * it opens, remembers the strategy on this client, and stops an agent still working in one first.
  */
 export function MergeWorktreeDialog() {
+    const request = worktreeMergeDialog.useRequest();
+
+    return (
+        <ProjectStoresContext value={request?.place ?? null}>
+            <MergeQuestion />
+        </ProjectStoresContext>
+    );
+}
+
+function MergeQuestion() {
     const { t } = useTranslation(['shell', 'common']);
     const request = worktreeMergeDialog.useRequest();
     const endpointId = useEndpointId();
@@ -95,9 +106,13 @@ export function MergeWorktreeDialog() {
     };
 
     const view = (worktree: Worktree): void => {
+        if (request === null) {
+            return;
+        }
+
         const tab = worktreeDiffTab(worktree);
         close();
-        useFiles.getState().open(tab.path, tabLimit, tab.view);
+        useFiles.getState().open(request.place, tab.path, tabLimit, tab.view);
     };
 
     const confirm = (): void => {
@@ -121,7 +136,7 @@ export function MergeWorktreeDialog() {
             };
         });
         close();
-        void mergeWithToasts(transport, request.folder, runs, () => worktreeLists.reload(endpointId, request.folder));
+        void mergeWithToasts(request.place, transport, request.folder, runs, () => worktreeLists.reload(endpointId, request.folder));
     };
 
     // The agents a stop takes along are a clause inside the sentence, so the two counts each pick their own wording.

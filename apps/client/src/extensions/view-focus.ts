@@ -1,3 +1,5 @@
+import type { StoreApi } from 'zustand';
+import type { DocumentState } from '@/state/document';
 import { focusCellOfView } from '@/surface/guest-focus';
 
 /* How a view on screen takes the keyboard, by its id, from whatever draws it: a chat's composer, a terminal's cell. */
@@ -14,11 +16,11 @@ export function provideViewFocus(viewId: string, focus: () => void): () => void 
 }
 
 /* `views.focus`: the view's own way in, or else a press in its cell. */
-export function focusView(viewId: string): void {
+export function focusView(viewId: string, document: StoreApi<DocumentState>): void {
     const focus = focusers.get(viewId);
 
     if (focus === undefined) {
-        focusCellOfView(viewId);
+        focusCellOfView(viewId, document);
 
         return;
     }

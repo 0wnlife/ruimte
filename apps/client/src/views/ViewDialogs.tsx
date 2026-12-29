@@ -2,18 +2,31 @@ import { PromptDialog, Dialog } from '@adecore/ui';
 import { useTranslation } from 'react-i18next';
 import { createViewAction, promoteNodeAction } from '@/action-port/person-actions';
 import { viewDialog } from '@/project/dialogs';
-import { useCanvas } from '@/state/canvas';
 import { useDocument } from '@/state/document';
+import { ProjectStoresContext } from '@/state/front';
+import { useViewNodes } from '@/state/view-nodes';
 import { ViewSettingsDialog } from '@/views/ViewSettingsDialog';
 
 /* Settings, promoting and a new page: everything a view asks before it happens. */
 export function ViewDialogs() {
+    const request = viewDialog.useRequest();
+
+    return (
+        <ProjectStoresContext value={request?.place ?? null}>
+            <ViewQuestions />
+        </ProjectStoresContext>
+    );
+}
+
+function ViewQuestions() {
     const { t } = useTranslation(['shell', 'common']);
     const dialog = viewDialog.useRequest();
     const setDialog = viewDialog.set;
     const viewId = dialog && 'viewId' in dialog ? dialog.viewId : null;
     const view = useDocument((s) => s.views.find((each) => each.id === viewId) ?? null);
-    const nodeTitle = useCanvas((s) => (dialog?.kind === 'promote' ? (s.nodes[dialog.nodeId]?.title ?? null) : null));
+    const nodeTitle = useViewNodes((views, nodesOf) =>
+        dialog?.kind === 'promote' ? (views.flatMap(nodesOf).find((node) => node.id === dialog.nodeId)?.title ?? null) : null
+    );
 
     const close = (): void => setDialog(null);
     /* A dialog asked about a view that is gone in the meantime has nothing left to ask. */
@@ -28,7 +41,9 @@ export function ViewDialogs() {
                 field={{ ariaLabel: t('viewDialogs.newBrowser.label'), placeholder: 'localhost:5173' }}
                 confirmLabel={t('common:action.open')}
                 onConfirm={(url) => {
-                    void createViewAction('browser', { url });
+                    if (dialog !== null) {
+                        void createViewAction('browser', { url }, dialog.place);
+                    }
                     close();
                 }}
                 onOpenChange={close}
@@ -41,7 +56,7 @@ export function ViewDialogs() {
                 confirmLabel={t('viewDialogs.promote.confirm')}
                 onConfirm={() => {
                     if (dialog?.kind === 'promote') {
-                        promoteNodeAction(dialog.nodeId);
+                        promoteNodeAction(dialog.nodeId, dialog.place);
                     }
                     close();
                 }}

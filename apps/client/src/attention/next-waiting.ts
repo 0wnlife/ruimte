@@ -7,6 +7,7 @@ import { sidebarWaitingNodes } from '@/state/attention';
 import { currentEndpointId } from '@/state/current-endpoint';
 import { useDocument } from '@/state/document';
 import { endpointKey, splitKey } from '@/state/keys';
+import { placeOf, placeInFront } from '@/state/places';
 import { useProject } from '@/state/project';
 import { useSessions } from '@/state/sessions';
 import { useSettings } from '@/state/settings';
@@ -40,7 +41,7 @@ function openProjectWaits(): ProjectWait[] {
     const tabs = useSettings.getState().projectNavigation === 'tabs' ? useWindowTabs.getState().tabs.keys : [currentKey];
     const nodes = projectNodes();
     const cardWaits = currentCardWaits();
-    const live = projectWaiting(cardWaits);
+    const live = projectWaiting(cardWaits, placeInFront());
     const snoozes = useSnoozes.getState().byKey;
     const delegated = { tasks: useTasks.getState().byEndpoint, sessions: useSessions.getState().byKey, chats: useChats.getState().statusByKey };
     const waits: ProjectWait[] = [];
@@ -100,11 +101,12 @@ export function revealNextWaiting(): boolean {
         return false;
     }
 
-    const current = useProject.getState();
+    // A project with a canvas on the main canvas is here as well, and going to it leaves the main canvas where it is.
+    const here = placeOf(target.projectId, target.endpointId);
 
-    if (current.currentEndpointId === target.endpointId && current.current?.projectId === target.projectId) {
+    if (here !== null) {
         visited = target;
-        revealNode(target.nodeId);
+        revealNode(target.nodeId, here);
         bringPromptToFront(target.nodeId);
 
         return true;
@@ -115,12 +117,10 @@ export function revealNextWaiting(): boolean {
 
     void showSidebarProject(target.endpointId, target.projectId)
         .then((shown) => {
-            if (!shown) {
-                return;
-            }
+            const place = shown ? placeOf(target.projectId, target.endpointId) : null;
 
-            if (projectWaiting(currentCardWaits()).some((entry) => entry.id === target.nodeId)) {
-                revealNode(target.nodeId);
+            if (place !== null && projectWaiting(currentCardWaits(), place).some((entry) => entry.id === target.nodeId)) {
+                revealNode(target.nodeId, place);
                 bringPromptToFront(target.nodeId);
             }
         })

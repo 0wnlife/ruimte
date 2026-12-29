@@ -8,7 +8,9 @@ import { useTranslation } from 'react-i18next';
 import { agentsToOffer, useAgentChats, useChatChooser, useChooserSections, type ChooserChat } from '@/chat-offer/chat-chooser';
 import { linkedChatsOfNode, sendOffer, startLinkedChatOrTell, type SelectionOffer } from '@/chat-offer/selection-to-chat';
 import { availableAgents } from '@/state/agent-availability';
+import { ProjectStoresContext } from '@/state/front';
 import { useProject } from '@/state/project';
+import type { WorkspaceStores } from '@/state/workspace-stores';
 import { useDetectProviders } from '@/transport/provider-detection';
 
 function ChatRows({
@@ -37,12 +39,12 @@ function ChatRows({
  * Which chat gets a block of text: the ones linked to where it came from, the ones in sight, the rest of
  * the project, and a new chat per agent the app offers. A pick only fills the prompt; nothing is sent.
  */
-function ChooserMenu({ offer, x, y }: { offer: SelectionOffer; x: number; y: number }) {
+function ChooserMenu({ offer, x, y, place }: { offer: SelectionOffer; x: number; y: number; place: WorkspaceStores }) {
     const { t } = useTranslation('chat');
     const providers = useProviders((s) => s.providers);
     const trigger = useRef<HTMLDivElement>(null);
     const picked = useRef(false);
-    const linkedIds = 'nodeId' in offer.source ? linkedChatsOfNode(offer.source.nodeId) : [];
+    const linkedIds = 'nodeId' in offer.source ? linkedChatsOfNode(offer.source.nodeId, place) : [];
     const sections = useChooserSections(linkedIds);
     const projectFolder = useProject((state) => state.current?.folder ?? null);
     const folder = 'folder' in offer.source && offer.source.folder !== projectFolder ? offer.source.folder : null;
@@ -88,7 +90,7 @@ function ChooserMenu({ offer, x, y }: { offer: SelectionOffer; x: number; y: num
                             providerName={providerName}
                             onPick={(chatId) => {
                                 picked.current = true;
-                                sendOffer(chatId, offer);
+                                sendOffer(chatId, offer, place);
                             }}
                         />
                     </ContextMenu.Group>
@@ -102,7 +104,7 @@ function ChooserMenu({ offer, x, y }: { offer: SelectionOffer; x: number; y: num
                                 <ContextMenu.Item
                                     onClick={() => {
                                         picked.current = true;
-                                        void startLinkedChatOrTell(offer, provider.kind);
+                                        void startLinkedChatOrTell(offer, provider.kind, place);
                                     }}
                                 >
                                     <Plus size={14} /> {t('selection.newWith', { provider: provider.name })}
@@ -121,5 +123,10 @@ function ChooserMenu({ offer, x, y }: { offer: SelectionOffer; x: number; y: num
 /* The one chooser of the window, opened by `offerSelection` from wherever the text was selected. */
 export function ChatChooserMenu() {
     const request = useChatChooser((s) => s.request);
-    return request === null ? null : <ChooserMenu key={`${request.x},${request.y}`} offer={request.offer} x={request.x} y={request.y} />;
+
+    return request === null ? null : (
+        <ProjectStoresContext value={request.place}>
+            <ChooserMenu key={`${request.x},${request.y}`} offer={request.offer} x={request.x} y={request.y} place={request.place} />
+        </ProjectStoresContext>
+    );
 }

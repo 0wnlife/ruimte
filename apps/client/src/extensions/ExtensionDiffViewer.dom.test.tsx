@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import { act } from 'react';
 import { contribute } from '@/state/extension-registry';
 import { useFiles } from '@/state/files';
+import { defaultWorkspaceStores } from '@/state/workspace';
 import { mount, until, type Mounted } from '../../testing/dom';
 import { FakeMachine } from '../../testing/fake-machine';
 import { openFakeWorkspace, type FakeWorkspace } from '../../testing/fake-workspace';
@@ -47,7 +48,7 @@ function shown(): string | null {
 
 describe("an extension's diff viewer", () => {
     test("reads the diff Ruimte's own viewer reads, and again when the checkout changes", async () => {
-        await act(async () => useFiles.getState().open(FILE, 8, { kind: 'diff', cwd: CWD, scope: 'base', staged: true, base: 'main' }));
+        await act(async () => useFiles.getState().open(defaultWorkspaceStores, FILE, 8, { kind: 'diff', cwd: CWD, scope: 'base', staged: true, base: 'main' }));
         await until(() => shown() === 'patch 1');
 
         expect(machine.requests('git.diff')[0]).toMatchObject({ cwd: CWD, path: 'src/board.poc', scope: 'base', staged: true, base: 'main' });
@@ -63,7 +64,7 @@ describe("an extension's diff viewer", () => {
         };
 
         machine.answer('git.diff', failing);
-        await act(async () => useFiles.getState().open(FILE, 8, { kind: 'diff', cwd: CWD, scope: 'worktree', staged: false }));
+        await act(async () => useFiles.getState().open(defaultWorkspaceStores, FILE, 8, { kind: 'diff', cwd: CWD, scope: 'worktree', staged: false }));
         await until(() => document.body.textContent?.includes('index.lock is in the way') ?? false);
 
         expect(shown()).toBeNull();

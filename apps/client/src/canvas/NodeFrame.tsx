@@ -50,6 +50,7 @@ import { useCellHasFocus } from '@/state/document';
 import { useEndpointIdOfMachine } from '@/state/endpoints';
 import { useEndpointOfNode } from '@/state/keys';
 import { useNodeInViewport } from '@/state/node-in-view';
+import { useCellPlace, usePressPlace } from '@/state/places';
 import { useProject } from '@/state/project';
 import { selectedIds } from '@/state/selection';
 import { useChildTask } from '@/state/tasks';
@@ -188,6 +189,8 @@ function Title({ id, title, editing, muted, onDone }: { id: string; title: strin
 
 function TitleField({ id, title, onDone }: { id: string; title: string; onDone: () => void }) {
     const canvasStore = useCanvasStore();
+    const place = useCellPlace();
+    const placeOfPress = usePressPlace();
 
     return (
         <RenameInput
@@ -196,10 +199,10 @@ function TitleField({ id, title, onDone }: { id: string; title: string; onDone: 
             onPointerDown={(e) => e.stopPropagation()}
             onDone={(next) => {
                 if (next) {
-                    renameNodeAction(canvasStore.getState().viewId, id, next);
+                    renameNodeAction(canvasStore.getState().viewId, id, next, placeOfPress());
                 } else if (next === null) {
                     // An empty field is not a name: it hands the node back to whatever named it before.
-                    resetTitle(id);
+                    resetTitle(id, undefined, place);
                 }
                 onDone();
             }}
@@ -311,6 +314,7 @@ function NodeSheet({ id, z }: { id: string; z: number }) {
 function NodeFrameContent({ id, z }: { id: string; z: number }) {
     const { t } = useTranslation('canvas');
     const canvasStore = useCanvasStore();
+    const placeOfPress = usePressPlace();
     // The delete question asks about the project's worktrees, which are the workspace's whichever machine the node runs on.
     const transport = useWorkspace()?.connection.transport ?? null;
     const node = useCanvas((s) => s.nodes[id]);
@@ -410,7 +414,7 @@ function NodeFrameContent({ id, z }: { id: string; z: number }) {
     const visibleTitle = node.kind === 'browser' && !renaming ? browserTitle : node.title;
     const remove = (): void => {
         canvasStore.getState().select([id]);
-        void deleteSelectionAsking(canvasStore, transport);
+        void deleteSelectionAsking(canvasStore, transport, placeOfPress());
     };
     return (
         <ContextMenu.Root>

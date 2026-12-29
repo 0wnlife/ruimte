@@ -1,9 +1,8 @@
 import type { DatabaseClient } from '@adecore/database';
 import { chatNameOf, type DatabaseChangedEvent } from '@ruimte/contracts';
 import { focusChat } from '@/plan/plan-actions';
-import { useDocument } from '@/state/document';
-import { hiddenAgents } from '@/state/hidden-agents';
-import { nodesOfView } from '@/state/view-nodes';
+import { placeOfAgent, hiddenAgents } from '@/state/hidden-agents';
+import { nodesOfViewIn } from '@/state/view-nodes';
 
 interface ShownTable {
     readonly connectionId: string;
@@ -23,11 +22,12 @@ export function showTable(table: ShownTable): () => void {
 }
 
 function agentName(id: string): string | undefined {
-    const { views } = useDocument.getState();
+    const place = placeOfAgent(id);
+    const { views } = place.document.getState();
 
     return (
-        hiddenAgents().find((agent) => agent.id === id)?.title ??
-        views.flatMap((view) => nodesOfView(view)).find((node) => node.id === id)?.title ??
+        hiddenAgents(place).find((agent) => agent.id === id)?.title ??
+        views.flatMap((view) => nodesOfViewIn(place)(view)).find((node) => node.id === id)?.title ??
         views.find((view) => view.id === id)?.name ??
         chatNameOf(views, id) ??
         undefined

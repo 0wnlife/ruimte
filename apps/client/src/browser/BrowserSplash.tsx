@@ -9,6 +9,7 @@ import { useDevTunnelRows, publicAddressOf } from '@/browser/dev-tunnel-rows';
 import { openPage } from '@/browser/open-page';
 import { useEndpointId } from '@/state/current-endpoint';
 import { LOCAL_ENDPOINT_ID } from '@/state/endpoints';
+import { usePressPlace } from '@/state/places';
 import { useUi } from '@/state/ui';
 import { fireAndForget } from '@/transport-api/transport';
 import { useOptionalConnection } from '@/workspace/context';
@@ -64,6 +65,7 @@ export function BrowserSplash({ id, launches = [], className }: { id: string; la
         };
     }, [transport]);
 
+    const placeOfPress = usePressPlace();
     const taken = new Set(launches.map((launch) => launch.port));
     const tiles = devServerTiles(running, DEV_SERVER_PORTS, !isOwnMachine).filter((tile) => !taken.has(tile.port));
     const live = tiles.filter((tile) => tile.running);
@@ -100,7 +102,7 @@ export function BrowserSplash({ id, launches = [], className }: { id: string; la
                             icon={tile.running ? <span className="size-2 rounded-full bg-positive" /> : <Icon icon={Globe} size={16} />}
                             title={`localhost:${tile.port}`}
                             description={tile.detail}
-                            onClick={() => openPage(id, tile.url)}
+                            onClick={() => openPage(id, tile.url, placeOfPress())}
                         />
                         {tunnelAction(tile)}
                     </div>

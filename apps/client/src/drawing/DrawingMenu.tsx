@@ -20,11 +20,13 @@ import { fitAction, historyAction } from '@/action-port/person-actions';
 import { copyDrawing, cutSelection, deleteSelection, duplicateSelection, pasteInto, reorderSelection, toggleLockSelection } from '@/drawing/drawing-actions';
 import { DRAWING_SHORTCUTS } from '@/drawing/shortcuts';
 import { useDrawing, useDrawingStore } from '@/state/drawing';
+import { usePressPlace } from '@/state/places';
 
 /* Every item here is a key `use-drawing-keys.ts` binds; the menu shows them to a person who never learned the keys. */
 export function DrawingMenuPopup() {
     const { t } = useTranslation('drawing');
     const store = useDrawingStore();
+    const placeOfPress = usePressPlace();
     const viewId = useDrawing((s) => s.viewId);
     const selection = useDrawing((s) => s.selection.length);
     const elements = useDrawing((s) => s.elements.length);
@@ -90,7 +92,7 @@ export function DrawingMenuPopup() {
                 <Icon icon={Scan} size={14} /> {t('common:action.selectAll')} <Kbd shortcut={DRAWING_SHORTCUTS.selectAll} />
             </ContextMenu.Item>
             <ContextMenu.Separator />
-            <ContextMenu.Item className="text-status-error" disabled={!has} onClick={() => void deleteSelection(store)}>
+            <ContextMenu.Item className="text-status-error" disabled={!has} onClick={() => void deleteSelection(store, placeOfPress())}>
                 <Icon icon={Trash} size={14} /> {t('common:action.delete')} <Kbd shortcut={KEY_SHORTCUTS.backspace} />
             </ContextMenu.Item>
         </ContextMenu.Popup>

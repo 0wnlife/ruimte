@@ -1,11 +1,14 @@
 import { lazyDialog } from '@adecore/ui';
 import { createDialogState, createFlagState } from '@/registry/dialog-state';
 import type { DialogContribution } from '@/registry/dialogs';
+import type { WorkspaceStores } from '@/state/workspace-stores';
 import { MergeWorktreeDialog } from '@/worktrees/MergeWorktreeDialog';
 import { RemoveWorktreeDialog } from '@/worktrees/RemoveWorktreeDialog';
 import { WorktreeDialog } from '@/worktrees/WorktreeDialog';
 
 export interface WorktreeMergeRequest {
+    /* The project it is asked in, which a person may have left by the time a toast opens the question. */
+    place: WorkspaceStores;
     /* The project folder whose repository holds the worktrees. */
     folder: string;
     /* In the order they are merged; a group's are in the order of its members. */
@@ -16,6 +19,7 @@ export interface WorktreeMergeRequest {
 
 /* One worktree set of a project folder, by the folder of the set as `git.worktreeSets` answers it. */
 export interface WorktreeSetRequest {
+    place: WorkspaceStores;
     folder: string;
     path: string;
 }
@@ -26,7 +30,7 @@ export const worktreeSetMergeDialog = createDialogState<WorktreeSetRequest>();
 
 export const worktreeSetRemovalDialog = createDialogState<WorktreeSetRequest>();
 
-export const worktreeRemovalDialog = createDialogState<{ folder: string; paths: string[] }>();
+export const worktreeRemovalDialog = createDialogState<Omit<WorktreeMergeRequest, 'remove'>>();
 
 export const worktreeMergeDialog = createDialogState<WorktreeMergeRequest>();
 

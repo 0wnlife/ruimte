@@ -193,7 +193,7 @@ describe('the sub-agents of a chat', () => {
         await open();
         await openList();
         await clickOn(row('Write the queue')!);
-        expect(agentChatDialog.get()).toBe('writer');
+        expect(agentChatDialog.get()?.id).toBe('writer');
         await until(() => list() === null);
 
         await act(async () => agentChatDialog.set(null));

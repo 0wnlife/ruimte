@@ -2,7 +2,7 @@ import type { DraftLink } from '@/state/text-drafts';
 import { transportFor } from '@/transport/index';
 import { readLargeText } from '@/transport/large-text';
 import { writeMachineText } from '@/transport/write-text';
-import { windowWorkspace } from '@/workspace/window';
+import { connectionsOn } from '@/workspace/connections';
 
 export function liveDraftLink(endpointId: string): DraftLink | null {
     const transport = transportFor(endpointId);
@@ -16,9 +16,9 @@ export function liveDraftLink(endpointId: string): DraftLink | null {
             return read.kind === 'too-large' ? readLargeText(endpointId, path, read, null) : read;
         },
         write: (path, text, expectedMtime) => writeMachineText(transport, path, text, expectedMtime),
-        projectOpen: () => {
-            const connection = windowWorkspace()?.connection;
-            return connection?.endpointId === endpointId ? connection.projects.whenOpen() : Promise.resolve();
+        // The file may be in any project on this page, so each of them is waited for.
+        projectOpen: async () => {
+            await Promise.all(connectionsOn(endpointId).map(({ projects }) => projects.whenOpen()));
         }
     };
 }

@@ -212,7 +212,9 @@
         "nameHint": "Everyone on the project sees this name. Leave it empty for the view's own name."
     },
     "projectBanner": {
+        "inProject": "{{project}}: {{message}}",
         "goThere": "Go there",
+        "show": "Show",
         "back": "Back",
         "takeTheirs": "Take the file",
         "keepMine": "Keep mine",

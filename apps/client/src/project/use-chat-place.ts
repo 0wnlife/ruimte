@@ -4,6 +4,7 @@ import { focusNodeAction } from '@/action-port/person-actions';
 import { revealNode, showView } from '@/project/views';
 import { useCanvas, useCanvasStore } from '@/state/canvas';
 import { forkOriginIn } from '@/state/fork-origin';
+import { usePressPlace } from '@/state/places';
 import { useChildTask } from '@/state/tasks';
 import { useViewNodes } from '@/state/view-nodes';
 import { bringPromptToFront } from '@/surface/canvas/prompt-stack';
@@ -26,6 +27,7 @@ export function useChatPlace(chatId: string): ChatPlace {
     const title = useViewNodes((views, nodesOf) => forkOriginIn(views, nodesOf, chatId)?.title ?? null);
     const onThisCanvas = useCanvas((s) => chatId !== '' && s.nodes[chatId] !== undefined);
     const canvasStore = useCanvasStore();
+    const placeOfPress = usePressPlace();
     const task = useChildTask(chatId);
     const waitsInParent = title === null && task !== null && task.status === 'open';
     const parentOnThisCanvas = useCanvas((s) => task !== null && s.nodes[task.parentId] !== undefined);
@@ -45,11 +47,11 @@ export function useChatPlace(chatId: string): ChatPlace {
 
     const go = (): void => {
         if (onThisCanvas) {
-            focusNodeAction(canvasStore.getState().viewId, chatId);
+            focusNodeAction(canvasStore.getState().viewId, chatId, placeOfPress());
         } else if (shape === 'view') {
-            showView(chatId);
+            showView(chatId, {}, placeOfPress());
         } else if (shape === 'node') {
-            revealNode(chatId);
+            revealNode(chatId, placeOfPress());
         }
     };
 

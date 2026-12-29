@@ -10,6 +10,7 @@ import { DesignAddItem } from '@/design/DesignAddItem';
 import { ExtensionNodesSubmenu, SlotMenuItems } from '@/extensions/SlotSurfaces';
 import { RoutineAddItems } from '@/routines/RoutineAddItems';
 import { useCanvas, useCanvasStore } from '@/state/canvas';
+import { usePressPlace } from '@/state/places';
 import { shownFolderOf, useProject } from '@/state/project';
 import { useUi } from '@/state/ui';
 import { NODE_KIND_ICONS } from '@/surface/canvas/node-icons';
@@ -18,8 +19,9 @@ import { RowKbd } from '@/surface/RowKbd';
 
 function AddItem({ kind, at }: { kind: keyof typeof ADD_NODE_ROWS; at: () => Point }) {
     const { t } = useTranslation('canvas');
+    const placeOfPress = usePressPlace();
     return (
-        <ContextMenu.Item onClick={() => void createNodeAction(kind, { at: at() })}>
+        <ContextMenu.Item onClick={() => void createNodeAction(kind, { at: at() }, placeOfPress())}>
             <Icon icon={NODE_KIND_ICONS[kind]} size={14} /> {t(`kinds.${kind}`)} <RowKbd row={ADD_NODE_ROWS[kind]} />
         </ContextMenu.Item>
     );
@@ -44,7 +46,7 @@ export function CanvasMenuPopup({ at }: { at: () => Point }) {
                     <Icon icon={SquareDashedMousePointer} size={14} /> {t('canvasMenu.groupSelection')} <RowKbd row="group-selection" />
                 </ContextMenu.Item>
                 <MoveToSubmenu />
-                <ContextMenu.Item onClick={() => fitAction()}>
+                <ContextMenu.Item onClick={() => fitAction(canvasStore.getState().viewId)}>
                     <Icon icon={Maximize} size={14} /> {t('canvasMenu.zoomToFit')} <RowKbd row="fit" />
                 </ContextMenu.Item>
             </ContextMenu.Group>
@@ -57,13 +59,16 @@ export function CanvasMenuPopup({ at }: { at: () => Point }) {
 export function CanvasCreateItems({ at }: { at: () => Point }) {
     const { t } = useTranslation(['canvas', 'drawing']);
     const canvasStore = useCanvasStore();
+    const placeOfPress = usePressPlace();
     /* A file comes out of the open folder, so a project without one has nothing to pick from. */
     const hasFolder = useProject((s) => shownFolderOf(s.current) !== null);
 
     return (
         <>
             <ContextMenu.Group>
-                <AgentSubmenus onPick={(target, provider, account) => void createNodeAction(target, { provider: provider.kind, account, at: at() })} />
+                <AgentSubmenus
+                    onPick={(target, provider, account) => void createNodeAction(target, { provider: provider.kind, account, at: at() }, placeOfPress())}
+                />
                 {(['terminal', 'chat', 'browser'] as const).map((kind) => (
                     <AddItem key={kind} kind={kind} at={at} />
                 ))}

@@ -5,9 +5,10 @@ import { createNodeAction } from '@/action-port/person-actions';
 import { showInPlace } from '@/project/views';
 import { refreshRoutines } from '@/routines/routine-list';
 import { canvasSettled } from '@/state/canvas';
-import { useDocument } from '@/state/document';
+import { placeOf } from '@/state/places';
 import { leaveRoutines, showRoutine } from '@/state/routines-stage';
 import { useToasts } from '@/state/toasts';
+import type { WorkspaceStores } from '@/state/workspace-stores';
 import { machineTransport } from '@/transport';
 
 function failed(e: unknown): void {
@@ -56,21 +57,22 @@ export function setRoutinePaused(endpointId: string, entry: RoutineEntry, paused
         .catch(failed);
 }
 
-function routineCanvasId(): string | null {
-    const { views, activeViewId } = useDocument.getState();
+function routineCanvasId({ document }: WorkspaceStores): string | null {
+    const { views, activeViewId } = document.getState();
     const canvases = views.filter(isShownCanvasView);
     return (canvases.find((view) => view.id === activeViewId) ?? canvases[0])?.id ?? null;
 }
 
 export async function showRoutineOnCanvas(entry: RoutineEntry): Promise<void> {
-    const viewId = routineCanvasId();
-    if (viewId === null) {
+    const place = placeOf(entry.projectId);
+    const viewId = place === null ? null : routineCanvasId(place);
+    if (place === null || viewId === null) {
         return;
     }
     leaveRoutines();
-    showInPlace(viewId);
-    if (!(await canvasSettled(viewId))) {
+    showInPlace(viewId, place);
+    if (!(await canvasSettled(viewId, place.canvases))) {
         return;
     }
-    await createNodeAction('routine', { viewId, routine: entry.routine.id, title: entry.routine.title });
+    await createNodeAction('routine', { viewId, routine: entry.routine.id, title: entry.routine.title }, place);
 }

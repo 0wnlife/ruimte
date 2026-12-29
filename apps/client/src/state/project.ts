@@ -62,9 +62,10 @@ export function createProjectStore(): StoreApi<ProjectState> {
     }));
 }
 
+/* The window's own project. */
 export const defaultProjectStore = createProjectStore();
 
-export const useProject = storeHook(defaultProjectStore);
+export const useProject = storeHook(defaultProjectStore, (stores) => stores.project);
 
 function projectKeyOf({ current, currentEndpointId }: Pick<ProjectState, 'current' | 'currentEndpointId'>): string | null {
     return current === null || currentEndpointId === null ? null : endpointKey(currentEndpointId, current.projectId);
@@ -73,6 +74,11 @@ function projectKeyOf({ current, currentEndpointId }: Pick<ProjectState, 'curren
 /* The project on screen as `endpointKey(endpointId, projectId)`; null on the start screen. */
 export function currentProjectKey(): string | null {
     return projectKeyOf(useProject.getState());
+}
+
+/* The project the window itself has open, also while a canvas of another one has the focus. */
+export function windowProjectKey(): string | null {
+    return projectKeyOf(defaultProjectStore.getState());
 }
 
 export function useCurrentProjectKey(): string | null {

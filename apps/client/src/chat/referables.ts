@@ -27,13 +27,15 @@ import { showInProject } from '@/project/open';
 import { readProjectSource, subscribeProjectSource, type ProjectSource } from '@/project/project-source';
 import { revealNode, showInPlace } from '@/project/views';
 import { loadedCanvas, type TextElement } from '@/state/canvas';
-import { useDocument } from '@/state/document';
 import { memoByIdentity } from '@/state/identity-memo';
 import { isThisMachine } from '@/state/local-machine';
+import { projectIdIn, placeOf, placeInFront } from '@/state/places';
 import { useProject } from '@/state/project';
 import { useServers } from '@/state/server';
 import { useUi } from '@/state/ui';
 import type { NodesOfView } from '@/state/view-nodes';
+import { useProjectStores, defaultWorkspaceStores } from '@/state/workspace';
+import type { WorkspaceStores } from '@/state/workspace-stores';
 
 type ReachedProject = ProjectReferablesResult['projects'][number];
 type Trail = NonNullable<Referable['trail']>;
@@ -234,12 +236,12 @@ const NO_TEXTS: readonly ProjectText[] = [];
 const liveTexts = memoByIdentity((texts: Record<string, TextElement>): readonly ProjectText[] => Object.values(texts));
 
 /* The texts of a canvas view: what its editor holds while it is on screen, else what the document has. */
-function textsOfView(view: ProjectView): readonly ProjectText[] {
+function textsOfView(view: ProjectView, canvases: WorkspaceStores['canvases']): readonly ProjectText[] {
     if (!isCanvasView(view)) {
         return NO_TEXTS;
     }
 
-    const live = loadedCanvas(view.id);
+    const live = loadedCanvas(view.id, canvases);
 
     return live === null ? view.texts : liveTexts(live.texts);
 }
@@ -285,10 +287,12 @@ interface ReferablesRead {
  * such as a node's status, hands back the list a composer already has.
  */
 function useProjectReferables(chatId: string, draws: (extensionId: string) => boolean): readonly Referable[] {
+    const stores = useProjectStores();
+    const textsOf = (view: ProjectView) => textsOfView(view, stores.canvases);
     const last = useRef<ReferablesRead | null>(null);
     const snapshot = (): readonly Referable[] => {
-        const source = readProjectSource();
-        const texts = source.views.map(textsOfView);
+        const source = readProjectSource(stores);
+        const texts = source.views.map(textsOf);
         const known = last.current;
 
         if (
@@ -301,7 +305,7 @@ function useProjectReferables(chatId: string, draws: (extensionId: string) => bo
             return known.items;
         }
 
-        const next = projectReferables(source.views, source.nodesOf, textsOfView, chatId, draws);
+        const next = projectReferables(source.views, source.nodesOf, textsOf, chatId, draws);
         const items = known !== null && sameReferables(known.items, next) ? known.items : next;
 
         last.current = { source, texts, chatId, draws, items };
@@ -309,49 +313,58 @@ function useProjectReferables(chatId: string, draws: (extensionId: string) => bo
         return items;
     };
 
-    return useSyncExternalStore(subscribeProjectSource, snapshot);
+    return useSyncExternalStore((listener) => subscribeProjectSource(listener, stores), snapshot);
 }
 
 /* A chip's click: a view opens, a node is zoomed to on its canvas, which comes to the front first. */
-function openHere(id: string): void {
-    if (useDocument.getState().views.some((view) => view.id === id)) {
-        showInPlace(id);
+function openHere(id: string, place: WorkspaceStores): void {
+    if (place.document.getState().views.some((view) => view.id === id)) {
+        showInPlace(id, place);
         return;
     }
-    revealNode(id);
+    revealNode(id, place);
 }
 
 /* An artifact in the Output of the open project, which `useOutputReferables` keeps read while a chat is on screen. */
-function keptArtifact(endpointId: string, artifactId: string): ArtifactSummary | undefined {
-    const projectId = useProject.getState().current?.projectId;
+function keptArtifact(endpointId: string, artifactId: string, place: WorkspaceStores): ArtifactSummary | undefined {
+    const projectId = projectIdIn(place);
 
-    return projectId === undefined ? undefined : listedArtifacts(endpointId, { projectId }).find((artifact) => artifact.artifactId === artifactId);
+    return projectId === null ? undefined : listedArtifacts(endpointId, { projectId }).find((artifact) => artifact.artifactId === artifactId);
 }
 
 /* A reference in another project opens that project first. Two projects can hold one id, such as the `main` canvas, and then the one on screen wins. */
 export function openReference(endpointId: string, id: string): void {
+    const place = placeInFront();
     const named = artifactOfReference(id);
 
     if (named !== null) {
-        const kept = keptArtifact(endpointId, named.artifactId);
+        const kept = keptArtifact(endpointId, named.artifactId, place);
 
         // The latest is opened as the latest, so the view goes on to the next version by itself.
-        openArtifact(named.artifactId, kept?.title ?? '', named.versionId === kept?.latest.versionId ? null : named.versionId);
+        openArtifact(place, named.artifactId, kept?.title ?? '', named.versionId === kept?.latest.versionId ? null : named.versionId);
         return;
     }
 
     const holders = (useReachedReferables.getState().byEndpoint[endpointId] ?? []).filter(({ items }) => items.some((item) => item.id === id));
-    const own = useProject.getState().current?.projectId;
+    const own = projectIdIn(place);
     const elsewhere = holders[0];
 
     if (elsewhere === undefined || holders.some(({ project }) => project.projectId === own)) {
-        openHere(id);
+        openHere(id, place);
+        return;
+    }
+
+    const beside = placeOf(elsewhere.project.projectId, endpointId);
+
+    // On the same main canvas already, so a person stays where they are.
+    if (beside !== null) {
+        openHere(id, beside);
         return;
     }
 
     // Another window is told of a view, so a node there comes up as its canvas.
     const viewId = elsewhere.items.find((item) => item.id === id)?.canvas?.id ?? id;
-    void showInProject(endpointId, elsewhere.project.projectId, viewId, () => openHere(id));
+    void showInProject(endpointId, elsewhere.project.projectId, viewId, () => openHere(id, defaultWorkspaceStores));
 }
 
 /* What a chip stands for that is none of the items. An external MCP client that sent a message: the MCP tab lists it, and only this machine's settings show its clients. */
@@ -360,7 +373,7 @@ export function outsideReference(endpointId: string, id: string): OutsideReferen
 
     // The list names each artifact at its latest version, so an earlier one is found here.
     if (named !== null) {
-        return keptArtifact(endpointId, named.artifactId) === undefined ? null : { icon: Package, open: () => openReference(endpointId, id) };
+        return keptArtifact(endpointId, named.artifactId, placeInFront()) === undefined ? null : { icon: Package, open: () => openReference(endpointId, id) };
     }
 
     if (!isExternalActor(id)) {

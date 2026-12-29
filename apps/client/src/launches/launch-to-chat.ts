@@ -3,11 +3,11 @@ import type { LaunchStatus } from '@ruimte/contracts';
 import i18next from 'i18next';
 import { linesLabel, oneLine, outsideBlock } from '@/chat-offer/outside-text';
 import { offerSelection, type SelectionOffer } from '@/chat-offer/selection-to-chat';
-import { launchTarget, nameOfLaunch, projectOnScreen } from '@/launches/actions';
+import { isOnScreen, nameOfLaunch } from '@/launches/actions';
 import { worktreeRunKey } from '@/launches/model';
 import { useLaunches, type LaunchOwner } from '@/launches/state';
 import { endpointKey } from '@/state/keys';
-import { useProject } from '@/state/project';
+import { placeOf } from '@/state/places';
 import { toastFailure } from '@/state/toasts';
 import { lastLinesOfScreen } from '@/terminal/screen-lines';
 import { sessionClientFor } from '@/workspace/connections';
@@ -35,12 +35,13 @@ function launchOffer(name: string, status: LaunchStatus, folder: string, text: s
     };
 }
 
-/* The selected output of a launch of the project on screen, for the draft of a chat. */
+/* The selected output of a launch of a project on screen, for the draft of a chat. */
 export function offerLaunchSelection(owner: LaunchOwner, status: LaunchStatus, text: string, at: { x: number; y: number }, returnFocus: () => void): void {
-    const folder = useProject.getState().current?.folder;
+    const place = placeOf(owner.projectId);
+    const folder = place?.project.getState().current?.folder;
 
-    if (folder !== undefined && launchTarget(projectOnScreen(), owner) !== null) {
-        offerSelection({ ...launchOffer(oneLine(nameOfLaunch(owner, status.launchId)), status, folder, text, linesLabel(text)), returnFocus }, at);
+    if (place !== null && folder !== undefined && isOnScreen(owner)) {
+        offerSelection({ ...launchOffer(oneLine(nameOfLaunch(owner, status.launchId)), status, folder, text, linesLabel(text)), returnFocus }, at, place);
     }
 }
 
@@ -55,7 +56,7 @@ export async function offerFailedLaunch(owner: LaunchOwner, status: LaunchStatus
         // A machine that keeps one run per launch lists a run in a worktree among the others.
         const now = inWorktree ?? statuses[key]?.[status.launchId];
 
-        return now?.state === 'exited' && now.startedAt === status.startedAt && launchTarget(projectOnScreen(), owner) !== null;
+        return now?.state === 'exited' && now.startedAt === status.startedAt && isOnScreen(owner);
     };
 
     const sessions = sessionClientFor(owner.endpointId);
@@ -66,15 +67,16 @@ export async function offerFailedLaunch(owner: LaunchOwner, status: LaunchStatus
 
     try {
         const lines = await lastLinesOfScreen(await sessions.readEnded(status.sessionId), FAILED_LINES);
-        const folder = useProject.getState().current?.folder;
+        const place = placeOf(owner.projectId);
+        const folder = place?.project.getState().current?.folder;
 
-        if (folder === undefined || !stillThatRun()) {
+        if (place === null || folder === undefined || !stillThatRun()) {
             return;
         }
 
         const label = i18next.t('launches:toChat.lastLines', { count: lines.length, formatted: formatNumber(lines.length) });
 
-        offerSelection(launchOffer(name, status, folder, lines.join('\n'), label), at);
+        offerSelection(launchOffer(name, status, folder, lines.join('\n'), label), at, place);
     } catch (error) {
         toastFailure(i18next.t('launches:toChat.failed', { name }), error);
     }

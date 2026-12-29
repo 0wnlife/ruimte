@@ -4,6 +4,7 @@ import { runAction } from '@/extensions/action-runs';
 import { baseContext, nodeInfoOf } from '@/extensions/slots';
 import { focusedCanvas } from '@/state/canvas';
 import { useContributions, type SlotEntry } from '@/state/extension-registry';
+import { placeInFront } from '@/state/places';
 
 const MODIFIERS = new Set(['mod', 'shift', 'alt']);
 
@@ -46,7 +47,7 @@ export function runActionShortcut(event: KeyboardEvent, apple: boolean): boolean
     }
 
     event.preventDefault();
-    void runAction(entry, { ...baseContext(), nodes: focusedCanvas().getState().selection.map(nodeInfoOf) }, 'shortcut');
+    void runAction(entry, { ...baseContext(placeInFront()), nodes: focusedCanvas().getState().selection.map(nodeInfoOf) }, 'shortcut');
 
     return true;
 }

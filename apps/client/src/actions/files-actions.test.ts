@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import type { FileLocation, FsEntry } from '@ruimte/contracts';
 import { PERSON_ACTION_CALL, VOICE_ACTION_CALL } from '@/action-port/perform';
 import { useDocument } from '@/state/document';
+import { defaultWorkspaceStores } from '@/state/workspace';
 import { TransportError } from '@/transport-api/transport';
 import { answeringTransport, type Answers } from '../../testing/answering-transport';
 import { completed } from './action-support';
@@ -33,7 +34,7 @@ function fakes(answers: Answers = {}, overrides: Partial<FilesMachine> = {}) {
         reveal: (path) => void revealed.push(path),
         ...overrides
     };
-    return { asked, open, copied, revealed, forgotten, moved, registry: createClientActionRegistry(useDocument, { files: machine }) };
+    return { asked, open, copied, revealed, forgotten, moved, registry: createClientActionRegistry(defaultWorkspaceStores, { files: machine }) };
 }
 
 beforeEach(() => {

@@ -24,8 +24,8 @@ import { useContext } from 'react';
 import { createStore, type StoreApi } from 'zustand';
 import type { LooseStrip } from '@/layout/legacy-files-cell';
 import type { CellAt, SplitDirection, SplitZone } from '@/layout/split';
-import { defaultCanvases } from '@/state/canvas';
-import { defaultDiagrams } from '@/state/diagram';
+import { windowCanvases } from '@/state/canvas';
+import { windowDiagrams } from '@/state/diagram';
 import { createDocumentContentSlice } from '@/state/document-content-slice';
 import { createDocumentGridSlice } from '@/state/document-grid-slice';
 import {
@@ -41,8 +41,9 @@ import { createDocumentNodesSlice } from '@/state/document-nodes-slice';
 import { createDocumentPlaneSlice } from '@/state/document-plane-slice';
 import { createDocumentTabsSlice } from '@/state/document-tabs-slice';
 import { createDocumentViewsSlice } from '@/state/document-views-slice';
-import { defaultDrawings } from '@/state/drawing';
+import { windowDrawings } from '@/state/drawing';
 import type { CrossMove, MovedItems } from '@/state/moved-items';
+import { isOwnElsewhere } from '@/state/view-homes';
 import { CellViewContext, storeHook } from '@/state/workspace-stores';
 import type { CanvasPatch } from './canvas-model';
 
@@ -95,6 +96,8 @@ export interface DocumentState {
      */
     crossMoves: CrossMove[];
 
+    /* Whether another window has this view. Never for a guest on a main canvas, whose views the windows do not know. */
+    isElsewhere(viewId: string): boolean;
     /* `loose` is what the project's panels hold of loose views (`state/panel-state.ts`), which the layout may stand in cells. */
     load(document: ProjectDocument | null, local: ProjectLocal | null, loose?: LooseStrip): void;
     /* `load` for the project already on screen, as the file now has it. The loose views on screen stay. */
@@ -247,8 +250,9 @@ export interface DocumentState {
 /*
  * Every view of the project that is open, and the grid they stand in. Each canvas on screen has an
  * editor of its own in `peers.canvases`, and its edits come back into this list only with `exportViews`.
+ * `isElsewhere` is given only by the window's own project, which is the one that has other windows.
  */
-export function createDocumentStore(peers: DocumentPeers): StoreApi<DocumentState> {
+export function createDocumentStore(peers: DocumentPeers, isElsewhere: DocumentState['isElsewhere'] = () => false): StoreApi<DocumentState> {
     return createStore<DocumentState>((set, get) => {
         const kit = createDocumentKit(set, get, peers);
         return {
@@ -270,6 +274,7 @@ export function createDocumentStore(peers: DocumentPeers): StoreApi<DocumentStat
             accounts: {},
             trashed: [],
             crossMoves: [],
+            isElsewhere,
 
             ...createDocumentContentSlice(kit),
             ...createDocumentGridSlice(kit),
@@ -281,9 +286,10 @@ export function createDocumentStore(peers: DocumentPeers): StoreApi<DocumentStat
     });
 }
 
-export const defaultDocumentStore = createDocumentStore({ canvases: defaultCanvases, drawings: defaultDrawings, diagrams: defaultDiagrams });
+/* The window's own project, which has the grid. */
+export const defaultDocumentStore = createDocumentStore({ canvases: windowCanvases, drawings: windowDrawings, diagrams: windowDiagrams }, isOwnElsewhere);
 
-export const useDocument = storeHook(defaultDocumentStore);
+export const useDocument = storeHook(defaultDocumentStore, (stores) => stores.document);
 
 /*
  * Whether the cell a component is drawn in has the focus; true outside a cell. A body that takes the

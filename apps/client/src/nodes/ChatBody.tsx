@@ -28,7 +28,8 @@ import { PROMPTS_IN_NODES } from '@/prompts/placement';
 import { DEFAULT_CHAT_TEXT_SIZE, useChatTextSizes } from '@/state/chat-text-size';
 import { useEndpointId } from '@/state/current-endpoint';
 import { endpointKey } from '@/state/keys';
-import { useProject } from '@/state/project';
+import { settledPlace, useCellPlace } from '@/state/places';
+import { useProjectStores } from '@/state/workspace';
 import { bringPromptToFront } from '@/surface/canvas/prompt-stack';
 import { ChatOnCanvasContext } from '@/surface/nodes/chat-on-canvas';
 import { readNodeHost, renameHost, useNodeHost, useSuggestedTitle } from '@/surface/nodes/node-host';
@@ -58,12 +59,15 @@ export function ChatBody({
 }) {
     useMountCount('chat');
     const { t } = useTranslation('canvas');
+    const place = useCellPlace();
     const info = useChatRow(id, (row) => row?.info);
     const nodeHost = useNodeHost(id);
     const providerFixed = nodeHost?.providerFixed === true;
     useSuggestedTitle(id, info?.suggestedTitle);
     const status = useTransportStatus();
     const endpointId = useEndpointId();
+    const stores = useProjectStores();
+    const { project } = stores;
     const textSize = useChatTextSizes((state) => state.byKey[endpointKey(endpointId, id)] ?? DEFAULT_CHAT_TEXT_SIZE);
     const [failure, setFailure] = useState<string | null>(null);
     const [generation, setGeneration] = useState(0);
@@ -84,7 +88,7 @@ export function ChatBody({
             return;
         }
         let cancelled = false;
-        const host = readNodeHost(id);
+        const host = readNodeHost(id, place);
         const preferences = readChatPreferences();
         const opening = peekOpening(endpointId, id);
         // A node without a provider of its own opens on the CLI its maker gave it, else the one of the default model.
@@ -95,7 +99,7 @@ export function ChatBody({
             .open(id, {
                 provider,
                 account: host?.account,
-                cwd: host?.cwd ?? useProject.getState().current?.folder ?? undefined,
+                cwd: host?.cwd ?? project.getState().current?.folder ?? undefined,
                 resume: host?.resume,
                 selection: given ?? (catalog === undefined ? selectionFor(preferences, provider) : startingSelection(preferences, catalog)) ?? undefined,
                 runtimeMode: opening?.runtimeMode ?? preferences.runtimeMode
@@ -115,12 +119,15 @@ export function ChatBody({
             cancelled = true;
             void chats.detach(id);
         };
-    }, [endpointId, id, generation]);
+    }, [endpointId, id, generation, project, place]);
 
     // The chat is gone on the machine until it opened again on the other CLI, so a send or another switch meanwhile waits for that.
     const retarget = (provider: AgentKind, selection: ModelSelection): Promise<void> => {
         setFailure(null);
-        const changed = switched.current.then(() => perform('chat.setProvider', { chatId: id, provider, model: null, selection })).then(() => undefined);
+        const target = settledPlace(stores);
+        const changed = switched.current
+            .then(() => perform('chat.setProvider', { chatId: id, provider, model: null, selection }, { place: target }))
+            .then(() => undefined);
         switched.current = changed.catch((e: unknown) => setFailure(messageOf(e, t('chat.retargetFailed'))));
         return changed;
     };
@@ -132,16 +139,17 @@ export function ChatBody({
     const send = (text: string, extras: ChatSendExtras): Promise<ChatSendAnswer> => {
         // Cleared as the send starts and not once it went through, which would take away the failure of a switch it waits for.
         setFailure(null);
-        const host = readNodeHost(id);
+        const target = settledPlace(stores);
+        const host = readNodeHost(id, place);
         const title = deriveNodeTitle(text);
         // The prompt that opens a chat names it, once, until the CLI's own name for the session
         // arrives. A rename by a person ends both for good.
         if (host && !host.titleSource && title) {
-            renameHost(id, title, 'auto');
+            renameHost(id, title, 'auto', place);
         }
         return switched.current
             .then(async () => {
-                await perform('chat.send', { chatId: id, prompt: text, ...extras });
+                await perform('chat.send', { chatId: id, prompt: text, ...extras }, { place: target });
                 return 'sent' as const;
             })
             .catch((e: unknown) => {

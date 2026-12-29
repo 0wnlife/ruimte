@@ -6,11 +6,12 @@ import { confirmLeavingConflict } from '@/project/leave-conflict';
 import { closeProject, isOpenHere, openProject } from '@/project/open';
 import { detachWindowTab, dropWindowTab, isOnlyTab, restoreWindowTabs, tabAfterClosing, useWindowTabs } from '@/project/window-tabs';
 import { endpointKey, splitKey } from '@/state/keys';
-import { currentProjectKey } from '@/state/project';
+import { placeOf } from '@/state/places';
+import { windowProjectKey } from '@/state/project';
 import { useSettings } from '@/state/settings';
 import { transportFor } from '@/transport';
 import { fireAndForget } from '@/transport-api/transport';
-import { leaveWorkspace, showStart } from '@/workspace/connections';
+import { guestProjects, leaveWorkspace, showStart } from '@/workspace/connections';
 import { windowWorkspace } from '@/workspace/window';
 
 /* Whether this app opens windows of its own. The desktop shell does; a browser tab has its own ways. */
@@ -61,6 +62,19 @@ async function closeShownProject(): Promise<void> {
 export async function closeProjectOn(endpointId: string, summary: ProjectSummary, letGo: () => Promise<void>): Promise<boolean> {
     const key = endpointKey(endpointId, summary.projectId);
     const next = isOpenHere(endpointId, summary.projectId) ? tabAfterClosing(key) : null;
+
+    // The project of a canvas on the main canvas closes beside the window's own, and the main canvas stays.
+    if (guestProjects().has(endpointId, summary.projectId)) {
+        const place = placeOf(summary.projectId, endpointId);
+
+        if (!(await confirmLeavingConflict(place === null ? [] : [place]))) {
+            return false;
+        }
+
+        await letGo();
+
+        return guestProjects().close(summary.projectId);
+    }
 
     if (next !== null) {
         // With tabs the window moves to the tab beside it first, and the project closes once it is off screen.
@@ -132,7 +146,7 @@ const REAL_MOVE: MoveDeps = {
     flush: flushWorkspace,
     leave: leaveWorkspace,
     toStart: showStart,
-    shownKey: currentProjectKey,
+    shownKey: windowProjectKey,
     showTab: async (key) => {
         const { endpointId, id } = splitKey(key);
         await openProject(endpointId, id);

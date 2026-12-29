@@ -2,13 +2,15 @@ import { useChats, type ChatStatuses } from '@adecore/agents-react/state';
 import type { AgentKind, ProjectView } from '@ruimte/contracts';
 import { useShallow } from 'zustand/react/shallow';
 import { shallow } from 'zustand/shallow';
+import type { CanvasNode } from '@/state/canvas';
 import { currentEndpointId, useEndpointId } from '@/state/current-endpoint';
-import { useDocument } from '@/state/document';
 import { endpointKey } from '@/state/keys';
+import { placesOnPage, placeOfNode, projectIdIn } from '@/state/places';
 import { useProject } from '@/state/project';
 import { useSessions, type SessionsByKey } from '@/state/sessions';
 import { childTask, useTasks, type TasksById } from '@/state/tasks';
-import { nodeRefsOfView, useViewNodes } from '@/state/view-nodes';
+import { nodeRefsOfView, nodesOfViewIn, useViewNodes, type NodesOfView } from '@/state/view-nodes';
+import type { WorkspaceStores } from '@/state/workspace-stores';
 
 /*
  * An agent a chat opened that stands in no view of the project. The project file does not know it, so its title and
@@ -74,8 +76,8 @@ function agentsOf(ids: readonly string[], tasks: TasksById | undefined, runners:
     });
 }
 
-function placedIds(views: readonly ProjectView[]): string[] {
-    return views.flatMap(nodeRefsOfView).map((node) => node.id);
+function placedIds(views: readonly ProjectView[], nodesOf: NodesOfView<CanvasNode>): string[] {
+    return views.flatMap((view) => nodeRefsOfView(view, nodesOf)).map((node) => node.id);
 }
 
 /* The hidden agents of the project on screen, without one whose chat the machine no longer has. */
@@ -96,16 +98,21 @@ export function useHiddenAgents(): HiddenAgent[] {
 }
 
 /* `useHiddenAgents` outside a render, as it stands now. */
-export function hiddenAgents(): HiddenAgent[] {
+export function hiddenAgents(place: WorkspaceStores): HiddenAgent[] {
     const endpointId = currentEndpointId();
     const tasks = useTasks.getState().byEndpoint[endpointId];
-    const ids = hiddenIds(tasks, useProject.getState().current?.projectId ?? null, placedIds(useDocument.getState().views));
+    const ids = hiddenIds(tasks, projectIdIn(place), placedIds(place.document.getState().views, nodesOfViewIn(place)));
 
     return agentsOf(
         ids,
         tasks,
         ids.map((id) => runnerOf(endpointId, id, useChats.getState().statusByKey, useSessions.getState().byKey))
     );
+}
+
+/* The project an agent works in: a hidden one is in no document, so `placeOfNode` cannot find it. */
+export function placeOfAgent(id: string): WorkspaceStores {
+    return placesOnPage().find((place) => hiddenAgents(place).some((agent) => agent.id === id)) ?? placeOfNode(id);
 }
 
 /*

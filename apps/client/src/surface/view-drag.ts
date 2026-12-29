@@ -1,5 +1,6 @@
 import type { SplitRect } from '@adecore/ui';
 import type { CellAt, SplitZone } from '@/layout/split';
+import { useProject } from '@/state/project';
 import { noteDragStart, startDragChip, type DragOrigin } from '@/surface/drag-chip';
 
 /*
@@ -7,6 +8,9 @@ import { noteDragStart, startDragChip, type DragOrigin } from '@/surface/drag-ch
  * neither knows where it lands, so both write this type and both drop targets listen for it.
  */
 export const VIEW_DRAG_TYPE = 'application/x-ruimte-view';
+
+/* A canvas of a project that is not in front, which only a main canvas and another canvas take: no cell can show it by itself. */
+export const CANVAS_DRAG_TYPE = 'application/x-ruimte-canvas';
 
 /* A project heading of the sidebar, which only the sidebar takes, so it never lands in a cell and a view never lands between projects. */
 export const PROJECT_DRAG_TYPE = 'application/x-ruimte-project';
@@ -43,7 +47,15 @@ export function writeViewDrag(transfer: DataTransfer, viewId: string, whole = fa
     }
 }
 
+/* A view by the project it is stored in, since two projects may each have one of the same id. */
+interface ViewInProject {
+    projectId: string;
+    viewId: string;
+}
+
 let held: string | null = null;
+let heldIn: string | null = null;
+let heldBeside: ViewInProject | null = null;
 let heldWhole = false;
 let heldTabWidth: number | null = null;
 
@@ -62,8 +74,31 @@ export function dragging(): string | null {
  */
 export function setDragging(viewId: string | null, whole = false, tabWidth: number | null = null): void {
     held = viewId;
+    // Kept from the start of the drag, since another project may be in front by the drop.
+    heldIn = viewId === null ? null : (useProject.getState().current?.projectId ?? null);
+    heldBeside = null;
     heldWhole = viewId !== null && whole;
     heldTabWidth = viewId === null ? null : tabWidth;
+}
+
+/* Says that a canvas of a project that is not in front is dragged. `dragging` stays null, so no cell takes it as a view. */
+export function setDraggingBeside(canvas: ViewInProject | null, transfer?: Pick<DataTransfer, 'setData'>): void {
+    setDragging(null);
+    heldBeside = canvas;
+
+    if (canvas !== null) {
+        transfer?.setData(CANVAS_DRAG_TYPE, canvas.viewId);
+    }
+}
+
+/* What is dragged, with its project. */
+export function draggedInProject(): ViewInProject | null {
+    return heldBeside ?? (held === null || heldIn === null ? null : { projectId: heldIn, viewId: held });
+}
+
+/* Whether a drag may be of a canvas, of whichever project. */
+export function mayCarryCanvas(transfer: Pick<DataTransfer, 'types'>): boolean {
+    return carriesView(transfer) || transfer.types.includes(CANVAS_DRAG_TYPE);
 }
 
 export function draggingTabWidth(): number | null {

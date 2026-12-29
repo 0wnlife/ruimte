@@ -2,11 +2,13 @@ import type { TableKind } from '@adecore/database/protocol';
 import { isPathBelow, type FileLocation, type GitCompareMode, type GitDiffScope, type ProjectConsoleBinding, type ProjectFileTabView } from '@ruimte/contracts';
 import { create } from 'zustand';
 import { canDropAsTab, canSplit, cellAt, cellViewIds, locateView, viewIdsIn, type CellAt, type SplitZone } from '@/layout/split';
-import { useDocument } from '@/state/document';
+import { defaultDocumentStore } from '@/state/document';
 import { provideHeldInCell } from '@/state/document-model';
 import { textDrafts } from '@/state/text-drafts';
 import { useUi } from '@/state/ui';
 import { closeAfterSaving } from '@/state/unsaved-close';
+import { defaultWorkspaceStores } from '@/state/workspace';
+import type { WorkspaceStores } from '@/state/workspace-stores';
 import { currentEndpointId } from './current-endpoint';
 
 export type FileTabView = ProjectFileTabView;
@@ -331,6 +333,8 @@ export function correctTableKind(state: TabPool, key: string, tableKind: TableKi
 export interface OpenOptions {
     /* False leaves the keyboard where it is; the cell that shows the tab takes it otherwise. */
     focus?: boolean;
+    /* Runs once the tab stands in the grid, which for a file of another project is after the window went there. */
+    opened?(key: string): void;
 }
 
 /* The tab whose body is asked to take the keyboard; `nonce` goes up on every ask, so the same tab twice is two asks. */
@@ -360,10 +364,13 @@ interface FilesStore extends TabPool {
     createRequest: CreateRequest | null;
     /* The pool of a project that opens; a tab the layout does not stand anywhere has no view to be and is left out. */
     load(state: { tabs: Tab[]; expandedDirs: string[] }): void;
-    /* A tab in the host the last focused one leads to, brought to the front with the keyboard in it. The limit is that host's. */
-    open(path: string, limit: number, view?: FileTabView, line?: number | Omit<FileLocation, 'path'>, options?: OpenOptions): void;
+    /*
+     * A tab in the host the last focused one leads to, brought to the front with the keyboard in it. The limit is that host's.
+     * `place` is the project it is opened in: the grid is the window's own, so for any other the window goes there first.
+     */
+    open(place: WorkspaceStores, path: string, limit: number, view?: FileTabView, line?: number | Omit<FileLocation, 'path'>, options?: OpenOptions): void;
     /* Tabs a caller worked out itself, such as for a database view (`database/open.ts`), put on screen the way an open file is. */
-    show(next: TabState, limit: number, options?: OpenOptions): void;
+    show(place: WorkspaceStores, next: TabState, limit: number, options?: OpenOptions): void;
     /* The center joins the cell's tabs; an edge splits it. */
     dropTab(next: TabState, limit: number, at: CellAt, zone: SplitZone, index?: number | null): boolean;
     /* A file dragged to a cell's edge becomes a tab there, in a cell of its own. The key, or null when the grid has no room. */
@@ -420,7 +427,7 @@ function settle(key: string, closed: boolean): void {
  */
 export const useFiles = create<FilesStore>((set, get) => {
     const hostTabs = (key: string): Tab[] => {
-        const { layout } = useDocument.getState();
+        const { layout } = defaultDocumentStore.getState();
         const at = layout === null ? null : locateView(layout, key);
         const cell = layout === null || at === null ? null : cellAt(layout, at);
         return cell === null ? [] : cellViewIds(cell).flatMap((id) => get().tabs.find((entry) => entry.key === id) ?? []);
@@ -433,7 +440,7 @@ export const useFiles = create<FilesStore>((set, get) => {
             unsubmitted,
             discarding: get().discarding === key ? null : get().discarding
         });
-        useDocument.getState().closeViewTab(key);
+        defaultDocumentStore.getState().closeViewTab(key);
         settle(key, true);
     };
     /* The host the tab stands in is over its limit once a tab arrives, and its leftmost tab nobody holds on to makes room. */
@@ -451,7 +458,7 @@ export const useFiles = create<FilesStore>((set, get) => {
         const reveal = position?.line === undefined ? get().revealLine : { ...position, key, line: position.line, nonce: (get().revealLine?.nonce ?? 0) + 1 };
         set({ tabs: opened.tabs, focusRequest: focusRequestAfter(key, options), revealLine: reveal });
         if (opened.replaced !== undefined) {
-            useDocument.getState().replaceViewKey(opened.replaced, key);
+            defaultDocumentStore.getState().replaceViewKey(opened.replaced, key);
         }
     };
     /* A drop that did not land leaves a tab no cell holds, which goes again. */
@@ -464,7 +471,7 @@ export const useFiles = create<FilesStore>((set, get) => {
         return true;
     };
     const dropLoose = (key: string, at: CellAt, zone: SplitZone, index: number | null): boolean =>
-        zone === 'center' ? useDocument.getState().dropLooseAsTab(key, at, index) : useDocument.getState().dropLooseAt(key, at, zone);
+        zone === 'center' ? defaultDocumentStore.getState().dropLooseAsTab(key, at, index) : defaultDocumentStore.getState().dropLooseAt(key, at, zone);
     const patchFileView = (key: string, patch: Partial<FileTabView>): void => {
         set({ tabs: get().tabs.map((tab) => (isFileTab(tab) && tab.key === key && tab.view ? { ...tab, view: { ...tab.view, ...patch } } : tab)) });
     };
@@ -484,7 +491,7 @@ export const useFiles = create<FilesStore>((set, get) => {
         caret: null,
         createRequest: null,
         load(state) {
-            const { layout } = useDocument.getState();
+            const { layout } = defaultDocumentStore.getState();
             const placed = new Set(layout === null ? [] : viewIdsIn(layout));
             const asked = [...waiting.keys()];
             set({
@@ -502,27 +509,41 @@ export const useFiles = create<FilesStore>((set, get) => {
         },
         /* An open shows the file where the person works, like any view: a tab of a focused host, else in the
            place of the cell's view. Tabs beside it come from a drag. */
-        open(path, limit, view, line, options) {
+        open(place, path, limit, view, line, options) {
+            if (openElsewhere(place, () => get().open(defaultWorkspaceStores, path, limit, view, line, options))) {
+                return;
+            }
             const opened = openTab(get(), path, view);
             const key = opened.active!;
             take(opened, line, options);
-            useDocument.getState().showLoose(key);
+            defaultDocumentStore.getState().showLoose(key);
             makeRoom(key, limit);
+            options?.opened?.(key);
         },
-        show(next, limit, options) {
+        show(place, next, limit, options) {
             const key = next.active;
+            const tab = next.tabs.find((entry) => entry.key === key);
+            // The tab goes along and not the pool it was added to, which stays that of the project the window leaves.
+            if (
+                tab !== undefined &&
+                openElsewhere(place, () =>
+                    get().show(defaultWorkspaceStores, { tabs: [...get().tabs.filter((entry) => entry.key !== tab.key), tab], active: tab.key }, limit, options)
+                )
+            ) {
+                return;
+            }
             set({ tabs: next.tabs, focusRequest: key === null ? get().focusRequest : focusRequestAfter(key, options) });
             if (key !== null) {
-                useDocument.getState().showLoose(key);
+                defaultDocumentStore.getState().showLoose(key);
                 makeRoom(key, limit);
             }
         },
         dropTab(next, limit, at, zone, index = null) {
             const key = next.active;
-            const { layout } = useDocument.getState();
+            const { layout } = defaultDocumentStore.getState();
             const cell = layout === null ? null : cellAt(layout, at);
             if (key !== null && zone === 'center' && cell !== null && cell.viewId === key && cellViewIds(cell).length === 1) {
-                useDocument.getState().activateTab(key);
+                defaultDocumentStore.getState().activateTab(key);
                 return true;
             }
             if (key === null || layout === null || !(zone === 'center' ? canDropAsTab(layout, at, key) : canSplit(layout, at, zone, key))) {
@@ -533,18 +554,18 @@ export const useFiles = create<FilesStore>((set, get) => {
         },
         dropFile(path, limit, at, zone) {
             const key = tabKey(path);
-            const { layout } = useDocument.getState();
+            const { layout } = defaultDocumentStore.getState();
             if (layout === null || !canSplit(layout, at, zone, key)) {
                 return null;
             }
             if (fileTabOf(get(), key) === undefined) {
                 set(placeTab(get(), { key, path, pinned: false }));
             }
-            return settleDrop(key, limit, useDocument.getState().dropLooseAt(key, at, zone)) ? key : null;
+            return settleDrop(key, limit, defaultDocumentStore.getState().dropLooseAt(key, at, zone)) ? key : null;
         },
         dropDiff(path, view, limit, at, zone, index = null) {
             const key = tabKey(path, view);
-            const { layout } = useDocument.getState();
+            const { layout } = defaultDocumentStore.getState();
             if (layout === null || (zone !== 'center' && !canSplit(layout, at, zone, key))) {
                 return false;
             }
@@ -558,7 +579,7 @@ export const useFiles = create<FilesStore>((set, get) => {
             const { renamed, ...next } = moveTabs(get(), from, to);
             set(next);
             for (const [was, key] of renamed) {
-                useDocument.getState().replaceViewKey(was, key);
+                defaultDocumentStore.getState().replaceViewKey(was, key);
             }
             return renamed;
         },
@@ -573,6 +594,7 @@ export const useFiles = create<FilesStore>((set, get) => {
                 return;
             }
             closeAfterSaving(
+                defaultWorkspaceStores,
                 currentEndpointId(),
                 tab.view !== undefined ? [] : [tab.path],
                 () => closeNow(key),
@@ -674,11 +696,25 @@ export const useFiles = create<FilesStore>((set, get) => {
 });
 
 /*
+ * Runs `open` once the window is on the project of `place`, and answers whether it does. The grid and its files are of the
+ * window's own project, so a file of another one on the main canvas waits for the window to go there. False for the
+ * window's own, also while another project is in front.
+ */
+export type OpenElsewhere = (place: WorkspaceStores, open: () => void) => boolean;
+
+let openElsewhere: OpenElsewhere = () => false;
+
+/* Null is a window without a main canvas on screen, where every file is of the window's own project. */
+export function provideOpenElsewhere(next: OpenElsewhere | null): void {
+    openElsewhere = next ?? (() => false);
+}
+
+/*
  * A loose view that left the layout is closed: a cell that closed, a view that took its place, a
- * project that went.
+ * project that went. The pool is of the window's own project, whichever is in front.
  */
 function pruneLoose(): void {
-    const { layout } = useDocument.getState();
+    const { layout } = defaultDocumentStore.getState();
     const placed = new Set(layout === null ? [] : viewIdsIn(layout));
     const { tabs, unsubmitted, discarding } = useFiles.getState();
     const gone = tabs.filter((tab) => !placed.has(tab.key));
@@ -701,7 +737,7 @@ provideHeldInCell((viewId) => {
 });
 
 // A project that loads is no close: its pool comes with it (`load`), which drops the stale one.
-useDocument.subscribe((state, previous) => {
+defaultDocumentStore.subscribe((state, previous) => {
     if (state.layout !== previous.layout && !state.loading) {
         pruneLoose();
     }

@@ -7,6 +7,7 @@ import { focusedCanvas, maximizedNodeOf, maximizeTargetOf, zoomNodeTargetOf } fr
 import { cameraHistoryStep } from '@/state/canvas-camera-history';
 import { nodeNavigationTarget } from '@/state/canvas-navigation-slice';
 import { hasActiveCanvas, useDocument } from '@/state/document';
+import { placeInFront } from '@/state/places';
 
 declare module '@/commands/menu-context' {
     interface MenuFacts {
@@ -54,7 +55,7 @@ export function canvasFacts(): CanvasFacts {
     const canvas = focusedCanvas().getState();
     const onCanvas = hasActiveCanvas(documentState);
     const selected = canvas.selection.length === 1 ? canvas.nodes[canvas.selection[0]!] : undefined;
-    const moveCount = onCanvas ? pickOf(focusedCanvas()).ids.length : 0;
+    const moveCount = onCanvas ? pickOf(focusedCanvas(), placeInFront()).ids.length : 0;
 
     return {
         selection: onCanvas ? canvas.selection.length : 0,

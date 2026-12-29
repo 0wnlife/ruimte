@@ -56,6 +56,7 @@ import { fileTabOf, useFiles } from '@/state/files';
 import { useGit, type GitListMode } from '@/state/git';
 import { boundGroupsOf, gitPlace, gitTarget, gitTargets, type BoundGroup, type GitPick, type GitTarget } from '@/state/git-target';
 import { endpointKey } from '@/state/keys';
+import { placeInFront } from '@/state/places';
 import { useProject } from '@/state/project';
 import { useServers } from '@/state/server';
 import { useSettings } from '@/state/settings';
@@ -420,10 +421,11 @@ export function GitPanel() {
 
     /* A file that was added to the index is taken out of it first, or the index would keep a file that is gone. */
     const deleteIn = (path: string, files: GitFile[]): Promise<void> => {
+        const place = placeInFront();
         const staged = files.filter((file) => file.state === 'staged').map((file) => file.path);
         const unstaged = staged.length > 0 ? perform('git.unstage', { repository: path, paths: staged }) : Promise.resolve();
         return unstaged
-            .then(() => perform('file.delete', { paths: files.map((file) => absoluteOf(path, file.path)) }))
+            .then(() => perform('file.delete', { paths: files.map((file) => absoluteOf(path, file.path)) }, { place }))
             .then(() => {
                 useToasts.getState().show({ title: t('git.panel.deleteDone', { path: nameOf(files) }), kind: 'success' });
             })
@@ -461,7 +463,7 @@ export function GitPanel() {
         }
         const diff = diffOf(path, file);
         // The list keeps the keyboard, so the next arrow key moves on to the next change.
-        useFiles.getState().open(diff.path, tabLimit, diff.view, undefined, { focus: false });
+        useFiles.getState().open(placeInFront(), diff.path, tabLimit, diff.view, undefined, { focus: false });
     };
 
     /* The file next to its diff, for a change a person wants to read whole rather than as a patch. */
@@ -470,7 +472,7 @@ export function GitPanel() {
     };
 
     const openCommit = (path: string, commit: { hash: string }): void => {
-        useFiles.getState().open(path, tabLimit, { kind: 'diff', cwd: path, scope: 'commit', staged: false, commit: commit.hash });
+        useFiles.getState().open(placeInFront(), path, tabLimit, { kind: 'diff', cwd: path, scope: 'commit', staged: false, commit: commit.hash });
     };
 
     /* The chip lists the worktrees beside the repositories, so opening it reads them again. */
@@ -503,7 +505,7 @@ export function GitPanel() {
     const viewWorktree = (entry: Worktree): void => {
         enterWorktree(entry);
         const tab = worktreeDiffTab(entry);
-        useFiles.getState().open(tab.path, tabLimit, tab.view);
+        useFiles.getState().open(placeInFront(), tab.path, tabLimit, tab.view);
     };
 
     /* A switch that would lose the working tree or move it under an agent asks first; any other switches straight away. */
@@ -596,9 +598,13 @@ export function GitPanel() {
         // One tab holds one repository, so a set opens in the panel alone.
         onView: ({ worktree: entry, set }) => (set === null ? viewWorktree(entry) : enterWorktree(entry)),
         onMerge: ({ worktree: { path }, set }) =>
-            set === null ? worktreeMergeDialog.set({ folder, paths: [path] }) : worktreeSetMergeDialog.set({ folder, path }),
+            set === null
+                ? worktreeMergeDialog.set({ place: placeInFront(), folder, paths: [path] })
+                : worktreeSetMergeDialog.set({ place: placeInFront(), folder, path }),
         onRemove: ({ worktree: { path }, set }) =>
-            set === null ? worktreeRemovalDialog.set({ folder, paths: [path] }) : worktreeSetRemovalDialog.set({ folder, path }),
+            set === null
+                ? worktreeRemovalDialog.set({ place: placeInFront(), folder, paths: [path] })
+                : worktreeSetRemovalDialog.set({ place: placeInFront(), folder, path }),
         onReveal: revealNode,
         onInspect: inspection.inspect
     };
@@ -748,7 +754,9 @@ export function GitPanel() {
                     disabled={busy || !connected}
                     pullRequests={pullRequests}
                     actions={worktreeActions}
-                    {...(mergeable.length > 1 ? { onMergeAll: () => worktreeMergeDialog.set({ folder, paths: mergeable.map((entry) => entry.path) }) } : {})}
+                    {...(mergeable.length > 1
+                        ? { onMergeAll: () => worktreeMergeDialog.set({ place: placeInFront(), folder, paths: mergeable.map((entry) => entry.path) }) }
+                        : {})}
                 />
             ) : (
                 <>
@@ -1089,7 +1097,7 @@ export function GitPanel() {
             <WorktreeInspectDialog
                 inspected={inspection.inspected}
                 onClose={inspection.close}
-                onRemove={(entry) => worktreeRemovalDialog.set({ folder, paths: [entry.path] })}
+                onRemove={(entry) => worktreeRemovalDialog.set({ place: placeInFront(), folder, paths: [entry.path] })}
             />
         </div>
     );

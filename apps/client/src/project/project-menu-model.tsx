@@ -17,6 +17,7 @@ import { useDocument } from '@/state/document';
 import { LOCAL_ENDPOINT_ID, useEndpoints, type Endpoint } from '@/state/endpoints';
 import { endpointKey } from '@/state/keys';
 import { listedEndpoints } from '@/state/local-machine';
+import { placeInFront } from '@/state/places';
 import { useProject } from '@/state/project';
 import { useProjectList } from '@/state/project-list';
 import { useServers } from '@/state/server';
@@ -58,11 +59,12 @@ export function useProjectMenu() {
     /* Only the project on screen has a document here to count; every other row is the machine's to answer. */
     const askClose = async (row: ProjectMenuRow): Promise<void> => {
         const here = isCurrent(row);
+        const place = placeInFront();
         const local = here ? sessionNodesOf(useDocument.getState().exportViews()).length : null;
         const answer = await closingProject(row.endpointId, row.summary, local);
         if (answer === null) {
             // A machine out of reach has nothing to say about it; the row goes here and that is all.
-            await perform('project.close', { endpointId: row.endpointId, projectId: row.summary.projectId }).catch(ignoreRefusal);
+            await perform('project.close', { endpointId: row.endpointId, projectId: row.summary.projectId }, { place }).catch(ignoreRefusal);
             return;
         }
         setClosing({

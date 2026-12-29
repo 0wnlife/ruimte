@@ -15,6 +15,7 @@ import { fileTabOf, placeTab, useFiles, type FileTab } from '@/state/files';
 import { useGit } from '@/state/git';
 import { useServers } from '@/state/server';
 import { useUi } from '@/state/ui';
+import { defaultWorkspaceStores } from '@/state/workspace';
 import { clickOn, mount, until, type Mounted } from '../../testing/dom';
 import { buttonWithText, chip, everything, menuItem, menuLabels, treeRow } from '../../testing/dom-helpers';
 import { FakeMachine } from '../../testing/fake-machine';
@@ -160,7 +161,7 @@ describe('which chat changed a file, in the git panel', () => {
         ];
         await act(async () => {
             for (const tab of tabs) {
-                useFiles.getState().show(placeTab(useFiles.getState(), tab), 10, { focus: false });
+                useFiles.getState().show(defaultWorkspaceStores, placeTab(useFiles.getState(), tab), 10, { focus: false });
             }
         });
         await openRowMenu('import.ts');

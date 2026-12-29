@@ -2,7 +2,7 @@ import { statusLookOf, useSubagentView } from '@adecore/agents-react/chat';
 import { Tooltip, Icon, Kbd, KEY_SHORTCUTS, ListRow, ContextMenu, Menu, SectionLabel, isApplePlatform } from '@adecore/ui';
 import clsx from 'clsx';
 import { ChevronRight, Globe, PanelTop, Pencil, PictureInPicture2, Plus, SquareArrowOutUpRight, Trash, Users } from 'lucide-react';
-import { createContext, useContext, useRef, useState, type ComponentProps, type KeyboardEvent, type ReactElement, type ReactNode } from 'react';
+import { createContext, useContext, useRef, useState, type ComponentProps, type DragEvent, type KeyboardEvent, type ReactElement, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { renameNodeAction, renameViewAction } from '@/action-port/person-actions';
 import { WaitingCount } from '@/attention/WaitingCount';
@@ -14,6 +14,7 @@ import { nodeInfoOf } from '@/extensions/slots';
 import { SlotRow } from '@/extensions/SlotSurfaces';
 import { wantsNewTab } from '@/layout/tab-drop';
 import { MachineGlyph } from '@/machines/MachineGlyph';
+import { useOffersMainCanvases } from '@/main-canvas/use-main-canvases';
 import { renamingView } from '@/project/dialogs';
 import { FlagMark } from '@/project/FlagMark';
 import { newChatOn } from '@/project/new-chat';
@@ -26,6 +27,7 @@ import { useCanvas } from '@/state/canvas';
 import { useEndpointId } from '@/state/current-endpoint';
 import { useDocument } from '@/state/document';
 import { endpointKey } from '@/state/keys';
+import { placeInFront } from '@/state/places';
 import { useProject } from '@/state/project';
 import { useServers } from '@/state/server';
 import { CellViewContext } from '@/state/workspace-stores';
@@ -45,6 +47,7 @@ import {
     type SidebarViewRow
 } from '@/surface/sidebar-rows';
 import { SnoozeButton, SnoozeMenuItems } from '@/surface/Snooze';
+import { setDraggingBeside } from '@/surface/view-drag';
 import { ViewMenuItems } from '@/view-menu/ViewMenuItems';
 import { canMoveToNewWindow, moveViewToNewWindow } from '@/view-windows/commands';
 import { NewViewItems } from '@/views/NewViewMenu';
@@ -135,7 +138,7 @@ export function NodeRow({ row, tabbable, snoozable }: RowProps & { row: SidebarN
                     value={node.title}
                     onDone={(next) => {
                         if (next) {
-                            renameNodeAction(row.viewId, node.id, next);
+                            renameNodeAction(row.viewId, node.id, next, placeInFront());
                         } else if (next === null) {
                             resetTitle(node.id, row.viewId);
                         }
@@ -226,7 +229,7 @@ export function SubagentRow({ row, tabbable }: RowProps & { row: SidebarSubagent
             return;
         }
 
-        showView(viewId);
+        showView(viewId, {}, placeInFront());
         showInChat(endpointId, viewId, [{ toolUseId: subagent.toolUseId, description: subagent.title }]);
     };
 
@@ -317,7 +320,7 @@ export function SubheaderRow({ row, tabbable, onDelete, onDrag }: Omit<ViewRowPr
                     onDone={(next) => {
                         // An empty field is not a heading, so the one it had stands.
                         if (next) {
-                            renameViewAction(view.id, next);
+                            renameViewAction(view.id, next, placeInFront());
                         }
                         rename(false);
                     }}
@@ -442,7 +445,7 @@ export function ViewRow({ row, tabbable, onToggle, onDrag }: Omit<ViewRowProps, 
                     value={view.name}
                     onDone={(next) => {
                         if (next) {
-                            renameViewAction(view.id, next);
+                            renameViewAction(view.id, next, placeInFront());
                         } else if (next === null) {
                             resetTitle(view.id);
                         }
@@ -475,7 +478,7 @@ export function ViewRow({ row, tabbable, onToggle, onDrag }: Omit<ViewRowProps, 
                     if (row.target && !ofThisProject) {
                         void openSidebarTarget(row.target);
                     } else {
-                        showView(view.id, { newTab: wantsNewTab(event, isApplePlatform()) });
+                        showView(view.id, { newTab: wantsNewTab(event, isApplePlatform()) }, placeInFront());
                     }
                 }}
                 onDoubleClick={() => setRenaming(true)}
@@ -486,7 +489,7 @@ export function ViewRow({ row, tabbable, onToggle, onDrag }: Omit<ViewRowProps, 
                         // A double click still renames the row in place; the key goes to the dialog,
                         // where the name and the mark sit together.
                         e.preventDefault();
-                        askViewSettings(view.id);
+                        askViewSettings(view.id, placeInFront());
                     }
                     if ((e.key === 'ArrowRight' || e.key === 'ArrowLeft') && row.expandable && row.expanded !== (e.key === 'ArrowRight')) {
                         e.preventDefault();
@@ -533,7 +536,7 @@ export function ViewRow({ row, tabbable, onToggle, onDrag }: Omit<ViewRowProps, 
             <ContextMenu.Popup>
                 {ofThisProject && (
                     <>
-                        <ContextMenu.Item onClick={() => showView(view.id, { newTab: true })}>
+                        <ContextMenu.Item onClick={() => showView(view.id, { newTab: true }, placeInFront())}>
                             <Icon icon={PanelTop} size={14} /> {t('viewMenu.openInNewTab')}
                         </ContextMenu.Item>
                         {canMoveToNewWindow(view.id) && (
@@ -785,11 +788,27 @@ interface PlainRowProps extends RowProps {
     expanded?: boolean;
     onOpen(): void;
     onKeyDown?(event: KeyboardEvent<HTMLElement>): void;
+    /* Set on a canvas, which goes on a main canvas by a drag. */
+    onDragStart?(event: DragEvent<HTMLElement>): void;
     children: ReactNode;
 }
 
-/* A row that only opens: nothing of another project is renamed, dragged or edited from here. */
-function PlainRow({ rowId, className, inert, endpointId, asked, snoozable, tooltip, expanded, tabbable, onOpen, onKeyDown, children }: PlainRowProps) {
+/* A row that only opens: nothing of another project is renamed or edited from here, and only a canvas is dragged. */
+function PlainRow({
+    rowId,
+    className,
+    inert,
+    endpointId,
+    asked,
+    snoozable,
+    tooltip,
+    expanded,
+    tabbable,
+    onOpen,
+    onKeyDown,
+    onDragStart,
+    children
+}: PlainRowProps) {
     const { t } = useTranslation('common');
     const needsYou = asked !== null && needsYouOf(asked);
     const button = (
@@ -803,6 +822,9 @@ function PlainRow({ rowId, className, inert, endpointId, asked, snoozable, toolt
                 aria-expanded={expanded}
                 onClick={inert ? undefined : onOpen}
                 onKeyDown={onKeyDown}
+                draggable={onDragStart !== undefined}
+                onDragStart={onDragStart}
+                onDragEnd={onDragStart === undefined ? undefined : () => setDraggingBeside(null)}
                 className={clsx(
                     ROW,
                     'group focus-visible:outline-2 focus-visible:outline-accent-on-surface',
@@ -919,6 +941,8 @@ function BackgroundViewRow({ row, group, tabbable }: RowProps & { row: SidebarVi
     const { view, expandable, expanded } = row;
     const { endpointId } = group;
     const { projectId } = group.summary;
+    const shownEndpointId = useEndpointId();
+    const offers = useOffersMainCanvases();
 
     if (view.kind === 'separator') {
         // The same line as in the open project, so a project keeps its height when another one opens.
@@ -935,6 +959,8 @@ function BackgroundViewRow({ row, group, tabbable }: RowProps & { row: SidebarVi
         );
     }
 
+    // A main canvas is kept by one machine, so it takes only canvases of its projects.
+    const joins = view.kind === 'canvas' && offers && endpointId === shownEndpointId && group.summary.available;
     const foldsAsChat = expandable && view.kind === 'chat';
     const toggle = (): void => {
         if (foldsAsChat) {
@@ -956,6 +982,14 @@ function BackgroundViewRow({ row, group, tabbable }: RowProps & { row: SidebarVi
             expanded={expandable ? expanded : undefined}
             tabbable={tabbable}
             onOpen={() => void openSidebarTarget({ endpointId, projectId, viewId: view.id })}
+            onDragStart={
+                joins
+                    ? (event) => {
+                          setDraggingBeside({ projectId, viewId: view.id }, event.dataTransfer);
+                          event.dataTransfer.effectAllowed = 'move';
+                      }
+                    : undefined
+            }
             onKeyDown={(event) => {
                 if (expandable && (event.key === 'ArrowLeft' || event.key === 'ArrowRight')) {
                     event.preventDefault();

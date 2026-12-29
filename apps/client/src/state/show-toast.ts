@@ -1,17 +1,21 @@
 import { UNDO_MS } from '@adecore/ui';
 import i18next from 'i18next';
+import type { StoreApi } from 'zustand';
 import { viewIdsIn } from '@/layout/split';
-import { useDocument, type DocumentState, type ShownInGrid } from '@/state/document';
+import { defaultDocumentStore, type DocumentState, type ShownInGrid } from '@/state/document';
 import { useToasts } from '@/state/toasts';
+import type { WorkspaceStores } from '@/state/workspace-stores';
 
 /* One card per window, so a newer show replaces the one before and only its way back is on offer. */
 export const SHOW_TOAST_ID = 'show-view';
 
 /* The one button the card offers, and when pressing it would no longer do what it says. */
 interface ShowOffer {
-    label: 'goThere' | 'back';
+    label: 'goThere' | 'back' | 'show';
     run(): void;
+    /* Asked on every change of `document`, or of the window's own project without one. */
     stale?(state: DocumentState): boolean;
+    document?: StoreApi<DocumentState>;
 }
 
 let stopWatch: (() => void) | null = null;
@@ -23,11 +27,11 @@ function gridOf(state: DocumentState): string {
 
 /* A way back out of a show describes the grid right after it, so moving a view by hand makes it stale. */
 export function backOffer(shown: Omit<ShownInGrid, 'layout'>): ShowOffer {
-    const after = gridOf(useDocument.getState());
+    const after = gridOf(defaultDocumentStore.getState());
 
     return {
         label: 'back',
-        run: () => useDocument.getState().undoShowView(shown),
+        run: () => defaultDocumentStore.getState().undoShowView(shown),
         stale: (state) => gridOf(state) !== after
     };
 }
@@ -36,8 +40,18 @@ export function backOffer(shown: Omit<ShownInGrid, 'layout'>): ShowOffer {
 export function goOffer(viewId: string): ShowOffer {
     return {
         label: 'goThere',
-        run: () => useDocument.getState().setActiveView(viewId),
+        run: () => defaultDocumentStore.getState().setActiveView(viewId),
         stale: (state) => state.activeViewId === viewId || !state.views.some((view) => view.id === viewId)
+    };
+}
+
+/* For a view of a project that is not the window's own, which a person goes to with `show`. Done once they work on it. */
+export function guestOffer(viewId: string, place: WorkspaceStores, show: () => void): ShowOffer {
+    return {
+        label: 'show',
+        run: show,
+        document: place.document,
+        stale: (state) => state.plane?.focused === viewId || !state.views.some((view) => view.id === viewId)
     };
 }
 
@@ -55,7 +69,7 @@ export function showMoveToast(title: string, offer: ShowOffer | null): void {
     const unsubscribe =
         offer.stale === undefined
             ? () => undefined
-            : useDocument.subscribe((state) => {
+            : (offer.document ?? defaultDocumentStore).subscribe((state) => {
                   if (offer.stale?.(state)) {
                       dismiss();
                   }

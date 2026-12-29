@@ -1,12 +1,12 @@
 import { nodeChats } from '@ruimte/contracts';
 import type { CanvasNode } from '@/state/canvas';
-import { useDocument } from '@/state/document';
 import { endpointOfNode } from '@/state/keys';
-import { nodesOfView, useViewNodes } from '@/state/view-nodes';
+import { placesOnPage } from '@/state/places';
+import { nodesOfViewIn, useViewNodes } from '@/state/view-nodes';
 import { currentEndpointId } from './current-endpoint';
 
 /*
- * The machine a node or a view of the open project runs on, for code that has no subtree to ask:
+ * The machine a node or a view of a project on this page runs on, for code that has no subtree to ask:
  * the one a node names, else the workspace's. A view of its own always runs on the workspace's machine.
  */
 export function endpointOfNodeId(nodeId: string): string {
@@ -26,10 +26,13 @@ export function useMachineOfNodeId(nodeId: string): string | undefined {
 
 /* A later chat of a design has no node of its own, and runs where the design does. */
 function nodeOfId(nodeId: string): CanvasNode | undefined {
-    for (const view of useDocument.getState().views) {
-        const node = nodesOfView(view).find((candidate) => candidate.id === nodeId || nodeChats(candidate).some((chat) => chat.id === nodeId));
-        if (node !== undefined) {
-            return node;
+    for (const stores of placesOnPage()) {
+        const nodesOf = nodesOfViewIn(stores);
+        for (const view of stores.document.getState().views) {
+            const node = nodesOf(view).find((candidate) => candidate.id === nodeId || nodeChats(candidate).some((chat) => chat.id === nodeId));
+            if (node !== undefined) {
+                return node;
+            }
         }
     }
     return undefined;

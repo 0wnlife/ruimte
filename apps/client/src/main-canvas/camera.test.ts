@@ -1,6 +1,9 @@
 import { expect, test } from 'bun:test';
 import { cameraOn, cameraUnder, keepPlanes, linkCamera, planeOf } from '@/main-canvas/camera';
+import { canvasKeyOf } from '@/main-canvas/members';
 import { createCanvasStore } from '@/state/canvas';
+
+const SHOP = { projectId: 'project', viewId: 'shop' };
 
 test('a canvas looks through the camera of its main canvas, shifted by its place', () => {
     const plane = { x: 10, y: 20, zoom: 0.5 };
@@ -45,14 +48,14 @@ test('a frame that was dragged again stays under the pointer when the save of th
     const plane = planeOf('main');
     const first = { x: 20, y: 0 };
     const second = { x: 40, y: 0 };
-    plane.getState().hold('shop', first);
-    plane.getState().hold('shop', second);
+    plane.getState().hold(SHOP, first);
+    plane.getState().hold(SHOP, second);
 
-    plane.getState().release('shop', first);
-    expect(plane.getState().held.shop).toBe(second);
+    plane.getState().release(SHOP, first);
+    expect(plane.getState().held[canvasKeyOf(SHOP)]).toBe(second);
 
-    plane.getState().release('shop', second);
-    expect(plane.getState().held.shop).toBeUndefined();
+    plane.getState().release(SHOP, second);
+    expect(plane.getState().held[canvasKeyOf(SHOP)]).toBeUndefined();
 });
 
 test('a canvas on a main canvas drops the camera of its own cell, and keeps a node it was asked to go to', () => {

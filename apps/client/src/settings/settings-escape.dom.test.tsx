@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import { act } from 'react';
 import { projectSettingsAsk } from '@/project/dialogs';
 import { viewDialog } from '@/project/dialogs';
+import { defaultWorkspaceStores } from '@/state/workspace';
 import { mount, pressKey, until, type Mounted } from '../../testing/dom';
 import { dialogTitled } from '../../testing/dom-helpers';
 import { FakeMachine } from '../../testing/fake-machine';
@@ -30,7 +31,7 @@ afterEach(async () => {
 
 describe('Escape in a settings dialog', () => {
     test('closes View settings while its name field has the focus', async () => {
-        await act(async () => viewDialog.set({ kind: 'settings', viewId: 'main' }));
+        await act(async () => viewDialog.set({ place: defaultWorkspaceStores, kind: 'settings', viewId: 'main' }));
         await until(() => dialogTitled('View settings') !== null);
         const field = document.querySelector<HTMLInputElement>('input[aria-label="View name"]')!;
         expect(document.activeElement).toBe(field);

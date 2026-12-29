@@ -24,14 +24,14 @@ import {
     type VoiceTarget,
     type VoiceTargets
 } from '@ruimte/voice';
-import type { StoreApi } from 'zustand';
 import { projectAgents } from '@/actions/inspection-actions';
 import { listedProjects } from '@/actions/project-actions';
 import { sightOf, visibleNodes } from '@/state/attention';
-import { focusedCanvas, type CanvasState } from '@/state/canvas';
+import { type CanvasState } from '@/state/canvas';
 import { activeDesignChat, placeOfView, shownChatOfNode, useDesignChat } from '@/state/design-chat';
-import { activeViewOf, type DocumentState } from '@/state/document';
-import { nodesOfView } from '@/state/view-nodes';
+import { activeViewOf } from '@/state/document';
+import { nodesOfViewIn } from '@/state/view-nodes';
+import { focusedEditor, type WorkspaceStores } from '@/state/workspace-stores';
 
 type Scope = NonNullable<ActionInput<'target.resolve'>['scope']>;
 
@@ -56,11 +56,12 @@ function nodesInScope(canvas: CanvasState, scope: Scope): ProjectNode[] {
     return shown.filter((node) => inSight.has(node.id));
 }
 
-export function resolveTarget(document: StoreApi<DocumentState>, input: ActionInput<'target.resolve'>): VoiceTargets {
+export function resolveTarget(stores: WorkspaceStores, input: ActionInput<'target.resolve'>): VoiceTargets {
+    const { document, canvases, project } = stores;
     const { target, names, nodeKind, scope, machine } = input;
     const state = document.getState();
     const active = activeViewOf(state);
-    const canvas = active && isCanvasView(active) ? focusedCanvas().getState() : null;
+    const canvas = active && isCanvasView(active) ? focusedEditor(canvases).getState() : null;
     if (target === 'view') {
         if (names === null) {
             return currentTargets(target, active ? [viewTarget(active)] : []);
@@ -104,19 +105,19 @@ export function resolveTarget(document: StoreApi<DocumentState>, input: ActionIn
             if (!isCanvasView(view)) {
                 return [];
             }
-            return nodesOfView(view).flatMap((node) => nodeChats(node).map((chat) => nodeChatTarget(node, chat.id, view)));
+            return nodesOfViewIn(stores)(view).flatMap((node) => nodeChats(node).map((chat) => nodeChatTarget(node, chat.id, view)));
         });
         return namedTargets(target, names, (name) => matchName(name, chats));
     }
     if (target === 'agent') {
-        const agents = projectAgents(document);
+        const agents = projectAgents(stores);
         if (names === null) {
             return currentTargets(target, agents.filter((agent) => agent.selected).map(agentTarget));
         }
         const targets = agents.map(agentTarget);
         return namedTargets(target, names, (name) => matchAgent(name, targets));
     }
-    const projects = listedProjects();
+    const projects = listedProjects(project);
     const projectTargets = (rows: typeof projects): VoiceTarget[] =>
         rows.map((row) => ({ id: row.projectId, name: row.name, kind: 'project', viewId: null, view: null, endpointId: row.endpointId, machine: row.machine }));
     // A project in use wins over one under Recent that shares its name.

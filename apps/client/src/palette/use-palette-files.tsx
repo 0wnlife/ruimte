@@ -9,6 +9,7 @@ import { groupBySection, type Entry, type PaletteContext, type PaletteModeView }
 import { PaletteEntryItem } from '@/palette/PaletteEntryItem';
 import { basenameOf } from '@/paths/file-path';
 import { showFileOnCanvas } from '@/project/on-canvas';
+import { placeInFront } from '@/state/places';
 import { shownFolderOf, useProject } from '@/state/project';
 import { useUi } from '@/state/ui';
 
@@ -40,8 +41,9 @@ export function usePaletteFiles(context: PaletteContext, { skip, picking }: { sk
         if (skip || folder === null || (search === '' && !picking)) {
             return;
         }
+        const place = placeInFront();
         const timer = window.setTimeout(() => {
-            perform('file.search', { query: search, limit: FILE_RESULTS })
+            perform('file.search', { query: search, limit: FILE_RESULTS }, { place })
                 .then((result) => {
                     if (mine === fileGeneration.current) {
                         setFound({ files: result.files, failure: null });
@@ -64,11 +66,11 @@ export function usePaletteFiles(context: PaletteContext, { skip, picking }: { sk
         }
         const absolute = absoluteOf(folder, path);
         if (filePick?.kind === 'node') {
-            void showFileOnCanvas(absolute, filePick.at);
+            void showFileOnCanvas(absolute, placeInFront(), { at: filePick.at });
             return;
         }
         if (filePick?.kind === 'view') {
-            void createViewAction('file', { path: absolute });
+            void createViewAction('file', { path: absolute }, placeInFront());
             return;
         }
         void perform('file.preview', { path: absolute, line, column }).catch(ignoreRefusal);

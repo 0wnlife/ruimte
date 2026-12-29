@@ -1,15 +1,14 @@
 import { ActionRefusal } from '@ruimte/actions';
 import { isCanvasView, type AgentKind, type ProjectView, type ProviderInfo, storedPathOf } from '@ruimte/contracts';
-import type { StoreApi } from 'zustand';
 import { listed } from '@/actions/words';
 import { browserRouteAvailable } from '@/clients/browser/owner-route';
 import { basenameOf } from '@/paths/file-path';
 import type { ViewDeletionFacts } from '@/project/view-deletion';
 import type { AgentTarget, AgentSession } from '@/state/agent-availability';
-import { liveCanvas, type CanvasState } from '@/state/canvas';
+import type { CanvasState } from '@/state/canvas';
 import { currentEndpointId } from '@/state/current-endpoint';
-import { openViewIds, useDocument, type DocumentState } from '@/state/document';
-import { useProject } from '@/state/project';
+import { openViewIds, type DocumentState } from '@/state/document';
+import type { WorkspaceStores } from '@/state/workspace-stores';
 
 /* What the canvas, view and layout actions share: finding what they act on, and refusing what they cannot. */
 
@@ -19,10 +18,10 @@ export function isOnScreen(state: DocumentState, viewId: string): boolean {
 }
 
 /* The focus says nothing here: a blur that lands after a press in another cell still means the canvas it left. */
-export function canvasOnScreen(document: StoreApi<DocumentState>, viewId: string): { view: ProjectView & { kind: 'canvas' }; canvas: CanvasState } {
+export function canvasOnScreen({ document, canvases }: WorkspaceStores, viewId: string): { view: ProjectView & { kind: 'canvas' }; canvas: CanvasState } {
     const state = document.getState();
     const view = state.views.find((candidate) => candidate.id === viewId);
-    const canvas = isOnScreen(state, viewId) ? liveCanvas(viewId) : null;
+    const canvas = isOnScreen(state, viewId) ? (canvases.peek(viewId)?.getState() ?? null) : null;
     if (!view || !isCanvasView(view) || canvas === null) {
         throw new ActionRefusal('inactive-canvas', 'Open the target canvas before changing its nodes.');
     }
@@ -30,8 +29,8 @@ export function canvasOnScreen(document: StoreApi<DocumentState>, viewId: string
 }
 
 /* A node of a canvas on screen, with that canvas. */
-export function nodeOnScreen(document: StoreApi<DocumentState>, viewId: string, nodeId: string) {
-    const { view, canvas } = canvasOnScreen(document, viewId);
+export function nodeOnScreen(stores: WorkspaceStores, viewId: string, nodeId: string) {
+    const { view, canvas } = canvasOnScreen(stores, viewId);
     const node = canvas.nodes[nodeId];
     if (!node) {
         throw new ActionRefusal('unknown-node', `No node with id “${nodeId}” exists on “${view.name}”.`);
@@ -40,8 +39,8 @@ export function nodeOnScreen(document: StoreApi<DocumentState>, viewId: string, 
 }
 
 /* What a canvas holds after a change, since the state read before it is a snapshot. */
-export function canvasNow(document: StoreApi<DocumentState>, viewId: string): CanvasState {
-    return canvasOnScreen(document, viewId).canvas;
+export function canvasNow(stores: WorkspaceStores, viewId: string): CanvasState {
+    return canvasOnScreen(stores, viewId).canvas;
 }
 
 export function quoted(names: readonly string[]): string {
@@ -58,11 +57,11 @@ export function lastStep(canvas: CanvasState): object | undefined {
 }
 
 /* Takes back the step an action just made, so it is called right after that action. */
-export function historyUndo(viewId: string, stillThere?: (canvas: CanvasState) => boolean, steps = 1) {
-    const made = lastStep(canvasNow(useDocument, viewId));
+export function historyUndo(stores: WorkspaceStores, viewId: string, stillThere?: (canvas: CanvasState) => boolean, steps = 1) {
+    const made = lastStep(canvasNow(stores, viewId));
 
     return () => {
-        const current = canvasNow(useDocument, viewId);
+        const current = canvasNow(stores, viewId);
         if (lastStep(current) !== made || (stillThere && !stillThere(current))) {
             throw new ActionRefusal('stale-undo', 'The canvas changed after this action, so it cannot be safely undone here.');
         }
@@ -129,8 +128,8 @@ export function agentFor(
 }
 
 /* A path as a node or a view stores it: relative inside the project folder, absolute outside it. */
-export function storedFilePath(path: string): string {
-    return storedPathOf(useProject.getState().current?.folder ?? null, path);
+export function storedFilePath({ project }: WorkspaceStores, path: string): string {
+    return storedPathOf(project.getState().current?.folder ?? null, path);
 }
 
 /* What a delete reaches besides what the document holds, in the words a confirmation reads. */

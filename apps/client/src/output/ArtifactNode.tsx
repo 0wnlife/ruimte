@@ -8,6 +8,7 @@ import { openArtifact } from '@/output/open';
 import { useArtifact } from '@/output/use-artifact';
 import { useCanvas, useCanvasStore } from '@/state/canvas';
 import { useEndpointId } from '@/state/current-endpoint';
+import { usePressPlace } from '@/state/places';
 import { NodeHeaderControls, NodePlate } from '@/surface/nodes/node-chrome';
 import { useMachineAnswers } from '@/transport/features';
 
@@ -93,6 +94,7 @@ function ArtifactVersionOnCanvas({
 }: ArtifactOnCanvasProps & { endpointId: string; result: ArtifactGetResult }) {
     const { t } = useTranslation('output');
     const { artifact, versions } = result;
+    const placeOfPress = usePressPlace();
     const latest = versions[0]!;
     const version = picked === undefined ? latest : versions.find((entry) => entry.versionId === picked);
     const controls = (
@@ -121,7 +123,12 @@ function ArtifactVersionOnCanvas({
             ) : (
                 version !== undefined && <Pill className="tabular-nums">{t('node.pinned', { number: version.number })}</Pill>
             )}
-            <IconButton icon={Maximize2} size="sm" label={t('node.open')} onClick={() => openArtifact(artifact.artifactId, artifact.title, picked ?? null)} />
+            <IconButton
+                icon={Maximize2}
+                size="sm"
+                label={t('node.open')}
+                onClick={() => openArtifact(placeOfPress(), artifact.artifactId, artifact.title, picked ?? null)}
+            />
         </>
     );
     return (

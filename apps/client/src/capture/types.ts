@@ -8,7 +8,7 @@ import type { CaptureFpsChoice, CaptureScaleChoice } from '@/state/settings';
 
 export type CaptureKind = 'video' | 'screenshot';
 
-/* What a person pointed at in the picker. */
+/* What a person pointed at in the picker. A view goes by the name of its cell (`cellIdOf` in `state/places.ts`), since two projects may have one of the same id. */
 export type CaptureAim = { kind: 'window' } | { kind: 'view'; viewId: string } | { kind: 'node'; viewId: string; nodeId: string };
 
 export interface RecordingSettings {

@@ -2,6 +2,7 @@ import { ErrorBoundary } from '@adecore/ui';
 import { isCanvasView, type ProjectView } from '@ruimte/contracts';
 import { Fragment, useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
+import { useStore } from 'zustand';
 import { Canvas } from '@/canvas/Canvas';
 import { FileViewer } from '@/files/FileViewer';
 import { newChatOn } from '@/project/new-chat';
@@ -10,10 +11,10 @@ import { MainCanvasPlane } from '@/shell/MainCanvasPlane';
 import { ProjectStartScreen } from '@/shell/ProjectStartScreen';
 import { SplitGrid } from '@/shell/SplitGrid';
 import { useDiagram } from '@/state/diagram';
-import { useDocument } from '@/state/document';
+import { defaultDocumentStore, useDocument } from '@/state/document';
 import { useDrawing } from '@/state/drawing';
 import { useFiles } from '@/state/files';
-import { isScratchProject, useProject } from '@/state/project';
+import { defaultProjectStore, isScratchProject, useProject } from '@/state/project';
 import { auxWindowId } from '@/state/window-target';
 import { isLooseView, type CellView } from '@/surface/cell-view';
 import { AuxPending } from '@/view-windows/AuxPending';
@@ -104,12 +105,12 @@ function ChatsStart() {
 export function ViewHost() {
     const { t } = useTranslation(['shell', 'canvas']);
     /* The layout answers this, not the list of views: a project whose only cell holds the files has
-       no view of its own and still has something on screen. */
-    const empty = useDocument((s) => s.layout === null);
-    const projectId = useProject((s) => s.current?.projectId);
-    const scratch = useProject((s) => isScratchProject(s.current));
-    const closed = useDocument((s) => s.emptyLayout);
-    const planeId = useDocument((s) => s.plane?.id ?? null);
+       no view of its own and still has something on screen. It is of the window's own project, whichever is in front. */
+    const empty = useStore(defaultDocumentStore, (s) => s.layout === null);
+    const projectId = useStore(defaultProjectStore, (s) => s.current?.projectId);
+    const scratch = useStore(defaultProjectStore, (s) => isScratchProject(s.current));
+    const closed = useStore(defaultDocumentStore, (s) => s.emptyLayout);
+    const planeId = useStore(defaultDocumentStore, (s) => s.plane?.id ?? null);
     // Before the grid is asked anything, which keeps its layout under a main canvas and may well have none.
     if (planeId !== null) {
         return (

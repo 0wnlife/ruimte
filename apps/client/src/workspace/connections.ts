@@ -6,6 +6,8 @@ import { BrowserClient } from '@/clients/browser/browser-client';
 import { DeviceClient } from '@/clients/devices/device-client';
 import { DiagramClient } from '@/clients/diagram/diagram-client';
 import { DrawingClient } from '@/clients/drawing/drawing-client';
+import { dropAuxLocal } from '@/clients/project/client-local';
+import { keptPanels } from '@/clients/project/kept-panels';
 import { foldList, foldSummary } from '@/clients/project/list';
 import { panelsPort } from '@/clients/project/panels-port';
 import { linkToPeer, takeLinkFailure } from '@/clients/project/peer-linker';
@@ -17,13 +19,17 @@ import { SessionClient } from '@/clients/terminal/session-client';
 import { useChatTextSizes } from '@/state/chat-text-size';
 import { chatSinkFor } from '@/state/chats';
 import { activeEndpoint, endpointById, endpointIdOfMachine, useEndpoints, type Endpoint } from '@/state/endpoints';
+import { addGuest, frontStores, guestStores, removeGuest } from '@/state/front';
 import { isOfEndpoint } from '@/state/keys';
 import { isRealMachine } from '@/state/local-machine';
+import { placesOnPage } from '@/state/places';
 import { sessionSinkFor, useSessions } from '@/state/sessions';
+import { browserStorage } from '@/state/stored-json';
 import { textDrafts } from '@/state/text-drafts';
-import { nodesOfView, subscribeViewNodes } from '@/state/view-nodes';
+import { nodesOfViewIn, subscribeViewNodes } from '@/state/view-nodes';
 import { auxWindowId } from '@/state/window-target';
-import { defaultWorkspaceStores } from '@/state/workspace';
+import { createWorkspaceStores, defaultWorkspaceStores } from '@/state/workspace';
+import type { WorkspaceStores } from '@/state/workspace-stores';
 import { workspaceOpening } from '@/telemetry/workspace-load';
 import type { Transport } from '@/transport-api/transport';
 import { fireAndForget } from '@/transport-api/transport';
@@ -31,7 +37,7 @@ import { machineAnswers } from '@/transport/features';
 import { machineTransport, pool } from '@/transport/index';
 import { forgetMachineProviders, machineProviderSink, reapplyMachineProviders, setMachineProviders } from '@/transport/machine-providers';
 import { useOptionalConnection } from '@/workspace/context';
-import { forgetProjectSessions } from '@/workspace/session-lifecycle';
+import { forgetProjectSessions, startSessionLifecycle } from '@/workspace/session-lifecycle';
 import { workspaceOf, useWindow, windowWorkspace } from '@/workspace/window';
 
 /*
@@ -73,7 +79,15 @@ export interface Workspace {
 
 export type OpenRequest = { projectId: string } | { folder: string; createFolder: boolean };
 
+/* Where a connection puts its project: the window itself, or a main canvas its canvases stand on, which then has an id of its own. */
+interface Place {
+    stores: WorkspaceStores;
+    guestId: string | null;
+}
+
 const stores = defaultWorkspaceStores;
+const WINDOW_PLACE: Place = { stores, guestId: null };
+const guestConnections = new Map<WorkspaceStores, Connection>();
 const machines = new Map<string, Machine>();
 const connectionHolds = new WeakMap<Connection, () => void>();
 const connectionMirrors = new WeakMap<Connection, RemoteMirror>();
@@ -83,7 +97,7 @@ const disposed = new WeakSet<Connection>();
 const clearedRows = new Set<string>();
 
 /* The store as a project client sees it. Every write names the endpoint it came from. */
-function projectSink(endpointId: () => string): ProjectSink {
+function projectSink(endpointId: () => string, stores: WorkspaceStores): ProjectSink {
     const actions = stores.project.getState();
     return {
         setProjects: (projects) => foldList(endpointId(), projects),
@@ -222,7 +236,7 @@ function activeMachine(): Machine {
  * can hand it the moment before the project is left and the drawing on screen reaches its own file.
  * `onLoad` runs in the tick the project reaches the stores.
  */
-function connect(endpoint: Endpoint, onLoad: (connection: Connection, summary: ProjectSummary) => void): Connection {
+function connect(endpoint: Endpoint, { stores, guestId }: Place, onLoad: (connection: Connection, summary: ProjectSummary) => void): Connection {
     const transport = machineOn(endpoint).transport;
     const endpointId = (): string => endpoint.id;
     // Asked for rather than held: the machine's clients go when its row is forgotten, while this connection stays.
@@ -245,10 +259,10 @@ function connect(endpoint: Endpoint, onLoad: (connection: Connection, summary: P
         },
         selfId,
         views: () => stores.document.getState().views,
-        nodesOf: nodesOfView,
+        nodesOf: nodesOfViewIn(stores),
         // The project reaching its store is a change too: the document may have landed before the project did.
         subscribe: (listener) => {
-            const offNodes = subscribeViewNodes(listener);
+            const offNodes = subscribeViewNodes(listener, stores);
             const offProject = stores.project.subscribe((state, previous) => {
                 if (
                     state.current?.projectId !== previous.current?.projectId ||
@@ -268,37 +282,46 @@ function connect(endpoint: Endpoint, onLoad: (connection: Connection, summary: P
         transportOf,
         renewPeer: (machineId) => peerRenewal.ensure(machineId)
     });
-    const projects = new ProjectClient(transport, stores.canvases, stores.document, panelsPort, projectSink(endpointId), {
-        remote: { close: () => mirror.close(), release: () => mirror.release() },
-        drawings: stores.drawings,
-        diagrams: stores.diagrams,
-        beforeLeave: async (): Promise<void> => {
-            await Promise.all([drawings.flushOrKeep(), diagrams.flushOrKeep()]);
-        },
-        forgetSessions: forgetProjectSessions,
-        afterResume: async (): Promise<void> => {
-            // Not waited for: a save the machine refuses waits for this resume itself.
-            textDrafts.retry(connection.endpointId);
-            await Promise.all([drawings.resume(), diagrams.resume()]);
-        },
-        onLoad: (summary) => {
-            onLoad(connection, summary);
-
-            // An auxiliary window would hold on to an answer the window with the project already gave.
-            if (auxWindowId() === null) {
-                textDrafts.restore(connection.endpointId, summary.projectId);
-            } else {
+    const projects = new ProjectClient(
+        transport,
+        stores.canvases,
+        stores.document,
+        guestId === null ? panelsPort : keptPanels(),
+        projectSink(endpointId, stores),
+        {
+            ...(guestId === null ? {} : { aux: guestId, guest: true }),
+            openBeside: () => isOpenBeside(stores),
+            remote: { close: () => mirror.close(), release: () => mirror.release() },
+            drawings: stores.drawings,
+            diagrams: stores.diagrams,
+            beforeLeave: async (): Promise<void> => {
+                await Promise.all([drawings.flushOrKeep(), diagrams.flushOrKeep()]);
+            },
+            forgetSessions: forgetProjectSessions,
+            afterResume: async (): Promise<void> => {
+                // Not waited for: a save the machine refuses waits for this resume itself.
                 textDrafts.retry(connection.endpointId);
-            }
+                await Promise.all([drawings.resume(), diagrams.resume()]);
+            },
+            onLoad: (summary) => {
+                onLoad(connection, summary);
 
-            // The clients ask a fresh socket themselves. Only rows a closed workspace took along while the socket stayed open are asked for here.
-            if (clearedRows.delete(connection.endpointId)) {
-                void connection.sessions.loadStatuses();
-                void connection.chats.loadStatuses();
-            }
-        },
-        endpointId
-    });
+                // An auxiliary window would hold on to an answer the window with the project already gave, and so would a guest.
+                if (auxWindowId() === null && guestId === null) {
+                    textDrafts.restore(connection.endpointId, summary.projectId);
+                } else {
+                    textDrafts.retry(connection.endpointId);
+                }
+
+                // The clients ask a fresh socket themselves. Only rows a closed workspace took along while the socket stayed open are asked for here.
+                if (clearedRows.delete(connection.endpointId)) {
+                    void connection.sessions.loadStatuses();
+                    void connection.chats.loadStatuses();
+                }
+            },
+            endpointId
+        }
+    );
     const connection: Connection = {
         endpointId: endpoint.id,
         transport,
@@ -361,6 +384,108 @@ interface ProjectOn {
     projectId: string;
 }
 
+/* Whether another place in this page has the project these stores hold. */
+function isOpenBeside(place: WorkspaceStores): boolean {
+    const { current, currentEndpointId } = place.project.getState();
+    const own = workspaceIsLive() ? [stores] : [];
+
+    return [...own, ...guestStores()].some((other) => {
+        const held = other.project.getState();
+
+        return other !== place && held.current?.projectId === current?.projectId && held.currentEndpointId === currentEndpointId;
+    });
+}
+
+/*
+ * What stands on the main canvas is let go of before the window goes to another project, which may be one of those: two
+ * places that write one file from the same socket would not hear of each other's saves. `workspace/guests.ts` fills it.
+ */
+interface GuestProjects {
+    /* Lets go of all of them. */
+    leaveAll(): Promise<void>;
+    /* None opens until the answer is called, which looks again at which belong here. */
+    pause(): () => void;
+    has(endpointId: string, projectId: string): boolean;
+    /* False when what it holds could not be saved, and it stays open. */
+    close(projectId: string): Promise<boolean>;
+}
+
+const NO_GUESTS: GuestProjects = {
+    leaveAll: () => Promise.resolve(),
+    pause: () => () => undefined,
+    has: () => false,
+    close: () => Promise.resolve(true)
+};
+let guests = NO_GUESTS;
+
+export function provideGuestProjects(projects: GuestProjects | null): void {
+    guests = projects ?? NO_GUESTS;
+}
+
+/* The projects on the main canvas beside the window's own, for what the start screen loads too and so cannot import them. */
+export function guestProjects(): Pick<GuestProjects, 'has' | 'close'> {
+    return guests;
+}
+
+/* A project beside the window's own, for the canvases of it on the main canvas on screen. */
+export interface Guest {
+    stores: WorkspaceStores;
+    /* Writes what is pending and lets go of the project, which the machine keeps as it is. Rejects when that was not saved, which is then kept in this browser. */
+    leave(): Promise<void>;
+    /* Closes the project as closing it in a window of its own would. Rejects when what is pending was not saved, and it is still open then. */
+    close(): Promise<void>;
+}
+
+/*
+ * Opens a project beside the window's own, which another window may have too: a guest claims nothing, and its saves meet
+ * those of that window at the machine like another client's. `guestId` is what it keeps its own state in this browser under.
+ * Rejects with the machine's reason when it does not open, and leaves nothing behind then.
+ */
+export async function openGuest(endpointId: string, projectId: string, guestId: string): Promise<Guest> {
+    const endpoint = endpointById(endpointId);
+    if (!endpoint || !isRealMachine(endpointId)) {
+        throw new Error(i18next.t('machines:link.notInList'));
+    }
+    const place: Place = { stores: createWorkspaceStores(), guestId };
+    const connection = connect(endpoint, place, () => undefined);
+    let offLifecycle = (): void => undefined;
+    const end = (): void => {
+        offLifecycle();
+        removeGuest(place.stores);
+        guestConnections.delete(place.stores);
+        dropClients(connection);
+        // The main canvas keeps where its canvases stand, so nothing here is for the next time.
+        dropAuxLocal(browserStorage(), endpointId, projectId, guestId);
+    };
+    try {
+        await connection.projects.openProject(projectId);
+    } catch (e) {
+        end();
+        throw e;
+    }
+    offLifecycle = startSessionLifecycle(place.stores);
+    guestConnections.set(place.stores, connection);
+    addGuest(place.stores);
+
+    return {
+        stores: place.stores,
+        leave: async () => {
+            try {
+                await connection.projects.leave();
+            } catch (e) {
+                connection.projects.keepDraft();
+                throw e;
+            } finally {
+                end();
+            }
+        },
+        close: async () => {
+            await connection.projects.closeProject();
+            end();
+        }
+    };
+}
+
 function projectInStores(): ProjectOn | null {
     const { current, currentEndpointId } = stores.project.getState();
     return current && currentEndpointId ? { endpointId: currentEndpointId, projectId: current.projectId } : null;
@@ -393,7 +518,18 @@ export async function enterWorkspace(endpointId: string, request: OpenRequest): 
     opens += 1;
     const ticket = opens;
     workspaceOpening();
-    const connection = connect(endpoint, (opened, summary) => {
+    const resume = guests.pause();
+
+    try {
+        await guests.leaveAll();
+        await enter(endpoint, request, ticket);
+    } finally {
+        resume();
+    }
+}
+
+async function enter(endpoint: Endpoint, request: OpenRequest, ticket: number): Promise<void> {
+    const connection = connect(endpoint, WINDOW_PLACE, (opened, summary) => {
         if (ticket < shownOpen) {
             releaseUnless(opened, summary.projectId, projectInStores());
             throw new Overtaken();
@@ -445,10 +581,18 @@ export async function leaveWorkspace(): Promise<void> {
     if (!workspace || disposed.has(workspace.connection)) {
         return;
     }
-    await workspace.connection.projects.leave();
-    // Nothing is open under the views on screen now; a drawing client built for the next project must not open theirs.
-    stores.project.getState().setSwitching(true);
-    disposeConnection(workspace.connection);
+    const resume = guests.pause();
+
+    try {
+        await guests.leaveAll();
+        await workspace.connection.projects.leave();
+        // Nothing is open under the views on screen now; a drawing client built for the next project must not open theirs.
+        stores.project.getState().setSwitching(true);
+        disposeConnection(workspace.connection);
+    } finally {
+        // A project that could not be left is still on screen, and so is its main canvas.
+        resume();
+    }
 }
 
 /* False for a window without a project, and for one that still shows the project it left. */
@@ -472,10 +616,10 @@ export function showStart(): void {
     void claimWindow(null);
 }
 
-/* The copy of its remote nodes the open project keeps on the machines they run on; null on the start screen. */
-export function remoteMirror(): RemoteMirror | null {
-    const workspace = windowWorkspace();
-    return workspace ? (connectionMirrors.get(workspace.connection) ?? null) : null;
+/* The copy of its remote nodes a project on this page keeps on the machines they run on; null once it is not open here. */
+export function remoteMirrorOf(place: WorkspaceStores): RemoteMirror | null {
+    const connection = connectionOf(place);
+    return connection === null ? null : (connectionMirrors.get(connection) ?? null);
 }
 
 export function useWorkspace(): Workspace | null {
@@ -505,14 +649,56 @@ function forwarding<T extends object>(pick: () => T): T {
     });
 }
 
-/* One of the workspace's clients. Only a surface of the workspace may call one; the start screen has nothing to act on. */
+/* The connection of the project in front. */
+function frontConnection(workspace: Workspace): Connection {
+    const front = frontStores();
+
+    return (front === null ? undefined : guestConnections.get(front)) ?? workspace.connection;
+}
+
+/* The connection of a project on this page, the window's own or a guest; null once it is not open here. */
+export function connectionOf(place: WorkspaceStores): Connection | null {
+    return guestConnections.get(place) ?? (place === stores ? (windowWorkspace()?.connection ?? null) : null);
+}
+
+/* Every connection of this page on a machine. */
+export function connectionsOn(endpointId: string): Connection[] {
+    return placesOnPage().flatMap((place) => {
+        const connection = connectionOf(place);
+
+        return connection?.endpointId === endpointId ? [connection] : [];
+    });
+}
+
+/*
+ * The clients of one project on this page. What runs later (after an await, in a toast, in a watcher) writes through
+ * these, since `projectClient` and the like are of the project in front by then.
+ */
+export function clientsOf(place: WorkspaceStores): Pick<Connection, 'projects' | 'drawings' | 'diagrams'> {
+    const of = <T extends object>(pick: (connection: Connection) => T): T =>
+        forwarding(() => {
+            const connection = connectionOf(place);
+            if (connection === null) {
+                throw new Error(i18next.t('project:error.projectNotSaved'));
+            }
+            return pick(connection);
+        });
+
+    return {
+        projects: of((connection) => connection.projects),
+        drawings: of((connection) => connection.drawings),
+        diagrams: of((connection) => connection.diagrams)
+    };
+}
+
+/* One of the clients of the project in front. Only a surface of the workspace may call one; the start screen has nothing to act on. */
 function workspaceClient<T extends object>(pick: (connection: Connection) => T): T {
     return forwarding(() => {
         const workspace = windowWorkspace();
         if (!workspace) {
             throw new Error('This acts on the open project, and the window shows the start screen');
         }
-        return pick(workspace.connection);
+        return pick(frontConnection(workspace));
     });
 }
 

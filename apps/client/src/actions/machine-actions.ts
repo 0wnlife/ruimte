@@ -23,9 +23,10 @@ import { refusing, type Requester } from '@/actions/refusal';
 import { useComputer } from '@/computer/computer';
 import { useDeviceOperated } from '@/devices/operated';
 import { currentEndpointId } from '@/state/current-endpoint';
+import { placesOnPage } from '@/state/places';
 import { useProcesses, useProcessWarnings } from '@/state/processes';
 import { serverInfoOf } from '@/state/server';
-import { projectNodes } from '@/state/view-nodes';
+import { projectNodesOf } from '@/state/view-nodes';
 import { transportFor } from '@/transport';
 import { knownWord } from '@/transport-api/known-word';
 import { machineFor } from '@/workspace/connections';
@@ -60,7 +61,7 @@ const LIVE_MACHINE: MachineReach = {
     alerts: () => useProcessWarnings.getState().byEndpoint[currentEndpointId()] ?? [],
     volumes: () => useProcessWarnings.getState().volumesByEndpoint[currentEndpointId()] ?? [],
     limits: () => useUsageStore.getState().byScope[currentEndpointId()]?.limits ?? null,
-    titles: () => new Map(projectNodes().map((node) => [node.id, node.title])),
+    titles: () => new Map(placesOnPage().flatMap((place) => projectNodesOf(place).map((node) => [node.id, node.title] as const))),
     now: () => new Date(),
     timeZone: () => localTimeZone() ?? 'UTC',
     linkTo: transportFor,

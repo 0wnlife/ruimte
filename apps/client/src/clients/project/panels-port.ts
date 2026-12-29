@@ -3,7 +3,7 @@ import { faviconsOfProject, useBrowser } from '@/clients/browser/registry';
 import { useDatabasePanel } from '@/clients/database/state';
 import { shownViewIdsIn } from '@/layout/split';
 import { currentEndpointId } from '@/state/current-endpoint';
-import { useDocument } from '@/state/document';
+import { defaultDocumentStore } from '@/state/document';
 import { isSessionTab, useFiles, type Tab } from '@/state/files';
 import { useGit } from '@/state/git';
 import { parsePanels, serializePanels, type PanelsState } from '@/state/panel-state';
@@ -11,7 +11,7 @@ import { PANEL_DEFAULTS, useUi } from '@/state/ui';
 
 /* The loose view in front: the one with the focus, else the one a cell shows, else the first opened. */
 function activeLoose(tabs: readonly Tab[]): string | null {
-    const { layout, activeViewId } = useDocument.getState();
+    const { layout, activeViewId } = defaultDocumentStore.getState();
     const keys = new Set(tabs.map((tab) => tab.key));
     if (activeViewId !== null && keys.has(activeViewId)) {
         return activeViewId;
@@ -38,6 +38,9 @@ function read(): PanelsState {
         favicons: faviconsOfProject(useBrowser.getState().byKey, currentEndpointId())
     };
 }
+
+/* What a project client reads and writes of the panels. */
+export type PanelsAccess = Pick<PanelsPort, 'load' | 'export' | 'sessionIds' | 'subscribe'>;
 
 /*
  * The panels on one side, the project's machine-local file on the other. It puts a project's panels

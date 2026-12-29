@@ -46,7 +46,21 @@ import {
 } from '@ruimte/contracts';
 import i18next from 'i18next';
 import { Package, type LucideIcon } from 'lucide-react';
-import { createContext, createElement, lazy, Suspense, use, useContext, useEffect, useRef, useState, useSyncExternalStore, type ComponentType } from 'react';
+import type { ReactNode, SyntheticEvent } from 'react';
+import {
+    createContext,
+    createElement,
+    lazy,
+    Suspense,
+    use,
+    useContext,
+    useEffect,
+    useLayoutEffect,
+    useRef,
+    useState,
+    useSyncExternalStore,
+    type ComponentType
+} from 'react';
 import { useTranslation } from 'react-i18next';
 import { create } from 'zustand';
 import { accentColor } from '@/canvas-model/accents';
@@ -54,7 +68,7 @@ import { clipboardTypesMissing, NO_CLIPBOARD, writeClipboardItem } from '@/clipb
 import { folderWatches } from '@/controllers/fs-watch';
 import { databaseConnections } from '@/database/connections';
 import { desktop, type DesktopBridge } from '@/desktop/bridge';
-import { runAction, trackRun, useActionRuns } from '@/extensions/action-runs';
+import { nodeIdsOf, runAction, trackRun, useActionRuns } from '@/extensions/action-runs';
 import { assertShortcut } from '@/extensions/action-shortcuts';
 import { useAgentOf, useSubagentsOf } from '@/extensions/agent-hooks';
 import { useCanvasViewOf } from '@/extensions/canvas-view';
@@ -64,6 +78,7 @@ import { DevReport } from '@/extensions/DevReport';
 import { ExtensionGlyph } from '@/extensions/ExtensionTile';
 import { addFileIcons } from '@/extensions/file-icons';
 import { openBusyToast, type OpenBusyToast } from '@/extensions/host/busy-toast';
+import { ClosedProject, ExtensionPlaces, namedPlace, placeOfContext, UnclearProject } from '@/extensions/host/extension-places';
 import {
     readExtensionStorage,
     removeExtensionStorage,
@@ -93,9 +108,10 @@ import {
     type RenderTarget,
     type TakenDocument
 } from '@/render-port/render-port';
-import { canvasOfNode, focusedCanvas, useCanvas, useCanvasStore, type CanvasState } from '@/state/canvas';
+import { canvasOfNode, useCanvas, useCanvasStore, type CanvasState } from '@/state/canvas';
+import { canvasInReach } from '@/state/canvas-target';
 import { currentEndpointId, useEndpointId } from '@/state/current-endpoint';
-import { useDocument } from '@/state/document';
+import { viewOfNode, shownViewIds, useDocument } from '@/state/document';
 import { onDrawnChatShow } from '@/state/drawn-chat-shows';
 import {
     contribute,
@@ -105,19 +121,24 @@ import {
     type SettingField,
     type SettingGroup,
     type SlotEntry,
+    type SlotMenuItem,
     type SlotName
 } from '@/state/extension-registry';
+import { ProjectStoresContext } from '@/state/front';
 import { endpointKey } from '@/state/keys';
 import { useNodeInViewport } from '@/state/node-in-view';
+import { usePressPlace, placeInFront, settledPlace, stillHolds, useCellPlace } from '@/state/places';
 import { useProject } from '@/state/project';
 import { nodeStatus, nodeWaitAsk, useSessions } from '@/state/sessions';
 import { isUnsavedDraft, useTextDrafts } from '@/state/text-drafts';
 import { useTheme as useUiTheme } from '@/state/theme';
 import { useToasts } from '@/state/toasts';
 import { useUi } from '@/state/ui';
-import { nodesOfView } from '@/state/view-nodes';
+import { nodesOfViewIn } from '@/state/view-nodes';
+import { defaultWorkspaceStores, useProjectStores } from '@/state/workspace';
+import { CellViewContext, focusedEditor, type WorkspaceStores } from '@/state/workspace-stores';
 import { IS_STATION } from '@/station';
-import { canvasMembers } from '@/surface/canvas-members';
+import { canvasParts, selectedParts } from '@/surface/canvas-members';
 import { openFileLink } from '@/surface/panels/file-links';
 import { machineTransport, TransportError, type Transport } from '@/transport';
 import { FileBytesError, readFileWithin } from '@/transport-api/file-bytes';
@@ -229,6 +250,94 @@ function frameHostFor(extension: LoadedExtension, path: string): ComponentType {
     };
 }
 
+const placesByExtension = new WeakMap<LoadedExtension, ExtensionPlaces>();
+
+function placesOf(extension: LoadedExtension): ExtensionPlaces {
+    const known = placesByExtension.get(extension);
+
+    if (known !== undefined) {
+        return known;
+    }
+
+    const places = new ExtensionPlaces();
+
+    placesByExtension.set(extension, places);
+
+    return places;
+}
+
+/*
+ * Says which project a surface stands in, unless it is part of the window and follows the front, such as a panel. Drawn
+ * before the surface itself, so its effect runs before any of the extension's own.
+ */
+// oxlint-disable-next-line react/only-export-components -- Part of every surface of an extension, and never hot-reloaded.
+function DrawnIn({ extension }: { extension: LoadedExtension }): null {
+    const inCell = useContext(CellViewContext) !== null;
+    const place = useCellPlace() ?? (inCell ? defaultWorkspaceStores : null);
+    const projectId = useProject((state) => state.current?.projectId ?? null);
+
+    useLayoutEffect(() => {
+        if (place !== null) {
+            placesOf(extension).drewIn(place);
+        }
+    }, [extension, place, projectId]);
+
+    return null;
+}
+
+// What a person does on a surface that its own handlers may answer with a call.
+const PRESSES = [
+    'onClickCapture',
+    'onAuxClickCapture',
+    'onDoubleClickCapture',
+    'onContextMenuCapture',
+    'onPointerDownCapture',
+    'onPointerMoveCapture',
+    'onPointerUpCapture',
+    'onPointerOverCapture',
+    'onPointerOutCapture',
+    'onMouseDownCapture',
+    'onMouseMoveCapture',
+    'onMouseUpCapture',
+    'onMouseOverCapture',
+    'onMouseOutCapture',
+    'onTouchStartCapture',
+    'onTouchEndCapture',
+    'onWheelCapture',
+    'onKeyDownCapture',
+    'onKeyUpCapture',
+    'onBeforeInputCapture',
+    'onInputCapture',
+    'onChangeCapture',
+    'onSubmitCapture',
+    'onFocusCapture',
+    'onBlurCapture',
+    'onCopyCapture',
+    'onCutCapture',
+    'onPasteCapture',
+    'onDragStartCapture',
+    'onDragOverCapture',
+    'onDragEndCapture',
+    'onDropCapture'
+] as const;
+
+/*
+ * Says which project a press on the surface is of before the extension's own handlers hear it, so an extension that names
+ * none keeps working. React brings the presses inside a menu or dialog of the surface past here as well, wherever that
+ * is drawn. The wrapper has no box, so the surface lies where it did without one.
+ */
+// oxlint-disable-next-line react/only-export-components -- Part of every surface of an extension, and never hot-reloaded.
+function PressedIn({ extension, children }: { extension: LoadedExtension; children: ReactNode }): ReactNode {
+    const placeOfPress = usePressPlace();
+    const note = (event: SyntheticEvent): void => placesOf(extension).pressedIn(placeOfPress(), event.nativeEvent);
+
+    return (
+        <span className="contents" {...Object.fromEntries(PRESSES.map((press) => [press, note]))}>
+            {children}
+        </span>
+    );
+}
+
 /* What every surface of an extension sits in: its own name for the hooks, and a boundary of its own so a failure stays in its rectangle. */
 function surfaceOf<Props extends object>(extension: LoadedExtension, surface: Surface<Props>): ComponentType<Props & ExtensionSurfaceProps> {
     const Body =
@@ -243,9 +352,12 @@ function surfaceOf<Props extends object>(extension: LoadedExtension, surface: Su
         return (
             <ExtensionContext value={extension}>
                 <NodeContext value={props.nodeId ?? null}>
+                    <DrawnIn extension={extension} />
                     <ErrorBoundary label={t('extensions.surfaceFailed', { name: extension.manifest.name })} resetKeys={[extension.base]} compact>
                         <DevReport id={extension.manifest.id} dev={extension.dev === true}>
-                            <Suspense fallback={null}>{createElement(Body as ComponentType<object>, props)}</Suspense>
+                            <PressedIn extension={extension}>
+                                <Suspense fallback={null}>{createElement(Body as ComponentType<object>, props)}</Suspense>
+                            </PressedIn>
                         </DevReport>
                     </ErrorBoundary>
                 </NodeContext>
@@ -293,8 +405,7 @@ function assertLazy(surface: { component?: unknown; frame?: unknown }, what: str
 }
 
 /* Where a new node goes: right of the one it is about, as a person would drag it. */
-function besideNode(nodeId: string | undefined): { x: number; y: number } {
-    const canvas = focusedCanvas().getState();
+function besideNode(canvas: CanvasState, nodeId: string | undefined): { x: number; y: number } {
     const anchor = nodeId === undefined ? undefined : canvas.nodes[nodeId];
 
     return anchor === undefined ? { x: 0, y: 0 } : { x: anchor.x + anchor.w + 240, y: anchor.y + anchor.h / 2 };
@@ -496,15 +607,16 @@ async function withFonts(svg: Uint8Array): Promise<Uint8Array> {
 const RENDER_DEFAULT_SCALE = 2;
 
 /* Some nodes of one canvas, in the order it stacks them; a node of another canvas or of none fails the whole call. */
-function renderedSelection(ids: readonly string[]): ExportSubject {
-    const { views } = useDocument.getState();
+function renderedSelection(place: WorkspaceStores, ids: readonly string[]): ExportSubject {
+    const { views } = place.document.getState();
+    const nodesOfView = nodesOfViewIn(place);
     const wanted = new Set(ids);
 
     for (const view of views) {
         const nodes = nodesOfView(view).filter((node) => wanted.has(node.id));
 
         if (nodes.length === wanted.size) {
-            return { from: 'nodes', view, nodes };
+            return { from: 'nodes', view, ...selectedParts(view, nodes, place) };
         }
     }
 
@@ -518,12 +630,25 @@ function renderedSelection(ids: readonly string[]): ExportSubject {
     throw new Refused('unavailable', 'The nodes are not all on one canvas');
 }
 
+type NamedRenderTarget = { node: { id: string } } | { nodes: readonly { id: string }[] } | { view: { id: string } };
+
+/* What a render, or any other call, names of a project; nothing for a file, a component or HTML. */
+function namedBy(target: object): readonly string[] {
+    const { node, nodes, view } = target as { node?: { id: string }; nodes?: readonly { id: string }[]; view?: { id: string } };
+
+    return [...(node === undefined ? [] : [node]), ...(nodes ?? []), ...(view === undefined ? [] : [view])].map((each) => each.id);
+}
+
 /* The node or view a render names, in the project the call began in: a node on any canvas of it, never one elsewhere. */
-function renderedSubject(target: { node: { id: string } } | { nodes: readonly { id: string }[] } | { view: { id: string } }): ExportSubject {
-    const { views } = useDocument.getState();
+function renderedSubject(place: WorkspaceStores, target: NamedRenderTarget): ExportSubject {
+    const { views } = place.document.getState();
+    const nodesOfView = nodesOfViewIn(place);
 
     if ('nodes' in target) {
-        return renderedSelection(target.nodes.map((node) => node.id));
+        return renderedSelection(
+            place,
+            target.nodes.map((node) => node.id)
+        );
     }
 
     if ('view' in target) {
@@ -533,11 +658,11 @@ function renderedSubject(target: { node: { id: string } } | { nodes: readonly { 
             throw new Refused('not-found', `There is no view ${target.view.id} in this project`);
         }
 
-        return { from: 'view', view, nodes: canvasMembers(view) };
+        return { from: 'view', view, ...canvasParts(view, place) };
     }
 
     // A canvas on screen holds its nodes as they are now; one off screen as the document has them.
-    const live = canvasOfNode(target.node.id)?.getState().nodes[target.node.id];
+    const live = canvasOfNode(target.node.id, place)?.getState().nodes[target.node.id];
 
     if (live !== undefined) {
         return { from: 'node', node: live };
@@ -555,16 +680,21 @@ function renderedSubject(target: { node: { id: string } } | { nodes: readonly { 
 }
 
 /* A component of an extension as the stage draws it: under its own name for the hooks, and with no boundary, so a throw fails the render. */
-function renderedComponent<Props>(extension: LoadedExtension, load: LazyComponent<Props>, props: Props | undefined): RenderTarget {
+function renderedComponent<Props>(extension: LoadedExtension, place: WorkspaceStores, load: LazyComponent<Props>, props: Props | undefined): RenderTarget {
     const wrapped = async () => {
         const { default: Inner } = await load();
 
         // oxlint-disable-next-line react/only-export-components -- Made per render, and never hot-reloaded.
         function Rendered(inner: object) {
             return (
-                <ExtensionContext value={extension}>
-                    <NodeContext value={null}>{createElement(Inner as ComponentType<object>, inner)}</NodeContext>
-                </ExtensionContext>
+                <ProjectStoresContext value={place}>
+                    <ExtensionContext value={extension}>
+                        <NodeContext value={null}>
+                            <DrawnIn extension={extension} />
+                            {createElement(Inner as ComponentType<object>, inner)}
+                        </NodeContext>
+                    </ExtensionContext>
+                </ProjectStoresContext>
             );
         }
 
@@ -660,41 +790,40 @@ function clipboardRefusal(e: unknown): unknown {
 }
 
 /*
- * The machine and project a call began on, taken before its first await. Every later step goes over this one link,
- * never the facade that follows the window, and a step after an await is refused once the window shows another.
+ * The machine and project a call began on, taken before its first await. Every later step goes over this one link and
+ * into this one project, never what is in front by then, and a step after an await is refused once the project is gone.
  */
 interface CallScope {
+    readonly place: WorkspaceStores;
     readonly endpointId: string;
     readonly link: Transport;
     readonly projectId: string | null;
+    readonly folder: string | null;
 }
 
-function callScope(): CallScope {
+function callScope(place: WorkspaceStores): CallScope {
     const endpointId = currentEndpointId();
+    const { current } = place.project.getState();
 
-    return { endpointId, link: machineTransport(endpointId), projectId: useProject.getState().current?.projectId ?? null };
+    return { place, endpointId, link: machineTransport(endpointId), projectId: current?.projectId ?? null, folder: current?.folder ?? null };
 }
 
 function assertScope(scope: CallScope): void {
-    if (currentEndpointId() !== scope.endpointId || (useProject.getState().current?.projectId ?? null) !== scope.projectId) {
+    if (currentEndpointId() !== scope.endpointId || !stillHolds(scope.place, scope.projectId)) {
         throw new Refused('unavailable', 'The window moved to another machine or project during this call');
     }
 }
 
-function currentProjectId(): string {
-    const projectId = useProject.getState().current?.projectId;
-
-    if (projectId === undefined) {
+function openProjectId({ projectId }: Pick<CallScope, 'projectId'>): string {
+    if (projectId === null) {
         throw new Refused('no-project', 'This needs an open project');
     }
 
     return projectId;
 }
 
-function projectFolder(): string {
-    const folder = useProject.getState().current?.folder;
-
-    if (folder === undefined) {
+function projectFolder({ folder }: CallScope): string {
+    if (folder === null) {
         throw new Refused('no-project', 'This needs a project with a folder');
     }
 
@@ -702,8 +831,8 @@ function projectFolder(): string {
 }
 
 /* A file request stays inside the project folder, whatever an extension asks for. */
-function inProject(path: string): string {
-    const full = extensionProjectPath(projectFolder(), path);
+function inProject(scope: CallScope, path: string): string {
+    const full = extensionProjectPath(projectFolder(scope), path);
 
     if (full === null) {
         throw new Refused('outside-project', `${path} is outside the project folder`);
@@ -713,8 +842,8 @@ function inProject(path: string): string {
 }
 
 /* The same for a read, where the machine also holds the real path, past any symlink, to the real project folder. */
-function readInProject(path: string): { path: string; within: string } {
-    return { path: inProject(path), within: projectFolder() };
+function readInProject(scope: CallScope, path: string): { path: string; within: string } {
+    return { path: inProject(scope, path), within: projectFolder(scope) };
 }
 
 /*
@@ -762,15 +891,90 @@ async function readWholeFile(link: Transport, read: { path: string; within: stri
     }
 }
 
-/* The canvas a new node goes on. A view that is no canvas reads a blank store without a view, which saves nothing. */
-function canvasInFront(): CanvasState {
-    const canvas = focusedCanvas().getState();
+/*
+ * The canvas a call works on that names no node: the one in use, or else the one of this project used last among those in
+ * sight, since a person may be on a canvas of another project beside it. Null where the project shows none.
+ */
+function canvasInSight(place: WorkspaceStores): CanvasState | null {
+    const inUse = focusedEditor(place.canvases).getState();
 
-    if (canvas.viewId === null) {
+    if (inUse.viewId !== null) {
+        return inUse;
+    }
+
+    const state = place.document.getState();
+    const view = canvasInReach(state);
+
+    return view !== null && shownViewIds(state).includes(view.id) ? (place.canvases.peek(view.id)?.getState() ?? null) : null;
+}
+
+function canvasInUse(place: WorkspaceStores): CanvasState {
+    const canvas = canvasInSight(place);
+
+    if (canvas === null) {
         throw new Refused('no-canvas', 'This needs a canvas in front');
     }
 
     return canvas;
+}
+
+/* The canvas on screen that holds these nodes: the one in use when it has any of them, else that of the first one found. */
+function canvasHolding(place: WorkspaceStores, nodes: readonly { id: string }[]): CanvasState | null {
+    const inUse = focusedEditor(place.canvases).getState();
+
+    if (nodes.some((node) => inUse.nodes[node.id] !== undefined)) {
+        return inUse;
+    }
+
+    return (
+        nodes
+            .map((node) => canvasOfNode(node.id, place))
+            .find((canvas) => canvas !== null)
+            ?.getState() ?? null
+    );
+}
+
+function canvasOfNamed(place: WorkspaceStores, nodes: readonly { id: string }[]): CanvasState {
+    const canvas = canvasHolding(place, nodes);
+
+    if (canvas === null) {
+        throw new Refused('not-found', 'None of these nodes is on the canvas in front');
+    }
+
+    return canvas;
+}
+
+/* Where a chat of an extension goes: beside the node it names, on the canvas in use, or on that of the project on the main canvas. */
+function canvasForAgent(place: WorkspaceStores, near: readonly { id: string }[]): string | null {
+    const { views, activeViewId, plane } = place.document.getState();
+    const [beside] = near;
+    const holder = beside === undefined ? null : viewOfNode(views, nodesOfViewIn(place), beside.id);
+    // A node that is a view of its own stands beside nothing, so then it is the canvas in use as well.
+    const viewId = holder?.kind === 'canvas' ? holder.id : activeViewId;
+
+    if (views.find((view) => view.id === viewId)?.kind === 'canvas') {
+        return viewId;
+    }
+
+    return plane === null ? null : (canvasInSight(place)?.viewId ?? null);
+}
+
+/* The project a call works in, from the nodes and views it names. Throws where that could be the wrong one. */
+type CallIn = (ids?: readonly string[]) => WorkspaceStores;
+
+/* The canvas a new node goes on and where: that of the node it goes beside, or the one in use. */
+function spotFor(callIn: CallIn, near: readonly { id: string }[] | undefined): { canvas: CanvasState; at: { x: number; y: number } } {
+    const beside = near?.[0]?.id;
+    const place = callIn(beside === undefined ? [] : [beside]);
+    const canvas = canvasHolding(place, near ?? []) ?? canvasInUse(place);
+
+    return { canvas, at: besideNode(canvas, beside) };
+}
+
+function assertInFront(place: WorkspaceStores): void {
+    if (place !== placeInFront()) {
+        throw new Refused('unavailable', 'The database connections are read of the project in front only');
+    }
 }
 
 function createdNode(nodeId: string | null): { id: string } {
@@ -782,12 +986,12 @@ function createdNode(nodeId: string | null): { id: string } {
 }
 
 /*
- * What an agent reads of one node of the project in front, only when it is of this kind: each kind takes its own
+ * What an agent reads of one node of a project, only when it is of this kind: each kind takes its own
  * permission, so a chat's id handed to `terminals.read` reads nothing. The machine skips another kind before it reads;
  * one from before `kind` reads it all the same, which the check here then drops.
  */
-async function readNodeText(nodeId: string, kind: 'terminal' | 'chat'): Promise<string> {
-    const { sources } = await extensionRequest(callScope().link, 'extension.contextRead', { projectId: currentProjectId(), nodeIds: [nodeId], kind });
+async function readNodeText(scope: CallScope, nodeId: string, kind: 'terminal' | 'chat'): Promise<string> {
+    const { sources } = await extensionRequest(scope.link, 'extension.contextRead', { projectId: openProjectId(scope), nodeIds: [nodeId], kind });
     const source = sources[0];
 
     if (source?.kind !== kind) {
@@ -798,18 +1002,18 @@ async function readNodeText(nodeId: string, kind: 'terminal' | 'chat'): Promise<
 }
 
 /* A chat as `server/` reads it, also one in a view of its own. A machine from before that request only reads one on a canvas. */
-async function readChatText(chatId: string): Promise<string> {
-    const { link } = callScope();
+async function readChatText(scope: CallScope, chatId: string): Promise<string> {
+    const { link } = scope;
 
     if (!machineAnswers(link.connection, 'extension.chatRead')) {
-        return readNodeText(chatId, 'chat');
+        return readNodeText(scope, chatId, 'chat');
     }
 
     return (await extensionRequest(link, 'extension.chatRead', { chatId })).text;
 }
 
-function nodeStore(node: { id: string }): CanvasState {
-    const store = canvasOfNode(node.id)?.getState();
+function nodeStore(place: WorkspaceStores, node: { id: string }): CanvasState {
+    const store = canvasOfNode(node.id, place)?.getState();
 
     if (store === undefined) {
         throw new Refused('not-found', `No node ${node.id} on a canvas of this window`);
@@ -993,6 +1197,7 @@ function serverClient(
 export function clientApiFor(extension: LoadedExtension, live: () => boolean = () => true) {
     const { id } = extension.manifest;
     const servers = new WeakMap<object, KeptServer>();
+    const places = placesOf(extension);
     const reportFailure = (what: string) => (text: string) => {
         if (extension.dev === true) {
             sendDevLog(id, 'error', [`${what}: ${text}`]);
@@ -1029,11 +1234,13 @@ export function clientApiFor(extension: LoadedExtension, live: () => boolean = (
         }
 
         const error =
-            e instanceof Refused
-                ? { code: e.code, message: e.message }
-                : e instanceof TransportError
-                  ? { code: extensionErrorCodeOf(e.code), message: e.message }
-                  : { code: 'failed' as const, message: e instanceof Error ? e.message : String(e) };
+            e instanceof UnclearProject || e instanceof ClosedProject
+                ? { code: 'unavailable' as const, message: e.message }
+                : e instanceof Refused
+                  ? { code: e.code, message: e.message }
+                  : e instanceof TransportError
+                    ? { code: extensionErrorCodeOf(e.code), message: e.message }
+                    : { code: 'failed' as const, message: e instanceof Error ? e.message : String(e) };
 
         reportFailure(what)(`${error.code}: ${error.message}`);
 
@@ -1045,15 +1252,15 @@ export function clientApiFor(extension: LoadedExtension, live: () => boolean = (
         }
     };
     /*
-     * What a `<FileDocument>` reads in a surface: a file of the project under `files.read`, on the machine and in the
-     * project in front, failing under the code an extension reads.
+     * What a `<FileDocument>` reads in a surface: a file of the project it is drawn in under `files.read`, failing under
+     * the code an extension reads.
      */
-    const readDocumentFile: DocumentFileReader = async (path) => {
+    const readDocumentFile = async (stores: WorkspaceStores, path: string): ReturnType<DocumentFileReader> => {
         try {
             permit('files.read');
 
-            const scope = callScope();
-            const read = readInProject(path);
+            const scope = callScope(settledPlace(stores));
+            const read = readInProject(scope, path);
 
             assertAnswers(scope.link, 'fs.readBytes');
 
@@ -1126,6 +1333,7 @@ export function clientApiFor(extension: LoadedExtension, live: () => boolean = (
      * project or the extension went; `deliver` gets the same check for what comes after it.
      */
     const exportTarget = async <Props,>(
+        callIn: CallIn,
         call: 'render' | 'print',
         target: PublicClient.RenderTarget<Props>,
         options: PublicClient.PrintOptions & { width?: number; scale?: number },
@@ -1136,8 +1344,8 @@ export function clientApiFor(extension: LoadedExtension, live: () => boolean = (
             permit(permission);
         }
 
-        const scope = callScope();
-        const subject = 'node' in target || 'nodes' in target || 'view' in target ? renderedSubject(target) : null;
+        const scope = callScope(callIn(namedBy(target)));
+        const subject = 'node' in target || 'nodes' in target || 'view' in target ? renderedSubject(scope.place, target) : null;
         const kind = subject === null ? null : subjectKind(subject);
 
         for (const permission of (kind === null ? null : renderKindPermissions(kind)) ?? []) {
@@ -1158,7 +1366,7 @@ export function clientApiFor(extension: LoadedExtension, live: () => boolean = (
         }
 
         const known = format as ExtensionRenderFormat;
-        const folder = useProject.getState().current?.folder ?? null;
+        const { folder } = scope;
         const between = stillOn(scope);
         const { deliver, assertDelivers } = delivery(between);
         const common = {
@@ -1216,13 +1424,13 @@ export function clientApiFor(extension: LoadedExtension, live: () => boolean = (
             let staged: RenderTarget;
 
             if ('file' in target) {
-                const read = readInProject(target.file);
+                const read = readInProject(scope, target.file);
 
                 assertAnswers(scope.link, 'fs.readBytes');
                 warnUnsaved(extension, scope.endpointId, read.path);
                 staged = { kind: 'file', path: read.path };
             } else if ('component' in target) {
-                staged = renderedComponent(extension, target.component, target.props);
+                staged = renderedComponent(extension, scope.place, target.component, target.props);
             } else if ('html' in target) {
                 staged = { kind: 'html', html: target.html };
             } else {
@@ -1244,14 +1452,32 @@ export function clientApiFor(extension: LoadedExtension, live: () => boolean = (
             throw e instanceof RenderError ? new Refused(e.code, e.message) : e;
         }
     };
-    const machineActions = <Name extends ExtensionActionName>(names: readonly Name[]): MachineCalls<Name> =>
+    const exportCalls = (callIn: CallIn): PublicClient.ProjectApi['host'] => ({
+        render<Props = {}>(target: PublicClient.RenderTarget<Props>, options: PublicClient.RenderOptions) {
+            assertShape(renderProblem(target, options));
+
+            // The document itself needs no shell, so a browser makes an HTML one as well.
+            return settle('host.render', () => exportTarget(callIn, 'render', target, options, options.format, renderDelivery));
+        },
+        print<Props = {}>(target: PublicClient.RenderTarget<Props>, options?: PublicClient.PrintOptions) {
+            assertShape(printProblem(target, options));
+
+            // Taken as for a PDF, since the same render window prints it; what the person did in the dialog is the answer.
+            // Light unless asked otherwise: a dark window would fill every sheet with ink.
+            return settle('host.print', async () => {
+                await exportTarget(callIn, 'print', target, { ...options, theme: options?.theme ?? 'light' }, 'pdf', printDelivery);
+            });
+        }
+    });
+    const machineActions = <Name extends ExtensionActionName>(callIn: CallIn, names: readonly Name[]): MachineCalls<Name> =>
         Object.fromEntries(
             names.map((action) => [
                 action.slice(action.indexOf('.') + 1),
                 (input: object = {}) =>
                     // The machine checks the permission too; this one only saves the trip.
                     settle(extensionActionCall(action), async () => {
-                        const { output } = await extensionRequest(callScope().link, 'extension.action', { id, projectId: currentProjectId(), action, input });
+                        const scope = callScope(callIn());
+                        const { output } = await extensionRequest(scope.link, 'extension.action', { id, projectId: openProjectId(scope), action, input });
 
                         return output;
                     })
@@ -1306,7 +1532,47 @@ export function clientApiFor(extension: LoadedExtension, live: () => boolean = (
         return dispose;
     };
 
-    return {
+    /*
+     * What a person starts in one project: a row of a slot or a menu, a template, a command. `context` names the project
+     * where one was opened in a place, and otherwise it is the one in front as it starts.
+     */
+    const started =
+        <Args extends unknown[], Answer>(run: (...args: Args) => Answer) =>
+        (...args: Args): Answer => {
+            const [context] = args;
+
+            return places.runIn(placeOfContext(typeof context === 'object' && context !== null ? context : {}), () => run(...args));
+        };
+    /* A menu's own rows run in the project the menu was opened in. */
+    const startedItems = (items: readonly SlotMenuItem[], context: object): readonly SlotMenuItem[] =>
+        items.map((item) => {
+            if (item === 'separator' || 'actionId' in item) {
+                return item;
+            }
+
+            return 'items' in item
+                ? { ...item, items: startedItems(item.items, context) }
+                : { ...item, run: () => places.runIn(placeOfContext(context), () => item.run()) };
+        });
+    const addView = (place: WorkspaceStores, view: { id: string; title: string }, params: unknown): void => {
+        place.document.getState().addExtensionView(view.title, id, view.id, params);
+    };
+    /* Of a call that answers nothing, a refusal only reaches the terminal of `extension dev`. */
+    const quietly =
+        <Args extends unknown[]>(what: string, run: (...args: Args) => void) =>
+        (...args: Args): void => {
+            if (!live()) {
+                return;
+            }
+
+            try {
+                run(...args);
+            } catch (e) {
+                refusalOf(what, e);
+            }
+        };
+
+    const windowApi = {
         definePanel<Params>(panel: { id: string; title: string; icon?: string; minWidth?: number } & Surface<{ params: Params }>) {
             assertLazy(panel, `definePanel ${panel.id}`);
 
@@ -1355,16 +1621,17 @@ export function clientApiFor(extension: LoadedExtension, live: () => boolean = (
         defineView<Params>(view: { id: string; title: string; icon?: string } & Surface<{ params: Params }>) {
             assertLazy(view, `defineView ${view.id}`);
 
-            const open = whileLive((params?: Params) => {
-                useDocument.getState().addExtensionView(view.title, id, view.id, params);
+            const open = quietly(`${view.id}.open`, (params?: Params, options: { project?: { id: string } } = {}) => {
+                addView(namedPlace(options) ?? places.current(), view, params);
             });
+            const openInFront = whileLive(() => addView(placeInFront(), view, undefined));
 
             add('extensionViews', {
                 id: `${id}/${view.id}`,
                 title: view.title,
                 icon: iconOf(view.icon, extension),
                 component: surfaceOf(extension, view) as ComponentType<{ params: unknown }>,
-                open: () => open()
+                open: openInFront
             });
             add('commands', {
                 id: `extension:${id}/view/${view.id}`,
@@ -1372,7 +1639,7 @@ export function clientApiFor(extension: LoadedExtension, live: () => boolean = (
                 get title() {
                     return i18next.t('shell:extensions.newView', { name: view.title });
                 },
-                run: open
+                run: openInFront
             });
 
             return { open };
@@ -1417,7 +1684,7 @@ export function clientApiFor(extension: LoadedExtension, live: () => boolean = (
                 icon: iconOf(node.icon, extension),
                 slots: slotsOf(node.addFrom ?? { canvasMenu: true, commandPalette: true }),
                 run: (context) => {
-                    focusedCanvas()
+                    focusedEditor(placeOfContext(context).canvases)
                         .getState()
                         .addExtensionNode(id, node.id, node.title, size, initialData, node.dataVersion, (context as { at?: { x: number; y: number } }).at);
                 }
@@ -1519,14 +1786,19 @@ export function clientApiFor(extension: LoadedExtension, live: () => boolean = (
             title: string;
             search: (query: string) => Promise<readonly { id: string; title: string; detail?: string; run: () => void }[]>;
         }) {
-            add('paletteSources', { id: `${id}/${source.id}`, title: source.title, search: source.search, onFailure: reportFailure(source.id) });
+            add('paletteSources', {
+                id: `${id}/${source.id}`,
+                title: source.title,
+                search: (query) => places.runIn(placeInFront(), () => source.search(query)),
+                onFailure: reportFailure(source.id)
+            });
         },
         defineSlashCommand(command: { name: string; description: string; run: (args: string) => string | Promise<string> }) {
             add('slashCommands', {
                 id: `${id}/${command.name}`,
                 name: command.name,
                 description: command.description,
-                expand: async (args) => command.run(args)
+                expand: started(async (args) => command.run(args))
             });
         },
         defineReference(reference: {
@@ -1538,8 +1810,8 @@ export function clientApiFor(extension: LoadedExtension, live: () => boolean = (
             add('references', {
                 id: `${id}/${reference.id}`,
                 title: reference.title,
-                list: reference.list,
-                read: reference.read,
+                list: started(() => reference.list()),
+                read: (item) => places.runIn(placeInFront(), () => reference.read(item)),
                 onFailure: reportFailure(reference.id)
             });
         },
@@ -1566,7 +1838,7 @@ export function clientApiFor(extension: LoadedExtension, live: () => boolean = (
                 description: action.description,
                 parameters: action.parameters ?? { type: 'object', properties: {} },
                 // Filled by the model after `parameters`, the shape the extension typed `Input` by.
-                run: async (input) => action.run(input as Input)
+                run: (input) => places.runIn(placeInFront(), async () => action.run(input as Input))
             });
         },
         defineTemplate(template: {
@@ -1583,12 +1855,17 @@ export function clientApiFor(extension: LoadedExtension, live: () => boolean = (
                 ...(template.icon === undefined ? {} : { icon: iconOf(template.icon, extension) }),
                 slots: { canvasMenu: true },
                 // The canvas menu tells a template where it was opened.
-                run: template.create as (context: object) => void | Promise<void>,
+                run: started(template.create as (context: object) => void | Promise<void>),
                 onFailure: reportFailure(template.id)
             });
         },
         defineCommand(command: { id: string; title: string; run: () => void | Promise<void> }) {
-            add('commands', { id: `extension:${id}/${command.id}`, title: command.title, run: command.run, onFailure: reportFailure(command.id) });
+            add('commands', {
+                id: `extension:${id}/${command.id}`,
+                title: command.title,
+                run: started(() => command.run()),
+                onFailure: reportFailure(command.id)
+            });
         },
         defineExtensionSettings(
             settings:
@@ -1659,7 +1936,7 @@ export function clientApiFor(extension: LoadedExtension, live: () => boolean = (
                 ...(action.icon === undefined ? {} : { icon: iconOf(action.icon, extension) }),
                 ...(action.shortcut === undefined ? {} : { shortcut: action.shortcut }),
                 slots: slotsOf(action.slots ?? {}),
-                run: action.run as (context: object) => void | Promise<void>,
+                run: started(action.run as (context: object) => void | Promise<void>),
                 onFailure: reportFailure(action.id)
             };
 
@@ -1667,7 +1944,18 @@ export function clientApiFor(extension: LoadedExtension, live: () => boolean = (
 
             return {
                 actionId: entry.id,
-                run: (context?: object) => (live() ? runAction(entry, { ...baseContext(), ...context }, 'code') : Promise.resolve()),
+                run: (context?: object) => {
+                    if (!live()) {
+                        return Promise.resolve();
+                    }
+
+                    // From code, so its project is the one it names, else that of what it is about, as for any other call.
+                    const about = attempt(entry.id, () => baseContext(namedPlace(context ?? {}) ?? places.holding(nodeIdsOf(context ?? {}))));
+
+                    return about.ok
+                        ? runAction(entry, { ...about.value, ...context, project: about.value.project }, 'code')
+                        : runAction({ ...entry, run: () => Promise.reject(new Error(about.error.message)) }, context ?? {}, 'code');
+                },
                 useRunning: () => useActionRuns((state) => state.runs.some((run) => run.actionId === entry.id))
             };
         },
@@ -1685,7 +1973,13 @@ export function clientApiFor(extension: LoadedExtension, live: () => boolean = (
                 ...(menu.icon === undefined ? {} : { icon: iconOf(menu.icon, extension) }),
                 slots: slotsOf(menu.slots as PublicSlots),
                 // An item is a handle this host made, a separator or a plain row, whatever the slot.
-                items: menu.items as SlotEntry['items'],
+                items: (context: object) =>
+                    startedItems(
+                        typeof menu.items === 'function'
+                            ? (menu.items as (context: object) => readonly SlotMenuItem[])(context)
+                            : (menu.items as readonly SlotMenuItem[]),
+                        context
+                    ),
                 onFailure: reportFailure(menu.id)
             });
         },
@@ -1733,7 +2027,7 @@ export function clientApiFor(extension: LoadedExtension, live: () => boolean = (
                         }
 
                         // The machine in front when it is called, not when `getServer` was.
-                        return (...args: unknown[]) => callServer(extension, callScope().link, settle, method, args);
+                        return (...args: unknown[]) => callServer(extension, machineTransport(currentEndpointId()), settle, method, args);
                     }
                 }
             );
@@ -1860,13 +2154,14 @@ export function clientApiFor(extension: LoadedExtension, live: () => boolean = (
             const denied = hasPermission(extension, 'files.read') ? null : missingPermissionMessage(extension.manifest.name, 'files.read');
             // In full, since the pictures and links of a document count from its folder, which a bare name does not have. A path
             // outside the project stays as it was given, for the read to refuse.
-            const folder = useProject.getState().current?.folder;
+            const stores = useProjectStores();
+            const folder = useProject((state) => state.current?.folder);
             const full = folder === undefined ? path : (extensionProjectPath(folder, path) ?? path);
 
             // The view loads with the first document; until then a render waits on it, as on what it reads.
             return (
                 <Suspense fallback={<span data-render-pending="the file document" />}>
-                    <View path={full} read={readDocumentFile} denied={denied} />
+                    <View path={full} read={(file) => readDocumentFile(stores, file)} denied={denied} />
                 </Suspense>
             );
         },
@@ -2020,21 +2315,7 @@ export function clientApiFor(extension: LoadedExtension, live: () => boolean = (
 
                 return settle('host.pickFile', () => pickedFile(options?.extensions ?? []));
             },
-            render<Props = {}>(target: PublicClient.RenderTarget<Props>, options: PublicClient.RenderOptions) {
-                assertShape(renderProblem(target, options));
-
-                // The document itself needs no shell, so a browser makes an HTML one as well.
-                return settle('host.render', () => exportTarget('render', target, options, options.format, renderDelivery));
-            },
-            print<Props = {}>(target: PublicClient.RenderTarget<Props>, options?: PublicClient.PrintOptions) {
-                assertShape(printProblem(target, options));
-
-                // Taken as for a PDF, since the same render window prints it; what the person did in the dialog is the answer.
-                // Light unless asked otherwise: a dark window would fill every sheet with ink.
-                return settle('host.print', async () => {
-                    await exportTarget('print', target, { ...options, theme: options?.theme ?? 'light' }, 'pdf', printDelivery);
-                });
-            },
+            ...exportCalls((ids = []) => places.holding(ids)),
             openSettings: whileLive(() => {
                 const own = useContributions.getState().settingsSections.some((section) => section.id === id);
 
@@ -2063,16 +2344,19 @@ export function clientApiFor(extension: LoadedExtension, live: () => boolean = (
 
                 return settle('host.copy', () => copiedContent(content as PublicClient.ClipboardContent));
             }) as PublicHost['copy']
-        },
+        }
+    };
+    /* Every call that works in one project, which `callIn` finds from the nodes and views a call names. */
+    const projectApi = (callIn: CallIn) => ({
         files: {
             readText: (path: string) =>
                 settle('files.readText', async () => {
-                    const { link } = callScope();
-                    const read = readInProject(path);
+                    const scope = callScope(callIn());
+                    const read = readInProject(scope, path);
 
-                    assertBoundedFiles(link);
+                    assertBoundedFiles(scope.link);
 
-                    const answer = await link.request('fs.read', read);
+                    const answer = await scope.link.request('fs.read', read);
 
                     if (answer.kind !== 'text') {
                         throw new Refused('refused', `${path} is not a text file`);
@@ -2082,9 +2366,9 @@ export function clientApiFor(extension: LoadedExtension, live: () => boolean = (
                 }),
             write: (path: string, text: string) =>
                 settle('files.write', async () => {
-                    const scope = callScope();
-                    const full = inProject(path);
-                    const within = projectFolder();
+                    const scope = callScope(callIn());
+                    const full = inProject(scope, path);
+                    const within = projectFolder(scope);
 
                     assertBoundedFiles(scope.link);
 
@@ -2101,8 +2385,8 @@ export function clientApiFor(extension: LoadedExtension, live: () => boolean = (
                 }),
             readBytes: (path: string) =>
                 settle('files.readBytes', async () => {
-                    const scope = callScope();
-                    const read = readInProject(path);
+                    const scope = callScope(callIn());
+                    const read = readInProject(scope, path);
 
                     assertAnswers(scope.link, 'fs.readBytes');
 
@@ -2121,9 +2405,9 @@ export function clientApiFor(extension: LoadedExtension, live: () => boolean = (
                 const held = bytes.byteLength > EXTENSION_FILE_MAX_BYTES ? null : bytes.slice();
 
                 return settle('files.writeBytes', async () => {
-                    const scope = callScope();
-                    const full = inProject(path);
-                    const within = projectFolder();
+                    const scope = callScope(callIn());
+                    const full = inProject(scope, path);
+                    const within = projectFolder(scope);
 
                     if (held === null) {
                         throw new Refused('limit', fileTooLargeMessage(path));
@@ -2163,19 +2447,19 @@ export function clientApiFor(extension: LoadedExtension, live: () => boolean = (
             },
             list: (folder: string) =>
                 settle('files.list', async () => {
-                    const { link } = callScope();
-                    const list = readInProject(folder);
+                    const scope = callScope(callIn());
+                    const list = readInProject(scope, folder);
 
-                    assertBoundedFiles(link);
+                    assertBoundedFiles(scope.link);
 
-                    const { entries } = await link.request('fs.list', list);
+                    const { entries } = await scope.link.request('fs.list', list);
 
                     return entries.map((entry) => ({ path: entry.path, name: entry.name, kind: entry.kind }));
                 }),
             watch: (path: string, listener: () => void) =>
                 attempt('files.watch', () => {
-                    const scope = callScope();
-                    const full = inProject(path);
+                    const scope = callScope(callIn());
+                    const full = inProject(scope, path);
                     // On the machine that holds the watch, so a path of the same name on another never wakes it.
                     const stopListening = scope.link.on('fs.changed', ({ root, changedPaths }) => {
                         // A watcher above it that could not name every change may have changed it too.
@@ -2193,14 +2477,17 @@ export function clientApiFor(extension: LoadedExtension, live: () => boolean = (
                         held.release();
                     });
                 }),
-            open: whileLive((path: string) => {
-                void openFileLink(useProject.getState().current?.folder ?? null, { path, directory: false }, currentEndpointId());
+            open: quietly('files.open', (path: string) => {
+                const { place, folder, endpointId } = callScope(callIn());
+
+                void openFileLink(folder, { path, directory: false }, place, endpointId);
             })
         },
         git: {
             status: (options?: { repository?: string }) =>
                 settle('git.status', async () => {
-                    const status = await callScope().link.request('git.status', { cwd: inProject(options?.repository ?? '.') });
+                    const scope = callScope(callIn());
+                    const status = await scope.link.request('git.status', { cwd: inProject(scope, options?.repository ?? '.') });
 
                     return {
                         repository: status.repo,
@@ -2222,8 +2509,9 @@ export function clientApiFor(extension: LoadedExtension, live: () => boolean = (
                 }),
             diff: (options: { path: string; repository?: string; staged?: boolean }) =>
                 settle('git.diff', async () => {
-                    const diff = await callScope().link.request('git.diff', {
-                        cwd: inProject(options.repository ?? '.'),
+                    const scope = callScope(callIn());
+                    const diff = await scope.link.request('git.diff', {
+                        cwd: inProject(scope, options.repository ?? '.'),
                         scope: 'worktree',
                         path: options.path,
                         omitNewText: true,
@@ -2234,7 +2522,8 @@ export function clientApiFor(extension: LoadedExtension, live: () => boolean = (
                 }),
             log: (options?: { repository?: string; limit?: number }) =>
                 settle('git.log', async () => {
-                    const { commits } = await callScope().link.request('git.log', { cwd: inProject(options?.repository ?? '.'), limit: options?.limit ?? 30 });
+                    const scope = callScope(callIn());
+                    const { commits } = await scope.link.request('git.log', { cwd: inProject(scope, options?.repository ?? '.'), limit: options?.limit ?? 30 });
 
                     // Git writes an author date in seconds; everything else an extension reads is in milliseconds.
                     return commits.map((commit) => ({
@@ -2247,21 +2536,23 @@ export function clientApiFor(extension: LoadedExtension, live: () => boolean = (
                     }));
                 })
         },
-        launches: machineActions(['launch.list', 'launch.read', 'launch.start', 'launch.restart', 'launch.stop']),
-        routines: machineActions(['routine.list', 'routine.run', 'routine.pause', 'routine.resume']),
-        artifacts: machineActions(['artifact.list', 'artifact.read', 'artifact.publish']),
-        browser: machineActions(['browser.inspect', 'browser.navigate', 'browser.back', 'browser.forward', 'browser.reload', 'browser.screenshot']),
-        devices: machineActions(['device.list', 'device.inspect', 'device.screenshot', 'device.tap', 'device.launch']),
+        launches: machineActions(callIn, ['launch.list', 'launch.read', 'launch.start', 'launch.restart', 'launch.stop']),
+        routines: machineActions(callIn, ['routine.list', 'routine.run', 'routine.pause', 'routine.resume']),
+        artifacts: machineActions(callIn, ['artifact.list', 'artifact.read', 'artifact.publish']),
+        browser: machineActions(callIn, ['browser.inspect', 'browser.navigate', 'browser.back', 'browser.forward', 'browser.reload', 'browser.screenshot']),
+        devices: machineActions(callIn, ['device.list', 'device.inspect', 'device.screenshot', 'device.tap', 'device.launch']),
         terminals: {
             read: (terminal: { id: string }) =>
                 settle('terminals.read', () => {
-                    return readNodeText(terminal.id, 'terminal');
+                    return readNodeText(callScope(callIn([terminal.id])), terminal.id, 'terminal');
                 }),
             // Opens a shell and types nothing: only a person types in a terminal.
             open: (options?: { title?: string; cwd?: string; near?: { id: string }[] }) =>
                 attempt('terminals.open', () => {
+                    const { canvas, at } = spotFor(callIn, options?.near);
+
                     return createdNode(
-                        canvasInFront().addNode('terminal', besideNode(options?.near?.[0]?.id), {
+                        canvas.addNode('terminal', at, {
                             ...(options?.title === undefined ? {} : { title: options.title }),
                             ...(options?.cwd === undefined ? {} : { cwd: options.cwd })
                         })
@@ -2271,7 +2562,15 @@ export function clientApiFor(extension: LoadedExtension, live: () => boolean = (
         database: {
             connections: () =>
                 settle('database.connections', async () => {
+                    const scope = callScope(callIn());
+
+                    // The list this window keeps is of the project in front alone.
+                    assertInFront(scope.place);
+
                     const connections = await databaseConnections.ready();
+
+                    assertInFront(scope.place);
+                    stillOn(scope)();
 
                     // `ready` answers null for the Chats project too, which has no connections to read.
                     if (connections === null && databaseConnections.store.getState().status === 'failed') {
@@ -2282,8 +2581,9 @@ export function clientApiFor(extension: LoadedExtension, live: () => boolean = (
                 }),
             query: (connection: string, sql: string) =>
                 settle('database.query', async () => {
-                    const { columns, rows, hasMore } = await extensionRequest(callScope().link, 'extension.databaseQuery', {
-                        projectId: currentProjectId(),
+                    const scope = callScope(callIn());
+                    const { columns, rows, hasMore } = await extensionRequest(scope.link, 'extension.databaseQuery', {
+                        projectId: openProjectId(scope),
                         connection,
                         sql
                     });
@@ -2295,44 +2595,49 @@ export function clientApiFor(extension: LoadedExtension, live: () => boolean = (
         chats: {
             list: () =>
                 settle('chats.list', async () => {
-                    const { chats } = await callScope().link.request('chat.list', { omitCommands: true });
+                    const { chats } = await machineTransport(currentEndpointId()).request('chat.list', { omitCommands: true });
 
                     return chats.filter((chat) => chat.hidden !== true).map(extensionChatOf);
                 }),
             read: (chatId: string) =>
                 settle('chats.read', () => {
-                    return readChatText(chatId);
+                    return readChatText(callScope(callIn([chatId])), chatId);
                 }),
             send: (chatId: string, text: string) =>
                 settle('chats.send', async () => {
-                    await callScope().link.request('chat.send', { chatId, text });
+                    await machineTransport(currentEndpointId()).request('chat.send', { chatId, text });
                 })
         },
         views: {
-            open: whileLive((view: { id: string }) => {
-                useDocument.getState().setActiveView(view.id);
+            open: quietly('views.open', (view: { id: string }) => {
+                callIn([view.id]).document.getState().setActiveView(view.id);
             }),
-            focus: whileLive((view: { id: string }) => focusView(view.id)),
+            focus: quietly('views.focus', (view: { id: string }) => focusView(view.id, callIn([view.id]).document)),
             createCanvas: (name: string) =>
                 attempt('views.createCanvas', () => {
-                    currentProjectId();
+                    const scope = callScope(callIn());
 
-                    return { id: useDocument.getState().addCanvasView(name) };
+                    openProjectId(scope);
+
+                    return { id: scope.place.document.getState().addCanvasView(name) };
                 }),
             rename: (view: { id: string }, name: string) =>
                 attempt('views.rename', () => {
-                    if (!useDocument.getState().views.some((each) => each.id === view.id)) {
+                    const document = callIn([view.id]).document.getState();
+
+                    if (!document.views.some((each) => each.id === view.id)) {
                         throw new Refused('not-found', `No view ${view.id} in this project`);
                     }
 
-                    useDocument.getState().renameView(view.id, name);
+                    document.renameView(view.id, name);
                 })
         },
         context: {
             read: (of: { nodes?: { id: string }[]; view?: { id: string } }) =>
                 settle('context.read', async () => {
-                    const { sources } = await extensionRequest(callScope().link, 'extension.contextRead', {
-                        projectId: currentProjectId(),
+                    const scope = callScope(callIn(namedBy(of)));
+                    const { sources } = await extensionRequest(scope.link, 'extension.contextRead', {
+                        projectId: openProjectId(scope),
                         ...(of.nodes === undefined ? {} : { nodeIds: of.nodes.map((node) => node.id) }),
                         ...(of.view === undefined ? {} : { viewId: of.view.id })
                     });
@@ -2343,10 +2648,11 @@ export function clientApiFor(extension: LoadedExtension, live: () => boolean = (
         agents: {
             run: (options: { prompt: string; context?: string[]; provider?: string }) =>
                 settle('agents.run', async () => {
-                    const { text } = await extensionRequest(callScope().link, 'extension.agentRun', {
+                    const scope = callScope(callIn());
+                    const { text } = await extensionRequest(scope.link, 'extension.agentRun', {
                         prompt: [options.prompt, ...(options.context ?? [])].join('\n\n'),
                         ...(options.provider === undefined ? {} : { provider: options.provider }),
-                        projectId: currentProjectId()
+                        projectId: openProjectId(scope)
                     });
 
                     return { text };
@@ -2358,8 +2664,11 @@ export function clientApiFor(extension: LoadedExtension, live: () => boolean = (
                 provider?: string;
                 signal?: AbortSignal;
             }): AsyncGenerator<ExtensionResult<{ text: string }>> {
+                // The run, its chunks and its stop stay on the machine and project it began in, whatever the window shows next.
                 const ready = attempt('agents.stream', () => {
-                    return currentProjectId();
+                    const { link, projectId } = callScope(callIn());
+
+                    return { link, projectId: openProjectId({ projectId }) };
                 });
 
                 if (!ready.ok) {
@@ -2373,8 +2682,7 @@ export function clientApiFor(extension: LoadedExtension, live: () => boolean = (
                     return;
                 }
 
-                // The run, its chunks and its stop stay on the machine it began on, whatever the window shows next.
-                const { link } = callScope();
+                const { link, projectId } = ready.value;
                 const runId = crypto.randomUUID();
                 const pieces: string[] = [];
                 let wake = (): void => undefined;
@@ -2390,7 +2698,7 @@ export function clientApiFor(extension: LoadedExtension, live: () => boolean = (
                         runId,
                         prompt: [options.prompt, ...(options.context ?? [])].join('\n\n'),
                         ...(options.provider === undefined ? {} : { provider: options.provider }),
-                        projectId: ready.value
+                        projectId
                     })
                 ).finally(() => {
                     done = true;
@@ -2443,7 +2751,7 @@ export function clientApiFor(extension: LoadedExtension, live: () => boolean = (
                     }
                 }
             },
-            // A chat a person can see, follow and stop: on the canvas in front, or a view of its own with none there.
+            // A chat a person can see, follow and stop: on a canvas of the project, or a view of its own with none in front.
             start: (options: {
                 prompt?: string;
                 provider?: string;
@@ -2454,16 +2762,16 @@ export function clientApiFor(extension: LoadedExtension, live: () => boolean = (
                 hidden?: boolean;
             }) =>
                 settle('agents.start', async () => {
-                    const { views, activeViewId } = useDocument.getState();
+                    const near = options.near ?? [];
+                    const scope = callScope(callIn(near.map((node) => node.id)));
                     // A chat in another project's folder is a view of that project, and one the extension draws stands on no canvas.
-                    const onCanvas =
-                        options.folder === undefined && options.hidden !== true && views.find((view) => view.id === activeViewId)?.kind === 'canvas';
-                    const beside = options.near?.[0]?.id;
-                    const { nodeId } = await extensionRequest(callScope().link, 'extension.agentStart', {
+                    const viewId = options.folder === undefined && options.hidden !== true ? canvasForAgent(scope.place, near) : null;
+                    const beside = near[0]?.id;
+                    const { nodeId } = await extensionRequest(scope.link, 'extension.agentStart', {
                         id,
-                        projectId: currentProjectId(),
-                        ...(onCanvas && activeViewId !== null ? { viewId: activeViewId } : {}),
-                        ...(onCanvas && beside !== undefined ? { beside } : {}),
+                        projectId: openProjectId(scope),
+                        ...(viewId === null ? {} : { viewId }),
+                        ...(viewId !== null && beside !== undefined ? { beside } : {}),
                         ...(options.provider === undefined ? {} : { provider: options.provider }),
                         ...(options.title === undefined ? {} : { title: options.title }),
                         ...(options.prompt === undefined ? {} : { prompt: options.prompt }),
@@ -2488,8 +2796,8 @@ export function clientApiFor(extension: LoadedExtension, live: () => boolean = (
         canvas: {
             createNote: (note: { title?: string; text: string; near?: { id: string }[]; color?: NodeAccent }) =>
                 attempt('canvas.createNote', () => {
-                    const canvas = canvasInFront();
-                    const created = createdNode(canvas.addNode('note', besideNode(note.near?.[0]?.id), note.title === undefined ? {} : { title: note.title }));
+                    const { canvas, at } = spotFor(callIn, note.near);
+                    const created = createdNode(canvas.addNode('note', at, note.title === undefined ? {} : { title: note.title }));
 
                     canvas.updateNode(created.id, { body: note.text });
 
@@ -2501,11 +2809,15 @@ export function clientApiFor(extension: LoadedExtension, live: () => boolean = (
                 }),
             createFile: (path: string, options?: { near?: { id: string }[] }) =>
                 attempt('canvas.createFile', () => {
-                    return createdNode(canvasInFront().addNode('file', besideNode(options?.near?.[0]?.id), { path }));
+                    const { canvas, at } = spotFor(callIn, options?.near);
+
+                    return createdNode(canvas.addNode('file', at, { path }));
                 }),
             createBrowser: (url: string, options?: { near?: { id: string }[] }) =>
                 attempt('canvas.createBrowser', () => {
-                    return createdNode(canvasInFront().addNode('browser', besideNode(options?.near?.[0]?.id), { url }));
+                    const { canvas, at } = spotFor(callIn, options?.near);
+
+                    return createdNode(canvas.addNode('browser', at, { url }));
                 }),
             createNode: <Data,>(type: string, options?: { data?: Data; title?: string; near?: { id: string }[] }) => {
                 const contribution = useContributions.getState().extensionNodes.find((node) => node.id === `${id}/${type}`);
@@ -2516,22 +2828,24 @@ export function clientApiFor(extension: LoadedExtension, live: () => boolean = (
                 }
 
                 return attempt('canvas.createNode', () => {
+                    const { canvas, at } = spotFor(callIn, options?.near);
+
                     return createdNode(
-                        canvasInFront().addExtensionNode(
+                        canvas.addExtensionNode(
                             id,
                             type,
                             options?.title ?? contribution.title,
                             contribution.size,
                             options?.data ?? contribution.initialData,
                             contribution.dataVersion,
-                            options?.near === undefined ? undefined : besideNode(options.near[0]?.id)
+                            options?.near === undefined ? undefined : at
                         )
                     );
                 });
             },
             update: (node: { id: string }, patch: { title?: string; x?: number; y?: number; width?: number; height?: number }) =>
                 attempt('canvas.update', () => {
-                    const store = nodeStore(node);
+                    const store = nodeStore(callIn([node.id]), node);
                     const current = store.nodes[node.id];
 
                     // A node of an extension is kept as `unknown`, which `renameNode` leaves alone; its title lives in `raw`.
@@ -2545,21 +2859,17 @@ export function clientApiFor(extension: LoadedExtension, live: () => boolean = (
                 }),
             writeNote: (node: { id: string }, text: string) =>
                 attempt('canvas.writeNote', () => {
-                    nodeStore(node).updateNode(node.id, { body: text });
+                    nodeStore(callIn([node.id]), node).updateNode(node.id, { body: text });
                 }),
             arrange: (nodes: { id: string }[], layout: 'row' | 'column' | 'grid') =>
                 attempt('canvas.arrange', () => {
-                    const store = canvasInFront();
+                    const store = canvasOfNamed(callIn(nodes.map((node) => node.id)), nodes);
                     const placed = nodes.flatMap((node) => {
                         const current = store.nodes[node.id];
 
                         return current === undefined ? [] : [current];
                     });
-                    const first = placed[0];
-
-                    if (first === undefined) {
-                        throw new Refused('not-found', 'None of these nodes is on the canvas in front');
-                    }
+                    const first = placed[0]!;
 
                     const columns = layout === 'row' ? placed.length : layout === 'column' ? 1 : Math.ceil(Math.sqrt(placed.length));
                     const width = Math.max(...placed.map((node) => node.w));
@@ -2577,12 +2887,9 @@ export function clientApiFor(extension: LoadedExtension, live: () => boolean = (
             // A person confirms, as anywhere a node goes away.
             remove: (nodes: { id: string }[]) =>
                 settle('canvas.remove', async () => {
-                    const store = canvasInFront();
+                    const place = callIn(nodes.map((node) => node.id));
+                    const store = canvasOfNamed(place, nodes);
                     const ids = nodes.map((node) => node.id).filter((nodeId) => store.nodes[nodeId] !== undefined);
-
-                    if (ids.length === 0) {
-                        throw new Refused('not-found', 'None of these nodes is on the canvas in front');
-                    }
 
                     const words = { count: ids.length, extension: extension.manifest.name };
                     const asked = await askHost({
@@ -2598,14 +2905,20 @@ export function clientApiFor(extension: LoadedExtension, live: () => boolean = (
                         throw new Refused('refused', 'The person kept them');
                     }
 
-                    store.select(ids);
-                    store.deleteSelected();
+                    // On the canvas it asked about, which may have left the screen while the person read the question.
+                    const kept = canvasOfNode(ids[0] ?? '', place)?.getState();
+
+                    if (kept === undefined) {
+                        throw new Refused('not-found', 'These nodes went while the person was asked');
+                    }
+
+                    kept.select(ids);
+                    kept.deleteSelected();
                 }),
             group: (nodes: { id: string }[]) =>
                 attempt('canvas.group', () => {
-                    const store = canvasInFront();
-
-                    const groupId = store.groupSelection(nodes.map((node) => node.id));
+                    const canvas = canvasHolding(callIn(nodes.map((node) => node.id)), nodes);
+                    const groupId = canvas?.groupSelection(nodes.map((node) => node.id)) ?? null;
 
                     if (groupId === null) {
                         throw new Refused('refused', 'These nodes make no group on the canvas in front');
@@ -2615,7 +2928,7 @@ export function clientApiFor(extension: LoadedExtension, live: () => boolean = (
                 }),
             link: (from: { id: string }, to: { id: string }) =>
                 attempt('canvas.link', () => {
-                    const store = nodeStore(from);
+                    const store = nodeStore(callIn([from.id]), from);
 
                     if (store.nodes[to.id] === undefined) {
                         throw new Refused('not-found', `No node ${to.id} on the canvas of ${from.id}`);
@@ -2628,21 +2941,41 @@ export function clientApiFor(extension: LoadedExtension, live: () => boolean = (
                 }),
             unlink: (from: { id: string }, to: { id: string }) =>
                 attempt('canvas.unlink', () => {
-                    const store = nodeStore(from);
+                    const store = nodeStore(callIn([from.id]), from);
                     const edges = store.edges.filter((each) => (each.from === from.id && each.to === to.id) || (each.from === to.id && each.to === from.id));
 
                     if (edges.length > 0) {
                         store.removeEdges(edges.map((edge) => edge.id));
                     }
                 }),
-            select: whileLive((nodes: { id: string }[]) => {
-                focusedCanvas()
-                    .getState()
-                    .select(nodes.map((node) => node.id));
+            select: quietly('canvas.select', (nodes: { id: string }[]) => {
+                const ids = nodes.map((node) => node.id);
+
+                const place = callIn(ids);
+
+                (ids.length === 0 ? canvasInUse(place) : canvasOfNamed(place, nodes)).select(ids);
             }),
-            reveal: whileLive((target: { id: string }) => {
-                revealNode(target.id);
+            reveal: quietly('canvas.reveal', (target: { id: string }) => {
+                revealNode(target.id, callIn([target.id]));
             })
+        }
+    });
+
+    return {
+        ...windowApi,
+        ...projectApi((ids = []) => places.holding(ids)),
+        forProject(project: { id: string }): PublicClient.ProjectApi {
+            const callIn: CallIn = () => {
+                const place = namedPlace({ project });
+
+                if (place === null) {
+                    throw new ClosedProject('This names no project');
+                }
+
+                return place;
+            };
+
+            return { ...projectApi(callIn), host: exportCalls(callIn) };
         }
         // Held to the public types, so a change to one side breaks the check rather than an extension.
     } satisfies typeof PublicClient;

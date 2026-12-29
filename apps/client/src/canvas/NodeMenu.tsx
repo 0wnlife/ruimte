@@ -66,9 +66,10 @@ import { FileActionItems } from '@/files/FileActionItems';
 import { FlagSubmenu } from '@/project/FlagSubmenu';
 import { askOpenAsView, showInPlace } from '@/project/views';
 import { setRunsHidden, useRunsHidden } from '@/routines/runs-hidden';
-import { canvasOfNode, maximizedNodeOf, useCanvas, useCanvasStore, type CanvasNode } from '@/state/canvas';
+import { maximizedNodeOf, useCanvas, useCanvasStore, type CanvasNode } from '@/state/canvas';
 import { useEndpointId } from '@/state/current-endpoint';
 import { useFiles } from '@/state/files';
+import { cellIdOf, settledPlace, usePressPlace } from '@/state/places';
 import { isScratchProject, useProject } from '@/state/project';
 import { fileManagerName, useServer } from '@/state/server';
 import { useSessionRow } from '@/state/sessions';
@@ -76,6 +77,7 @@ import { useSettings } from '@/state/settings';
 import { useToasts } from '@/state/toasts';
 import { useUi } from '@/state/ui';
 import { useViewNodes } from '@/state/view-nodes';
+import { useProjectStores } from '@/state/workspace';
 import { WORKSPACE_SHORTCUTS } from '@/surface/canvas/shortcuts';
 import { revealFile } from '@/surface/reveal-file';
 import { RowKbd } from '@/surface/RowKbd';
@@ -131,6 +133,8 @@ const NO_WORKFLOWS: readonly WorkflowCandidate[] = [];
 function NodeMenuContent({ id, viewId: targetViewId, node, onRename, snooze, createAt, movable }: NodeMenuProps & { node: CanvasNode | undefined }) {
     const { t } = useTranslation('canvas');
     const canvasStore = useCanvasStore();
+    const stores = useProjectStores();
+    const placeOfPress = usePressPlace();
     const endpointId = useEndpointId();
     // A design's conversation is the one of the chat it shows.
     const chatId = useShownChatOfNode(node) ?? id;
@@ -175,15 +179,16 @@ function NodeMenuContent({ id, viewId: targetViewId, node, onRename, snooze, cre
 
     const canvas = () => {
         if (viewId !== null) {
-            showInPlace(viewId);
+            showInPlace(viewId, placeOfPress());
         }
-        return canvasOfNode(id) ?? canvasStore;
+        // By its canvas and not by its id, which a node of another project on the main canvas may have too.
+        return (viewId === null ? null : stores.canvases.peek(viewId)) ?? canvasStore;
     };
     const zoomTo = (): void => canvas().getState().goToNode(id, { fit: true });
     const remove = (): void => {
         const store = canvas();
         store.getState().select([id]);
-        void deleteSelectionAsking(store, workspaceTransport);
+        void deleteSelectionAsking(store, workspaceTransport, placeOfPress());
     };
     if (node.kind === 'unknown') {
         return <UnknownNodeMenuItems onZoom={zoomTo} onDelete={remove} />;
@@ -198,15 +203,19 @@ function NodeMenuContent({ id, viewId: targetViewId, node, onRename, snooze, cre
             canvas();
             // The account travels with the session, since another account's folder does not hold its conversation.
             const account = agent.kind === node.provider ? (sessionAccount ?? node.account) : undefined;
-            void createNodeAction('chat', {
-                viewId,
-                title: node.title,
-                cwd: node.cwd,
-                resume: agent.agentSessionId,
-                provider: agent.kind,
-                ...(account === undefined ? {} : { account }),
-                at: beside
-            });
+            void createNodeAction(
+                'chat',
+                {
+                    viewId,
+                    title: node.title,
+                    cwd: node.cwd,
+                    resume: agent.agentSessionId,
+                    provider: agent.kind,
+                    ...(account === undefined ? {} : { account }),
+                    at: beside
+                },
+                placeOfPress()
+            );
         }
     };
     // The task was given by a chat of the workspace's machine, which owes the start and is the one that ends it.
@@ -231,15 +240,19 @@ function NodeMenuContent({ id, viewId: targetViewId, node, onRename, snooze, cre
         // The daemon owns the resume line: the node only says which CLI and which session.
         if (chatSession && chatProvider) {
             canvas();
-            void createNodeAction('terminal', {
-                viewId,
-                title: node.title,
-                cwd: chatCwd,
-                provider: chatProvider,
-                resume: chatSession,
-                ...(chatAccount === undefined ? {} : { account: chatAccount }),
-                at: beside
-            });
+            void createNodeAction(
+                'terminal',
+                {
+                    viewId,
+                    title: node.title,
+                    cwd: chatCwd,
+                    provider: chatProvider,
+                    resume: chatSession,
+                    ...(chatAccount === undefined ? {} : { account: chatAccount }),
+                    at: beside
+                },
+                placeOfPress()
+            );
         }
     };
     /*
@@ -248,8 +261,9 @@ function NodeMenuContent({ id, viewId: targetViewId, node, onRename, snooze, cre
      * through `context_read`, so a note edited later still reaches it.
      */
     const startAgentFromNote = async (provider: ProviderInfo, account?: string): Promise<void> => {
+        const place = placeOfPress();
         canvas();
-        const chatId = await createNodeAction('chat', { viewId, provider: provider.kind, account, at: beside });
+        const chatId = await createNodeAction('chat', { viewId, provider: provider.kind, account, at: beside }, place);
         if (chatId === null || viewId === null) {
             return;
         }
@@ -257,7 +271,7 @@ function NodeMenuContent({ id, viewId: targetViewId, node, onRename, snooze, cre
         if (body) {
             writeDraft(chatId, { ...EMPTY_DRAFT, text: body });
         }
-        await linkNodesAction(viewId, id, chatId);
+        await linkNodesAction(viewId, id, chatId, place);
     };
     // The folder the node works in: its own, or the project's when it has none. The Chats project shows none of its folders.
     const workingFolder = scratch
@@ -302,7 +316,7 @@ function NodeMenuContent({ id, viewId: targetViewId, node, onRename, snooze, cre
                 <Icon icon={Pencil} size={14} /> {t('common:action.rename')} <ContextMenu.Hint>{t('menu.doubleClick')}</ContextMenu.Hint>
             </ContextMenu.Item>
             {node.kind !== 'design' && (
-                <ContextMenu.Item onClick={() => duplicateNodeAction(canvas().getState().viewId, id)}>
+                <ContextMenu.Item onClick={() => duplicateNodeAction(canvas().getState().viewId, id, placeOfPress())}>
                     <Icon icon={Copy} size={14} /> {t('menu.duplicate')}
                 </ContextMenu.Item>
             )}
@@ -355,7 +369,10 @@ function NodeMenuContent({ id, viewId: targetViewId, node, onRename, snooze, cre
                             {node.collapsed ? t('group.expand') : t('group.collapse')}
                         </ContextMenu.Item>
                         <DisabledReason reason={node.collapsed ? t('group.arrangeCollapsed') : moveLocked ? t('group.arrangeLocked') : null}>
-                            <ContextMenu.Item disabled={node.collapsed || moveLocked} onClick={() => arrangeGroupAction(canvas().getState().viewId, id)}>
+                            <ContextMenu.Item
+                                disabled={node.collapsed || moveLocked}
+                                onClick={() => arrangeGroupAction(canvas().getState().viewId, id, placeOfPress())}
+                            >
                                 <Icon icon={LayoutGrid} size={14} /> {t('group.arrange')}
                             </ContextMenu.Item>
                         </DisabledReason>
@@ -393,7 +410,7 @@ function NodeMenuContent({ id, viewId: targetViewId, node, onRename, snooze, cre
                                     // The diff tab shows one repository, and the panel every one of a set.
                                     if (worktreeSet === null && nodeWorktree !== null) {
                                         const tab = worktreeDiffTab(nodeWorktree);
-                                        useFiles.getState().open(tab.path, useSettings.getState().filesTabLimit, tab.view);
+                                        useFiles.getState().open(placeOfPress(), tab.path, useSettings.getState().filesTabLimit, tab.view);
                                     }
                                 }}
                             >
@@ -431,7 +448,9 @@ function NodeMenuContent({ id, viewId: targetViewId, node, onRename, snooze, cre
                 </ContextMenu.Popup>
             </ContextMenu.SubmenuRoot>
             {/* A group is a frame under nodes that are not in it, and a folded node only a header. */}
-            {viewId !== null && node.kind !== 'group' && node.collapsed !== true && <CaptureMenuItems aim={{ kind: 'node', viewId, nodeId: id }} />}
+            {viewId !== null && node.kind !== 'group' && node.collapsed !== true && (
+                <CaptureMenuItems aim={{ kind: 'node', viewId: cellIdOf(viewId, settledPlace(stores)), nodeId: id }} />
+            )}
             {movable === true && <MoveToSubmenu clickedId={id} />}
             {(node.kind === 'terminal' || node.kind === 'chat') && <BringBackItem node={node} />}
             {waitingTask !== null && (
@@ -458,14 +477,17 @@ function NodeMenuContent({ id, viewId: targetViewId, node, onRename, snooze, cre
                 </ContextMenu.Item>
             )}
             <ContextMenu.Separator />
-            <AccentSubmenu picked={nodeColorOf(node) ?? undefined} onPick={(accent) => colorNodeAction(canvas().getState().viewId, id, accent)} />
+            <AccentSubmenu
+                picked={nodeColorOf(node) ?? undefined}
+                onPick={(accent) => colorNodeAction(canvas().getState().viewId, id, accent, placeOfPress())}
+            />
             <FlagSubmenu id={id} />
             {place && <ContextMenu.Separator />}
             {canOpenAsView(node.kind) && (
                 <ContextMenu.Item
                     onClick={() => {
                         canvas();
-                        askOpenAsView(id);
+                        askOpenAsView(id, placeOfPress());
                     }}
                 >
                     <Icon icon={Frame} size={14} /> {t('menu.openAsView')}
@@ -501,8 +523,25 @@ function WorktreeItems({ folder, of, named }: { folder: string; of: { set: Workt
     const worktrees = 'set' in of ? [of.set] : of.worktrees;
     const count = worktrees.length;
     const paths = worktrees.map((worktree) => worktree.path);
-    const merge = (): void => ('set' in of ? worktreeSetMergeDialog.set({ folder, path: of.set.path }) : worktreeMergeDialog.set({ folder, paths }));
-    const remove = (): void => ('set' in of ? worktreeSetRemovalDialog.set({ folder, path: of.set.path }) : worktreeRemovalDialog.set({ folder, paths }));
+    const placeOfPress = usePressPlace();
+    const merge = (): void => {
+        const place = placeOfPress();
+
+        if ('set' in of) {
+            worktreeSetMergeDialog.set({ place, folder, path: of.set.path });
+        } else {
+            worktreeMergeDialog.set({ place, folder, paths });
+        }
+    };
+    const remove = (): void => {
+        const place = placeOfPress();
+
+        if ('set' in of) {
+            worktreeSetRemovalDialog.set({ place, folder, path: of.set.path });
+        } else {
+            worktreeRemovalDialog.set({ place, folder, paths });
+        }
+    };
     const branches = named ? <ContextMenu.Hint className="font-mono">{worktrees.map((worktree) => worktree.branch).join(', ')}</ContextMenu.Hint> : null;
 
     return (

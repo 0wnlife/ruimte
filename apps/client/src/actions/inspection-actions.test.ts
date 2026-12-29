@@ -3,6 +3,7 @@ import { ActionRegistry } from '@ruimte/actions';
 import type { ChatInfo, ProjectCanvasView, SessionInfo } from '@ruimte/contracts';
 import { VOICE_ACTION_CALL } from '@/action-port/perform';
 import { useDocument } from '@/state/document';
+import { defaultWorkspaceStores } from '@/state/workspace';
 import { pool } from '@/transport';
 import type { Transport } from '@/transport-api/transport';
 import { inspectionActions } from './inspection-actions';
@@ -43,7 +44,7 @@ describe('voice inspection actions', () => {
             on: () => () => {},
             subscribeStatus: () => () => {}
         };
-        const actions = new ActionRegistry(inspectionActions(useDocument, { transport: () => transport }));
+        const actions = new ActionRegistry(inspectionActions(defaultWorkspaceStores, { transport: () => transport }));
         const result = await actions.execute('agents.inspect', {}, VOICE_ACTION_CALL);
         expect(result).toMatchObject({
             status: 'completed',
@@ -100,7 +101,7 @@ describe('inspection of a node on another machine', () => {
             'here'
         );
         const far = machineWith([{ chatId: 'chat-far', status: 'running' }] as ChatInfo[], asked, 'far');
-        const actions = new ActionRegistry(inspectionActions(useDocument, { transport: (endpointId) => (endpointId === FAR ? far : here) }));
+        const actions = new ActionRegistry(inspectionActions(defaultWorkspaceStores, { transport: (endpointId) => (endpointId === FAR ? far : here) }));
 
         const result = await actions.execute('agents.inspect', {}, VOICE_ACTION_CALL);
 
@@ -144,7 +145,7 @@ describe('inspection of a node on another machine', () => {
             }
         };
         for (const farLink of [far, null]) {
-            const actions = new ActionRegistry(inspectionActions(useDocument, { transport: (endpointId) => (endpointId === FAR ? farLink : here) }));
+            const actions = new ActionRegistry(inspectionActions(defaultWorkspaceStores, { transport: (endpointId) => (endpointId === FAR ? farLink : here) }));
             expect(await actions.execute('agents.inspect', {}, VOICE_ACTION_CALL)).toMatchObject(expected);
         }
     });
@@ -153,7 +154,7 @@ describe('inspection of a node on another machine', () => {
         loadFarCanvas();
         const asked: string[] = [];
         const here = machineWith([], asked, 'here');
-        const actions = new ActionRegistry(inspectionActions(useDocument, { transport: () => here }));
+        const actions = new ActionRegistry(inspectionActions(defaultWorkspaceStores, { transport: () => here }));
 
         const result = await actions.execute('agent.activity', { agentId: 'chat-far', limit: 5, toolId: null }, VOICE_ACTION_CALL);
 

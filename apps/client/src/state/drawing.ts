@@ -19,6 +19,7 @@ import type { Rect } from '@/canvas-model/math';
 import { editorBindings } from '@/state/editor-bindings';
 import { createEditorRegistry, finishLoad, savedFileSetters, type SavedFileSetters } from '@/state/editors';
 import { mergeSelection } from '@/state/selection';
+import { frontRegistry } from '@/state/workspace-stores';
 
 export type DrawingTool = 'select' | 'hand' | 'rect' | 'diamond' | 'ellipse' | 'arrow' | 'line' | 'freehand' | 'text' | 'note' | 'eraser';
 
@@ -429,7 +430,10 @@ export function createDrawingStore(): StoreApi<DrawingState> {
 
 const defaultDrawingStore = createDrawingStore();
 
-export const defaultDrawings = createEditorRegistry(createDrawingStore, defaultDrawingStore);
+/* The editors of the window's own project, and those of the project in front, which is what nearly every reader means. */
+export const windowDrawings = createEditorRegistry(createDrawingStore, defaultDrawingStore);
+
+export const defaultDrawings = frontRegistry(windowDrawings, (stores) => stores.drawings);
 
 export const {
     use: useDrawing,
@@ -437,7 +441,7 @@ export const {
     focused: focusedDrawing,
     live: liveDrawing,
     subscribe: subscribeDrawings
-} = editorBindings(defaultDrawings);
+} = editorBindings(defaultDrawings, (stores) => stores.drawings);
 
 /* Keeps the hand-drawn wobble of an element the same on every render and on every machine. */
 export function newSeed(): number {

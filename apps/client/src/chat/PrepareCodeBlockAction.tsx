@@ -7,6 +7,7 @@ import { useTranslation } from 'react-i18next';
 import { perform } from '@/action-port/perform';
 import { preparableShell } from '@/chat/preparable-shell';
 import { endpointById } from '@/state/endpoints';
+import { placeOfNode } from '@/state/places';
 import { useToasts } from '@/state/toasts';
 import { prepareDestination, type PrepareDestination } from '@/terminal/prepare-destination';
 
@@ -32,6 +33,7 @@ export function PrepareCodeBlockAction({ context }: { context: ShellCodeBlockCon
         setBusy(true);
         try {
             const endpointId = context.scopeId;
+            const place = placeOfNode(context.chatId);
             const machineId = endpointById(endpointId)?.daemonId;
             if (!machineId) {
                 throw new Error(t('prepare.offline'));
@@ -43,14 +45,11 @@ export function PrepareCodeBlockAction({ context }: { context: ShellCodeBlockCon
             if (scope && !scope.current()) {
                 return;
             }
-            const result = await perform('terminal.preparePreview', {
-                endpointId,
-                machineId,
-                chatId: context.chatId,
-                itemId: context.itemId,
-                language,
-                code: context.code
-            });
+            const result = await perform(
+                'terminal.preparePreview',
+                { endpointId, machineId, chatId: context.chatId, itemId: context.itemId, language, code: context.code },
+                { place }
+            );
             if (scope && !scope.current()) {
                 return;
             }

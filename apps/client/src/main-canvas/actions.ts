@@ -8,21 +8,23 @@ import { besideAll, centeredOn, contains, frameOf, placeBeside, shifted } from '
 import { touches, type HistoryMove, type MadeStep, type StepChoice } from '@/main-canvas/history';
 import { contentOfCanvas, framesNow } from '@/main-canvas/members';
 import { currentNameOf } from '@/main-canvas/names';
-import { combine, join, leave, place, rename, takeApart } from '@/main-canvas/rules';
+import { combine, join, leave, place, rename, takeApart, type CanvasRef } from '@/main-canvas/rules';
 import { savesOf, type MainCanvasSaves } from '@/main-canvas/saves';
 import { showMainCanvas } from '@/main-canvas/shown';
-import { canJoin, takesCanvasesOf } from '@/main-canvas/targets';
-import { useDocument } from '@/state/document';
+import { canJoin } from '@/main-canvas/targets';
+import { defaultDocumentStore } from '@/state/document';
 import { mainCanvasHolding } from '@/state/main-canvases';
-import { useProject } from '@/state/project';
+import { placeOf } from '@/state/places';
+import { defaultProjectStore } from '@/state/project';
 import { useToasts } from '@/state/toasts';
 import { auxWindowId } from '@/state/window-target';
 import { keyOf } from '@/surface/shortcut-overrides';
 import { machineAnswers } from '@/transport/features';
 import { pool } from '@/transport/index';
+import { holdMemberProject } from '@/workspace/guests';
 import { windowWorkspace } from '@/workspace/window';
 
-/* The machine and the project a change is about: the ones on screen. */
+/* The machine a change is made on and the project the window has, which says whether the person is still here once it is made. */
 interface Here {
     saves: MainCanvasSaves;
     projectId: string;
@@ -30,7 +32,7 @@ interface Here {
 
 function here(): Here | null {
     const connection = windowWorkspace()?.connection;
-    const projectId = useProject.getState().current?.projectId;
+    const projectId = defaultProjectStore.getState().current?.projectId;
 
     return connection === undefined || projectId === undefined ? null : { saves: savesOf(connection.endpointId, connection.transport), projectId };
 }
@@ -42,25 +44,22 @@ export function offersMainCanvases(): boolean {
     return at !== null && auxWindowId() === null && machineAnswers(pool.statusOf(at.saves.endpointId), 'canvas.saveMainCanvases');
 }
 
-/* The main canvas a canvas of the open project stands on. */
-export function mainCanvasOf(viewId: string): MainCanvas | null {
-    const at = here();
-
-    return at === null ? null : mainCanvasHolding(at.saves.list(), at.projectId, viewId);
+/* The main canvas a canvas stands on. */
+export function mainCanvasOf({ projectId, viewId }: CanvasRef): MainCanvas | null {
+    return mainCanvasHolding(here()?.saves.list() ?? [], projectId, viewId);
 }
 
 function save({ saves, projectId }: Here, work: (mainCanvases: readonly MainCanvas[]) => MainCanvasChange[] | null): Promise<MadeStep | null> {
-    const id = useDocument.getState().plane?.id;
+    const id = defaultDocumentStore.getState().plane?.id;
 
     return saves.save(work, { projectId, shown: id === undefined ? null : { id, camera: planeOf(id).getState().camera } });
 }
 
-/* Shows what a change made, unless the person went to another project or machine while it was on its way, or it has no canvas of this one. */
+/* Shows what a change made, unless the person went to another project or machine while it was on its way. */
 function showAfter(saves: MainCanvasSaves, projectId: string, id: string, camera: Camera | null = null): void {
     const now = here();
-    const mainCanvas = saves.list().find((candidate) => candidate.id === id);
 
-    if (now?.saves === saves && now.projectId === projectId && mainCanvas?.members.some((member) => member.projectId === projectId) === true) {
+    if (now?.saves === saves && now.projectId === projectId) {
         showMainCanvas(id, camera);
     }
 }
@@ -70,7 +69,7 @@ let offered: { toastId: string; step: MadeStep } | null = null;
 
 /* The toast takes the step back on the machine it was made on, whichever is on screen by then. */
 function offerUndo(title: string, saves: MainCanvasSaves, step: MadeStep): void {
-    const { plane } = useDocument.getState();
+    const { plane } = defaultDocumentStore.getState();
     const byKey = focusedPlane() !== null && plane !== null && touches(step, plane.id);
     const toastId = useToasts.getState().show({
         kind: 'success',
@@ -103,7 +102,7 @@ async function move(saves: MainCanvasSaves, way: HistoryMove, choice: StepChoice
         offered = null;
     }
 
-    if (useDocument.getState().plane !== null) {
+    if (defaultDocumentStore.getState().plane !== null) {
         return;
     }
 
@@ -122,47 +121,69 @@ async function move(saves: MainCanvasSaves, way: HistoryMove, choice: StepChoice
 /* Goes through the steps of the main canvas on screen, so what the key changes is in sight. */
 export function moveMainCanvasHistory(way: HistoryMove): void {
     const at = here();
-    const on = useDocument.getState().plane?.id;
+    const on = defaultDocumentStore.getState().plane?.id;
 
     if (at !== null && on !== undefined) {
         void move(at.saves, way, { on });
     }
 }
 
-/* Whether these are two canvases of the open project, in a window that makes main canvases, and the one combined with takes the other. */
-export function canCombine(targetId: string, viewId: string): boolean {
-    const { views } = useDocument.getState();
-    const at = here();
+/* Whether a project on this page has this canvas. One that is not open here is asked nothing: what named the canvas knew it. */
+function isThere({ projectId, viewId }: CanvasRef): boolean {
+    const place = placeOf(projectId);
 
-    if (at === null || targetId === viewId || !offersMainCanvases()) {
-        return false;
-    }
+    return place === null || place.document.getState().views.some((view) => view.id === viewId && view.kind === 'canvas');
+}
 
-    const holding = mainCanvasHolding(at.saves.list(), at.projectId, targetId);
-
-    return (
-        (holding === null || takesCanvasesOf(holding, at.projectId)) &&
-        [targetId, viewId].every((id) => views.some((view) => view.id === id && view.kind === 'canvas'))
-    );
+/* Whether these are two canvases, in a window that makes main canvases. */
+export function canCombine(target: CanvasRef, canvas: CanvasRef): boolean {
+    return (target.projectId !== canvas.projectId || target.viewId !== canvas.viewId) && offersMainCanvases() && isThere(target) && isThere(canvas);
 }
 
 /* A canvas on its way to a main canvas. Every frame is measured when the person asks, since the project may have left the screen by its turn. */
 interface Joining {
-    member: { projectId: string; viewId: string };
+    member: CanvasRef;
     frame: Rect;
+    /* False for a canvas of a closed project, whose frame is not known until a person opens it. */
+    measured: boolean;
     /* The frame of a canvas that stands there already. */
     frameOfOther: (member: MainCanvasMember) => Rect;
 }
 
-function joiningOf(at: Here, viewId: string): Joining {
-    return { member: { projectId: at.projectId, viewId }, frame: frameOf(contentOfCanvas(viewId)), frameOfOther: framesNow() };
+function joiningOf({ projectId, viewId }: CanvasRef): Joining {
+    const content = contentOfCanvas({ projectId, viewId });
+
+    return { member: { projectId, viewId }, frame: frameOf(content), measured: content !== null, frameOfOther: framesNow() };
+}
+
+/*
+ * Opens the projects of these canvases beside the window's own, so they are measured before they get a place, until the
+ * answer is called. Null when all of them are open here, so the caller measures at once and not a moment later.
+ */
+function holdProjects({ saves }: Here, canvases: readonly CanvasRef[]): Promise<() => void> | null {
+    const absent = [...new Set(canvases.map(({ projectId }) => projectId))].filter((projectId) => placeOf(projectId) === null);
+
+    if (absent.length === 0) {
+        return null;
+    }
+
+    return Promise.all(absent.map((projectId) => holdMemberProject(saves.endpointId, projectId))).then((releases) => () => {
+        for (const release of releases) {
+            release();
+        }
+    });
 }
 
 /* The changes that put a canvas on this main canvas, with its middle at `spot` when there is room. Null when it cannot go there, and a full one says so. */
-function joinChanges(mainCanvases: readonly MainCanvas[], id: string, { member, frame, frameOfOther }: Joining, spot: Point | null): MainCanvasChange[] | null {
+function joinChanges(
+    mainCanvases: readonly MainCanvas[],
+    id: string,
+    { member, frame, measured, frameOfOther }: Joining,
+    spot: Point | null
+): MainCanvasChange[] | null {
     const mainCanvas = mainCanvases.find((candidate) => candidate.id === id);
 
-    if (mainCanvas === undefined || !canJoin(mainCanvas, member.projectId, member.viewId)) {
+    if (mainCanvas === undefined || !canJoin(mainCanvas, member)) {
         return null;
     }
 
@@ -173,14 +194,15 @@ function joinChanges(mainCanvases: readonly MainCanvas[], id: string, { member, 
     }
 
     const others = mainCanvas.members.map(frameOfOther);
-    const place = spot === null ? besideAll(frame, others) : placeBeside(frame, centeredOn(frame, spot), others);
+    // What a closed project has on its canvas is not known here, so the pointer cannot be in the middle of it.
+    const place = spot === null || !measured ? besideAll(frame, others) : placeBeside(frame, centeredOn(frame, spot), others);
 
     return join(mainCanvases, id, { ...member, ...place });
 }
 
 /* Shows the main canvas a canvas went on, also when it stood there already, and offers the way back when a step was made. */
-function showJoined(at: Here, viewId: string, id: string, step: MadeStep | null, camera: Camera | null = null): void {
-    const mainCanvas = mainCanvasHolding(at.saves.list(), at.projectId, viewId);
+function showJoined(at: Here, canvas: CanvasRef, id: string, step: MadeStep | null, camera: Camera | null = null): void {
+    const mainCanvas = mainCanvasHolding(at.saves.list(), canvas.projectId, canvas.viewId);
 
     if (mainCanvas?.id !== id) {
         return;
@@ -198,23 +220,25 @@ function showJoined(at: Here, viewId: string, id: string, step: MadeStep | null,
  * the other one in there. After a drop the canvas it landed on stays where it is on screen, unless the other one would then
  * be out of sight.
  */
-export async function combineCanvases(targetId: string, viewId: string, drop: CanvasDrop | null = null): Promise<void> {
+export async function combineCanvases(on: CanvasRef, canvas: CanvasRef, drop: CanvasDrop | null = null): Promise<void> {
     const at = here();
 
-    if (at === null || !canCombine(targetId, viewId)) {
+    if (at === null || !canCombine(on, canvas)) {
         return;
     }
 
-    const target = joiningOf(at, targetId);
-    const joining = joiningOf(at, viewId);
-    const camera = drop === null ? null : cameraAfter(targetId, drop);
-    const spot = drop === null || camera === null ? null : centeredOn(joining.frame, toWorld(camera, drop.pointer));
+    const camera = drop === null ? null : cameraAfter(on, drop);
+    const held = holdProjects(at, [on, canvas]);
+    const letGo = held === null ? null : await held;
+    const target = joiningOf(on);
+    const joining = joiningOf(canvas);
+    const spot = drop === null || camera === null || !joining.measured ? null : centeredOn(joining.frame, toWorld(camera, drop.pointer));
     const place = spot === null ? besideAll(joining.frame, [target.frame]) : placeBeside(joining.frame, spot, [target.frame]);
     const inSight = drop !== null && camera !== null && contains(visibleRect(camera, drop.area), shifted(joining.frame, place));
     const made = crypto.randomUUID();
     let id: string = made;
     const step = await save(at, (mainCanvases) => {
-        const holding = mainCanvasHolding(mainCanvases, at.projectId, targetId);
+        const holding = mainCanvasHolding(mainCanvases, on.projectId, on.viewId);
 
         if (holding !== null) {
             id = holding.id;
@@ -228,21 +252,25 @@ export async function combineCanvases(targetId: string, viewId: string, drop: Ca
         ]);
     });
 
-    showJoined(at, viewId, id, step, id === made && inSight ? camera : null);
+    showJoined(at, canvas, id, step, id === made && inSight ? camera : null);
+    letGo?.();
 }
 
 /* Puts a canvas on a main canvas and shows it, with its middle at `spot` when there is room, else beside what is there. */
-export async function joinMainCanvas(id: string, viewId: string, spot: Point | null = null): Promise<void> {
+export async function joinMainCanvas(id: string, canvas: CanvasRef, spot: Point | null = null): Promise<void> {
     const at = here();
 
     if (at === null || !offersMainCanvases()) {
         return;
     }
 
-    const joining = joiningOf(at, viewId);
+    const held = holdProjects(at, [canvas]);
+    const letGo = held === null ? null : await held;
+    const joining = joiningOf(canvas);
     const step = await save(at, (mainCanvases) => joinChanges(mainCanvases, id, joining, spot));
 
-    showJoined(at, viewId, id, step);
+    showJoined(at, canvas, id, step);
+    letGo?.();
 }
 
 /* The name of a main canvas as it was before a step. */
@@ -251,7 +279,7 @@ function nameBefore(step: MadeStep, id: string): string {
 }
 
 /* Takes a canvas off its main canvas. The canvas itself stays as it is, and so does the project attached to it. */
-export async function leaveMainCanvas(member: { projectId: string; viewId: string }): Promise<void> {
+export async function leaveMainCanvas(member: CanvasRef): Promise<void> {
     const at = here();
     const mainCanvas = at === null ? null : mainCanvasHolding(at.saves.list(), member.projectId, member.viewId);
 
@@ -291,11 +319,11 @@ export async function renameMainCanvas(id: string, name: string): Promise<void> 
 }
 
 /* Where a person dragged the frame of a canvas to, on the main canvas on screen. */
-export async function placeCanvas(viewId: string, spot: Point): Promise<void> {
+export async function placeCanvas(canvas: CanvasRef, spot: Point): Promise<void> {
     const at = here();
-    const id = useDocument.getState().plane?.id;
+    const id = defaultDocumentStore.getState().plane?.id;
 
     if (at !== null && id !== undefined) {
-        await save(at, (mainCanvases) => place(mainCanvases, id, { projectId: at.projectId, viewId }, spot));
+        await save(at, (mainCanvases) => place(mainCanvases, id, canvas, spot));
     }
 }

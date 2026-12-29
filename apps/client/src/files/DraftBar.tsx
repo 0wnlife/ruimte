@@ -9,6 +9,7 @@ import { basenameOf } from '@/paths/file-path';
 import { currentEndpointId } from '@/state/current-endpoint';
 import { useFiles } from '@/state/files';
 import { endpointKey } from '@/state/keys';
+import { usePressPlace } from '@/state/places';
 import { useSettings } from '@/state/settings';
 import { textDrafts, useTextDraft } from '@/state/text-drafts';
 
@@ -30,6 +31,7 @@ export function EditorNotice({ message, children }: { message: string; children?
 export function DraftBar({ endpointId, path, onReviewed }: { endpointId: string; path: string; onReviewed?: () => void }) {
     const { t } = useTranslation('panels');
     const draft = useTextDraft(endpointId, path);
+    const placeOfPress = usePressPlace();
     const author = useConflictInfo((state) => state.rows[endpointKey(endpointId, path)]?.author ?? null);
     const name = useProviderName(author?.provider);
     const [busy, setBusy] = useState(false);
@@ -56,7 +58,7 @@ export function DraftBar({ endpointId, path, onReviewed }: { endpointId: string;
     const review = (): void => {
         // An editor that has the file shows the rows; for a file no editor has, opening it starts them.
         if (!reviewConflict(endpointId, path) && endpointId === currentEndpointId()) {
-            useFiles.getState().open(path, useSettings.getState().filesTabLimit);
+            useFiles.getState().open(placeOfPress(), path, useSettings.getState().filesTabLimit);
         }
         onReviewed?.();
     };

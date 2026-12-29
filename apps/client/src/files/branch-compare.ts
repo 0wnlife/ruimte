@@ -1,8 +1,9 @@
 import type { GitCompareMode, GitRef } from '@ruimte/contracts';
 import { create } from 'zustand';
 import { openCompareTab, openSnapshotTab, useFiles } from '@/state/files';
-import { useProject } from '@/state/project';
+import { placeInFront, projectIdIn } from '@/state/places';
 import { useSettings } from '@/state/settings';
+import type { WorkspaceStores } from '@/state/workspace-stores';
 
 /* What the comparison dialog starts from; whatever is left out the dialog chooses itself. */
 export interface BranchCompareSeed {
@@ -12,11 +13,12 @@ export interface BranchCompareSeed {
     mode?: GitCompareMode;
 }
 
-interface BranchCompareRequest extends BranchCompareSeed {
+export interface BranchCompareRequest extends BranchCompareSeed {
     /* Goes up on every ask, so the dialog starts over from a new seed. */
     key: number;
     /* The project it was asked in; a dialog never outlives a switch to another. */
     projectId: string;
+    place: WorkspaceStores;
 }
 
 export const useBranchCompare = create<{ request: BranchCompareRequest | null }>(() => ({ request: null }));
@@ -24,13 +26,14 @@ export const useBranchCompare = create<{ request: BranchCompareRequest | null }>
 let asked = 0;
 
 export function showBranchCompare(seed: BranchCompareSeed = {}): void {
-    const projectId = useProject.getState().current?.projectId;
+    const place = placeInFront();
+    const projectId = projectIdIn(place);
 
-    if (projectId === undefined) {
+    if (projectId === null) {
         return;
     }
 
-    useBranchCompare.setState({ request: { ...seed, key: (asked += 1), projectId } });
+    useBranchCompare.setState({ request: { ...seed, key: (asked += 1), projectId, place } });
 }
 
 export function closeBranchCompare(): void {
@@ -38,12 +41,12 @@ export function closeBranchCompare(): void {
 }
 
 /* Opens the comparison as a tab of this session. Nothing is stored. */
-export function openComparison(cwd: string, from: string, to: string, mode: GitCompareMode): void {
-    useFiles.getState().show(openCompareTab(useFiles.getState(), cwd, from, to, mode), useSettings.getState().filesTabLimit);
+export function openComparison(place: WorkspaceStores, cwd: string, from: string, to: string, mode: GitCompareMode): void {
+    useFiles.getState().show(place, openCompareTab(useFiles.getState(), cwd, from, to, mode), useSettings.getState().filesTabLimit);
 }
 
-export function openSnapshot(cwd: string, commit: string, branch: string, path: string): void {
-    useFiles.getState().show(openSnapshotTab(useFiles.getState(), cwd, commit, branch, path), useSettings.getState().filesTabLimit);
+export function openSnapshot(place: WorkspaceStores, cwd: string, commit: string, branch: string, path: string): void {
+    useFiles.getState().show(place, openSnapshotTab(useFiles.getState(), cwd, commit, branch, path), useSettings.getState().filesTabLimit);
 }
 
 /* The name that picks this ref and no other, which a local branch and a remote one with the same short name need. */

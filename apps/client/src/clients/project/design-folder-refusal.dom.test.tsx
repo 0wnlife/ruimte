@@ -4,6 +4,7 @@ import { act } from 'react';
 import { setViewShared } from '@/project/views';
 import { useDocument } from '@/state/document';
 import { useToasts } from '@/state/toasts';
+import { defaultWorkspaceStores } from '@/state/workspace';
 import { TransportError } from '@/transport-api/transport';
 import { windowWorkspace } from '@/workspace/window';
 import { chatInfoOf } from '../../../testing/chat-info';
@@ -94,7 +95,7 @@ function nodesOn(payload: SavePayload, canvasId: string): string[] {
 
 describe('a save refused because a design folder is taken', () => {
     test('puts a shared design view back in the private file, says why, and the next save goes through', async () => {
-        await act(async () => setViewShared('landing', true));
+        await act(async () => setViewShared('landing', true, defaultWorkspaceStores));
         const refused = await saved();
         expect(refused.shared).toContain('landing');
 

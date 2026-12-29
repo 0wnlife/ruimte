@@ -24,6 +24,7 @@ import { useDocument } from '@/state/document';
 import { useEndpoints } from '@/state/endpoints';
 import { useContributions } from '@/state/extension-registry';
 import { endpointKey } from '@/state/keys';
+import { placeInFront } from '@/state/places';
 import { useProject } from '@/state/project';
 import { useProjectList } from '@/state/project-list';
 import { useViewNodes } from '@/state/view-nodes';
@@ -87,7 +88,7 @@ export function usePaletteCommands(context: PaletteContext, files: readonly Entr
             icon: <ViewGlyph {...viewGlyphOf(view)} />,
             ...(view.kind === 'browser' ? { keywords: pageOf(view.id, view.url) } : {}),
             section: 'views' as const,
-            run: () => showView(view.id)
+            run: () => showView(view.id, {}, placeInFront())
         }));
         /* One list with the machine on the row, rather than a section per machine: a project is
            looked for by its own name, and which daemon it is on is what tells two of them apart. */

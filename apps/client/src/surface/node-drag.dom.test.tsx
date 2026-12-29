@@ -9,6 +9,7 @@ import { showView } from '@/project/views';
 import { defaultCanvases } from '@/state/canvas';
 import { useDocument } from '@/state/document';
 import { useToasts } from '@/state/toasts';
+import { defaultWorkspaceStores } from '@/state/workspace';
 import { cancelNodeDrag, NODE_DROP_ATTRIBUTE } from '@/surface/node-drag';
 import { openCanvasPage, savedNodes, type CanvasPage } from '../../testing/canvas-page';
 import { clickOn, pressKey, until } from '../../testing/dom';
@@ -261,7 +262,7 @@ describe('a node dragged off its canvas', () => {
         // What holding the pointer over the row does: the canvas opens in the one cell, and the keyboard leaves the canvas that went.
         const had = header('a')!;
         await act(async () => {
-            showView('other');
+            showView('other', {}, defaultWorkspaceStores);
             had.dispatchEvent(new FocusEvent('blur'));
         });
         await until(() => cellOf('other')?.querySelector('[data-canvas-surface]') != null);

@@ -22,11 +22,12 @@ import { fitTextBox } from '@/canvas-model/drawing-measure';
 import { copyTextOrRefuse, writeClipboardItem } from '@/clipboard';
 import { saveBlob } from '@/download';
 import { lineElement, noteElement, shapeElement, textElement } from '@/drawing/gestures';
-import { liveCanvas, nextId } from '@/state/canvas';
-import { defaultDiagrams, type DiagramState } from '@/state/diagram';
+import { nextId } from '@/state/canvas';
+import { type DiagramState } from '@/state/diagram';
 import type { DocumentState } from '@/state/document';
-import { defaultDrawings, DUPLICATE_OFFSET, isWritten, newSeed, withStyle, type DrawingState, type DrawingStyle } from '@/state/drawing';
-import { nodesOfView } from '@/state/view-nodes';
+import { DUPLICATE_OFFSET, isWritten, newSeed, withStyle, type DrawingState, type DrawingStyle } from '@/state/drawing';
+import { nodesOfViewIn } from '@/state/view-nodes';
+import type { WorkspaceStores } from '@/state/workspace-stores';
 
 type Call = ActionCall<void> & { confirmed: boolean };
 
@@ -211,18 +212,19 @@ function withDiagramNode(content: DiagramContent, id: string, next: DiagramNode)
  * undo is that step, refused once anything came after it. A shape still being drawn, a drag, an erase
  * stroke and typing stay with the gesture; what they finish is the element.
  */
-export function contentActions(document: StoreApi<DocumentState>, overrides: Partial<ContentMachine> = {}): ActionHandlers<void> {
+export function contentActions(stores: WorkspaceStores, overrides: Partial<ContentMachine> = {}): ActionHandlers<void> {
+    const { document, canvases, drawings, diagrams } = stores;
     const machine: ContentMachine = { ...LIVE_MACHINE, ...overrides };
 
-    const drawing = (viewId: string) => editorOf<DrawingState>(document, viewId, 'drawing', (id) => defaultDrawings.peek(id));
-    const diagram = (viewId: string) => editorOf<DiagramState>(document, viewId, 'diagram', (id) => defaultDiagrams.peek(id));
+    const drawing = (viewId: string) => editorOf<DrawingState>(document, viewId, 'drawing', (id) => drawings.peek(id));
+    const diagram = (viewId: string) => editorOf<DiagramState>(document, viewId, 'diagram', (id) => diagrams.peek(id));
 
     const noteOf = (viewId: string, nodeId: string) => {
         const view = document.getState().views.find((candidate) => candidate.id === viewId);
         if (!view || !isCanvasView(view)) {
             throw unknownCanvas(viewId);
         }
-        const node = nodesOfView(view).find((candidate) => candidate.id === nodeId);
+        const node = nodesOfViewIn(stores)(view).find((candidate) => candidate.id === nodeId);
         if (!node) {
             throw new ActionRefusal('unknown-node', `No node with id “${nodeId}” exists on “${view.name}”.`);
         }
@@ -269,7 +271,7 @@ export function contentActions(document: StoreApi<DocumentState>, overrides: Par
         },
         'node.update': ({ viewId, nodeId, text, append }) => {
             const { view } = noteOf(viewId, nodeId);
-            const canvas = isOnScreen(document.getState(), viewId) ? liveCanvas(viewId) : null;
+            const canvas = isOnScreen(document.getState(), viewId) ? (canvases.peek(viewId)?.getState() ?? null) : null;
             if (canvas === null) {
                 throw new ActionRefusal('inactive-canvas', `Open “${view.name}” before writing in its notes.`);
             }
@@ -283,11 +285,11 @@ export function contentActions(document: StoreApi<DocumentState>, overrides: Par
                 return { output };
             }
             canvas.updateNode(nodeId, { body: next }, true);
-            const made = lastStep(canvasNow(document, viewId));
+            const made = lastStep(canvasNow(stores, viewId));
             return {
                 output,
                 undo: () => {
-                    const current = liveCanvas(viewId);
+                    const current = canvases.peek(viewId)?.getState() ?? null;
                     if (current === null || lastStep(current) !== made || current.nodes[nodeId]?.body !== next) {
                         throw new ActionRefusal('stale-undo', 'The note changed after this was written, so it cannot be safely undone here.');
                     }

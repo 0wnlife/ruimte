@@ -3,6 +3,7 @@ import type { GitCompareResult } from '@ruimte/contracts';
 import { act } from 'react';
 import { useFiles } from '@/state/files';
 import { useUi } from '@/state/ui';
+import { defaultWorkspaceStores } from '@/state/workspace';
 import { openContextMenu } from '../../testing/canvas-page';
 import { clickOn, mount, openSubmenu, until, type Mounted } from '../../testing/dom';
 import { buttonWithText, chip, menuItem } from '../../testing/dom-helpers';
@@ -156,7 +157,7 @@ test('a machine without the request, and a machine that is gone, explain it and 
 });
 
 test('the comparison shows its files and reads the unfoldable sides from the commits it resolved', async () => {
-    await act(async () => openComparison(CWD, 'refs/heads/left', 'refs/heads/right', 'merge-base'));
+    await act(async () => openComparison(defaultWorkspaceStores, CWD, 'refs/heads/left', 'refs/heads/right', 'merge-base'));
     await until(() => document.body.textContent?.includes('cart.ts') === true);
     await until(() => machine.requests('git.blob').length === 2);
     expect(machine.requests('git.blob')).toEqual([
@@ -167,7 +168,7 @@ test('the comparison shows its files and reads the unfoldable sides from the com
 });
 
 test('commits only on one side page against the pinned commits', async () => {
-    await act(async () => openComparison(CWD, 'refs/heads/left', 'refs/heads/right', 'merge-base'));
+    await act(async () => openComparison(defaultWorkspaceStores, CWD, 'refs/heads/left', 'refs/heads/right', 'merge-base'));
     await until(() => buttonWithText('Commits') !== null);
     await clickOn(buttonWithText('Commits'));
     await until(() => document.body.textContent?.includes('Only on left') === true);
@@ -183,7 +184,7 @@ test('a mode switch keeps the commits it resolved after a branch moved, and Read
     machine.answer('git.compare', ({ from, to, mode }) =>
         comparison({ from, to, mode, toCommit: moved && to === 'refs/heads/right' ? MOVED : RIGHT, baseCommit: mode === 'tips' ? LEFT : BASE })
     );
-    await act(async () => openComparison(CWD, 'refs/heads/left', 'refs/heads/right', 'merge-base'));
+    await act(async () => openComparison(defaultWorkspaceStores, CWD, 'refs/heads/left', 'refs/heads/right', 'merge-base'));
     await until(() => document.body.textContent?.includes('since it split from') === true);
     moved = true;
     await choose('Comparison', 'Difference between the two tips');
@@ -204,7 +205,7 @@ test('a failed reading says why and tries again on request', async () => {
         }
         return comparison();
     });
-    await act(async () => openComparison(CWD, 'refs/heads/left', 'refs/heads/right', 'merge-base'));
+    await act(async () => openComparison(defaultWorkspaceStores, CWD, 'refs/heads/left', 'refs/heads/right', 'merge-base'));
     await until(() => document.body.textContent?.includes('no common ancestor') === true);
     fail = false;
     await clickOn(buttonWithText('Try again'));
@@ -213,7 +214,7 @@ test('a failed reading says why and tries again on request', async () => {
 });
 
 test('opening a file on a side reads the commit and never the working copy', async () => {
-    await act(async () => openComparison(CWD, 'refs/heads/left', 'refs/heads/right', 'merge-base'));
+    await act(async () => openComparison(defaultWorkspaceStores, CWD, 'refs/heads/left', 'refs/heads/right', 'merge-base'));
     await until(() => buttonWithText('Open on right') !== null);
     await clickOn(buttonWithText('Open on right'));
     await until(() => document.body.textContent?.includes('Read only. right at commit') === true);
@@ -224,7 +225,7 @@ test('opening a file on a side reads the commit and never the working copy', asy
 });
 
 test('the common ancestor is its own side to open when the diff starts from it', async () => {
-    await act(async () => openComparison(CWD, 'refs/heads/left', 'refs/heads/right', 'merge-base'));
+    await act(async () => openComparison(defaultWorkspaceStores, CWD, 'refs/heads/left', 'refs/heads/right', 'merge-base'));
     await until(() => buttonWithText('Open on common ancestor') !== null);
     await clickOn(buttonWithText('Open on common ancestor'));
     await until(() => machine.requests('git.blob').some(({ commit }) => commit === BASE) && document.body.textContent?.includes('Read only.') === true);
@@ -232,7 +233,7 @@ test('the common ancestor is its own side to open when the diff starts from it',
 
 test('a snapshot says why an entry has no text', async () => {
     machine.answer('git.blob', ({ commit, path }) => ({ commit, path, omitted: 'gitlink' as const }));
-    await act(async () => openSnapshot(CWD, RIGHT, 'right', 'vendor'));
+    await act(async () => openSnapshot(defaultWorkspaceStores, CWD, RIGHT, 'right', 'vendor'));
     await until(() => document.body.textContent?.includes('This is a submodule') === true);
     expect(writes()).toEqual([]);
 });
