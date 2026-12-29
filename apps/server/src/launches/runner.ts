@@ -251,13 +251,15 @@ export class LaunchRunner {
     startIn(resolved: ResolvedLaunch, worktree: string): Promise<WorktreeRun> {
         return this.queueStart(resolved.projectId, async () => {
             this.requireOpen(resolved.projectId);
+            // First, since nobody can tell where the folder of a run is while the environment is not ready.
+            const network = await this.networkOf(resolved.projectId);
             await this.checkCwd(resolved.folder, resolved.cwd);
 
             if (this.liveRun(resolved.projectId, resolved.launch.id) !== undefined) {
                 return { outcome: 'running' };
             }
 
-            const run = await this.spawn(await this.inPlace({ ...resolved, worktree }), await this.networkOf(resolved.projectId));
+            const run = await this.spawn(await this.inPlace({ ...resolved, worktree }), network);
 
             return { outcome: 'started', ended: run.exited.then(() => statusOf(run)) };
         });

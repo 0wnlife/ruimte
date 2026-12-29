@@ -892,6 +892,8 @@ describe('a project whose work runs in an environment', () => {
         });
         const [resolved] = await storeOfTwo.resolveAll('p1');
         await expect(runner.startIn(resolved!, folder)).rejects.toMatchObject({ code: 'environment-not-ready' });
+        // A folder nobody can look up now is no reason of its own, or the task would count as failed.
+        await expect(runner.startIn({ ...resolved!, cwd: join(root, 'elsewhere') }, folder)).rejects.toMatchObject({ code: 'environment-not-ready' });
         expect(adapter.spawned).toHaveLength(0);
     });
 

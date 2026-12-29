@@ -1,6 +1,6 @@
 import { join } from 'node:path';
 import { checkCwd } from '../agent-calls/project-paths.ts';
-import type { PlaceKey } from '../disk/place-key.ts';
+import { projectKey, type PlaceKey } from '../disk/place-key.ts';
 import type { Environments } from '../environments/environments.ts';
 import { errorText } from '../error-text.ts';
 import { machineService, pathInRepo } from '../git/machine.ts';
@@ -15,7 +15,7 @@ import { probeFrom } from '../launches/probe.ts';
 import { LaunchRunner, realClock } from '../launches/runner.ts';
 import { managerSessions } from '../launches/sessions.ts';
 import { spellingAt } from '../launches/spelling.ts';
-import { LaunchStore } from '../launches/store.ts';
+import { LaunchError, LaunchStore } from '../launches/store.ts';
 import { foregroundGroup } from '../processes/foreground.ts';
 import type { ProjectStore } from '../projects/project-store.ts';
 import { SecretStore } from '../secrets/secret-store.ts';
@@ -102,23 +102,32 @@ export function wireLaunches({ home, stores, agents, work, projects, environment
         resolveEnv: (projectId, launchId, env) => secretStore.resolveEnv(projectId, launchId, env),
         worktreePort: (projectId, worktree) => later.git().ports.portFor(projectId, worktree)
     });
-    // A project bound to nothing again runs on the machine, which no environment that got ready says.
-    const placeMoved = (key: PlaceKey): void => {
-        runner.placeMoved(key).catch((e: unknown) => console.error('Starting the launches of an opened project failed:', errorText(e)));
-    };
-    environments.ready.onReadyChange((key, ready) => {
-        if (ready) {
-            placeMoved(key);
-        }
-    });
-    environments.work.onMove(placeMoved);
     const agentHost = agentLaunches(store, runner, (sessionId) => sessions.get(sessionId)?.plainText() ?? Promise.resolve(null), approvals);
     // A chat closed for good (`chats.kill`) leaves no exit to observe, and a card it stood under must not wait on it.
     stores.lifecycle.on('closed', (nodeId) => approvals.forget(nodeId));
-    const worktreesOf = (folder: string) =>
-        later
-            .git()
-            .worktrees.list(folder)
+    /* Git about a project, whose environment has to be ready for it. One that stopped while git was asked is why that failed. */
+    const whileReady = async <Answer>(projectId: string, ask: () => Promise<Answer>): Promise<Answer> => {
+        const refuseUnready = async (): Promise<void> => {
+            // Asked first, since it makes an environment ready that nobody knows to be.
+            const around = await environments.surroundingsOf(projectId);
+            const place = around.kind === 'not-ready' ? around : await environments.work.of(projectId);
+
+            if (place.kind === 'not-ready') {
+                throw new LaunchError('environment-not-ready', place.reason);
+            }
+        };
+
+        await refuseUnready();
+
+        try {
+            return await ask();
+        } catch (e) {
+            await refuseUnready();
+            throw e;
+        }
+    };
+    const worktreesOf = (projectId: string, folder: string) =>
+        whileReady(projectId, () => later.git().worktrees.list(folder))
             .then((list) => list.filter((worktree) => worktree.missing !== true))
             .catch((e: unknown) => {
                 if (e instanceof GitError && e.code === 'not-a-repo') {
@@ -127,6 +136,7 @@ export function wireLaunches({ home, stores, agents, work, projects, environment
 
                 throw e;
             });
+    const pathInProject = (projectId: string, folder: string): Promise<string> => whileReady(projectId, () => pathInRepo(folder));
     const worktreeTests = new WorktreeTestStore({
         path: join(home, 'worktree-tests.json'),
         files: machineService(gitWorktreeFiles(agents.checkpoints)),
@@ -158,8 +168,8 @@ export function wireLaunches({ home, stores, agents, work, projects, environment
         projectOf: (chatId) => projects.index.locate(chatId)?.projectId ?? null,
         isPeerChat: (chatId) => agents.untrusted.node(chatId),
         folderOf: (projectId) => projects.index.folderOf(projectId),
-        worktreesOf: async (folder) => (await worktreesOf(folder)).map((worktree) => worktree.path),
-        pathInRepo,
+        worktreesOf: async (projectId, folder) => (await worktreesOf(projectId, folder)).map((worktree) => worktree.path),
+        pathInRepo: pathInProject,
         ofKind: (kind) => stores.outbox.ofKind(kind),
         enqueue: (projectId, chatId, entryWork) => agents.outboxLink.enqueue(projectId, chatId, entryWork),
         wake: (chatId) => agents.outboxLink.worker.wake(chatId)
@@ -183,13 +193,26 @@ export function wireLaunches({ home, stores, agents, work, projects, environment
         isPeerChat: (chatId) => agents.untrusted.node(chatId),
         folderOf: (projectId) => projects.index.folderOf(projectId),
         worktreesOf,
-        pathInRepo,
+        pathInRepo: pathInProject,
         sendFirstPrompt: (chatId) => agents.chatManager.sendFirstPrompt(chatId),
         owes: (chatId) => stores.outbox.owes('run-before-start', chatId),
         enqueue: (projectId, chatId, entryWork) => agents.outboxLink.enqueue(projectId, chatId, entryWork)
     });
     agents.outboxLink.worker.handle('run-before-start', (entry) => beforeStart.handle(entry));
     stores.lifecycle.on('closed', (nodeId) => beforeStart.ended(nodeId));
+
+    // A project bound to nothing again runs on the machine, which no environment that got ready says.
+    const placeMoved = (key: PlaceKey): void => {
+        runner.placeMoved(key).catch((e: unknown) => console.error('Starting the launches of an opened project failed:', errorText(e)));
+        beforeStart.readyAgain();
+        afterSettle.readyAgain((projectId) => projectKey(projectId) === key);
+    };
+    environments.ready.onReadyChange((key, ready) => {
+        if (ready) {
+            placeMoved(key);
+        }
+    });
+    environments.work.onMove(placeMoved);
 
     const namedPorts = async (projectId: string) => {
         // A project that is gone names no port, and the ones that run still count.

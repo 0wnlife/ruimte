@@ -9,7 +9,7 @@ import { errorText } from '../error-text.ts';
 import type { TestLaunch, WorktreeFiles, WorktreeTestStore } from '../git/worktree-tests.ts';
 import type { OutboxWork, RunAfterSettleEntry } from '../outbox/outbox.ts';
 import type { LaunchRunner, WorktreeRun } from './runner.ts';
-import { LaunchError, type LaunchStore, type ResolvedLaunch } from './store.ts';
+import { LaunchError, waitsForEnvironment, type LaunchStore, type ResolvedLaunch } from './store.ts';
 import { loadStoredChat } from './stored-chat.ts';
 import { WorktreeChoicesSchema, WorktreeChoiceStore } from './worktree-choices.ts';
 
@@ -68,10 +68,13 @@ export interface AfterSettleDeps {
     /* Whether another machine gave this chat its task, which never starts a command of this machine's project on its own. */
     isPeerChat(chatId: string): boolean;
     folderOf(projectId: string): string | null;
-    /* The worktrees of the repository the folder is in, without the main checkout and without one that is gone. */
-    worktreesOf(folder: string): Promise<string[]>;
+    /*
+     * The worktrees of the repository the folder is in, without the main checkout and without one that is gone. Refused with
+     * `environment-not-ready` while the environment of the project is not ready, which says nothing about them.
+     */
+    worktreesOf(projectId: string, folder: string): Promise<string[]>;
     /* The project folder within its repository, which is the same in each of its worktrees. */
-    pathInRepo(folder: string): Promise<string>;
+    pathInRepo(projectId: string, folder: string): Promise<string>;
     ofKind(kind: 'run-after-settle'): readonly RunAfterSettleEntry[];
     enqueue(projectId: string, target: string, work: OutboxWork): Promise<void>;
     /* Has the outbox look again at what waits for this chat. */
@@ -108,6 +111,8 @@ export class AfterSettleLaunches {
     private readonly owing = new Set<string>();
     // Settled turns of chats outside any worktree, so the events after one ask git nothing again.
     private readonly outside = new Set<string>();
+    // Chats that settled while nobody could tell their worktree, looked at once the environment is ready (`readyAgain`).
+    private readonly unjudged = new Set<string>();
 
     constructor(deps: AfterSettleDeps) {
         this.deps = deps;
@@ -122,7 +127,7 @@ export class AfterSettleLaunches {
         if (event.payload.event.type === 'delta' || this.deps.chats.isLoading(chatId)) {
             return;
         }
-        void this.consider(chatId).catch((e: unknown) => console.error(`Owing the launch after ${chatId} settled failed:`, errorText(e)));
+        this.owe(chatId);
     }
 
     async handle(entry: RunAfterSettleEntry): Promise<OutboxOutcome> {
@@ -138,7 +143,15 @@ export class AfterSettleLaunches {
             return;
         }
         const folder = this.deps.folderOf(entry.projectId);
-        const worktrees = folder === null ? [] : await this.deps.worktreesOf(folder);
+        let worktrees: string[];
+        try {
+            worktrees = folder === null ? [] : await this.deps.worktreesOf(entry.projectId, folder);
+        } catch (e) {
+            if (waitsForEnvironment(e)) {
+                return 'wait';
+            }
+            throw e;
+        }
         if (folder === null || !worktrees.includes(worktree)) {
             return;
         }
@@ -155,7 +168,7 @@ export class AfterSettleLaunches {
         let launch: TestLaunch;
         let tested: WorktreeFiles | null;
         try {
-            resolved = await this.deps.launches.inWorktree(entry.projectId, launchId, join(worktree, await this.deps.pathInRepo(folder)));
+            resolved = await this.deps.launches.inWorktree(entry.projectId, launchId, join(worktree, await this.deps.pathInRepo(entry.projectId, folder)));
             launch = { projectId: entry.projectId, launchId, name: resolved.launch.name };
             if (!resolved.approved) {
                 tests.held(worktree, launch);
@@ -168,8 +181,8 @@ export class AfterSettleLaunches {
             tested = await tests.filesOf(worktree);
             run = await this.deps.runner.startIn(resolved, worktree);
         } catch (e) {
-            // The project or the machine is closing, and the entry runs once that is open again.
-            if (e instanceof LaunchError && e.code === 'launch-closed') {
+            // The project or the machine is closing, or the environment stopped, and the entry runs once that is there again.
+            if (waitsForEnvironment(e) || (e instanceof LaunchError && e.code === 'launch-closed')) {
                 store.unmarkHandled(chatId);
                 return 'wait';
             }
@@ -197,6 +210,26 @@ export class AfterSettleLaunches {
             .catch((e: unknown) => console.error(`Noting how ${name} ended in ${chatId} failed:`, errorText(e)));
     }
 
+    /* The work of these projects can run again: what waited for their environment looks again. */
+    readyAgain(moved: (projectId: string) => boolean): void {
+        for (const entry of this.deps.ofKind('run-after-settle')) {
+            if (moved(entry.projectId)) {
+                this.deps.wake(entry.target);
+            }
+        }
+        for (const chatId of [...this.unjudged]) {
+            const projectId = this.deps.projectOf(chatId);
+            if (projectId === null || moved(projectId)) {
+                this.owe(chatId);
+            }
+        }
+    }
+
+    private owe(chatId: string): void {
+        this.unjudged.delete(chatId);
+        void this.consider(chatId).catch((e: unknown) => console.error(`Owing the launch after ${chatId} settled failed:`, errorText(e)));
+    }
+
     private async consider(chatId: string): Promise<void> {
         // Most projects chose no task, so that is asked first; asking whether a peer gave the chat its task reads the disk.
         const projectId = this.deps.projectOf(chatId);
@@ -220,6 +253,11 @@ export class AfterSettleLaunches {
                 return;
             }
             await this.deps.enqueue(projectId, chatId, { kind: 'run-after-settle', payload: { turnId: turn.id, launchId: choice.launchId, worktree } });
+        } catch (e) {
+            if (!waitsForEnvironment(e)) {
+                throw e;
+            }
+            this.unjudged.add(chatId);
         } finally {
             this.owing.delete(key);
         }
@@ -250,7 +288,7 @@ export class AfterSettleLaunches {
         if (folder === null || cwd === undefined) {
             return null;
         }
-        const worktrees = await this.deps.worktreesOf(folder);
+        const worktrees = await this.deps.worktreesOf(projectId, folder);
         return worktrees.find((path) => isWithin(path, cwd)) ?? null;
     }
 }

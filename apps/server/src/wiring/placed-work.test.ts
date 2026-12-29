@@ -1,9 +1,12 @@
-import { afterEach, beforeEach, expect, spyOn, test } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test';
 import { ManualClock } from '@adecore/agents/testing';
 import type { LaunchConfigEntry, ProjectContent, Routine } from '@ruimte/contracts';
 import { projectKey } from '../disk/place-key.ts';
+import { MACHINE_NETWORK } from '../environments/preparer.ts';
+import type { RunAfterSettleEntry } from '../outbox/outbox.ts';
 import type { ProjectStore } from '../projects/project-store.ts';
 import { FakeProjectFs } from '../testing/fake-project-fs.ts';
+import { turnOver } from '../testing/settle.ts';
 import { bootTestDaemon, releasedProject, stopAll, type TestDaemon } from '../testing/test-daemon.ts';
 
 const CONTENT = {
@@ -117,4 +120,75 @@ test('runs the command of a routine where its project runs, one that a person ma
 
     expect(await routines.runNow(projectId, 'nightly')).toMatchObject({ outcome: 'started' });
     expect(await ran.promise).toEqual(['sh', '-lc', 'bun run test']);
+
+    // Its output is still written down, which the folder of the test has to outlive.
+    while ((await routines.get(projectId, 'nightly')).routine.runs.some((run) => run.state === 'running')) {
+        await turnOver();
+    }
+});
+
+describe('the task after a worktree chat', () => {
+    const NOT_READY = { kind: 'not-ready', reason: 'Box is not ready' } as const;
+    const READY = { kind: 'inside', network: 'net:[42]', home: '/home/dev' } as const;
+
+    /* The entry of a chat that settled in a worktree, for the task the project chose. */
+    async function owed(): Promise<RunAfterSettleEntry> {
+        await daemon.bundles.work.afterSettleStore.choose(projectId, 'serve');
+
+        return {
+            id: 'entry-0',
+            projectId,
+            target: 'chat-1',
+            kind: 'run-after-settle',
+            payload: { turnId: 'turn-1', launchId: 'serve', worktree: '/worktrees/shop' }
+        } as unknown as RunAfterSettleEntry;
+    }
+
+    test('waits while the environment is not ready or its files cannot be reached, and asks no git', async () => {
+        const { environments } = daemon.bundles.environments;
+        const { afterSettle } = daemon.bundles.launches;
+        const list = spyOn(daemon.bundles.git.worktrees, 'list').mockResolvedValue([]);
+        const surroundings = spyOn(environments, 'surroundingsOf').mockResolvedValue(NOT_READY);
+        const files = spyOn(environments.work, 'of').mockResolvedValue(NOT_READY);
+        const entry = await owed();
+
+        expect(await afterSettle.handle(entry)).toBe('wait');
+        surroundings.mockResolvedValue(READY);
+        expect(await afterSettle.handle(entry)).toBe('wait');
+        expect(list).not.toHaveBeenCalled();
+
+        files.mockResolvedValue({ kind: 'ready', fs: new FakeProjectFs() });
+        // No worktree of the project any more, so there is nothing left to run.
+        expect(await afterSettle.handle(entry)).toBeUndefined();
+        expect(list).toHaveBeenCalledTimes(1);
+    });
+
+    test('waits when the environment stops while git is asked, and a git that failed by itself is no wait', async () => {
+        const { environments } = daemon.bundles.environments;
+        const { afterSettle } = daemon.bundles.launches;
+        const surroundings = spyOn(environments, 'surroundingsOf').mockResolvedValue({ kind: 'machine', network: MACHINE_NETWORK });
+        const list = spyOn(daemon.bundles.git.worktrees, 'list').mockImplementation(async () => {
+            surroundings.mockResolvedValue(NOT_READY);
+            throw new Error('the way inside broke');
+        });
+        const entry = await owed();
+
+        expect(await afterSettle.handle(entry)).toBe('wait');
+
+        surroundings.mockResolvedValue({ kind: 'machine', network: MACHINE_NETWORK });
+        list.mockRejectedValue(new Error('git was killed'));
+        await expect(afterSettle.handle(entry)).rejects.toThrow('git was killed');
+    });
+
+    test('looks again once the project can run its work, as the task before a chat does', () => {
+        const { environments } = daemon.bundles.environments;
+        const { afterSettle, beforeStart } = daemon.bundles.launches;
+        const after = spyOn(afterSettle, 'readyAgain');
+        const before = spyOn(beforeStart, 'readyAgain');
+        environments.ready.set(projectKey('other'), true);
+        environments.work.moved(projectKey(projectId));
+
+        expect(before).toHaveBeenCalledTimes(2);
+        expect(after.mock.calls.map(([moved]) => moved(projectId))).toEqual([false, true]);
+    });
 });

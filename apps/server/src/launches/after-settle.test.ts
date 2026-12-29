@@ -501,3 +501,68 @@ describe('running it', () => {
         expect(store.handledTurn('chat-1')).toBeNull();
     });
 });
+
+describe('a project whose environment is not ready', () => {
+    const entry = {
+        id: 'entry-0',
+        projectId: 'p1',
+        target: 'chat-1',
+        kind: 'run-after-settle',
+        payload: { turnId: 'turn-1', launchId: 'run-tests', worktree: WORKTREE }
+    } as unknown as RunAfterSettleEntry;
+    const notReady = (): never => {
+        throw new LaunchError('environment-not-ready', 'Start it first.');
+    };
+    let ready: boolean;
+
+    beforeEach(async () => {
+        ready = false;
+        settle = new AfterSettleLaunches({ ...deps(), worktreesOf: async () => (ready ? worktrees : notReady()) });
+        await choose('run-tests');
+        chats.set('chat-1', chat());
+    });
+
+    test('keeps the run it owes until the environment is ready', async () => {
+        entries.push(entry as OutboxEntry);
+
+        expect(await settle.handle(entry)).toBe('wait');
+        expect(started).toEqual([]);
+        expect(store.handledTurn('chat-1')).toBeNull();
+
+        settle.readyAgain((projectId) => projectId === 'p2');
+        expect(woken).toEqual([]);
+        settle.readyAgain((projectId) => projectId === 'p1');
+        expect(woken).toEqual(['chat-1']);
+
+        ready = true;
+        expect(await settle.handle(entry)).toBeUndefined();
+        expect(started).toHaveLength(1);
+    });
+
+    test('keeps it too when the environment stops right before the start, and says nothing failed', async () => {
+        const reached = deps();
+        settle = new AfterSettleLaunches({ ...reached, runner: { ...reached.runner, startIn: async () => notReady() } });
+
+        expect(await settle.handle(entry)).toBe('wait');
+        expect(store.handledTurn('chat-1')).toBeNull();
+        expect(notes).toEqual([]);
+    });
+
+    test('owes the run of a chat that settled meanwhile once it is ready', async () => {
+        const failures = spyOn(console, 'error').mockImplementation(() => undefined);
+        tell('chat-1');
+        await flush();
+        expect(entries).toEqual([]);
+
+        ready = true;
+        settle.readyAgain((projectId) => projectId === 'p2');
+        await flush();
+        expect(entries).toEqual([]);
+        settle.readyAgain((projectId) => projectId === 'p1');
+        await flush();
+
+        expect(entries).toMatchObject([{ target: 'chat-1', payload: { turnId: 'turn-1', worktree: WORKTREE } }]);
+        expect(failures).not.toHaveBeenCalled();
+        failures.mockRestore();
+    });
+});

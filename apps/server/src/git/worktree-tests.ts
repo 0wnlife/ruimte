@@ -1,6 +1,7 @@
 import { existsSync } from 'node:fs';
 import type { Worktree, WorktreeSize, WorktreeTests } from '@ruimte/contracts';
 import { z } from 'zod';
+import { readInsideOnly } from '../disk/inside-path.ts';
 import { errorText } from '../error-text.ts';
 import { JsonFileStore } from '../json-file-store.ts';
 import type { CheckpointService } from './checkpoints.ts';
@@ -260,9 +261,10 @@ export class WorktreeTestStore {
     private write(path: string, record: WorktreeRecord): void {
         this.records.set(path, record);
 
-        // Git or a person may have removed a worktree without this daemon.
+        // Git or a person may have removed a worktree without this daemon. The disk here says nothing about one that exists only
+        // inside an environment; its record goes when it is removed (`forget`) or made again at its path (`describe`).
         for (const known of [...this.records.keys()]) {
-            if (known !== path && !existsSync(known)) {
+            if (known !== path && readInsideOnly(known) === null && !existsSync(known)) {
                 this.records.delete(known);
             }
         }

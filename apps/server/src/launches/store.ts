@@ -71,6 +71,11 @@ type LaunchErrorCode =
 
 export class LaunchError extends CodedError<LaunchErrorCode> {}
 
+/* Whether this only says that the environment of the project is not ready, so the same question may have an answer later. */
+export function waitsForEnvironment(e: unknown): boolean {
+    return e instanceof LaunchError && e.code === 'environment-not-ready';
+}
+
 /* What the store needs of the projects: where a project lives on this machine. */
 interface LaunchProjects {
     /* The folder of a project this machine knows, open or not; null for one it does not. */

@@ -7,6 +7,7 @@ A launch of a project bound to an environment runs inside as its terminals do, a
 - Its service is asked for from inside (`probe.ts`, `WorkPlaces.reachOf`). Without the file guest nobody can ask, so it stays `starting`.
 - A port is taken only by a launch on the same network (`Run.network`), since each isolated environment has a loopback of its own.
 - A start while the environment is not ready fails with the reason, before anything it would replace is stopped. The launches that start with an opened project wait until it is ready, or until the project is bound to nothing again, and start then (`placeMoved`). Ruimte never starts an environment for them.
+- The task before a worktree chat and the one after it wait too, since nobody can tell the worktrees of a project whose environment is not ready (`readyAgain` in `before-start.ts` and `after-settle.ts`). A chat that already waits for its worktree stays held, with the reason in a note, until the environment is ready, a person chooses another task or the chat closes. A chat that opens meanwhile is not held and gets a note, since its worktree may not be new. A chat that settles meanwhile is looked at again once the environment is ready; after a restart only at its next settled turn.
 - A path that an imported launch names goes by its path inside, and one under the home folder by the home folder there (`spelling.ts`). While nobody can tell, only the launches that need one are offered as unsupported.
 
 ## Product rules
