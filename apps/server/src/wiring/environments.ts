@@ -1,8 +1,11 @@
+import { rmSync } from 'node:fs';
 import { connect } from 'node:net';
 import { join } from 'node:path';
 import type { AgentKind } from '@ruimte/contracts';
+import { homeFolder } from '@ruimte/service/home';
 import { Environments } from '../environments/environments.ts';
 import type { EnvironmentAgents, EnvironmentProviders } from '../environments/provider.ts';
+import { guardRepositories } from '../git/repository-guard.ts';
 import type { ChatPlaces } from '../providers/chat-places.ts';
 import { withRuimteMcp } from '../ruimte-mcp.ts';
 import type { DaemonBundles } from './bundles.ts';
@@ -24,7 +27,7 @@ export function wireEnvironments(
     home: string,
     providers: EnvironmentProviders,
     seams: Pick<DaemonSeams, 'chatSpawn' | 'env'>,
-    later: Later<Pick<DaemonBundles, 'projects'>>
+    later: Later<Pick<DaemonBundles, 'projects' | 'git'>>
 ): EnvironmentsBundle {
     const environments = new Environments({
         path: join(home, 'environments.json'),
@@ -40,6 +43,23 @@ export function wireEnvironments(
     });
 
     environments.attach(providers);
+    const scratch = join(home, 'git-runs');
+
+    // What a daemon that was killed left of its runs.
+    rmSync(scratch, { recursive: true, force: true });
+    // From the first git on: a project bound before a restart has its repository read long before a client asks.
+    environments.onDispose(
+        guardRepositories({
+            any: () => environments.hasBound(),
+            holds: (path) => whileWiring(() => environments.canWrite(path), true),
+            worktreeFolders: () => {
+                const own = homeFolder(home, 'worktrees');
+
+                return whileWiring(() => [own, later.git().worktrees.checkoutFolder()], [own]);
+            },
+            scratch
+        })
+    );
 
     return {
         environments,
@@ -51,6 +71,15 @@ export function wireEnvironments(
             inDaemon: (launch) => environments.inDaemon(withRuimteMcp(launch))
         }
     };
+}
+
+/* What a bundle says once it is wired, and `before` until then. */
+function whileWiring<Value>(read: () => Value, before: Value): Value {
+    try {
+        return read();
+    } catch {
+        return before;
+    }
 }
 
 /*

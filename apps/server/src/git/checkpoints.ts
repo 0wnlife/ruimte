@@ -10,7 +10,7 @@ import { isDirectory } from '../disk/is-directory.ts';
 import type { MachineHome } from '../disk/machine-home.ts';
 import { addAll } from './add-all.ts';
 import { diffTrees } from './diff.ts';
-import { git, GitError, gitOrThrow, leavingOut, repositoryRoot, runGit, toplevel, verifyRev } from './run.ts';
+import { git, GitError, gitOrThrow, leavingOut, refuseRepositoryCommands, repositoryRoot, runGit, toplevel, verifyRev } from './run.ts';
 
 export interface CheckpointService {
     take(cwd: string): Promise<string | null>;
@@ -204,6 +204,7 @@ export class Checkpoints implements CheckpointService {
      */
     async restore(cwd: string, tree: string): Promise<void> {
         const top = await toplevel(cwd);
+        await refuseRepositoryCommands(top, [['read-tree'], ['restore'], ['reset']]);
         await gitOrThrow(['read-tree', '-u', '--reset', tree], top);
 
         if (await isSparse(top)) {

@@ -26,6 +26,7 @@ import { withoutChatId } from '../environments/start-owner.ts';
 import type { Checkpoints } from '../git/checkpoints.ts';
 import { fileChange } from '../git/diff.ts';
 import { readLog } from '../git/log.ts';
+import { isWrittenInside } from '../git/repository-guard.ts';
 import { worktreePlaceOf } from '../git/worktree-place.ts';
 import { NodeLifecycle } from '../node-lifecycle.ts';
 import { OutboxStore } from '../outbox/outbox.ts';
@@ -221,7 +222,7 @@ export async function wireAgents({
 
         return folder === null || folder === scratchFolderOf(config.home) || untrusted.node(nodeId) ? undefined : defaultClaudeMemoryFolder(folder, seams.env);
     };
-    const oneShot = new OneShotPlace(config.home, untrusted);
+    const oneShot = new OneShotPlace(config.home, async (folder) => untrusted.inFolder(folder) || (await isWrittenInside(folder)));
     const textModels = new ShortTextModels({
         choice: () => identity.textModel,
         registry: providers.providers,

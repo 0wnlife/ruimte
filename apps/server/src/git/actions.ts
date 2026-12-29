@@ -2,7 +2,18 @@ import type { GitActionPayload, GitActionPhase, GitActionResult } from '@ruimte/
 import { conflictedFiles, conflictSummary } from './conflict.ts';
 import { readMergeHooks } from './merge-hooks.ts';
 import { localBranch } from './refs.ts';
-import { LEAVE_NOTHING_OUT, git, leavingOut, streamCommand, toplevel, verifyRev, GitError, type GitErrorCode, type LeftOut } from './run.ts';
+import {
+    LEAVE_NOTHING_OUT,
+    git,
+    leavingOut,
+    streamCommand,
+    refuseRepositoryCommands,
+    toplevel,
+    verifyRev,
+    GitError,
+    type GitErrorCode,
+    type LeftOut
+} from './run.ts';
 import { stashStamp } from './stage.ts';
 
 // A push over a slow link is allowed to take this long before the daemon gives up on it, a pre-push hook included.
@@ -116,6 +127,7 @@ export class GitActions {
 
     private async perform(payload: GitActionPayload, sink: ProgressSink, job: Job): Promise<GitActionResult> {
         const top = await toplevel(payload.cwd);
+        await refuseRepositoryCommands(top, commandsOf(payload));
         const output: string[] = [];
         // Set when the network timeout ended the job, so the failure says time ran out and not that a person canceled.
         let timedOut = false;
@@ -358,6 +370,40 @@ export class GitActions {
     }
 }
 
+/* The git commands an action runs that a hook or a setting of the repository has a say in. */
+function commandsOf(payload: GitActionPayload): string[][] {
+    const commit = [...(payload.stageAll === true ? [['add']] : []), ['commit']];
+
+    switch (payload.kind) {
+        case 'fetch':
+        case 'merge':
+        case 'rebase':
+        case 'pull':
+            return [[payload.kind]];
+        case 'push':
+        case 'publish':
+        case 'force-push':
+            return [['push']];
+        case 'sync':
+            return [['pull'], ['push']];
+        case 'checkout':
+            return [...(payload.stash === true ? [['stash', 'push']] : []), ['checkout']];
+        case 'create-branch':
+            return [['checkout']];
+        case 'rename-branch':
+            return [['branch', '--move']];
+        case 'delete-branch':
+            return [['branch', '--delete']];
+        case 'stash':
+        case 'stash-pop':
+            return [['stash', payload.kind === 'stash' ? 'push' : 'pop']];
+        case 'commit':
+            return commit;
+        case 'commit-push':
+            return [...commit, ['push']];
+    }
+}
+
 /* A field the kind cannot do without; a client that leaves it out is asking for a failure, not a git. */
 function required(value: string | undefined, what: string): string {
     if (value === undefined || value === '') {
@@ -373,7 +419,7 @@ function required(value: string | undefined, what: string): string {
 function operand(value: string | undefined, what: string): string {
     const text = required(value, what);
     if (text.startsWith('-')) {
-        throw new GitError('git-failed', `A branch or ref never starts with a dash: ${text}`);
+        throw new GitError('git-failed', `A branch, ref or remote never starts with a dash: ${text}`);
     }
     return text;
 }
@@ -411,7 +457,10 @@ async function publishRemote(top: string, branch: string, upstream: string | nul
         }
     }
 
-    return chosen ?? (tracked === '.' ? null : tracked) ?? (await defaultRemote(top));
+    const remote = chosen ?? (tracked === '.' ? null : tracked) ?? (await defaultRemote(top));
+
+    // It comes out of the repository's configuration, and git reads an option anywhere on its line.
+    return remote === null ? null : operand(remote, 'a remote to publish to');
 }
 
 async function defaultRemote(top: string): Promise<string> {

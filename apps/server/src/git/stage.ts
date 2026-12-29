@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import type { GitDiscardResult } from '@ruimte/contracts';
 import { conflictedFiles } from './conflict.ts';
 import { stagedRenames } from './diff.ts';
-import { git, GitError, gitOrThrow, toplevel, verifyRev } from './run.ts';
+import { git, GitError, gitOrThrow, refuseRepositoryCommands, toplevel, verifyRev } from './run.ts';
 
 // Paths come from a status of ours, so they mean themselves and never a glob git would expand.
 function literal(paths: readonly string[]): string[] {
@@ -86,6 +86,7 @@ export async function discardPaths(cwd: string, paths: readonly string[]): Promi
     // A stash that says where it came from, so `git stash list` reads as a list of undos.
     const name = `ruimte-discard-${stashStamp()}`;
 
+    await refuseRepositoryCommands(top, [['restore'], ['stash', 'push']]);
     await refuseWithoutStash(top);
 
     const old = await oldPaths(top, paths);

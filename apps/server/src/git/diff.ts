@@ -18,6 +18,7 @@ import { bestEffort } from '../best-effort.ts';
 import { addAll } from './add-all.ts';
 import { GIT } from './bare-repository.ts';
 import { readCommit } from './log.ts';
+import { guardGit } from './repository-guard.ts';
 import { git, gitDirsOf, leavingOut, pinCommit, runGit, runGitBytes, toplevel, verifyRev, GitError, LEAVE_NOTHING_OUT, type LeftOut } from './run.ts';
 import { collectSinglePatch, collectTreePatches } from './tree-patches.ts';
 
@@ -213,25 +214,34 @@ async function readTreePatches(
     fileLimit: number,
     totalLimit: number
 ): Promise<Array<string | null> | null> {
+    const args = [
+        'diff',
+        ...PATCH_ARGS,
+        ...TREE_ARGS,
+        // Git config may change these prefixes, including making a content line look like a file header.
+        '--line-prefix=',
+        '--output-indicator-new=+',
+        '--output-indicator-old=-',
+        '--output-indicator-context= ',
+        from,
+        to,
+        '--',
+        ...files.map((file) => `:(literal)${file.path}`)
+    ];
+    const guarded = await guardGit(args, top);
+
+    if (guarded?.kind === 'answered') {
+        return null;
+    }
+
     try {
-        const child = Bun.spawn(
-            [
-                ...GIT,
-                'diff',
-                ...PATCH_ARGS,
-                ...TREE_ARGS,
-                // Git config may change these prefixes, including making a content line look like a file header.
-                '--line-prefix=',
-                '--output-indicator-new=+',
-                '--output-indicator-old=-',
-                '--output-indicator-context= ',
-                from,
-                to,
-                '--',
-                ...files.map((file) => `:(literal)${file.path}`)
-            ],
-            { cwd: top, stdin: 'ignore', stdout: 'pipe', stderr: 'ignore' }
-        );
+        const child = Bun.spawn(guarded === null ? [...GIT, ...args] : ['git', ...guarded.args], {
+            cwd: top,
+            env: guarded === null ? undefined : { ...process.env, ...guarded.env },
+            stdin: 'ignore',
+            stdout: 'pipe',
+            stderr: 'ignore'
+        });
         const collecting =
             files.length === 1
                 ? collectSinglePatch(child.stdout, Math.min(fileLimit, totalLimit)).then((patch) => [patch])
@@ -241,6 +251,8 @@ async function readTreePatches(
         return code === 0 ? patches : null;
     } catch {
         return null;
+    } finally {
+        await guarded?.done();
     }
 }
 

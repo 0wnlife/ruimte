@@ -1,8 +1,8 @@
 import { createHash } from 'node:crypto';
-import { constants } from 'node:fs';
-import { access, readFile, stat } from 'node:fs/promises';
+import { readFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import type { MergeHook, WorktreeMergeStrategy } from '@ruimte/contracts';
+import { configuredHooks, runnable } from './hook-files.ts';
 import { GitError, git, runGit } from './run.ts';
 
 /* The hooks a merge would run and a digest of what they are, which a confirm reads again to see that nothing changed. */
@@ -17,9 +17,9 @@ interface HookedCheckout {
     events: readonly string[];
 }
 
-const COMMIT = ['pre-commit', 'prepare-commit-msg', 'commit-msg', 'post-commit'];
+export const COMMIT_HOOKS = ['pre-commit', 'prepare-commit-msg', 'commit-msg', 'post-commit'];
 // Every command that moves a ref or writes the index fires these, a merge that git takes back included.
-const EVERY_WRITE = ['reference-transaction', 'post-index-change'];
+export const EVERY_WRITE = ['reference-transaction', 'post-index-change'];
 
 /*
  * The hook events of an agent's merge, per checkout, read off what git fires for each command `worktree-merge.ts`
@@ -27,79 +27,18 @@ const EVERY_WRITE = ['reference-transaction', 'post-index-change'];
  * worktree and a fast-forward of the target. A conflict taken back fires no event beyond these.
  */
 export function mergeHookEvents(strategy: WorktreeMergeStrategy, commitsWork: boolean): { worktree: string[]; target: string[] } {
-    const worktree = commitsWork ? [...COMMIT, ...EVERY_WRITE] : [];
+    const worktree = commitsWork ? [...COMMIT_HOOKS, ...EVERY_WRITE] : [];
 
     switch (strategy) {
         case 'merge':
             return { worktree, target: ['pre-merge-commit', 'prepare-commit-msg', 'commit-msg', 'post-merge', ...EVERY_WRITE] };
         case 'squash':
-            return { worktree, target: ['post-merge', ...COMMIT, ...EVERY_WRITE] };
+            return { worktree, target: ['post-merge', ...COMMIT_HOOKS, ...EVERY_WRITE] };
         case 'rebase':
             return {
                 worktree: [...new Set([...worktree, 'pre-rebase', 'post-checkout', 'prepare-commit-msg', 'post-commit', 'post-rewrite', ...EVERY_WRITE])],
                 target: ['post-merge', ...EVERY_WRITE]
             };
-    }
-}
-
-interface ConfiguredHook {
-    command?: string;
-    events: string[];
-    enabled: boolean;
-}
-
-const FALSE_WORDS = new Set(['false', 'no', 'off', '0']);
-
-/*
- * The hooks git's configuration names (`hook.<name>.command` with `hook.<name>.event`, Git 2.54 and later), from
- * `git config -z --get-regexp`. The last command wins, as git takes it, and a hook turned off with
- * `hook.<name>.enabled` runs nothing.
- */
-export function configuredHooks(output: string): Map<string, ConfiguredHook> {
-    const hooks = new Map<string, ConfiguredHook>();
-
-    for (const entry of output.split('\0')) {
-        const newline = entry.indexOf('\n');
-        const key = newline === -1 ? entry : entry.slice(0, newline);
-        const value = newline === -1 ? '' : entry.slice(newline + 1);
-        const dot = key.lastIndexOf('.');
-
-        if (!key.startsWith('hook.') || dot <= 'hook.'.length) {
-            continue;
-        }
-
-        const name = key.slice('hook.'.length, dot);
-        const variable = key.slice(dot + 1).toLowerCase();
-        const hook = hooks.get(name) ?? { events: [], enabled: true };
-
-        if (variable === 'command') {
-            hook.command = value;
-        } else if (variable === 'event') {
-            hook.events.push(value);
-        } else if (variable === 'enabled') {
-            hook.enabled = !FALSE_WORDS.has(value.trim().toLowerCase());
-        }
-
-        hooks.set(name, hook);
-    }
-
-    return hooks;
-}
-
-// Git for Windows runs a hook file without an executable bit, so there only being a file counts.
-async function runnable(path: string): Promise<boolean> {
-    try {
-        if (!(await stat(path)).isFile()) {
-            return false;
-        }
-
-        if (process.platform !== 'win32') {
-            await access(path, constants.X_OK);
-        }
-
-        return true;
-    } catch {
-        return false;
     }
 }
 
