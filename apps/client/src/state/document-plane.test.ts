@@ -101,13 +101,43 @@ describe('a main canvas over the grid', () => {
         }
     });
 
-    test('keeps a canvas on it in place, and opens any other view in the grid', () => {
+    test('answers whether a view stands on it, also for the one that has the focus', () => {
         state().showPlane('main-1', ['a', 'b']);
-        state().showInPlace('b');
+
+        expect([state().focusMember('b'), state().focusMember('b'), state().focusMember('c')]).toEqual([true, true, false]);
         expect(state()).toMatchObject({ plane: { id: 'main-1' }, activeViewId: 'b' });
 
-        state().showInPlace('c');
-        expect(state()).toMatchObject({ plane: null, activeViewId: 'c' });
+        state().leavePlane();
+        expect(state().focusMember('b')).toBe(false);
+    });
+
+    test('stays while a canvas that also stands in a cell is deleted and brought back', () => {
+        state().showPlane('main-1', ['a', 'b']);
+        state().trashView('a');
+        state().restoreView('a');
+
+        expect(state().plane?.id).toBe('main-1');
+        expect(viewIdsIn(state().layout!)).toEqual(['a']);
+    });
+
+    test('stays when a view deleted before it was opened comes back', () => {
+        state().setActiveView('c');
+        state().trashView('c');
+        state().setActiveView('a');
+        state().showPlane('main-1', ['a', 'b']);
+        state().restoreView('c');
+
+        expect(state().plane?.id).toBe('main-1');
+        expect(state().views.map((view) => view.id)).toContain('c');
+    });
+
+    test('stays while a tab under it goes on under another key', () => {
+        state().showLoose('file:old.md');
+        state().showPlane('main-1', ['a', 'b']);
+        state().replaceViewKey('file:old.md', 'file:new.md');
+
+        expect(state().plane?.id).toBe('main-1');
+        expect(viewIdsIn(state().layout!)).toContain('file:new.md');
     });
 
     test('remembers the locks of a canvas on it, beside the camera of its cell', () => {

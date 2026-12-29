@@ -1,6 +1,6 @@
 import type { MainCanvas, MainCanvasChange } from '@ruimte/contracts';
 import i18next from 'i18next';
-import { MainCanvasHistory, type HistoryMove, type MadeStep } from '@/main-canvas/history';
+import { MainCanvasHistory, type HistoryMove, type MadeStep, type StepChoice } from '@/main-canvas/history';
 import { stepOf } from '@/main-canvas/rules';
 import { mainCanvasesOf, saveMainCanvases, useMainCanvases } from '@/state/main-canvases';
 import { toastFailure, useToasts } from '@/state/toasts';
@@ -60,10 +60,10 @@ export class MainCanvasSaves {
         });
     }
 
-    /* Takes back or repeats a step, the newest one unless a toast names its own. Null when nothing was, which is said here too. */
-    move(way: HistoryMove, only?: MadeStep): Promise<MadeStep | null> {
+    /* Takes back or repeats a step. Null when nothing was, which is said here too. */
+    move(way: HistoryMove, choice: StepChoice): Promise<MadeStep | null> {
         return this.inTurn(async () => {
-            const taken = this.history.take(way, this.list(), only);
+            const taken = this.history.take(way, this.list(), choice);
             const failed = i18next.t(way === 'undo' ? 'canvas:mainCanvas.undoFailed' : 'canvas:mainCanvas.redoFailed');
 
             if (taken.kind === 'overtaken') {

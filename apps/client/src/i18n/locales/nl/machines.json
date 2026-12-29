@@ -149,6 +149,7 @@
                 "place": "Screenshot op het canvas zetten",
                 "noCanvas": "Open eerst een canvas.",
                 "placeUnsupported": "Screenshots van een apparaat op een andere machine kunnen niet in dit project.",
+                "projectLeft": "Er is intussen een ander project geopend, dus de screenshot is niet geplaatst.",
                 "failed": "Kon de screenshot niet maken",
                 "record": "Schermopname",
                 "start": "Opnemen",
