@@ -4,8 +4,24 @@ import { KILL_AFTER_MS, type OutputLimit, type OutputStream, type RunOptions, ty
 
 const PIPES_GRACE_MS = 2_000;
 
+function hasEnded(child: Bun.Subprocess): boolean {
+    return child.exitCode !== null || child.signalCode !== null;
+}
+
+/* A pid is not given out again while a group still carries it, so after its process ended one that exists is somebody else's. */
+function processExists(pid: number): boolean {
+    try {
+        return process.kill(pid, 0);
+    } catch (error) {
+        return (error as NodeJS.ErrnoException).code === 'EPERM';
+    }
+}
+
 /* Ends a process started `detached` and whatever it started. Windows has no process groups, so there taskkill walks the tree. */
 function killGroup(child: Bun.Subprocess, signal: NodeJS.Signals): void {
+    if (hasEnded(child) && (process.platform === 'win32' || processExists(child.pid))) {
+        return;
+    }
     if (process.platform === 'win32') {
         void Bun.spawn(['taskkill', '/PID', String(child.pid), '/T', '/F'], { stdin: 'ignore', stdout: 'ignore', stderr: 'ignore', windowsHide: true }).exited;
 
@@ -37,6 +53,7 @@ export async function runOnHost(argv: readonly string[], options: RunOptions): P
     let truncated = false;
     let stopTimer = (): void => undefined;
     let stopping = false;
+    let settled = false;
     const stop = (): void => {
         if (stopping) {
             return;
@@ -82,6 +99,11 @@ export async function runOnHost(argv: readonly string[], options: RunOptions): P
         stopTimer = limitAwake(timeoutMs, () => fail(new ProjectFsError('timeout', `${program} did not end within ${timeoutMs} ms.`)));
     }
     signal?.addEventListener('abort', stop, { once: true });
+    options.onStart?.(() => {
+        if (!settled) {
+            killGroup(child, 'SIGTERM');
+        }
+    });
 
     try {
         const ended = Promise.all([child.exited, read(child.stdout, 'stdout', options.stdout), read(child.stderr, 'stderr', options.stderr)]);
@@ -93,6 +115,7 @@ export async function runOnHost(argv: readonly string[], options: RunOptions): P
 
         return { code, truncated };
     } finally {
+        settled = true;
         stopTimer();
         signal?.removeEventListener('abort', stop);
     }
