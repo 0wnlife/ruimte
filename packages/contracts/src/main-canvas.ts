@@ -1,6 +1,8 @@
 import { EmptySchema } from '@adecore/agent-contracts/protocol';
 import { z } from 'zod';
-import { isDesignPath, ProjectIdSchema, type ProjectNode } from './project.ts';
+import type { NodeRect } from './node-defaults.ts';
+import { contentRect } from './project-views.ts';
+import { isDesignPath, ProjectIdSchema, type ProjectCanvasView, type ProjectNode } from './project.ts';
 
 /* A canvas by itself does not need a main canvas, so one with fewer members does not exist. */
 export const MAIN_CANVAS_MIN_MEMBERS = 2;
@@ -89,6 +91,34 @@ export function isSameCanvas(one: MainCanvasGround, other: MainCanvasGround): bo
 /* The main canvas the nodes of this canvas stand on, as one of its canvases or on the main canvas itself; null for none. */
 export function mainCanvasUnder(mainCanvases: readonly MainCanvas[], canvas: MainCanvasGround): MainCanvas | null {
     return mainCanvases.find((mainCanvas) => canvasesOn(mainCanvas).some((other) => isSameCanvas(other, canvas))) ?? null;
+}
+
+/* The room around what a canvas holds, and the least size of its frame, which is what an empty canvas gets. */
+const FRAME_MARGIN = 48;
+const LEAST_FRAME = { w: 480, h: 320 };
+
+/*
+ * The frame of a canvas on a main canvas, in the canvas's own coordinates: around everything on it, so it grows with the
+ * canvas and nothing stores its size. Null stands for a canvas that cannot be read, which gets the least frame.
+ */
+export function canvasFrame(content: Pick<ProjectCanvasView, 'nodes' | 'texts' | 'lines'> | null): NodeRect {
+    const rect = content === null ? null : contentRect(content);
+
+    if (rect === null) {
+        return { x: 0, y: 0, ...LEAST_FRAME };
+    }
+
+    return {
+        x: rect.x - FRAME_MARGIN,
+        y: rect.y - FRAME_MARGIN,
+        w: Math.max(LEAST_FRAME.w, rect.w + FRAME_MARGIN * 2),
+        h: Math.max(LEAST_FRAME.h, rect.h + FRAME_MARGIN * 2)
+    };
+}
+
+/* A frame of a canvas where the canvas stands on the main canvas. */
+export function shiftedFrame(frame: NodeRect, by: { x: number; y: number }): NodeRect {
+    return { ...frame, x: frame.x + by.x, y: frame.y + by.y };
 }
 
 export const MAIN_CANVAS_REQUEST_SCHEMAS = {

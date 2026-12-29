@@ -1,5 +1,5 @@
 import { isInFloatingLayer, ContextMenu } from '@adecore/ui';
-import type { ProjectCanvasLine } from '@ruimte/contracts';
+import { canvasFrame, type ProjectCanvasLine } from '@ruimte/contracts';
 import type { NodeSide } from '@ruimte/contracts';
 import clsx from 'clsx';
 import {
@@ -47,7 +47,6 @@ import { nodeTakesWheel } from '@/canvas/wheel-owner';
 import { CanvasLayers, CanvasNodeLayers } from '@/extensions/ContributedSlots';
 import { SelectionBar } from '@/extensions/SlotSurfaces';
 import { pinScroll } from '@/layout/pin-scroll';
-import { frameOf } from '@/main-canvas/frames';
 import { contentOfEditor } from '@/main-canvas/members';
 import { showFileOnCanvas } from '@/project/on-canvas';
 import { cameraLocksOf, isNodeActive, maximizedNodeOf, useCanvas, useCanvasCamera, useCanvasStore, type CanvasState } from '@/state/canvas';
@@ -450,7 +449,7 @@ export function Canvas({ frame }: { frame?: ReactNode }) {
     };
 
     /* What stands on the main canvas itself has no frame to leave, and moves over the canvases there. */
-    const homeOfMove = (): Rect | null => (frame === undefined || frame === null ? null : frameOf(contentOfEditor(canvasStore.getState())));
+    const homeOfMove = (): Rect | null => (frame === undefined || frame === null ? null : canvasFrame(contentOfEditor(canvasStore.getState())));
 
     const startMove = (point: Point, e: ReactPointerEvent): void => {
         startGesture({ kind: 'move', start: point, applied: { x: 0, y: 0 }, moved: false, home: homeOfMove() }, e);

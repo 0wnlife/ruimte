@@ -1,6 +1,5 @@
-import { contentRect, isCanvasView, isGroundView, type MainCanvas, type MainCanvasMember } from '@ruimte/contracts';
+import { canvasFrame, contentRect, isCanvasView, isGroundView, shiftedFrame, type MainCanvas, type MainCanvasMember } from '@ruimte/contracts';
 import type { Rect } from '@/canvas-model/math';
-import { frameOf, shifted } from '@/main-canvas/frames';
 import type { CanvasRef } from '@/main-canvas/rules';
 import { loadedCanvas, type CanvasState } from '@/state/canvas';
 import { mainCanvasesOf, useMainCanvases } from '@/state/main-canvases';
@@ -40,7 +39,7 @@ export function contentOfCanvas({ projectId, viewId }: CanvasRef): CanvasContent
 
 /* The frame of a canvas on its main canvas. A canvas this window has no content of gets the least one. */
 export function frameOfMember(member: MainCanvasMember): Rect {
-    return shifted(frameOf(contentOfCanvas(member)), member);
+    return shiftedFrame(canvasFrame(contentOfCanvas(member)), member);
 }
 
 /* What stands on the main canvas itself, each by its own box: between two of them there may be room for a canvas. */
@@ -66,7 +65,10 @@ export function roomNow(): (mainCanvas: Pick<MainCanvas, 'members' | 'ground'>) 
     return ({ members, ground }) => {
         const own = ground === undefined ? null : (contents.get(canvasKeyOf(ground)) ?? null);
 
-        return [...members.map((member) => shifted(frameOf(contents.get(canvasKeyOf(member)) ?? null), member)), ...(own === null ? [] : boxesOf(own))];
+        return [
+            ...members.map((member) => shiftedFrame(canvasFrame(contents.get(canvasKeyOf(member)) ?? null), member)),
+            ...(own === null ? [] : boxesOf(own))
+        ];
     };
 }
 

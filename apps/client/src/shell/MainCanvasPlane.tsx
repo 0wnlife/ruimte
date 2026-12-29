@@ -1,5 +1,5 @@
 import { Button, ContextMenu, DockShell, ErrorBoundary, Icon, IconButton, Menu, PaneBar, Separator, useTopRowSlot, ZoomControls } from '@adecore/ui';
-import type { MainCanvas, MainCanvasGround, MainCanvasMember } from '@ruimte/contracts';
+import { canvasFrame, shiftedFrame, type MainCanvas, type MainCanvasGround, type MainCanvasMember } from '@ruimte/contracts';
 import clsx from 'clsx';
 import { Layers, Plus } from 'lucide-react';
 import {
@@ -23,7 +23,7 @@ import { pinScroll } from '@/layout/pin-scroll';
 import { joinMainCanvas, leaveMainCanvas } from '@/main-canvas/actions';
 import { linkCamera, planeOf, type PlaneState } from '@/main-canvas/camera';
 import { canvasJoining } from '@/main-canvas/drop';
-import { besideAll, frameOf, shifted } from '@/main-canvas/frames';
+import { besideAll } from '@/main-canvas/frames';
 import { MainCanvasItems } from '@/main-canvas/MainCanvasItems';
 import { canvasKeyOf, frameOfMember, standOf } from '@/main-canvas/members';
 import { useNameOfCanvas } from '@/main-canvas/names';
@@ -351,11 +351,11 @@ function GroundNodes({ ground, mainCanvas, ...props }: GroundNodesProps) {
         return null;
     }
 
-    const frame = frameOf(null);
+    const frame = canvasFrame(null);
 
     return (
         <PlaneCard
-            frame={shifted(frame, besideAll(frame, mainCanvas.members.map(frameOfMember)))}
+            frame={shiftedFrame(frame, besideAll(frame, mainCanvas.members.map(frameOfMember)))}
             name={t('mainCanvas.ownNodes')}
             plane={props.plane}
             reason={place.reason}

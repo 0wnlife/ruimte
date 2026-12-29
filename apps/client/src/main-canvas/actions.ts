@@ -1,10 +1,10 @@
 import { UNDO_MS } from '@adecore/ui';
-import { MAIN_CANVAS_MAX_MEMBERS, type MainCanvas, type MainCanvasChange } from '@ruimte/contracts';
+import { canvasFrame, MAIN_CANVAS_MAX_MEMBERS, shiftedFrame, type MainCanvas, type MainCanvasChange } from '@ruimte/contracts';
 import i18next from 'i18next';
 import { toWorld, visibleRect, type Camera, type Point, type Rect } from '@/canvas-model/math';
 import { focusedPlane, planeOf } from '@/main-canvas/camera';
 import { cameraAfter, type CanvasDrop } from '@/main-canvas/drop';
-import { besideAll, centeredOn, contains, frameOf, placeBeside, shifted } from '@/main-canvas/frames';
+import { besideAll, centeredOn, contains, placeBeside } from '@/main-canvas/frames';
 import { touches, type HistoryMove, type MadeStep, type StepChoice } from '@/main-canvas/history';
 import { contentOfCanvas, roomNow } from '@/main-canvas/members';
 import { currentNameOf } from '@/main-canvas/names';
@@ -153,7 +153,7 @@ interface Joining {
 function joiningOf({ projectId, viewId }: CanvasRef): Joining {
     const content = contentOfCanvas({ projectId, viewId });
 
-    return { member: { projectId, viewId }, frame: frameOf(content), measured: content !== null, roomOf: roomNow() };
+    return { member: { projectId, viewId }, frame: canvasFrame(content), measured: content !== null, roomOf: roomNow() };
 }
 
 /*
@@ -234,7 +234,7 @@ export async function combineCanvases(on: CanvasRef, canvas: CanvasRef, drop: Ca
     const joining = joiningOf(canvas);
     const spot = drop === null || camera === null || !joining.measured ? null : centeredOn(joining.frame, toWorld(camera, drop.pointer));
     const place = spot === null ? besideAll(joining.frame, [target.frame]) : placeBeside(joining.frame, spot, [target.frame]);
-    const inSight = drop !== null && camera !== null && contains(visibleRect(camera, drop.area), shifted(joining.frame, place));
+    const inSight = drop !== null && camera !== null && contains(visibleRect(camera, drop.area), shiftedFrame(joining.frame, place));
     const made = crypto.randomUUID();
     let id: string = made;
     const step = await save(at, (mainCanvases) => {
