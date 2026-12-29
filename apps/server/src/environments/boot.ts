@@ -118,6 +118,9 @@ export const INTEGRATION_SCRIPT = [
     // A folder made beside this one in the meantime takes this one into it, which goes again.
     '    mv "$writing" "$folder" 2>/dev/null',
     '    rm -rf "$writing" "$folder/${writing##*/}"',
+    // Ending with stdin unread fails the write on the machine, and the shell would start without files that are there.
+    'else',
+    '    cat > /dev/null',
     'fi',
     'printf %s "$folder"'
 ].join('\n');
