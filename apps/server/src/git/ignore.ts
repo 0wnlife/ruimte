@@ -1,3 +1,4 @@
+import { ifInside } from '../disk/machine-start.ts';
 import { gitFlavored, gitNative, gitPath, gitPaths, gitWithin, gitCacheKey, realOfGit } from './executor.ts';
 import { READ_TIMEOUT_MS, runGit } from './run.ts';
 
@@ -21,8 +22,11 @@ function relativeIgnorePath(path: string, cwd: string): string {
  * failure, because the safe reading of "I cannot tell" is that nothing travels.
  */
 export async function isTrackedPath(path: string): Promise<boolean> {
-    const { code, stdout } = await runGit(['ls-files', '-z', '--error-unmatch', '--', gitPath(path)], gitPaths().dirname(path));
-    return code === 0 && stdout !== '';
+    return await runGit(['ls-files', '-z', '--error-unmatch', '--', gitPath(path)], gitPaths().dirname(path)).then(
+        ({ code, stdout }) => code === 0 && stdout !== '',
+        // A project opens also where git may not start.
+        ifInside(false)
+    );
 }
 
 /*

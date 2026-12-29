@@ -8,7 +8,7 @@ import { callerFilesOf } from '../agent-calls/project-place.ts';
 import { refuseOtherMachine } from '../canvas/remote-node.ts';
 import type { DeviceActionBody } from '../devices/agent-driver.ts';
 import type { DeviceDriveHost } from '../devices/agent-host.ts';
-import { onMachine } from '../git/executor.ts';
+import { inFolder } from '../git/folder-place.ts';
 import type { ServerActionContext } from './context.ts';
 
 const NO_DEVICES = 'This machine has no simulator, emulator or phone right now; the person brings one';
@@ -141,7 +141,7 @@ async function devicePath({ host, place }: ServerActionContext, caller: string, 
         );
     }
 
-    return await checkDevicePath(place.folder, path, (folder) => onMachine(() => host.checkouts.paths(folder)), driverOf(host).pathFolders(caller));
+    return await checkDevicePath(place.folder, path, (folder) => inFolder(folder, () => host.checkouts.paths(folder)), driverOf(host).pathFolders(caller));
 }
 
 /* What device set asks for, one action per thing it changes, in the order a person would set them. */

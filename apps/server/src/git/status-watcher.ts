@@ -5,6 +5,7 @@ import { ClientSinks } from '../client-sinks.ts';
 import type { ProjectFsError } from '../disk/fs-error.ts';
 import { cacheKey, storedKey } from '../disk/fs-place.ts';
 import { hostFs } from '../disk/host-fs.ts';
+import { RunsInsideError } from '../disk/machine-start.ts';
 import { isInside, type PathFlavor } from '../disk/paths.ts';
 import type { FsBurst, FsLookup, ProjectFs } from '../disk/project-fs.ts';
 import { MAX_CHANGED_PATHS } from '../disk/shared-watch.ts';
@@ -590,15 +591,33 @@ export class GitStatusWatcher {
     private async flush(watch: RootWatch): Promise<void> {
         const touched = [...watch.touched];
         watch.touched.clear();
+        try {
+            await this.followBurst(watch, touched);
+        } catch (e) {
+            if (!(e instanceof RunsInsideError)) {
+                throw e;
+            }
+            // Its project went into an environment since. The panels ask once more and show why git does not run; no burst after this one can.
+            GitStatusWatcher.stop(watch);
+            this.publish(watch, (cwd) => ({ event: 'git.changed', payload: { cwd } }));
+        }
+    }
+
+    private async followBurst(watch: RootWatch, touched: string[]): Promise<void> {
         if (touched.length === 0 || !(await onGit(watch.place, () => this.matters(watch, touched))) || this.roots.get(watch.key) !== watch) {
             return;
         }
         try {
             await this.run(watch.place, watch.root);
-        } finally {
-            // Told after a failure too, so a client asks for the status itself and reads why there is none.
-            this.publishChange(watch, touched);
+        } catch (e) {
+            // Told after a failure too, so a client asks for the status itself and reads why there is none; `flush` tells of a refused start.
+            if (!(e instanceof RunsInsideError)) {
+                this.publishChange(watch, touched);
+            }
+
+            throw e;
         }
+        this.publishChange(watch, touched);
     }
 
     private publishChange(watch: RootWatch, touched: string[]): void {

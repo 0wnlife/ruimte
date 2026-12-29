@@ -1,9 +1,11 @@
 import { join } from 'node:path';
 import type { AgentLineageStore } from '@adecore/agents/coordination';
+import { bestEffort } from '../best-effort.ts';
 import type { SqlAnalysis } from '../database/sql-analysis.ts';
 import type { MachineHome } from '../disk/machine-home.ts';
 import type { SharedWatch } from '../disk/shared-watch.ts';
 import { EditorAssistModel } from '../editor-assist/model.ts';
+import type { Environments } from '../environments/environments.ts';
 import { LanguageHost } from '../language/host.ts';
 import { NativePolicy, phpLanguageServerCheckout, sqlLanguageServerCheckout } from '../language/native.ts';
 import type { ProjectStore } from '../projects/project-store.ts';
@@ -12,6 +14,7 @@ import { CommitOrigins } from '../provenance/commit-origins.ts';
 import { ProvenanceService } from '../provenance/provenance-service.ts';
 import type { AgentsBundle } from './agents.ts';
 import type { GitBundle } from './git.ts';
+import { projectGitOf } from './inside-places.ts';
 import type { ProvidersBundle } from './providers.ts';
 import type { DaemonSeams } from './seams.ts';
 
@@ -36,6 +39,7 @@ interface LanguageInput {
     lineage: Pick<AgentLineageStore, 'madeBy'>;
     seams: Pick<DaemonSeams, 'clock' | 'language' | 'git'>;
     git: Pick<GitBundle, 'worktrees' | 'checkouts' | 'merges'>;
+    environments: Pick<Environments, 'onInsideGrew'>;
 }
 
 export async function wireLanguage({
@@ -49,7 +53,8 @@ export async function wireLanguage({
     providers,
     lineage,
     seams,
-    git
+    git,
+    environments
 }: LanguageInput): Promise<LanguageBundle> {
     const host = new LanguageHost({
         root: join(home, 'language-servers'),
@@ -67,13 +72,14 @@ export async function wireLanguage({
         agentWorktrees: (folder) => git.worktrees.agentWorktrees(folder)
     });
     await host.load();
+    environments.onInsideGrew(() => void bestEffort('Stopping the language servers of a folder an environment shows', host.stopRefused()));
     const editorAssist = new EditorAssistModel({ home, registry: providers.providers, accounts: providers.accounts });
     const provenance = new ProvenanceService({
         home,
         repositoryOf: seams.git.repositoryOf,
         locate: (chatId) => projects.index.locate(chatId),
         folderOf: (projectId) => projects.index.folderOf(projectId),
-        fsOf: (projectId) => (projects.locationOf(projectId) === null ? null : projects.fsOf(projectId)),
+        gitOf: (projectId) => projectGitOf(projects, projectId),
         projectIds: () => projects.index.projectIds(),
         holders: (projectId) => projects.holdersOf(projectId),
         chat: (chatId) => provenanceChat(agents.chats, chatId)

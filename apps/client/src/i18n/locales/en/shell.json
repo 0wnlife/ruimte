@@ -1639,6 +1639,7 @@
         "listFailed": "The machine could not list its environments.",
         "onMachine": "Run on this machine",
         "onMachineDescription": "Terminals and agents start on the machine itself.",
+        "leaving": "Git runs on this machine again too, with the settings and hooks that are in the folder now. Check them if something in the environment may have changed them.",
         "fits": "Fits this project. {{description}}",
         "bindFailed": "The environment could not be chosen.",
         "unsupported": "This machine has no environments.",

@@ -32,7 +32,7 @@ import { TERMINAL_TOKEN_VARIABLE, ruimteCliMcp } from '../ruimte-mcp.ts';
 import { shellQuoteAlways } from '../shell-quote.ts';
 import { countUsage } from '../stats/usage-stats.ts';
 import type { SessionEvent, SessionSink } from '../wire.ts';
-import { Session } from './session.ts';
+import { Session, startLineVariables } from './session.ts';
 import { INSIDE_SHELL_INTEGRATION, type ShellEnvironment } from './shell-integration.ts';
 import type { SessionSnapshot, SnapshotStore } from './snapshot-store.ts';
 import { isTerminalReply } from './terminal-replies.ts';
@@ -375,16 +375,22 @@ export class SessionManager {
         const prepared = this.sessionEnv(options.sessionId, env, options.env);
         // A plain shell inside gets Ruimte's integration as one on the machine does (`spawn`), its files put there first.
         const integrated = this.shellEnvironment !== undefined && launch === undefined && (options.command === undefined || held !== null);
-        const inside = await this.insideOf(options, cwd, prepared.variables, launch?.kind, integrated);
         let command: string | undefined;
+        // Once the place is known, since an agent inside an environment is given no folder of this machine.
+        const buildLine = async (isInside: boolean): Promise<void> => {
+            const line =
+                held === null ? (options.command ?? (await this.startLine(options.sessionId, launch, restoredAgent !== undefined, isInside))) : undefined;
+            command = line === undefined || isInside ? line : this.handingBack(line);
+        };
+        const inside = await this.insideOf(options, cwd, prepared.variables, launch?.kind, integrated, async () => {
+            await buildLine(true);
+            return startLineVariables(command);
+        });
         let session: Session;
         try {
-            // After the place is known, since an agent inside an environment is given no folder of this machine.
-            const startLine =
-                held === null
-                    ? (options.command ?? (await this.startLine(options.sessionId, launch, restoredAgent !== undefined, inside !== null)))
-                    : undefined;
-            command = startLine === undefined ? undefined : this.handingBack(startLine);
+            if (inside === null) {
+                await buildLine(false);
+            }
             session = this.spawnSession(options, { shell, cwd, command, restoredScreen, restoredAgent, launch, prepared, inside });
         } catch (e) {
             inside?.discard();
@@ -394,7 +400,7 @@ export class SessionManager {
         if (unoffered !== null) {
             session.notice(`Ruimte: ${unoffered} is not available on this machine, so this terminal started without it.`);
         }
-        session.handedBack = command !== undefined && this.handsBack();
+        session.handedBack = command !== undefined && inside === null && this.handsBack();
         this.sessions.set(session.id, session);
         // A launch runs its command through `exec` and counts as a launch, not as a terminal.
         if (options.exec === undefined) {
@@ -506,8 +512,8 @@ export class SessionManager {
 
     private typeHeld(session: Session, command: string): void {
         if (!session.exited) {
-            session.write(`${this.handingBack(command)}\n`);
-            session.handedBack = this.handsBack();
+            session.write(`${session.runsInside ? command : this.handingBack(command)}\n`);
+            session.handedBack = !session.runsInside && this.handsBack();
         }
         this.broadcastListChanged();
     }
@@ -532,7 +538,8 @@ export class SessionManager {
      * dialect, so there Git Bash runs the line from a file, which needs no quoting, and the prompt returns after.
      */
     private async typedResume(session: Session, line: string): Promise<string> {
-        if (this.platform !== 'win32') {
+        // A shell inside an environment is POSIX whatever this machine is.
+        if (this.platform !== 'win32' || session.runsInside) {
             return line;
         }
         const native = ['pwsh', 'powershell', 'cmd'].includes(shellName(session.shell));
@@ -888,7 +895,7 @@ export class SessionManager {
         const prompt = (await this.firstPrompt(sessionId)) ?? undefined;
         const line = terminalCommand(this.providers, launch, prompt, note, mcp, memoryFolder);
 
-        return this.platform === 'win32' && prompt?.startsWith('/') ? `${keepingFromPathConversion(prompt)} ${line}` : line;
+        return this.platform === 'win32' && !inside && prompt?.startsWith('/') ? `${keepingFromPathConversion(prompt)} ${line}` : line;
     }
 
     /*
@@ -987,7 +994,7 @@ export class SessionManager {
             restoredScreen: start.restoredScreen,
             restoredAgent: start.restoredAgent,
             launch: start.launch,
-            env: start.prepared.env,
+            env: inside?.env ?? start.prepared.env,
             hookToken: start.prepared.hookToken,
             ...(inside === null ? {} : { inside })
         });
@@ -1020,7 +1027,8 @@ export class SessionManager {
         cwd: string,
         variables: StartVariables,
         agent: string | undefined,
-        integrated: boolean
+        integrated: boolean,
+        lateVariables: () => Promise<Record<string, string>>
     ): Promise<InsideTerminal | null> {
         if (this.environments === null) {
             return null;
@@ -1037,7 +1045,8 @@ export class SessionManager {
                     : integrated
                       ? { kind: 'shell', integration: INSIDE_SHELL_INTEGRATION }
                       : { kind: 'shell' },
-            agent
+            agent,
+            lateVariables
         });
         if (placed.kind === 'blocked') {
             throw new SessionError('spawn-failed', placed.reason);

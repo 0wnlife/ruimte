@@ -38,6 +38,8 @@ describe('ProviderRegistry', () => {
             places: {
                 ofProcess: (given) => ({ ...given, env: { placed: 'process' } }),
                 ofProtocol: (given) => ({ ...given, env: { placed: 'protocol' } }),
+                ofMachine: (given) => ({ ...given, env: { placed: 'machine' } }),
+                startedInside: () => false,
                 inDaemon: () => {
                     throw new Error('asked in the daemon');
                 }
@@ -47,7 +49,7 @@ describe('ProviderRegistry', () => {
 
         expect(placed).toEqual({
             claude: 'process',
-            'anthropic-claude-api': 'process',
+            'anthropic-claude-api': 'machine',
             codex: 'protocol',
             antigravity: 'protocol',
             copilot: 'protocol',

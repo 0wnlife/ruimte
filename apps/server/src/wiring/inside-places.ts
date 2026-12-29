@@ -1,9 +1,9 @@
 import { hostFs } from '../disk/host-fs.ts';
-import { readyFs } from '../disk/project-fs.ts';
+import { RunsInsideError } from '../disk/machine-start.ts';
 import type { Environments } from '../environments/environments.ts';
-import type { WorkPlaces } from '../environments/work-places.ts';
+import { errorText } from '../error-text.ts';
 import { insidePlaces, type InsidePlaces } from '../fs/inside-place.ts';
-import { gitExecutorOn, onGit } from '../git/executor.ts';
+import { gitExecutorOn, refusedGit, type GitExecutor } from '../git/executor.ts';
 import type { GitDeps } from '../handlers/git.ts';
 import type { ProjectStore } from '../projects/project-store.ts';
 
@@ -65,9 +65,18 @@ export function gitPlaceOf(environments: Pick<Environments, 'work' | 'files'>): 
     };
 }
 
-/* Runs git, and what runs git itself, where the work in `folder` runs. It throws why while that is not ready. */
-export type InFolderPlace = <T>(folder: string, work: () => Promise<T>) => Promise<T>;
+/*
+ * Git for a project beside its files. A folder of this machine is still read while its environment is not ready, and then only
+ * git says why it cannot run; a project that lives inside has no files either, so it throws.
+ */
+export function projectGitOf(store: Pick<ProjectStore, 'fsOf' | 'locationOf' | 'workFsOf'>, projectId: string): GitExecutor {
+    if (store.locationOf(projectId) !== null) {
+        return gitExecutorOn(store.fsOf(projectId));
+    }
 
-export function inFolderPlace(places: Pick<WorkPlaces, 'at'>): InFolderPlace {
-    return async (folder, work) => await onGit(gitExecutorOn(readyFs(await places.at(folder))), work);
+    try {
+        return gitExecutorOn(store.workFsOf(projectId));
+    } catch (e) {
+        return refusedGit(hostFs, new RunsInsideError('runs-inside', errorText(e)));
+    }
 }

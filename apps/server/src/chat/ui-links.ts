@@ -3,6 +3,7 @@ import type { UiLinkResolution, UiLinkTarget } from '@adecore/intelligent-ui/lin
 import type { ChatInfo } from '@ruimte/contracts';
 import { checkCwd } from '../agent-calls/project-paths.ts';
 import type { DatabasePlace } from '../database/agent-databases.ts';
+import { nullUnlessInside, RunsInsideError } from '../disk/machine-start.ts';
 import { locateFile } from '../fs/locate.ts';
 import { cachedRepos } from '../git/repo-cache.ts';
 import { git, GitError, toplevel } from '../git/run.ts';
@@ -13,12 +14,13 @@ import type { UiSourceHosts } from './ui-sources.ts';
 async function repositoryOf(disk: UiDisk, directory: string): Promise<string | null> {
     try {
         return await disk.real(await toplevel(directory));
-    } catch (error) {
+    } catch (e) {
         // Git that cannot run says nothing about the folder, and its reason is what the person reads.
-        if (error instanceof ChatUiRefusal) {
-            throw error;
+        if (e instanceof ChatUiRefusal) {
+            throw e;
         }
-        return null;
+
+        return nullUnlessInside(e);
     }
 }
 
@@ -64,7 +66,7 @@ export async function readUiProjectDiff(host: UiSourceHosts, info: ChatInfo, inp
         return { patch: change.diff };
     } catch (error) {
         // A revision that is no commit, or a path git places outside the checkout.
-        if (error instanceof GitError) {
+        if (error instanceof GitError || error instanceof RunsInsideError) {
             throw new ChatUiRefusal('target-unavailable', error.message);
         }
 

@@ -445,7 +445,7 @@ export interface TestServer<Api> {
         /** Rejects for a definition without `instances`, which the machine never asks. */
         instances(): Promise<{ id: string; title: string; detail?: string }[]>;
         exec(target: TestEnvironmentTarget, options: { tty: boolean }): Promise<string[]>;
-        mounts(target: TestEnvironmentTarget): Promise<{ host: string; inside: string }[]>;
+        mounts(target: TestEnvironmentTarget): Promise<{ host: string; inside: string; as?: 'copy' | 'read-only' }[]>;
         /** `network` as the machine reads it for this project, the function form answered. */
         network(target: TestEnvironmentTarget): Promise<'isolated' | 'host'>;
     };

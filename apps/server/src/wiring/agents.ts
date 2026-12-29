@@ -24,6 +24,7 @@ import type { MachineHome } from '../disk/machine-home.ts';
 import type { EndpointIdentity } from '../endpoint-id.ts';
 import type { Environments } from '../environments/environments.ts';
 import type { PlacedStart } from '../environments/place-resolver.ts';
+import { withoutChatId } from '../environments/start-owner.ts';
 import type { Checkpoints } from '../git/checkpoints.ts';
 import { fileChange } from '../git/diff.ts';
 import { currentGit, gitExecutorOn, gitInside, onGit } from '../git/executor.ts';
@@ -260,7 +261,7 @@ export async function wireAgents({
 
         return folder === null || folder === scratchFolderOf(config.home) || untrusted.node(nodeId) ? undefined : defaultClaudeMemoryFolder(folder, seams.env);
     };
-    const oneShot = new OneShotPlace(config.home, untrusted);
+    const oneShot = new OneShotPlace(config.home, (folder, place) => untrusted.inFolder(folder, place));
     const textModels = new ShortTextModels({
         choice: () => identity.textModel,
         registry: providers.providers,
@@ -449,7 +450,8 @@ export async function wireAgents({
             }
 
             // A skill Ruimte ships reads as its title, so a chat started with `$ruimte-design` is not named after Ruimte.
-            const input = { ...base, prompt: withSkillTitlesRead(base.prompt, RUIMTE_SKILLS), answer: withSkillTitlesRead(base.answer, RUIMTE_SKILLS) };
+            const env = base.env === undefined ? {} : { env: withoutChatId(base.env) };
+            const input = { ...base, ...env, prompt: withSkillTitlesRead(base.prompt, RUIMTE_SKILLS), answer: withSkillTitlesRead(base.answer, RUIMTE_SKILLS) };
 
             return await textModels.title(input, async () =>
                 seams.nameChat(providers.providers, provider, {

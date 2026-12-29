@@ -2,7 +2,7 @@ import { ToolRefusal } from '@adecore/agents/context';
 import type { ActionHandlers } from '@ruimte/actions';
 import { checkInsideFile } from '../agent-calls/project-paths.ts';
 import { projectFsOf } from '../agent-calls/project-place.ts';
-import { onMachine } from '../git/executor.ts';
+import { inFolder } from '../git/folder-place.ts';
 import type { LanguageAgentHost } from '../language/agent-language.ts';
 import { hostService, type ServerActionContext } from './context.ts';
 
@@ -19,7 +19,7 @@ async function fileOf(context: ServerActionContext, path: string): Promise<strin
         throw new ToolRefusal('no-language-servers', 'This project lives inside an environment, where Ruimte runs no language servers yet');
     }
 
-    return await checkInsideFile(context.place.folder, path, (folder) => onMachine(() => context.host.checkouts.paths(folder)));
+    return await checkInsideFile(context.place.folder, path, (folder) => inFolder(folder, () => context.host.checkouts.paths(folder)));
 }
 
 export const languageActions: ActionHandlers<ServerActionContext> = {

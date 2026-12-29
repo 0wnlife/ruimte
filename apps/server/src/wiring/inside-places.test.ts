@@ -1,11 +1,12 @@
 import { describe, expect, test } from 'bun:test';
 import { hostFs } from '../disk/host-fs.ts';
 import { projectKey } from '../disk/place-key.ts';
-import { readyFs, type FsLookup } from '../disk/project-fs.ts';
+import { readyFs, type FsLookup, type ProjectFs } from '../disk/project-fs.ts';
 import type { Environments } from '../environments/environments.ts';
-import { currentGit } from '../git/executor.ts';
+import { currentGit, onGit } from '../git/executor.ts';
+import type { ProjectStore } from '../projects/project-store.ts';
 import { FakeProjectFs } from '../testing/fake-project-fs.ts';
-import { gitPlaceOf, inFolderPlace } from './inside-places.ts';
+import { gitPlaceOf, projectGitOf } from './inside-places.ts';
 
 const BOX = { environment: 'docker/container', instance: 'box' };
 const MACHINE: FsLookup = { kind: 'ready', fs: hostFs };
@@ -48,16 +49,45 @@ describe('where a git request runs', () => {
     });
 });
 
-test('what names only a folder runs where the work in it runs, and not at all while that is not ready', async () => {
-    const run = inFolderPlace({ at: async (path) => (path === '/bound' ? BOUND : path === '/stopped' ? STOPPED : MACHINE) });
-    let ran = false;
+describe('git for a project beside its files', () => {
+    const stores = (workFsOf: () => ProjectFs, location: ReturnType<ProjectStore['locationOf']> = null) => ({
+        locationOf: () => location,
+        fsOf: () => {
+            throw new Error('the container is stopped');
+        },
+        workFsOf
+    });
 
-    expect(await run('/bound', async () => currentGit().fs)).toBe(readyFs(BOUND));
-    expect(await run('/app', async () => currentGit().fs)).toBe(hostFs);
-    await expect(
-        run('/stopped', async () => {
-            ran = true;
-        })
-    ).rejects.toThrow('the container is stopped');
-    expect(ran).toBe(false);
+    test('runs inside for a bound project, whose files stay here while it cannot', async () => {
+        const shown = readyFs(BOUND);
+
+        expect(
+            projectGitOf(
+                stores(() => shown),
+                'bound'
+            ).fs
+        ).toBe(shown);
+
+        const stopped = projectGitOf(
+            stores(() => {
+                throw new Error('the container is stopped');
+            }),
+            'bound'
+        );
+
+        expect(stopped.fs).toBe(hostFs);
+        await expect(onGit(stopped, async () => await currentGit().run(['status'], '/home/me/bound'))).rejects.toMatchObject({
+            code: 'runs-inside',
+            message: 'the container is stopped'
+        });
+    });
+
+    test('is not there at all for a project that lives in an environment that is not ready', () => {
+        expect(() =>
+            projectGitOf(
+                stores(() => hostFs, { ...BOX, title: 'Box' }),
+                'in1'
+            )
+        ).toThrow('the container is stopped');
+    });
 });

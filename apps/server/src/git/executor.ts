@@ -2,6 +2,7 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 import { orAbsent, ProjectFsError } from '../disk/fs-error.ts';
 import { cacheKey } from '../disk/fs-place.ts';
 import { hostFs } from '../disk/host-fs.ts';
+import { gitFolderOf, RunsInsideError } from '../disk/machine-start.ts';
 import { isBelow, isInside, type PathFlavor } from '../disk/paths.ts';
 import type { OutputStream, ProjectFs } from '../disk/project-fs.ts';
 import { GIT, isTrustedGitFolder, refusedAsBare } from './bare-repository.ts';
@@ -125,6 +126,28 @@ class LineReader {
     }
 }
 
+/*
+ * Throws when git found no repository inside while the folder is in one whose git folder the environment does not show, as
+ * for a worktree of a repository elsewhere. It would read as a folder in no repository, which the person knows is not so.
+ */
+async function refuseUnshown(fs: ProjectFs, cwd: string): Promise<void> {
+    const gitFolder = fs.place.kind === 'mounted' ? await gitFolderOf(cwd) : null;
+
+    if (gitFolder === null) {
+        return;
+    }
+
+    try {
+        fs.toProgram(gitFolder);
+    } catch (error) {
+        if (error instanceof ProjectFsError && error.code === 'outside-root') {
+            throw new RunsInsideError('runs-inside', `Git runs inside the environment of this project, and its repository is not there: ${error.message}.`);
+        }
+
+        throw error;
+    }
+}
+
 /* Git through a `ProjectFs`. No run has a deadline but one the caller gave, since a git that writes is never ended on a clock. */
 export function gitExecutorOn(fs: ProjectFs): GitExecutor {
     const always = fs.place.kind === 'mounted' ? OWNED_BY_ANOTHER : {};
@@ -154,6 +177,10 @@ export function gitExecutorOn(fs: ProjectFs): GitExecutor {
             // The main path of a worktree list is the repository itself when that is bare, and the daemon works from there.
             if (refusedAsBare(result.code, result.stderr) && (await isTrustedGitFolder(fs, cwd))) {
                 return await spawn(['git', ...args], cwd, options);
+            }
+            // What git says when it finds no repository, among other things.
+            if (result.code === 128) {
+                await refuseUnshown(fs, cwd);
             }
 
             return result;

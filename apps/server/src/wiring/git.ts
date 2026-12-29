@@ -12,6 +12,7 @@ import { FolderWatcher } from '../fs/watch.ts';
 import { BundleStore } from '../git/bundles.ts';
 import { Checkpoints } from '../git/checkpoints.ts';
 import { currentGit, gitCacheKey, gitOnMachine } from '../git/executor.ts';
+import { folderService, inFolder } from '../git/folder-place.ts';
 import { IgnoredCopies } from '../git/ignored-copies.ts';
 import { machineService } from '../git/machine.ts';
 import { MergeProposals } from '../git/merge-proposals.ts';
@@ -34,11 +35,10 @@ import type { PeerLinks } from '../projects/peer-links.ts';
 import type { AgentWorkBundle } from './agent-work.ts';
 import type { AgentsBundle } from './agents.ts';
 import { cardPorts } from './card-ports.ts';
-import { inFolderPlace } from './inside-places.ts';
 import type { LaunchesBundle } from './launches.ts';
 import type { DaemonSeams } from './seams.ts';
 
-/* The git services for who runs them in the place of a project (`onProjectGit`) or of a request. Every other holder has the ones of the machine. */
+/* The git services for who runs them in the place of a project (`onProjectGit`) or of a request. Every other holder has the ones that go by the folder they are asked about. */
 export interface PlacedGit {
     worktrees: Worktrees;
     sets: WorktreeSets;
@@ -51,7 +51,7 @@ export interface PlacedGit {
     workingIn(checkouts: readonly string[]): Promise<string[]>;
 }
 
-/* The folders of projects as files and as checkouts, all of them on the machine except through `placed`. */
+/* The folders of projects as files and as checkouts, all of them folders of the machine except through `placed`. */
 export interface GitBundle {
     placed: PlacedGit;
     /* One platform watcher per folder for the file tree, git status and the language servers together. */
@@ -133,7 +133,7 @@ export function wireGit(
         }
     });
     worktrees.rootsBeside(environments.files.worktreeRootOf);
-    const onMachine = machineService(worktrees);
+    const ofFolders = folderService(worktrees, ['list', 'listedAndMade', 'agentWorktrees', 'checkoutOf']);
     const ignoredCopies = new IgnoredCopies({
         path: join(home, 'worktree-files.json'),
         folderOf,
@@ -153,14 +153,14 @@ export function wireGit(
     worktrees.onRemoved((path) => tests.forget(path));
     worktrees.onRemoved((path) => void launches.worktreeRemoved(path));
     tests.onChange((path) => {
-        onMachine
+        ofFolders
             .checkoutOf(path)
-            .then(({ main }) => onMachine.announce(main))
+            .then(({ main }) => ofFolders.announce(main))
             .catch((e: unknown) => console.warn(`Telling clients how the tests in ${path} went failed:`, errorText(e)));
     });
     const merges = new WorktreeMerge(worktrees, agentsInWorktrees);
     const sets = new WorktreeSets(worktrees, agentsInWorktrees);
-    const addedFolders = new AddedFolders({ home, worktreeFolder: () => onMachine.checkoutFolder() });
+    const addedFolders = new AddedFolders({ home, worktreeFolder: () => ofFolders.checkoutFolder() });
     provideAddedFolders((folder) => addedFolders.ofFolder(folder));
     // A chat's CLI asks for its folders as it starts, which cannot wait on the disk.
     addedFolders.load().catch((e: unknown) => console.warn('Reading the added folders failed:', errorText(e)));
@@ -170,17 +170,16 @@ export function wireGit(
     const checkouts = checkoutHost(worktrees, sets);
     const mergeProposals = new MergeProposals(cardPorts(() => agents));
     tests.onChange((path) => void bestEffort('Reading a worktree again for the card that asks to merge it', mergeProposals.refresh(path)));
-    const inPlace = inFolderPlace(environments.work);
     const hosts = new HostRegistry({
         providers: [
             new GitHubProvider(
-                (args, cwd, options) => inPlace(cwd, () => seams.git.gh(args, cwd, options)),
-                (cwd, commit, branch) => inPlace(cwd, () => commitOnBranch(cwd, commit, branch))
+                (args, cwd, options) => inFolder(cwd, () => seams.git.gh(args, cwd, options)),
+                (cwd, commit, branch) => inFolder(cwd, () => commitOnBranch(cwd, commit, branch))
             )
         ],
-        repos: (folder) => inPlace(folder, () => worktrees.repos(folder)),
-        remoteOf: async (path) => (await inPlace(path, () => readGit(['remote', 'get-url', 'origin'], path)))?.trim() || null,
-        branchOf: async (path) => (await inPlace(path, () => readGit(['branch', '--show-current'], path)))?.trim() || null,
+        repos: (folder) => inFolder(folder, () => worktrees.repos(folder)),
+        remoteOf: async (path) => (await inFolder(path, () => readGit(['remote', 'get-url', 'origin'], path)))?.trim() || null,
+        branchOf: async (path) => (await inFolder(path, () => readGit(['branch', '--show-current'], path)))?.trim() || null,
         now: () => seams.clock.now()
     });
     const bundles = new BundleStore(home);
@@ -200,21 +199,21 @@ export function wireGit(
             workingIn: (roots) => agentsWorkingIn(everyone, roots)
         },
         statuses: machineService(statuses),
-        worktrees: onMachine,
+        worktrees: ofFolders,
         sets: machineService(sets),
         ports,
         addedFolders,
         tests,
         merges: machineService(merges),
         mergeProposals,
-        checkouts: machineService(checkouts),
+        checkouts: folderService(checkouts, ['paths', 'checkoutOf']),
         bundles,
         checkpoints: machineService(agents.checkpoints),
         hosts,
         shownChanges: new ShownChanges(
             hosts,
             () => seams.clock.now(),
-            (path) => inPlace(path, async () => ({ key: gitCacheKey(''), inside: !gitOnMachine() }))
+            (path) => inFolder(path, async () => ({ key: gitCacheKey(''), inside: !gitOnMachine() }))
         )
     };
 }

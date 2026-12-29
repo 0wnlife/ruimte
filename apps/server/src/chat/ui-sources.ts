@@ -18,6 +18,7 @@ import { z } from 'zod';
 import { checkCwd } from '../agent-calls/project-paths.ts';
 import { UI_SOURCE_ARGS } from '../context/ui-source-args.ts';
 import type { AgentDatabases, DatabasePlace } from '../database/agent-databases.ts';
+import { ifInside } from '../disk/machine-start.ts';
 import type { FileChangeOptions } from '../git/diff.ts';
 import type { WorktreePlace } from '../git/worktree-place.ts';
 import { UiSourceAccessSchema } from './ui-access.ts';
@@ -239,7 +240,11 @@ export function ruimteUiSources(host: UiSourceHosts): ChatUiHost {
         }
     } satisfies Record<string, ChatUiSource>;
     const capturePlace = async (info: ChatInfo, current: DatabasePlace, disk: UiDisk) => {
-        const [folder, cwd, trees] = await Promise.all([disk.real(current.folder), disk.real(info.cwd), host.worktreePaths(current.folder)]);
+        const [folder, cwd, trees] = await Promise.all([
+            disk.real(current.folder),
+            disk.real(info.cwd),
+            host.worktreePaths(current.folder).catch(ifInside([]))
+        ]);
         const roots = [folder, ...(await Promise.all(trees.map(disk.realOrNull))).filter((tree): tree is string => tree !== null)];
         if (!roots.some((root) => disk.within(root, cwd))) {
             throw new ChatUiRefusal('outside-project', "The agent's chat is outside its project.");

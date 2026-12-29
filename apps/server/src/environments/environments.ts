@@ -1,20 +1,23 @@
+import { realpathSync } from 'node:fs';
 import type { Socket } from 'node:net';
 import { posix } from 'node:path';
-import { spawnChatProcess, type BackendLaunch, type ChatSpawnOptions, type SpawnChatProcess } from '@adecore/agents/chat';
+import { spawnChatProcess, type SpawnChatProcess } from '@adecore/agents/chat';
 import { ANSWER_TIMEOUT_MS, type EnvironmentManageAction } from '@ruimte/contracts';
 import { bestEffort } from '../best-effort.ts';
 import { projectKey, type PlaceKey } from '../disk/place-key.ts';
 import { errorText } from '../error-text.ts';
 import { AgentsInside } from './agents-inside.ts';
 import { EnvironmentBindings } from './bindings.ts';
-import { insidePath, isHeldInside } from './boot.ts';
+import type { Mount } from './boot.ts';
 import { BoundGuests, type BoundFiles } from './bound-files.ts';
 import { shortDetail } from './bounded-output.ts';
+import { ChatStarts } from './chat-starts.ts';
 import { startGuestFs } from './guest-client.ts';
 import { InsideRunner } from './inside-runner.ts';
 import { InsideStarts, type InsideTerminal, type TerminalStart } from './inside-starts.ts';
 import { EnvironmentInstalls } from './installs.ts';
 import { InstanceGuests, type InstanceFiles, type StartFileGuest } from './instance-files.ts';
+import { InstanceMounts } from './instance-mounts.ts';
 import { LocatedFiles, type InstanceHost, type ReadyInstance } from './located-files.ts';
 import { rootsOf, type InsideLocation } from './location.ts';
 import { PlaceResolver, type PlacedStart, type SeenFolder } from './place-resolver.ts';
@@ -31,9 +34,9 @@ import {
     type EnvironmentTarget
 } from './provider.ts';
 import { ReadySignal } from './ready-signal.ts';
-import { CHAT_ID_VARIABLE, ownerOfNode, type StartOwner } from './start-owner.ts';
+import { ownerOfNode, type StartOwner } from './start-owner.ts';
 import { EnvironmentUnits, type LocatedProject, type Unit } from './units.ts';
-import { WorkPlaces, type MachineProject } from './work-places.ts';
+import { WorkPlaces, type WritingProject } from './work-places.ts';
 import { InsideWorktreeRoots } from './worktree-roots.ts';
 
 // Status, prepare and relay together end within the wait of the request that asked, so the person reads the machine's reason.
@@ -46,6 +49,8 @@ export interface EnvironmentsOptions {
     path?: string;
     // `$RUIMTE_HOME/environment-worktrees.json`, the worktree root decided for each folder inside; absent keeps them in memory.
     worktreesPath?: string;
+    // `$RUIMTE_HOME/environment-mounts.json`, the folders here each instance was seen to show; absent keeps them in memory.
+    mountsPath?: string;
     startFs?: StartFileGuest;
     spawn?: SpawnChatProcess;
     connect(port: number): Socket;
@@ -55,8 +60,6 @@ export interface EnvironmentsOptions {
     projectsHolding(nodeId: string): readonly string[];
     // The projects of this machine that live inside an instance, open or not.
     located(): readonly LocatedProject[];
-    // The projects whose folder is on the machine, so a folder a request names is known as one of theirs.
-    onMachine(): readonly MachineProject[];
     // The machine's own variables, which a launch's are compared to so only what it added goes inside.
     machineEnv: Readonly<Record<string, string | undefined>>;
     log(message: string): void;
@@ -74,12 +77,6 @@ interface ReadyUnit extends Prepared {
 
 /* How a unit is, before it is told to a project of it. */
 type UnitStatus = Omit<EnvironmentStatus, 'projectId' | 'environment' | 'location'>;
-
-/* A start of a chat, and which project's it is. */
-interface ChatStart {
-    launch: BackendLaunch;
-    owner: StartOwner;
-}
 
 /*
  * The environments of this machine: which project runs in which, whether each is ready, and how a process gets
@@ -99,8 +96,11 @@ export class Environments implements InstanceHost {
     readonly files: LocatedFiles;
     /* Where the commands Ruimte runs for a project run. */
     readonly work: WorkPlaces;
+    /* How each kind of chat starts where its project runs. */
+    readonly chats: ChatStarts;
     private readonly options: EnvironmentsOptions;
     private readonly bindings: EnvironmentBindings;
+    private readonly instanceMounts: InstanceMounts;
     private readonly units: EnvironmentUnits;
     private readonly guests: InstanceGuests;
     private readonly boundGuests: BoundGuests;
@@ -110,7 +110,6 @@ export class Environments implements InstanceHost {
     private readonly preparer: EnvironmentPreparer;
     private readonly places: PlaceResolver;
     private readonly installs: EnvironmentInstalls;
-    private readonly spawn: SpawnChatProcess;
     private readonly prepared = new Map<PlaceKey, ReadyUnit>();
     private readonly refreshing = new Map<PlaceKey, { generation: number; done: Promise<UnitStatus> }>();
     private readonly generations = new Map<PlaceKey, number>();
@@ -119,13 +118,17 @@ export class Environments implements InstanceHost {
     private readonly listeners = new Set<(status: EnvironmentStatus) => void>();
     // Why a unit is not ready, for the reason a refused start gives.
     private readonly failures = new Map<PlaceKey, string>();
+    private readonly growthListeners = new Set<() => void>();
+    private readonly endings: (() => void)[] = [];
     private source: EnvironmentProviders | null = null;
 
     constructor(options: EnvironmentsOptions) {
         this.options = options;
-        this.spawn = options.spawn ?? spawnChatProcess;
-        const runner = new InsideRunner(this.spawn, options.machineEnv);
+        const spawn = options.spawn ?? spawnChatProcess;
+        const runner = new InsideRunner(spawn, options.machineEnv);
+
         this.bindings = new EnvironmentBindings(options.path);
+        this.instanceMounts = new InstanceMounts(options.mountsPath);
         this.units = new EnvironmentUnits(this.bindings, () => options.located());
         this.worktreeRoots = new InsideWorktreeRoots(options.worktreesPath);
         const startFs = options.startFs ?? startGuestFs;
@@ -143,9 +146,8 @@ export class Environments implements InstanceHost {
         });
         this.work = new WorkPlaces({
             unreadable: this.bindings.unreadable,
-            hasBound: () => this.bindings.projects().length > 0,
             unitOf: (projectId) => this.units.of(projectId),
-            projects: () => options.onMachine(),
+            writing: () => this.writing(),
             lookupAt: (location) => this.files.lookupAt(location),
             boundFiles: (key) => {
                 const reach = this.prepared.get(key)?.reach;
@@ -180,6 +182,15 @@ export class Environments implements InstanceHost {
                 }
             }
         });
+        this.chats = new ChatStarts(
+            {
+                ownerOf: (chatId) => this.ownerOf(chatId),
+                placeNow: (start) => this.placeNow(start),
+                boundTitle: (owner) => this.boundTitle(owner)
+            },
+            this.starts,
+            spawn
+        );
     }
 
     /* The providers, once the extension host is up; a provider that comes back after a restart finds its projects again. */
@@ -264,6 +275,9 @@ export class Environments implements InstanceHost {
             throw new Error(`No environment ${environment} on this machine`);
         }
         this.bindings.set(projectId, environment);
+        if (environment !== null) {
+            this.insideGrew();
+        }
         this.invalidate(projectKey(projectId));
         this.work.moved(projectKey(projectId));
 
@@ -429,77 +443,69 @@ export class Environments implements InstanceHost {
         }
     }
 
-    /*
-     * A chat whose CLI works in the folder its process starts in. Where it runs is decided at every start, since a project
-     * may be bound after the launch was made: the launch's own `spawn` (a test's) or the real one, on the exec prefix, with
-     * its variables on the first line of stdin. Composed after `withRuimteMcp`, whose server keeps its loopback address,
-     * which the relay answers inside.
-     */
-    ofProcess(given: BackendLaunch): BackendLaunch {
-        const { launch, owner } = this.chatStart(given);
-        const base = launch.spawn ?? this.spawn;
-
-        return { ...launch, spawn: (options) => this.spawnChat(owner, base, options) };
+    /* Whether a process inside an environment can write any folder of this machine, or may: a file that will not read says nothing. */
+    mayWriteHere(): boolean {
+        return this.bindings.unreadable !== null || this.bindings.projects().length > 0 || this.instanceMounts.any();
     }
 
     /*
-     * A chat whose CLI hears its folder over its protocol, which nothing maps: it can only run where that folder has the
-     * same path inside. A folder beside it that has another path there is left out, since the agent would not find it.
+     * The folders of this machine a process inside an environment can write, by their real paths: that of every bound project,
+     * and what its environments, and the instances a project lives in, were seen to show in a way that can be written. Null
+     * while a file that says so will not read, since nobody can tell then.
      */
-    ofProtocol(given: BackendLaunch): BackendLaunch {
-        const { launch, owner } = this.chatStart(given);
-        const base = launch.spawn ?? this.spawn;
-        const lookup = this.placeNow({ owner, cwd: launch.cwd });
-        const folders =
-            lookup.kind === 'inside'
-                ? launch.folders?.filter(
-                      (folder) => isHeldInside(folder, lookup.lives?.folders ?? []) || insidePath(folder, lookup.placement.mounts) === folder
-                  )
-                : launch.folders;
+    insideFolders(): string[] | null {
+        if (this.bindings.unreadable !== null || this.instanceMounts.unreadable) {
+            return null;
+        }
 
-        return {
-            ...launch,
-            ...(folders === undefined ? {} : { folders }),
-            spawn: (options) => {
-                const now = this.placeNow({ owner, cwd: options.cwd });
+        const ofInstances = this.options.located().flatMap(({ location }) => this.instanceMounts.of(this.units.at(location).key));
 
-                if (now.kind === 'inside' && now.cwd !== options.cwd) {
-                    throw new Error(
-                        `This agent is told its folder by its path on the machine, and ${now.placement.title} has it at ${now.cwd}. Mount it at ${options.cwd} there too, or use Claude Code in this project.`
-                    );
-                }
+        return [...new Set([...this.writing().flatMap(({ folders }) => folders), ...ofInstances.map(realOf)])];
+    }
 
-                return this.spawnChat(owner, base, options);
-            }
+    /* Every bound project with the folders of this machine its environments can write, its own first. */
+    private writing(): WritingProject[] {
+        return this.bindings.projects().map((projectId) => {
+            // The folder of a project that lives inside is a path there, whatever the same path is here.
+            const folder = this.locationOf(projectId) === null ? this.options.folderOf(projectId) : null;
+            const own = folder === null ? null : realOf(folder);
+
+            return { projectId, own, folders: [...new Set([...(own === null ? [] : [own]), ...this.bindings.foldersOf(projectId).map(realOf)])] };
+        });
+    }
+
+    /* Whenever a project is bound or its environment shows another folder, for whoever keeps a program running in one of them. */
+    onInsideGrew(listener: () => void): () => void {
+        this.growthListeners.add(listener);
+
+        return () => {
+            this.growthListeners.delete(listener);
         };
     }
 
+    private insideGrew(): void {
+        for (const listener of this.growthListeners) {
+            listener();
+        }
+    }
+
     /*
-     * A chat that runs in the daemon itself, its commands and file tools included, so it can work only for a project that
-     * runs on the machine. `check` throws why it cannot, and is asked again as it goes on, since a project may be bound
-     * while its chat runs.
+     * The real path is taken once, now, and kept beside the given one: the environment goes on with the folder it mounted,
+     * while a process inside can point a link on the way there elsewhere.
      */
-    inDaemon(given: BackendLaunch): { launch: BackendLaunch; check(): void } {
-        const { launch, owner } = this.chatStart(given);
+    private showed(unit: Unit, mounts: readonly Mount[]): void {
+        const writable = mounts.filter((mount) => mount.as === undefined).flatMap(({ host }) => [host, realOf(host)]);
 
-        return {
-            launch,
-            check: () => {
-                const environment = owner.kind === 'project' ? this.bindingOf(owner.projectId) : null;
+        if (unit.kind === 'bound' ? this.bindings.showed(unit.projectId, writable) : this.instanceMounts.showed(unit.key, writable)) {
+            this.insideGrew();
+        }
+        // After the news: a write that fails ends the preparation, and what runs in a new folder has to stop all the same.
+        (unit.kind === 'bound' ? this.bindings : this.instanceMounts).save();
+    }
 
-                if (environment !== null) {
-                    throw new Error(
-                        `runs its commands on this machine, while this project runs in ${this.provider(environment)?.title ?? environment}. Use an agent that is installed there.`
-                    );
-                }
-
-                const lookup = this.placeNow({ owner, cwd: launch.cwd });
-
-                if (lookup.kind === 'blocked') {
-                    throw new Error(`cannot run here: ${lookup.reason}`);
-                }
-            }
-        };
+    /* What to run once the daemon lets go of the environments. */
+    onDispose(run: () => void): void {
+        this.endings.push(run);
     }
 
     /* The instance a project lives in as it is now, or why it is not ready. */
@@ -521,26 +527,14 @@ export class Environments implements InstanceHost {
             this.drop(key);
         }
         this.preparer.dispose();
+        this.endings.splice(0).forEach((run) => run());
     }
 
-    /* Whose chat it is, by the id the launch carries, which goes no further than here. */
-    private chatStart(given: BackendLaunch): ChatStart {
-        const { [CHAT_ID_VARIABLE]: chatId, ...env } = given.env;
+    /* What the environment of a start's project is called, ready or not; null for a project that runs on the machine. */
+    private boundTitle(owner: StartOwner): string | null {
+        const environment = owner.kind === 'project' ? this.bindingOf(owner.projectId) : null;
 
-        return { launch: { ...given, env }, owner: chatId === undefined ? { kind: 'unknown' } : this.ownerOf(chatId) };
-    }
-
-    private spawnChat(owner: StartOwner, base: SpawnChatProcess, options: ChatSpawnOptions): ReturnType<SpawnChatProcess> {
-        const lookup = this.placeNow({ owner, cwd: options.cwd });
-
-        if (lookup.kind === 'machine') {
-            return base(options);
-        }
-        if (lookup.kind === 'blocked') {
-            throw new Error(lookup.reason);
-        }
-
-        return this.starts.chat(lookup, base, options);
+        return environment === null ? null : (this.provider(environment)?.title ?? environment);
     }
 
     private refreshAll(): void {
@@ -647,11 +641,16 @@ export class Environments implements InstanceHost {
     }
 
     private async prepare(unit: Unit, provider: EnvironmentProvider, target: EnvironmentTarget): Promise<ReadyUnit> {
-        const prepared = await this.preparer.prepare(provider, target, (lease, reason) => {
-            if (this.prepared.get(unit.key)?.relay === lease) {
-                this.lose(unit, reason);
+        const prepared = await this.preparer.prepare(
+            provider,
+            target,
+            (mounts) => this.showed(unit, mounts),
+            (lease, reason) => {
+                if (this.prepared.get(unit.key)?.relay === lease) {
+                    this.lose(unit, reason);
+                }
             }
-        });
+        );
 
         if (unit.kind === 'bound') {
             return { ...prepared, reach: this.openBound(unit.key, prepared.placement, target) };
@@ -850,6 +849,14 @@ function letGo({ reach, relay }: ReadyUnit): void {
         reach.files.end();
     }
     relay?.end();
+}
+
+function realOf(folder: string): string {
+    try {
+        return realpathSync(folder);
+    } catch {
+        return folder;
+    }
 }
 
 function controlKey(unit: Unit): string {

@@ -18,10 +18,10 @@ import {
 import { ClientSinks } from '../client-sinks.ts';
 import { ProjectFsError } from '../disk/fs-error.ts';
 import { samePlace } from '../disk/fs-place.ts';
-import { hostFs } from '../disk/host-fs.ts';
+import { ifInside } from '../disk/machine-start.ts';
 import { readAll, type ProjectFs } from '../disk/project-fs.ts';
 import { errorText } from '../error-text.ts';
-import { currentGit, gitExecutorOn, gitInside, gitPaths, gitWithin, onGit } from '../git/executor.ts';
+import { currentGit, gitInside, gitPaths, gitWithin, onGit, type GitExecutor } from '../git/executor.ts';
 import { repositoryRoot } from '../git/run.ts';
 import { mapLimited } from '../map-limited.ts';
 import type { SessionSink } from '../wire.ts';
@@ -104,10 +104,10 @@ interface ProvenanceOptions {
     /* The repository a folder on the machine is in; git's answer by default. Inside an environment git there answers. */
     repositoryOf?: (directory: string) => Promise<string | null>;
     /*
-     * The files a project inside an environment lives on, null for one on the machine; throws while its environment is
-     * not ready. Such a project has its files read and its git run there, in POSIX paths.
+     * Git for a project, on the files it is read from. It throws for one that lives inside an environment that is not ready,
+     * since its files are there too. One on the machine always has its files, also while its git cannot run.
      */
-    fsOf(projectId: string): ProjectFs | null;
+    gitOf(projectId: string): GitExecutor;
 }
 
 interface Job {
@@ -365,25 +365,29 @@ export class ProvenanceService {
         return this.track(this.writes.run(`${projectId}\0${path}`, () => this.on(projectId, work)));
     }
 
-    /* Runs `work` with git and the file reads where the project lives; a project on the machine as always. */
+    /* Runs `work` with the project's git and the files it is on. */
     private on<T>(projectId: string, work: () => T): T {
-        return onGit(gitExecutorOn(this.options.fsOf(projectId) ?? hostFs), work);
+        return onGit(this.options.gitOf(projectId), work);
     }
 
-    /* Whether a project lies on the file system git runs on in this call; one whose environment is not ready lies nowhere to read. */
+    /*
+     * Whether a project lies on the files git works on in this call; one whose environment is not ready lies nowhere to read.
+     * A folder of this machine is the same files whether its git runs here or in the environment that shows it.
+     */
     private livesWhereGitRuns(projectId: string): boolean {
-        const here = currentGit().fs.place;
-
         try {
-            return samePlace((this.options.fsOf(projectId) ?? hostFs).place, here);
+            return samePlace(this.options.gitOf(projectId).fs.place, currentGit().fs.place);
         } catch {
             return false;
         }
     }
 
-    /* The repository a folder is in, asked where git runs in this call. */
+    /*
+     * The repository a folder is in, asked where git runs in this call. Where git may not start the record goes on without
+     * it, as outside a repository: only the lines a commit took over stay marked.
+     */
     private topOf(directory: string): Promise<string | null> {
-        return gitInside() ? repositoryRoot(directory) : this.repositoryOf(directory);
+        return (gitInside() ? repositoryRoot(directory) : this.repositoryOf(directory)).catch(ifInside(null));
     }
 
     /* `on`, for an event: a project whose environment is not ready notes nothing, as a failed note is forgotten. */

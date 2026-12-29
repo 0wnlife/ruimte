@@ -14,7 +14,7 @@ import type { Area } from '../area.ts';
 import { bestEffort } from '../best-effort.ts';
 import { storedPlace } from '../disk/fs-place.ts';
 import type { MachineHome } from '../disk/machine-home.ts';
-import { readyFs, type FsLookup } from '../disk/project-fs.ts';
+import type { FsLookup } from '../disk/project-fs.ts';
 import { type Dispatcher, type UsageCount } from '../dispatcher.ts';
 import { judgeChange, type InsidePlaces } from '../fs/inside-place.ts';
 import { GitActions } from '../git/actions.ts';
@@ -29,6 +29,7 @@ import { abortOperation, readConflict, readConflicts, resolveConflict, runOperat
 import { diffCheckout, diffCommit, diffFile } from '../git/diff.ts';
 import { currentGit, gitExecutorOn, gitInside, gitOnMachine, gitPaths, MACHINE_GIT, onGit, onMachine } from '../git/executor.ts';
 import { findCommits } from '../git/find-commits.ts';
+import { gitAt } from '../git/folder-place.ts';
 import { IdentityReader } from '../git/identity.ts';
 import type { IgnoredCopies } from '../git/ignored-copies.ts';
 import { listIgnoredFiles } from '../git/ignored.ts';
@@ -157,7 +158,7 @@ function registerUnplaced(dispatcher: Dispatcher, { statuses, machineHome, place
                 });
             }
 
-            return await onGit(gitExecutorOn(readyFs(place)), async () => {
+            return await onGit(gitAt(place), async () => {
                 if (ofMachine && !statuses.expects(client.id, payload.cwd)) {
                     return {};
                 }
@@ -176,7 +177,7 @@ function registerUnplaced(dispatcher: Dispatcher, { statuses, machineHome, place
 
     // A folder of the machine is let go whatever became of its environment, or its client would hear of it until it disconnects.
     dispatcher.register('git.unwatch', async (payload, client) => {
-        const executor = payload.projectId === undefined ? MACHINE_GIT : gitExecutorOn(readyFs(await placeOf(payload)));
+        const executor = payload.projectId === undefined ? MACHINE_GIT : gitAt(await placeOf(payload));
 
         onGit(executor, () => statuses.unwatch(client.id, payload.cwd));
 
@@ -209,7 +210,7 @@ function placed(dispatcher: Dispatcher, placeOf: GitDeps['placeOf']): Pick<Dispa
             dispatcher.register(
                 type,
                 async (payload, client) => {
-                    const executor = gitExecutorOn(readyFs(await placeOf(payload)));
+                    const executor = gitAt(await placeOf(payload));
 
                     return await onGit(executor, () => handler(payload, client));
                 },

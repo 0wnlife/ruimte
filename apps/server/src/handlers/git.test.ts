@@ -203,7 +203,7 @@ test('no git request falls back to the machine while the environment of its chec
 
     await dispatcher.handle(client, JSON.stringify({ id: 'repos', type: 'git.repos', payload: { folder: '/work' } }));
 
-    expect(replies).toEqual([{ id: 'repos', ok: false, error: { code: 'not-ready', message: 'The environment is still starting.' } }]);
+    expect(replies).toEqual([{ id: 'repos', ok: false, error: { code: 'runs-inside', message: 'The environment is still starting.' } }]);
 });
 
 test('a status git does not finish in time is answered with why, before the client gives up on the request', async () => {

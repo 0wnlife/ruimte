@@ -134,7 +134,6 @@ describe.skipIf(process.platform === 'win32' || Bun.which('node') === null)('age
 
                 return projectId === undefined ? [] : [projectId];
             },
-            onMachine: () => [],
             machineEnv: { PATH: process.env.PATH ?? '/usr/bin:/bin', HOME: insideHome, SHELL: '/bin/sh' },
             log: () => undefined
         });
@@ -156,7 +155,7 @@ describe.skipIf(process.platform === 'win32' || Bun.which('node') === null)('age
         await environments.place({ owner: { kind: 'project', projectId: projectIds.app }, cwd: join(appPath, 'src') });
         const launch = { cwd: join(appPath, 'src'), command: ['sh'], env: { [CHAT_ID_VARIABLE]: CHAT } } as unknown as BackendLaunch;
         const exited = Promise.withResolvers<number | null>();
-        const chat = environments.ofProcess(launch).spawn!({
+        const chat = environments.chats.ofProcess(launch).spawn!({
             command: ['sh', '-c', 'printf "%s|%s|%s|%s" "$RUIMTE_TEST_INSTANCE" "$(pwd)" "$PROJECT_SRC" "$1"', 'sh', join(appPath, 'README.md')],
             cwd: join(appPath, 'src'),
             env: { PROJECT_SRC: join(appPath, 'src'), ELSEWHERE: '/no/mount/shows/this' },

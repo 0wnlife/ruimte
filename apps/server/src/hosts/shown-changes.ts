@@ -1,4 +1,5 @@
 import type { HostBranchChange, HostBranchesResult, HostChange, HostCheckLogResult, HostUnreachableReason } from '@ruimte/contracts';
+import { RunsInsideError } from '../disk/machine-start.ts';
 import { HostError, type HostCheckout, type HostProvider } from './provider.ts';
 import type { HostRegistry } from './registry.ts';
 
@@ -76,9 +77,16 @@ export class ShownChanges {
      * branch without a change, comes back without one; a host that is out of reach is said once for all of them.
      */
     async branches(cwds: readonly string[], retry: boolean): Promise<HostBranchesResult> {
+        const refused: RunsInsideError[] = [];
         const places = await Promise.all(
             cwds.map(async (cwd) => {
-                const here = await this.registry.here(cwd).catch(() => null);
+                const here = await this.registry.here(cwd).catch((e: unknown) => {
+                    if (e instanceof RunsInsideError) {
+                        refused.push(e);
+                    }
+
+                    return null;
+                });
 
                 if (here === null) {
                     return { cwd, here };
@@ -89,6 +97,12 @@ export class ShownChanges {
                 return { cwd, here: { ...here, signIn, repo: `${signIn.key}\n${here.provider.id}:${here.checkout.locator}` } };
             })
         );
+
+        // One folder where git may not start does not take the others with it, but it is no branch without a change either.
+        if (refused.length > 0 && refused.length === cwds.length) {
+            throw refused[0]!;
+        }
+
         const repos = new Map<string, { provider: HostProvider; checkout: HostCheckout; inside: boolean; names: Set<string> }>();
 
         for (const { here } of places) {

@@ -6,6 +6,7 @@ import type { AgentEvent } from '@adecore/agents/host';
 import type { ServerFrame } from '@ruimte/contracts';
 import { MachineHome } from '../disk/machine-home.ts';
 import { Dispatcher } from '../dispatcher.ts';
+import { MACHINE_GIT } from '../git/executor.ts';
 import { ProvenanceService } from '../provenance/provenance-service.ts';
 import { provenanceArea } from './provenance.ts';
 import { askOnce } from './test-helpers.ts';
@@ -53,7 +54,7 @@ beforeEach(async () => {
     await mkdir(home, { recursive: true });
     await mkdir(project);
     service = new ProvenanceService({
-        fsOf: () => null,
+        gitOf: () => MACHINE_GIT,
         home,
         locate: () => ({ projectId: 'p1', folder: project }),
         folderOf: (projectId) => (projectId === 'p1' ? project : null),
@@ -106,7 +107,7 @@ describe('provenance.read', () => {
 
     test('refuses what belongs to the state of the machine, even from a project that holds the home', async () => {
         service = new ProvenanceService({
-            fsOf: () => null,
+            gitOf: () => MACHINE_GIT,
             home,
             locate: () => null,
             folderOf: () => root,

@@ -4,6 +4,7 @@ import { Socket } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { hostFs } from '../disk/host-fs.ts';
+import { provideInsideFolders } from '../disk/machine-start.ts';
 import { projectKey, type PlaceKey } from '../disk/place-key.ts';
 import type { FsLookup } from '../disk/project-fs.ts';
 import { settle } from '../testing/settle.ts';
@@ -23,6 +24,7 @@ let guests: { options: StartGuestFsOptions; fs: FakeGuest }[];
 let failing: string | null;
 let environments: Environments;
 let bindings: string;
+let minding: () => void;
 
 function makeEnvironments(): Environments {
     const folders: Record<string, string> = { app, other };
@@ -32,7 +34,6 @@ function makeEnvironments(): Environments {
         connect: () => new Socket(),
         folderOf: (projectId) => folders[projectId] ?? null,
         located: () => [],
-        onMachine: () => Object.entries(folders).map(([projectId, folder]) => ({ projectId, folder, added: [] })),
         projectsHolding: () => [],
         startFs: async (options) => {
             if (failing !== null) {
@@ -81,9 +82,11 @@ beforeEach(async () => {
     failing = null;
     await Promise.all([app, other, join(root, 'trees')].map((folder) => mkdir(folder, { recursive: true })));
     environments = makeEnvironments();
+    minding = provideInsideFolders({ folders: () => environments.insideFolders(), worktreeFolders: () => [] });
 });
 
 afterEach(async () => {
+    minding();
     environments.dispose();
     await rm(root, { recursive: true, force: true });
 });
@@ -161,50 +164,68 @@ describe('a folder a request names without its project', () => {
         await writeFile(join(folder, '.git', 'worktrees', 'side', 'commondir'), '../..\n');
     }
 
-    test('goes by the project that holds it, the nearest when two do', async () => {
+    async function worktree(folder: string, gitDir: string): Promise<string> {
+        await mkdir(folder, { recursive: true });
+        await writeFile(join(folder, '.git'), `gitdir: ${gitDir}\n`);
+
+        return folder;
+    }
+
+    test('runs inside when a process there can write it, and here when none can', async () => {
         await environments.bind('app', ENVIRONMENT);
         await mkdir(join(app, 'src'));
 
         expect(whereOf(await environments.work.at(join(app, 'src')))).toBe('mounted');
         expect(whereOf(await environments.work.at(join(app, 'gone', 'file.ts')))).toBe('mounted');
+        expect(whereOf(await environments.work.at(join(root, 'trees', 'one')))).toBe('mounted');
         expect(whereOf(await environments.work.at(other))).toBe('machine');
         expect(whereOf(await environments.work.at(root))).toBe('machine');
     });
 
-    test('a worktree elsewhere goes by its repository, whichever side made it', async () => {
-        await Promise.all([repository(app), repository(other)]);
+    test('runs in the environment of the project it is in when two show it', async () => {
+        await environments.bind('other', ENVIRONMENT);
         await environments.bind('app', ENVIRONMENT);
-        const worktree = async (name: string, gitDir: string): Promise<string> => {
-            const folder = join(root, 'trees', name);
+        const placeOf = async (path: string) => {
+            const lookup = await environments.work.at(path);
 
-            await mkdir(folder, { recursive: true });
-            await writeFile(join(folder, '.git'), `gitdir: ${gitDir}\n`);
-
-            return folder;
+            return lookup.kind === 'ready' && lookup.fs.place.kind === 'mounted' ? lookup.fs.place.id : null;
         };
 
-        expect(whereOf(await environments.work.at(await worktree('here', join(app, '.git/worktrees/side'))))).toBe('mounted');
-        expect(whereOf(await environments.work.at(await worktree('inside', '/workspace/.git/worktrees/side')))).toBe('mounted');
-        expect(whereOf(await environments.work.at(await worktree('others', join(other, '.git/worktrees/side'))))).toBe('machine');
+        expect(await placeOf(app)).toBe(projectKey('app'));
+        expect(await placeOf(other)).toBe(projectKey('other'));
     });
 
-    test('a worktree made inside an environment that is not ready is refused, since nobody can tell whose it is', async () => {
-        await repository(app);
-        const folder = join(root, 'trees', 'side');
-
-        await mkdir(folder);
-        await writeFile(join(folder, '.git'), 'gitdir: /workspace/.git/worktrees/side\n');
-        state.value = 'stopped';
+    test('a worktree elsewhere goes by its repository', async () => {
+        await Promise.all([repository(app), repository(other)]);
         await environments.bind('app', ENVIRONMENT);
 
-        expect(whereOf(await environments.work.at(folder))).toContain('which is not on this machine');
+        expect(whereOf(await environments.work.at(await worktree(join(root, 'side'), join(app, '.git/worktrees/side'))))).toBe('mounted');
+        expect(whereOf(await environments.work.at(await worktree(join(root, 'others'), join(other, '.git/worktrees/side'))))).toBe('machine');
+        // One git made inside names its repository by the path there, and lies in a folder the environment shows.
+        expect(whereOf(await environments.work.at(await worktree(join(root, 'trees', 'side'), '/workspace/.git/worktrees/side')))).toBe('mounted');
     });
 
-    test('the top of the repository a bound project is a part of goes inside too', async () => {
+    test('is refused with the reason where nobody can tell, and where no environment of a project has it', async () => {
+        await repository(app);
+        const folder = await worktree(join(root, 'unknown'), '/workspace/.git/worktrees/side');
+
+        await environments.bind('app', ENVIRONMENT);
+        expect(whereOf(await environments.work.at(folder))).toContain('cannot tell');
+
+        const minded = provideInsideFolders({ folders: () => [other], worktreeFolders: () => [] });
+
+        try {
+            expect(whereOf(await environments.work.at(other))).toContain(`can write ${other}`);
+        } finally {
+            minded();
+        }
+    });
+
+    test('the repository a bound project is a part of goes inside with all that is in it', async () => {
         await mkdir(join(root, '.git'));
         await environments.bind('app', ENVIRONMENT);
 
         expect(whereOf(await environments.work.at(root))).toBe('mounted');
-        expect(whereOf(await environments.work.at(other))).toBe('machine');
+        expect(whereOf(await environments.work.at(other))).toBe('mounted');
     });
 });

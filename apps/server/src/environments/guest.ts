@@ -54,6 +54,7 @@ function relay() {
         send({ c, t: 'o' });
         sent.set(c, 0);
         socket.on('data', (data) => {
+            if (sockets.get(c) !== socket) return;
             send({ c, t: 'd', d: data.toString('base64') });
             sent.set(c, sent.get(c) + data.length);
             if (sent.get(c) >= WINDOW) socket.pause();
@@ -74,7 +75,8 @@ function relay() {
         } else if (frame.t === 'a') {
             sent.set(frame.c, Math.max(0, sent.get(frame.c) - frame.n));
             if (sent.get(frame.c) < WINDOW) socket.resume();
-        } else if (frame.t === 'e') { sockets.delete(frame.c); socket.end(); }
+        // Read on after the end, or a paused socket would never see the other side close.
+        } else if (frame.t === 'e') { sockets.delete(frame.c); socket.end(); socket.resume(); }
     }, 0);
     process.stdin.on('end', () => process.exit(0));
 }

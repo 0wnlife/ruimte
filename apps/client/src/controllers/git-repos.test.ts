@@ -98,7 +98,7 @@ describe('reading the repositories of a folder', () => {
             link(async () => ({ repos: [], truncated: false })),
             '/work',
             false,
-            { answered: (a) => answers.push(a), again: () => {}, timedOut: () => {} }
+            { answered: (a) => answers.push(a), again: () => {}, unread: () => {} }
         );
         await turnOver();
         expect(answers).toEqual([{ repos: [], truncated: false }]);
@@ -109,7 +109,7 @@ describe('reading the repositories of a folder', () => {
         const failing = link(async () => {
             throw new TransportError('git-failed', 'No');
         });
-        readProjectRepos(failing, '/work', false, { answered: (a) => answers.push(a), again: () => {}, timedOut: () => {} });
+        readProjectRepos(failing, '/work', false, { answered: (a) => answers.push(a), again: () => {}, unread: () => {} });
         await turnOver();
         expect(answers).toEqual([{ repos: [], truncated: false }]);
     });
@@ -120,7 +120,7 @@ describe('reading the repositories of a folder', () => {
         const dropped = link(async () => {
             throw new TransportError('disconnected', 'Gone');
         });
-        readProjectRepos(dropped, '/work', false, { answered: (a) => answers.push(a), again: () => again++, timedOut: () => {} });
+        readProjectRepos(dropped, '/work', false, { answered: (a) => answers.push(a), again: () => again++, unread: () => {} });
         await turnOver();
         expect(answers).toEqual([]);
         expect(again).toBe(0);
@@ -132,15 +132,27 @@ describe('reading the repositories of a folder', () => {
 
     test('a timeout on a link that stays open says so at once and waits on nothing', async () => {
         const answers: unknown[] = [];
-        let timedOut = 0;
+        let unread = 0;
         const slow = link(async () => {
             throw new TransportError('timeout', 'Slow');
         });
-        readProjectRepos(slow, '/work', false, { answered: (a) => answers.push(a), again: () => {}, timedOut: () => timedOut++ });
+        readProjectRepos(slow, '/work', false, { answered: (a) => answers.push(a), again: () => {}, unread: () => unread++ });
         await turnOver();
         expect(answers).toEqual([]);
-        expect(timedOut).toBe(1);
+        expect(unread).toBe(1);
         expect(slow.listeners.size).toBe(0);
+    });
+
+    test('git that does not run on the machine is no answer of no repository', async () => {
+        const answers: unknown[] = [];
+        let unread = 0;
+        const inside = link(async () => {
+            throw new TransportError('runs-inside', 'Git for this project runs inside its environment.');
+        });
+        readProjectRepos(inside, '/work', false, { answered: (a) => answers.push(a), again: () => {}, unread: () => unread++ });
+        await turnOver();
+        expect(answers).toEqual([]);
+        expect(unread).toBe(1);
     });
 
     test('cancelling stops the wait for the link', async () => {
@@ -148,7 +160,7 @@ describe('reading the repositories of a folder', () => {
         const dropped = link(async () => {
             throw new TransportError('disconnected', 'Gone');
         });
-        const cancel = readProjectRepos(dropped, '/work', false, { answered: () => {}, again: () => again++, timedOut: () => {} });
+        const cancel = readProjectRepos(dropped, '/work', false, { answered: () => {}, again: () => again++, unread: () => {} });
         await turnOver();
         cancel();
         dropped.open();

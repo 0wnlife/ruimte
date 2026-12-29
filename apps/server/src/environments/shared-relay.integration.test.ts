@@ -76,7 +76,6 @@ describe.skipIf(process.platform !== 'linux' || (Bun.which('node') === null && B
             folderOf: (projectId) => (projectId === 'bound' ? folder : projectId === 'inside' ? insidePath : null),
             located: () => [{ projectId: 'inside', location: BOX, folder: insidePath }],
             projectsHolding: () => [],
-            onMachine: () => [],
             machineEnv: { PATH: process.env.PATH ?? '/usr/bin:/bin', HOME: insideHome, SHELL: '/bin/sh' },
             log: () => undefined
         });

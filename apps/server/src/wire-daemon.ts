@@ -262,7 +262,8 @@ export async function wireDaemon({ runtime, launcher, seams, shutdown }: WireInp
             providers,
             lineage: stores.lineage,
             seams,
-            git
+            git,
+            environments: environments.environments
         })
     );
     const network = provide('network', wireNetwork(config, compiled, machine, seams, later));

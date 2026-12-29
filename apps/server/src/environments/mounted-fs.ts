@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import { join, posix, relative, sep, win32 } from 'node:path';
+import { isWithin } from '@adecore/utils/path';
 import { ProjectFsError } from '../disk/fs-error.ts';
 import type { FsPlace } from '../disk/fs-place.ts';
 import { isSegment, type PathFlavor } from '../disk/paths.ts';
@@ -20,7 +21,7 @@ import {
     type WatchListener,
     type WriteOptions
 } from '../disk/project-fs.ts';
-import { hostPath, insidePath, isWithin, type Mount } from './boot.ts';
+import { hostPath, insidePath, type Mount } from './boot.ts';
 
 /* The machine's own flavor, since every path this port takes and gives is the machine's. */
 const NATIVE: PathFlavor = sep === '\\' ? win32 : posix;

@@ -1,26 +1,26 @@
+import { isWithin } from '@adecore/utils/path';
 import { hostFs } from '../disk/host-fs.ts';
+import { startPlaceOf } from '../disk/machine-start.ts';
 import type { PlaceKey } from '../disk/place-key.ts';
 import type { FsLookup } from '../disk/project-fs.ts';
-import { realOfNearest, realOrSelf } from '../disk/real-path.ts';
-import { isWithin } from './boot.ts';
+import { realOfNearest } from '../disk/real-path.ts';
 import type { BoundFiles } from './bound-files.ts';
 import type { InsideLocation } from './location.ts';
-import { repositoryFolderOf } from './repository-folder.ts';
 import type { Unit } from './units.ts';
 
-/* A project whose folder is on the machine: that folder, and the checkouts outside it a person added to the project. */
-export interface MachineProject {
+/* A bound project with the folders of this machine a process in its environment can write, all by their real paths. */
+export interface WritingProject {
     projectId: string;
-    folder: string;
-    added: readonly string[];
+    // Its own folder, one of `folders`; null while the machine does not know it.
+    own: string | null;
+    folders: readonly string[];
 }
 
 export interface WorkHost {
     /* Why nobody knows which projects are bound; null while that is known. */
     readonly unreadable: string | null;
-    hasBound(): boolean;
     unitOf(projectId: string): Unit | null;
-    projects(): readonly MachineProject[];
+    writing(): readonly WritingProject[];
     /* The files of the instance a project lives in. */
     lookupAt(location: InsideLocation): FsLookup;
     /* The files of a bound project whose environment is ready. */
@@ -75,18 +75,24 @@ export class WorkPlaces {
         return this.now(projectId);
     }
 
-    /* Where work in a folder of the machine runs that names no project. */
+    /*
+     * Where work in a folder of the machine runs that names no project. Whether it may run here is `disk/machine-start.ts`'s to
+     * say; this adds whose environment it then runs in.
+     */
     async at(path: string): Promise<FsLookup> {
         if (this.host.unreadable !== null) {
             return { kind: 'not-ready', reason: this.host.unreadable };
         }
-        if (!this.host.hasBound()) {
+
+        const place = await startPlaceOf(path);
+
+        if (place.kind === 'here') {
             return ON_MACHINE;
         }
 
-        const found = await this.projectAt(path);
+        const projectId = place.kind === 'inside' ? this.projectWriting(place.written, await realOfNearest(path)) : null;
 
-        return found.kind === 'lost' ? { kind: 'not-ready', reason: found.reason } : found.projectId === null ? ON_MACHINE : await this.of(found.projectId);
+        return projectId === null ? { kind: 'not-ready', reason: place.refusal } : await this.of(projectId);
     }
 
     /* Hears the place of a project whose work may run elsewhere now than it did, or can run again. */
@@ -105,69 +111,16 @@ export class WorkPlaces {
     }
 
     /*
-     * The project a folder belongs to: the one whose folder holds it, the nearest when several do. A folder in none is a
-     * worktree or the top of a repository, and belongs to the bound project of that repository, since its programs inside
-     * can write what git runs there.
+     * The bound project whose folders hold one that can be written inside, which is the environment it is written from. Two
+     * projects may share it, so the one the path is in comes first, the nearest when it is in both.
      */
-    private async projectAt(path: string): Promise<{ kind: 'found'; projectId: string | null } | { kind: 'lost'; reason: string }> {
-        const real = await realOfNearest(path);
-        const folders = await Promise.all(
-            this.host
-                .projects()
-                .flatMap(({ projectId, folder, added }) => [folder, ...added].map(async (each) => ({ projectId, folder: await realOrSelf(each) })))
-        );
-        const [nearest] = folders
-            .filter(({ folder }) => isWithin(folder, real))
-            // An added folder may be of two projects; one that runs inside is the safe answer.
-            .sort((left, right) => right.folder.length - left.folder.length || Number(this.isBound(right.projectId)) - Number(this.isBound(left.projectId)));
+    private projectWriting(written: string, path: string): string | null {
+        const depth = ({ own }: WritingProject): number => (own !== null && isWithin(own, path) ? own.length : -1);
+        const [nearest] = this.host
+            .writing()
+            .filter(({ folders }) => folders.includes(written))
+            .sort((left, right) => depth(right) - depth(left));
 
-        if (nearest !== undefined) {
-            return { kind: 'found', projectId: nearest.projectId };
-        }
-
-        const bound = folders.filter(({ projectId }) => this.isBound(projectId));
-        const repository = await repositoryFolderOf(real);
-
-        if (repository.kind === 'elsewhere') {
-            return await this.madeInside(repository, bound);
-        }
-        if (repository.kind === 'here') {
-            for (const { projectId, folder } of bound) {
-                const own = await repositoryFolderOf(folder);
-
-                if (isWithin(folder, repository.folder) || (own.kind === 'here' && isWithin(own.folder, repository.folder))) {
-                    return { kind: 'found', projectId };
-                }
-            }
-        }
-
-        return { kind: 'found', projectId: null };
-    }
-
-    /* A worktree git made inside, which names its repository by the path there. */
-    private async madeInside(
-        { checkout, gitDir }: { checkout: string; gitDir: string },
-        bound: readonly { projectId: string; folder: string }[]
-    ): Promise<{ kind: 'found'; projectId: string } | { kind: 'lost'; reason: string }> {
-        for (const { projectId, folder } of bound) {
-            const lookup = await this.of(projectId);
-
-            if (lookup.kind === 'not-ready') {
-                continue;
-            }
-
-            const named = await realOfNearest(lookup.fs.fromProgram(gitDir));
-            const own = await repositoryFolderOf(folder);
-
-            if (isWithin(folder, named) || (own.kind === 'here' && isWithin(own.folder, named))) {
-                return { kind: 'found', projectId };
-            }
-        }
-
-        return { kind: 'lost', reason: `The repository of ${checkout} is at ${gitDir}, which is not on this machine. Start the environment it was made in.` };
-    }
-
-    private isBound(projectId: string): boolean {
-        return this.host.unitOf(projectId)?.kind === 'bound';
+        return nearest?.projectId ?? null;
     }
 }

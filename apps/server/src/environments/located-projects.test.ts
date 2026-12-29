@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
 import { Socket } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -47,7 +47,6 @@ function setUp(reply: (argv: string[]) => Answer = insideAnswers(), options: Par
 
             return fs;
         },
-        onMachine: () => [],
         machineEnv: { PATH: '/usr/bin', HOME: '/home/me' },
         log: () => undefined,
         ...options
@@ -112,6 +111,43 @@ afterEach(() => {
 });
 
 describe('a project that lives inside an instance', () => {
+    test('what its instance shows of this machine counts as written inside, right after a restart too, and its own path does not', async () => {
+        const root = await realpath(await mkdtemp(join(tmpdir(), 'ruimte-instance-mounts-')));
+
+        try {
+            const [shown, copied] = [join(root, 'shown'), join(root, 'copied')];
+            const mountsPath = join(root, 'environment-mounts.json');
+            await mkdir(shown);
+            await mkdir(copied);
+            setUp(insideAnswers(), { mountsPath, path: join(root, 'environments.json') });
+            const mounts = () =>
+                Promise.resolve([
+                    { host: shown, inside: '/shown' },
+                    { host: copied, inside: '/copied', as: 'copy' as const }
+                ]);
+            withProviders(provider(state, { mounts, network: () => Promise.resolve('host') }));
+            const grew: (string[] | null)[] = [];
+            environments.onInsideGrew(() => grew.push(environments.insideFolders()));
+            await environments.status('in1');
+            expect([environments.mayWriteHere(), environments.insideFolders()]).toEqual([true, [shown]]);
+            expect(grew).toEqual([[shown]]);
+
+            environments.dispose();
+            setUp(insideAnswers(), { mountsPath });
+            expect([environments.mayWriteHere(), environments.insideFolders()]).toEqual([true, [shown]]);
+
+            located = [];
+            expect(environments.insideFolders()).toEqual([]);
+
+            environments.dispose();
+            await writeFile(mountsPath, 'no json');
+            setUp(insideAnswers(), { mountsPath });
+            expect([environments.mayWriteHere(), environments.insideFolders()]).toEqual([true, null]);
+        } finally {
+            await rm(root, { recursive: true, force: true });
+        }
+    });
+
     test('runs its processes inside at its own path, its exec client on the machine', async () => {
         expect(await environments.status('in1')).toMatchObject({ projectId: 'in1', environment: 'docker/container', ready: true, location });
         expect(targets.at(-1)).toMatchObject({ instance: 'box', folder: '/workspaces/app', projectId: 'in1' });
@@ -121,7 +157,7 @@ describe('a project that lives inside an instance', () => {
             lives: { hostCwd: process.cwd() }
         });
 
-        startChat(environments.ofProcess(chatLaunch('chat-in1')));
+        startChat(environments.chats.ofProcess(chatLaunch('chat-in1')));
         const chat = fake.spawned.at(-1)!;
 
         expect(chat.options.cwd).toBe(process.cwd());
@@ -357,21 +393,21 @@ describe('a project that lives inside an instance', () => {
         const before = fake.spawned.length;
 
         expect(await environments.place(startOf('in1', '/workspaces/app'))).toMatchObject({ kind: 'blocked' });
-        expect(() => startChat(environments.ofProcess(chatLaunch('chat-in1')))).toThrow('lives in Docker, which is not ready');
-        expect(() => startChat(environments.ofProtocol(chatLaunch('chat-in1')))).toThrow('lives in Docker, which is not ready');
+        expect(() => startChat(environments.chats.ofProcess(chatLaunch('chat-in1')))).toThrow('lives in Docker, which is not ready');
+        expect(() => startChat(environments.chats.ofProtocol(chatLaunch('chat-in1')))).toThrow('lives in Docker, which is not ready');
         expect(fake.spawned).toHaveLength(before);
     });
 
     test('a chat whose agent is told its folder runs inside, where that folder is its own', async () => {
         await environments.status('in1');
-        startChat(environments.ofProtocol(chatLaunch('chat-in1')));
+        startChat(environments.chats.ofProtocol(chatLaunch('chat-in1')));
 
         expect(fake.spawned.at(-1)!.options.command).toContain('/workspaces/app');
         expect(fake.spawned.at(-1)!.options.cwd).toBe(process.cwd());
     });
 
     test('a chat that runs in the daemon cannot work for it, ready or not', async () => {
-        const { check } = environments.inDaemon(chatLaunch('chat-in1'));
+        const { check } = environments.chats.inDaemon(chatLaunch('chat-in1'));
 
         expect(check).toThrow('while this project runs in Docker');
         await environments.status('in1');
@@ -380,7 +416,7 @@ describe('a project that lives inside an instance', () => {
 
     test('a start whose project cannot be told is refused, and one that names a project not read yet waits for that project', async () => {
         expect(environments.placeNow({ owner: environments.ownerOf('stray'), cwd: '/workspaces/app' })).toMatchObject({ kind: 'blocked' });
-        expect(() => startChat(environments.ofProcess(chatLaunch('stray')))).toThrow('cannot tell which project');
+        expect(() => startChat(environments.chats.ofProcess(chatLaunch('stray')))).toThrow('cannot tell which project');
 
         setUp(insideAnswers(), { folderOf: () => null, projectsHolding: () => [] });
 

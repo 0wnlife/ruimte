@@ -1,11 +1,13 @@
 import { afterEach, beforeEach, describe, expect, jest, test } from 'bun:test';
-import { mkdir, mkdtemp, rm, stat, symlink } from 'node:fs/promises';
+import { mkdir, mkdtemp, realpath, rm, stat, symlink } from 'node:fs/promises';
 import { Socket } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { BackendLaunch, ChatSpawnOptions, SpawnChatProcess } from '@adecore/agents/chat';
 import { ANSWER_TIMEOUT_MS, MAX_ENVIRONMENT_DETAIL } from '@ruimte/contracts';
+import { provideInsideFolders, startRefusal } from '../disk/machine-start.ts';
 import { projectKey } from '../disk/place-key.ts';
+import { EnvironmentBindings } from './bindings.ts';
 import { shareInside, WRITE_HOOKS_SCRIPT } from './boot.ts';
 import { Environments, type TerminalPlace } from './environments.ts';
 import { INSTALL_TIMEOUT_MS } from './installs.ts';
@@ -40,16 +42,16 @@ function withProviders(...providers: EnvironmentProvider[]): void {
     environments.attach({ environments: () => providers, onEnvironmentsChanged: () => () => undefined });
 }
 
-function setUp(reply: (argv: string[]) => Answer): void {
+function setUp(reply: (argv: string[]) => Answer, path?: string): void {
     startFs = () => new Promise<never>(() => undefined);
     fake = fakeSpawn(reply);
     environments = new Environments({
+        path,
         spawn: fake.spawn,
         connect: () => new Socket(),
         folderOf: (projectId) => folders.get(projectId) ?? null,
         projectsHolding: (nodeId) => holders.get(nodeId) ?? [],
         located: () => located,
-        onMachine: () => [...folders].map(([projectId, own]) => ({ projectId, folder: own, added: [] })),
         startFs: (started) => startFs(started),
         machineEnv: { PATH: '/usr/bin', HOME: '/home/me' },
         log: (message) => logged.push(message)
@@ -89,7 +91,14 @@ function startChat(launch: BackendLaunch, options: Partial<ChatSpawnOptions> = {
 
 function placeTerminal(
     sessionId: string,
-    more: { cwd?: string; projectId?: string; agent?: string; base?: Record<string, string> } = {}
+    more: {
+        cwd?: string;
+        projectId?: string;
+        agent?: string;
+        base?: Record<string, string>;
+        approved?: Record<string, string>;
+        lateVariables?: () => Promise<Record<string, string>>;
+    } = {}
 ): Promise<TerminalPlace> {
     return environments.placeTerminal({
         owner: { kind: 'project', projectId: more.projectId ?? 'p1' },
@@ -97,7 +106,8 @@ function placeTerminal(
         sessionId,
         run: { kind: 'shell' },
         agent: more.agent,
-        variables: { base: more.base ?? {} }
+        variables: { base: more.base ?? {}, ...(more.approved === undefined ? {} : { approved: more.approved }) },
+        lateVariables: more.lateVariables
     });
 }
 
@@ -130,14 +140,14 @@ afterEach(async () => {
 describe('a project with no binding', () => {
     test('runs on the machine, its chats too', () => {
         expect(placeOf()).toEqual({ kind: 'machine' });
-        const spawned = startChat(environments.ofProcess(chatLaunch(folder)));
+        const spawned = startChat(environments.chats.ofProcess(chatLaunch(folder)));
 
         expect(spawned.pid).toBeGreaterThan(0);
         expect(fake.spawned.at(-1)!.options.command).toEqual(['claude']);
     });
 
     test('a launch made before the project was bound still runs inside once it is', async () => {
-        const decorated = environments.ofProcess(chatLaunch(folder));
+        const decorated = environments.chats.ofProcess(chatLaunch(folder));
         await environments.bind('p1', 'docker/container');
 
         startChat(decorated);
@@ -206,7 +216,7 @@ describe('a bound project', () => {
         await environments.bind('p1', 'docker/container');
 
         expect(placeOf()).toMatchObject({ kind: 'blocked' });
-        const decorated = environments.ofProcess(chatLaunch(folder));
+        const decorated = environments.chats.ofProcess(chatLaunch(folder));
         expect(() => startChat(decorated)).toThrow('not ready');
     });
 
@@ -251,7 +261,7 @@ describe('a bound project', () => {
 
     test('starts a chat CLI inside, its variables on stdin and none of the machine variables', async () => {
         await environments.bind('p1', 'docker/container');
-        const decorated = environments.ofProcess(chatLaunch(folder));
+        const decorated = environments.chats.ofProcess(chatLaunch(folder));
         const before = fake.spawned.length;
 
         decorated.spawn!({
@@ -273,7 +283,7 @@ describe('a bound project', () => {
         await environments.bind('p1', 'docker/container');
         const before = fake.spawned.length;
 
-        startChat(environments.ofProcess(chatLaunch(folder)), { command: ['claude', "it's"] });
+        startChat(environments.chats.ofProcess(chatLaunch(folder)), { command: ['claude', "it's"] });
 
         const command = fake.spawned[before]!.options.command;
         expect(command).toHaveLength(3);
@@ -285,7 +295,7 @@ describe('a bound project', () => {
     test('stops a chat inside before its exec client, which may be the only way in', async () => {
         await environments.bind('p1', 'docker/container');
         let ended = false;
-        const chat = startChat(environments.ofProcess(chatLaunch(folder)), {
+        const chat = startChat(environments.chats.ofProcess(chatLaunch(folder)), {
             onExit: () => {
                 ended = true;
             }
@@ -306,7 +316,7 @@ describe('a bound project', () => {
 
     test('kills a chat inside at once when it is killed here', async () => {
         await environments.bind('p1', 'docker/container');
-        const chat = startChat(environments.ofProcess(chatLaunch(folder)));
+        const chat = startChat(environments.chats.ofProcess(chatLaunch(folder)));
         const from = fake.spawned.length;
 
         chat.kill('SIGKILL');
@@ -317,7 +327,7 @@ describe('a bound project', () => {
 
     test('looks after a chat inside whose exec client ended by itself, as on a lost connection', async () => {
         await environments.bind('p1', 'docker/container');
-        startChat(environments.ofProcess(chatLaunch(folder)));
+        startChat(environments.chats.ofProcess(chatLaunch(folder)));
         const from = fake.spawned.length;
 
         fake.spawned.at(-1)!.options.onExit(255);
@@ -457,6 +467,185 @@ describe('a bound project', () => {
         await environments.bind('p1', 'docker/container');
 
         expect(placeOf(join(linked, 'src'))).toMatchObject({ kind: 'inside', cwd: '/workspaces/app/src' });
+    });
+
+    test('what a process inside can write is the project and all its environment showed, also while that is stopped', async () => {
+        const beside = join(folder, 'beside');
+        const project = join(folder, 'project');
+        await mkdir(beside);
+        await mkdir(project);
+        folders.set('p1', project);
+        withProviders(
+            provider(state, {
+                mounts: () =>
+                    Promise.resolve([
+                        { host: project, inside: '/workspaces/app' },
+                        { host: beside, inside: '/workspaces/beside' }
+                    ])
+            })
+        );
+        expect([environments.mayWriteHere(), environments.insideFolders()]).toEqual([false, []]);
+
+        await environments.bind('p1', 'docker/container');
+        await environments.control('p1', 'stop');
+        expect(new Set(environments.insideFolders())).toEqual(new Set([project, beside]));
+
+        await environments.bind('p1', null);
+        expect([environments.mayWriteHere(), environments.insideFolders()]).toEqual([false, []]);
+    });
+
+    test('a folder counts as soon as the provider names it, also when the environment never gets ready', async () => {
+        const beside = join(folder, 'beside');
+        await mkdir(beside);
+        setUp(insideAnswers('base64'));
+        const grew: (string[] | null)[] = [];
+        environments.onInsideGrew(() => grew.push(environments.insideFolders()));
+        const mounts = (host: string) => () =>
+            Promise.resolve([
+                { host: folder, inside: '/workspaces/app' },
+                { host, inside: '/workspaces/beside' }
+            ]);
+        withProviders(provider(state, { mounts: mounts(beside) }));
+
+        expect(await environments.bind('p1', 'docker/container')).toMatchObject({ state: 'failed' });
+        expect(environments.insideFolders()).toContain(beside);
+        // Once for the binding and once for the folders it showed.
+        expect(grew).toHaveLength(2);
+        expect(grew[1]).toContain(beside);
+    });
+
+    test('a folder mounted through a link of the project stays refused once that link leads elsewhere', async () => {
+        const root = await realpath(folder);
+        const [project, first, second] = [join(root, 'project'), join(root, 'first'), join(root, 'second')];
+        const link = join(project, 'shared');
+        await Promise.all([project, first, second].map((path) => mkdir(path)));
+        await symlink(first, link);
+        folders.set('p1', project);
+        // Never gets ready, so nothing after the answer about the mounts has a say in it.
+        setUp(insideAnswers('base64'));
+        withProviders(
+            provider(state, {
+                mounts: () =>
+                    Promise.resolve([
+                        { host: project, inside: '/workspaces/app' },
+                        { host: link, inside: '/workspaces/shared' }
+                    ])
+            })
+        );
+        await environments.bind('p1', 'docker/container');
+        await rm(link);
+        await symlink(second, link);
+        const minded = provideInsideFolders({ folders: () => environments.insideFolders(), worktreeFolders: () => [] });
+
+        try {
+            expect(await startRefusal(first)).toContain(first);
+            // What a next start of the environment would mount.
+            expect(await startRefusal(second)).toContain(second);
+        } finally {
+            minded();
+        }
+    });
+
+    test('a folder that could not be written down counts all the same, and is written at the next try', async () => {
+        const path = join(folder, 'environments.json');
+        const beside = join(folder, 'beside');
+        await mkdir(beside);
+        setUp(insideAnswers(), path);
+        let grew = 0;
+        environments.onInsideGrew(() => grew++);
+        let asked = 0;
+        withProviders(
+            provider(state, {
+                mounts: async () => {
+                    // A folder in the place of the file fails the write on every system.
+                    await rm(path, { recursive: true });
+                    if (++asked === 1) {
+                        await mkdir(path);
+                    }
+
+                    return [
+                        { host: folder, inside: '/workspaces/app' },
+                        { host: beside, inside: '/workspaces/beside' }
+                    ];
+                }
+            })
+        );
+
+        expect(await environments.bind('p1', 'docker/container')).toMatchObject({ state: 'failed' });
+        expect(environments.insideFolders()).toContain(beside);
+        // Once for the binding and once for the folders it showed.
+        expect(grew).toBe(2);
+
+        expect(await environments.refresh('p1')).toMatchObject({ ready: true });
+        expect(new EnvironmentBindings(path).foldersOf('p1')).toContain(beside);
+    });
+
+    test('a binding that cannot be written down is not made', async () => {
+        const path = join(folder, 'environments.json');
+        const bindings = new EnvironmentBindings(path);
+        bindings.set('p1', 'docker/container');
+        await rm(path);
+        await mkdir(path);
+
+        expect(() => bindings.set('p1', null)).toThrow();
+        expect(() => bindings.set('p2', 'docker/container')).toThrow();
+        expect([bindings.of('p1'), bindings.of('p2')]).toEqual(['docker/container', null]);
+    });
+
+    test('keeps the folders of the environment before when a project moves to another', async () => {
+        const [first, second] = [join(folder, 'first'), join(folder, 'second')];
+        await mkdir(first);
+        await mkdir(second);
+        const showing = (id: string, host: string) =>
+            provider(state, {
+                id,
+                mounts: () =>
+                    Promise.resolve([
+                        { host: folder, inside: '/workspaces/app' },
+                        { host, inside: '/beside' }
+                    ])
+            });
+        withProviders(showing('docker/container', first), showing('podman/container', second));
+        await environments.bind('p1', 'docker/container');
+        await environments.bind('p1', 'podman/container');
+        expect(environments.insideFolders()).toEqual(expect.arrayContaining([first, second]));
+
+        await environments.bind('p1', null);
+        expect(environments.insideFolders()).toEqual([]);
+    });
+
+    test('a copy or a read-only mount is no folder a process inside can write, the project itself always is', async () => {
+        const [copied, readOnly] = [join(folder, 'copied'), join(folder, 'read-only')];
+        await mkdir(copied);
+        await mkdir(readOnly);
+        withProviders(
+            provider(state, {
+                mounts: () =>
+                    Promise.resolve([
+                        { host: folder, inside: '/workspaces/app', as: 'copy' },
+                        { host: copied, inside: '/copied', as: 'copy' },
+                        { host: readOnly, inside: '/read-only', as: 'read-only' }
+                    ])
+            })
+        );
+        expect(await environments.bind('p1', 'docker/container')).toMatchObject({ ready: true });
+        expect(new Set(environments.insideFolders())).toEqual(new Set([folder]));
+    });
+
+    test('the next daemon knows what an environment showed before that answered it once', () => {
+        const path = join(folder, 'environments.json');
+        const bindings = new EnvironmentBindings(path);
+        bindings.set('p1', 'docker/container');
+        bindings.showed('p1', ['/work/app', '/work/beside']);
+        bindings.save();
+        expect(new EnvironmentBindings(path).foldersOf('p1')).toEqual(['/work/app', '/work/beside']);
+
+        bindings.set('p1', null);
+        expect(new EnvironmentBindings(path).foldersOf('p1')).toEqual([]);
+        // What a late answer of the environment says of a project that left it binds nothing again.
+        bindings.showed('p1', ['/work/app']);
+        bindings.save();
+        expect(new EnvironmentBindings(path).projects()).toEqual([]);
     });
 
     test('prepares again once its extension defined it anew', async () => {
@@ -608,7 +797,7 @@ describe('who a start belongs to', () => {
     });
 
     test('is unknown for a chat no project holds, which starts only where no project may run inside', async () => {
-        const stray = environments.ofProcess(chatLaunch(folder, 'stray'));
+        const stray = environments.chats.ofProcess(chatLaunch(folder, 'stray'));
 
         expect(startChat(stray).pid).toBeGreaterThan(0);
         located = [ELSEWHERE_INSIDE];
@@ -619,7 +808,7 @@ describe('who a start belongs to', () => {
     });
 
     test('goes no further than here: the CLI never sees the id of its chat', () => {
-        expect(environments.ofProcess(chatLaunch(folder)).env).toEqual({});
+        expect(environments.chats.ofProcess(chatLaunch(folder)).env).toEqual({});
     });
 });
 
@@ -627,7 +816,7 @@ describe('a chat whose agent is told its folder', () => {
     test('is refused where the folder has another path inside, with what to do about it', async () => {
         await environments.bind('p1', 'docker/container');
 
-        expect(() => startChat(environments.ofProtocol(chatLaunch(folder)))).toThrow(`has it at /workspaces/app. Mount it at ${folder} there too`);
+        expect(() => startChat(environments.chats.ofProtocol(chatLaunch(folder)))).toThrow(`has it at /workspaces/app. Mount it at ${folder} there too`);
     });
 
     test('runs where the folder has the same path, without the folders beside it that do not', async () => {
@@ -641,7 +830,7 @@ describe('a chat whose agent is told its folder', () => {
             })
         );
         await environments.bind('p1', 'docker/container');
-        const launch = environments.ofProtocol({ ...chatLaunch(folder), folders: [join(folder, 'more'), '/srv/docs', '/srv/other'] });
+        const launch = environments.chats.ofProtocol({ ...chatLaunch(folder), folders: [join(folder, 'more'), '/srv/docs', '/srv/other'] });
 
         startChat(launch);
 
@@ -650,7 +839,7 @@ describe('a chat whose agent is told its folder', () => {
     });
 
     test('is left as it is on the machine', () => {
-        const launch = environments.ofProtocol({ ...chatLaunch(folder), folders: ['/srv/docs'] });
+        const launch = environments.chats.ofProtocol({ ...chatLaunch(folder), folders: ['/srv/docs'] });
 
         startChat(launch);
 
@@ -661,7 +850,7 @@ describe('a chat whose agent is told its folder', () => {
 
 describe('a chat that runs in the daemon', () => {
     test('may go on until its project is bound, ready or not', async () => {
-        const { check } = environments.inDaemon(chatLaunch(folder));
+        const { check } = environments.chats.inDaemon(chatLaunch(folder));
 
         expect(check).not.toThrow();
         await environments.bind('p1', 'docker/container');
@@ -671,12 +860,108 @@ describe('a chat that runs in the daemon', () => {
     });
 
     test('may not where its project cannot be told and one may run inside', () => {
-        const { check } = environments.inDaemon(chatLaunch(folder, 'stray'));
+        const { check } = environments.chats.inDaemon(chatLaunch(folder, 'stray'));
 
         expect(check).not.toThrow();
         located = [ELSEWHERE_INSIDE];
         expect(check).toThrow('cannot run here');
     });
+});
+
+describe('a terminal on its way inside', () => {
+    test('gets a first line that was made for it as it is, and its exec client nothing of the launch', async () => {
+        await environments.bind('p1', 'docker/container');
+        const line = `codex '/not/a/host/path' "it's" ${'x'.repeat(2000)}`;
+        const before = fake.spawned.length;
+
+        const place = await placeTerminal('n1', {
+            approved: { PATH: '/app/bin', DOCKER_HOST: 'tcp://elsewhere' },
+            lateVariables: () => Promise.resolve({ RUIMTE_START_LINE: line })
+        });
+
+        const script = fake.spawned
+            .slice(before)
+            .find((spawn) => scriptOf(spawn.options.command).includes('ruimte-env.XXXXXX'))!
+            .written.join('');
+        expect(script).toContain(`export RUIMTE_START_LINE='${line.replaceAll("'", `'\\''`)}'\n`);
+        expect(script).toContain("export DOCKER_HOST='tcp://elsewhere'\n");
+        expect(place.kind === 'inside' ? place.terminal.env : null).toMatchObject({ PATH: '/usr/bin', HOME: '/home/me', TERM: 'xterm-256color' });
+        expect(place.kind === 'inside' ? place.terminal.env.DOCKER_HOST : 'none').toBeUndefined();
+    });
+
+    test('takes no first line where it cannot start', async () => {
+        state.value = 'stopped';
+        await environments.bind('p1', 'docker/container');
+        const lateVariables = jest.fn(() => Promise.resolve({}));
+
+        expect((await placeTerminal('n1', { lateVariables })).kind).toBe('blocked');
+        expect(lateVariables).not.toHaveBeenCalled();
+    });
+
+    test('keeps the way back to the machine open while it is placed', async () => {
+        await environments.bind('p1', 'docker/container');
+        const relay = fake.spawned.find((spawn) => spawn.options.command.includes('ruimte-relay'))!;
+        const gate = Promise.withResolvers<Record<string, string>>();
+        const asked = Promise.withResolvers<void>();
+        const placing = placeTerminal('n1', {
+            lateVariables: () => {
+                asked.resolve();
+
+                return gate.promise;
+            }
+        });
+        await asked.promise;
+
+        await environments.bind('p1', null);
+        expect(relay.killed).toEqual([]);
+        gate.resolve({});
+        const place = await placing;
+        if (place.kind !== 'inside') {
+            throw new Error('not inside');
+        }
+        await place.terminal.ended();
+        await until(() => relay.killed.length > 0);
+    });
+
+    test('lets go of the way back when it cannot be placed', async () => {
+        await environments.bind('p1', 'docker/container');
+        const relay = fake.spawned.find((spawn) => spawn.options.command.includes('ruimte-relay'))!;
+
+        expect(await placeTerminal('n1', { lateVariables: () => Promise.reject(new Error('no line')) })).toMatchObject({
+            kind: 'blocked',
+            reason: expect.stringContaining('no line')
+        });
+        await environments.bind('p1', null);
+        await until(() => relay.killed.length > 0);
+    });
+});
+
+describe('a chat that keeps its history on the machine', () => {
+    test('does not start in a bound project, ready or not, and says why', async () => {
+        const launch = environments.chats.ofMachine(chatLaunch(folder));
+
+        startChat(launch);
+        expect(fake.spawned.at(-1)!.options.command).toEqual(['claude']);
+        await environments.bind('p1', 'docker/container');
+        expect(() => startChat(launch)).toThrow('keeps its settings and history on this machine, while this project runs in Docker');
+        state.value = 'stopped';
+        await environments.refresh('p1');
+        expect(() => startChat(launch)).toThrow('keeps its settings and history on this machine');
+    });
+});
+
+test('tells which launch started its CLI inside', async () => {
+    withProviders(provider(state, { mounts: () => Promise.resolve([{ host: folder, inside: folder }]) }));
+    const launch = environments.chats.ofProtocol(chatLaunch(folder));
+
+    startChat(launch);
+    expect(environments.chats.startedInside(launch.spawn)).toBe(false);
+    await environments.bind('p1', 'docker/container');
+    startChat(launch);
+    expect(environments.chats.startedInside(launch.spawn)).toBe(true);
+    await environments.bind('p1', null);
+    startChat(launch);
+    expect(environments.chats.startedInside(launch.spawn)).toBe(false);
 });
 
 function agents(accountFolders: string[] = []): EnvironmentAgents {
@@ -703,7 +988,7 @@ describe('the agent CLIs inside', () => {
     test('a chat whose CLI is not inside does not start, and says how to install it', async () => {
         environments.useAgents(agents());
         await environments.bind('p1', 'docker/container');
-        const decorated = environments.ofProcess(chatLaunch(folder));
+        const decorated = environments.chats.ofProcess(chatLaunch(folder));
 
         expect(() => startChat(decorated, { command: ['/usr/local/bin/claude'] })).toThrow(
             'Claude Code is not installed in Docker. Install it from Run, Environment.'
@@ -749,7 +1034,7 @@ describe('the agent CLIs inside', () => {
             await environments.bind('p1', 'docker/container');
             const before = fake.spawned.length;
 
-            environments.ofProcess(chatLaunch(folder)).spawn!({
+            environments.chats.ofProcess(chatLaunch(folder)).spawn!({
                 command: ['/usr/local/bin/claude', '-p'],
                 cwd: folder,
                 env: { PATH: '/usr/bin', HOME: '/home/me', ANTHROPIC_API_KEY: 'sk-test' },
@@ -829,7 +1114,7 @@ describe('installing a CLI inside', () => {
             ]
         });
         expect(last.install).toBeUndefined();
-        startChat(environments.ofProcess(chatLaunch(folder)));
+        startChat(environments.chats.ofProcess(chatLaunch(folder)));
         expect(decodedEnv(fake.spawned.at(-1)!)).toContain("export PATH='/usr/bin:/home/dev/.claude/bin'");
     });
 
@@ -1017,7 +1302,7 @@ describe('the relay of a network inside', () => {
     test('stays for a process inside after its project was bound elsewhere, and ends with that process', async () => {
         setUpTwo({ 'box-p1': 'boot/net:[1]' });
         await environments.bind('p1', 'docker/container');
-        startChat(environments.ofProcess(chatLaunch(folder)));
+        startChat(environments.chats.ofProcess(chatLaunch(folder)));
         const chat = fake.spawned.at(-1)!;
         const terminal = await insideTerminal('node-1');
         const relay = relays()[0]!;
@@ -1036,7 +1321,7 @@ describe('the relay of a network inside', () => {
     test('is joined again by a project that is bound back while a process of before holds it, also in a network not known', async () => {
         setUpTwo({});
         await environments.bind('p1', 'docker/container');
-        startChat(environments.ofProcess(chatLaunch(folder)));
+        startChat(environments.chats.ofProcess(chatLaunch(folder)));
         await environments.bind('p1', null);
 
         expect(await environments.bind('p1', 'docker/container')).toMatchObject({ ready: true });
@@ -1046,7 +1331,7 @@ describe('the relay of a network inside', () => {
     test('ends with the machine, whoever still holds it', async () => {
         setUpTwo({ 'box-p1': 'boot/net:[1]' });
         await environments.bind('p1', 'docker/container');
-        startChat(environments.ofProcess(chatLaunch(folder)));
+        startChat(environments.chats.ofProcess(chatLaunch(folder)));
 
         environments.dispose();
 

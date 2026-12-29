@@ -38,6 +38,7 @@ import { branchSlug } from '../agent-calls/worktree.ts';
 import { agentNode, grownGroup } from '../canvas/agent-nodes.ts';
 import { MAX_CANVAS_NODES } from '../canvas/nodes.ts';
 import { containersOf, groupMembers, placeFree, placeInGroup } from '../canvas/placement.ts';
+import { ifInside, nullUnlessInside } from '../disk/machine-start.ts';
 import { errorText } from '../error-text.ts';
 import type { Checkpoints } from '../git/checkpoints.ts';
 import { gitPaths } from '../git/executor.ts';
@@ -291,7 +292,8 @@ export async function readForkInfo(deps: ChatForkDeps, payload: ChatForkInfoPayl
 
 async function forkInfoIn(deps: ChatForkDeps, payload: ChatForkInfoPayload): Promise<ChatForkInfoResult> {
     const { info, turns, index } = await forkSource(deps, payload.chatId, payload.turnId);
-    const branches = await deps.branchesOf(info.cwd);
+    // Where git may not start the conversation still forks, only not into a worktree.
+    const branches = await deps.branchesOf(info.cwd).catch(ifInside(null));
     if (branches === null) {
         return { repository: false, branches: [], branch: null, filesAfterTurn: false };
     }
@@ -347,6 +349,11 @@ interface ForkFolder {
     worktree?: Worktree;
 }
 
+/* A folder git may not start in counts as a repository: the fork is told to mind the files it shares. */
+function inRepository(deps: ChatForkDeps, cwd: string): Promise<boolean> {
+    return deps.branchesOf(cwd).then((branches) => branches !== null, ifInside(true));
+}
+
 /* The folder the fork works in: the original's, or a worktree of its own with the files of the turn put to it when asked. */
 async function forkFolder(
     deps: ChatForkDeps,
@@ -356,10 +363,10 @@ async function forkFolder(
     undo: UndoSteps
 ): Promise<ForkFolder> {
     const { cwd } = source.info;
-    const branches = await deps.branchesOf(cwd);
     if (payload.worktree === undefined) {
-        return { files: { kind: 'shared', repository: branches !== null }, cwd };
+        return { files: { kind: 'shared', repository: await inRepository(deps, cwd) }, cwd };
     }
+    const branches = await deps.branchesOf(cwd);
     if (branches === null) {
         throw new ChatError('not-a-repository', `${cwd} is not in a git repository, so the fork cannot have a worktree`);
     }
@@ -925,7 +932,7 @@ export function chatForkDeps(wiring: {
             }
             return await onProjectGit(wiring.host.projects, place.projectId, work);
         },
-        branchesOf: (folder) => worktrees.branches(folder).catch(() => null),
+        branchesOf: (folder) => worktrees.branches(folder).catch(nullUnlessInside),
         addWorktree: async ({ cwd, want, projectId, nodeId, from }) => {
             if ((await worktrees.sets.holding(cwd)) !== null) {
                 throw new ChatError('worktree-several-repos', 'This chat has a worktree in every repository. Fork it without a worktree');
