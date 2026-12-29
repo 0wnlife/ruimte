@@ -967,6 +967,11 @@ export class ProjectStore {
         return this.locked(projectId, async () => structuredClone((await this.currentOf(projectId)).content));
     }
 
+    /* Whether this machine knows a project in this folder, also one whose file it cannot read, which the index then leaves out. */
+    async hasProjectIn(folder: string): Promise<boolean> {
+        return (await this.registry.load()).some((entry) => entry.folder === folder);
+    }
+
     /* The rev of the document, which a caller that decided on it names again with its write. */
     revision(projectId: string): Promise<number> {
         return this.locked(projectId, async () => (await this.currentOf(projectId)).rev);

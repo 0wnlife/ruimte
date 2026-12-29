@@ -23,7 +23,7 @@ export interface GroundEnding {
 interface Grounds {
     make(mainCanvasId: string): Promise<MainCanvasGround>;
     end(endings: readonly GroundEnding[]): Promise<void>;
-    release(mainCanvasIds: ReadonlySet<string>): Promise<ReadonlyMap<string, MainCanvasGround>>;
+    release(mainCanvasIds: ReadonlySet<string>): Promise<ReadonlyMap<string, MainCanvasGround> | null>;
 }
 
 type Membership = Pick<MainCanvasMember, 'projectId' | 'viewId'>;
@@ -98,11 +98,16 @@ export class MainCanvasStore {
 
     /*
      * At the start of the machine, holds the main canvases against the grounds in Chats: they are two files, and a stop
-     * between two writes or a file that would not read leaves them apart. Which canvas holds the nodes is what Chats says.
+     * between two writes or a file that would not read leaves them apart. Which canvas holds the nodes is what Chats says, and while that cannot be read nothing changes.
      */
     settleGrounds(): Promise<void> {
         return this.inTurn(async () => {
             const grounds = await this.grounds.release(new Set(this.mainCanvases.map(({ id }) => id)));
+
+            if (grounds === null) {
+                return;
+            }
+
             const next = this.mainCanvases.map((mainCanvas) => withGround(mainCanvas, grounds.get(mainCanvas.id)));
 
             if (next.some((mainCanvas, index) => mainCanvas !== this.mainCanvases[index])) {
