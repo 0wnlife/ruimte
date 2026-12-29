@@ -1,15 +1,34 @@
-import type { MainCanvas } from '@ruimte/contracts';
+import { isRecentProject, type MainCanvas } from '@ruimte/contracts';
 import { showMainCanvas, shownMainCanvas } from '@/main-canvas/shown';
 import { showSidebarProject } from '@/project/sidebar-navigation';
 import { currentEndpointId } from '@/state/current-endpoint';
-import { useProject } from '@/state/project';
+import { defaultDocumentStore } from '@/state/document';
+import { defaultProjectStore } from '@/state/project';
+import { useProjectList } from '@/state/project-list';
+
+/* The project the window opens to show a main canvas: one that is in use, so a closed one stays closed until a person opens it. */
+function projectFor(mainCanvas: MainCanvas, endpointId: string): string {
+    const { projects } = useProjectList.getState();
+    const inUse = mainCanvas.members.find((member) =>
+        projects.some(
+            ({ endpointId: machine, summary }) =>
+                machine === endpointId && summary.projectId === member.projectId && summary.available && !isRecentProject(summary)
+        )
+    );
+
+    return (inUse ?? mainCanvas.members[0]!).projectId;
+}
 
 /*
- * Goes to a main canvas from anywhere on its machine. Its canvases are drawn from the project attached to them, so the
- * window opens that project first when it shows another one, and the project then opens on this main canvas.
+ * Goes to a main canvas from anywhere on its machine. A window always has a project of its own, so one that shows a project
+ * with no canvas on it opens one that has, which then opens on this main canvas.
  */
 export async function openMainCanvas(mainCanvas: MainCanvas): Promise<void> {
-    const current = useProject.getState().current?.projectId;
+    const current = defaultProjectStore.getState().current?.projectId;
+
+    if (defaultDocumentStore.getState().plane?.id === mainCanvas.id) {
+        return;
+    }
 
     if (mainCanvas.members.some((member) => member.projectId === current)) {
         showMainCanvas(mainCanvas.id);
@@ -18,7 +37,7 @@ export async function openMainCanvas(mainCanvas: MainCanvas): Promise<void> {
     }
 
     const endpointId = currentEndpointId();
-    const { projectId } = mainCanvas.members[0]!;
+    const projectId = projectFor(mainCanvas, endpointId);
     const stored = shownMainCanvas(endpointId, projectId);
     const before = stored.read();
     stored.write(before?.id === mainCanvas.id ? before : { id: mainCanvas.id, camera: null });

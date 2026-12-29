@@ -258,7 +258,7 @@ describe('canvasPrompts', () => {
         const other = launchCard('other', 5, { projectId: 'p2' });
         const { prompts, snoozed } = canvasPrompts(
             input({
-                project: { projectId: 'p1', approvals: [own, other, launchCard('chat', 15, { chatId: 'docs' })] },
+                projects: { ids: ['p1'], approvals: [own, other, launchCard('chat', 15, { chatId: 'docs' })] },
                 snoozes: { [key('docs')]: LATER }
             })
         );

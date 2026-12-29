@@ -14,7 +14,6 @@ import { useEndpointId } from '@/state/current-endpoint';
 import { endpointKey, endpointOfNode } from '@/state/keys';
 import { launchApprovalsOf, useLaunchApprovals } from '@/state/launch-approvals';
 import { mergeProposalsOf, useMergeProposals } from '@/state/merge-proposals';
-import { useProject } from '@/state/project';
 import { useSessions } from '@/state/sessions';
 import { useSnoozes } from '@/state/snooze';
 import { tunnelProposalsOf, useTunnelProposals } from '@/state/tunnel-proposals';
@@ -76,14 +75,14 @@ function promptNodesChanged(before: Readonly<Record<string, CanvasNode>>, next: 
 }
 
 /*
- * The prompts of these canvases as one stack, the project's own cards once. The list of canvases has to be the same one
+ * The prompts of these canvases as one stack, with the own cards of these projects once. The list of canvases has to be the same one
  * from render to render, or every feed starts again. It subscribes rather than selecting: every streamed word
  * changes the chats store, and the stack should only hear about a prompt that came or went.
  */
-export function useCanvasPrompts(canvases: readonly StoreApi<CanvasState>[]): StackPrompts {
+export function useCanvasPrompts(canvases: readonly StoreApi<CanvasState>[], projectIds: readonly string[]): StackPrompts {
     const endpointId = useEndpointId();
-    // The project's own cards show on each of its canvases; a canvas outside a project has none.
-    const projectId = useProject((s) => s.current?.projectId ?? null);
+    // By value, since the list is made anew on every render.
+    const projects = projectIds.join('\n');
     const [prompts, setPrompts] = useState<StackPrompts>(NONE);
 
     useEffect(() => {
@@ -106,7 +105,7 @@ export function useCanvasPrompts(canvases: readonly StoreApi<CanvasState>[]): St
                 tunnelProposals: machines.flatMap(tunnelProposalsOf),
                 mergeProposals: machines.flatMap(mergeProposalsOf),
                 launchApprovals: machines.flatMap(launchApprovalsOf),
-                ...(projectId === null ? {} : { project: { projectId, approvals: launchApprovalsOf(endpointId) } }),
+                projects: { ids: projects.split('\n'), approvals: launchApprovalsOf(endpointId) },
                 waitingSince: useWaitingSince.getState().byKey,
                 snoozes: useSnoozes.getState().byKey
             });
@@ -171,7 +170,7 @@ export function useCanvasPrompts(canvases: readonly StoreApi<CanvasState>[]): St
                 off();
             }
         };
-    }, [canvases, endpointId, projectId]);
+    }, [canvases, endpointId, projects]);
 
     return prompts;
 }

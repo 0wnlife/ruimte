@@ -467,7 +467,10 @@
         "elsewhere": "Dit canvas is open in een ander venster.",
         "show": "Tonen",
         "gone": "Dit canvas is niet gevonden.",
-        "otherProject": "Het project dat aan dit canvas hangt, is hier niet open.",
+        "closed": "Het project dat aan dit canvas hangt, is gesloten.",
+        "opening": "Project openen…",
+        "openProject": "Project openen",
+        "noTargets": "Niets om mee te combineren",
         "unknown": "Onbekend canvas"
     }
 }

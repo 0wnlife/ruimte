@@ -467,7 +467,10 @@
         "elsewhere": "This canvas is open in another window.",
         "show": "Show",
         "gone": "This canvas was not found.",
-        "otherProject": "The project attached to this canvas is not open here.",
+        "closed": "The project attached to this canvas is closed.",
+        "opening": "Opening the project…",
+        "openProject": "Open project",
+        "noTargets": "Nothing to combine with",
         "unknown": "Unknown canvas"
     }
 }

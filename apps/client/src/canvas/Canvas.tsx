@@ -54,6 +54,7 @@ import { cameraLocksOf, isNodeActive, maximizedNodeOf, useCanvas, useCanvasCamer
 import { useEndpointId } from '@/state/current-endpoint';
 import { canLink } from '@/state/edge-lines';
 import { defaultNodeSize } from '@/state/node-size';
+import { cellIdOf } from '@/state/places';
 import { carriesFiles, carriesPaths, dropEffectFor, dropPoints, droppedPaths } from '@/surface/canvas/drop';
 import { finderPaths } from '@/surface/canvas/finder-drop';
 import { derivedCardOf, derivedOwnerOf } from '@/surface/canvas/node-body';
@@ -157,7 +158,7 @@ function otherCanvasUnder(viewId: string | null, clientX: number, clientY: numbe
     return document.elementsFromPoint(clientX, clientY).some((element) => {
         const cell = element.closest<HTMLElement>('[data-split-cell]');
 
-        return cell !== null && cell.dataset.viewId !== viewId;
+        return cell !== null && viewId !== null && (cell.dataset.cellId ?? cell.dataset.viewId) !== cellIdOf(viewId);
     });
 }
 

@@ -393,10 +393,23 @@ function isOpenBeside(place: WorkspaceStores): boolean {
  * What stands on the main canvas is let go of before the window goes to another project, which may be one of those: two
  * places that write one file from the same socket would not hear of each other's saves. `workspace/guests.ts` fills it.
  */
-let leaveGuests = (): Promise<void> => Promise.resolve();
+interface GuestProjects {
+    /* Lets go of all of them. */
+    leaveAll(): Promise<void>;
+    has(endpointId: string, projectId: string): boolean;
+    close(projectId: string): Promise<void>;
+}
 
-export function provideLeaveGuests(leave: () => Promise<void>): void {
-    leaveGuests = leave;
+const NO_GUESTS: GuestProjects = { leaveAll: () => Promise.resolve(), has: () => false, close: () => Promise.resolve() };
+let guests = NO_GUESTS;
+
+export function provideGuestProjects(projects: GuestProjects | null): void {
+    guests = projects ?? NO_GUESTS;
+}
+
+/* The projects on the main canvas beside the window's own, for what the start screen loads too and so cannot import them. */
+export function guestProjects(): Pick<GuestProjects, 'has' | 'close'> {
+    return guests;
 }
 
 /* A project beside the window's own, for the canvases of it on the main canvas on screen. */
@@ -481,7 +494,7 @@ export async function enterWorkspace(endpointId: string, request: OpenRequest): 
     opens += 1;
     const ticket = opens;
     workspaceOpening();
-    await leaveGuests();
+    await guests.leaveAll();
     const connection = connect(endpoint, WINDOW_PLACE, (opened, summary) => {
         if (ticket < shownOpen) {
             releaseUnless(opened, summary.projectId, projectInStores());
@@ -534,7 +547,7 @@ export async function leaveWorkspace(): Promise<void> {
     if (!workspace || disposed.has(workspace.connection)) {
         return;
     }
-    await leaveGuests();
+    await guests.leaveAll();
     await workspace.connection.projects.leave();
     // Nothing is open under the views on screen now; a drawing client built for the next project must not open theirs.
     stores.project.getState().setSwitching(true);

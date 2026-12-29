@@ -6,12 +6,13 @@ import { revealNode, showInPlace, showView } from '@/project/views';
 import { useDocument, viewOfNode } from '@/state/document';
 import { showDrawnChat } from '@/state/drawn-chat-shows';
 import { endpointKey } from '@/state/keys';
+import { placeOf } from '@/state/places';
 import { useProject } from '@/state/project';
 import { showRoutineRun } from '@/state/routines-stage';
 import { useToasts } from '@/state/toasts';
 import { useUi } from '@/state/ui';
 import { nodesOfView } from '@/state/view-nodes';
-import { sidebarNavigator } from '@/surface/sidebar-target';
+import { sidebarNavigator, type SidebarTarget } from '@/surface/sidebar-target';
 import { sidebarProjectKey, useSidebarProjects } from './sidebar-projects';
 
 async function openProject(endpointId: string, projectId: string): Promise<'done' | 'failed'> {
@@ -36,8 +37,23 @@ export function showInChat(endpointId: string, chatId: string, trail: SubagentTr
     useSubagentView.getState().show(endpointKey(endpointId, chatId), trail);
 }
 
+/*
+ * Goes to something on a canvas that stands on the main canvas on screen, whichever project it is of, so a person stays
+ * where they are. A canvas picked by itself is not that: it opens by itself.
+ */
+function focusOnMainCanvas({ endpointId, projectId, viewId, nodeId, subagent }: SidebarTarget): boolean {
+    const place = placeOf(projectId);
+
+    return (
+        (nodeId !== undefined || subagent !== undefined) &&
+        place !== null &&
+        place.project.getState().currentEndpointId === endpointId &&
+        place.document.getState().focusMember(viewId)
+    );
+}
+
 export const openSidebarTarget = sidebarNavigator({
-    open: openProject,
+    open: (target) => (focusOnMainCanvas(target) ? Promise.resolve('done') : openProject(target.endpointId, target.projectId)),
     current: currentProject,
     reveal(target) {
         if (target.run) {

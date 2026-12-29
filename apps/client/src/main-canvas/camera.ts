@@ -1,18 +1,19 @@
 import { createStore, type StoreApi } from 'zustand';
 import { createCameraSlice, type CameraSlice } from '@/canvas-model/camera-slice';
 import { unionOf, type Camera, type Point } from '@/canvas-model/math';
-import { frameOfMember } from '@/main-canvas/members';
+import { canvasKeyOf, frameOfMember } from '@/main-canvas/members';
+import type { CanvasRef } from '@/main-canvas/rules';
 import type { CanvasState } from '@/state/canvas';
 import { currentEndpointId } from '@/state/current-endpoint';
 import { useDocument } from '@/state/document';
 import { mainCanvasesOf, useMainCanvases } from '@/state/main-canvases';
 
 export interface PlaneState extends CameraSlice {
-    /* Where a canvas stands while a person drags its frame, until the machine answers the new place. */
+    /* Where a canvas stands while a person drags its frame, until the machine answers the new place; by `canvasKeyOf`. */
     held: Readonly<Record<string, Point>>;
-    hold(viewId: string, at: Point): void;
+    hold(canvas: CanvasRef, at: Point): void;
     /* Lets go of the place `at`, unless another drag holds the canvas somewhere else by now. */
-    release(viewId: string, at: Point): void;
+    release(canvas: CanvasRef, at: Point): void;
 }
 
 /*
@@ -32,11 +33,11 @@ function createPlane(id: string): StoreApi<PlaneState> {
             boundsOfSelection: () => null
         }),
         held: {},
-        hold(viewId, at) {
-            set({ held: { ...get().held, [viewId]: at } });
+        hold(canvas, at) {
+            set({ held: { ...get().held, [canvasKeyOf(canvas)]: at } });
         },
-        release(viewId, at) {
-            const { [viewId]: standing, ...held } = get().held;
+        release(canvas, at) {
+            const { [canvasKeyOf(canvas)]: standing, ...held } = get().held;
 
             if (standing === at) {
                 set({ held });

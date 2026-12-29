@@ -3,14 +3,16 @@ import { defineBehaviors, type Command } from '@/commands/behavior';
 import type { CommandMoment } from '@/commands/moment';
 import { combineCanvases, joinMainCanvas, leaveMainCanvas, mainCanvasOf, offersMainCanvases, takeMainCanvasApart } from '@/main-canvas/actions';
 import { renameMainCanvasDialog } from '@/main-canvas/dialog';
+import { canvasKeyOf } from '@/main-canvas/members';
 import { currentNameOf } from '@/main-canvas/names';
-import { combineTargetsOf } from '@/main-canvas/targets';
-import { useDocument } from '@/state/document';
+import { canvasesOnPage, combineTargetsOf } from '@/main-canvas/targets';
+import { defaultDocumentStore, useDocument } from '@/state/document';
 import { mainCanvasesOf, useMainCanvases } from '@/state/main-canvases';
+import { viewsByProjectNow } from '@/state/places';
 import { useProject } from '@/state/project';
 
 function shownId(): string | null {
-    return useDocument.getState().plane?.id ?? null;
+    return defaultDocumentStore.getState().plane?.id ?? null;
 }
 
 export const MAIN_CANVAS_BEHAVIORS = defineBehaviors({
@@ -24,8 +26,9 @@ export const MAIN_CANVAS_BEHAVIORS = defineBehaviors({
         },
         offered: (moment) => {
             const view = moment.onCanvas && offersMainCanvases() ? moment.activeView : null;
+            const projectId = useProject.getState().current?.projectId;
 
-            return view !== null && mainCanvasOf(view.id) !== null && { hint: view.name };
+            return view !== null && projectId !== undefined && mainCanvasOf({ projectId, viewId: view.id }) !== null && { hint: view.name };
         }
     },
     'main-canvas-rename': {
@@ -51,7 +54,8 @@ export function combinePaletteRows(moment: CommandMoment): Command[] {
         return [];
     }
     const mainCanvases = mainCanvasesOf(useMainCanvases.getState(), moment.endpointId);
-    const targets = combineTargetsOf(view.id, projectId, moment.document.views, mainCanvases);
+    const canvas = { projectId, viewId: view.id };
+    const targets = combineTargetsOf(canvas, canvasesOnPage(viewsByProjectNow()), mainCanvases);
     const row = (id: string, name: string, run: () => void): Command => ({
         id: `main-canvas-combine-${id}`,
         label: i18next.t('canvas:mainCanvas.combineWithNamed', { name }),
@@ -60,7 +64,7 @@ export function combinePaletteRows(moment: CommandMoment): Command[] {
     });
 
     return [
-        ...targets.canvases.map((target) => row(target.id, target.name, () => void combineCanvases(view.id, target.id))),
-        ...targets.mainCanvases.map((target) => row(target.id, currentNameOf(target), () => void joinMainCanvas(target.id, view.id)))
+        ...targets.canvases.map((target) => row(canvasKeyOf(target), target.name, () => void combineCanvases(canvas, target))),
+        ...targets.mainCanvases.map((target) => row(target.id, currentNameOf(target), () => void joinMainCanvas(target.id, canvas)))
     ];
 }

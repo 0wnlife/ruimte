@@ -8,13 +8,16 @@ import { pinScroll } from '@/layout/pin-scroll';
 import { canDropAsTab, canMoveCell, canSplit, cellAt, cellViewIds, locateView, MIN_SHARE, splitTree, type CellAt, type SplitZone } from '@/layout/split';
 import { clampTabLeft, DEFAULT_TAB_WIDTH, gapLeft } from '@/layout/tab-drop';
 import { canCombine, combineCanvases } from '@/main-canvas/actions';
-import type { CanvasDrop } from '@/main-canvas/drop';
+import { draggedCanvas, type CanvasDrop } from '@/main-canvas/drop';
+import type { CanvasRef } from '@/main-canvas/rules';
 import { CellToolbar } from '@/shell/CellToolbar';
 import { Dock } from '@/shell/Dock';
 import { useCellView } from '@/shell/use-cell-view';
 import { ViewSurface } from '@/shell/ViewHost';
 import { currentEndpointId } from '@/state/current-endpoint';
 import { canStandInCell, useDocument } from '@/state/document';
+import { defaultProjectStore } from '@/state/project';
+import { defaultWorkspaceStores } from '@/state/workspace';
 import { CellViewContext } from '@/state/workspace-stores';
 import { carriesFiles, carriesPaths, dropEffectFor, droppedPaths } from '@/surface/canvas/drop';
 import { finderPaths } from '@/surface/canvas/finder-drop';
@@ -25,6 +28,7 @@ import { carriesTabDrag, takeTabDrop } from '@/surface/tab-drags';
 import {
     carriesView,
     draggedViewId,
+    mayCarryCanvas,
     dragging,
     draggingTabWidth,
     draggingWholeCell,
@@ -66,8 +70,17 @@ function boxInGrid(element: Element, grid: DOMRect): SplitRect {
 }
 
 /* A canvas dropped on the middle of another one goes on a main canvas with it, where any other view takes the cell. */
-function combinesOn(viewId: string, dragged: string | null, zone: SplitZone): dragged is string {
-    return zone === 'center' && dragged !== null && !draggingWholeCell() && canCombine(viewId, dragged);
+function combinationOn(viewId: string, zone: SplitZone): { target: CanvasRef; canvas: CanvasRef } | null {
+    const canvas = zone === 'center' ? draggedCanvas() : null;
+    const projectId = defaultProjectStore.getState().current?.projectId;
+
+    if (canvas === null || projectId === undefined) {
+        return null;
+    }
+
+    const target = { projectId, viewId };
+
+    return canCombine(target, canvas) ? { target, canvas } : null;
 }
 
 /* Where a canvas was dropped, against the grid, whose place the main canvas takes. */
@@ -217,7 +230,7 @@ function Cell({
     /* Where the drag would land, or null for a drop the grid cannot take: the pointer then reads
        `no-drop` and nothing lights up. A target that is not there needs no explanation. */
     const zoneFor = (event: ReactDragEvent<HTMLElement>): SplitZone | null => {
-        if (!carriesView(event.dataTransfer)) {
+        if (!mayCarryCanvas(event.dataTransfer)) {
             return null;
         }
         const box = event.currentTarget.getBoundingClientRect();
@@ -232,8 +245,12 @@ function Cell({
         if (here === 'center' && carriesTabDrag(event.dataTransfer)) {
             return here;
         }
-        if (combinesOn(viewId, moving, here)) {
+        if (combinationOn(viewId, here) !== null) {
             return here;
+        }
+        // A canvas of another project only goes with this one; no cell of this grid can show it.
+        if (!carriesView(event.dataTransfer)) {
+            return null;
         }
         // The bar of a host carries every tab, so the question is whether the whole cell fits there.
         const from = moving === null ? null : locateView(layout, moving);
@@ -307,11 +324,12 @@ function Cell({
             placeFilesAction(paths, viewId, here);
             return;
         }
-        const dragged = draggedViewId(event.dataTransfer);
-        if (combinesOn(viewId, dragged, here)) {
-            void combineCanvases(viewId, dragged, dropAt(event));
+        const combination = combinationOn(viewId, here);
+        if (combination !== null) {
+            void combineCanvases(combination.target, combination.canvas, dropAt(event));
             return;
         }
+        const dragged = draggedViewId(event.dataTransfer);
         const layout = useDocument.getState().layout;
         const from = dragged === null || layout === null ? null : locateView(layout, dragged);
         if (draggingWholeCell() && from !== null) {
@@ -338,7 +356,9 @@ function Cell({
                     focus and nowhere else: nine docks would be nine rows of the same buttons. */}
                 {focused && !hidden && <Dock onHiddenChange={setDockHidden} />}
                 {/* A stack per canvas, not per dock: a cell without the focus has no dock, and its prompts still need a place. */}
-                {!hidden && !isLooseView(view) && isCanvasView(view) && <PromptStack stackId={viewId} viewIds={[viewId]} dockShown={focused && !dockHidden} />}
+                {!hidden && !isLooseView(view) && isCanvasView(view) && (
+                    <PromptStack stackId={viewId} views={[{ stores: defaultWorkspaceStores, viewId, cellId: viewId }]} dockShown={focused && !dockHidden} />
+                )}
             </CellOverlay>
         </div>
     );

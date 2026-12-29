@@ -2,7 +2,15 @@ import { Button, ContextMenu, DockShell, ErrorBoundary, Icon, PaneBar, useTopRow
 import type { MainCanvas, MainCanvasMember } from '@ruimte/contracts';
 import clsx from 'clsx';
 import { Layers } from 'lucide-react';
-import { useLayoutEffect, useRef, useState, type DragEvent as ReactDragEvent, type PointerEvent as ReactPointerEvent, type RefObject } from 'react';
+import {
+    useLayoutEffect,
+    useRef,
+    useState,
+    type DragEvent as ReactDragEvent,
+    type PointerEvent as ReactPointerEvent,
+    type ReactNode,
+    type RefObject
+} from 'react';
 import { useTranslation } from 'react-i18next';
 import { useStore, type StoreApi } from 'zustand';
 import { groundPlacement, toWorld, type Point } from '@/canvas-model/math';
@@ -15,26 +23,33 @@ import { joinMainCanvas, leaveMainCanvas } from '@/main-canvas/actions';
 import { linkCamera, planeOf, type PlaneState } from '@/main-canvas/camera';
 import { canvasJoining } from '@/main-canvas/drop';
 import { MainCanvasItems } from '@/main-canvas/MainCanvasItems';
-import { frameOfMember, standOf, type MemberStand } from '@/main-canvas/members';
+import { canvasKeyOf, frameOfMember, standOf } from '@/main-canvas/members';
 import { useNameOfCanvas } from '@/main-canvas/names';
 import { nameOfMainCanvas } from '@/main-canvas/rules';
-import { useMainCanvas, useProjectId } from '@/main-canvas/use-main-canvases';
+import { useMainCanvas } from '@/main-canvas/use-main-canvases';
 import { CanvasFrame } from '@/shell/CanvasFrame';
 import { Dock } from '@/shell/Dock';
-import { cameraLocksOf, defaultCanvases, liveCanvas } from '@/state/canvas';
+import { cameraLocksOf, liveCanvas, type CanvasState } from '@/state/canvas';
 import { useEndpointId } from '@/state/current-endpoint';
-import { useDocument } from '@/state/document';
+import { defaultDocumentStore, useDocument } from '@/state/document';
+import { ProjectStoresContext } from '@/state/front';
+import { cellIdOf, useViewsOnPage, viewsOnPage } from '@/state/places';
 import { useSettings } from '@/state/settings';
 import { reachElsewhere } from '@/state/view-homes';
-import { CellViewContext } from '@/state/workspace-stores';
+import { CellViewContext, type WorkspaceStores } from '@/state/workspace-stores';
+import { carriesFiles, carriesPaths } from '@/surface/canvas/drop';
 import { useWheelCamera } from '@/surface/canvas/use-wheel-camera';
 import { CellOverlay } from '@/surface/CellOverlay';
 import { useKeyOf } from '@/surface/shortcut-overrides';
-import { carriesView, draggedViewId, dragging, setDragging } from '@/surface/view-drag';
+import { mayCarryCanvas, setDragging } from '@/surface/view-drag';
+import { openMemberProject, useMemberPlace } from '@/workspace/guests';
 
-/* The canvas on the main canvas an element belongs to. */
-function memberUnder(target: EventTarget | null): string | null {
-    return (target instanceof Element ? target.closest<HTMLElement>('[data-split-cell]')?.dataset.viewId : undefined) ?? null;
+/* The editor of the canvas on the main canvas an element belongs to. */
+function canvasUnder(target: EventTarget | null): CanvasState | null {
+    const cellId = target instanceof Element ? target.closest<HTMLElement>('[data-split-cell]')?.dataset.cellId : undefined;
+    const view = viewsOnPage().find((candidate) => candidate.cellId === cellId);
+
+    return view?.stores.canvases.peek(view.viewId)?.getState() ?? null;
 }
 
 /*
@@ -54,10 +69,9 @@ function Plane({ mainCanvas }: { mainCanvas: MainCanvas }) {
     const areaRef = useRef<HTMLDivElement>(null);
     const groundRef = useRef<HTMLDivElement>(null);
     const slot = useTopRowSlot();
-    const projectId = useProjectId();
-    const views = useDocument((state) => state.views);
+    // Whichever project it is of: a canvas with the focus has its project in front.
     const focused = useDocument((state) => state.plane?.focused ?? null);
-    const drawn = useDocument((state) => state.plane?.members);
+    const views = useViewsOnPage();
     const nameOfCanvas = useNameOfCanvas(useEndpointId());
     const held = useStore(plane, (state) => state.held);
     const [dockHidden, setDockHidden] = useState(false);
@@ -107,8 +121,8 @@ function Plane({ mainCanvas }: { mainCanvas: MainCanvas }) {
     }, [plane]);
 
     const setPanning = (panning: boolean): void => {
-        for (const viewId of useDocument.getState().plane?.members ?? []) {
-            liveCanvas(viewId)?.setPanning(panning);
+        for (const { stores, viewId } of viewsOnPage()) {
+            stores.canvases.peek(viewId)?.getState().setPanning(panning);
         }
     };
 
@@ -122,29 +136,27 @@ function Plane({ mainCanvas }: { mainCanvas: MainCanvas }) {
         },
         onPan: setPanning,
         defer: (event, zooming) => {
-            const viewId = zooming ? null : memberUnder(event.target);
-            const canvas = viewId === null ? null : liveCanvas(viewId);
+            const canvas = zooming ? null : canvasUnder(event.target);
 
             return canvas !== null && nodeTakesWheel(canvas, event.target);
         }
     });
 
     const onDragOver = (event: ReactDragEvent<HTMLElement>): void => {
-        // The payload is kept from the page during a drag, so what is dragged is asked of the window it began in.
-        if (carriesView(event.dataTransfer) && canvasJoining(mainCanvas, dragging()) !== null) {
+        if (mayCarryCanvas(event.dataTransfer) && canvasJoining(mainCanvas) !== null) {
             event.preventDefault();
             event.dataTransfer.dropEffect = 'move';
         }
     };
 
     const onDrop = (event: ReactDragEvent<HTMLElement>): void => {
-        const viewId = canvasJoining(mainCanvas, draggedViewId(event.dataTransfer));
+        const canvas = canvasJoining(mainCanvas);
         const area = event.currentTarget.getBoundingClientRect();
 
-        if (viewId !== null) {
+        if (canvas !== null) {
             event.preventDefault();
             const pointer = { x: event.clientX - area.left, y: event.clientY - area.top };
-            void joinMainCanvas(mainCanvas.id, viewId, toWorld(plane.getState().camera, pointer));
+            void joinMainCanvas(mainCanvas.id, canvas, toWorld(plane.getState().camera, pointer));
         }
 
         setDragging(null);
@@ -161,7 +173,7 @@ function Plane({ mainCanvas }: { mainCanvas: MainCanvas }) {
                     </>
                 }
                 focused={focused === null}
-                onClose={() => useDocument.getState().leavePlane()}
+                onClose={() => defaultDocumentStore.getState().leavePlane()}
                 closeLabel={t('mainCanvas.close')}
                 moreActionsLabel={t('mainCanvas.moreActions')}
                 container={slot}
@@ -170,32 +182,26 @@ function Plane({ mainCanvas }: { mainCanvas: MainCanvas }) {
             <div ref={areaRef} data-split-grid="" className="relative min-h-0 grow overflow-hidden" onDragOver={onDragOver} onDrop={onDrop}>
                 <Ground groundRef={groundRef} plane={plane} mainCanvas={mainCanvas} onPan={setPanning} />
                 {mainCanvas.members.map((member) => {
-                    const stand = standOf(member, projectId, views);
-                    const name = nameOfCanvas(member)?.canvas ?? t('mainCanvas.unknown');
-                    const key = `${member.projectId}\n${member.viewId}`;
-                    const at = held[member.viewId] ?? member;
+                    const key = canvasKeyOf(member);
+                    const at = held[key] ?? member;
 
-                    // Drawn once the document gave it an editor, a moment after it joined.
-                    return stand === 'here' && drawn?.includes(member.viewId) === true ? (
+                    return (
                         <Member
                             key={key}
-                            viewId={member.viewId}
-                            name={name}
+                            member={member}
+                            name={nameOfCanvas(member)?.canvas ?? t('mainCanvas.unknown')}
                             x={at.x}
                             y={at.y}
-                            focused={focused === member.viewId}
                             plane={plane}
                             areaRef={areaRef}
                             onDockHiddenChange={setDockHidden}
                         />
-                    ) : stand === 'here' ? null : (
-                        <AbsentCanvas key={key} member={member} name={name} stand={stand} plane={plane} />
                     );
                 })}
                 <CellViewContext.Provider value={mainCanvas.id}>
                     <CellOverlay slot="cell">
                         {focused === null && <PlaneDock plane={plane} onHiddenChange={setDockHidden} />}
-                        <PromptStack stackId={mainCanvas.id} viewIds={drawn ?? []} dockShown={!dockHidden} />
+                        <PromptStack stackId={mainCanvas.id} views={views} dockShown={!dockHidden} />
                     </CellOverlay>
                 </CellViewContext.Provider>
             </div>
@@ -270,42 +276,94 @@ function Ground({
     );
 }
 
-function Member({
-    viewId,
-    name,
-    x,
-    y,
-    focused,
-    plane,
-    areaRef,
-    onDockHiddenChange
-}: {
-    viewId: string;
+interface MemberProps {
+    member: MainCanvasMember;
     name: string;
     x: number;
     y: number;
-    focused: boolean;
     plane: StoreApi<PlaneState>;
     areaRef: RefObject<HTMLDivElement | null>;
     onDockHiddenChange: (hidden: boolean) => void;
-}) {
+}
+
+/* A canvas on the main canvas, drawn from the project attached to it, or a card that says why it is not. */
+function Member(props: MemberProps) {
+    const { member, name, plane } = props;
+    const { t } = useTranslation(['canvas', 'common']);
+    const endpointId = useEndpointId();
+    const place = useMemberPlace(member.projectId);
+
+    if (place.kind === 'open') {
+        return (
+            <ProjectStoresContext.Provider value={place.stores}>
+                <OpenMember {...props} stores={place.stores} />
+            </ProjectStoresContext.Provider>
+        );
+    }
+
+    if (place.kind === 'gone') {
+        return <GoneCard member={member} name={name} plane={plane} />;
+    }
+
+    const open = (label: string): ReactNode => <Button onClick={() => openMemberProject(endpointId, member.projectId)}>{label}</Button>;
+
+    return (
+        <MemberCard
+            member={member}
+            name={name}
+            plane={plane}
+            reason={place.kind === 'closed' ? t('mainCanvas.closed') : place.kind === 'opening' ? t('mainCanvas.opening') : place.reason}
+        >
+            {place.kind === 'closed' ? open(t('mainCanvas.openProject')) : place.kind === 'failed' ? open(t('common:action.retry')) : null}
+        </MemberCard>
+    );
+}
+
+/* A canvas whose project is open here. */
+function OpenMember({ stores, ...props }: MemberProps & { stores: WorkspaceStores }) {
+    const { member, name, plane } = props;
+    const { viewId } = member;
+    const { t } = useTranslation('canvas');
+    const drawn = useStore(stores.document, (state) => state.plane?.members.includes(viewId) === true);
+    // Another reading of where the canvas stands comes with each of these.
+    useStore(stores.document, (state) => state.views);
+
+    switch (standOf(viewId, stores)) {
+        case 'gone':
+            return <GoneCard member={member} name={name} plane={plane} />;
+        case 'elsewhere':
+            return (
+                <MemberCard member={member} name={name} plane={plane} reason={t('mainCanvas.elsewhere')}>
+                    <Button onClick={() => reachElsewhere(viewId)}>{t('mainCanvas.show')}</Button>
+                </MemberCard>
+            );
+        case 'here':
+            // Drawn once the document gave it an editor, a moment after it joined.
+            return drawn ? <DrawnMember {...props} stores={stores} /> : null;
+    }
+}
+
+function DrawnMember({ member, name, x, y, plane, areaRef, onDockHiddenChange, stores }: MemberProps & { stores: WorkspaceStores }) {
     const { t } = useTranslation('shell');
+    const { viewId } = member;
+    const cellId = cellIdOf(viewId, stores);
+    const focused = useStore(stores.document, (state) => state.plane?.focused === viewId);
 
     /* The whole main canvas is the box the canvas is measured against and its pages are clipped to. */
     useLayoutEffect(() => {
-        registerCell(viewId, areaRef.current);
+        registerCell(cellId, areaRef.current);
 
-        return () => registerCell(viewId, null);
-    }, [viewId, areaRef]);
+        return () => registerCell(cellId, null);
+    }, [cellId, areaRef]);
 
     useLayoutEffect(() => {
-        const canvas = defaultCanvases.peek(viewId);
+        const canvas = stores.canvases.peek(viewId);
 
         return canvas === null ? undefined : linkCamera(plane, canvas, { x, y });
-    }, [viewId, plane, x, y]);
+    }, [stores, viewId, plane, x, y]);
 
     const focus = (): void => {
-        useDocument.getState().focusMember(viewId);
+        stores.document.getState().focusMember(viewId);
     };
 
     return (
@@ -313,12 +371,19 @@ function Member({
             <div
                 data-split-cell=""
                 data-view-id={viewId}
+                data-cell-id={cellId}
                 className={clsx('pointer-events-none absolute inset-0', focused && 'z-10')}
                 onPointerDownCapture={focus}
                 onFocusCapture={focus}
+                // A file is dropped without a press, and it goes on this canvas in this project.
+                onDropCapture={(event) => {
+                    if (carriesPaths(event.dataTransfer.types) || carriesFiles(event.dataTransfer.types)) {
+                        focus();
+                    }
+                }}
             >
-                <ErrorBoundary label={t('viewHost.failed')} resetKeys={[viewId]}>
-                    <Canvas frame={<CanvasFrame viewId={viewId} name={name} at={{ x, y }} focused={focused} plane={plane} />} />
+                <ErrorBoundary label={t('viewHost.failed')} resetKeys={[cellId]}>
+                    <Canvas frame={<CanvasFrame canvas={member} name={name} at={{ x, y }} focused={focused} plane={plane} />} />
                 </ErrorBoundary>
                 <CellOverlay slot="cell">{focused && <Dock onHiddenChange={onDockHiddenChange} />}</CellOverlay>
             </div>
@@ -326,22 +391,16 @@ function Member({
     );
 }
 
-/* A canvas this window cannot draw keeps its place, with the reason and the way on. */
-function AbsentCanvas({
-    member,
-    name,
-    stand,
-    plane
-}: {
+interface MemberCardProps {
     member: MainCanvasMember;
     name: string;
-    stand: Exclude<MemberStand, 'here'>;
     plane: StoreApi<PlaneState>;
-}) {
-    const { t } = useTranslation('canvas');
+}
+
+/* A canvas this window cannot draw keeps its place, with the reason and the way on. */
+function MemberCard({ member, name, plane, reason, children }: MemberCardProps & { reason: string; children: ReactNode }) {
     const camera = useStore(plane, (state) => state.camera);
     const frame = frameOfMember(member);
-    const words = { elsewhere: t('mainCanvas.elsewhere'), gone: t('mainCanvas.gone'), 'other-project': t('mainCanvas.otherProject') };
 
     return (
         <div
@@ -353,10 +412,20 @@ function AbsentCanvas({
             }}
         >
             <p className="text-sm font-medium text-text">{name}</p>
-            <p className="text-sm text-text-muted">{words[stand]}</p>
-            {stand === 'elsewhere' && <Button onClick={() => reachElsewhere(member.viewId)}>{t('mainCanvas.show')}</Button>}
-            {stand === 'gone' && <Button onClick={() => void leaveMainCanvas(member)}>{t('mainCanvas.remove')}</Button>}
+            <p className="text-sm text-text-muted">{reason}</p>
+            {children}
         </div>
+    );
+}
+
+/* The canvas or its project is no longer there. */
+function GoneCard(props: MemberCardProps) {
+    const { t } = useTranslation('canvas');
+
+    return (
+        <MemberCard {...props} reason={t('mainCanvas.gone')}>
+            <Button onClick={() => void leaveMainCanvas(props.member)}>{t('mainCanvas.remove')}</Button>
+        </MemberCard>
     );
 }
 

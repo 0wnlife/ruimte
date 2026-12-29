@@ -4,6 +4,7 @@ import clsx from 'clsx';
 import { Layers } from 'lucide-react';
 import { useState, type DragEvent as ReactDragEvent } from 'react';
 import { useTranslation } from 'react-i18next';
+import { useStore } from 'zustand';
 import { joinMainCanvas } from '@/main-canvas/actions';
 import { canvasJoining } from '@/main-canvas/drop';
 import { MainCanvasItems } from '@/main-canvas/MainCanvasItems';
@@ -11,8 +12,8 @@ import { useNameOfCanvas } from '@/main-canvas/names';
 import { openMainCanvas } from '@/main-canvas/open';
 import { nameOfMainCanvas } from '@/main-canvas/rules';
 import { useEndpointId } from '@/state/current-endpoint';
-import { useDocument } from '@/state/document';
-import { carriesView, draggedViewId, dragging } from '@/surface/view-drag';
+import { defaultDocumentStore } from '@/state/document';
+import { mayCarryCanvas } from '@/surface/view-drag';
 import { ICON_SLOT } from './AgentRow';
 import { mainCanvasRowId } from './main-canvas-row-id';
 
@@ -39,11 +40,11 @@ export function MainCanvasRows({ mainCanvases, roving }: { mainCanvases: readonl
 function MainCanvasRow({ mainCanvas, tabbable }: { mainCanvas: MainCanvas; tabbable: boolean }) {
     const { t } = useTranslation('canvas');
     const nameOfCanvas = useNameOfCanvas(useEndpointId());
-    const shown = useDocument((state) => state.plane?.id === mainCanvas.id);
+    const shown = useStore(defaultDocumentStore, (state) => state.plane?.id === mainCanvas.id);
     const [dropping, setDropping] = useState(false);
 
     const onDragOver = (event: ReactDragEvent<HTMLElement>): void => {
-        if (carriesView(event.dataTransfer) && canvasJoining(mainCanvas, dragging()) !== null) {
+        if (mayCarryCanvas(event.dataTransfer) && canvasJoining(mainCanvas) !== null) {
             event.preventDefault();
             event.dataTransfer.dropEffect = 'move';
             setDropping(true);
@@ -51,12 +52,12 @@ function MainCanvasRow({ mainCanvas, tabbable }: { mainCanvas: MainCanvas; tabba
     };
 
     const onDrop = (event: ReactDragEvent<HTMLElement>): void => {
-        const viewId = canvasJoining(mainCanvas, draggedViewId(event.dataTransfer));
+        const canvas = canvasJoining(mainCanvas);
         setDropping(false);
 
-        if (viewId !== null) {
+        if (canvas !== null) {
             event.preventDefault();
-            void joinMainCanvas(mainCanvas.id, viewId);
+            void joinMainCanvas(mainCanvas.id, canvas);
         }
     };
 

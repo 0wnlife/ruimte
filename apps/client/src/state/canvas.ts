@@ -36,7 +36,7 @@ import { textRect } from '@/state/edge-lines';
 import { editorBindings } from '@/state/editor-bindings';
 import { createEditorRegistry, type EditorRegistry } from '@/state/editors';
 import { guestStores } from '@/state/front';
-import { frontRegistry, useEditorsOf, type EditorHook } from '@/state/workspace-stores';
+import { frontRegistry, type EditorHook } from '@/state/workspace-stores';
 import type { CanvasPatch } from './canvas-model';
 
 export type { AgentStatus, NodeKind } from '@ruimte/contracts';
@@ -333,11 +333,6 @@ export const {
     live: liveCanvas,
     subscribe: subscribeCanvases
 } = editorBindings(defaultCanvases, (stores) => stores.canvases);
-
-/* The canvases of these views that are on screen, for what a main canvas shows of all of its canvases together. */
-export function useCanvasesOf(viewIds: readonly string[]): readonly StoreApi<CanvasState>[] {
-    return useEditorsOf(defaultCanvases, viewIds);
-}
 
 /* What the editor of a view on screen holds. An editor made for a cell holds nothing until its view is loaded into it, so before that this is null too. */
 export function loadedCanvas(viewId: string, canvases: EditorRegistry<CanvasState> = defaultCanvases): CanvasState | null {

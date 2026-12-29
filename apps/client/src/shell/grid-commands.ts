@@ -8,7 +8,7 @@ import { anyDialogOpen } from '@/registry/dialog-state';
 import { focusedHost } from '@/shell/focused-host';
 import { focusedCanvas, maximizeTargetOf } from '@/state/canvas';
 import { closeCellsRightOfGuarded, closeOtherCellsGuarded } from '@/state/cell-close';
-import { gridOnScreen, useDocument } from '@/state/document';
+import { defaultDocumentStore, gridOnScreen, useDocument } from '@/state/document';
 import { closeTabGuarded } from '@/state/tab-close';
 
 function focusing(direction: SplitDirection) {
@@ -75,10 +75,10 @@ export const GRID_BEHAVIORS = defineBehaviors({
     },
     'close-cell': {
         run: () => {
-            if (useDocument.getState().plane === null) {
+            if (defaultDocumentStore.getState().plane === null) {
                 closeCellAction();
             } else {
-                useDocument.getState().leavePlane();
+                defaultDocumentStore.getState().leavePlane();
             }
         },
         /* A host closes its tab in front, and the cell goes with the last one, so one key walks out of a stack of tabs and then out of the cell that held them. Off macOS the window menu's Close answers Ctrl+W, so the key is always taken there. */
@@ -90,8 +90,8 @@ export const GRID_BEHAVIORS = defineBehaviors({
                 return true;
             }
             // A main canvas stands over every cell, so it is what closes first.
-            if (useDocument.getState().plane !== null) {
-                return takeKey(press, () => useDocument.getState().leavePlane());
+            if (defaultDocumentStore.getState().plane !== null) {
+                return takeKey(press, () => defaultDocumentStore.getState().leavePlane());
             }
             const tab = focusedClosableTab();
             if (tab !== null) {

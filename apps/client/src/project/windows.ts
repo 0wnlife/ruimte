@@ -10,7 +10,7 @@ import { windowProjectKey } from '@/state/project';
 import { useSettings } from '@/state/settings';
 import { transportFor } from '@/transport';
 import { fireAndForget } from '@/transport-api/transport';
-import { leaveWorkspace, showStart } from '@/workspace/connections';
+import { guestProjects, leaveWorkspace, showStart } from '@/workspace/connections';
 import { windowWorkspace } from '@/workspace/window';
 
 /* Whether this app opens windows of its own. The desktop shell does; a browser tab has its own ways. */
@@ -61,6 +61,18 @@ async function closeShownProject(): Promise<void> {
 export async function closeProjectOn(endpointId: string, summary: ProjectSummary, letGo: () => Promise<void>): Promise<boolean> {
     const key = endpointKey(endpointId, summary.projectId);
     const next = isOpenHere(endpointId, summary.projectId) ? tabAfterClosing(key) : null;
+
+    // The project of a canvas on the main canvas closes beside the window's own, and the main canvas stays.
+    if (guestProjects().has(endpointId, summary.projectId)) {
+        if (!(await confirmLeavingConflict())) {
+            return false;
+        }
+
+        await letGo();
+        await guestProjects().close(summary.projectId);
+
+        return true;
+    }
 
     if (next !== null) {
         // With tabs the window moves to the tab beside it first, and the project closes once it is off screen.

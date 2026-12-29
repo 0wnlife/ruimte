@@ -18,7 +18,7 @@ export interface SidebarTarget {
 }
 
 interface SidebarNavigation {
-    open(endpointId: string, projectId: string): Promise<string>;
+    open(target: SidebarTarget): Promise<string>;
     current(): { endpointId: string | null; projectId: string | null };
     reveal(target: SidebarTarget): void;
 }
@@ -27,7 +27,7 @@ export function sidebarNavigator(navigation: SidebarNavigation): (target: Sideba
     let serial = 0;
     return async (target) => {
         const attempt = ++serial;
-        const outcome = await navigation.open(target.endpointId, target.projectId);
+        const outcome = await navigation.open(target);
         const current = navigation.current();
         if (attempt !== serial || outcome !== 'done' || current.endpointId !== target.endpointId || current.projectId !== target.projectId) {
             return;

@@ -4,11 +4,12 @@ import type { Camera } from '@/canvas-model/math';
 import { hasPlane, planeOf } from '@/main-canvas/camera';
 import { viewIdsHere } from '@/main-canvas/members';
 import { currentEndpointId } from '@/state/current-endpoint';
-import { useDocument } from '@/state/document';
+import { defaultDocumentStore } from '@/state/document';
 import { endpointKey } from '@/state/keys';
 import { mainCanvasesOf, useMainCanvases } from '@/state/main-canvases';
-import { useProject } from '@/state/project';
+import { defaultProjectStore } from '@/state/project';
 import { storedJson, type StoredValue } from '@/state/stored-json';
+import { defaultWorkspaceStores } from '@/state/workspace';
 
 const ShownSchema = z.object({
     id: z.string(),
@@ -31,7 +32,7 @@ export function shownMainCanvas(endpointId: string, projectId: string): StoredVa
  */
 export function showMainCanvas(id: string, camera: Camera | null = null): void {
     const endpointId = currentEndpointId();
-    const projectId = useProject.getState().current?.projectId ?? null;
+    const projectId = defaultProjectStore.getState().current?.projectId ?? null;
     const mainCanvas = mainCanvasesOf(useMainCanvases.getState(), endpointId).find((candidate) => candidate.id === id);
 
     if (mainCanvas === undefined || projectId === null) {
@@ -46,5 +47,5 @@ export function showMainCanvas(id: string, camera: Camera | null = null): void {
         planeOf(id).setState({ pendingCamera: view === null ? { kind: 'fit' } : { kind: 'view', view } });
     }
 
-    useDocument.getState().showPlane(id, viewIdsHere(mainCanvas, projectId, useDocument.getState().views));
+    defaultDocumentStore.getState().showPlane(id, viewIdsHere(mainCanvas, defaultWorkspaceStores));
 }

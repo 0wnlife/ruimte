@@ -1,28 +1,36 @@
-import { contentRect, isCanvasView, type MainCanvas, type MainCanvasMember, type ProjectView } from '@ruimte/contracts';
+import { contentRect, isCanvasView, type MainCanvas, type MainCanvasMember } from '@ruimte/contracts';
 import type { Rect } from '@/canvas-model/math';
 import { frameOf, shifted } from '@/main-canvas/frames';
+import type { CanvasRef } from '@/main-canvas/rules';
 import { loadedCanvas, type CanvasState } from '@/state/canvas';
-import { useDocument } from '@/state/document';
-import { useProject } from '@/state/project';
-import { isElsewhere } from '@/state/view-homes';
+import { placeOf, projectIdIn, viewsByProjectNow } from '@/state/places';
+import { isOwnElsewhere } from '@/state/view-homes';
+import { defaultWorkspaceStores } from '@/state/workspace';
+import type { WorkspaceStores } from '@/state/workspace-stores';
 
 export type CanvasContent = Parameters<typeof contentRect>[0];
+
+/* A canvas as one key, since a view id names a canvas only within its project. */
+export function canvasKeyOf({ projectId, viewId }: CanvasRef): string {
+    return `${projectId}\n${viewId}`;
+}
 
 /* What an editor holds, as the frame around it is measured. */
 export function contentOfEditor(canvas: Pick<CanvasState, 'nodes' | 'texts' | 'lines'>): CanvasContent {
     return { nodes: Object.values(canvas.nodes), texts: Object.values(canvas.texts), lines: Object.values(canvas.lines) };
 }
 
-/* A canvas of the open project: its editor's while it has one, which is ahead of the document. Null for a canvas that is not there. */
-export function contentOfCanvas(viewId: string): CanvasContent | null {
-    const live = loadedCanvas(viewId);
+/* A canvas of a project on this page: its editor's while it has one, which is ahead of the document. Null for a canvas that is not here. */
+export function contentOfCanvas({ projectId, viewId }: CanvasRef): CanvasContent | null {
+    const place = placeOf(projectId);
+    const live = place === null ? null : loadedCanvas(viewId, place.canvases);
 
     if (live !== null) {
         return contentOfEditor(live);
     }
 
     return (
-        useDocument
+        place?.document
             .getState()
             .views.filter(isCanvasView)
             .find((view) => view.id === viewId) ?? null
@@ -31,43 +39,43 @@ export function contentOfCanvas(viewId: string): CanvasContent | null {
 
 /* The frame of a canvas on its main canvas. A canvas this window has no content of gets the least one. */
 export function frameOfMember(member: MainCanvasMember): Rect {
-    const here = useProject.getState().current?.projectId === member.projectId;
-
-    return shifted(frameOf(here ? contentOfCanvas(member.viewId) : null), member);
+    return shifted(frameOf(contentOfCanvas(member)), member);
 }
 
 /*
- * The frames of the canvases of the open project as they are now, for a change that is worked out in its turn: another
- * project may be on screen by then. A canvas that is not among them gets the least one.
+ * The frames of the canvases on this page as they are now, for a change that is worked out in its turn: another project
+ * may be on screen by then. A canvas that is not among them gets the least one.
  */
 export function framesNow(): (member: MainCanvasMember) => Rect {
-    const projectId = useProject.getState().current?.projectId;
     const frames = new Map(
-        useDocument
-            .getState()
-            .views.filter(isCanvasView)
-            .map(({ id }) => [id, frameOf(contentOfCanvas(id))])
+        [...viewsByProjectNow()].flatMap(([projectId, views]) =>
+            views.filter(isCanvasView).map(({ id: viewId }) => [canvasKeyOf({ projectId, viewId }), frameOf(contentOfCanvas({ projectId, viewId }))] as const)
+        )
     );
 
-    return (member) => shifted((member.projectId === projectId ? frames.get(member.viewId) : undefined) ?? frameOf(null), member);
+    return (member) => shifted(frames.get(canvasKeyOf(member)) ?? frameOf(null), member);
 }
 
-/* What this window draws of a member: its canvas, or a card that says why not. */
-export type MemberStand = 'here' | 'elsewhere' | 'gone' | 'other-project';
+/* What this window draws of a canvas whose project is open here: the canvas, or a card that says why not. */
+export type MemberStand = 'here' | 'elsewhere' | 'gone';
 
-export function standOf(member: MainCanvasMember, projectId: string | null, views: readonly ProjectView[]): MemberStand {
-    if (member.projectId !== projectId) {
-        return 'other-project';
-    }
-
-    if (!views.some((view) => isCanvasView(view) && view.id === member.viewId)) {
+export function standOf(viewId: string, stores: WorkspaceStores): MemberStand {
+    if (!stores.document.getState().views.some((view) => isCanvasView(view) && view.id === viewId)) {
         return 'gone';
     }
 
-    return isElsewhere(member.viewId) ? 'elsewhere' : 'here';
+    // The windows know only the views of the window's own project.
+    return stores === defaultWorkspaceStores && isOwnElsewhere(viewId) ? 'elsewhere' : 'here';
 }
 
-/* The canvases of a main canvas this window has an editor for. */
-export function viewIdsHere(mainCanvas: Pick<MainCanvas, 'members'>, projectId: string | null, views: readonly ProjectView[]): string[] {
-    return mainCanvas.members.filter((member) => standOf(member, projectId, views) === 'here').map((member) => member.viewId);
+/* Whether another window has a canvas. The windows know only the views of the window's own project. */
+export function isCanvasElsewhere({ projectId, viewId }: CanvasRef): boolean {
+    return placeOf(projectId) === defaultWorkspaceStores && isOwnElsewhere(viewId);
+}
+
+/* The canvases of a main canvas a project on this page has an editor for. */
+export function viewIdsHere(mainCanvas: Pick<MainCanvas, 'members'>, stores: WorkspaceStores): string[] {
+    const projectId = projectIdIn(stores);
+
+    return mainCanvas.members.filter((member) => member.projectId === projectId && standOf(member.viewId, stores) === 'here').map((member) => member.viewId);
 }

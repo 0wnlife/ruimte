@@ -13,11 +13,13 @@ import { showViewOnceThere } from '@/project/show-view-once';
 import { LOCAL_ENDPOINT_ID, useEndpoints } from '@/state/endpoints';
 import { endpointKey } from '@/state/keys';
 import { hasLocalMachine, isRealMachine } from '@/state/local-machine';
+import { workInProject } from '@/state/places';
 import { defaultProjectStore } from '@/state/project';
 import { useProjectList } from '@/state/project-list';
 import { browserStorage, type KeyValueStorage } from '@/state/stored-json';
 import { textDrafts } from '@/state/text-drafts';
 import { auxWindowId, pageWindowTarget, type WindowTarget } from '@/state/window-target';
+import { defaultWorkspaceStores } from '@/state/workspace';
 import { transportFor } from '@/transport';
 import { fireAndForget, orNull } from '@/transport-api/transport';
 import { enterWorkspace, leaveWorkspace, machineFor, showStart, workspaceIsLive, type OpenRequest } from '@/workspace/connections';
@@ -176,6 +178,10 @@ async function begin(plan: SwitchPlan): Promise<SwitchOutcome> {
     const stays = plan.kind === 'project' && isOpenHere(plan.endpointId, plan.projectId);
     if (!stays && !(await confirmLeavingConflict())) {
         return 'cancelled';
+    }
+    // A canvas of another project may have the focus on the main canvas, and picking this project is going back to it.
+    if (stays) {
+        workInProject(defaultWorkspaceStores);
     }
     return projectSwitch.start(targetOf(plan), () => switchRun(plan));
 }

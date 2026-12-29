@@ -1,6 +1,5 @@
-import { createContext, useContext, useRef, useSyncExternalStore } from 'react';
+import { createContext, useContext, useSyncExternalStore } from 'react';
 import { useStore, type StoreApi } from 'zustand';
-import { shallow } from 'zustand/shallow';
 import type { CanvasState } from '@/state/canvas';
 import type { DiagramState } from '@/state/diagram';
 import type { DocumentState } from '@/state/document';
@@ -159,23 +158,6 @@ export function useEditorStoreOf<T>(front: EditorRegistry<T>, pick: PickOf<Edito
     const registry = stores === null ? front : pick(stores);
     // The shape rather than the contents. Which editor this is changes far less often than what is in it.
     return useSyncExternalStore(registry.subscribeShape, () => resolveEditor(registry, cell));
-}
-
-/* The editors of these views that are on screen, as the same list until one of them comes or goes, so an effect can depend on it. */
-export function useEditorsOf<T>(registry: EditorRegistry<T>, viewIds: readonly string[]): readonly StoreApi<T>[] {
-    const last = useRef<readonly StoreApi<T>[]>([]);
-
-    const snapshot = (): readonly StoreApi<T>[] => {
-        const next = viewIds.flatMap((viewId) => registry.peek(viewId) ?? []);
-
-        if (!shallow(last.current, next)) {
-            last.current = next;
-        }
-
-        return last.current;
-    };
-
-    return useSyncExternalStore(registry.subscribeShape, snapshot);
 }
 
 /*

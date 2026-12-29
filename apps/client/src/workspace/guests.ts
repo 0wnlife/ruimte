@@ -1,14 +1,15 @@
 import { messageOf } from '@adecore/ui';
 import { isRecentProject } from '@ruimte/contracts';
 import i18next from 'i18next';
-import { create } from 'zustand';
+import { create, useStore } from 'zustand';
 import { defaultDocumentStore } from '@/state/document';
 import { mainCanvasesOf, useMainCanvases } from '@/state/main-canvases';
 import { defaultProjectStore } from '@/state/project';
 import { useProjectList } from '@/state/project-list';
 import { toastFailure } from '@/state/toasts';
+import { defaultWorkspaceStores } from '@/state/workspace';
 import type { WorkspaceStores } from '@/state/workspace-stores';
-import { openGuest, provideLeaveGuests, type Guest } from '@/workspace/connections';
+import { openGuest, provideGuestProjects, type Guest } from '@/workspace/connections';
 
 /* How a project beside the window's own stands. One that is not here is closed, gone, or not on the main canvas. */
 export type GuestState = { kind: 'opening' } | { kind: 'open'; stores: WorkspaceStores } | { kind: 'failed'; reason: string };
@@ -75,6 +76,38 @@ export function openMemberProject(endpointId: string, projectId: string): void {
     stay.opened = open();
 }
 
+/* The projects something needs open here before they stand on the main canvas on screen, by how many ask. */
+const held = new Map<string, number>();
+
+/* Looks again at which projects belong beside the window's own; `startGuests` fills it. */
+let lookAgain = (): void => undefined;
+
+/*
+ * Opens a project beside the window's own before a canvas of it joins a main canvas, and keeps it until the answer is called.
+ * A closed one stays closed.
+ */
+export async function holdMemberProject(endpointId: string, projectId: string): Promise<() => void> {
+    if (!isInUse(endpointId, projectId)) {
+        return () => undefined;
+    }
+
+    held.set(projectId, (held.get(projectId) ?? 0) + 1);
+    openMemberProject(endpointId, projectId);
+    await stays.get(projectId)?.opened;
+
+    return () => {
+        const others = (held.get(projectId) ?? 1) - 1;
+
+        if (others === 0) {
+            held.delete(projectId);
+        } else {
+            held.set(projectId, others);
+        }
+
+        lookAgain();
+    };
+}
+
 /* Ends a stay by `how`, once an open still on its way is done. */
 function endStay(projectId: string, how: (guest: Guest) => Promise<void>): Promise<void> {
     const stay = stays.get(projectId);
@@ -100,6 +133,11 @@ function endStay(projectId: string, how: (guest: Guest) => Promise<void>): Promi
 
 function leaveProject(projectId: string): Promise<void> {
     return endStay(projectId, (guest) => guest.leave());
+}
+
+/* Whether a project is open here beside the window's own. */
+function isMemberProject(endpointId: string, projectId: string): boolean {
+    return stays.get(projectId)?.endpointId === endpointId;
 }
 
 /* Closes the project of a canvas on the main canvas, which stays and shows how to open it again. */
@@ -129,6 +167,36 @@ function isInUse(endpointId: string, projectId: string): boolean {
         );
 }
 
+/* What a component draws of the project of a canvas: its stores once it is open here, else why it is not. */
+export type MemberPlace = GuestState | { kind: 'closed' } | { kind: 'gone' };
+
+const OWN: MemberPlace = { kind: 'open', stores: defaultWorkspaceStores };
+const OPENING: MemberPlace = { kind: 'opening' };
+const CLOSED: MemberPlace = { kind: 'closed' };
+const GONE: MemberPlace = { kind: 'gone' };
+
+/* Where the project of a canvas stands, on the machine of the window's own project. */
+export function useMemberPlace(projectId: string): MemberPlace {
+    const endpointId = useStore(defaultProjectStore, (state) => state.currentEndpointId);
+    const own = useStore(defaultProjectStore, (state) => state.current?.projectId === projectId);
+    const guest = useGuests((state) => state.byProject[projectId]);
+    const summary = useProjectList((state) => state.projects.find((row) => row.endpointId === endpointId && row.summary.projectId === projectId)?.summary);
+
+    if (own) {
+        return OWN;
+    }
+
+    if (guest !== undefined) {
+        return guest;
+    }
+
+    if (summary === undefined || !summary.available) {
+        return GONE;
+    }
+
+    return isRecentProject(summary) ? CLOSED : OPENING;
+}
+
 /*
  * Keeps the projects of the canvases on the main canvas on screen open beside the window's own. A closed one waits for the
  * person, and one that leaves the screen is let go of without closing it.
@@ -146,6 +214,12 @@ export function startGuests(): () => void {
         }
 
         const standing = current === null || currentEndpointId === null ? new Set<string>() : projectsOnScreen(currentEndpointId, current.projectId);
+
+        for (const projectId of held.keys()) {
+            if (projectId !== current?.projectId) {
+                standing.add(projectId);
+            }
+        }
 
         for (const [projectId, { endpointId }] of [...stays]) {
             // One a person just asked for still reads as closed until it is open, and one that failed says why.
@@ -171,7 +245,8 @@ export function startGuests(): () => void {
         }
     };
 
-    provideLeaveGuests(leaveAll);
+    provideGuestProjects({ leaveAll, has: isMemberProject, close: closeMemberProject });
+    lookAgain = followSoon;
     followSoon();
 
     const offs = [
@@ -200,7 +275,8 @@ export function startGuests(): () => void {
             off();
         }
 
-        provideLeaveGuests(() => Promise.resolve());
+        provideGuestProjects(null);
+        lookAgain = () => undefined;
         void leaveAll();
     };
 }
