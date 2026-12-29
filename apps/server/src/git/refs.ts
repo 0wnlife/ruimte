@@ -23,6 +23,8 @@ export interface Listed {
     lock: 'ruimte' | 'other' | null;
     /* Git finds no folder of it from where it runs. Git says so of none that is locked, for which `Worktrees` looks. */
     prunable: boolean;
+    /* The environment git runs in was asked whether it stands there and did not say. */
+    unanswered: boolean;
 }
 
 /* `worktree list --porcelain` writes a paragraph per checkout, opened by `worktree <path>`. */
@@ -32,7 +34,7 @@ export function parseWorktreeList(output: string): Listed[] {
     for (const line of output.split('\n')) {
         if (line.startsWith('worktree ')) {
             const printed = line.slice('worktree '.length);
-            current = { path: gitNative(printed), printed, branch: null, head: null, lock: null, prunable: false };
+            current = { path: gitNative(printed), printed, branch: null, head: null, lock: null, prunable: false, unanswered: false };
             entries.push(current);
         } else if (current === null) {
             continue;

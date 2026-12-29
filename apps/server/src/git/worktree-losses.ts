@@ -4,7 +4,6 @@ import { gitFolderOf } from '../disk/machine-start.ts';
 import { mapLimited } from '../map-limited.ts';
 import { currentGit, gitNative, gitReaches, notStarted } from './executor.ts';
 import { GitError, gitOrThrow, READ_ONLY_GIT, runGit } from './run.ts';
-import { heldLock } from './worktree-lock.ts';
 import type { LocatedWorktree } from './worktree-places.ts';
 import { countOwnSubmoduleCommits, populatedSubmodules } from './worktree-submodules.ts';
 import { changesIn, type Worktrees } from './worktrees.ts';
@@ -34,10 +33,15 @@ export async function worktreeLosses(
     const { main, entries } = await worktrees.located(repo);
     const gone = entries.filter((entry) => !entry.prunable && (readInsideOnly(entry.path) !== null || isCopy(entry.path)));
 
-    // Of one that is locked git does not say whether it finds it. It counts when the environment said it stands, which is remembered.
-    for (const entry of gone.filter(({ standing }) => standing.kind === 'hidden')) {
-        if ((await heldLock(main, entry)) === null) {
-            throw new GitError('worktree-elsewhere', `git does not reach the worktree ${readInsideOnly(entry.path)?.path ?? entry.path}.`);
+    for (const { path, standing } of gone) {
+        const shown = readInsideOnly(path)?.path ?? path;
+
+        if (standing.kind === 'hidden' && standing.known === 'unanswered') {
+            throw new GitError('worktree-elsewhere', `it did not say whether the worktree ${shown} is in it.`);
+        }
+        // One of another environment stays there, whatever happens to this one.
+        if (standing.kind === 'hidden' && standing.known !== 'environment') {
+            throw new GitError('worktree-elsewhere', `git does not reach the worktree ${shown}.`);
         }
     }
 

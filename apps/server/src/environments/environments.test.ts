@@ -1347,6 +1347,18 @@ describe('the agent CLIs inside', () => {
             await discard('rebuild');
         });
 
+        test('tells one the container did not answer for from one nobody may look at, and keeps what it knew', async () => {
+            let fails = false;
+
+            environments.dispose();
+            setUp((argv) => (fails && argv.includes('ruimte-standing') ? { stdout: '', code: 1 } : insideAnswers()(argv)));
+            await environments.bind('p1', 'docker/container');
+            await environments.work.listedWorktrees(key, folder, [fix]);
+            fails = true;
+            expect(await environments.work.listedWorktrees(key, folder, [fix, insideOnlyFrom(key, ['new'])])).toEqual(new Map());
+            expect((await environments.status('p1')).worktreesInside).toEqual([fix]);
+        });
+
         test('takes no answer of a container it left while that was asked', async () => {
             let leaving: Promise<unknown> | null = null;
 

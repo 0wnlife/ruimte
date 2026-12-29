@@ -22,6 +22,9 @@ let chats: ChatInfo[];
 let status: ReturnType<typeof answer>;
 let toplevel: ReturnType<typeof answer>;
 let lookup: FsLookup;
+let worktrees: Worktrees;
+let inside: FakeProjectFs;
+let lock: string;
 
 const key = projectKey('one');
 const FIX = insideOnlyFrom(key, ['w', 'app.worktrees', 'fix']);
@@ -38,7 +41,7 @@ function work() {
                 known: async () => [{ projectId: 'one', name: 'App' }]
             }
         }),
-        git: () => ({ addedFolders: { ofFolder: () => [] }, placed: { worktrees: new Worktrees(home, { in: () => [], stop: async () => undefined }) } }),
+        git: () => ({ addedFolders: { ofFolder: () => [] }, placed: { worktrees } }),
         agents: () => ({ chats: { list: () => chats }, sessions: { list: () => [] } }),
         environments: () => ({ environments: { work: { isCopy: () => false, of: async () => lookup } } })
     };
@@ -51,15 +54,16 @@ beforeEach(async () => {
     app = join(home, 'app');
     await mkdir(app);
     chats = [];
+    lock = '';
+    worktrees = new Worktrees(home, { in: () => [], stop: async () => undefined });
     status = answer();
     toplevel = answer('/w/app\n');
-    const inside = new FakeProjectFs({
+    inside = new FakeProjectFs({
         place: { kind: 'environment', id: key, life: 1 },
         spawn: scriptedGit({
             'rev-parse --show-toplevel': () => toplevel,
-            'worktree list --porcelain': answer(
-                'worktree /w/app\nHEAD abc\nbranch refs/heads/main\n\nworktree /w/app.worktrees/fix\nHEAD abc\nbranch refs/heads/fix\n\n'
-            ),
+            'worktree list --porcelain': () =>
+                answer(`worktree /w/app\nHEAD abc\nbranch refs/heads/main\n\nworktree /w/app.worktrees/fix\nHEAD abc\nbranch refs/heads/fix\n${lock}\n`),
             'ls-files --stage -z': answer(),
             status: () => status,
             'rev-list --count abc --not --branches --tags --remotes': answer('0\n'),
@@ -91,6 +95,30 @@ test("the work of a project is what git in its own environment says, also of a r
     await expect(work().worktreesInside('one', [])).rejects.toThrow('bad config line 1');
     lookup = { kind: 'not-ready', reason: 'It is being rebuilt.' };
     await expect(work().worktreesInside('one', [])).rejects.toThrow('being rebuilt');
+});
+
+test.each([
+    ['did not answer', false, null, 'did not say whether the worktree /w/app.worktrees/fix is in it'],
+    ['did not answer', false, 'Other box', 'did not say whether the worktree /w/app.worktrees/fix is in it'],
+    ['may not look there', true, null, 'git does not reach the worktree /w/app.worktrees/fix'],
+    ['may not look there', true, 'Other box', null]
+])('one a person locked that was never seen before cannot be told when the environment %s (%p, also in: %p)', async (_what, answers, other, reason) => {
+    lock = 'locked on a stick\n';
+    inside.refuse('/w/app.worktrees/fix', 'denied');
+    inside.refuse('/w/app.worktrees/fix/.git', 'denied');
+    worktrees.provideInside({
+        rootsOf: () => [],
+        listed: async (_project, _repository, paths) => new Map(answers ? paths.map((path) => [path, 'unknown']) : []),
+        remembered: async () => (other === null ? null : { path: insideOnlyFrom(projectKey('two'), ['w', 'app.worktrees', 'fix']), title: other }),
+        sharesEnvironment: () => false,
+        writesTo: () => true
+    });
+
+    if (reason === null) {
+        expect(await work().worktreesInside('one', [])).toEqual({ looked: [], withWork: [] });
+    } else {
+        await expect(work().worktreesInside('one', [])).rejects.toThrow(reason);
+    }
 });
 
 test('an agent in a turn counts for the project that holds it, and an unsaved one for the folder it works in', () => {

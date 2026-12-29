@@ -789,7 +789,7 @@ export class Environments {
             return new Map();
         }
 
-        const standing = new Map(paths.map((path, index) => [path, answers?.get(inside[index]!) ?? 'unknown']));
+        const standing: Standings = answers === null ? new Map() : new Map(paths.map((path, index) => [path, answers.get(inside[index]!) ?? 'unknown']));
 
         this.bindings.listedWorktrees(projectId, environment, repository, { worktrees, standing, more });
         this.saveSeen();

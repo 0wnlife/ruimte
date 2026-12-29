@@ -189,7 +189,7 @@ test('a worktree made in the environment in a folder of the machine is hidden wh
 
 test('git may list any number it does not find: only so many are looked for, those of the register first, and the rest are hidden', async () => {
     const asked: string[] = [];
-    const entry = (path: string): Listed => ({ path, printed: path, branch: null, head: null, lock: null, prunable: true });
+    const entry = (path: string): Listed => ({ path, printed: path, branch: null, head: null, lock: null, prunable: true, unanswered: false });
     const made = Array.from({ length: 2000 }, (_, index) => entry(`/made/up/${index}`));
     const deep = entry(`/${Array.from({ length: 40 }, (_, index) => `d${index}`).join('/')}`);
     const own = entry('/workspaces/repo.worktrees/own');

@@ -14,6 +14,7 @@ import { gitExecutorOn, onGit } from './executor.ts';
 import * as runner from './run.ts';
 import { forgetBase } from './status.ts';
 import { gitIn, initRepo, repoSnapshots, type RepoSnapshots, NO_WORKTREE_AGENTS } from './test-repo.ts';
+import { readLocks } from './worktree-lock.ts';
 import { Worktrees } from './worktrees.ts';
 
 let snapshots: RepoSnapshots;
@@ -498,11 +499,8 @@ describe('Worktrees', () => {
         expect(await listing()).not.toContain(worktree.path);
     });
 
-    test('one an agent made with git inside is locked by any listing there that sees it without a lock', async () => {
-        const path = join(root, 'agent');
-        const inside = gitExecutorOn(Object.assign(Object.create(hostFs), { place: { kind: 'mounted', id: projectKey('app'), life: 1 } }));
-        const isLocked = async (): Promise<boolean> => (await git(['worktree', 'list', '--porcelain'])).includes('locked Locked by Ruimte: ');
-
+    /* A git in an environment that says every worktree stands there. */
+    function gitInside(): ReturnType<typeof gitExecutorOn> {
         worktrees.provideInside({
             rootsOf: () => [],
             listed: async (_project, _repository, paths) => new Map(paths.map((each) => [each, 'stands'])),
@@ -510,6 +508,76 @@ describe('Worktrees', () => {
             sharesEnvironment: () => false,
             writesTo: () => true
         });
+
+        return gitExecutorOn(Object.assign(Object.create(hostFs), { place: { kind: 'mounted', id: projectKey('app'), life: 1 } }));
+    }
+
+    test('a listing while Ruimte removes one does not lock it again', async () => {
+        const { path } = await lexer();
+        const inside = gitInside();
+        const { runGit } = runner;
+        const running = spyOn(runner, 'runGit').mockImplementation(async (args, ...rest) => {
+            if (args[1] === 'remove') {
+                await worktrees.list(repo);
+            }
+
+            return await runGit(args, ...rest);
+        });
+
+        try {
+            await onGit(inside, () => worktrees.remove(repo, path));
+        } finally {
+            running.mockRestore();
+        }
+        expect(await git(['worktree', 'list'])).not.toContain('lexer');
+    });
+
+    test('files of git that cannot be read, of a worktree or of another one, end no listing and count as no lock of Ruimte', async () => {
+        const [good, held] = [join(root, 'good'), join(root, 'held')];
+        const administration = join(repo, '.git', 'worktrees');
+        const inside = gitInside();
+        const tooLarge = 'x'.repeat(20 * 1024);
+
+        await git(['worktree', 'add', '--quiet', '-b', 'good', good]);
+        await git(['worktree', 'add', '--quiet', '-b', 'held', held]);
+        await mkdir(join(administration, 'a-bad'));
+        // Without a limit it would pass for a lock on the good one.
+        await writeFile(join(administration, 'a-bad', 'gitdir'), `${join(good, '.git')}${' '.repeat(20 * 1024)}`);
+        await writeFile(join(administration, 'a-bad', 'locked'), 'made up');
+        await writeFile(join(administration, 'held', 'locked'), tooLarge);
+        const locks = await readLocks(repo);
+
+        expect([...locks]).toEqual([[join(held, '.git'), 'other']]);
+        await rm(join(administration, 'a-bad', 'gitdir'));
+        await mkdir(join(administration, 'a-bad', 'gitdir'));
+        await onGit(inside, () => worktrees.list(repo));
+        expect(await readFile(join(administration, 'good', 'locked'), 'utf8')).toStartWith('Locked by Ruimte: ');
+    });
+
+    test('the locks are read once in a listing, and only for one without a lock in it', async () => {
+        const inside = gitInside();
+        const reading = spyOn(runner, 'gitOrThrow');
+        const reads = (): number => reading.mock.calls.filter(([args]) => args.includes('--git-common-dir')).length;
+
+        try {
+            await worktrees.add(repo, 'one');
+            reading.mockClear();
+            await onGit(inside, () => worktrees.list(repo));
+            expect(reads()).toBe(0);
+            await git(['worktree', 'add', '--quiet', '-b', 'two', join(root, 'two')]);
+            await git(['worktree', 'add', '--quiet', '-b', 'three', join(root, 'three')]);
+            await onGit(inside, () => worktrees.list(repo));
+            expect(reads()).toBe(1);
+        } finally {
+            reading.mockRestore();
+        }
+    });
+
+    test('one an agent made with git inside is locked by any listing there that sees it without a lock', async () => {
+        const path = join(root, 'agent');
+        const inside = gitInside();
+        const isLocked = async (): Promise<boolean> => (await git(['worktree', 'list', '--porcelain'])).includes('locked Locked by Ruimte: ');
+
         await git(['worktree', 'add', '--quiet', '-b', 'agent', path]);
         await worktrees.list(repo);
         expect(await isLocked()).toBe(false);
@@ -580,6 +648,26 @@ describe('Worktrees', () => {
             await expect(worktrees.remove(repo, path)).rejects.toMatchObject({ code: 'git-failed' });
             expect((await worktrees.registerOf(repo).read()).has(path)).toBe(true);
         });
+    });
+
+    test('one a listing locked before Ruimte did is no failure', async () => {
+        const { gitOrThrow } = runner;
+        const locking = spyOn(runner, 'gitOrThrow').mockImplementation(async (args, ...rest) => {
+            if (args[1] === 'lock') {
+                await gitOrThrow(args, ...rest);
+            }
+
+            return await gitOrThrow(args, ...rest);
+        });
+        const warned = spyOn(console, 'warn').mockImplementation(() => undefined);
+
+        try {
+            await worktrees.add(repo, 'open');
+            expect(warned).not.toHaveBeenCalled();
+        } finally {
+            locking.mockRestore();
+            warned.mockRestore();
+        }
     });
 
     test('one that could not be locked is made and known, and the log says so', async () => {
@@ -813,12 +901,14 @@ describe('Worktrees', () => {
         }
     );
 
-    test('a folder git no longer knows is never deleted, also when only its commits were counted', async () => {
+    test.each([true, false])('a folder git finds no worktree in is never deleted, also when git forgot it (%p)', async (forgot) => {
         const { path } = await lexer();
         await gitIn(path, ['commit', '--quiet', '--allow-empty', '--message', 'work']);
         await writeFile(join(path, 'draft.md'), 'never committed');
         await rm(join(path, '.git'));
-        await git(['worktree', 'unlock', path]);
+        if (forgot) {
+            await git(['worktree', 'unlock', path]);
+        }
         await git(['worktree', 'prune']);
 
         for (const force of [false, true]) {
@@ -830,6 +920,7 @@ describe('Worktrees', () => {
 
         expect(await readFile(join(path, 'draft.md'), 'utf8')).toBe('never committed');
         expect(await branchList()).toEqual(['lexer', 'main']);
+        expect((await git(['worktree', 'list', '--porcelain'])).includes('locked Locked by Ruimte: ')).toBe(!forgot);
 
         await rm(path, { recursive: true });
         expect(await worktrees.remove(repo, path, { force: true })).toMatchObject({ branchDeleted: true });

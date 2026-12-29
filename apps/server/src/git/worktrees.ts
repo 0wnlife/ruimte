@@ -6,6 +6,7 @@ import type { GitRepo, GitReposResult, UncopiedFile, Worktree, WorktreeWork } fr
 import { homeFolder } from '@ruimte/service/home';
 import { bestEffort } from '../best-effort.ts';
 import { ClientSinks } from '../client-sinks.ts';
+import { readInsideOnly } from '../disk/inside-path.ts';
 import type { PlaceKey } from '../disk/place-key.ts';
 import type { StandingInside, Standings } from '../disk/standing-inside.ts';
 import { errorText } from '../error-text.ts';
@@ -21,7 +22,7 @@ import { cachedRepos } from './repo-cache.ts';
 import { makeRepoFolder, refuseHoldingMachine, repoFileExists, worktreeFolderMode } from './repo-files.ts';
 import { GitError, READ_ONLY_GIT, git, gitOrThrow as run, runGit, toplevel, verifyRev } from './run.ts';
 import { parsePorcelain, resolveBase } from './status.ts';
-import { heldLock, lockWorktree, withoutLock } from './worktree-lock.ts';
+import { heldLock, lockWorktree, readLocks, withoutLock } from './worktree-lock.ts';
 import type { WorktreeAgent, WorktreeAgents } from './worktree-merge.ts';
 import {
     elsewhere,
@@ -262,6 +263,8 @@ export class Worktrees {
     readonly sets: WorktreeSetRegister;
     private readonly sinks = new ClientSinks();
     private readonly removed = new Set<(path: string) => void>();
+    // The worktrees a removal has the lock off of, by `removingKey`.
+    private readonly removing = new Set<string>();
     private copyFiles: (worktree: NewWorktree) => Promise<UncopiedFile[]> = async () => [];
     private choosePort: ChoosePort = async () => null;
     private inside = NONE_INSIDE;
@@ -840,7 +843,7 @@ export class Worktrees {
                 if (entry.prunable && paths.includes(entry.path)) {
                     await bestEffort(
                         `Forgetting ${entry.path}`,
-                        withoutLock(main, entry, () => run(['worktree', 'remove', entry.printed], main))
+                        this.unlocked(main, entry, () => run(['worktree', 'remove', entry.printed], main))
                     );
                 }
             }
@@ -926,9 +929,12 @@ export class Worktrees {
     async removeHeld(main: string, path: string, options: RemoveOptions = {}): Promise<RemoveResult> {
         const { entry, key, record, missing, work: counted, target, label } = await this.describe(main, path, options.mergedInto);
 
-        // Before the counts and whatever `force` says: they never cover what a folder git forgot still holds.
-        if (entry === null && key !== null && gitReaches(key) && (await repoFileExists(key))) {
-            throw folderStays(label, key);
+        const folder = entry?.path ?? key;
+
+        // Before the counts and whatever `force` says: they never cover what a folder without its `.git` or one git forgot still holds.
+        // One git lists and that cannot be seen here is as gone as the environment said.
+        if (missing && folder !== null && gitReaches(folder) && (entry === null ? await repoFileExists(folder) : (await standingOf(folder)) === 'there')) {
+            throw folderStays(label, folder);
         }
 
         // A squash leaves the branch's commits off the target while their content is on it; that is not work to lose.
@@ -1038,16 +1044,22 @@ export class Worktrees {
                   )
                 : new Map<string, StandingInside>();
 
+        let read: ReturnType<typeof readLocks> | undefined;
+        const locks = (): ReturnType<typeof readLocks> => (read ??= readLocks(main));
+
         await mapLimited(others, MAX_LOOKS_AT_ONCE, async (entry) => {
             const standing = inside.get(entry.path);
 
-            if (standing === 'stands' && (await heldLock(main, entry)) === null) {
-                // One an agent made there with git itself.
-                await bestEffort(`Locking ${entry.path}`, lockWorktree(main, entry.printed));
+            if (standing === 'stands' && (await heldLock(main, entry, locks)) === null) {
+                // One an agent made there with git itself, or one Ruimte is about to remove.
+                if (!this.removing.has(removingKey(main, entry))) {
+                    await bestEffort(`Locking ${entry.path}`, lockWorktree(main, entry.printed));
+                }
             } else if (standing === 'gone' || (standing === undefined && entry.lock !== null)) {
                 // By what git goes by for one without a lock: its `.git` file.
                 entry.prunable = standing === 'gone' || (await standingOf(gitPaths().join(entry.path, '.git'))) === 'missing';
             }
+            entry.unanswered = place.kind === 'mounted' && standing === undefined && readInsideOnly(entry.path) !== null;
         });
 
         return await withOperationBranches(entries);
@@ -1140,7 +1152,19 @@ export class Worktrees {
     }
 
     private async removeCheckout(main: string, entry: Listed, missing: boolean, force: boolean): Promise<void> {
-        await withoutLock(main, entry, () => this.removeUnlocked(main, entry, missing, force));
+        await this.unlocked(main, entry, () => this.removeUnlocked(main, entry, missing, force));
+    }
+
+    /* `withoutLock`, while which no listing locks the worktree again. */
+    private async unlocked(main: string, entry: Listed, work: () => Promise<unknown>): Promise<void> {
+        const key = removingKey(main, entry);
+
+        this.removing.add(key);
+        try {
+            await withoutLock(main, entry, work);
+        } finally {
+            this.removing.delete(key);
+        }
     }
 
     private async removeUnlocked(main: string, entry: Listed, missing: boolean, force: boolean): Promise<void> {
@@ -1229,10 +1253,14 @@ interface MakeOptions {
     port?: number;
 }
 
+function removingKey(main: string, { printed }: Listed): string {
+    return `${main}\0${printed}`;
+}
+
 function folderStays(label: string, path: string, reason = ''): GitError {
     return new GitError(
         'worktree-refused',
-        `Git no longer knows the worktree of ${label}, but its folder is still at ${path}. Delete the folder, then remove the worktree again.${reason === '' ? '' : ` ${reason}`}`
+        `Git finds no worktree of ${label} any more, but its folder is still at ${path}. Delete the folder, then remove the worktree again.${reason === '' ? '' : ` ${reason}`}`
     );
 }
 
