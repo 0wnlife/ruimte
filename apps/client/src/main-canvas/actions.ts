@@ -2,6 +2,7 @@ import { UNDO_MS } from '@adecore/ui';
 import { MAIN_CANVAS_MAX_MEMBERS, type MainCanvas, type MainCanvasChange } from '@ruimte/contracts';
 import i18next from 'i18next';
 import { isMeasured, toWorld, visibleRect, type Camera, type Point, type Rect } from '@/canvas-model/math';
+import { focusedPlane } from '@/main-canvas/camera';
 import { besideAll, frameOf, placeBeside, shifted } from '@/main-canvas/frames';
 import { MainCanvasHistory, type HistoryMove } from '@/main-canvas/history';
 import { contentOfCanvas, frameOfMember } from '@/main-canvas/members';
@@ -111,7 +112,8 @@ function offerUndo(title: string, step: MainCanvasStep): void {
         actions: [
             {
                 label: i18next.t('common:action.undo'),
-                shortcut: keyOf('undo'),
+                // The key takes this step back only while the main canvas itself has the focus.
+                ...(focusedPlane() === null ? {} : { shortcut: keyOf('undo') }),
                 run: () => {
                     useToasts.getState().dismiss(toastId);
                     void move('undo', step);

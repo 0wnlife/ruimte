@@ -9,7 +9,7 @@ import { canSplit, cellCount, cellsRightOf, focusDirection, freeViewFor, maximiz
 import { viewStepTarget } from '@/project/views';
 import { canOpenWindows } from '@/project/windows';
 import { focusedHost } from '@/shell/focused-host';
-import { activeViewOf, useDocument } from '@/state/document';
+import { activeViewOf, gridOnScreen, useDocument } from '@/state/document';
 import { hasLocalMachine } from '@/state/local-machine';
 import { isScratchProject, shownFolderOf, useProject } from '@/state/project';
 import { useUi } from '@/state/ui';
@@ -21,7 +21,7 @@ const DIRECTIONS: SplitDirection[] = ['left', 'right', 'up', 'down'];
 export function menuContext(host: MenuHost): MenuContext {
     const documentState = useDocument.getState();
     const ui = useUi.getState();
-    const layout = documentState.layout;
+    const layout = gridOnScreen(documentState);
     const free = freeViewFor(documentState);
     const room = (direction: 'right' | 'down'): boolean => layout !== null && free !== null && canSplit(layout, layout.focus, direction, free);
     const current = useProject.getState().current;

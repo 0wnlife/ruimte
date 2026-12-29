@@ -36,6 +36,8 @@ import { LAUNCH_COMMANDS } from '@/launches/command-table';
 import { LAUNCH_GENERATED } from '@/launches/generated-commands';
 import { LAUNCH_MENU_EXTRAS } from '@/launches/menu-extras';
 import { launchFacts } from '@/launches/menu-facts';
+import { MAIN_CANVAS_COMMANDS } from '@/main-canvas/command-table';
+import { mainCanvasFacts } from '@/main-canvas/menu-facts';
 import { MEASURE_COMMANDS } from '@/measure/command-table';
 import { MEASURE_BEHAVIORS } from '@/measure/commands';
 import { OUTPUT_COMMANDS } from '@/output/command-table';
@@ -66,6 +68,7 @@ export function installCommands(): void {
     registerCommands(FILE_COMMANDS);
     registerCommands(DATABASE_COMMANDS);
     registerCommands(CANVAS_COMMANDS);
+    registerCommands(MAIN_CANVAS_COMMANDS);
     registerCommands(FIND_COMMANDS);
     registerCommands(GIT_COMMANDS);
     registerCommands(DEVICE_COMMANDS);
@@ -95,6 +98,7 @@ export function installCommands(): void {
         fileFacts,
         languageFacts,
         launchFacts,
+        mainCanvasFacts,
         routineFacts,
         terminalFacts,
         viewFacts

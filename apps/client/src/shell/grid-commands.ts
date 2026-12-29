@@ -8,14 +8,14 @@ import { anyDialogOpen } from '@/registry/dialog-state';
 import { focusedHost } from '@/shell/focused-host';
 import { focusedCanvas, maximizeTargetOf } from '@/state/canvas';
 import { closeCellsRightOfGuarded, closeOtherCellsGuarded } from '@/state/cell-close';
-import { useDocument } from '@/state/document';
+import { gridOnScreen, useDocument } from '@/state/document';
 import { closeTabGuarded } from '@/state/tab-close';
 
 function focusing(direction: SplitDirection) {
     return {
         run: () => focusCellAction(direction),
         key(press: KeyPress): boolean {
-            const { layout } = useDocument.getState();
+            const layout = gridOnScreen(useDocument.getState());
             if (layout !== null && focusDirection(layout, direction) !== layout) {
                 takeKey(press, () => focusCellAction(direction));
             }
@@ -74,7 +74,13 @@ export const GRID_BEHAVIORS = defineBehaviors({
         offered: () => focusedHost() !== null
     },
     'close-cell': {
-        run: () => closeCellAction(),
+        run: () => {
+            if (useDocument.getState().plane === null) {
+                closeCellAction();
+            } else {
+                useDocument.getState().leavePlane();
+            }
+        },
         /* A host closes its tab in front, and the cell goes with the last one, so one key walks out of a stack of tabs and then out of the cell that held them. Off macOS the window menu's Close answers Ctrl+W, so the key is always taken there. */
         key: (press) => {
             // A held key would walk on through the cells, and behind a dialog none may close. Still taken, or the window's Close answers it.
@@ -82,6 +88,10 @@ export const GRID_BEHAVIORS = defineBehaviors({
                 press.event.preventDefault();
 
                 return true;
+            }
+            // A main canvas stands over every cell, so it is what closes first.
+            if (useDocument.getState().plane !== null) {
+                return takeKey(press, () => useDocument.getState().leavePlane());
             }
             const tab = focusedClosableTab();
             if (tab !== null) {
@@ -100,26 +110,26 @@ export const GRID_BEHAVIORS = defineBehaviors({
     },
     'cell-close-others': {
         run: () => {
-            const { layout } = useDocument.getState();
+            const layout = gridOnScreen(useDocument.getState());
             if (layout !== null) {
                 void closeOtherCellsGuarded(layout.focus);
             }
         },
         offered: () => {
-            const { layout } = useDocument.getState();
+            const layout = gridOnScreen(useDocument.getState());
 
             return layout !== null && cellCount(layout) > 1;
         }
     },
     'cell-close-right': {
         run: () => {
-            const { layout } = useDocument.getState();
+            const layout = gridOnScreen(useDocument.getState());
             if (layout !== null) {
                 void closeCellsRightOfGuarded(layout.focus);
             }
         },
         offered: () => {
-            const { layout } = useDocument.getState();
+            const layout = gridOnScreen(useDocument.getState());
 
             return layout !== null && cellCount(layout) > 1 && cellsRightOf(layout, layout.focus) > 0;
         }
@@ -142,7 +152,8 @@ export const GRID_BEHAVIORS = defineBehaviors({
     'cell-maximize': {
         run: () => useDocument.getState().toggleMaximized(),
         offered: () => {
-            const { layout, maximized } = useDocument.getState();
+            const { maximized } = useDocument.getState();
+            const layout = gridOnScreen(useDocument.getState());
             if (layout === null || cellCount(layout) <= 1) {
                 return false;
             }
@@ -163,7 +174,8 @@ export const GRID_BEHAVIORS = defineBehaviors({
                 return takeKey(press, () => canvas.toggleMaximizedNode(node));
             }
             const state = useDocument.getState();
-            if (state.maximized !== null || (state.layout !== null && cellCount(state.layout) > 1)) {
+            const layout = gridOnScreen(state);
+            if ((layout !== null && state.maximized !== null) || (layout !== null && cellCount(layout) > 1)) {
                 takeKey(press, () => state.toggleMaximized());
             }
 

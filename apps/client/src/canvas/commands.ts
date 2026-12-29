@@ -21,6 +21,8 @@ import { defineBehaviors, takeKey, type Command, type CommandBehavior } from '@/
 import { keyboardOnCanvas, keyFree, onNonCanvasView } from '@/commands/key-context';
 import type { CommandMoment } from '@/commands/moment';
 import type { SplitDirection } from '@/layout/split';
+import { moveMainCanvasHistory } from '@/main-canvas/actions';
+import { focusedPlane } from '@/main-canvas/camera';
 import { undoLatestDeletion } from '@/project/view-trash';
 import { askOpenAsView } from '@/project/views';
 import { groupArrangeable } from '@/state/arrange-group';
@@ -32,8 +34,12 @@ import { focusedDrawing } from '@/state/drawing';
 import { useUi } from '@/state/ui';
 import { isTypingTarget } from '@/surface/canvas/typing-target';
 
-/* A drawing has a camera of its own, so the same three rows act on whichever is on screen. */
+/* A drawing and a main canvas have a camera of their own, so the same rows act on whichever is on screen. */
 function zoomTarget() {
+    const plane = focusedPlane();
+    if (plane !== null) {
+        return plane.getState();
+    }
     const view = activeViewOf(useDocument.getState());
     if (view && isDrawingView(view)) {
         return focusedDrawing().getState();
@@ -42,13 +48,38 @@ function zoomTarget() {
     return view && isDiagramView(view) ? focusedDiagram().getState() : focusedCanvas().getState();
 }
 
+/* Undo and redo of what has the focus: a main canvas keeps the steps of its own canvases coming and going. */
+function step(way: 'undo' | 'redo'): void {
+    if (focusedPlane() === null) {
+        stepHistory(way);
+    } else {
+        moveMainCanvasHistory(way);
+    }
+}
+
+function fitFocused(): void {
+    const plane = focusedPlane();
+    if (plane === null) {
+        fitAction();
+    } else {
+        plane.getState().fitAll();
+    }
+}
+
 /*
- * A key that acts on the canvas under the keyboard, or on a diagram, which has an undo and a camera of its
- * own and nothing else a key reaches. A drawing binds its keys in its view, since it has the keyboard the
+ * A key that acts on the canvas under the keyboard, or on a diagram or a main canvas, which have an undo and a
+ * camera of their own and nothing else a key reaches. A drawing binds its keys in its view, since it has the keyboard the
  * way a terminal has it.
  */
-function onCanvasKey(canvasRun: () => void, diagramRun?: () => void): CommandBehavior['key'] {
+function onCanvasKey(canvasRun: () => void, diagramRun?: () => void, mainCanvasRun?: () => void): CommandBehavior['key'] {
     return (press) => {
+        if (mainCanvasRun !== undefined && focusedPlane() !== null) {
+            if (!isTypingTarget(press.event.target) && keyFree(press.event.target)) {
+                takeKey(press, mainCanvasRun);
+            }
+
+            return true;
+        }
         const active = activeViewOf(useDocument.getState());
         if (diagramRun !== undefined && active !== null && isDiagramView(active)) {
             if (!isTypingTarget(press.event.target) && keyFree(press.event.target)) {
@@ -101,7 +132,7 @@ function steppingCamera(delta: -1 | 1): CommandBehavior {
 }
 
 function zoomable(moment: { onCanvas: boolean; drawing: boolean; diagram: boolean }): boolean {
-    return moment.onCanvas || moment.drawing || moment.diagram;
+    return focusedPlane() !== null || moment.onCanvas || moment.drawing || moment.diagram;
 }
 
 export const CANVAS_BEHAVIORS = defineBehaviors({
@@ -109,12 +140,13 @@ export const CANVAS_BEHAVIORS = defineBehaviors({
         keyTier: 'canvas',
         run: () => {
             if (!undoLatestDeletion(useDocument)) {
-                stepHistory('undo');
+                step('undo');
             }
         },
         key: onCanvasKey(
-            () => stepHistory('undo'),
-            () => stepHistory('undo')
+            () => step('undo'),
+            () => step('undo'),
+            () => step('undo')
         ),
         // A deleted view comes back before any history hears the key: the deletion is the newest step there is.
         // A move between canvases is a step of the history itself, on both of its canvases.
@@ -123,10 +155,11 @@ export const CANVAS_BEHAVIORS = defineBehaviors({
     },
     'edit-redo': {
         keyTier: 'canvas',
-        run: () => stepHistory('redo'),
+        run: () => step('redo'),
         key: onCanvasKey(
-            () => stepHistory('redo'),
-            () => stepHistory('redo')
+            () => step('redo'),
+            () => step('redo'),
+            () => step('redo')
         )
     },
     'node-maximize': {
@@ -163,17 +196,14 @@ export const CANVAS_BEHAVIORS = defineBehaviors({
     },
     fit: {
         keyTier: 'canvas',
-        run: () => fitAction(),
+        run: fitFocused,
         offered: zoomable,
-        key: onCanvasKey(
-            () => fitAction(),
-            () => fitAction()
-        )
+        key: onCanvasKey(fitFocused, fitFocused, fitFocused)
     },
     'zoom-selection': {
         keyTier: 'canvas',
         run: () => zoomTarget().zoomToSelection(),
-        offered: zoomable,
+        offered: (moment) => focusedPlane() === null && zoomable(moment),
         key: onCanvasKey(
             () => focusedCanvas().getState().zoomToSelection(),
             () => focusedDiagram().getState().zoomToSelection()
@@ -191,7 +221,8 @@ export const CANVAS_BEHAVIORS = defineBehaviors({
             moment.inWorkspace && focusedChatTextSize() !== null ? { label: i18next.t('shell:palette.commands.chatTextReset') } : zoomable(moment),
         key: onCanvasKey(
             () => focusedCanvas().getState().zoomTo(1),
-            () => focusedDiagram().getState().zoomTo(1)
+            () => focusedDiagram().getState().zoomTo(1),
+            () => focusedPlane()?.getState().zoomTo(1)
         )
     },
     'zoom-node': {

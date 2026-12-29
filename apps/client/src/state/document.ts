@@ -303,6 +303,11 @@ export function activeViewOf(state: Pick<DocumentState, 'views' | 'activeViewId'
     return cellViewOf(state, state.activeViewId);
 }
 
+/* The grid while a person sees it: a main canvas over it hides every cell, so nothing acts on one. */
+export function gridOnScreen(state: Pick<DocumentState, 'layout' | 'plane'>): SplitLayout | null {
+    return state.plane === null ? state.layout : null;
+}
+
 export function hasActiveCanvas(state: Pick<DocumentState, 'views' | 'activeViewId'>): boolean {
     const view = activeViewOf(state);
     return view !== null && isCanvasView(view);

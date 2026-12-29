@@ -2,7 +2,7 @@ import { afterEach, beforeEach, expect, test } from 'bun:test';
 import type { MainCanvas, ProjectCanvasView, ProjectNode } from '@ruimte/contracts';
 import { act } from 'react';
 import { menuItem, openCanvasPage, openContextMenu, type CanvasPage } from '../../testing/canvas-page';
-import { clickOn, openSubmenu, until } from '../../testing/dom';
+import { clickOn, MOD, openSubmenu, pressKey, until } from '../../testing/dom';
 import { buttonWithText } from '../../testing/dom-helpers';
 import { FakeMachine } from '../../testing/fake-machine';
 import { FAKE_PROJECT } from '../../testing/fake-workspace';
@@ -91,23 +91,80 @@ test('a third canvas joins the main canvas, and it ends once one canvas is left'
     expect(kept.list()).toEqual([]);
 });
 
+async function press(target: Element): Promise<void> {
+    await act(async () => {
+        target.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0, pointerId: 1 }));
+        target.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, button: 0, pointerId: 1 }));
+    });
+}
+
+function focusedMember(): string | null {
+    return canvas.page.host.querySelector<HTMLElement>('[data-split-cell].z-10')?.dataset.viewId ?? null;
+}
+
+function nodeOf(viewId: string): HTMLElement {
+    return canvas.page.host.querySelector<HTMLElement>(`[data-node-id="${viewId}-note"]`)!;
+}
+
+function ground(): HTMLElement {
+    return canvas.page.host.querySelector<HTMLElement>('[data-main-canvas-ground]')!;
+}
+
 test('a press on a canvas gives it the focus and a press between them gives it to the main canvas', async () => {
     await open();
     await combineByMenu('shop', 'Api');
     await until(() => onMainCanvas().length === 2);
-    const press = (target: Element): Promise<void> =>
-        act(async () => {
-            target.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0, pointerId: 1 }));
-            target.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, button: 0, pointerId: 1 }));
-        });
-    const focused = (): string[] =>
-        onMainCanvas().filter((viewId) => canvas.page.host.querySelector(`[data-view-id="${viewId}"][data-split-cell].z-10`) !== null);
 
-    await press(canvas.page.host.querySelector('[data-node-id="api-note"]')!);
-    expect(focused()).toEqual(['api']);
+    await press(nodeOf('api'));
+    expect(focusedMember()).toBe('api');
 
-    await press(canvas.page.host.querySelector('[data-main-canvas-ground]')!);
-    expect(focused()).toEqual([]);
+    await press(ground());
+    expect(focusedMember()).toBeNull();
+});
+
+test('Escape steps out of a canvas once nothing on it is selected', async () => {
+    await open();
+    await combineByMenu('shop', 'Api');
+    await until(() => onMainCanvas().length === 2);
+    await press(nodeOf('api'));
+
+    for (let i = 0; i < 4 && focusedMember() !== null; i++) {
+        await pressKey(document.body, 'Escape');
+    }
+
+    expect(focusedMember()).toBeNull();
+    expect(onMainCanvas()).toEqual(['shop', 'api']);
+});
+
+test('the keys of a main canvas act on it and never on a canvas behind it', async () => {
+    await open();
+    await combineByMenu('api', 'Docs');
+    await until(() => onMainCanvas().length === 2);
+    const zoom = (): string => canvas.page.host.textContent?.match(/\d+%/)?.[0] ?? '';
+    const before = zoom();
+
+    await pressKey(document.body, '-');
+    expect(zoom()).not.toBe(before);
+
+    await pressKey(document.body, 'a', MOD);
+    await pressKey(document.body, 'Backspace');
+    await pressKey(document.body, 'z', MOD);
+    await until(() => onMainCanvas().length === 0);
+
+    expect(kept.list()).toEqual([]);
+    expect(nodeOf('shop')).not.toBeNull();
+});
+
+test('the close key goes back to the grid and leaves the main canvas as it is', async () => {
+    await open();
+    await combineByMenu('api', 'Docs');
+    await until(() => onMainCanvas().length === 2);
+
+    await pressKey(document.body, 'w', MOD);
+    await until(() => onMainCanvas().length === 0);
+
+    expect(membersKept()).toEqual([['api', 'docs']]);
+    expect(canvas.page.host.querySelector('[data-split-cell][data-view-id="shop"]')).not.toBeNull();
 });
 
 /* The page lays nothing out, so every box is given the size of the window's grid. */
