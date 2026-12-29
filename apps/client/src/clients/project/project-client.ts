@@ -20,7 +20,7 @@ import type { CanvasPatch } from '@/state/canvas-model';
 import { LOCAL_ENDPOINT_ID } from '@/state/endpoints';
 import { stripOf } from '@/state/panel-state';
 import { same } from '@/state/same';
-import { browserStorage, type KeyValueStorage } from '@/state/stored-json';
+import { browserStorage } from '@/state/stored-json';
 import { useToasts } from '@/state/toasts';
 import { auxWindowId } from '@/state/window-target';
 import { fireAndForget, orNull } from '@/transport-api/transport';
@@ -29,10 +29,12 @@ import { isConnectionError, TransportError, type Transport, type TransportStatus
 import { localIdOf, overlayLocal, readClientLocal, withoutClientBrowserState, writeClientLocal } from './client-local';
 import { goneAuxWithDeletions, readDeletedViews, writeDeletedViews } from './deleted-views';
 import { restoreDesignFolders } from './design-folder-refusal';
+import { openGuestIds } from './guest-ids';
 import { projectIconAppearance } from './icon-appearance';
 import { rememberProject } from './last-project';
 import { mergeProject } from './merge';
 import type { PanelsAccess } from './panels-port';
+import type { DraftStorage } from './project-draft';
 import { dropProjectDraft, takeProjectDraft, writeProjectDraft, type DraftKeeper } from './project-draft';
 import { withoutSessionLayout } from './session-local';
 
@@ -165,7 +167,7 @@ interface DrawingsAccess {
 interface ProjectClientOptions {
     saveDelayMs?: number;
     localDelayMs?: number;
-    storage?: KeyValueStorage;
+    storage?: DraftStorage;
     /* An auxiliary window keeps its grid on this client only, so the machine's copy stays the one of the window that has the project. Null is that window. */
     aux?: string | null;
     /* A project that only stands on a main canvas: not the one the window opens again next time, and its draft is not that of the window that has the project. */
@@ -238,7 +240,7 @@ export class ProjectClient {
     private readonly documents: DocumentAccess;
     private readonly panels: PanelsAccess;
     private readonly sink: ProjectSink;
-    private readonly storage: KeyValueStorage | null;
+    private readonly storage: DraftStorage | null;
     private readonly aux: string | null;
     private readonly guest: boolean;
     private readonly openBeside: () => boolean;
@@ -626,8 +628,8 @@ export class ProjectClient {
         this.lostSave = null;
         this.sink.setSwitching(true);
         try {
-            const result = await this.transport.request('project.open', payload);
-            const draft = takeProjectDraft(this.storage, this.draftKeeper(), this.endpointId(), result.summary.projectId);
+            const [result, openGuests] = await Promise.all([this.transport.request('project.open', payload), openGuestIds()]);
+            const draft = takeProjectDraft(this.storage, this.draftKeeper(), openGuests, this.endpointId(), result.summary.projectId);
             forgetClosedProject(this.endpointId(), result.summary.projectId, this.storage);
             this.setBase(draft?.base ?? result.document);
             this.locallyDrafted = draft !== null;
@@ -866,7 +868,7 @@ export class ProjectClient {
     }
 
     private draftKeeper(): DraftKeeper {
-        return this.guest ? 'guest' : 'window';
+        return this.guest && this.aux !== null ? { guest: this.aux } : 'window';
     }
 
     private forgetDraft(projectId: string): void {
