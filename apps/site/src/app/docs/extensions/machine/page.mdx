@@ -29,7 +29,7 @@ async function save(text: string): Promise<void> {
 
 `forProject` hands out the same calls for that project, whatever is in front when they run. In an action or menu item, pass the `project` of its context. Use it for every call after an `await`, in a timer or in an effect.
 
-Without `forProject`, a call that names a node or view goes to the project that has it. Any other call goes to the project in front, and answers `unavailable` while your extension is at work in another one, so it never writes in the wrong project. The calls of `forProject` answer `unavailable` once that project is no longer open in the window.
+Without `forProject`, a call that names a node or view goes to the project that has it. What your component does on a press, a key or a drop goes to the project it is drawn in, up to the first `await`. Any other call goes to the project in front, and answers `unavailable` while your extension is at work in another one, so it never writes in the wrong project. To open your own view or run your own action in a project you name, use `view.open(params, { project })` and `action.run({ project })`. The calls of `forProject` answer `unavailable` once that project is no longer open in the window.
 
 Database connections are of the project in front only.
 
@@ -57,7 +57,7 @@ render(readme.value);
 | --- | --- |
 | `permission-denied` | The manifest does not ask for the permission. |
 | `no-project` | No project with a folder is open. |
-| `no-canvas` | No canvas is in front to put a node on. |
+| `no-canvas` | The project shows no canvas to put a node on. |
 | `not-found` | The node, file, chat or launch is not there. |
 | `outside-project` | A path leaves the project folder. |
 | `exists` | A file with that name is already there. |
@@ -107,7 +107,7 @@ if (note.ok) {
 }
 ```
 
-`canvas` also creates file, browser and your own nodes, groups and moves nodes, and links and unlinks them. Each answers a `Result`, with `no-canvas` when no canvas is in front. `canvas.remove` asks the person first and answers `refused` when they keep the nodes. `canvas.link` answers `refused` for a node linked to itself or folded to its header. `select` and `reveal` need no permission.
+`canvas` also creates file, browser and your own nodes, groups and moves nodes, and links and unlinks them. Each answers a `Result`, with `no-canvas` when the project shows no canvas. A call that names nodes uses the canvas that has them, and any other the canvas of the project a person used last. `canvas.remove` asks the person first and answers `refused` when they keep the nodes. `canvas.link` answers `refused` for a node linked to itself or folded to its header. `select` and `reveal` need no permission.
 
 With `views.write`, `views.createCanvas` and `views.rename` change views; `views.open` needs nothing. Neither does `views.focus`, which hands the keyboard to a chat or terminal on screen: a chat's open question, or else the field to write in.
 

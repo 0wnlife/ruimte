@@ -44,7 +44,10 @@ A main canvas shows canvases of several projects, and an extension draws in all 
 - `forProject(project)` is bound to that project and answers `unavailable` once it is not open in the window.
 - A call that names a node or view goes to the project that has it. When two have one with that id, it counts as a call that names none.
 - Any other call goes to the project in front, unless the extension is at work in another one. It then answers `unavailable`, since a write in the wrong project is worse than a refused call.
-- The part of an action, menu, command or palette source before its first `await` runs in the project it was started in.
+- The part of an action, menu, command or palette source before its first `await` runs in the project it was started in. So does the part of a handler of a press, a key or a drop in the extension's own React, which runs in the project it is drawn in (`pressedIn`), also in a dialog or menu drawn from there.
+- The handles of `defineView` and `defineAction` are imported too, so `open` takes `{ project }` and `run` honors the `project` of its context. Both answer or throw `unavailable` for a project that is not open in the window.
+
+A canvas call uses the canvas that has the nodes it names. One that names none uses the canvas of the project in use, else the one of its canvases on the main canvas a person used last, else the first one there. It answers `no-canvas` only when the project shows none.
 
 One gap stays: a node of a guest project that closed while an unbound call of it was still waiting counts as gone, so that call goes to the project in front, as it does when a window turns to another project.
 
