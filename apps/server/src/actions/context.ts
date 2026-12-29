@@ -36,6 +36,8 @@ export interface ServerActionContext {
      * whatever judges the caller (its kind, whether it is a chat) reads this one, never `place`.
      */
     origin?: IndexedPlace;
+    /* What the field `project` named, unchecked, for the one action that decides itself where it may reach (`agent.notify`). */
+    project?: string;
     /* Set only for the voice actor, so a handler open to Voice and an agent tells the two apart. */
     voice?: VoiceCaller;
     /* Set with the extension actor, whose manifest names the permission: it has no node, so no line can run to it. */

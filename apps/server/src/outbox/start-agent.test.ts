@@ -191,6 +191,7 @@ async function boot(): Promise<Daemon> {
         machine: { agentsDeleteAnyView: false, nodeSize: (kind) => NODE_SIZE[kind] },
         endSession: unused,
         messages: { alert: () => undefined, notify: unused },
+        talk: { projects: unused, isOpen: unused, standing: unused, placing: unused, wroteTo: unused, pointedAt: unused, mainCanvasOf: unused },
         diagrams: { read: unused, write: unused },
         tasks: { open: unused, give: unused, chatState: unused, done: unused, involving: () => [] },
         plans: { read: unused, create: unused, apply: unused, delete: unused }

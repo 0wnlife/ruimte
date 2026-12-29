@@ -15,6 +15,7 @@ import type { ExternalCaller } from './external-caller.ts';
 import type { ReachHost } from './reach.ts';
 import type { StartRemoteAgentPayload } from './remote-agent-payload.ts';
 import type { StartClaims } from './start-claims.ts';
+import type { TalkHost } from './talk.ts';
 
 // The tools and actions reach the one sanitizer through the module they already import.
 export { field, lengthOf, orNote, requiredField } from '@adecore/agents/context';
@@ -46,6 +47,8 @@ export interface AgentHost {
     /* Ends the shell or the CLI behind a node; a canvas that is removed takes its sessions with it. */
     endSession(kind: 'terminal' | 'chat', nodeId: string): Promise<void>;
     messages: MessageHost;
+    /* What decides which other agents an agent may message. */
+    talk: TalkHost;
     /* What came from another machine and so never runs on the configuration of its files. */
     untrusted: Pick<UntrustedFolders, 'node' | 'inFolder' | 'fromPeer'>;
     /* When a person's snooze on a node ends, in epoch milliseconds; absent on a host without snoozes. */
@@ -70,7 +73,7 @@ export type ProjectHost = Pick<ProjectStore, 'locate' | 'read' | 'revision' | 's
 };
 
 /* Who made a node and how deep it sits, kept under `$RUIMTE_HOME` and across a restart, never in the project an agent can rewrite. */
-type LineageHost = Pick<AgentLineageStore, 'depthOf' | 'madeBy' | 'put'>;
+type LineageHost = Pick<AgentLineageStore, 'depthOf' | 'madeBy' | 'startedBy' | 'put'>;
 
 /* The machine's switches a tool is held to; `agentsDeleteAnyView` lets an agent remove a view it did not make,
    and `nodeSize` is the size a person on the machine gave new nodes of a kind. */

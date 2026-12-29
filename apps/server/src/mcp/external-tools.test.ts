@@ -229,6 +229,19 @@ describe('agents a client elsewhere starts', () => {
         expect(fx.started.at(-1)).toMatchObject({ openedBy: who.id, node: 'chat', runtimeMode: 'supervised' });
         expect(fx.lineage.depthOf(who.id)).toBe(0);
     });
+
+    test('messages an agent it started without a view, which no other client finds', async () => {
+        const who = caller('work');
+        const { text } = await call(who, 'agent_start', { project: projectId, cli: 'claude', prompt: 'look around' });
+        const id = text.split('\t')[0]!;
+        expect(fx.store.hiddenAgents.get(id)).toBeDefined();
+
+        expect(await call(who, 'notify', { project: projectId, id, text: 'the menus too' })).toMatchObject({ refused: false });
+        expect(fx.notified.map(({ targetId, from }) => [targetId, from])).toEqual([[id, who.id]]);
+
+        const other = await call(caller('work', {}, 'cred-2'), 'notify', { project: projectId, id, text: 'hi' });
+        expect(other.text).toContain('unknown-node');
+    });
 });
 
 /*
