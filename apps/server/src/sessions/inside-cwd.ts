@@ -90,8 +90,8 @@ function isIgnored(char: string): boolean {
 
 /*
  * Rewrites the cwd a shell inside an environment reports (OSC 7) to the folder on the machine it stands for, before the
- * screen or a client reads it, so both track the same cwd. `hostPathOf` maps a path inside to one here, null when nothing
- * here shows it: such a report becomes `unknown`, so the cwd stays unknown rather than naming a folder it is not.
+ * screen or a client reads it, so both track the same cwd. `hostPathOf` maps a path inside to how it goes by here, null
+ * when this machine cannot spell it: such a report becomes `unknown`, so the cwd stays unknown rather than naming a folder it is not.
  */
 export function cwdRewriter(hostPathOf: (path: string) => string | null): CwdRewriter {
     let held = '';

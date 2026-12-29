@@ -115,7 +115,7 @@ export const viewActions: ActionHandlers<ServerActionContext> = {
         // The disk is read before the lock, so a slow folder holds up nobody else's save.
         const folder = context.place.folder;
         const checkedUrl = url === null ? undefined : checkUrl(url);
-        const checkedPath = path === null ? undefined : await checkPath(folder, path);
+        const checkedPath = path === null ? undefined : await checkPath(folder, path, (repository) => context.host.checkouts.paths(repository));
         const shownTable: TableParts | undefined =
             kind === 'database'
                 ? {

@@ -1,4 +1,5 @@
 import type { LanguageServerId } from '@ruimte/contracts';
+import { ProjectFsError } from '../disk/fs-error.ts';
 import type { ProjectFs } from '../disk/project-fs.ts';
 import { bootArgs, insideCommand, insideVariables, stdinLine } from '../environments/boot.ts';
 import type { InsideProcess } from '../environments/inside-process.ts';
@@ -97,7 +98,14 @@ async function findInside(fs: ProjectFs, cwd: string, placement: Placement, want
 async function saysItIs(fs: ProjectFs, cwd: string, loginPath: string, program: string, identity: RegExp): Promise<boolean> {
     const ran = await fs
         .spawn(['sh', '-c', 'PATH=${1:-$PATH}; export PATH; shift; exec "$@"', 'ruimte', loginPath, program, '--version'], { cwd, timeoutMs: LOOK_TIMEOUT_MS })
-        .catch(() => null);
+        .catch((error: unknown) => {
+            // One that hangs or does not start is not the server; an environment that is gone says nothing of it.
+            if (error instanceof ProjectFsError && (error.code === 'ended' || error.code === 'not-ready')) {
+                throw error;
+            }
+
+            return null;
+        });
 
     return ran !== null && ran.code === 0 && identity.test(Buffer.from(ran.stdout).toString('utf8'));
 }

@@ -30,15 +30,26 @@ export const HOME_WITHOUT_STATE: GitDeps['machineHome'] = {
 };
 
 /* A machine whose projects all run on it, so no path exists only inside an environment. */
-export const NOTHING_INSIDE: InsidePlaces = { placeOf: async () => null, heldPlaceOf: async () => null, nameOf: () => null, rootsOf: () => [] };
+export const NOTHING_INSIDE: InsidePlaces = {
+    ownPathOf: async (path) => path,
+    placeOf: async () => null,
+    heldPlaceOf: async () => null,
+    nameOf: () => ({ kind: 'here' }),
+    rootsOf: () => []
+};
 
 export function noInsideFiles(): InsideFiles {
-    return { places: NOTHING_INSIDE, watcher: new InsideWatcher(), copies: new InsideCopies() };
+    return {
+        places: NOTHING_INSIDE,
+        watcher: new InsideWatcher({ places: NOTHING_INSIDE, work: { onMove: () => () => undefined } }),
+        copies: new InsideCopies()
+    };
 }
 
 /* The git handlers over what a test names; a service it names nothing for fails the test that reaches it. */
 export function gitDepsWith(overrides: Partial<GitDeps> = {}): GitDeps {
     return {
+        places: { ownPathOf: async (path) => path },
         placeOf: async () => ({ kind: 'ready', fs: hostFs }),
         worktrees: {} as never,
         sets: {} as never,

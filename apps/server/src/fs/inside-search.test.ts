@@ -1,10 +1,11 @@
 import { describe, expect, test } from 'bun:test';
 import { ProjectFsError } from '../disk/fs-error.ts';
+import { NO_MACHINE_HOME } from '../disk/machine-home.ts';
 import { projectKey } from '../disk/place-key.ts';
 import { MAX_LIST_ENTRIES, type FsName, type SpawnResult } from '../disk/project-fs.ts';
-import { FakeProjectFs } from '../testing/fake-project-fs.ts';
+import { FakeProjectFs, type FakeSpawn } from '../testing/fake-project-fs.ts';
 import type { InsidePlace } from './inside-place.ts';
-import { grepInside, searchInside } from './inside-search.ts';
+import { grepInside, searchInside, searchTime } from './inside-search.ts';
 
 const FOLDER = '/workspaces/app';
 
@@ -44,7 +45,14 @@ class BareGuest extends FakeProjectFs {
 }
 
 function placeOn(fs: FakeProjectFs): InsidePlace {
-    return { projectId: 'inside', fs, folder: FOLDER, roots: [FOLDER], within: null };
+    return {
+        projectId: 'inside',
+        fs,
+        folder: FOLDER,
+        roots: [FOLDER],
+        within: null,
+        home: { refuse: async () => undefined, policy: async () => NO_MACHINE_HOME }
+    };
 }
 
 describe('a search inside an environment without git or ripgrep', () => {
@@ -105,6 +113,75 @@ describe('a search inside an environment without git or ripgrep', () => {
         };
 
         await expect(grepInside(placeOn(fs), FOLDER, 'text')).rejects.toMatchObject({ code: 'ended' });
+    });
+});
+
+describe('a search inside an environment with git and ripgrep', () => {
+    /* A guest whose git and ripgrep print these names. */
+    function printing(name: string, names: readonly string[], printed: FakeSpawn = () => ran(names.map((entry) => `${entry}\0`).join(''))): FakeProjectFs {
+        return new FakeProjectFs({ place: { kind: 'environment', id: projectKey(name), life: 1 }, spawn: printed }).seed({
+            [`${FOLDER}/a.txt`]: 'the text',
+            '/etc/secret': 'the text of another folder'
+        });
+    }
+
+    test('goes only by names below the folder, and reads none that a link leads out of it', async () => {
+        const fs = printing('names', ['./a.txt', '../../etc/secret', '/etc/secret', 'link']).link(`${FOLDER}/link`, '/etc/secret');
+
+        expect((await searchInside(placeOn(fs), FOLDER, '')).files.sort()).toEqual(['a.txt', 'link']);
+        expect((await grepInside(placeOn(fs), FOLDER, 'text')).matches.map(({ path }) => path)).toEqual(['a.txt']);
+    });
+
+    test('takes a list of files however long it is', async () => {
+        const names = Array.from({ length: 30_000 }, (_, i) => `${'deep/'.repeat(20)}file-${i}.ts`);
+
+        expect((await searchInside(placeOn(printing('long', names)), FOLDER, 'file-29999')).files).toEqual([names.at(-1)!]);
+    });
+
+    test.each(['timeout', 'too-large', 'ended'] as const)('says that git was cut off with %s instead of walking the folder', async (code) => {
+        const fs = printing(code, [], () => {
+            throw new ProjectFsError(code, 'cut off');
+        });
+
+        await expect(searchInside(placeOn(fs), FOLDER, 'a')).rejects.toMatchObject({ code });
+    });
+
+    test('answers with what ripgrep told of before its time was up', async () => {
+        const fs = printing('slow-ripgrep', []);
+
+        fs.run = async (argv, options) => {
+            if (argv[0] === 'rg') {
+                options.onOutput(new TextEncoder().encode('./a.txt\0./b.t'), 'stdout');
+                throw new ProjectFsError('timeout', 'took too long');
+            }
+
+            return { code: 0, truncated: false };
+        };
+
+        expect(await grepInside(placeOn(fs), FOLDER, 'text')).toMatchObject({ matches: [{ path: 'a.txt' }], truncated: true });
+    });
+
+    test('walks for as long as its time lasts, and gives every step what is left of it', async () => {
+        const fs = printing('time', [], () => ran('', 127)).seed({ [`${FOLDER}/deep/b.txt`]: 'the text' });
+        let now = 0;
+        const listing = fs.names.bind(fs);
+
+        fs.names = async (dir) => {
+            now += 600;
+
+            return await listing(dir);
+        };
+
+        expect(
+            await grepInside(
+                placeOn(fs),
+                FOLDER,
+                'text',
+                {},
+                searchTime(500, () => now)
+            )
+        ).toMatchObject({ matches: [{ path: 'a.txt' }], truncated: true });
+        expect(fs.ran.map(({ options }) => options.timeoutMs)).toEqual([500, 500, 500]);
     });
 });
 

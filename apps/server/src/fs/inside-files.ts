@@ -24,8 +24,9 @@ import {
     type FsReadResult,
     type FsWriteResult
 } from '@ruimte/contracts';
+import { bestEffort } from '../best-effort.ts';
 import type { GuestFile } from '../bytes/read-bytes.ts';
-import { orAbsent } from '../disk/fs-error.ts';
+import { isAbsent, isUnanswered, orAbsent, orUnread, orUnseen } from '../disk/fs-error.ts';
 import { cacheKey } from '../disk/fs-place.ts';
 import { moveToInsideTrash } from '../disk/inside-trash.ts';
 import { languageOf } from '../disk/language-of.ts';
@@ -33,10 +34,23 @@ import { moveInside } from '../disk/move-inside.ts';
 import { isInside } from '../disk/paths.ts';
 import { toPosix } from '../disk/posix-path.ts';
 import { readAll, type FsStat, type ProjectFs } from '../disk/project-fs.ts';
+import { replaceInside } from '../disk/replace-inside.ts';
 import { looksLikeSvg, sniffMime } from '../disk/sniff.ts';
 import { gitExecutorOn, onGit } from '../git/executor.ts';
 import { ignoredPaths } from '../git/ignore.ts';
-import { insideFailure, insidePath, judgeChange, judgeRead, readableRootsOf, realRootsOf, rootIn, type InsidePlace } from './inside-place.ts';
+import { holdsWorktree } from './inside-checkouts.ts';
+import {
+    insideFailure,
+    insidePath,
+    judgeChange,
+    judgeFolder,
+    judgeRead,
+    mayRead,
+    namesOpenBelow,
+    readableRootsOf,
+    realRootsOf,
+    type InsidePlace
+} from './inside-place.ts';
 import { indexSource } from './line-index.ts';
 import { ListError } from './list.ts';
 import { looksBinary, ReadError, SERVED_TEXT_MIME, SNIFF_BYTES, UTF8_BOM } from './read.ts';
@@ -78,7 +92,7 @@ async function repositoryOf(fs: ProjectFs, dir: string, cache: Map<string, strin
     }
 
     const parent = fs.path.dirname(dir);
-    const here = await fs.stat(fs.path.join(dir, '.git')).catch(() => null);
+    const here = await orUnseen(fs.stat(fs.path.join(dir, '.git')));
     const found = here !== null ? dir : parent === dir ? null : await repositoryOf(fs, parent, cache);
 
     cache.set(dir, found);
@@ -88,12 +102,13 @@ async function repositoryOf(fs: ProjectFs, dir: string, cache: Map<string, strin
 
 /* `fs.list` inside: never below a link or what git ignores, and what git ignores hidden. */
 export async function listInside(place: InsidePlace, path: string, options: { depth?: number; hidden?: boolean } = {}): Promise<FsListResult> {
-    const root = await judgeRead(place, path);
+    const { asked: root, real } = await judgeFolder(place, path);
+    const isOpen = await namesOpenBelow(place, real);
     const { fs } = place;
     const depth = options.depth ?? 1;
     const includeHidden = options.hidden ?? false;
     const stats = await fs.stat(root).catch((e: unknown) => {
-        throw new ListError(insideCode(e) === 'not-found' ? 'not-found' : 'not-readable', 'That folder is not there');
+        throw listFailure(e);
     });
 
     if (stats.kind !== 'directory') {
@@ -106,21 +121,22 @@ export async function listInside(place: InsidePlace, path: string, options: { de
     let queue = [root];
     let total = 0;
     let truncated = false;
+    // Whether a folder deeper down is there but could not be read, so what it holds is not in the answer.
+    let isPartial = false;
 
     for (let level = 0; level < depth && queue.length > 0 && !truncated; level++) {
         const levelEntries: FsEntry[] = [];
         const byRepository = new Map<string, FsEntry[]>();
 
         for (const dir of queue) {
-            const repository = await repositoryOf(fs, dir, repositories);
-            let listed;
+            const repository = await guarded(() => repositoryOf(fs, dir, repositories));
+            const listing = fs.list(dir, { depth: 1, limit: FS_LIST_MAX_ENTRIES - total + 1 });
+            const listed = await (dir === root ? listing : orUnread(listing)).catch((e: unknown) => {
+                throw listFailure(e);
+            });
 
-            try {
-                listed = await fs.list(dir, { depth: 1, limit: FS_LIST_MAX_ENTRIES - total + 1 });
-            } catch (e) {
-                if (dir === root) {
-                    throw new ListError(insideCode(e) === 'not-found' ? 'not-found' : 'not-readable', 'That folder cannot be read');
-                }
+            if (listed === null || listed === 'unread') {
+                isPartial ||= listed === 'unread';
                 continue;
             }
 
@@ -130,12 +146,14 @@ export async function listInside(place: InsidePlace, path: string, options: { de
             for (const entry of listed.entries) {
                 const visibility = classifyEntry(entry.name, { inRepository: repository !== null });
 
-                if (visibility === 'never' || (visibility === 'shy' && !includeHidden)) {
+                const entryPath = fs.path.join(dir, entry.name);
+
+                if (visibility === 'never' || (visibility === 'shy' && !includeHidden) || !isOpen(fs.path.relative(root, entryPath))) {
                     continue;
                 }
                 read.push({
                     name: entry.name,
-                    path: fs.path.join(dir, entry.name),
+                    path: entryPath,
                     kind: entry.kind,
                     size: entry.kind === 'file' ? entry.size : null,
                     mtime: Math.round(entry.mtimeMs),
@@ -191,13 +209,16 @@ export async function listInside(place: InsidePlace, path: string, options: { de
 
     emit(root);
 
-    return { path: root, entries, truncated };
+    return { path: root, entries, truncated: truncated || isPartial };
 }
 
-function insideCode(e: unknown): string | null {
-    const failure = insideFailure(e);
+/* Why a folder could not be listed. An environment that did not answer says so itself, never that the folder is not there. */
+function listFailure(e: unknown): unknown {
+    if (isUnanswered(e)) {
+        return e;
+    }
 
-    return failure instanceof CodedError ? failure.code : null;
+    return isAbsent(e) ? new ListError('not-found', 'That folder is not there') : new ListError('not-readable', 'That folder cannot be read');
 }
 
 interface InsideFile {
@@ -451,7 +472,7 @@ async function makeInside(fs: ProjectFs, real: string, bytes: Uint8Array | null,
             await fs.write(aside, bytes, { atomic: false, mode: payload.mode ?? 0o644 });
             await fs.rename(aside, real, { noReplace: true });
         } catch (e) {
-            await fs.delete(aside).catch(() => undefined);
+            await bestEffort('file written aside inside an environment', fs.delete(aside));
             throw e;
         }
     }
@@ -471,6 +492,9 @@ export async function planDeleteInside(place: InsidePlace, path: string): Promis
     if ((await realRootsOf(place)).includes(real)) {
         throw new InsideFileError('project-root', 'A project folder is removed by closing the project, not from here');
     }
+    if (await guarded(() => holdsWorktree(place.fs, root, real))) {
+        throw new InsideFileError('project-root', `${shownPath(path)} is or holds a worktree, which is removed from the list of worktrees, not from here`);
+    }
 
     return { run: () => guarded(() => moveToInsideTrash(place.fs, root, real)) };
 }
@@ -485,6 +509,9 @@ export async function planRenameInside(place: InsidePlace, path: string, to: str
     }
     if ((await realRootsOf(place)).includes(source.real)) {
         throw new InsideFileError('project-root', 'A project folder is moved outside Ruimte, not from here');
+    }
+    if (await guarded(() => holdsWorktree(place.fs, source.root, source.real))) {
+        throw new InsideFileError('project-root', `${shownPath(path)} is or holds a worktree, which git finds at the place it has`);
     }
     if (source.real !== target.real && isInside(place.fs.path, source.real, target.real)) {
         throw new InsideFileError('into-itself', `${shownPath(path)} cannot be moved into itself`);
@@ -514,10 +541,7 @@ export async function planRenameInside(place: InsidePlace, path: string, to: str
                 const taken = await takenTarget();
 
                 await fs.mkdir(fs.path.dirname(target.real), { recursive: true });
-                if (taken !== null) {
-                    await moveToInsideTrash(fs, target.root, target.real);
-                }
-                await moveInside(fs, source.real, target.real);
+                await (taken === null ? moveInside(fs, source.real, target.real) : replaceInside(fs, target.root, source.real, target.real));
             })
     };
 }
@@ -532,15 +556,9 @@ export async function locateInside(
     const directory = payload.directory === true;
     const roots = await readableRootsOf(place);
     const open = async (path: string): Promise<boolean> => {
-        try {
-            const real = await fs.realpath(path);
+        const stat = (await mayRead(place, roots, path)) ? await orUnseen(fs.stat(path)) : null;
 
-            rootIn(place, roots, real, path);
-
-            return (await fs.stat(real)).kind === (directory ? 'directory' : 'file');
-        } catch {
-            return false;
-        }
+        return stat?.kind === (directory ? 'directory' : 'file');
     };
 
     if (payload.path.startsWith('/') || fs.path.isAbsolute(payload.path)) {
@@ -578,7 +596,7 @@ export async function locateInside(
         return { matches };
     }
     for (const folder of new Set(folders)) {
-        const found = (await list(folder).catch(() => [] as string[]))
+        const found = (await list(folder))
             .filter((listed) => listed === wanted || listed.endsWith(`/${wanted}`))
             .map((listed) => fs.path.join(folder, listed))
             .sort((a, b) => a.length - b.length || a.localeCompare(b));

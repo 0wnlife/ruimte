@@ -101,7 +101,9 @@ describe('the work of a project', () => {
         await environments.bind('app', ENVIRONMENT);
         expect(whereOf(await environments.work.of('app'))).toBe('mounted');
         expect(whereOf(await environments.work.of('other'))).toBe('machine');
+        expect([environments.work.holds(projectKey('app')), environments.work.holds(projectKey('other'))]).toEqual([true, false]);
         await environments.bind('app', null);
+        expect(environments.work.holds(projectKey('app'))).toBe(false);
         expect(whereOf(await environments.work.of('app'))).toBe('machine');
         expect(guests.map(({ fs }) => fs.ends)).toEqual([1]);
     });
@@ -114,11 +116,28 @@ describe('the work of a project', () => {
         expect(whereOf(await environments.work.at(app))).toContain('not ready');
     });
 
+    test('has its files ready for a start that asks, also after their guest ended by itself', async () => {
+        await environments.bind('app', ENVIRONMENT);
+        await environments.work.of('app');
+        guests[0]!.fs.endBy('the connection was lost');
+        await settle();
+        expect(whereOf(environments.work.now('app'))).toContain('the connection was lost');
+
+        await environments.readyFiles({ kind: 'project', projectId: 'app' });
+
+        expect(whereOf(environments.work.now('app'))).toBe('mounted');
+        await environments.readyFiles({ kind: 'project', projectId: 'app' });
+        await environments.readyFiles({ kind: 'project', projectId: 'other' });
+        await environments.readyFiles({ kind: 'unknown' });
+        expect(guests).toHaveLength(2);
+    });
+
     test('is refused for every project when nobody can tell which are bound', async () => {
         await writeFile(bindings, 'no json');
         const unreadable = makeEnvironments();
 
         expect(whereOf(unreadable.work.now('other'))).toContain('cannot be read');
+        expect(unreadable.work.holds(projectKey('other'))).toBe(true);
         expect(whereOf(await unreadable.work.at(other))).toContain('cannot be read');
         unreadable.dispose();
     });

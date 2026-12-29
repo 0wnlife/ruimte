@@ -8,6 +8,7 @@ import { readyFs } from '../disk/project-fs.ts';
 import type { SharedWatch } from '../disk/shared-watch.ts';
 import { EditorAssistModel } from '../editor-assist/model.ts';
 import type { Environments } from '../environments/environments.ts';
+import { refuseClosed } from '../fs/inside-lookup.ts';
 import { LanguageHost } from '../language/host.ts';
 import { environmentLanguage } from '../language/inside-exec.ts';
 import type { InsideHome } from '../language/inside.ts';
@@ -74,7 +75,7 @@ export async function wireLanguage({
         watch: { seams: watches },
         folderOf: (projectId) => projects.index.folderOf(projectId),
         holders: (projectId) => projects.holdersOf(projectId),
-        machineHome,
+        machineHome: { refuse: (path) => refuseClosed(machineHome, path) },
         // A compiled daemon ignores local sources and installs the pinned native releases.
         native: new NativePolicy({ checkouts: { 'php-native': phpLanguageServerCheckout(compiled), 'sql-native': sqlLanguageServerCheckout(compiled) } }),
         sqlSettings: (projectId) => sqlAnalysis.settingsOf(projectId),

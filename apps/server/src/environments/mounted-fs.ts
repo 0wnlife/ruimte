@@ -87,9 +87,19 @@ export class MountedFs implements ProjectFs {
         return await this.inside.read(this.toProgram(path), options);
     }
 
-    async names(dir: string): Promise<FsName[]> {
+    async names(dir: string, { whole = false }: { whole?: boolean } = {}): Promise<FsName[]> {
+        const names = await this.inside.names(this.toProgram(dir));
         // A name that would be two segments here, as `a\b` on Windows, is one nobody on this machine can ask for.
-        return (await this.inside.names(this.toProgram(dir))).filter(({ name }) => isSegment(NATIVE, name));
+        const unspelled = names.find(({ name }) => !isSegment(NATIVE, name));
+
+        if (whole && unspelled !== undefined) {
+            throw new ProjectFsError(
+                'failed',
+                `${dir} holds ${JSON.stringify(unspelled.name)}, a name this machine cannot spell, so it is not copied from here`
+            );
+        }
+
+        return names.filter((entry) => isSegment(NATIVE, entry.name));
     }
 
     async list(dir: string, options?: ListOptions): Promise<FsListing> {

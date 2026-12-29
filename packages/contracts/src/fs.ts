@@ -32,11 +32,13 @@ export type FsBrowseResult = z.infer<typeof FsBrowseResultSchema>;
  * Opens the machine's file manager on `path`. A file that exists only inside an environment, which that file manager
  * cannot see, is copied to the machine's temporary folder first and the copy is what opens, answered as `copy`. `copyOnly`
  * opens nothing and only makes that copy, of a folder as well, for what needs a file of the machine (Quick Look, the
- * clipboard, a browser); a path of the machine needs none, so it answers without one.
+ * clipboard, a browser); a path of the machine needs none, so it answers without one. `maxBytes` refuses a larger copy
+ * than what asks for it is worth.
  */
 export const FsRevealPayloadSchema = z.object({
     path: z.string().min(1),
-    copyOnly: z.boolean().optional()
+    copyOnly: z.boolean().optional(),
+    maxBytes: z.number().int().positive().optional()
 });
 
 export const FsRevealResultSchema = z.object({
@@ -240,7 +242,7 @@ export const FsWatchPayloadSchema = z.object({
 export const FsChangedEventSchema = z.object({
     root: z.string(),
     paths: z.array(z.string()),
-    // Absolute files or directories; absent when a watcher could not name every change.
+    // Absolute files or directories; absent when a watcher could not name every change. With `root` among `paths` as well, anything below it may have changed.
     changedPaths: z.array(z.string()).optional()
 });
 export type FsChangedEvent = z.infer<typeof FsChangedEventSchema>;

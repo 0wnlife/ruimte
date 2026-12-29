@@ -1,8 +1,8 @@
-import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, jest, test } from 'bun:test';
 import { mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import type { ServerFrame } from '@ruimte/contracts';
+import { ANSWER_TIMEOUT_MS, type ServerFrame } from '@ruimte/contracts';
 import { MachineHome } from '../disk/machine-home.ts';
 import { Dispatcher } from '../dispatcher.ts';
 import { CustomLanguageServers } from '../language/custom.ts';
@@ -94,6 +94,30 @@ describe('language handlers', () => {
             ok: false,
             error: { code: 'language-unavailable' }
         });
+    });
+
+    test('a server that takes too long is answered with why, before the client gives up, but for a request a person ends themselves', async () => {
+        jest.useFakeTimers();
+
+        try {
+            const never = () => new Promise<never>(() => undefined);
+            const slow = new Dispatcher();
+            languageArea({ host: { status: never, install: never } as never }).handlers?.(slow);
+            const replies: ServerFrame[] = [];
+            const client = { id: 'client-1', closed: false, send: (frame: ServerFrame) => replies.push(frame), access: OWNER };
+            const status = slow.handle(client, JSON.stringify({ id: 'status', type: 'language.status', payload: { projectId: 'p1' } }));
+
+            void slow.handle(client, JSON.stringify({ id: 'install', type: 'language.install', payload: { server: 'css' } }));
+            await Promise.resolve();
+            jest.advanceTimersByTime(ANSWER_TIMEOUT_MS);
+            await status;
+
+            expect(replies).toMatchObject([
+                { id: 'status', ok: false, error: { code: 'language-unavailable', message: expect.stringContaining('longer than 50 seconds') } }
+            ]);
+        } finally {
+            jest.useRealTimers();
+        }
     });
 
     test('a step back needs an earlier version to go back to', async () => {
