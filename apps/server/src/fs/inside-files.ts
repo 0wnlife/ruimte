@@ -405,8 +405,24 @@ export async function writeInside(
     );
 }
 
+/* A change to a file inside that passed every check, for a caller that asks others about it before it happens. */
+export interface InsidePlan<T> {
+    run(): Promise<T>;
+}
+
+/* What is at the name a file or folder is made under: null while it is free, refused while something is there that may not be replaced. */
+async function takenName(fs: ProjectFs, real: string, payload: FsCreatePayload): Promise<FsStat | null> {
+    const taken = await fs.lstat(real).catch(() => null);
+
+    if (taken !== null && !(payload.overwrite === true && payload.kind === 'file' && taken.kind === 'file')) {
+        throw new InsideFileError('exists', `${payload.path} is already there`);
+    }
+
+    return taken;
+}
+
 /* `fs.create` inside: never over a name that is taken, unless a file replaces a file. Missing folders above are made. */
-export async function createInside(place: InsidePlace, payload: FsCreatePayload): Promise<FsCreateResult> {
+export async function planCreateInside(place: InsidePlace, payload: FsCreatePayload): Promise<InsidePlan<FsCreateResult>> {
     const { real } = await judgeChange(place, payload.path, 'created', true);
     const { fs } = place;
     const bytes = payload.kind === 'file' ? new TextEncoder().encode(payload.text ?? '') : null;
@@ -414,39 +430,37 @@ export async function createInside(place: InsidePlace, payload: FsCreatePayload)
     if (bytes !== null && bytes.length > FS_READ_MAX_TEXT_BYTES) {
         throw new InsideFileError('too-large', 'That text is too large to create from here');
     }
+    await guarded(() => takenName(fs, real, payload));
 
-    return guarded(async () => {
-        const taken = await fs.lstat(real).catch(() => null);
-        const replacing = payload.overwrite === true && payload.kind === 'file' && taken?.kind === 'file';
+    return { run: () => guarded(() => makeInside(fs, real, bytes, payload)) };
+}
 
-        if (taken !== null && !replacing) {
-            throw new InsideFileError('exists', `${payload.path} is already there`);
+/* Makes the planned entry. The name is looked at again, since what was asked between the plan and this took its time. */
+async function makeInside(fs: ProjectFs, real: string, bytes: Uint8Array | null, payload: FsCreatePayload): Promise<FsCreateResult> {
+    const replacing = (await takenName(fs, real, payload)) !== null;
+    const parent = posix.dirname(real);
+
+    await fs.mkdir(parent, { recursive: true });
+    if (bytes === null) {
+        await fs.mkdir(real, { recursive: false });
+    } else if (replacing) {
+        await fs.write(real, bytes, { atomic: true, ...(payload.mode === undefined ? {} : { mode: payload.mode }) });
+    } else {
+        // Written aside and moved in without replacing, so a name that appears in between is `exists` and never overwritten.
+        const aside = posix.join(parent, `.${posix.basename(real)}.ruimte-${crypto.randomUUID()}.tmp`);
+
+        await fs.write(aside, bytes, { atomic: false, mode: payload.mode ?? 0o644 });
+        try {
+            await fs.rename(aside, real, { noReplace: true });
+        } catch (e) {
+            await fs.delete(aside).catch(() => undefined);
+            throw e;
         }
+    }
 
-        const parent = posix.dirname(real);
+    const made = await fs.stat(real);
 
-        await fs.mkdir(parent, { recursive: true });
-        if (bytes === null) {
-            await fs.mkdir(real, { recursive: false });
-        } else if (replacing) {
-            await fs.write(real, bytes, { atomic: true, ...(payload.mode === undefined ? {} : { mode: payload.mode }) });
-        } else {
-            // Written aside and moved in without replacing, so a name that appears in between is `exists` and never overwritten.
-            const aside = posix.join(parent, `.${posix.basename(real)}.ruimte-${crypto.randomUUID()}.tmp`);
-
-            await fs.write(aside, bytes, { atomic: false, mode: payload.mode ?? 0o644 });
-            try {
-                await fs.rename(aside, real, { noReplace: true });
-            } catch (e) {
-                await fs.delete(aside).catch(() => undefined);
-                throw e;
-            }
-        }
-
-        const made = await fs.stat(real);
-
-        return { size: payload.kind === 'file' ? made.size : 0, mtime: Math.round(made.mtimeMs) };
-    });
+    return { size: payload.kind === 'file' ? made.size : 0, mtime: Math.round(made.mtimeMs) };
 }
 
 /* Where a project inside keeps what was deleted from it: its own private folder there, never the machine's trash. */
@@ -463,7 +477,7 @@ async function trashInside(place: InsidePlace, real: string): Promise<void> {
 }
 
 /* `fs.delete` inside: to the project's trash, never the project or worktree folder itself, `.git` or `.ruimte`. */
-export async function deleteInside(place: InsidePlace, path: string): Promise<void> {
+export async function planDeleteInside(place: InsidePlace, path: string): Promise<InsidePlan<void>> {
     const { real, exists } = await judgeChange(place, path, 'deleted', true);
 
     if (!exists) {
@@ -472,11 +486,12 @@ export async function deleteInside(place: InsidePlace, path: string): Promise<vo
     if ((await realRootsOf(place)).includes(real)) {
         throw new InsideFileError('project-root', 'A project folder is removed by closing the project, not from here');
     }
-    await guarded(() => trashInside(place, real));
+
+    return { run: () => guarded(() => trashInside(place, real)) };
 }
 
 /* `fs.rename` inside: never over a taken name, unless a file replaces a file and the old one goes to the project's trash. */
-export async function renameInside(place: InsidePlace, path: string, to: string, options: { overwrite?: boolean } = {}): Promise<void> {
+export async function planRenameInside(place: InsidePlace, path: string, to: string, options: { overwrite?: boolean } = {}): Promise<InsidePlan<void>> {
     const source = await judgeChange(place, path, 'moved', true);
     const target = await judgeChange(place, to, 'moved', true);
 
@@ -490,24 +505,36 @@ export async function renameInside(place: InsidePlace, path: string, to: string,
         throw new InsideFileError('into-itself', `${path} cannot be moved into itself`);
     }
     if (source.real === target.real) {
-        return;
+        return { run: async () => undefined };
     }
 
     const { fs } = place;
-
-    await guarded(async () => {
+    const takenTarget = async (): Promise<FsStat | null> => {
         const moving = await fs.lstat(source.real);
         const taken = await fs.lstat(target.real).catch(() => null);
 
         if (taken !== null && (options.overwrite !== true || taken.kind !== 'file' || moving.kind !== 'file')) {
             throw new InsideFileError('exists', `${to} is already there`);
         }
-        await fs.mkdir(posix.dirname(target.real), { recursive: true });
-        if (taken !== null) {
-            await trashInside(place, target.real);
-        }
-        await fs.rename(source.real, target.real, { noReplace: true });
-    });
+
+        return taken;
+    };
+
+    await guarded(takenTarget);
+
+    return {
+        run: () =>
+            guarded(async () => {
+                // Looked at again, since what was asked between the plan and this took its time.
+                const taken = await takenTarget();
+
+                await fs.mkdir(posix.dirname(target.real), { recursive: true });
+                if (taken !== null) {
+                    await trashInside(place, target.real);
+                }
+                await fs.rename(source.real, target.real, { noReplace: true });
+            })
+    };
 }
 
 /* `fs.locate` inside: the agent's folder first, then the project's; the path has to be inside the project. */

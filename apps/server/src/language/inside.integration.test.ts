@@ -69,6 +69,9 @@ process.stdin.on('data', (chunk) => {
 });
 `;
 
+/* What the provider says of the instance, which a test turns off and on. */
+let boxState: 'running' | 'stopped' = 'running';
+
 function provider(): EnvironmentProvider {
     return {
         id: 'test/box',
@@ -80,7 +83,7 @@ function provider(): EnvironmentProvider {
         instances: () => Promise.resolve([{ id: BOX.instance, title: BOX.instance }]),
         network: () => Promise.resolve('host'),
         detect: () => Promise.resolve(false),
-        status: () => Promise.resolve({ state: 'running' }),
+        status: () => Promise.resolve({ state: boxState }),
         control: () => Promise.resolve(),
         exec: (target) => Promise.resolve(['env', `RUIMTE_TEST_INSTANCE=${target.instance ?? ''}`]),
         mounts: () => Promise.resolve([])
@@ -106,7 +109,7 @@ describe.skipIf(process.platform === 'win32' || Bun.which('node') === null)('a l
         const bin = join(insideHome, '.local', 'bin');
         await mkdir(bin, { recursive: true });
         await writeFile(join(base, 'server.cjs'), SERVER);
-        for (const program of ['marksman', 'php-language-server']) {
+        for (const program of ['marksman', 'php-language-server', 'vscode-css-language-server']) {
             await writeFile(join(bin, program), `#!/bin/sh\nexec '${Bun.which('node')}' '${join(base, 'server.cjs')}'\n`);
             await chmod(join(bin, program), 0o755);
         }
@@ -158,7 +161,8 @@ describe.skipIf(process.platform === 'win32' || Bun.which('node') === null)('a l
                 locationOf: (id) => projects.locationOf(id),
                 fsOf: (id) => projects.fsOf(id),
                 agentWorktrees: async () => null,
-                spawn: spawnLanguageProcess
+                spawn: spawnLanguageProcess,
+                onReadyChange: (listener) => located.onReadyChange(listener)
             })
         });
         host = language;
@@ -198,5 +202,22 @@ describe.skipIf(process.platform === 'win32' || Bun.which('node') === null)('a l
         expect(phpSaid.init.stubsPath).toStartWith(join(insideHome, '.cache', 'ruimte', 'php-stubs') + '/');
         expect(phpSaid.stubs).toBe('<?php function strlen(string $string): int {}\n');
         expect(await readFile(join(phpSaid.init.stubsPath, '.complete'), 'utf8')).toBe('');
+
+        // A file opened while the instance is down waits with the reason, and gets its server once the instance is back.
+        boxState = 'stopped';
+        await located.refresh(projectId);
+        await language.open('client-1', { projectId, path: 'a.css', languageId: 'css', text: 'a {}' });
+        const down = (await language.status(projectId)).find((status) => status.server === 'css');
+        expect(down).toMatchObject({ state: 'not-installed', unavailable: true });
+        expect(down?.message).toStartWith('one is not ready: ');
+
+        boxState = 'running';
+        await located.refresh(projectId);
+        const cssAnswer = await eventually(
+            'a hover from the server of an instance that came back',
+            () => language.request({ projectId, path: 'a.css', method: 'textDocument/hover', params: { position: { line: 0, character: 0 } } }),
+            (result) => result.result !== null
+        );
+        expect((cssAnswer.result as { contents: string }).contents).toContain('"instance":"one"');
     }, 30_000);
 });

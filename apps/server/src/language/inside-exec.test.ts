@@ -1,9 +1,10 @@
 import { describe, expect, it } from 'bun:test';
-import { BOOT_SCRIPT, FIND_CLIS_SCRIPT } from '../environments/boot.ts';
+import type { SpawnResult } from '../disk/project-fs.ts';
+import { BOOT_SCRIPT } from '../environments/boot.ts';
 import type { Placement, PlaceLookup } from '../environments/environments.ts';
 import { FakeProjectFs } from '../testing/fake-project-fs.ts';
-import { insideExec } from './inside-exec.ts';
-import { insideProfile, missingInside } from './inside.ts';
+import { FIND_PROGRAMS_SCRIPT, insideExec } from './inside-exec.ts';
+import { catalogPrograms, insideProfile, missingInside, type WantedProgram } from './inside.ts';
 import type { LanguageProcessSpec } from './runtime.ts';
 import { fakeSpawner, settle } from './test-fakes.ts';
 
@@ -21,11 +22,27 @@ const PLACEMENT: Placement = {
 
 const LOOKUP: PlaceLookup = { kind: 'inside', placement: PLACEMENT, cwd: '/workspaces/app', hostCwd: '/machine', roots: ['/workspaces/app'] };
 
+function printed(stdout: string, code = 0): SpawnResult {
+    return { code, stdout: new TextEncoder().encode(stdout), stderr: code === 0 ? '' : 'sh: not found' };
+}
+
+/* What `FIND_PROGRAMS_SCRIPT` prints when the PATH inside has these programs. */
+function placesOf(argv: readonly string[], there: readonly string[]): string {
+    return argv
+        .slice(5)
+        .flatMap((program, at) => (there.includes(program) ? [`${at}\n`] : []))
+        .join('');
+}
+
+function wanted(server: string, program = server): WantedProgram {
+    return { server: server as WantedProgram['server'], program };
+}
+
 function rig(lookup: PlaceLookup = LOOKUP) {
     const spawner = fakeSpawner();
     const runs: Array<{ command: readonly string[]; cwd: string }> = [];
     const fs = new FakeProjectFs({
-        spawn: (argv) => ({ code: 0, stdout: new TextEncoder().encode(argv.slice(5).includes('gopls') ? ' gopls' : ''), stderr: '' })
+        spawn: (argv) => printed(placesOf(argv, ['gopls', 'my server']))
     }).seed({ '/workspaces/app/go.mod': 'module app\n' });
     const places: Array<{ projectId: string; cwd: string }> = [];
     const deps = {
@@ -89,25 +106,33 @@ describe('insideExec', () => {
         const { fs, deps } = rig();
         const exec = await insideExec(deps, 'p1', '/workspaces/app');
 
-        expect([...(await exec.find(['gopls', 'zls']))]).toEqual(['gopls']);
-        expect(fs.spawned[0]!.argv.slice(0, 5)).toEqual(['sh', '-c', FIND_CLIS_SCRIPT, 'ruimte', PLACEMENT.path]);
+        expect([...(await exec.find([wanted('zig', 'zls'), wanted('go', 'gopls'), wanted('custom:1', 'my server')]))]).toEqual(['go', 'custom:1']);
+        expect(fs.spawned[0]!.argv.slice(0, 5)).toEqual(['sh', '-c', FIND_PROGRAMS_SCRIPT, 'ruimte', PLACEMENT.path]);
         expect(fs.spawned[0]!.options.cwd).toBe('/workspaces/app');
     });
 
+    it('fails the look when it could not run, which is not the same as finding nothing', async () => {
+        const fs = new FakeProjectFs({ spawn: () => printed('', 127) }).seed({ '/workspaces/app/go.mod': '' });
+        const exec = await insideExec({ ...rig().deps, fsOf: () => fs }, 'p1', '/workspaces/app');
+
+        await expect(exec.find([wanted('go', 'gopls')])).rejects.toThrow('sh: not found');
+    });
+
     it('counts a SQL server found inside only when its --version says it is that server', async () => {
-        for (const [printed, counted] of [
+        const sql = catalogPrograms().find(({ server }) => server === 'sql-native')!;
+        // A person named this one themselves, so it is what they say it is.
+        const own = wanted('custom:1', 'sql-language-server');
+        for (const [version, counted] of [
             ['sql-language-server 0.3.1\n', true],
             ['1.7.1\n', false]
         ] as const) {
             const fs = new FakeProjectFs({
-                spawn: (argv) =>
-                    argv.includes('--version')
-                        ? { code: 0, stdout: new TextEncoder().encode(printed), stderr: '' }
-                        : { code: 0, stdout: new TextEncoder().encode(' sql-language-server gopls'), stderr: '' }
+                spawn: (argv) => printed(argv.includes('--version') ? version : placesOf(argv, ['sql-language-server']))
             }).seed({ '/workspaces/app/a.sql': '' });
             const exec = await insideExec({ ...rig().deps, fsOf: () => fs }, 'p1', '/workspaces/app');
 
-            expect([...(await exec.find(['sql-language-server', 'gopls']))].sort()).toEqual(counted ? ['gopls', 'sql-language-server'] : ['gopls']);
+            expect([...(await exec.find([sql, own]))]).toEqual(counted ? ['sql-native', 'custom:1'] : ['custom:1']);
+            expect(fs.spawned).toHaveLength(2);
             expect(fs.spawned[1]!.argv.slice(-3)).toEqual([PLACEMENT.path, 'sql-language-server', '--version']);
         }
     });
@@ -154,6 +179,8 @@ describe('insideProfile', () => {
         // Without stubs inside it would fetch them, so it does not start.
         expect(() => insideProfile('php-native', () => null)!.components[0]!.initializationOptions(context)).toThrow('stubs are not inside');
         expect(JSON.stringify(php.components[0]!.settings!({ ...context, sql }))).not.toContain('/machine');
-        expect(missingInside('rust', 'Box')).toBe('rust-analyzer is not installed in Box. rustup component add rust-analyzer, then restart it here');
+        expect(missingInside('rust', 'Box')).toBe(
+            'rust-analyzer is not installed in Box. rustup component add rust-analyzer. Ruimte looks for it again each time the language servers of the project are shown'
+        );
     });
 });

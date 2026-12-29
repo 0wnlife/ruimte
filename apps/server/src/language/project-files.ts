@@ -1,0 +1,249 @@
+import { readFile } from 'node:fs/promises';
+import machinePaths, { posix, type win32 } from 'node:path';
+import { SYSTEM_WATCH, type WatchSeams } from '@adecore/agents';
+import { fileExists } from '@adecore/utils/fs';
+import { isWithin } from '@adecore/utils/path';
+import { isPathBelow, LANGUAGE_ERROR_CODES } from '@ruimte/contracts';
+import { isDirectory } from '../disk/is-directory.ts';
+import { readAll, type ProjectFs } from '../disk/project-fs.ts';
+import { realOfNearest } from '../disk/real-path.ts';
+import { errorText } from '../error-text.ts';
+import type { ProjectFileWatcher, StatPath } from './file-watch.ts';
+import type { InsideHome, LanguageInside } from './inside.ts';
+import { LanguageError } from './language-error.ts';
+import { readDirectory, type ReadDirectory } from './manifests.ts';
+
+/* How paths are taken apart where a project's files are: the machine's own way, or POSIX inside on every machine. */
+export type PathFlavor = typeof posix | typeof win32;
+
+/* The main checkout of a repository and the worktrees made for the nodes of agents there. */
+export interface AgentWorktrees {
+    main: string;
+    paths: string[];
+}
+
+/* What a project's files are watched through. */
+export type FileWatching = Pick<ConstructorParameters<typeof ProjectFileWatcher>[0], 'platform' | 'seams' | 'stat' | 'recursive' | 'join'>;
+
+/* The files of a project as its language servers need them, wherever they are: the machine's disk, or an instance's. */
+export interface ProjectFiles {
+    readonly paths: PathFlavor;
+    /* Why the files cannot be reached now; null while they can. */
+    notReady(): string | null;
+    /* The text of a file, or null when it cannot be read. */
+    read(path: string): Promise<string | null>;
+    exists(path: string): Promise<boolean>;
+    isFolder(path: string): Promise<boolean>;
+    list: ReadDirectory;
+    /* The path past every link, up to the nearest folder that is there. */
+    real(path: string): Promise<string>;
+    /* Whether a real path is `root` or lies in it. */
+    within(root: string, path: string): boolean;
+    /* The line a file request stops at. */
+    refuse(path: string): Promise<void>;
+    /* Whether a path lies in a folder made from another machine's work. */
+    untrusted(path: string): boolean;
+    /* The worktrees of agents of the repository a folder is in; null outside one, and a rejection when they cannot be read. */
+    agentWorktrees(folder: string): Promise<AgentWorktrees | null>;
+    /* Null while nothing can be watched there, which leaves the servers on what they read themselves. */
+    watching(): FileWatching | null;
+}
+
+export interface MachineFilesOptions {
+    /* The line a client's file requests stop at; a file under the machine's own state is refused. */
+    machineHome: { refuse(path: string): Promise<void> };
+    exists?: (path: string) => Promise<boolean>;
+    isFolder?: (path: string) => Promise<boolean>;
+    readText?: (path: string) => Promise<string | null>;
+    /* The machine's own path flavor, the platform's by default. */
+    machinePath?: PathFlavor;
+    /* What the project's file watching reaches the platform and the clock through; the system's by default. */
+    watch?: { platform?: NodeJS.Platform; seams?: WatchSeams; stat?: StatPath };
+    /*
+     * Whether a path lies in a folder made from another machine's work, where no server runs the code it holds; none by
+     * default. `instance` is the key of the one a path inside is in (`<environment>/<instance>`), null for a path on the machine.
+     */
+    untrusted?: (path: string, instance: string | null) => boolean;
+    /* The main checkout of the repository a folder is in and the worktrees the daemon made for the nodes of agents there; null outside a repository. None by default. */
+    agentWorktrees?: (folder: string) => Promise<AgentWorktrees | null>;
+}
+
+/* The files of every project on the machine. */
+export class MachineFiles implements ProjectFiles {
+    readonly paths: PathFlavor;
+    readonly list = readDirectory;
+    private readonly options: MachineFilesOptions;
+
+    constructor(options: MachineFilesOptions) {
+        this.options = options;
+        this.paths = options.machinePath ?? machinePaths;
+    }
+
+    notReady(): null {
+        return null;
+    }
+
+    read(path: string): Promise<string | null> {
+        return this.options.readText === undefined ? readFile(path, 'utf8').catch(() => null) : this.options.readText(path);
+    }
+
+    exists(path: string): Promise<boolean> {
+        return (this.options.exists ?? fileExists)(path);
+    }
+
+    isFolder(path: string): Promise<boolean> {
+        return (this.options.isFolder ?? isDirectory)(path);
+    }
+
+    real(path: string): Promise<string> {
+        return realOfNearest(path);
+    }
+
+    within(root: string, path: string): boolean {
+        return isWithin(root, path);
+    }
+
+    refuse(path: string): Promise<void> {
+        return this.options.machineHome.refuse(path);
+    }
+
+    untrusted(path: string): boolean {
+        return this.options.untrusted?.(path, null) === true;
+    }
+
+    async agentWorktrees(folder: string): Promise<AgentWorktrees | null> {
+        return (await this.options.agentWorktrees?.(folder)) ?? null;
+    }
+
+    watching(): FileWatching {
+        const { platform, seams, stat } = this.options.watch ?? {};
+
+        return { platform, seams, stat };
+    }
+}
+
+/* The most of a file inside an environment the servers' host reads as text, such as a `package.json` or a file an edit plans against. */
+const INSIDE_TEXT_MAX = 16 * 1024 * 1024;
+
+/* The files of a project inside an environment, through its `ProjectFs`; while its instance is not ready none of this reads the machine instead. */
+export class InsideFiles implements ProjectFiles {
+    readonly paths = posix;
+    private readonly inside: LanguageInside;
+    private readonly projectId: string;
+    private readonly home: InsideHome;
+    private readonly options: Pick<MachineFilesOptions, 'untrusted' | 'watch'>;
+
+    constructor(inside: LanguageInside, projectId: string, home: InsideHome, options: Pick<MachineFilesOptions, 'untrusted' | 'watch'>) {
+        this.inside = inside;
+        this.projectId = projectId;
+        this.home = home;
+        this.options = options;
+    }
+
+    /* The project's file system, refused as unavailable while its instance is not ready. */
+    fs(): ProjectFs {
+        try {
+            return this.inside.fsOf(this.projectId);
+        } catch (error) {
+            throw new LanguageError(LANGUAGE_ERROR_CODES.unavailable, errorText(error));
+        }
+    }
+
+    notReady(): string | null {
+        try {
+            this.fs();
+
+            return null;
+        } catch (error) {
+            return errorText(error);
+        }
+    }
+
+    async read(path: string): Promise<string | null> {
+        try {
+            return new TextDecoder().decode(await readAll(this.fs(), path, INSIDE_TEXT_MAX));
+        } catch {
+            return null;
+        }
+    }
+
+    async exists(path: string): Promise<boolean> {
+        return (await this.kindOf(path)) !== null;
+    }
+
+    async isFolder(path: string): Promise<boolean> {
+        return (await this.kindOf(path)) === 'directory';
+    }
+
+    list: ReadDirectory = async (folder) =>
+        (await this.fs().list(folder, { depth: 1, hidden: true })).map((entry) => ({ name: entry.name, directory: entry.kind === 'directory' }));
+
+    async real(path: string): Promise<string> {
+        const fs = this.fs();
+
+        try {
+            return await fs.realpath(path);
+        } catch {
+            const parent = posix.dirname(path);
+
+            return parent === path ? path : posix.join(await this.real(parent), posix.basename(path));
+        }
+    }
+
+    within(root: string, path: string): boolean {
+        return root === path || isPathBelow(root, path);
+    }
+
+    async refuse(): Promise<void> {
+        // A path inside never reaches the machine's own state, and its file system keeps it to the project.
+    }
+
+    untrusted(path: string): boolean {
+        return this.options.untrusted?.(path, this.home.key) === true;
+    }
+
+    /* Keyed by the instance too, so a choice for a folder of the machine never holds for the same path inside. */
+    async agentWorktrees(folder: string): Promise<AgentWorktrees | null> {
+        this.fs();
+        const found = await this.inside.agentWorktrees(this.projectId, folder);
+
+        return found === null ? null : { main: `${this.home.key}:${found.main}`, paths: found.paths };
+    }
+
+    /* One watch on the whole tree, through the project's file system. */
+    watching(): FileWatching | null {
+        if (this.notReady() !== null) {
+            return null;
+        }
+
+        const fs = this.fs();
+
+        return {
+            recursive: true,
+            join: posix.join,
+            seams: {
+                schedule: (this.options.watch?.seams ?? SYSTEM_WATCH).schedule,
+                watch: (directory, options, listener) => {
+                    const stop = fs.watch(directory, options, (paths) => {
+                        for (const path of paths) {
+                            listener('change', posix.relative(directory, path));
+                        }
+                    });
+
+                    return { on: () => undefined, close: stop };
+                }
+            },
+            stat: (path) => this.kindOf(path)
+        };
+    }
+
+    private async kindOf(path: string): Promise<'file' | 'directory' | null> {
+        try {
+            const { kind } = await this.fs().stat(path);
+
+            return kind === 'directory' ? 'directory' : 'file';
+        } catch {
+            return null;
+        }
+    }
+}

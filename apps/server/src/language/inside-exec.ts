@@ -1,17 +1,28 @@
 import { spawn as spawnProcess } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
+import type { LanguageServerId } from '@ruimte/contracts';
 import { bestEffort } from '../best-effort.ts';
 import type { ProjectFs } from '../disk/project-fs.ts';
-import { bootArgs, FIND_CLIS_SCRIPT, forwardedEnv, insideCommand, pidFileOf, removeArgs, stdinLine, stopArgs } from '../environments/boot.ts';
+import { bootArgs, forwardedEnv, insideCommand, pidFileOf, removeArgs, stdinLine, stopArgs } from '../environments/boot.ts';
 import type { PlaceLookup } from '../environments/environments.ts';
 import { gitExecutorOn, onGit } from '../git/run.ts';
-import { insideIdentityOf, type InsideExec, type LanguageInside } from './inside.ts';
+import type { InsideExec, LanguageInside, WantedProgram } from './inside.ts';
 import type { LanguageChild, LanguageProcessSpec, SpawnLanguageProcess } from './runtime.ts';
 
 type InsideLookup = Extract<PlaceLookup, { kind: 'inside' }>;
 
 // A stop or a removal inside is one short program; an exec that hangs must not hold the queue of the next one.
 const BRIEF_TIMEOUT_MS = 15_000;
+
+/*
+ * Which of the programs, `sh -c FIND_PROGRAMS_SCRIPT ruimte <login PATH> [program...]`, that PATH finds now, each by its
+ * place in the list on a line of its own, since a person may save a command with a space in it.
+ */
+export const FIND_PROGRAMS_SCRIPT = [
+    'login_path=${1:-$PATH}; shift; at=0',
+    'for program in "$@"; do (PATH=$login_path; command -v "$program") >/dev/null 2>&1 && echo "$at"; at=$((at + 1)); done',
+    'exit 0'
+].join('\n');
 
 /* Runs one short program on the machine, an exec client that reaches inside, and ends it past `BRIEF_TIMEOUT_MS`. */
 export type RunBriefly = (command: readonly string[], cwd: string) => Promise<void>;
@@ -58,29 +69,25 @@ export async function insideExec(deps: InsideExecDeps, projectId: string, folder
 
     return {
         title: placement.title,
-        find: async (programs) => {
-            const ran = await deps.fsOf(projectId).spawn(['sh', '-c', FIND_CLIS_SCRIPT, 'ruimte', placement.path, ...programs], {
-                cwd: lookup.cwd,
-                timeoutMs: BRIEF_TIMEOUT_MS
-            });
-            const words = Buffer.from(ran.stdout).toString('utf8').trim().split(/\s+/);
-            const found = new Set(words.filter((word) => word !== ''));
-
-            // A name another program carries too counts only when that program says it is the server.
-            await Promise.all(
-                [...found].map(async (program) => {
-                    const identity = insideIdentityOf(program);
-
-                    if (identity !== null && !(await saysItIs(deps.fsOf(projectId), lookup.cwd, placement.path, program, identity))) {
-                        found.delete(program);
-                    }
-                })
-            );
-
-            return found;
-        },
+        find: (wanted) => findInside(deps.fsOf(projectId), lookup, wanted),
         spawn: (spec) => spawnInside(lookup, spec, deps.spawn, deps.runBriefly ?? runBriefly)
     };
+}
+
+async function findInside(fs: ProjectFs, { cwd, placement }: InsideLookup, wanted: readonly WantedProgram[]): Promise<Set<LanguageServerId>> {
+    const programs = wanted.map(({ program }) => program);
+    const ran = await fs.spawn(['sh', '-c', FIND_PROGRAMS_SCRIPT, 'ruimte', placement.path, ...programs], { cwd, timeoutMs: BRIEF_TIMEOUT_MS });
+
+    if (ran.code !== 0) {
+        throw new Error(`looking for its language servers failed: ${ran.stderr.trim() || `exit ${ran.code}`}`);
+    }
+
+    const lines = new Set(Buffer.from(ran.stdout).toString('utf8').split('\n'));
+    const found = wanted.filter((_, at) => lines.has(String(at)));
+    // A name another program carries too counts only when that program says it is the server.
+    const own = await Promise.all(found.map(async ({ program, identity }) => identity === undefined || saysItIs(fs, cwd, placement.path, program, identity)));
+
+    return new Set(found.filter((_, at) => own[at]).map(({ server }) => server));
 }
 
 /* Whether a program on the login PATH inside prints what the server it is named for prints for `--version`. */
@@ -132,6 +139,7 @@ export interface EnvironmentLanguageDeps extends Omit<InsideExecDeps, 'fsOf'> {
     fsOf(projectId: string): ProjectFs;
     /* The worktrees of agents of a repository, read with git on whatever executor is in effect (`onGit`). */
     agentWorktrees(folder: string): Promise<{ main: string; paths: string[] } | null>;
+    onReadyChange: LanguageInside['onReadyChange'];
 }
 
 /* The language host's view of the environments: projects inside, their files and how to run a server there. */
@@ -144,6 +152,7 @@ export function environmentLanguage(deps: EnvironmentLanguageDeps): LanguageInsi
         },
         fsOf: (projectId) => deps.fsOf(projectId),
         agentWorktrees: (projectId, folder) => onGit(gitExecutorOn(deps.fsOf(projectId)), () => deps.agentWorktrees(folder)),
-        exec: (projectId, folder) => insideExec(deps, projectId, folder)
+        exec: (projectId, folder) => insideExec(deps, projectId, folder),
+        onReadyChange: (listener) => deps.onReadyChange(listener)
     };
 }

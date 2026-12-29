@@ -10,6 +10,7 @@ import { environmentLanguage } from '../language/inside-exec.ts';
 import { NativePolicy, phpLanguageServerCheckout, sqlLanguageServerCheckout } from '../language/native.ts';
 import { spawnLanguageProcess } from '../language/runtime.ts';
 import type { ProjectStore } from '../projects/project-store.ts';
+import { MACHINE_PLACE } from '../projects/untrusted.ts';
 import { provenanceChat } from '../provenance/chat-facts.ts';
 import { CommitOrigins } from '../provenance/commit-origins.ts';
 import { ProvenanceService } from '../provenance/provenance-service.ts';
@@ -33,7 +34,7 @@ interface LanguageInput {
     machineHome: MachineHome;
     watches: SharedWatch;
     projects: ProjectStore;
-    environments: Pick<Environments, 'place'>;
+    environments: Pick<Environments, 'place' | 'onReadyChange'>;
     sqlAnalysis: SqlAnalysis;
     agents: AgentsBundle;
     providers: ProvidersBundle;
@@ -67,7 +68,7 @@ export async function wireLanguage({
         // A compiled daemon ignores local sources and installs the pinned native releases.
         native: new NativePolicy({ checkouts: { 'php-native': phpLanguageServerCheckout(compiled), 'sql-native': sqlLanguageServerCheckout(compiled) } }),
         sqlSettings: (projectId) => sqlAnalysis.settingsOf(projectId),
-        untrusted: (path) => agents.untrusted.inFolder(path),
+        untrusted: (path, instance) => agents.untrusted.inFolder(path, instance ?? MACHINE_PLACE),
         agentWorktrees: (folder) => git.worktrees.agentWorktrees(folder),
         // A project that lives inside an environment runs its servers there, found on its PATH, with its files through its guest.
         inside: environmentLanguage({
@@ -75,7 +76,8 @@ export async function wireLanguage({
             locationOf: (projectId) => projects.locationOf(projectId),
             fsOf: (projectId) => projects.fsOf(projectId),
             agentWorktrees: (folder) => git.worktrees.agentWorktrees(folder),
-            spawn: spawnLanguageProcess
+            spawn: spawnLanguageProcess,
+            onReadyChange: (listener) => environments.onReadyChange(listener)
         })
     });
     await host.load();

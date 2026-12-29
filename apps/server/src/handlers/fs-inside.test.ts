@@ -262,6 +262,23 @@ describe('a project inside an environment', () => {
         expect(guest.exists(`${FOLDER}/docs/moved.md`)).toBe(false);
     });
 
+    test('asks no language server about a create, a move or a delete it refuses, so none edits a file first', async () => {
+        const asked: string[] = [];
+        const never = (what: string) => async (): Promise<string[]> => {
+            asked.push(what);
+            return [];
+        };
+        setUp(true, { saved: async () => undefined, createFiles: never('create'), renameFiles: never('rename'), deleteFiles: never('delete') });
+
+        expect(await ask('fs.create', { path: `${FOLDER}/README.md`, kind: 'file', text: 'x' })).toMatchObject({ ok: false, error: { code: 'exists' } });
+        expect(await ask('fs.create', { path: '/etc/new', kind: 'file', text: 'x' })).toMatchObject({ ok: false, error: { code: 'outside-project' } });
+        expect(await ask('fs.rename', { path: `${FOLDER}/src/main.ts`, to: `${FOLDER}/README.md` })).toMatchObject({ ok: false, error: { code: 'exists' } });
+        expect(await ask('fs.rename', { path: `${FOLDER}/gone.ts`, to: `${FOLDER}/new.ts` })).toMatchObject({ ok: false, error: { code: 'not-found' } });
+        expect(await ask('fs.delete', { path: `${FOLDER}/gone.ts` })).toMatchObject({ ok: false, error: { code: 'not-found' } });
+        expect(await ask('fs.delete', { path: FOLDER })).toMatchObject({ ok: false, error: { code: 'project-root' } });
+        expect(asked).toEqual([]);
+    });
+
     test('never deletes the project folder itself', async () => {
         expect(await ask('fs.delete', { path: FOLDER })).toMatchObject({ ok: false, error: { code: 'project-root' } });
     });

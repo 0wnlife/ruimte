@@ -161,7 +161,8 @@ function rig(options: RigOptions = {}): Rig {
             resolve: (command) => (['nimlsp', 'taplo'].includes(command) ? `/bin/${command}` : null)
         }),
         exists: options.exists ?? (async (path) => (options.files ?? []).includes(path) || (options.folders ?? []).includes(path)),
-        isFolder: async (path) => (options.folders ?? []).includes(path),
+        // Only a test that names its folders needs them made up; the rest have theirs on the disk.
+        ...(options.folders === undefined ? {} : { isFolder: async (path: string) => options.folders!.includes(path) }),
         readText: async (path) => (path === join(WORK, 'package.json') ? (options.packageJson ?? null) : (options.texts?.[path] ?? null)),
         ...(options.sqlSettings === undefined ? {} : { sqlSettings: options.sqlSettings }),
         untrusted: (path) => (options.untrusted ?? []).some((folder) => path === folder || path.startsWith(`${folder}${sep}`))

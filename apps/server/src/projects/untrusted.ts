@@ -79,7 +79,7 @@ export class UntrustedFolders {
      * compared by their real paths; inside a path is POSIX and compared as it is, since a cwd there was resolved through
      * the instance's guest before anything started in it.
      */
-    inFolder(path: string, place: string = MACHINE_PLACE): boolean {
+    inFolder(path: string, place: string): boolean {
         const folders = this.deps.folders().filter((folder) => folder.place === place);
         if (folders.length === 0) {
             return false;
