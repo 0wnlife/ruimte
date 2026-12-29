@@ -1,7 +1,9 @@
 import { beforeEach, describe, expect, test } from 'bun:test';
-import { lstat, mkdir, readdir, symlink, utimes, writeFile } from 'node:fs/promises';
+import { rmSync, symlinkSync } from 'node:fs';
+import { lstat, mkdir, readdir, realpath, symlink, utimes, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { ICON_MAX_BYTES, type ProjectView } from '@ruimte/contracts';
+import { provideInsideFolders } from '../disk/machine-start.ts';
 import { tempHomes } from '../temp-home-test-helpers.ts';
 import { viewIconPathOf } from './project-file-test-helpers.ts';
 import { documentPathInFolder, privateDirOf } from './project-files.ts';
@@ -241,6 +243,30 @@ describe('the managed folders', () => {
         await sweepViewIcons(documentPath, [], [], NOW);
         expect(await readdir(outside)).toEqual([`${'b'.repeat(64)}.png`]);
     });
+});
+
+test('is no image once a process inside put a link to a file of the machine in its place after the folder was judged', async () => {
+    const image = upload(png(31));
+    await writeViewIcon(documentPath, 'shared', image);
+    const path = viewIconPathOf(documentPath, 'shared', image.variant);
+    const outside = join(await newHome(), 'image.png');
+    await writeFile(outside, image.bytes);
+    const project = await realpath(folder);
+    const stop = provideInsideFolders({
+        folders: () => {
+            rmSync(path, { force: true });
+            symlinkSync(outside, path);
+
+            return [project];
+        },
+        worktreeFolders: () => []
+    });
+
+    try {
+        expect(await readViewIcon(documentPath, 'shared', image.variant)).toBeNull();
+    } finally {
+        stop();
+    }
 });
 
 describe('sweepViewIcons', () => {

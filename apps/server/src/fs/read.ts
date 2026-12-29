@@ -120,15 +120,24 @@ function startsWithBom(head: Uint8Array): boolean {
 
 async function inspectFile(file: FileStat): Promise<{ file: FileStat; mime: string | null; bom: boolean }> {
     const head = new Uint8Array(await Bun.file(file.path).slice(0, SNIFF_BYTES).arrayBuffer());
-    const bom = startsWithBom(head);
-    const magic = sniffMime(head, file.size);
+
+    return { file, mime: mimeOfHead(head, file.size), bom: startsWithBom(head) };
+}
+
+function mimeOfHead(head: Uint8Array, size: number): string | null {
+    const magic = sniffMime(head, size);
     if (magic) {
-        return { file, mime: magic, bom };
+        return magic;
     }
     if (looksBinary(head, head.length === SNIFF_BYTES)) {
-        return { file, mime: 'application/octet-stream', bom };
+        return 'application/octet-stream';
     }
-    return { file, mime: looksLikeSvg(head) ? 'image/svg+xml' : null, bom };
+    return looksLikeSvg(head) ? 'image/svg+xml' : null;
+}
+
+/* What a file read whole is, as `inspect` says it. */
+export function mimeOfBytes(bytes: Uint8Array): string | null {
+    return mimeOfHead(bytes.subarray(0, SNIFF_BYTES), bytes.length);
 }
 
 /*
@@ -188,8 +197,13 @@ export const SERVED_TEXT_MIME = 'text/plain; charset=utf-8';
 /* The same file as bytes, for the file route and `bytes.read`: an image, video, sound, a PDF, a model or text. Null for any other binary. */
 export async function readServedFile(path: string): Promise<{ mime: string; size: number; bytes: Blob } | null> {
     const { file, mime } = await inspect(path);
-    if (mime !== null && !(isImageMime(mime) || isVideoMime(mime) || isAudioMime(mime) || isPdfMime(mime) || isModelMime(mime))) {
-        return null;
-    }
-    return { mime: mime ?? SERVED_TEXT_MIME, size: file.size, bytes: Bun.file(file.path) };
+    const served = servedMimeOf(mime);
+    return served === null ? null : { mime: served, size: file.size, bytes: Bun.file(file.path) };
+}
+
+/* What a file goes out as; null for a binary that is not served. */
+export function servedMimeOf(mime: string | null): string | null {
+    return mime === null || isImageMime(mime) || isVideoMime(mime) || isAudioMime(mime) || isPdfMime(mime) || isModelMime(mime)
+        ? (mime ?? SERVED_TEXT_MIME)
+        : null;
 }

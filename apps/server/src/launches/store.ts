@@ -31,6 +31,7 @@ import { ClientSinks } from '../client-sinks.ts';
 import { isUnanswered } from '../disk/fs-error.ts';
 import { projectKey, type PlaceKey } from '../disk/place-key.ts';
 import { toPosix } from '../disk/posix-path.ts';
+import { UnknownEnvironment, type ProjectEnvironment } from '../disk/project-environment.ts';
 import { errorText } from '../error-text.ts';
 import { cachedRepos, counterpartOf } from '../git/machine.ts';
 import { type WorktreePlace } from '../git/worktree-place.ts';
@@ -109,7 +110,7 @@ interface LaunchProjects {
     /* The worktrees of the repository the folder is in, which a launch may run in as an agent's cwd may. */
     worktreePaths(folder: string): Promise<string[]>;
     /* The environment a project belongs to, ready or not, which every approval counts for (`Environments.environmentOf`); null is the machine. */
-    environmentOf(projectId: string): string | null;
+    environmentOf(projectId: string): ProjectEnvironment;
     /* Where the project's own files are read and its launches run. Refused with `environment-not-ready` while nobody can read them there. */
     describedIn(projectId: string): Promise<DescribedPlace>;
 }
@@ -177,7 +178,7 @@ export interface ResolvedLaunch {
     url: string | null;
     port: number | null;
     /* The environment it runs in, null for the machine. An approval counts for that one alone. */
-    environment: string | null;
+    environment: ProjectEnvironment;
     /* Approved for where it runs: the project folder, or the project's worktrees when `worktree` names one. */
     approved: boolean;
     /* The worktree it runs in, or the folder of a worktree set; absent where its own folder says. */
@@ -187,7 +188,7 @@ export interface ResolvedLaunch {
 interface LoadedLaunches {
     folder: string;
     // What the clients were last told the approvals for.
-    environment: string | null;
+    environment: ProjectEnvironment;
     rev: number;
     // The exact text last read or written, so the watcher tells our own write from someone else's.
     sharedText: string;
@@ -396,7 +397,9 @@ export class LaunchStore {
             await this.writeEntries(state, launches);
 
             const after = this.resolvedAll(projectId, state, environment);
-            for (const resolved of after) {
+            // Nothing to approve it for while nobody can tell where the project runs, so it waits on a person as an imported one does.
+            const approvable = environment instanceof UnknownEnvironment ? [] : after;
+            for (const resolved of approvable) {
                 if (resolved.launch.kind !== 'group' && !imported.includes(resolved.launch.id) && before.get(resolved.launch.id) !== digestOf(resolved)) {
                     await this.approveOwn(resolved);
                 }
@@ -437,7 +440,8 @@ export class LaunchStore {
 
             // One place for the whole save, since a person may move the project while the files are written.
             const environment = this.environmentOf(projectId);
-            const mayApprove = options.approve === true && (options.ranIn === undefined || options.ranIn === environment);
+            const isKnown = !(environment instanceof UnknownEnvironment);
+            const mayApprove = isKnown && options.approve === true && (options.ranIn === undefined || options.ranIn === environment);
             const before = existing === undefined ? null : this.resolvedOne(projectId, state, launch.id, environment);
 
             const entry: LaunchConfigEntry =
@@ -822,7 +826,7 @@ export class LaunchStore {
     }
 
     /* The environment the launches of a project belong to now; null is the machine. */
-    environmentOf(projectId: string): string | null {
+    environmentOf(projectId: string): ProjectEnvironment {
         return this.projects.environmentOf(projectId);
     }
 

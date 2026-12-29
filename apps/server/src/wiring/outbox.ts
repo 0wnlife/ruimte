@@ -141,8 +141,8 @@ interface OutboxWiringDeps {
     observers: Pick<WiringObservers, 'dropped' | 'failed' | 'log'>;
     /* Refuses a directory an agent node may not start in, the same check the managers make. */
     checkCwd(nodeId: string, cwd: string): Promise<void>;
-    /* The environment a project belongs to, null for the machine (`Environments.environmentOf`). */
-    environmentOf(projectId: string): string | null;
+    /* Refuses a turn of a routine's run whose chat no longer runs where the routine was approved (`Routines.checkPlace`); any other chat runs where its project does. */
+    checkRunPlace(chatId: string): Promise<void>;
     /* The machine's switch for taking a limited chat up again on a clock. */
     resumeAtReset(): boolean;
     /*
@@ -307,21 +307,23 @@ export function wireOutbox(deps: OutboxWiringDeps): OutboxWiring {
             createSession: (options) => sessions.create(options),
             killSession: (sessionId) => sessions.kill(sessionId),
             checkCwd: deps.checkCwd,
-            checkPlace: ({ projectId, target, payload }) => {
-                const opener = projects.hiddenAgents.get(target)?.openedBy;
-
-                // Only a routine starts by itself on a yes a person gave earlier; every other agent runs where its project does.
-                if (opener !== undefined && openerOf(opener).kind === 'routine' && (payload.environment ?? null) !== deps.environmentOf(projectId)) {
-                    throw new Error('This project runs somewhere else than where this routine was approved, so its agent did not start');
-                }
-            }
+            checkPlace: deps.checkRunPlace
         })
     );
-    worker.handle('resume-run', resumeRunHandler(chats));
+    /* Resumes a chat only where it may run, looked at once the chat is loaded, so nothing slow lies between the look and the turn. */
+    const whereApproved =
+        <Entry extends { target: string }>(resume: (entry: Entry) => Promise<OutboxOutcome>) =>
+        async (entry: Entry): Promise<OutboxOutcome> => {
+            await openChat(entry.target);
+            await deps.checkRunPlace(entry.target);
+
+            return await resume(entry);
+        };
+    worker.handle('resume-run', whereApproved(resumeRunHandler(chats)));
     // A node that left the document takes its entry along through the prune; one that is still owed runs here.
     worker.handle(
         'resume-limit',
-        unlessClosed((entry) => (placed(entry.target) ? chats.takeUpAfterLimit(entry.target, entry.payload.turnId) : Promise.resolve()))
+        unlessClosed(whereApproved((entry) => (placed(entry.target) ? chats.takeUpAfterLimit(entry.target, entry.payload.turnId) : Promise.resolve())))
     );
     worker.handle('background-limit', taskWiring.backgroundLimit);
     // A task another machine gave has no chat here to wake; its result goes back over the link instead.

@@ -37,11 +37,13 @@ let root: string;
 let store: ProjectStore;
 let projectId: string;
 let daemon: TestDaemon;
+let clock: ManualClock;
 
 beforeEach(async () => {
     let home: string;
     ({ root, home, store, projectId } = await releasedProject('ruimte-wire-launches-', CONTENT));
-    daemon = await bootTestDaemon({ home, store, clock: new ManualClock() });
+    clock = new ManualClock();
+    daemon = await bootTestDaemon({ home, store, clock });
     await daemon.bundles.launches.store.save(projectId, 0, [serve]);
 });
 
@@ -185,18 +187,15 @@ test('starts no agent of a routine whose project moved while the start was owed,
     const enqueue = link.enqueue.bind(link);
     const owed = spyOn(link, 'enqueue');
     const create = spyOn(daemon.chats, 'create');
-    /* Runs the routine, whose project is in `place` once the start is owed; `older` owes it as a Ruimte that wrote no place down. */
-    const run = async (place: string | null, older = false) => {
+    /* Runs the routine, whose project is in `place` once the start is owed. */
+    const run = async (place: string | null) => {
         owed.mockImplementation((project, target, work, notBefore) => {
-            if (work.kind !== 'start-agent') {
-                return enqueue(project, target, work, notBefore);
+            if (work.kind === 'start-agent') {
+                environment.mockReturnValue(place);
             }
-            environment.mockReturnValue(place);
-            const { environment: _place, ...payload } = work.payload;
 
-            return enqueue(project, target, older ? { ...work, payload } : work, notBefore);
+            return enqueue(project, target, work, notBefore);
         });
-        create.mockClear();
         await routines.runNow(projectId, 'nightly');
         const latest = async () => (await routines.get(projectId, 'nightly')).routine.runs[0]!;
         while ((await latest()).state !== 'failed' && create.mock.calls.length === 0) {
@@ -209,12 +208,122 @@ test('starts no agent of a routine whose project moved while the start was owed,
     expect(await run(null)).toMatchObject({ state: 'failed', error: expect.stringContaining('somewhere else') });
     expect(create).not.toHaveBeenCalled();
     environment.mockReturnValue('docker/box');
-    expect(await run('docker/box', true)).toMatchObject({ state: 'failed', error: expect.stringContaining('somewhere else') });
-    expect(create).not.toHaveBeenCalled();
-    environment.mockReturnValue('docker/box');
     create.mockRejectedValue(new Error('no CLI in this test'));
     await run('docker/box');
     expect(create).toHaveBeenCalledTimes(1);
+});
+
+describe('the chat of a routine that was approved inside', () => {
+    const agent: Routine = {
+        id: 'nightly',
+        kind: 'agent',
+        title: 'Nightly',
+        prompt: 'Look around.',
+        provider: 'claude',
+        mode: 'supervised',
+        perRun: 'continue',
+        schedule: nightly.schedule,
+        outputKey: 'nightly'
+    };
+    let environment: { mockReturnValue(environment: string | null): unknown };
+    // The chat of the run, as far as a turn in it asks: whether its CLI lives, and what it was asked to do.
+    let chat: { id: string; pid: number | null; asked: string[] };
+
+    beforeEach(async () => {
+        const { environments } = daemon.bundles.environments;
+        const { routines } = daemon.bundles.routines;
+        environment = spyOn(environments, 'environmentOf').mockReturnValue('docker/box');
+        chat = { id: '', pid: null, asked: [] };
+        const session = {
+            get pid() {
+                return chat.pid;
+            },
+            info: { provider: 'claude', status: 'idle', activeTurnId: null, usage: { turns: 1 } },
+            isRelocating: false,
+            wake: () => {
+                session.info.usage.turns += 1;
+
+                return chat.asked.push('wake');
+            },
+            lapseResume: () => chat.asked.push('lapse')
+        };
+        const get = daemon.chats.get.bind(daemon.chats);
+        spyOn(daemon.chats, 'get').mockImplementation((id) => (id === chat.id ? (session as unknown as ReturnType<typeof get>) : get(id)));
+        spyOn(daemon.chats, 'configure').mockImplementation((() => undefined) as never);
+        spyOn(daemon.chats, 'restart').mockImplementation(async () => {
+            chat.asked.push('end');
+            chat.pid = null;
+        });
+        spyOn(daemon.chats, 'resumeRun').mockImplementation(async () => void chat.asked.push('resume'));
+        spyOn(daemon.chats, 'takeUpAfterLimit').mockImplementation(async () => void chat.asked.push('take up'));
+        const created = Promise.withResolvers<string>();
+        spyOn(daemon.chats, 'create').mockImplementation((async ({ chatId }: { chatId: string }) => created.resolve(chatId)) as never);
+        await routines.save(projectId, 0, agent, false);
+        await routines.runNow(projectId, 'nightly');
+        chat.id = await created.promise;
+        await daemon.link.worker.settled();
+        chat.asked = [];
+    });
+
+    const latest = async () => (await daemon.bundles.routines.routines.get(projectId, 'nightly')).routine.runs[0]!;
+    const finish = () => daemon.bundles.routines.routines.observe(chat.id, daemon.chats.get(chat.id)!.info);
+
+    test('goes on in a CLI of that environment, after one left idle on the machine ended', async () => {
+        const { routines } = daemon.bundles.routines;
+        const runsIn = spyOn(daemon.bundles.environments.environments, 'environmentOfAgent').mockReturnValue(null);
+        await finish();
+        await daemon.link.worker.settled();
+        chat.asked = [];
+        chat.pid = 42;
+        expect(await routines.runNow(projectId, 'nightly')).toMatchObject({ outcome: 'started' });
+        expect(chat.asked).toEqual(['end', 'wake']);
+
+        await finish();
+        await daemon.link.worker.settled();
+        chat.asked = [];
+        chat.pid = 43;
+        runsIn.mockReturnValue('docker/box');
+        await routines.runNow(projectId, 'nightly');
+        expect(chat.asked).toEqual(['wake']);
+    });
+
+    test('goes on nowhere once its project moved while the chat was read', async () => {
+        const { routines } = daemon.bundles.routines;
+        await finish();
+        await daemon.link.worker.settled();
+        chat.asked = [];
+        spyOn(daemon.chats, 'configure').mockImplementation((() => {
+            environment.mockReturnValue(null);
+        }) as never);
+        await routines.runNow(projectId, 'nightly');
+        environment.mockReturnValue('docker/box');
+        expect(await latest()).toMatchObject({ state: 'failed', error: expect.stringContaining('somewhere else') });
+        expect(chat.asked).toEqual([]);
+    });
+
+    test.each([
+        ['interrupted', { kind: 'resume-run', payload: { turnId: 'turn-1', attempt: 1 } }, 'resume', []],
+        ['limited', { kind: 'resume-limit', payload: { turnId: 'turn-1' } }, 'take up', ['lapse', 'end']]
+    ] as const)('takes an %s run up only while the project is where the routine was approved', async (_name, work, takenUp, after) => {
+        await daemon.link.enqueue(projectId, chat.id, work);
+        await daemon.link.worker.settled();
+        expect(chat.asked).toEqual([takenUp]);
+
+        chat.asked = [];
+        chat.pid = after.length > 0 ? 42 : null;
+        environment.mockReturnValue(null);
+        await daemon.link.enqueue(projectId, chat.id, work);
+        while ((await latest()).state !== 'failed') {
+            await daemon.link.worker.settled();
+            clock.advance(60_000);
+            await turnOver();
+        }
+        while (chat.asked.length < after.length) {
+            await turnOver();
+        }
+        expect(await latest()).toMatchObject({ state: 'failed', error: expect.stringContaining('somewhere else') });
+        expect(chat.asked).toEqual([...after]);
+    });
 });
 
 test("types a terminal's command only in the place a person's save approved it for", async () => {

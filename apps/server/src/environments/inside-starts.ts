@@ -1,6 +1,7 @@
 import { basename, isAbsolute } from 'node:path';
 import type { ChatSpawnOptions, SpawnChatProcess } from '@adecore/agents/chat';
 import { machineCwdOf } from '../disk/inside-path.ts';
+import type { ProjectEnvironment } from '../disk/project-environment.ts';
 import { errorText } from '../error-text.ts';
 import type { AgentsInside } from './agents-inside.ts';
 import {
@@ -39,7 +40,7 @@ export interface InsideTerminal extends InsideProcess {
 export interface TerminalStart {
     sessionId: string;
     // The one environment it may start in, null for the machine, for a command that is approved there alone; absent for any.
-    onlyIn?: string | null | undefined;
+    onlyIn?: ProjectEnvironment | undefined;
     run: BootRun;
     // The kind of the CLI the terminal is started for.
     agent?: string | undefined;

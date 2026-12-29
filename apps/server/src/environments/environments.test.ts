@@ -9,6 +9,7 @@ import { hostFs } from '../disk/host-fs.ts';
 import { insideOnlyFrom } from '../disk/inside-path.ts';
 import { provideInsideFolders, startRefusal } from '../disk/machine-start.ts';
 import { projectKey } from '../disk/place-key.ts';
+import { UnknownEnvironment } from '../disk/project-environment.ts';
 import { Dispatcher } from '../dispatcher.ts';
 import { environmentArea } from '../handlers/environment.ts';
 import { askOnce, OWNER } from '../handlers/test-helpers.ts';
@@ -901,7 +902,8 @@ describe('what a program of a project finds around it', () => {
 
         expect(await environments.surroundingsOf('p1')).toMatchObject({ kind: 'not-ready' });
         // Not the machine either, or an approval given meanwhile would count there.
-        expect(environments.environmentOf('p1')).not.toBeNull();
+        expect(environments.environmentOf('p1')).toBeInstanceOf(UnknownEnvironment);
+        expect(environments.environmentOf('p1')).toBe(environments.environmentOf('p2'));
     });
 });
 

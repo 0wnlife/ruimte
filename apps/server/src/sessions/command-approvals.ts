@@ -1,12 +1,13 @@
 import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
-import { RecordDirectory } from '@adecore/agents';
+import { CodedError, RecordDirectory } from '@adecore/agents';
 import { Serializer } from '@adecore/utils/async';
 import { isNotFound } from '@adecore/utils/errors';
 import { isCanvasView, type ProjectView, type StandaloneNode } from '@ruimte/contracts';
 import { z } from 'zod';
 import { bestEffort } from '../best-effort.ts';
+import { UnknownEnvironment, type ProjectEnvironment } from '../disk/project-environment.ts';
 import { errorText } from '../error-text.ts';
 import { writeJsonDocument } from '../projects/project-files.ts';
 
@@ -30,9 +31,12 @@ export function approvalHash(...parts: string[]): string {
  */
 export interface ApprovalPlace {
     folder: string;
-    /* The environment by its id (`Environments.environmentOf`); null for the machine. */
-    environment: string | null;
+    /* As `Environments.environmentOf` says it; null for the machine. */
+    environment: ProjectEnvironment;
 }
+
+/* A yes that counts nowhere, since nobody can tell where the project runs. */
+class ApprovalError extends CodedError<'environment-not-ready'> {}
 
 /* Every terminal of these views, on a canvas or a view of its own, by the id its session runs under. */
 export function terminalsOf(views: readonly ProjectView[]): Array<{ id: string; node: StandaloneNode }> {
@@ -94,7 +98,9 @@ export class CommandApprovals {
 
     /* `cwd` is where a terminal types the command; a launch or a routine binds its own in the digest it passes as `command`. */
     has(place: ApprovalPlace, nodeId: string, command: string, cwd?: string): boolean {
-        return this.approvals.has(hashOf(place, nodeId, command, cwd));
+        const hash = hashOf(place, nodeId, command, cwd);
+
+        return hash !== null && this.approvals.has(hash);
     }
 
     /*
@@ -106,6 +112,10 @@ export class CommandApprovals {
         return this.ledger.run(async () => {
             const hash = hashOf(place, nodeId, command, cwd);
             const unbound = approvalHash(place.folder, nodeId, command);
+
+            if (hash === null) {
+                return false;
+            }
 
             // Those were all given for the machine.
             if (place.environment !== null || !this.unbound.has(unbound)) {
@@ -145,7 +155,11 @@ export class CommandApprovals {
     /* A person's yes for this cwd also spends an approval from before the cwd was bound, so it never carries over to another one. */
     approve(place: ApprovalPlace, nodeId: string, command: string, cwd?: string): Promise<void> {
         return this.ledger.run(async () => {
-            const hash = hashOf(place, nodeId, command, cwd);
+            if (place.environment instanceof UnknownEnvironment) {
+                throw new ApprovalError('environment-not-ready', place.environment.reason);
+            }
+
+            const hash = hashIn(place.environment, place.folder, nodeId, command, cwd);
             const unbound = approvalHash(place.folder, nodeId, command);
 
             if (place.environment === null && this.unbound.has(unbound)) {
@@ -196,7 +210,7 @@ export class CommandApprovals {
  * On the machine a command in its project folder hashes as it did before the cwd and the environment were bound, so the
  * approvals made then still hold. One inside has more parts than any on the machine, whatever a project file names its nodes.
  */
-function hashOf({ folder, environment }: ApprovalPlace, nodeId: string, command: string, cwd: string | undefined): string {
+function hashIn(environment: string | null, folder: string, nodeId: string, command: string, cwd: string | undefined): string {
     if (environment !== null) {
         return approvalHash('inside', environment, folder, nodeId, command, resolve(cwd ?? folder));
     }
@@ -205,6 +219,11 @@ function hashOf({ folder, environment }: ApprovalPlace, nodeId: string, command:
     }
 
     return approvalHash(folder, nodeId, command, resolve(cwd));
+}
+
+/* Null while nobody can tell where the project runs, which no approval is for. */
+function hashOf({ folder, environment }: ApprovalPlace, nodeId: string, command: string, cwd: string | undefined): string | null {
+    return environment instanceof UnknownEnvironment ? null : hashIn(environment, folder, nodeId, command, cwd);
 }
 
 interface NodeCommand {

@@ -138,7 +138,7 @@ async function boot(): Promise<Daemon> {
                 createSession: (options) => sessions.create(options),
                 killSession: (sessionId) => sessions.kill(sessionId),
                 checkCwd,
-                checkPlace: () => undefined
+                checkPlace: async () => undefined
             })
         })
     });
@@ -409,7 +409,7 @@ describe('the start of one agent node', () => {
                 calls.push(`kill session ${sessionId}`);
             },
             checkCwd: async () => undefined,
-            checkPlace: () => undefined,
+            checkPlace: async () => undefined,
             ...overrides
         };
         return { calls, deps };

@@ -13,6 +13,7 @@ import { borrowedHook, modeOfHook, normalizeHook, requestOfHook, settleWaiting }
 import { bestEffort } from '../best-effort.ts';
 import { ClientSinks } from '../client-sinks.ts';
 import { contextHint, toolsNote } from '../context/context-note.ts';
+import type { ProjectEnvironment } from '../disk/project-environment.ts';
 import { realOrNull } from '../disk/real-path.ts';
 import type { StartVariables } from '../environments/boot.ts';
 import type { Environments } from '../environments/environments.ts';
@@ -105,7 +106,7 @@ interface CreateSessionOptions {
     // Not on the wire: a launch's command, handed to the shell as its argument so the session ends with it.
     exec?: string;
     // Not on the wire: the one environment `exec` or `command` may run in, null for the machine; it starts nowhere else.
-    onlyIn?: string | null;
+    onlyIn?: ProjectEnvironment;
     // Not on the wire: variables on top of the daemon's own, which a launch sets.
     env?: Record<string, string>;
     // Not on the wire: starts on an empty screen instead of the last one of this id.
@@ -187,8 +188,8 @@ export interface SessionManagerOptions {
 
 export interface CommandGate {
     /* May settle later, while an approval from before the cwd was bound moves to this cwd on disk. */
-    approved(sessionId: string, command: string, cwd: string, environment: string | null): boolean | Promise<boolean>;
-    approve(sessionId: string, command: string, cwd: string, environment: string | null): Promise<void>;
+    approved(sessionId: string, command: string, cwd: string, environment: ProjectEnvironment): boolean | Promise<boolean>;
+    approve(sessionId: string, command: string, cwd: string, environment: ProjectEnvironment): Promise<void>;
 }
 
 // How often a hook of a turn in flight may look for a name the session does not have yet.
@@ -505,7 +506,7 @@ export class SessionManager {
     }
 
     /* A person's save approved this command for this node, cwd and place; a session holding exactly that one there types it now. */
-    runApproved(sessionId: string, command: string, cwd: string, environment: string | null): void {
+    runApproved(sessionId: string, command: string, cwd: string, environment: ProjectEnvironment): void {
         const session = this.sessions.get(sessionId);
         if (session && !session.exited && session.heldCommand === command && session.commandIn === environment && resolve(session.cwd) === resolve(cwd)) {
             session.heldCommand = null;
@@ -1029,7 +1030,7 @@ export class SessionManager {
     }
 
     /* The environment a session is about to start in, ready or not; null for the machine. */
-    private environmentFor(options: CreateSessionOptions): string | null {
+    private environmentFor(options: CreateSessionOptions): ProjectEnvironment {
         return this.environments === null ? null : this.environments.environmentOfOwner(this.ownerOf(this.environments, options));
     }
 

@@ -7,6 +7,7 @@ import { ANSWER_TIMEOUT_MS, MAX_ENVIRONMENT_PATH, MAX_WORKTREES_INSIDE, type Env
 import { bestEffort } from '../best-effort.ts';
 import { readInsideOnly } from '../disk/inside-path.ts';
 import { projectKey } from '../disk/place-key.ts';
+import { UnknownEnvironment, type ProjectEnvironment } from '../disk/project-environment.ts';
 import type { ProjectFs } from '../disk/project-fs.ts';
 import type { Standings } from '../disk/standing-inside.ts';
 import { errorText } from '../error-text.ts';
@@ -75,9 +76,6 @@ export type ReadyWork =
     | { kind: 'ready'; surroundings: Exclude<Surroundings, { kind: 'not-ready' }>; fs: ProjectFs }
     | Extract<Surroundings, { kind: 'not-ready' }>;
 
-// Stands for the environment of a project while the file of bindings will not read. No provider has it, since an id of one holds a slash.
-const UNREADABLE = 'unreadable';
-
 /* A project whose environment is ready, with the way git and the searches reach its folders inside. */
 interface ReadyProject extends Prepared {
     files: BoundFiles;
@@ -101,6 +99,8 @@ export class Environments {
     readonly chats: ChatStarts;
     private readonly options: EnvironmentsOptions;
     private readonly bindings: EnvironmentBindings;
+    // One for every project, so a place that was unknown before is no other place now; null while the bindings read.
+    private readonly unknown: UnknownEnvironment | null;
     private readonly guests: BoundGuests;
     private readonly agents: AgentsInside;
     private readonly starts: InsideStarts;
@@ -130,6 +130,7 @@ export class Environments {
 
         this.runner = runner;
         this.bindings = new EnvironmentBindings(options.path);
+        this.unknown = this.bindings.unreadable === null ? null : new UnknownEnvironment(this.bindings.unreadable);
         this.guests = new BoundGuests(runner, options.startFs ?? startGuestFs, new InsideWorktreeRoots(options.worktreesPath));
         this.agents = new AgentsInside(options.machineEnv);
         this.starts = new InsideStarts(runner, this.agents, options.log);
@@ -258,14 +259,14 @@ export class Environments {
 
     /*
      * The environment a project belongs to, by its provider and id, ready or not; null for one that runs on the machine. What
-     * a yes to a command counts for. While nobody can read the bindings it is one of its own, where nothing starts.
+     * a yes to a command counts for. While nobody can read the bindings it is unknown for every project.
      */
-    environmentOf(projectId: string): string | null {
-        return this.bindings.unreadable === null ? this.bindingOf(projectId) : UNREADABLE;
+    environmentOf(projectId: string): ProjectEnvironment {
+        return this.unknown ?? this.bindingOf(projectId);
     }
 
     /* The same for whoever owns a start; one of no project has its place decided when it starts. */
-    environmentOfOwner(owner: StartOwner): string | null {
+    environmentOfOwner(owner: StartOwner): ProjectEnvironment {
         return owner.kind === 'project' ? this.environmentOf(owner.projectId) : null;
     }
 

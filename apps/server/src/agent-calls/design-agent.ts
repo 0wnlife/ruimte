@@ -1,7 +1,7 @@
-import { readdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { ToolRefusal } from '@adecore/agents/context';
 import { DESIGN_FOLDERS, designFolderOf, freeDesignFolder, type ProjectView } from '@ruimte/contracts';
+import { ownNamesIn } from '../projects/own-files.ts';
 
 /* What of an `agent_start` call decides whether `design` may come along. */
 interface DesignStart {
@@ -55,22 +55,9 @@ export function refuseDesignStart(start: DesignStart): void {
     }
 }
 
-/* The folders of designs on disk on both sides, which a removed design leaves behind; none for a side that is not there. */
+/* The names taken on disk in the folders of designs of both sides, which a removed design leaves behind; none for a side that is not there. */
 async function designFoldersOnDisk(projectFolder: string): Promise<string[]> {
-    const sides = await Promise.all(
-        DESIGN_FOLDERS.map((side) =>
-            readdir(join(projectFolder, side), { withFileTypes: true }).then(
-                (entries) => entries.filter((entry) => entry.isDirectory()).map((entry) => entry.name),
-                (e: NodeJS.ErrnoException) => {
-                    if (e.code === 'ENOENT') {
-                        return [];
-                    }
-
-                    throw e;
-                }
-            )
-        )
-    );
+    const sides = await Promise.all(DESIGN_FOLDERS.map((side) => ownNamesIn(join(projectFolder, side))));
 
     return sides.flat();
 }
