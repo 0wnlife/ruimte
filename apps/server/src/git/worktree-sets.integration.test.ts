@@ -136,6 +136,22 @@ test('a person gets no set on a branch one repository already has, which would m
     await gitIn(join(plain, 'web'), ['branch', '-D', 'old']);
 });
 
+test('a worktree of a bare repository in the folder joins a set, and a branch it has is taken', async () => {
+    const folder = join(root, 'bare-in-folder');
+    const bare = join(root, 'bare.git');
+    await initRepo(join(folder, 'web'), { 'web.md': 'web\n' });
+    await gitIn(root, ['clone', '--quiet', '--bare', join(plain, 'api'), bare]);
+    await gitIn(bare, ['worktree', 'add', '--quiet', join(folder, 'api')]);
+    await gitIn(bare, ['branch', 'old']);
+
+    const { set } = await sets.addOrOpen(folder, { branch: 'new' }, { madeBy: 'client' });
+    expect(set.members.map((member) => member.label).sort()).toEqual(['api', 'web']);
+    expect(await readFile(join(set.path, 'api', 'api.md'), 'utf8')).toBe('api\n');
+
+    await expect(sets.addOrOpen(folder, { branch: 'old' }, { madeBy: 'client' })).rejects.toMatchObject({ code: 'branch-exists' });
+    expect((await host.addSet(folder, { fresh: 'old' }, 'project-1')).branch).not.toBe('old');
+});
+
 test('two windows that ask for the same branch at once get the one set', async () => {
     const ask = () => sets.addOrOpen(plain, { branch: 'twice' }, { madeBy: 'client' });
     const [first, second] = await Promise.all([ask(), ask()]);
