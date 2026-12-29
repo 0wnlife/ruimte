@@ -22,6 +22,18 @@ export const PROCESS_STAT = [
 ];
 
 /*
+ * The login shell of the user inside: what `SHELL` names, else the user's own, else `/bin/sh`. An exec may hand on the
+ * `SHELL` of the machine, and an image may name a shell it does not hold, so each counts only when it is there. `SHELL`
+ * follows, since programs inside start the shell it names.
+ */
+const LOGIN_SHELL = [
+    'ruimte_shell=${SHELL-}',
+    '[ -x "$ruimte_shell" ] || ruimte_shell=$(getent passwd "$(id -un)" 2>/dev/null | cut -d: -f7)',
+    '[ -x "$ruimte_shell" ] || ruimte_shell=/bin/sh',
+    '[ -z "${SHELL-}" ] || SHELL=$ruimte_shell'
+];
+
+/*
  * What every process Ruimte starts in an environment runs first, as `sh -c BOOT_SCRIPT ruimte <env> <pidfile> <cwd> [argv...]`.
  * It notes the process, so a stop can reach it from outside the exec, takes the variables in without putting a value on a
  * command line, enters the folder and becomes the process. Without argv it becomes the login shell of the user inside.
@@ -44,8 +56,7 @@ export const BOOT_SCRIPT = [
     '    [ "$(ps -o pgid= -p "$$" 2>/dev/null | tr -d " ")" = "$$" ] && ruimte_leads=group',
     'fi',
     'printf "%s %s %s\\n" "$$" "$ruimte_leads" "$ruimte_start" > "$pidfile"',
-    'ruimte_shell=${SHELL:-$(getent passwd "$(id -un)" 2>/dev/null | cut -d: -f7)}',
-    'ruimte_shell=${ruimte_shell:-/bin/sh}',
+    ...LOGIN_SHELL,
     'case $mode in',
     '    stdin) IFS= read -r ruimte_env && ruimte_env=$(printf %s "$ruimte_env" | base64 -d) ;;',
     '    file:*) ruimte_env=$(cat "${mode#file:}"); rm -f "${mode#file:}" ;;',
@@ -181,8 +192,7 @@ export const PREPARE_SCRIPT = [
     'command -v curl >/dev/null 2>&1 || missing="$missing curl"',
     'printf "%s\\n" "$missing"',
     'shift',
-    'ruimte_shell=${SHELL:-$(getent passwd "$(id -un)" 2>/dev/null | cut -d: -f7)}',
-    'ruimte_shell=${ruimte_shell:-/bin/sh}',
+    ...LOGIN_SHELL,
     // A login shell may print a banner, so the PATH comes on a line of its own that is looked for. The pattern opens
     // with `(`: bash 3.2, macOS's `sh`, ends a command substitution at a bare `pattern)` and fails the whole script.
     'login_path=$("$ruimte_shell" -l -c \'printf "\\nruimte-path=%s\\n" "$PATH"\' </dev/null 2>/dev/null | while IFS= read -r line; do case $line in (ruimte-path=*) printf %s "${line#ruimte-path=}" ;; esac; done)',

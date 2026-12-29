@@ -113,3 +113,28 @@ test.skipIf(process.platform === 'win32')('settings that changed since they were
     expect(await readFile(path, 'utf8')).toBe('{"a":2}\n');
     expect(await readdir(home)).toEqual(['settings.json']);
 });
+
+test.skipIf(process.platform === 'win32')("a shell that is not there gives way to the user's own, and that to sh", async () => {
+    const bin = join(folder, 'accounts');
+    await mkdir(bin);
+    // A program in place of the user's shell, which says what it was started as.
+    await writeFile(join(bin, 'own-shell'), '#!/bin/sh\nprintf "own|%s|%s" "$1" "$SHELL"\n', { mode: 0o755 });
+
+    const startedWith = async (own: string, run: Parameters<typeof bootArgs>[3]): Promise<string> => {
+        await writeFile(join(bin, 'getent'), `#!/bin/sh\necho "me:x:1:1::/home/me:${own}"\n`, { mode: 0o755 });
+        const envFile = join(folder, 'shell.env');
+        await writeFile(envFile, exportScript({}));
+        const child = Bun.spawn(bootArgs({ file: envFile }, join(folder, 'shell.pid'), folder, run), {
+            stdin: new Blob(['printf "sh|%s" "$SHELL"\n']),
+            stdout: 'pipe',
+            stderr: 'ignore',
+            env: { PATH: `${bin}:${process.env.PATH ?? '/usr/bin:/bin'}`, HOME: folder, SHELL: '/not/here/zsh' }
+        });
+
+        return await new Response(child.stdout).text();
+    };
+
+    expect(await startedWith(join(bin, 'own-shell'), { kind: 'shell' })).toBe(`own|-l|${join(bin, 'own-shell')}`);
+    expect(await startedWith('/not/here/fish', { kind: 'shell' })).toBe('sh|/bin/sh');
+    expect(await startedWith('/not/here/fish', { kind: 'shell-command', command: 'printf "ran|%s" "$SHELL"' })).toContain('ran|/bin/sh');
+});
