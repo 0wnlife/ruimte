@@ -1,15 +1,14 @@
 import { join, resolve } from 'node:path';
 import { isWithin } from '@adecore/utils/path';
 import { PROJECT_DIR, type GitReposResult } from '@ruimte/contracts';
-import { gitCacheKey, gitInside, gitPaths } from './executor.ts';
+import { gitCacheKey, gitPaths } from './executor.ts';
 import { listRepos } from './repos.ts';
 
 // Covers the burst of commit links a chat resolves at once; past it a checkout no watcher saw shows up anyway.
 export const REPO_CACHE_TTL_MS = 10_000;
 
 interface Remembered {
-    // The folder on this machine, null for one inside an environment, which no watch here tells of.
-    watched: string | null;
+    folder: string;
     at: number;
     result: Promise<GitReposResult>;
     // Null while listing. A watch burst can touch thousands of paths, so index the checkouts once.
@@ -53,7 +52,7 @@ export class RepoListCache {
             return cached.result;
         }
 
-        const entry: Remembered = { watched: gitInside() ? null : path, at: now, result: this.list(path), naming: null };
+        const entry: Remembered = { folder: path, at: now, result: this.list(path), naming: null };
         this.folders.set(key, entry);
         entry.result.then(
             (result) => {
@@ -73,7 +72,7 @@ export class RepoListCache {
      * Drops the folders a change in these directories may give other repositories: a change in the
      * folder or above it, or in a checkout's own folder. One deeper in a checkout waits out the time
      * limit, or every save would empty the cache. A list still being made goes on any change inside.
-     * So does one of a folder inside an environment, always. Without `changed`, everything goes.
+     * Without `changed`, everything goes.
      */
     forget(changed?: readonly string[]): void {
         if (changed === undefined) {
@@ -89,9 +88,9 @@ export class RepoListCache {
         const paths = changed.map((path) => resolve(path));
 
         for (const [key, entry] of this.folders) {
-            const { watched, naming } = entry;
+            const { folder, naming } = entry;
 
-            if (watched !== null && paths.some((path) => isWithin(path, watched) || (naming === null ? isWithin(watched, path) : naming.has(path)))) {
+            if (paths.some((path) => isWithin(path, folder) || (naming === null ? isWithin(folder, path) : naming.has(path)))) {
                 this.folders.delete(key);
             }
         }
