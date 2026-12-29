@@ -61,6 +61,8 @@ import type {
 import { bestEffort } from '../best-effort.ts';
 import { ClientSinks } from '../client-sinks.ts';
 import type { FileDownload } from '../disk/download.ts';
+import { isUnanswered } from '../disk/fs-error.ts';
+import { readInsideOnly } from '../disk/inside-path.ts';
 import { ifInside } from '../disk/machine-start.ts';
 import type { PlaceKey } from '../disk/place-key.ts';
 import { errorText } from '../error-text.ts';
@@ -1269,10 +1271,17 @@ export class LanguageHost {
         if (resolved === null) {
             throw new LanguageError(LANGUAGE_ERROR_CODES.badPath, `${storedPath} cannot be resolved`);
         }
-        const absolutePath = resolve(resolved);
+        const absolutePath = project.files.named(resolve(resolved));
+        // Its text comes from the editor and no server runs now, so a file inside waits for the environment instead of being refused.
+        if (readInsideOnly(absolutePath) !== null && project.files.notReady() !== null) {
+            return absolutePath;
+        }
         try {
             await this.options.machineHome.refuse(absolutePath);
         } catch (error) {
+            if (isUnanswered(error)) {
+                throw new LanguageError(LANGUAGE_ERROR_CODES.unavailable, errorText(error));
+            }
             if (error instanceof CodedError) {
                 throw new LanguageError(LANGUAGE_ERROR_CODES.badPath, error.message);
             }
@@ -1284,7 +1293,9 @@ export class LanguageHost {
     private findDocument(target: LanguageDocumentTargetPayload): { project: ProjectLanguage; document: SharedDocument } | null {
         const project = this.projects.get(target.projectId);
         const resolved = project ? resolveStoredPath(project.folder, target.path) : null;
-        const document = project && resolved !== null ? project.documents.get(resolve(resolved)) : undefined;
+        const path = resolved === null ? null : resolve(resolved);
+        // One opened while its environment was not ready is kept under the path it was named by.
+        const document = project && path !== null ? (project.documents.get(project.files.named(path)) ?? project.documents.get(path)) : undefined;
         return project && document ? { project, document } : null;
     }
 
@@ -1579,9 +1590,41 @@ export class LanguageHost {
         return { projectId, folder, inside, files: new LinkedFiles(this.inside, projectId, inside, this.options) };
     }
 
-    /* A text file of a project as an agent's call reads it, where the project lives; null for a project this machine does not know. */
+    /*
+     * A text file of a project as an agent's call reads it, where the project lives; null for a project this machine does not
+     * know. The path may come from a server, and one inside can name anything, also through a link it made in a folder of this
+     * machine. So of a project that runs there only a file its environment shows is read, and none of the machine's own state.
+     */
     async readProjectText(projectId: string, path: string): Promise<string | null> {
-        return (await this.placeOf(projectId)?.files.read(path)) ?? null;
+        const place = this.placeOf(projectId);
+
+        if (place === null || (place.inside !== null && !(await this.isOpenInside(place, path)))) {
+            return null;
+        }
+
+        return await place.files.read(path);
+    }
+
+    private async isOpenInside({ files, folder }: InsidePlace, path: string): Promise<boolean> {
+        // Not being able to ask is no answer about the file.
+        const fs = files.fs();
+
+        try {
+            await this.options.machineHome.refuse(path);
+            const [real, own] = await Promise.all([files.real(path), files.real(folder)]);
+
+            if (!isWithin(own, real)) {
+                fs.toProgram(real);
+            }
+
+            return true;
+        } catch (error) {
+            if (isUnanswered(error)) {
+                throw new LanguageError(LANGUAGE_ERROR_CODES.unavailable, errorText(error));
+            }
+
+            return false;
+        }
     }
 
     /* A client or an agent's call lets go of a document and the last one closes it. The server stays, so switching between files never starts it again. */

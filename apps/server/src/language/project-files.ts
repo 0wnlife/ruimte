@@ -4,7 +4,7 @@ import { SYSTEM_WATCH, type WatchSeams } from '@adecore/agents';
 import { fileExists } from '@adecore/utils/fs';
 import { LANGUAGE_ERROR_CODES } from '@ruimte/contracts';
 import { bestEffort } from '../best-effort.ts';
-import { orUnseen, ProjectFsError } from '../disk/fs-error.ts';
+import { orAbsent, orUnseen, ProjectFsError } from '../disk/fs-error.ts';
 import { directoryWatcherOf } from '../disk/fs-watcher.ts';
 import { readInsideOnly } from '../disk/inside-path.ts';
 import { isDirectory } from '../disk/is-directory.ts';
@@ -49,6 +49,8 @@ export interface ProjectFiles {
     startRefusal(folder: string, program: string): Promise<string | null>;
     /* A path as the project's servers name it; throws for one their environment does not show. */
     toProgram(path: string): string;
+    /* The one way a path goes by here, which it may be named otherwise than. */
+    named(path: string): string;
     /* Whether the servers can see a file. */
     shows(path: string): boolean;
     /* The worktrees of agents of the repository a folder is in; null outside one, and a rejection when they cannot be read. */
@@ -112,6 +114,10 @@ export class MachineFiles implements ProjectFiles {
         return path;
     }
 
+    named(path: string): string {
+        return path;
+    }
+
     // A path that exists only inside an environment is no file of a project that runs here.
     shows(path: string): boolean {
         return readInsideOnly(path) === null;
@@ -139,6 +145,8 @@ export class LinkedFiles extends MachineFiles {
     private readonly inside: LanguageInside;
     private readonly projectId: string;
     private readonly home: InsideHome;
+    /* The names each watched folder inside had when it was last asked, which tells what went while nobody could hear of it. */
+    private readonly seen = new Map<string, Set<string>>();
 
     constructor(inside: LanguageInside, projectId: string, home: InsideHome, options: MachineFilesOptions) {
         super(options);
@@ -231,6 +239,21 @@ export class LinkedFiles extends MachineFiles {
         return this.fs().toProgram(path);
     }
 
+    /* A folder of the machine that is shown inside goes by its name here. A path that cannot be asked about stays as it is. */
+    override named(path: string): string {
+        if (readInsideOnly(path) === null) {
+            return path;
+        }
+
+        try {
+            const fs = this.fs();
+
+            return fs.fromProgram(fs.toProgram(path));
+        } catch {
+            return path;
+        }
+    }
+
     /* While the environment is not ready nothing says what it shows, and every document is judged again once it is. */
     override shows(path: string): boolean {
         try {
@@ -259,11 +282,73 @@ export class LinkedFiles extends MachineFiles {
         return {
             ...here,
             apart: (directory) => readInsideOnly(directory) !== null,
-            stat: async (path) => (readInsideOnly(path) === null ? await stat(path) : await kindIn(this.fs(), path)),
+            stat: async (path) => (readInsideOnly(path) === null ? await stat(path) : await this.look(path)),
             seams: {
                 schedule: seams.schedule,
                 watch: (directory, options, listener) =>
-                    readInsideOnly(directory) === null ? seams.watch(directory, options, listener) : watchInside(this.fs(), directory, listener)
+                    readInsideOnly(directory) === null ? seams.watch(directory, options, listener) : this.watchInside(directory, listener)
+            }
+        };
+    }
+
+    /* What stands at a path of a watched folder inside, noted for the next time its names are compared. */
+    private async look(path: string): Promise<'file' | 'directory' | null> {
+        const kind = await kindIn(this.fs(), path);
+        const names = this.seen.get(dirname(path));
+
+        if (kind === null) {
+            names?.delete(basename(path));
+        } else {
+            names?.add(basename(path));
+        }
+
+        return kind;
+    }
+
+    /*
+     * One directory inside, watched in the shape the machine's watch has. Where nobody saw what changed, in a burst too large
+     * to name its files or before a watch that ended was opened again, every name it has or had counts as one that changed.
+     */
+    private watchInside(directory: string, listener: Parameters<WatchSeams['watch']>[2]): ReturnType<WatchSeams['watch']> {
+        const fs = this.fs();
+        let open = true;
+        const compare = async (tell: boolean): Promise<void> => {
+            // A listing that fails says nothing of what went, so the names stay for the next one.
+            const names = new Set(((await orAbsent(fs.names(directory))) ?? []).map(({ name }) => name));
+
+            if (!open) {
+                return;
+            }
+
+            const before = this.seen.get(directory) ?? new Set();
+
+            this.seen.set(directory, names);
+            for (const name of tell ? new Set([...before, ...names]) : []) {
+                listener(before.has(name) ? 'change' : 'rename', name);
+            }
+        };
+        const watcher = directoryWatcherOf(fs, directory, { recursive: false }, (burst) => {
+            if (burst.kind === 'overflow') {
+                void bestEffort('name the files of a folder inside that changed all at once', compare(true));
+
+                return;
+            }
+            for (const { path, kind } of burst.changes) {
+                listener(kind === 'changed' ? 'change' : 'rename', relative(directory, path));
+            }
+        });
+        const again = this.seen.has(directory);
+
+        if (!again) {
+            this.seen.set(directory, new Set());
+        }
+        void bestEffort('name the files of a folder inside that is watched', compare(again));
+
+        return {
+            on: (event, fail) => watcher.on(event, fail),
+            close: () => {
+                open = false;
+                watcher.close();
             }
         };
     }
@@ -274,21 +359,4 @@ async function kindIn(fs: ProjectFs, path: string): Promise<'file' | 'directory'
     const stat = await orUnseen(fs.stat(path));
 
     return stat === null ? null : stat.kind === 'directory' ? 'directory' : 'file';
-}
-
-/* One directory inside, watched in the shape the machine's watch has. A burst too large to name its files counts as a change of each that is there. */
-function watchInside(fs: ProjectFs, directory: string, listener: Parameters<WatchSeams['watch']>[2]): ReturnType<WatchSeams['watch']> {
-    return directoryWatcherOf(fs, directory, { recursive: false }, (burst) => {
-        if (burst.kind === 'overflow') {
-            void bestEffort(
-                'name the files of a folder inside that changed all at once',
-                fs.names(directory).then((entries) => entries.forEach(({ name }) => listener('change', name)))
-            );
-
-            return;
-        }
-        for (const { path, kind } of burst.changes) {
-            listener(kind === 'changed' ? 'change' : 'rename', relative(directory, path));
-        }
-    });
 }

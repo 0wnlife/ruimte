@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'bun:test';
+import { ProjectFsError, type FsErrorCode } from '../disk/fs-error.ts';
 import { hostFs } from '../disk/host-fs.ts';
 import { projectKey } from '../disk/place-key.ts';
 import type { SpawnResult } from '../disk/project-fs.ts';
@@ -186,6 +187,27 @@ describe('insideExec', () => {
             expect(fs.ran).toHaveLength(2);
             expect(fs.ran[1]!.argv.slice(-3)).toEqual([PLACEMENT.path, 'sql-language-server', '--version']);
         }
+    });
+
+    it('fails the look when the environment goes while a server is asked for its --version', async () => {
+        const sql = catalogPrograms().find(({ server }) => server === 'sql-native')!;
+        const look = async (code: FsErrorCode) => {
+            const fs = new FakeProjectFs({
+                spawn: (argv) => {
+                    if (argv.includes('--version')) {
+                        throw new ProjectFsError(code, 'no answer');
+                    }
+
+                    return printed(placesOf(argv, ['sql-language-server']));
+                }
+            }).seed({ '/workspaces/app/a.sql': '' });
+
+            return [...(await (await insideExec({ ...rig().deps, fsOf: () => fs }, 'p1', '/workspaces/app')).find([sql]))];
+        };
+
+        await expect(look('ended')).rejects.toThrow('no answer');
+        // A program that hangs is another matter: it is not this server.
+        expect(await look('timeout')).toEqual([]);
     });
 
     it('waits for the files inside, which open beside the environment', async () => {
