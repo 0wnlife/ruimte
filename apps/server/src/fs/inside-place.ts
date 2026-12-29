@@ -1,6 +1,7 @@
 import { posix } from 'node:path';
 import { CodedError } from '@adecore/agents';
 import { ProjectFsError } from '../disk/fs-error.ts';
+import { isInside } from '../disk/paths.ts';
 import type { ProjectFs } from '../disk/project-fs.ts';
 import { insideWorktreeRootsOf, LocationNotReady, type InsideLocation, type WorktreeRootOf } from '../environments/location.ts';
 import { errorText } from '../error-text.ts';
@@ -112,10 +113,6 @@ export function insidePlaces(deps: InsidePlacesDeps): InsidePlaces {
 /* Machine places only: a request that names no project inside. */
 export const NO_INSIDE: InsidePlaces = { placeOf: async () => null, heldPlaceOf: async () => null, onMachine: async () => true };
 
-export function withinPosix(root: string, path: string): boolean {
-    return path === root || path.startsWith(root.endsWith('/') ? root : `${root}/`);
-}
-
 /* An absolute POSIX path, resolved, or a refusal. */
 export function insidePath(path: string): string {
     if (path.includes('\0') || !path.startsWith('/')) {
@@ -178,7 +175,7 @@ export async function realInside(fs: ProjectFs, path: string, keepLink: boolean)
 
 /* The root of the place a real path lies in, or a refusal; `named` is how the refusal names it. */
 export function rootIn(roots: readonly string[], real: string, named: string): string {
-    const root = roots.find((candidate) => withinPosix(candidate, real));
+    const root = roots.find((candidate) => isInside(posix, candidate, real));
 
     if (root === undefined) {
         throw new InsideError('outside-project', `${named} is outside the project`);

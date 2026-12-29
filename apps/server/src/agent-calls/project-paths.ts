@@ -4,6 +4,7 @@ import { ToolRefusal } from '@adecore/agents/context';
 import { isWithin } from '@adecore/utils/path';
 import { designNodeChats, isCanvasView, isChatHostView, isDesignView, type ProjectContent } from '@ruimte/contracts';
 import { hostFs } from '../disk/host-fs.ts';
+import { isInside } from '../disk/paths.ts';
 import { readAll, type FsKind, type ProjectFs } from '../disk/project-fs.ts';
 import { realOrNull } from '../disk/real-path.ts';
 import { insideWorktreeRootsOf, type WorktreeRootOf } from '../environments/location.ts';
@@ -50,10 +51,7 @@ function opsOf(fs: ProjectFs): PathOps {
     return {
         resolve: (...parts) => paths.resolve(...parts),
         real: (path) => fs.realpath(path).catch(() => null),
-        within: (root, path) => {
-            const rest = paths.relative(root, path);
-            return rest !== '..' && !rest.startsWith(`..${paths.sep}`) && !paths.isAbsolute(rest);
-        },
+        within: (root, path) => isInside(paths, root, path),
         kind: (path) =>
             fs.stat(path).then(
                 (info) => info.kind,

@@ -51,7 +51,7 @@ import { ClientSinks } from '../client-sinks.ts';
 import { hostFs } from '../disk/host-fs.ts';
 import { INSIDE_TRASH, sweepInsideTrash } from '../disk/inside-trash.ts';
 import type { MachineHome } from '../disk/machine-home.ts';
-import { pathsOf } from '../disk/path-flavor.ts';
+import { pathsOf } from '../disk/paths.ts';
 import type { ProjectFs } from '../disk/project-fs.ts';
 import {
     insideWorktreeRoot,

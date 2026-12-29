@@ -23,7 +23,7 @@ import {
     type ViewSessionNode,
     viewChats
 } from '@ruimte/contracts';
-import { pathsOf } from '../disk/path-flavor.ts';
+import { pathsOf } from '../disk/paths.ts';
 import type { HiddenAgentStore } from './hidden-agents.ts';
 import type { ViewSides } from './project-files.ts';
 import { resolveReference, type Reference } from './references.ts';

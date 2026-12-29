@@ -3,7 +3,7 @@ import { dirname } from 'node:path';
 import { writeAtomic } from '@adecore/utils/fs';
 import { z } from 'zod';
 import { hostFs } from '../disk/host-fs.ts';
-import { pathsOf } from '../disk/path-flavor.ts';
+import { pathsOf } from '../disk/paths.ts';
 import type { ProjectFs } from '../disk/project-fs.ts';
 import { bytesIn, makeFolder, onMachine, removeFile, writeWhole } from './project-disk.ts';
 import { privateDirOf, privatePathOf, viewFilePathOf } from './project-files.ts';

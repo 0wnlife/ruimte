@@ -34,7 +34,7 @@ import {
     mapDesignChats
 } from '@ruimte/contracts';
 import { hostFs } from '../disk/host-fs.ts';
-import { pathsOf, type PathFlavor } from '../disk/path-flavor.ts';
+import { isInside, pathsOf } from '../disk/paths.ts';
 import type { ProjectFs } from '../disk/project-fs.ts';
 import { errorText } from '../error-text.ts';
 import { existsIn, makeFolder, moveFile, removeFile, textIn, writeWhole } from './project-disk.ts';
@@ -702,11 +702,6 @@ function mapViews(views: ProjectView[], map: (cwd: string) => string | undefined
     });
 }
 
-/* Whether a relative path leaves the folder it is relative to, in the flavor of that folder. */
-function climbsOut(paths: PathFlavor, rel: string): boolean {
-    return rel === '..' || rel.startsWith(`..${paths.sep}`) || paths.isAbsolute(rel);
-}
-
 /*
  * Paths inside the project folder are stored relative to it, so a clone on another machine
  * resolves them against its own checkout. Anything outside the folder stays absolute.
@@ -724,7 +719,7 @@ export function toPortable(content: ProjectContent, folder: string): ProjectCont
             if (rel === '') {
                 return '.';
             }
-            return climbsOut(paths, rel) ? cwd : `./${rel.split(paths.sep).join('/')}`;
+            return isInside(paths, folder, cwd) ? `./${rel.split(paths.sep).join('/')}` : cwd;
         })
     };
 }
@@ -740,8 +735,7 @@ export function fromPortable<T extends ProjectContent>(content: T, folder: strin
                 return cwd;
             }
             const resolved = paths.resolve(folder, cwd);
-            const rel = paths.relative(folder, resolved);
-            return climbsOut(paths, rel) ? undefined : resolved;
+            return isInside(paths, folder, resolved) ? resolved : undefined;
         })
     };
 }

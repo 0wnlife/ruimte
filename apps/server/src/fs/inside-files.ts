@@ -24,15 +24,16 @@ import {
     type FsReadResult,
     type FsWriteResult
 } from '@ruimte/contracts';
-import { ProjectFsError } from '../disk/fs-error.ts';
+import { orAbsent } from '../disk/fs-error.ts';
 import { cacheKey } from '../disk/fs-place.ts';
 import { moveToInsideTrash } from '../disk/inside-trash.ts';
 import { languageOf } from '../disk/language-of.ts';
+import { isInside } from '../disk/paths.ts';
 import { readAll, type FsStat, type ProjectFs } from '../disk/project-fs.ts';
 import { looksLikeSvg, sniffMime } from '../disk/sniff.ts';
 import { gitExecutorOn, onGit } from '../git/executor.ts';
 import { ignoredPaths } from '../git/ignore.ts';
-import { insideFailure, insidePath, judgeChange, judgeRead, realRootsOf, rootIn, withinPosix, type InsidePlace } from './inside-place.ts';
+import { insideFailure, insidePath, judgeChange, judgeRead, realRootsOf, rootIn, type InsidePlace } from './inside-place.ts';
 import { indexSource } from './line-index.ts';
 import { ListError } from './list.ts';
 import { looksBinary, ReadError, SERVED_TEXT_MIME, SNIFF_BYTES, UTF8_BOM } from './read.ts';
@@ -203,22 +204,10 @@ interface InsideFile {
     bom: boolean;
 }
 
-/* What is at a path, or null when nothing is; a guest that could not answer is a failure and never "not there". */
-async function orMissing(asked: Promise<FsStat>): Promise<FsStat | null> {
-    try {
-        return await asked;
-    } catch (e) {
-        if (e instanceof ProjectFsError && (e.code === 'not-found' || e.code === 'not-a-directory')) {
-            return null;
-        }
-        throw e;
-    }
-}
-
 /* A file and what its head says it is, as `inspect` on the machine; a link reads as the file it leads to. */
 async function inspectInside(fs: ProjectFs, path: string): Promise<InsideFile> {
-    const entry = await orMissing(fs.lstat(path));
-    const stat = entry?.kind === 'symlink' ? await orMissing(fs.stat(path)) : entry;
+    const entry = await orAbsent(fs.lstat(path));
+    const stat = entry?.kind === 'symlink' ? await orAbsent(fs.stat(path)) : entry;
 
     if (stat === null) {
         throw new ReadError('not-found', entry ? 'That link leads to nothing' : 'That file is not there');
@@ -386,7 +375,7 @@ export async function writeInside(
 
     return guarded(() =>
         saves.run(cacheKey(fs.place, real), async () => {
-            const entry = await orMissing(fs.lstat(real));
+            const entry = await orAbsent(fs.lstat(real));
 
             if (entry === null) {
                 throw new ReadError('not-found', 'That file is not there');
@@ -430,7 +419,7 @@ export async function createInside(place: InsidePlace, payload: FsCreatePayload)
     }
 
     return guarded(async () => {
-        const taken = await orMissing(fs.lstat(real));
+        const taken = await orAbsent(fs.lstat(real));
         const replacing = payload.overwrite === true && payload.kind === 'file' && taken?.kind === 'file';
 
         if (taken !== null && !replacing) {
@@ -487,7 +476,7 @@ export async function renameInside(place: InsidePlace, path: string, to: string,
     if ((await realRootsOf(place)).includes(source.real)) {
         throw new InsideFileError('project-root', 'A project folder is moved outside Ruimte, not from here');
     }
-    if (source.real !== target.real && withinPosix(source.real, target.real)) {
+    if (source.real !== target.real && isInside(posix, source.real, target.real)) {
         throw new InsideFileError('into-itself', `${path} cannot be moved into itself`);
     }
     if (source.real === target.real) {
@@ -498,7 +487,7 @@ export async function renameInside(place: InsidePlace, path: string, to: string,
 
     await guarded(async () => {
         const moving = await fs.lstat(source.real);
-        const taken = await orMissing(fs.lstat(target.real));
+        const taken = await orAbsent(fs.lstat(target.real));
 
         if (taken !== null && (options.overwrite !== true || taken.kind !== 'file' || moving.kind !== 'file')) {
             throw new InsideFileError('exists', `${to} is already there`);

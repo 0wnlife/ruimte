@@ -1,6 +1,6 @@
 import { settled, type Settled, type WatchSeams } from '@adecore/agents';
 import { PRIVATE_DIR, PROJECT_DIR } from '@ruimte/contracts';
-import { pathsOf } from '../disk/path-flavor.ts';
+import { pathsOf } from '../disk/paths.ts';
 import type { ProjectFs } from '../disk/project-fs.ts';
 import { watchSeamsOf } from './project-disk.ts';
 import { projectDirsOf, PROJECT_FILE, WATCH_SETTLE_MS, watchFolderChain, type FolderChain } from './project-files.ts';

@@ -7,7 +7,7 @@ import { ARCHIVE_SKIPPED_MAX, type ArchiveExtractResult, type ArchiveSkipped } f
 import { bestEffort } from '../best-effort.ts';
 import { ARCHIVE_EXTRACT_MAX_BYTES, ArchiveError } from '../disk/archive-limits.ts';
 import { kindOfStats } from '../disk/host-fs.ts';
-import type { PathFlavor } from '../disk/path-flavor.ts';
+import type { PathFlavor } from '../disk/paths.ts';
 import type { FsKind } from '../disk/project-fs.ts';
 import { writeWhole } from '../disk/write-whole.ts';
 import { deepestExisting } from '../fs/create.ts';

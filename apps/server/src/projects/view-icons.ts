@@ -5,7 +5,7 @@ import { ICON_MAX_BYTES, UNKNOWN_KIND, ViewImageSchema, viewImageOf, type Projec
 import { bestEffort } from '../best-effort.ts';
 import { ProjectFsError, type FsErrorCode } from '../disk/fs-error.ts';
 import { hostFs } from '../disk/host-fs.ts';
-import { pathsOf } from '../disk/path-flavor.ts';
+import { pathsOf } from '../disk/paths.ts';
 import type { ProjectFs } from '../disk/project-fs.ts';
 import { namesIn, onMachine, removeFile, writeWhole } from './project-disk.ts';
 import { ProjectError } from './project-error.ts';
