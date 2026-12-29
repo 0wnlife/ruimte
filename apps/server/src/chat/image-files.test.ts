@@ -9,7 +9,7 @@ import { ChatImageFiles } from './image-files.ts';
 const IMAGE = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jWZkAAAAASUVORK5CYII=', 'base64');
 const newHome = tempHomes('ruimte-image-save-');
 
-async function fixture(image = IMAGE, mime = 'image/png', name = 'rabbit.png', inside = false) {
+async function fixture(image = IMAGE, mime = 'image/png', name = 'rabbit.png') {
     const home = await realpath(await newHome());
     const folder = join(home, 'project');
     await mkdir(join(folder, 'assets'), { recursive: true });
@@ -17,7 +17,7 @@ async function fixture(image = IMAGE, mime = 'image/png', name = 'rabbit.png', i
     await writeFile(source, image);
     const machineHome = new MachineHome(join(folder, 'machine-state'));
     const files = new ChatImageFiles({
-        project: async (chatId, clientId) => (chatId === 'chat' && clientId === 'person' ? { folder, name: 'Project', inside } : null),
+        project: async (chatId, clientId) => (chatId === 'chat' && clientId === 'person' ? { kind: 'machine', folder, name: 'Project' } : null),
         attachment: async (chatId, attachmentId) =>
             chatId === 'chat' && attachmentId === 'image' ? { id: 'image', name, mime, size: image.length, path: source } : null,
         refusePath: (path) => machineHome.refuse(path)
@@ -59,13 +59,6 @@ describe('ChatImageFiles', () => {
         await expect(files.save({ ...payload, chatId: 'other' }, 'person')).rejects.toMatchObject({ code: 'outside-project' });
         await expect(files.save(payload, 'other')).rejects.toMatchObject({ code: 'outside-project' });
         await expect(files.save({ ...payload, attachmentId: 'other' }, 'person')).rejects.toMatchObject({ code: 'not-found' });
-    });
-
-    test('a project inside an environment without its file system writes nothing on this disk at its path there', async () => {
-        const { folder, files, payload } = await fixture(IMAGE, 'image/png', 'rabbit.png', true);
-        await expect(files.target(payload, 'person')).rejects.toMatchObject({ code: 'environment-located' });
-        await expect(files.save(payload, 'person')).rejects.toMatchObject({ code: 'environment-located' });
-        expect(await readdir(join(folder, 'assets'))).toEqual([]);
     });
 
     test('never overwrites through Save and only replaces the checked version', async () => {
@@ -145,7 +138,7 @@ async function insideFixture() {
     await fs.mkdir(`${INSIDE}/.ruimte`, { recursive: true });
     const refused: string[] = [];
     const files = new ChatImageFiles({
-        project: async (chatId, clientId) => (chatId === 'chat' && clientId === 'person' ? { folder: INSIDE, name: 'App', inside: true, fs } : null),
+        project: async (chatId, clientId) => (chatId === 'chat' && clientId === 'person' ? { kind: 'environment', folder: INSIDE, name: 'App', fs } : null),
         attachment: async (chatId, attachmentId) =>
             chatId === 'chat' && attachmentId === 'image' ? { id: 'image', name: 'rabbit.png', mime: 'image/png', size: IMAGE.length, path: source } : null,
         refusePath: async (path) => {

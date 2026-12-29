@@ -148,22 +148,24 @@ export function chatDeps(input: AreaInput): ChatDeps {
     };
 }
 
-export function chatImageDeps({ projects, agents, machine, environments }: AreaInput): ChatImageDeps {
+export function chatImageDeps({ projects, agents, machine }: Pick<AreaInput, 'projects' | 'agents' | 'machine'>): ChatImageDeps {
     const store = projects.store;
 
     return {
         images: new ChatImageFiles({
             project: async (chatId, clientId) => {
                 const place = store.index.locate(chatId);
-                if (place === null || !(await store.holdsFolder(clientId, place.folder, { refuseScratch: true }))) {
+                if (place === null || !store.holdsProject(clientId, place.projectId, { refuseScratch: true })) {
                     return null;
                 }
                 const project = (await store.known()).find((entry) => entry.projectId === place.projectId);
                 if (project === undefined) {
                     return null;
                 }
-                const inside = environments.environments.locationOf(place.projectId) !== null;
-                return { folder: place.folder, name: project.name, ...(inside ? { inside } : {}) };
+                const named = { folder: place.folder, name: project.name };
+                return store.locationOf(place.projectId) === null
+                    ? { kind: 'machine', ...named }
+                    : { kind: 'environment', ...named, fs: store.fsOf(place.projectId) };
             },
             attachment: (chatId, attachmentId) => agents.chatManager.findAttachment(chatId, attachmentId),
             refusePath: (path) => machine.machineHome.refuse(path)
@@ -175,10 +177,7 @@ export function chatSearchDeps(input: AreaInput): ChatSearchDeps {
     const { projects, agents, providers, sessionFs } = input;
     const store = projects.store;
     const { chats } = agents;
-    const holds = async (clientId: string, projectId: string): Promise<boolean> => {
-        const folder = store.index.folderOf(projectId);
-        return folder !== null && store.holdsFolder(clientId, folder);
-    };
+    const holds = async (clientId: string, projectId: string): Promise<boolean> => store.holdsProject(clientId, projectId);
 
     return {
         project: projectSearch(input, holds),
@@ -348,7 +347,7 @@ export function designDeps({ projects }: AreaInput): DesignDeps {
         projectOf: async (clientId, projectId) => {
             const folder = (await store.known()).find((project) => project.projectId === projectId)?.folder;
             // The Chats project too: it keeps no designs, but a chat there may start a design agent.
-            if (folder === undefined || !(await store.holdsFolder(clientId, folder))) {
+            if (folder === undefined || !store.holdsProject(clientId, projectId)) {
                 return null;
             }
             const { views, shared } = await store.place(projectId);

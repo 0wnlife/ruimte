@@ -484,7 +484,7 @@ export async function wireAgents({
             projectFolder: folderOf,
             holdsProject: async (chatId, clientId) => {
                 const place = index().locate(chatId);
-                return place !== null && later.projects().store.holdsFolder(clientId, place.folder);
+                return place !== null && later.projects().store.holdsProject(clientId, place.projectId);
             },
             contextSources: (chatId) => context.list(chatId),
             reference: (chatId, id) =>
