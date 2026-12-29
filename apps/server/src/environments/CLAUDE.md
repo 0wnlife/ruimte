@@ -45,28 +45,28 @@ The question reads files and starts nothing. While no project is bound it costs 
 
 A program that already runs when a project is bound was started before anything inside could write there. `Environments.onInsideGrew` says that a project was bound or an environment shows a folder more, for whoever keeps a program that goes on reading the folder; the language servers stop on it.
 
-| What                                                                                                  | In such a folder                                                                                                                                                         |
-| ----------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| Git panel, every git action, diff, log, blame, stash, conflicts, repositories, status                 | refused, `runs-inside` with the reason                                                                                                                                   |
-| `gh`: pull requests, checks, issues, and an agent's code host tools                                   | refused with the reason; the tools are not offered                                                                                                                       |
-| Worktrees: list, add, merge, remove, sets, an agent started with `worktree`                           | refused with the reason                                                                                                                                                  |
-| Status watcher                                                                                        | a watch does not start; one that ran when the project was bound tells its panels once and stops                                                                          |
-| Checkpoints of a chat                                                                                 | none is taken, so the changes of a turn are what its CLI reports and no turn is put back                                                                                 |
-| Pull requests of several repositories, and the ignored files a worktree takes over                    | the refused repository is left out while another one answers; the reason when none does                                                                                  |
-| Commit search, and a commit an agent links to                                                         | the search says the reason for that repository; the link is refused with it                                                                                              |
-| File search by name and `ls-files`                                                                    | refused with the reason                                                                                                                                                  |
-| Text search                                                                                           | works with `ripgrep`; without it the files are listed through git, so it is refused with the reason                                                                      |
-| Who wrote which lines                                                                                 | goes on; nothing is compared with a commit, so lines already committed stay marked                                                                                       |
-| Files panel                                                                                           | lists the folder, with no file marked as ignored                                                                                                                         |
-| Opening a project                                                                                     | works; whether a file is tracked reads as no                                                                                                                             |
-| Matching a checkout with one on another machine (`git.identity`)                                      | that path misses as `timed-out`, the others answer                                                                                                                       |
-| Fork of a chat                                                                                        | works in the same folder; a worktree or the files of a turn are not offered, and asking for one is refused                                                               |
-| Move of a chat or its work to another machine                                                         | the part that needs git is refused with the reason                                                                                                                       |
-| Language servers                                                                                      | do not start, and show the reason as their failure; one that ran when the project was bound, or when its environment came to show the folder, is stopped with the reason |
-| Command of a routine                                                                                  | every run asks, and fails with the reason; one under way when the project was bound runs to its end                                                                      |
-| Launch before or after an agent in a worktree                                                         | refused, since the worktree needs git                                                                                                                                    |
-| One-shot CLIs: commit message, conflict help, titles, an extension's `agents.run` and `agents.stream` | start in the empty folder `$RUIMTE_HOME/oneshot`                                                                                                                         |
-| MCP tools of an agent inside                                                                          | work; the project's worktrees are not among the folders they reach                                                                                                       |
+| What | In such a folder |
+| --- | --- |
+| Git panel, every git action, diff, log, blame, stash, conflicts, repositories, status | refused, `runs-inside` with the reason |
+| `gh`: pull requests, checks, issues, and an agent's code host tools | refused with the reason; the tools are not offered |
+| Worktrees: list, add, merge, remove, sets, an agent started with `worktree` | refused with the reason |
+| Status watcher | a watch does not start; one that ran when the project was bound tells its panels once and stops |
+| Checkpoints of a chat | none is taken, so the changes of a turn are what its CLI reports and no turn is put back |
+| Pull requests of several repositories, and the ignored files a worktree takes over | the refused repository is left out while another one answers; the reason when none does |
+| Commit search, and a commit an agent links to | the search says the reason for that repository; the link is refused with it |
+| File search by name and `ls-files` | refused with the reason |
+| Text search | works with `ripgrep`; without it the files are listed through git, so it is refused with the reason |
+| Who wrote which lines | goes on; nothing is compared with a commit, so lines already committed stay marked |
+| Files panel | lists the folder, with no file marked as ignored |
+| Opening a project | works; whether a file is tracked reads as no |
+| Matching a checkout with one on another machine (`git.identity`) | that path misses as `timed-out`, the others answer |
+| Fork of a chat | works in the same folder; a worktree or the files of a turn are not offered, and asking for one is refused |
+| Move of a chat or its work to another machine | the part that needs git is refused with the reason |
+| Language servers | do not start, and show the reason as their failure; one that ran when the project was bound, or when its environment came to show the folder, is stopped with the reason |
+| Command of a routine | every run asks, and fails with the reason; one under way when the project was bound runs to its end |
+| Launch before or after an agent in a worktree | refused, since the worktree needs git |
+| One-shot CLIs: commit message, conflict help, titles, an extension's `agents.run` and `agents.stream` | start in the empty folder `$RUIMTE_HOME/oneshot` |
+| MCP tools of an agent inside | work; the project's worktrees are not among the folders they reach |
 
 Not refused, on purpose: terminals, chats and launches start where their own project runs, so those of an unbound project on the same folder start on the machine. Editor assist and `ripgrep` run nothing from the folder. The `server/` of an extension linked for development is code a person chose to run here.
 
