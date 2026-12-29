@@ -18,15 +18,28 @@ export const WORKTREE_PROBE_SCRIPT =
     'p="$r"; while [ ! -e "$p" ]; do p=$(dirname -- "$p"); done; ' +
     'if [ -d "$p" ] && [ -w "$p" ]; then echo writable; else echo refused; fi; done';
 
-/* Reads a path a line and prints the number of each that holds a checkout, a `.git` that leads nowhere included. */
-const STANDING_SCRIPT = 'n=0; while IFS= read -r p; do n=$((n+1)); if [ -e "$p/.git" ] || [ -L "$p/.git" ]; then echo "$n"; fi; done; exit 0';
+/* Whether a checkout stands at a path inside; `unknown` when the user processes run as may not look there. */
+export type StandingInside = 'stands' | 'gone' | 'unknown';
 
-/* Which of these paths inside, which git printed a line each, hold a checkout there now. */
-export async function standingWorktrees(runner: Pick<InsideRunner, 'run'>, exec: InsideExec, paths: readonly string[]): Promise<string[]> {
+/*
+ * Reads a path a line and prints a `StandingInside` for each. A `.git` that leads nowhere still stands. Without one it is
+ * `gone` only when the nearest folder that is there on the way up may be entered, since a closed one hides what is in it.
+ */
+const STANDING_SCRIPT =
+    'while IFS= read -r p; do if [ -e "$p/.git" ] || [ -L "$p/.git" ]; then echo stands; continue; fi; ' +
+    'while [ ! -e "$p" ] && [ ! -L "$p" ]; do p=$(dirname -- "$p"); done; ' +
+    'if [ -d "$p" ] && [ ! -x "$p" ]; then echo unknown; elif [ -e "$p" ]; then echo gone; else echo unknown; fi; done; exit 0';
+
+/* What stands at each of these paths inside, which git printed a line each. */
+export async function standingWorktrees(
+    runner: Pick<InsideRunner, 'run'>,
+    exec: InsideExec,
+    paths: readonly string[]
+): Promise<ReadonlyMap<string, StandingInside>> {
     const printed = await runner.run(exec, ['sh', '-c', STANDING_SCRIPT, 'ruimte-standing'], paths.map((path) => `${path}\n`).join(''));
-    const numbers = new Set(printed.split('\n').map(Number));
+    const answers = printed.split('\n').map((line) => line.trim());
 
-    return paths.filter((_, index) => numbers.has(index + 1));
+    return new Map(paths.map((path, index) => [path, answers[index] === 'stands' || answers[index] === 'gone' ? answers[index] : 'unknown']));
 }
 
 /* Where the worktrees of a folder inside go when nothing speaks against it: beside the folder, never in it. */

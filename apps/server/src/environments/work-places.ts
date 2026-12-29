@@ -39,11 +39,18 @@ export interface WorkHost {
     /* The way to the folders of a bound project inside, once its environment is ready. */
     files(projectId: string): BoundFiles | undefined;
     notReady(projectId: string): string;
-    /* Remembers which worktrees of a repository exist only inside, for whoever is about to rebuild or remove the environment. `more` says that these are not all. */
-    keepWorktrees(projectId: string, repository: string, worktrees: readonly string[], more: boolean): void;
+    /*
+     * Remembers which worktrees of a repository exist only inside, for whoever is about to rebuild or remove the environment,
+     * and forgets those that are not among them any more and are gone there. `more` says that these are not all. Answers the new ones.
+     */
+    keepWorktrees(projectId: string, repository: string, worktrees: readonly string[], more: boolean): Promise<readonly string[]>;
+    /* Which of these paths hold no checkout in the environment of a project, as far as it can tell. */
+    goneInside(projectId: string, paths: readonly string[]): Promise<readonly string[]>;
+    /* The worktrees a rebuild or removal took since the daemon started. */
+    taken(): readonly RememberedWorktrees[];
     environmentOf(projectId: string): string | null;
     titleOf(environment: string): string;
-    /* The worktrees that exist only inside, of every project in every environment, until a rebuild or a removal takes them. */
+    /* The worktrees that exist only inside, of every project in every environment, until they are gone. */
     remembered(): readonly RememberedWorktrees[];
     /* Settles once nothing about the environment of the project is being asked or prepared. */
     settled(projectId: string): Promise<unknown>;
@@ -165,18 +172,45 @@ export class WorkPlaces {
         return this.host.files(projectId)?.worktreeFolders ?? [];
     }
 
-    /* Takes in the worktrees git lists for a repository of a project: the files of those that exist only inside can be reached from here on. */
-    async listedWorktrees(key: PlaceKey, repository: string, worktrees: readonly string[]): Promise<void> {
+    /* Takes in the worktrees git lists for a repository of a project: the files of those that exist only inside can be reached from here on. Answers those seen for the first time. */
+    async listedWorktrees(key: PlaceKey, repository: string, worktrees: readonly string[]): Promise<readonly string[]> {
         const projectId = projectOfKey(key);
 
-        if (projectId !== null) {
-            const inside = worktrees.filter((path) => readInsideOnly(path) !== null);
-            // A program inside says what git lists, so how much of it is kept and opened is decided here.
-            const kept = inside.filter((path) => path.length <= MAX_ENVIRONMENT_PATH).slice(0, MAX_WORKTREES_INSIDE);
-
-            this.host.keepWorktrees(projectId, repository, kept, kept.length < inside.length);
-            await this.host.files(projectId)?.openWorktrees(kept);
+        if (projectId === null) {
+            return [];
         }
+
+        const inside = worktrees.filter((path) => readInsideOnly(path) !== null);
+        // A program inside says what git lists, so how much of it is kept and opened is decided here.
+        const kept = inside.filter((path) => path.length <= MAX_ENVIRONMENT_PATH).slice(0, MAX_WORKTREES_INSIDE);
+
+        const [fresh] = await Promise.all([
+            this.host.keepWorktrees(projectId, repository, kept, kept.length < inside.length),
+            this.host.files(projectId)?.openWorktrees(kept)
+        ]);
+
+        return fresh;
+    }
+
+    /* Which of these paths hold no checkout in the environment of a project; one past the limit, or that cannot be told, is not among them. */
+    async goneWorktrees(key: PlaceKey, paths: readonly string[]): Promise<readonly string[]> {
+        const projectId = projectOfKey(key);
+        const inside = paths.filter((path) => readInsideOnly(path) !== null).slice(0, MAX_WORKTREES_INSIDE);
+
+        return projectId === null || inside.length === 0 ? [] : await this.host.goneInside(projectId, inside);
+    }
+
+    /* Whether a rebuild or removal took the worktree of a repository at a path inside, with none seen there in any environment since. */
+    async wasTaken(repository: string, inside: string): Promise<boolean> {
+        const taken = this.host.taken().filter(({ paths }) => paths.some((path) => readInsideOnly(path)?.path === inside));
+
+        if (taken.length === 0 || (await this.worktreeElsewhere(repository, inside, null)) !== null) {
+            return false;
+        }
+
+        const [real, ...others] = await Promise.all([repository, ...taken.map((each) => each.repository)].map(realOrSelf));
+
+        return others.includes(real);
     }
 
     /*

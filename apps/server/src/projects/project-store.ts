@@ -3,7 +3,6 @@ import { mkdir, readFile, rm, rmdir } from 'node:fs/promises';
 import { basename, dirname, join } from 'node:path';
 import { SYSTEM_WATCH, type DirectoryWatcher, type WatchSeams } from '@adecore/agents';
 import { KeyedSerializer, Serializer } from '@adecore/utils/async';
-import { isNotFound } from '@adecore/utils/errors';
 import { fileExists, writeAtomic } from '@adecore/utils/fs';
 import { revisionConflictMessage } from '@ruimte/actions';
 import {
@@ -57,6 +56,7 @@ import { folderToOpen } from './folder-to-open.ts';
 import type { HiddenAgentStore } from './hidden-agents.ts';
 import { splitLegacy, type LoadedFiles, type TrackedProbe } from './legacy-split.ts';
 import type { ProjectOverlays } from './overlays.ts';
+import { readOwnText, refuseLinkOut, removeOwnFile, removeOwnFolder } from './own-files.ts';
 import { withHiddenCanvases, type PeerLinks } from './peer-links.ts';
 import { ProjectError } from './project-error.ts';
 import {
@@ -1176,14 +1176,9 @@ export class ProjectStore {
         const entry = await this.registry.entry(projectId);
         const path = this.documentPath(entry);
         await this.recover(entry);
-        let text: string;
-        try {
-            text = await readFile(path, 'utf8');
-        } catch (e) {
-            if (isNotFound(e)) {
-                throw new ProjectError('project-missing', `The project file of ${entry.name} is missing from ${path}`);
-            }
-            throw e;
+        const text = await readOwnText(path);
+        if (text === null) {
+            throw new ProjectError('project-missing', `The project file of ${entry.name} is missing from ${path}`);
         }
         const parsed = parseSharedOrRefuse(text);
         if (parsed.kind !== 'ok') {
@@ -1565,6 +1560,10 @@ export class ProjectStore {
 
     private async deleteUnlocked(projectId: string, removeFiles: boolean): Promise<void> {
         const entry = await this.registry.entry(projectId);
+        if (removeFiles) {
+            // Refused before anything is forgotten, or its files would stay with nobody left to remove them.
+            await refuseLinkOut(this.documentPath(entry));
+        }
         // First, since a list that could not be written leaves the project whole for another try.
         await this.registry.update((entries) => entries.filter((candidate) => candidate.projectId !== projectId));
         this.release(projectId);
@@ -1585,10 +1584,10 @@ export class ProjectStore {
         // Only Ruimte's own files go; the rest of the folder is the person's project.
         const path = this.documentPath(entry);
         for (const dir of [drawingsDirOf(path), diagramsDirOf(path), viewIconsDirOf(path, 'shared'), privateDirOf(path)]) {
-            await rm(dir, { recursive: true, force: true });
+            await removeOwnFolder(dir);
         }
-        await rm(gitignorePathOf(path), { force: true });
-        await rm(path, { force: true });
+        await removeOwnFile(gitignorePathOf(path));
+        await removeOwnFile(path);
         // An icon or a file a person put in `.ruimte` keeps it, and `rmdir` says so by failing.
         await bestEffort('rmdir', rmdir(dirname(path)));
     }
@@ -1604,12 +1603,12 @@ export class ProjectStore {
         const entries = await this.registry.load();
         await Promise.all(
             entries.map(async (entry) => {
-                let text: string;
-                try {
-                    text = await readFile(this.documentPath(entry), 'utf8');
-                } catch {
+                const text = await readOwnText(this.documentPath(entry)).catch(() => null);
+
+                if (text === null) {
                     return;
                 }
+
                 const parsed = parseSharedFile(text);
 
                 if (parsed.kind !== 'ok' || this.index.has(entry.projectId)) {
@@ -1740,17 +1739,9 @@ export class ProjectStore {
             this.summaries.invalidate(state.entry.folder);
             this.publish(state.entry);
         }
-        let text: string;
-        try {
-            text = await readFile(path, 'utf8');
-        } catch (e) {
-            // A checkout can take the file away for a moment; the event that follows its return reads it.
-            if (isNotFound(e)) {
-                return;
-            }
-            throw e;
-        }
-        if (text === state.lastText) {
+        const text = await readOwnText(path);
+        // A checkout can take the file away for a moment; the event that follows its return reads it.
+        if (text === null || text === state.lastText) {
             return;
         }
         const parsed = parseSharedFile(text);
@@ -1775,17 +1766,9 @@ export class ProjectStore {
         if (await this.recover(state.entry)) {
             throw new ProjectError('rev-conflict', `The interrupted save was recovered; the canvas is now at rev ${state.rev}`);
         }
-        let text: string;
-        try {
-            text = await readFile(path, 'utf8');
-        } catch (e) {
-            // A file that is gone has nothing in it to lose, and the save puts it back.
-            if (isNotFound(e)) {
-                return;
-            }
-            throw e;
-        }
-        if (text === state.lastText) {
+        const text = await readOwnText(path);
+        // A file that is gone has nothing in it to lose, and the save puts it back.
+        if (text === null || text === state.lastText) {
             return;
         }
         const parsed = parseSharedOrRefuse(text);

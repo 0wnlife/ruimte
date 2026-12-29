@@ -1,9 +1,10 @@
 import { lstat, mkdir, readdir, readFile, rename, rm, rmdir } from 'node:fs/promises';
 import { dirname, extname, join } from 'node:path';
-import { entryExists, writeAtomic } from '@adecore/utils/fs';
+import { entryExists } from '@adecore/utils/fs';
 import { isRecord } from '@adecore/utils/record';
 import { designFolderOf, designPlaces, isSharedDesign, type DesignPlace } from '@ruimte/contracts';
 import { bestEffort } from '../best-effort.ts';
+import { readOwnText, refuseLinkOut, removeOwnFile, writeOwnFile } from './own-files.ts';
 import type { ViewSides } from './project-files.ts';
 
 /*
@@ -38,7 +39,7 @@ function isJournaledMove(value: unknown): value is JournaledMove {
 
 /* An unreadable journal names no move, so nothing is taken from the other side. */
 async function readJournal(projectFolder: string): Promise<JournaledMove[]> {
-    const text = await readFile(join(projectFolder, JOURNAL), 'utf8').catch(() => null);
+    const text = await readOwnText(join(projectFolder, JOURNAL)).catch(() => null);
 
     if (text === null) {
         return [];
@@ -57,12 +58,11 @@ async function writeJournal(projectFolder: string, moves: readonly JournaledMove
     const path = join(projectFolder, JOURNAL);
 
     if (moves.length === 0) {
-        await rm(path, { force: true });
+        await removeOwnFile(path);
         return;
     }
 
-    await mkdir(dirname(path), { recursive: true });
-    await writeAtomic(path, `${JSON.stringify({ moves }, null, 2)}\n`, 0o644);
+    await writeOwnFile(path, `${JSON.stringify({ moves }, null, 2)}\n`, 0o644);
 }
 
 /* The designs whose folder lies under `.ruimte` and so follows their side; a folder of the project a design named itself never moves. */
@@ -124,6 +124,9 @@ export async function moveDesignFolders(projectFolder: string, before: ViewSides
             stuck.push(move.id);
             continue;
         }
+
+        await refuseLinkOut(from);
+        await refuseLinkOut(to);
 
         const others = journal.filter((entry) => entry.id !== move.id);
         journal = [...others, { id: move.id, from: move.from, to: move.to }];
@@ -236,6 +239,8 @@ export async function settleDesignFolders(projectFolder: string, sides: ViewSide
         }
 
         if (!claimed.has(left) && (await entryExists(join(projectFolder, left)))) {
+            await refuseLinkOut(join(projectFolder, left));
+            await refuseLinkOut(join(projectFolder, expected));
             await mergeFolder(join(projectFolder, left), join(projectFolder, expected));
             settled.push(design.id);
         }

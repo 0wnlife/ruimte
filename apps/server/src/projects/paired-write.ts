@@ -1,9 +1,9 @@
-import { mkdir } from 'node:fs/promises';
 import { dirname } from 'node:path';
 import { isBelow } from '@adecore/utils/path';
 import { z } from 'zod';
 import { heldFiles, isLinkInTheWay } from './held-files.ts';
-import { PROJECT_WRITE_IO, textAt, writeChangedFiles, type ProjectWriteIO } from './project-write.ts';
+import { makeOwnFolder, readOwnText } from './own-files.ts';
+import { PROJECT_WRITE_IO, writeChangedFiles, type ProjectWriteIO } from './project-write.ts';
 
 const IntentSchema = z.object({
     version: z.literal(1),
@@ -29,7 +29,7 @@ interface PairedWriteTargets {
 }
 
 /* The files of a recovery, read and written only through folders held open, so a link that appears meanwhile leads nowhere. */
-function recoveryFiles(intentPath: string, targets: PairedWriteTargets): ReturnType<typeof heldFiles> {
+function recoveryFiles(intentPath: string, targets: PairedWriteTargets): Pick<ReturnType<typeof heldFiles>, 'read' | 'write' | 'remove'> {
     const held = heldFiles(targets.root);
 
     const at = async <T>(path: string, work: () => Promise<T>): Promise<T> => {
@@ -63,10 +63,10 @@ function recoveryFiles(intentPath: string, targets: PairedWriteTargets): ReturnT
  * order given, so the one that carries a revision goes last.
  */
 export async function writePaired(intentPath: string, files: readonly PairedFile[], io: ProjectWriteIO = PROJECT_WRITE_IO): Promise<void> {
-    await mkdir(dirname(intentPath), { recursive: true });
+    await makeOwnFolder(dirname(intentPath));
     await io.write(intentPath, JSON.stringify({ version: 1, files }), 0o600, { durable: true });
     for (const file of files) {
-        if ((await textAt(file.path)) !== file.before) {
+        if ((await readOwnText(file.path)) !== file.before) {
             await io.remove(intentPath);
             throw new PairedWriteRaced('The files changed while you saved. Nothing was saved');
         }
@@ -78,7 +78,7 @@ export async function writePaired(intentPath: string, files: readonly PairedFile
 /* Finishes an interrupted `writePaired`, unless a file was edited since; then it says which intent to delete. */
 export async function recoverPaired(intentPath: string, targets: PairedWriteTargets): Promise<'none' | 'recovered'> {
     // By its name alone, so a folder a person linked elsewhere stands in the way of nothing without a save to finish.
-    if ((await textAt(intentPath)) === null) {
+    if ((await readOwnText(intentPath)) === null) {
         return 'none';
     }
     const held = recoveryFiles(intentPath, targets);

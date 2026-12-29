@@ -18,9 +18,17 @@ export interface Listed {
     /* Null on a detached HEAD; `withOperationBranches` fills in the branch a rebase or a bisect left. */
     branch: string | null;
     head: string | null;
-    locked: boolean;
+    /* Who locked it, which keeps git from forgetting it: Ruimte, or a person or program whose reason stands. */
+    lock: 'ruimte' | 'other' | null;
+    /* Git finds no folder of it from where it runs. Git says so of none that is locked, for which `Worktrees` looks itself. */
     prunable: boolean;
 }
+
+// How Ruimte knows its own lock again, so locks that are out there keep this start whatever the rest says.
+const OWN_LOCK = 'Locked by Ruimte: ';
+
+/* What git answers whoever moves or removes such a worktree with git itself. Without a quote, which git would write differently in its list. */
+export const LOCK_REASON = `${OWN_LOCK}git must not forget this worktree where its folder is not found. To move or remove it with git, run git worktree unlock on it first.`;
 
 /* `worktree list --porcelain` writes a paragraph per checkout, opened by `worktree <path>`. */
 export function parseWorktreeList(output: string): Listed[] {
@@ -29,7 +37,7 @@ export function parseWorktreeList(output: string): Listed[] {
     for (const line of output.split('\n')) {
         if (line.startsWith('worktree ')) {
             const printed = line.slice('worktree '.length);
-            current = { path: gitNative(printed), printed, branch: null, head: null, locked: false, prunable: false };
+            current = { path: gitNative(printed), printed, branch: null, head: null, lock: null, prunable: false };
             entries.push(current);
         } else if (current === null) {
             continue;
@@ -38,12 +46,16 @@ export function parseWorktreeList(output: string): Listed[] {
         } else if (line.startsWith('branch ')) {
             current.branch = line.slice('branch '.length).replace(/^refs\/heads\//, '');
         } else if (line === 'locked' || line.startsWith('locked ')) {
-            current.locked = true;
+            current.lock = lockOf(line.slice('locked '.length));
         } else if (line === 'prunable' || line.startsWith('prunable ')) {
             current.prunable = true;
         }
     }
     return entries;
+}
+
+function lockOf(reason: string): 'ruimte' | 'other' {
+    return reason.startsWith(OWN_LOCK) ? 'ruimte' : 'other';
 }
 
 /* The git folder of a checkout: `.git` itself, or the folder a `gitdir:` line in a `.git` file names. */

@@ -8,13 +8,14 @@ import { ClientSinks } from '../client-sinks.ts';
 import { isInside } from '../disk/paths.ts';
 import type { PlaceKey } from '../disk/place-key.ts';
 import { errorText } from '../error-text.ts';
+import { mapLimited } from '../map-limited.ts';
 import type { SessionSink } from '../wire.ts';
 import { trustGitFolder } from './bare-repository.ts';
 import { checkpointIndexFile, folderKey } from './checkpoints.ts';
 import { existingGitPaths } from './conflict.ts';
 import { currentGit, gitCacheKey, gitNative, gitPath, gitPaths, gitReaches, gitWithin } from './executor.ts';
 import type { NewWorktree } from './ignored-copies.ts';
-import { localBranch, parseWorktreeList, withOperationBranches, type Listed } from './refs.ts';
+import { LOCK_REASON, localBranch, parseWorktreeList, withOperationBranches, type Listed } from './refs.ts';
 import { cachedRepos } from './repo-cache.ts';
 import { makeRepoFolder, refuseHoldingMachine, repoFileExists, worktreeFolderMode } from './repo-files.ts';
 import { GitError, isOutsideRepository, READ_ONLY_GIT, git, gitOrThrow as run, runGit, toplevel, verifyRev } from './run.ts';
@@ -23,6 +24,7 @@ import type { WorktreeAgent, WorktreeAgents } from './worktree-merge.ts';
 import {
     elsewhere,
     locateWorktrees,
+    pathInside,
     standingOf,
     standingOfRecord,
     type LocatedWorktree,
@@ -37,6 +39,8 @@ import { clearSubmodules, countOwnSubmoduleCommits, initSubmodules } from './wor
 export function safeName(branch: string): string {
     return branch.replace(/[^a-zA-Z0-9._-]+/g, '-').replace(/^-+|-+$/g, '') || 'branch';
 }
+
+const MAX_LOOKS_AT_ONCE = 8;
 
 // More workers than this make a checkout slower again on macOS.
 const MAX_CHECKOUT_WORKERS = 6;
@@ -218,8 +222,15 @@ export interface ForeignWork {
 export interface WorktreesInside {
     /* The folder inside for the worktrees of each repository or folder of a project that has one. */
     rootsOf(project: PlaceKey): readonly { repository: string; root: string }[];
-    /* Hears the worktrees git lists for a repository there, wherever a person made them, so their files are reached. */
-    listed(project: PlaceKey, repository: string, worktrees: readonly string[]): Promise<void>;
+    /*
+     * Hears the worktrees git lists for a repository there, wherever a person made them, so their files are reached. Answers
+     * those that exist only inside and were not seen there before.
+     */
+    listed(project: PlaceKey, repository: string, worktrees: readonly string[]): Promise<readonly string[]>;
+    /* Which of these paths hold no checkout in the environment of a project; one that cannot be told is not among them. */
+    gone(project: PlaceKey, paths: readonly string[]): Promise<readonly string[]>;
+    /* Whether a rebuild or removal took the worktree of a repository at a path inside, and none stands there in any environment since. */
+    taken(repository: string, inside: string): Promise<boolean>;
     remembered: RememberedElsewhere;
     sharesEnvironment(left: string, right: string): boolean;
     /* Whether what a project changes inside in a folder of the machine changes that folder, and no copy of it. */
@@ -228,7 +239,9 @@ export interface WorktreesInside {
 
 const NONE_INSIDE: WorktreesInside = {
     rootsOf: () => [],
-    listed: async () => undefined,
+    listed: async () => [],
+    gone: async () => [],
+    taken: async () => false,
     remembered: async () => null,
     sharesEnvironment: () => false,
     writesTo: () => true
@@ -517,7 +530,7 @@ export class Worktrees {
                     branch: entry.branch ?? '(detached)',
                     ...(record ? recordFields(record) : {}),
                     ...(missing ? { missing: true } : {}),
-                    ...(entry.locked ? { locked: true } : {}),
+                    ...(entry.lock === 'other' ? { locked: true } : {}),
                     // What an environment does not share cannot be counted, and a row without work says so.
                     ...(options.inspect && entry.standing.kind !== 'hidden' ? { work: (await this.inspect(main, entries, entry, record, missing)).work } : {})
                 };
@@ -636,6 +649,8 @@ export class Worktrees {
         if (added.code !== 0) {
             throw await this.takeBack(main, path, branchExists || !head ? null : { name: branch, commit: head }, added);
         }
+        // Not with `add --lock`, whose reason an older git does not take.
+        await this.lock(main, target);
 
         const record: WorktreeRecord | null = fork
             ? {
@@ -934,7 +949,7 @@ export class Worktrees {
         const { entry, key, record, missing, work: counted, target, label } = await this.describe(main, path, options.mergedInto);
 
         // Before the counts and whatever `force` says: they never cover what a folder git forgot still holds.
-        if (entry === null && key !== null && gitReaches(key) && (await repoFileExists(key))) {
+        if (missing && key !== null && gitReaches(key) && (await repoFileExists(key))) {
             throw folderStays(label, key);
         }
 
@@ -950,7 +965,7 @@ export class Worktrees {
         if (!options.force && hasWork(work)) {
             throw new GitError('worktree-has-work', `${workSentence(label, work, target)}. Remove it with force to lose that.`);
         }
-        if (!options.force && entry?.locked) {
+        if (!options.force && entry?.lock === 'other') {
             throw new GitError('worktree-locked', `${label} is locked with "git worktree lock". Remove it with force to override the lock.`);
         }
 
@@ -1030,15 +1045,85 @@ export class Worktrees {
 
         const { place } = currentGit().fs;
 
+        await this.findLocked(entries);
         if (place.kind === 'mounted' && main !== undefined) {
-            await this.inside.listed(
+            const found = entries.filter((entry) => !entry.prunable);
+
+            const fresh = await this.inside.listed(
                 place.id,
                 main,
-                entries.filter((entry) => !entry.prunable).map((entry) => entry.path)
+                found.map((entry) => entry.path)
             );
+
+            // One an agent made there with git itself. Only once: whoever unlocks it since is about to move or remove it.
+            for (const entry of found.filter((each) => each.lock === null && each.path !== main && fresh.includes(each.path))) {
+                entry.lock = (await this.lock(main, entry.printed)) ? 'ruimte' : null;
+            }
         }
 
-        return await withOperationBranches(entries);
+        return await withOperationBranches(main === undefined ? entries : await this.releaseTaken(main, entries));
+    }
+
+    /* Marks each locked worktree without its folder as `prunable`, by what git goes by for the others: its `.git` file. */
+    private async findLocked(entries: readonly Listed[]): Promise<void> {
+        const { place } = currentGit().fs;
+        const looked = await mapLimited(
+            entries.filter((entry) => entry.lock !== null),
+            MAX_LOOKS_AT_ONCE,
+            async (entry) => ({ entry, kind: await standingOf(gitPaths().join(entry.path, '.git')) })
+        );
+        const hidden = looked.filter(({ kind }) => kind === 'hidden').map(({ entry }) => entry.path);
+        const gone = new Set(place.kind === 'mounted' && hidden.length > 0 ? await this.inside.gone(place.id, hidden) : []);
+
+        for (const { entry, kind } of looked) {
+            entry.prunable = kind === 'missing' || gone.has(entry.path);
+        }
+    }
+
+    /*
+     * Locks a worktree, by the path git writes for it, so it goes only when someone means it to. Any cleanup of git forgets one
+     * whose folder it does not find, such as one on a drive that is not there or one that exists only inside when git runs on
+     * the machine, and no git works in it after that. False when git did not.
+     */
+    private async lock(main: string, printed: string): Promise<boolean> {
+        return (await runGit(['worktree', 'lock', '--reason', LOCK_REASON, printed], main)).code === 0;
+    }
+
+    /* Runs what removes a worktree with Ruimte's own lock off, and puts it back when that fails. The lock of anyone else stays. */
+    private async withoutLock(main: string, entry: Listed, work: () => Promise<unknown>): Promise<void> {
+        if (entry.lock !== 'ruimte') {
+            await work();
+            return;
+        }
+        try {
+            await runGit(['worktree', 'unlock', entry.printed], main);
+            await work();
+        } catch (error) {
+            await this.lock(main, entry.printed);
+            throw error;
+        }
+    }
+
+    /* Has git forget the worktrees a rebuild or removal took, which nothing else does while they are locked. Answers the others. */
+    private async releaseTaken(main: string, entries: readonly Listed[]): Promise<Listed[]> {
+        const left: Listed[] = [];
+
+        for (const entry of entries) {
+            const isTaken = entry.prunable && entry.lock === 'ruimte' && (await this.inside.taken(main, pathInside(entry.path)));
+            const isReleased =
+                isTaken &&
+                (await this.withoutLock(main, entry, () => run(['worktree', 'remove', entry.printed], main)).then(
+                    () => true,
+                    // It stays in the list as missing, where a person removes it.
+                    () => false
+                ));
+
+            if (!isReleased) {
+                left.push(entry);
+            }
+        }
+
+        return left;
     }
 
     /* On a disk that ignores capitals `fix` and `Fix` are one branch, and two worktrees on it overwrite each other's commits. */
@@ -1128,6 +1213,10 @@ export class Worktrees {
     }
 
     private async removeCheckout(main: string, entry: Listed, missing: boolean, force: boolean): Promise<void> {
+        await this.withoutLock(main, entry, () => this.removeUnlocked(main, entry, missing, force));
+    }
+
+    private async removeUnlocked(main: string, entry: Listed, missing: boolean, force: boolean): Promise<void> {
         if (!missing) {
             refuseHoldingMachine(entry.path);
         }
@@ -1136,14 +1225,14 @@ export class Worktrees {
             throw await this.refusal(main, entry, '');
         }
         // Without a person's force git does the last check itself, which closes the gap between the count and the removal.
-        const flags = !force ? [] : entry.locked ? ['--force', '--force'] : ['--force'];
+        const flags = !force ? [] : entry.lock === 'other' ? ['--force', '--force'] : ['--force'];
         const removed = await runGit(['worktree', 'remove', ...flags, entry.printed], main);
         if (removed.code === 0) {
             return;
         }
-        if (missing && !entry.locked) {
+        if (missing && entry.lock !== 'other') {
             const hidden = (await this.locate(main, (await this.read(main)).entries)).entries.find(
-                (other) => other.prunable && other.standing.kind === 'hidden'
+                (other) => other.prunable && other.lock === null && other.standing.kind === 'hidden'
             );
             // A git that cannot remove a worktree whose folder is gone still prunes it, with every other one it does not find.
             if (hidden !== undefined) {
