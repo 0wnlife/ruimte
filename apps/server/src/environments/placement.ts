@@ -1,4 +1,4 @@
-import type { Mount } from './boot.ts';
+import type { PathMap } from './path-map.ts';
 
 /* How a program gets into an environment. */
 export interface InsideExec {
@@ -11,8 +11,7 @@ export interface InsideExec {
 export interface Placement extends InsideExec {
     readonly environment: string;
     readonly tty: readonly string[];
-    // Every folder both as the provider named it and as its real path, since a lookup compares real paths.
-    readonly mounts: readonly Mount[];
+    readonly paths: PathMap;
     // The PATH of a login shell inside, which a program Ruimte starts there without a shell gets too.
     readonly path: string;
     // The executables of the CLIs that PATH finds.

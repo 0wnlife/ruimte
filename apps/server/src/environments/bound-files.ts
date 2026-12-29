@@ -3,10 +3,10 @@ import { gitFolderOf } from '../disk/machine-start.ts';
 import type { PlaceKey } from '../disk/place-key.ts';
 import type { FsLookup, ProjectFs } from '../disk/project-fs.ts';
 import { errorText } from '../error-text.ts';
-import { insidePath, type Mount } from './boot.ts';
 import type { StartGuestFsOptions } from './guest-client.ts';
 import type { InsideRunner } from './inside-runner.ts';
 import { MountedFs } from './mounted-fs.ts';
+import type { PathMap } from './path-map.ts';
 import type { Placement } from './placement.ts';
 import type { Prepared } from './preparer.ts';
 import type { EnvironmentTarget } from './provider.ts';
@@ -146,9 +146,9 @@ export class BoundGuests {
     }
 
     private async reach(key: PlaceKey, life: number, placement: Placement, home: string, { folder, shares }: EnvironmentTarget): Promise<OpenFiles> {
-        const { pipe, joinsArguments, mounts, title } = placement;
+        const { pipe, joinsArguments, paths, title } = placement;
         const signIn = new Set(shares.map((share) => share.inside));
-        const repositories = await insideRepositories(folder, mounts);
+        const repositories = await insideRepositories(folder, paths);
         const place = { project: key, environment: placement.environment };
 
         // As the user processes run as inside, since the guest is held to roots already decided.
@@ -160,7 +160,7 @@ export class BoundGuests {
             joinsArguments,
             roots: [
                 ...new Set([
-                    ...mounts.map((mount) => mount.inside).filter((inside) => !signIn.has(inside)),
+                    ...paths.mounts.map((mount) => mount.inside).filter((inside) => !signIn.has(inside)),
                     ...repositories.map((repository) => this.roots.rootOf(place, repository))
                 ])
             ],
@@ -168,7 +168,7 @@ export class BoundGuests {
             env: this.runner.env,
             cwd: folder
         });
-        const fs = new MountedFs(guest, { id: key, life, mounts, title });
+        const fs = new MountedFs(guest, { life, paths, title });
 
         return {
             fs,
@@ -182,9 +182,9 @@ export class BoundGuests {
 }
 
 /* The project's folder inside, and the top of the repository it is a part of, where git keeps the worktrees of all of it. */
-async function insideRepositories(folder: string, mounts: readonly Mount[]): Promise<string[]> {
+async function insideRepositories(folder: string, paths: PathMap): Promise<string[]> {
     const git = await gitFolderOf(folder);
     const tops = git !== null && basename(git) === '.git' ? [folder, dirname(git)] : [folder];
 
-    return [...new Set(tops.map((top) => insidePath(top, mounts)).filter((inside) => inside !== null))];
+    return [...new Set(tops.map((top) => paths.toInside(top)).filter((inside) => inside !== null))];
 }

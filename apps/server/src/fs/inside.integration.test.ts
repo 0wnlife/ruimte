@@ -8,6 +8,7 @@ import { insideTrashOf } from '../disk/inside-trash.ts';
 import { projectKey } from '../disk/place-key.ts';
 import { startGuestFs, type GuestFs } from '../environments/guest-client.ts';
 import { MountedFs } from '../environments/mounted-fs.ts';
+import { PathMap } from '../environments/path-map.ts';
 import { InsideCopies } from './inside-copies.ts';
 import { listInside, planCreateInside, planDeleteInside, planRenameInside, readInside, writeInside } from './inside-files.ts';
 import type { InsidePlace } from './inside-place.ts';
@@ -75,7 +76,7 @@ beforeAll(async () => {
     });
     place = {
         projectId: 'app',
-        fs: new MountedFs(guest, { id: key, life: 1, mounts: [{ host: machineProject, inside: project }], title: 'Box' }),
+        fs: new MountedFs(guest, { life: 1, paths: new PathMap(key, [{ host: machineProject, inside: project }]), title: 'Box' }),
         roots: [shown('app.worktrees')],
         folder: machineProject,
         within: null

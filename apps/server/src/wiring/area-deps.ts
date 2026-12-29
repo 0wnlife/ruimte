@@ -36,7 +36,6 @@ import { PrepareTerminal, shellSyntax } from '../sessions/prepare-terminal.ts';
 import { realTimers } from '../timers.ts';
 import { VERSION } from '../version.ts';
 import type { DaemonBundles } from './bundles.ts';
-import { insidePlacesOf } from './inside-places.ts';
 import type { Later } from './later.ts';
 import { projectSearch } from './project-search.ts';
 import type { DaemonRuntime } from './runtime.ts';
@@ -297,7 +296,7 @@ export function remoteDeps({ runtime, machine, stores, projects, work, remote }:
 export function fsDeps(input: AreaInput): FsDeps {
     return {
         watcher: input.git.folders,
-        inside: { places: insidePlacesOf(input), watcher: new InsideWatcher(), copies: new InsideCopies() },
+        inside: { places: input.environments.inside, watcher: new InsideWatcher(), copies: new InsideCopies() },
         boundaryOf: boundaryOf(input),
         machineHome: input.machine.machineHome,
         language: input.language.host,
@@ -313,7 +312,7 @@ export function bytesDeps(input: AreaInput): BytesDeps {
     const { agents, projects, git, artifacts, machine } = input;
 
     return {
-        inside: insidePlacesOf(input),
+        inside: input.environments.inside,
         sources: {
             attachment: (chatId, id) => agents.chatManager.findAttachment(chatId, id),
             projectIcon: (projectId, theme) => projects.store.iconFile(projectId, theme),

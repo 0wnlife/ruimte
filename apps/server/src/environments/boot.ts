@@ -269,6 +269,9 @@ export interface CliHome {
     loginEnv: readonly string[];
 }
 
+/* The path inside of one that goes by here (`PathMap`); null for one the environment does not have. */
+type ToInside = (path: string) => string | null;
+
 /*
  * What signs a CLI inside in the way Ruimte's accounts sign it in on the machine: each CLI's config folder, in its
  * variable, as its path inside (the default account's folder too, which the machine leaves to the CLI), and the sign-in
@@ -279,13 +282,13 @@ export function signInEnv(
     env: Readonly<Record<string, string | undefined>>,
     homes: readonly CliHome[],
     started: CliHome | null,
-    mounts: readonly Mount[]
+    toInside: ToInside
 ): Record<string, string> {
     const signIn: Record<string, string> = {};
 
     for (const home of homes) {
         const folder = env[home.env] ?? home.folder;
-        const inside = folder === null || folder === undefined || !isAbsolute(folder) ? null : insidePath(folder, mounts);
+        const inside = folder === null || folder === undefined || !isAbsolute(folder) ? null : toInside(folder);
 
         if (inside !== null) {
             signIn[home.env] = inside;
@@ -400,7 +403,7 @@ export function hostFile(path: string, mounts: readonly Mount[]): string | null 
 }
 
 /* An argument with a host path in it, alone or after `=`, as the environment sees it; anything else as it was. */
-export function insideArg(arg: string, mounts: readonly Mount[]): string {
+export function insideArg(arg: string, toInside: ToInside): string {
     const equals = arg.indexOf('=');
     const [head, path] = equals > 0 && isAbsolute(arg.slice(equals + 1)) ? [arg.slice(0, equals + 1), arg.slice(equals + 1)] : ['', arg];
 
@@ -408,7 +411,7 @@ export function insideArg(arg: string, mounts: readonly Mount[]): string {
         return arg;
     }
 
-    const mapped = insidePath(path, mounts);
+    const mapped = toInside(path);
 
     return mapped === null ? arg : `${head}${mapped}`;
 }
@@ -451,7 +454,7 @@ export interface StartVariables {
 export function insideVariables(
     { base, approved = {} }: StartVariables,
     machine: Readonly<Record<string, string | undefined>>,
-    mounts: readonly Mount[]
+    toInside: ToInside
 ): Record<string, string> {
     const inside: Record<string, string> = {};
 
@@ -460,7 +463,7 @@ export function insideVariables(
             continue;
         }
 
-        const mapped = isAbsolute(value) ? insidePath(value, mounts) : value;
+        const mapped = isAbsolute(value) ? toInside(value) : value;
 
         if (mapped !== null) {
             inside[name] = mapped;

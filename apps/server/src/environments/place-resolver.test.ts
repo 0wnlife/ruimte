@@ -2,8 +2,10 @@ import { afterEach, beforeEach, expect, test } from 'bun:test';
 import { mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { projectKey } from '../disk/place-key.ts';
 import { EnvironmentBindings } from './bindings.ts';
 import type { Mount } from './boot.ts';
+import { PathMap } from './path-map.ts';
 import { PlaceResolver, type KnownPlaces } from './place-resolver.ts';
 import type { PlaceLookup, Placement } from './placement.ts';
 import type { StartOwner } from './start-owner.ts';
@@ -32,7 +34,7 @@ function bound(mounts: Mount[] = [{ host: project, inside: '/app' }], known: Par
     bindings.set('p1', 'docker/container');
 
     return new PlaceResolver(bindings, {
-        prepared: (projectId) => (projectId === 'p1' ? ({ mounts } as unknown as Placement) : undefined),
+        prepared: (projectId) => (projectId === 'p1' ? ({ paths: new PathMap(projectKey('p1'), mounts) } as unknown as Placement) : undefined),
         failure: () => undefined,
         title: () => 'Docker',
         projectsInside: () => false,

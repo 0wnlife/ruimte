@@ -11,6 +11,7 @@ import { projectKey } from '../disk/place-key.ts';
 import type { SpawnResult } from '../disk/project-fs.ts';
 import { Dispatcher } from '../dispatcher.ts';
 import { MountedFs } from '../environments/mounted-fs.ts';
+import { PathMap } from '../environments/path-map.ts';
 import { handleFsFileRequest } from '../fs/file-route.ts';
 import { InsideCopies } from '../fs/inside-copies.ts';
 import { insidePlaces, type InsidePlaces } from '../fs/inside-place.ts';
@@ -78,9 +79,8 @@ function makeGuest(ripgrep: boolean): FakeProjectFs {
 
 function mounted(projectId: string): MountedFs {
     return new MountedFs(projectId === 'app' ? guest : twin, {
-        id: projectKey(projectId),
         life: 1,
-        mounts: [{ host: machineFolder, inside: '/workspaces/app' }],
+        paths: new PathMap(projectKey(projectId), [{ host: machineFolder, inside: '/workspaces/app' }]),
         title: 'Box'
     });
 }
@@ -102,9 +102,11 @@ function setUp(ripgrep = true, language: FsDeps['language'] = NO_LANGUAGE_SERVER
         work: {
             ownerOf: (path) => PROJECTS.find((projectId) => readInsideOnly(path)?.owner === insideOwnerOf(projectKey(projectId))) ?? null,
             of: async (projectId) => (refusal === null ? { kind: 'ready', fs: mounted(projectId) } : { kind: 'not-ready', reason: refusal }),
+            now: (projectId) => (refusal === null ? { kind: 'ready', fs: mounted(projectId) } : { kind: 'not-ready', reason: refusal }),
             worktreeRootsOf: (projectId) => [{ repository: machineFolder, root: insideOnlyFrom(projectKey(projectId), ['workspaces', 'app.worktrees']) }]
         },
         folderOf: () => machineFolder,
+        projectOfFolder: (folder) => (folder === machineFolder ? 'app' : null),
         holdersOf: () => holders
     });
 
@@ -398,6 +400,16 @@ describe('a folder that exists only inside an environment', () => {
         expect(await ask('fs.locate', { cwd: FOLDER, path: '/etc/secret' })).toMatchObject({ ok: true, result: { matches: [] } });
         expect(await ask('fs.locate', { cwd: FOLDER, path: 'src/main.ts' })).toMatchObject({ ok: true, result: { matches: [at('src/main.ts')] } });
         expect(await ask('fs.locate', { cwd: FOLDER, path: 'main.ts' })).toMatchObject({ ok: true, result: { matches: [at('src/main.ts')] } });
+    });
+
+    test('locates it too for an agent that works in the project folder, which hears its paths inside', async () => {
+        await writeFile(join(machineFolder, 'notes.md'), 'of the project itself');
+
+        const located = (path: string) => ask('fs.locate', { cwd: machineFolder, folder: machineFolder, path });
+
+        expect(await located(`${INSIDE}/src/main.ts`)).toMatchObject({ ok: true, result: { matches: [at('src/main.ts')] } });
+        expect(await located('/workspaces/app/notes.md')).toMatchObject({ ok: true, result: { matches: [join(machineFolder, 'notes.md')] } });
+        expect(await located('/workspaces/app/gone.md')).toMatchObject({ ok: true, result: { matches: [] } });
     });
 
     test('watches through the guest', async () => {

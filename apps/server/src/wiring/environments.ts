@@ -5,6 +5,8 @@ import { homeFolder } from '@ruimte/service/home';
 import { provideInsideFolders } from '../disk/machine-start.ts';
 import { Environments } from '../environments/environments.ts';
 import type { EnvironmentAgents, EnvironmentProviders } from '../environments/provider.ts';
+import { provideInsidePlaces } from '../fs/inside-lookup.ts';
+import { insidePlaces, type InsidePlaces } from '../fs/inside-place.ts';
 import type { ChatPlaces } from '../providers/chat-places.ts';
 import { installLineInside } from '../providers/install-line.ts';
 import { withRuimteMcp } from '../ruimte-mcp.ts';
@@ -17,6 +19,8 @@ export interface EnvironmentsBundle {
     environments: Environments;
     /* What the daemon adds to every launch of a chat: Ruimte's MCP server, then where its project's environment runs it. */
     places: ChatPlaces;
+    /* How a request and a check reach the files that exist only inside the environment of a project. */
+    inside: InsidePlaces;
 }
 
 /*
@@ -56,8 +60,18 @@ export function wireEnvironments(
         })
     );
 
+    const inside = insidePlaces({
+        work: environments.work,
+        folderOf: (projectId) => later.projects().store.index.folderOf(projectId),
+        projectOfFolder: (folder) => later.projects().store.index.projectOfFolder(folder),
+        holdersOf: (projectId) => later.projects().store.holdersOf(projectId)
+    });
+
+    environments.onDispose(provideInsidePlaces(inside));
+
     return {
         environments,
+        inside,
         places: {
             ofProcess: (launch) => environments.chats.ofProcess(withRuimteMcp(launch)),
             ofProtocol: (launch) => environments.chats.ofProtocol(withRuimteMcp(launch)),

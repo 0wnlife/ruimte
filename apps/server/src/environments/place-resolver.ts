@@ -1,9 +1,7 @@
 import { realpathSync } from 'node:fs';
-import { insideOwnerOf, readInsideOnly } from '../disk/inside-path.ts';
-import { projectKey } from '../disk/place-key.ts';
+import { readInsideOnly } from '../disk/inside-path.ts';
 import { errorText } from '../error-text.ts';
 import type { EnvironmentBindings } from './bindings.ts';
-import { insidePath } from './boot.ts';
 import type { PlaceLookup, Placement } from './placement.ts';
 import type { StartOwner } from './start-owner.ts';
 
@@ -85,23 +83,19 @@ export class PlaceResolver {
         }
 
         const only = readInsideOnly(cwd);
-
-        if (only !== null) {
-            return only.owner === insideOwnerOf(projectKey(projectId))
-                ? { kind: 'inside', placement, cwd: only.path }
-                : { kind: 'blocked', reason: `${only.path} is inside the environment of another project.` };
-        }
-
         let real: string;
 
         try {
-            real = realpathSync(cwd);
+            real = only === null ? realpathSync(cwd) : cwd;
         } catch (e) {
             return { kind: 'blocked', reason: `Ruimte cannot tell where ${cwd} is inside ${title}: ${errorText(e)}` };
         }
 
-        const inside = insidePath(real, placement.mounts);
+        const inside = placement.paths.toInside(real);
 
+        if (inside === null && only !== null) {
+            return { kind: 'blocked', reason: `${only.path} is inside the environment of another project.` };
+        }
         if (inside === null) {
             return {
                 kind: 'blocked',

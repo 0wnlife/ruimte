@@ -142,6 +142,8 @@
         "readFailed": "Kon het bestand niet lezen",
         "reading": "{{name}} lezen…",
         "revealIn": "Tonen in {{app}}",
+        "revealCopyIn": "Een kopie tonen in {{app}}",
+        "openInBrowserFailed": "Kon deze pagina niet openen",
         "tab": {
             "close": "Tab sluiten",
             "closeAll": "Alle tabs sluiten",

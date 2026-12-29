@@ -1,3 +1,4 @@
+import { posix } from 'node:path';
 import { CodedError } from '@adecore/agents';
 import { PROJECT_DIR, shownPath } from '@ruimte/contracts';
 import { orAbsent, ProjectFsError } from '../disk/fs-error.ts';
@@ -29,9 +30,10 @@ type InsideErrorCode = 'outside-project' | 'project-not-found' | 'environment-no
 export class InsideError extends CodedError<InsideErrorCode> {}
 
 export interface InsidePlacesDeps {
-    work: Pick<WorkPlaces, 'ownerOf' | 'of' | 'worktreeRootsOf'>;
+    work: Pick<WorkPlaces, 'ownerOf' | 'of' | 'now' | 'worktreeRootsOf'>;
     /* The project's folder on the machine. */
     folderOf(projectId: string): string | null;
+    projectOfFolder(folder: string): string | null;
     holdersOf(projectId: string): readonly string[];
 }
 
@@ -43,9 +45,17 @@ export interface InsidePlaces {
      * holds. `within` is the folder the request keeps to, past every link.
      */
     heldPlaceOf(clientId: string, path: string, within?: string): Promise<InsidePlace | null>;
+    /*
+     * How an absolute path goes by here that a process of the project in `folder` names as it sees it inside; null when the
+     * project does not run inside, or is not ready.
+     */
+    nameOf(folder: string, path: string): string | null;
+    /* Where the worktrees of the project in `folder` go that exist only inside. */
+    rootsOf(folder: string): readonly string[];
 }
 
-export function insidePlaces({ work, folderOf, holdersOf }: InsidePlacesDeps): InsidePlaces {
+export function insidePlaces({ work, folderOf, projectOfFolder, holdersOf }: InsidePlacesDeps): InsidePlaces {
+    const rootsOf = (projectId: string): string[] => work.worktreeRootsOf(projectId).map(({ root }) => root);
     const placeOf = async (path: string): Promise<InsidePlace | null> => {
         const only = readInsideOnly(path);
 
@@ -66,7 +76,7 @@ export function insidePlaces({ work, folderOf, holdersOf }: InsidePlacesDeps): I
             throw new InsideError('environment-not-ready', lookup.reason);
         }
 
-        return { projectId, fs: lookup.fs, roots: work.worktreeRootsOf(projectId).map(({ root }) => root), folder, within: null };
+        return { projectId, fs: lookup.fs, roots: rootsOf(projectId), folder, within: null };
     };
 
     return {
@@ -79,6 +89,34 @@ export function insidePlaces({ work, folderOf, holdersOf }: InsidePlacesDeps): I
             }
 
             return place === null || within === undefined ? place : await keptWithin(place, within);
+        },
+        nameOf: (folder, path) => {
+            const projectId = projectOfFolder(folder);
+
+            if (projectId === null || !posix.isAbsolute(path) || readInsideOnly(path) !== null) {
+                return null;
+            }
+
+            const lookup = work.now(projectId);
+
+            if (lookup.kind === 'not-ready' || lookup.fs.place.kind === 'machine') {
+                return null;
+            }
+
+            try {
+                return lookup.fs.fromProgram(posix.normalize(path));
+            } catch (e) {
+                if (e instanceof ProjectFsError) {
+                    return null;
+                }
+
+                throw e;
+            }
+        },
+        rootsOf: (folder) => {
+            const projectId = projectOfFolder(folder);
+
+            return projectId === null ? [] : rootsOf(projectId);
         }
     };
 }
