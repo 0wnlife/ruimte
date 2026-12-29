@@ -5,7 +5,6 @@ import { forgetCachedList } from '@/clients/project/list';
 import { useEndpoints } from '@/state/endpoints';
 import { isOfEndpoint } from '@/state/keys';
 import { useLastSeen } from '@/state/last-seen';
-import { useMainCanvases } from '@/state/main-canvases';
 import { useProcesses, useProcessWarnings } from '@/state/processes';
 import { useProjectList } from '@/state/project-list';
 import { forgetRoutineFailures } from '@/state/routine-failures';
@@ -47,7 +46,6 @@ function forgetEndpointState(id: string): void {
     useProcessWarnings.getState().forget(id);
     useLastSeen.getState().forget(id);
     useSnoozes.getState().forget(id);
-    useMainCanvases.getState().forget(id);
     forgetRoutineFailures(id);
     dropClientLocalOf(browserStorage(), id);
     textDrafts.forget(id);

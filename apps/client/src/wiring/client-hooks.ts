@@ -11,7 +11,6 @@ import { provideFileDocument, provideRender } from '@/render-port/render-port';
 import { canvasExportKind, chatExportKind, fileExportKind, noteExportKind } from '@/render/export-kinds';
 import { useDocument } from '@/state/document';
 import { watchDrafts } from '@/state/draft-sync';
-import { watchMainCanvases } from '@/state/main-canvases';
 import { watchNodeActivity } from '@/state/node-activity';
 import { watchPushAttention } from '@/state/push-attention';
 import { watchSnoozes } from '@/state/snooze';
@@ -75,9 +74,6 @@ export function installClientHooks(): void {
     watchEveryMachine((endpointId, transport) => watchDrafts(endpointId, transport, () => machineAnswers(pool.statusOf(endpointId), 'draft.set')));
     watchEveryMachine((endpointId, transport) => watchNewClients(endpointId, transport));
     watchEveryMachine((endpointId, transport) => watchNodeActivity(endpointId, transport, () => machineAnswers(pool.statusOf(endpointId), 'activity.list')));
-    watchEveryMachine((endpointId, transport) =>
-        watchMainCanvases(endpointId, transport, () => machineAnswers(pool.statusOf(endpointId), 'canvas.mainCanvases'))
-    );
     watchEveryMachine((endpointId, transport) => {
         const plans = new PlanSync(endpointId, transport);
 
