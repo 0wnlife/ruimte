@@ -3,7 +3,10 @@ import {
     RENDER_PNG_MAX_EDGE,
     type ExtensionRenderFormat,
     type ExtensionRenderPage,
+    type ProjectCanvasLine,
+    type ProjectEdge,
     type ProjectNode,
+    type ProjectText,
     type ProjectView
 } from '@ruimte/contracts';
 import { RenderError, type RenderTheme, type TakenDocument } from '@/render-port/render-port';
@@ -17,14 +20,21 @@ import { createRegistry } from './create-registry';
  */
 
 /*
- * `nodes` is what a canvas draws, in the order it stacks them: every node of a canvas view, none of a view of another
- * kind, or some nodes of one canvas, such as a selection. They are read once, when the call asks for what they read, so
- * what is drawn is what was asked for.
+ * What a canvas draws, its nodes in the order it stacks them: all of a canvas view, nothing of a view of another kind, or
+ * some nodes of one canvas, such as a selection. It is read once, when the call asks for what it reads, so what is drawn
+ * is what was asked for, whichever project a person works in by then.
  */
+export interface CanvasParts {
+    nodes: readonly ProjectNode[];
+    edges: readonly ProjectEdge[];
+    texts: readonly ProjectText[];
+    lines: readonly ProjectCanvasLine[];
+}
+
 export type ExportSubject =
     | { from: 'node'; node: ProjectNode }
-    | { from: 'view'; view: ProjectView; nodes: readonly ProjectNode[] }
-    | { from: 'nodes'; view: ProjectView; nodes: readonly ProjectNode[] };
+    | ({ from: 'view'; view: ProjectView } & CanvasParts)
+    | ({ from: 'nodes'; view: ProjectView } & CanvasParts);
 
 export interface KindExportRequest {
     subject: ExportSubject;

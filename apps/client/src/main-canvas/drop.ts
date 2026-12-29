@@ -15,8 +15,9 @@ export interface CanvasDrop {
 }
 
 /* The camera that leaves the canvas dropped on where it stands on screen, as the first one of its main canvas. */
-export function cameraAfter(viewId: string, { cell }: CanvasDrop): Camera | null {
-    const canvas = loadedCanvas(viewId);
+export function cameraAfter({ projectId, viewId }: CanvasRef, { cell }: CanvasDrop): Camera | null {
+    const place = placeOf(projectId);
+    const canvas = place === null ? null : loadedCanvas(viewId, place.canvases);
 
     if (canvas === null || !isMeasured(canvas.viewport)) {
         return null;

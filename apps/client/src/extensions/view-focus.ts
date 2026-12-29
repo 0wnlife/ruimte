@@ -16,7 +16,7 @@ export function provideViewFocus(viewId: string, focus: () => void): () => void 
 }
 
 /* `views.focus`: the view's own way in, or else a press in its cell. */
-export function focusView(viewId: string, document?: StoreApi<DocumentState>): void {
+export function focusView(viewId: string, document: StoreApi<DocumentState>): void {
     const focus = focusers.get(viewId);
 
     if (focus === undefined) {

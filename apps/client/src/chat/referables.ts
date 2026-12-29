@@ -34,7 +34,7 @@ import { useProject } from '@/state/project';
 import { useServers } from '@/state/server';
 import { useUi } from '@/state/ui';
 import type { NodesOfView } from '@/state/view-nodes';
-import { defaultWorkspaceStores } from '@/state/workspace';
+import { useProjectStores, defaultWorkspaceStores } from '@/state/workspace';
 import type { WorkspaceStores } from '@/state/workspace-stores';
 
 type ReachedProject = ProjectReferablesResult['projects'][number];
@@ -236,12 +236,12 @@ const NO_TEXTS: readonly ProjectText[] = [];
 const liveTexts = memoByIdentity((texts: Record<string, TextElement>): readonly ProjectText[] => Object.values(texts));
 
 /* The texts of a canvas view: what its editor holds while it is on screen, else what the document has. */
-function textsOfView(view: ProjectView): readonly ProjectText[] {
+function textsOfView(view: ProjectView, canvases: WorkspaceStores['canvases']): readonly ProjectText[] {
     if (!isCanvasView(view)) {
         return NO_TEXTS;
     }
 
-    const live = loadedCanvas(view.id);
+    const live = loadedCanvas(view.id, canvases);
 
     return live === null ? view.texts : liveTexts(live.texts);
 }
@@ -287,10 +287,12 @@ interface ReferablesRead {
  * such as a node's status, hands back the list a composer already has.
  */
 function useProjectReferables(chatId: string, draws: (extensionId: string) => boolean): readonly Referable[] {
+    const stores = useProjectStores();
+    const textsOf = (view: ProjectView) => textsOfView(view, stores.canvases);
     const last = useRef<ReferablesRead | null>(null);
     const snapshot = (): readonly Referable[] => {
-        const source = readProjectSource();
-        const texts = source.views.map(textsOfView);
+        const source = readProjectSource(stores);
+        const texts = source.views.map(textsOf);
         const known = last.current;
 
         if (
@@ -303,7 +305,7 @@ function useProjectReferables(chatId: string, draws: (extensionId: string) => bo
             return known.items;
         }
 
-        const next = projectReferables(source.views, source.nodesOf, textsOfView, chatId, draws);
+        const next = projectReferables(source.views, source.nodesOf, textsOf, chatId, draws);
         const items = known !== null && sameReferables(known.items, next) ? known.items : next;
 
         last.current = { source, texts, chatId, draws, items };
@@ -311,7 +313,7 @@ function useProjectReferables(chatId: string, draws: (extensionId: string) => bo
         return items;
     };
 
-    return useSyncExternalStore(subscribeProjectSource, snapshot);
+    return useSyncExternalStore((listener) => subscribeProjectSource(listener, stores), snapshot);
 }
 
 /* A chip's click: a view opens, a node is zoomed to on its canvas, which comes to the front first. */

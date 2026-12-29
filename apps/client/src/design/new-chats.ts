@@ -1,7 +1,8 @@
 import type { DesignPlace } from '@ruimte/contracts';
 import { activeDesignChat, useDesignChat } from '@/state/design-chat';
-import { liveDesignPlacesNow } from '@/state/design-places';
+import { designPlacesIn } from '@/state/design-places';
 import { chatsInSightNow } from '@/state/in-sight';
+import { placesOnPage, followPlaces } from '@/state/places';
 import { subscribeViewNodes } from '@/state/view-nodes';
 
 /*
@@ -14,7 +15,7 @@ export function startNewDesignChats(): () => void {
 
     const pass = (): void => {
         const before = known;
-        const designs = liveDesignPlacesNow();
+        const designs = placesOnPage().flatMap(designPlacesIn);
         known = new Map(designs.map((design) => [design.id, design]));
 
         for (const design of designs) {
@@ -34,5 +35,5 @@ export function startNewDesignChats(): () => void {
 
     pass();
 
-    return subscribeViewNodes(pass);
+    return followPlaces((stores) => subscribeViewNodes(pass, stores), pass);
 }

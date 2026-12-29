@@ -3,7 +3,7 @@ import { chatWaitAsk, sessionStatus, terminalWaitAsk, type WaitAsk } from '@ruim
 import { create } from 'zustand';
 import { groupAttention, useAttention } from '@/state/attention';
 import { endpointKey, endpointOfNode } from '@/state/keys';
-import { projectIdIn, placesOnPage } from '@/state/places';
+import { followPlaces, projectIdIn, placesOnPage } from '@/state/places';
 import { useProject } from '@/state/project';
 import { useSessions, type SessionsByKey, type StatusOf } from '@/state/sessions';
 import { useSnoozes } from '@/state/snooze';
@@ -85,7 +85,7 @@ export function startWaitingSinceWatch(): () => void {
     updateWaitingSince();
     const stops = [
         useSessions.subscribe(updateWaitingSince),
-        subscribeViewNodes(updateWaitingSince),
+        followPlaces((stores) => subscribeViewNodes(updateWaitingSince, stores), updateWaitingSince),
         useProject.subscribe((state, before) => {
             if (state.currentEndpointId !== before.currentEndpointId || state.current?.projectId !== before.current?.projectId) {
                 updateWaitingSince();

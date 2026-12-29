@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import { sameProjectSource, subscribeProjectSource, type ProjectSourceNode, type ProjectSource } from '@/project/project-source';
 import { defaultCanvases } from '@/state/canvas';
+import { defaultWorkspaceStores } from '@/state/workspace';
 
 function chat(patch: Partial<ProjectSourceNode> = {}): ProjectSourceNode {
     return { id: 'chat', kind: 'chat', title: 'Plan', ...patch };
@@ -33,7 +34,7 @@ describe('the sidebar source subscription', () => {
         let heard = 0;
         const off = subscribeProjectSource(() => {
             heard += 1;
-        });
+        }, defaultWorkspaceStores);
 
         try {
             store.getState().panBy(10, 0);

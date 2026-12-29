@@ -138,7 +138,7 @@ import { nodesOfViewIn } from '@/state/view-nodes';
 import { defaultWorkspaceStores, useProjectStores } from '@/state/workspace';
 import { CellViewContext, focusedEditor, type WorkspaceStores } from '@/state/workspace-stores';
 import { IS_STATION } from '@/station';
-import { canvasMembers } from '@/surface/canvas-members';
+import { canvasParts, selectedParts } from '@/surface/canvas-members';
 import { openFileLink } from '@/surface/panels/file-links';
 import { machineTransport, TransportError, type Transport } from '@/transport';
 import { FileBytesError, readFileWithin } from '@/transport-api/file-bytes';
@@ -616,7 +616,7 @@ function renderedSelection(place: WorkspaceStores, ids: readonly string[]): Expo
         const nodes = nodesOfView(view).filter((node) => wanted.has(node.id));
 
         if (nodes.length === wanted.size) {
-            return { from: 'nodes', view, nodes };
+            return { from: 'nodes', view, ...selectedParts(view, nodes, place) };
         }
     }
 
@@ -658,7 +658,7 @@ function renderedSubject(place: WorkspaceStores, target: NamedRenderTarget): Exp
             throw new Refused('not-found', `There is no view ${target.view.id} in this project`);
         }
 
-        return { from: 'view', view, nodes: canvasMembers(view) };
+        return { from: 'view', view, ...canvasParts(view, place) };
     }
 
     // A canvas on screen holds its nodes as they are now; one off screen as the document has them.

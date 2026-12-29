@@ -102,6 +102,7 @@ const FRONT_READERS = new Set([
     'liveCanvas',
     'liveDrawing',
     'liveDiagram',
+    'nodesOfView',
     'projectNodes',
     'activeViewId'
 ]);
@@ -178,7 +179,7 @@ function importsOf(program: SyntaxNode): Array<{ local: string; imported: string
 
 /*
  * Every place that falls back to the project in front when its caller named none: a default of a parameter, or what
- * stands behind `??`. Such a helper hides from its callers that they are asking, and one that calls it late goes wrong
+ * stands behind `??`, as the place itself or as a store of it. Such a helper hides from its callers that they are asking, and one that calls it late goes wrong
  * without a word, so it asks for the place and the compiler names whoever has none.
  */
 export function frontFallbacks(path: string, text: string): FrontRead[] {
@@ -192,8 +193,10 @@ export function frontFallbacks(path: string, text: string): FrontRead[] {
     const visit = (node: SyntaxNode): void => {
         const fallback = node.type === 'AssignmentPattern' || (node.type === 'LogicalExpression' && node.operator === '??') ? (node.right as SyntaxNode) : null;
 
-        if (fallback?.type === 'CallExpression' && readers.has(calledName(fallback) ?? '')) {
-            found.push({ line: text.slice(0, fallback.start).split('\n').length, name: calledName(fallback)! });
+        const name = fallback?.type === 'CallExpression' ? calledName(fallback) : fallback?.type === 'Identifier' ? (fallback.name as string) : null;
+
+        if (fallback !== null && name !== null && readers.has(name)) {
+            found.push({ line: text.slice(0, fallback.start).split('\n').length, name });
         }
         childrenOf(node).forEach(visit);
     };

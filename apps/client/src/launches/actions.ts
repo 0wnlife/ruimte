@@ -16,15 +16,15 @@ import { chosenLaunch, EMPTY_DOCUMENT, launchViews, worktreeRunKey, type LaunchV
 import { originOf } from '@/launches/page-launch';
 import { useLaunches, type LaunchAsk, type LaunchOwner } from '@/launches/state';
 import { revealNode } from '@/project/views';
-import { hasActiveCanvas, shownViewIds, useDocument } from '@/state/document';
+import { hasActiveCanvas, shownViewIds } from '@/state/document';
 import { endpointKey } from '@/state/keys';
 import { launchApprovalPromptId } from '@/state/launch-approvals';
-import { placeInFront } from '@/state/places';
 import { placeOf, placesOnPage, workInProject } from '@/state/places';
 import { useProject, type ProjectState } from '@/state/project';
 import { toastFailure, useToasts } from '@/state/toasts';
 import { useUi } from '@/state/ui';
-import { nodesOfView } from '@/state/view-nodes';
+import { nodesOfViewIn } from '@/state/view-nodes';
+import type { WorkspaceStores } from '@/state/workspace-stores';
 import { bringPromptToFront } from '@/surface/canvas/prompt-stack';
 import { transportFor } from '@/transport';
 import { machineAnswers } from '@/transport/features';
@@ -361,11 +361,13 @@ export function showLaunchOutput(launchId?: string, owner?: LaunchOwner, worktre
 }
 
 /* Reveals the first view, or else node within it, that shows what `shows` looks for; false when none does. */
-function revealShowing(shows: (item: { kind: string; url?: unknown; device?: DeviceReference }) => boolean): boolean {
-    for (const view of useDocument.getState().views) {
-        const found = shows(view) ? view : nodesOfView(view).find(shows);
+function revealShowing(place: WorkspaceStores, shows: (item: { kind: string; url?: unknown; device?: DeviceReference }) => boolean): boolean {
+    const nodesOf = nodesOfViewIn(place);
+
+    for (const view of place.document.getState().views) {
+        const found = shows(view) ? view : nodesOf(view).find(shows);
         if (found !== undefined) {
-            revealNode(found.id);
+            revealNode(found.id, place);
             return true;
         }
     }
@@ -373,19 +375,18 @@ function revealShowing(shows: (item: { kind: string; url?: unknown; device?: Dev
 }
 
 /* The page at a launch's address: the browser that already shows it, else a new one on the canvas on screen, or as a view where there is none. */
-export function openLaunchAddress(url: string): void {
+export function openLaunchAddress(url: string, place: WorkspaceStores): void {
     const origin = originOf(url);
-    if (origin !== null && revealShowing((item) => item.kind === 'browser' && typeof item.url === 'string' && originOf(item.url) === origin)) {
+    if (origin !== null && revealShowing(place, (item) => item.kind === 'browser' && typeof item.url === 'string' && originOf(item.url) === origin)) {
         return;
     }
 
-    const place = placeInFront();
     void (hasActiveCanvas(place.document.getState()) ? createNodeAction('browser', { url }, place) : createViewAction('browser', { url }, place));
 }
 
 /* The device a launch runs on: the node or view that already shows it, else a new device view. */
-export function showLaunchDevice(device: DeviceInfo): void {
-    if (!revealShowing((item) => item.kind === 'device' && item.device !== undefined && deviceMatches(device, item.device))) {
-        void createViewAction('device', { device: deviceReferenceOf(device) }, placeInFront());
+export function showLaunchDevice(device: DeviceInfo, place: WorkspaceStores): void {
+    if (!revealShowing(place, (item) => item.kind === 'device' && item.device !== undefined && deviceMatches(device, item.device))) {
+        void createViewAction('device', { device: deviceReferenceOf(device) }, place);
     }
 }

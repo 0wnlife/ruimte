@@ -19,6 +19,7 @@ import { chosenLaunch, othersOf, outputOf, shortAddress, type LaunchView } from 
 import { useAddressReachable, useLaunches, useLaunchMenuOpen, useProjectLaunches } from '@/launches/state';
 import { basenameOf } from '@/paths/file-path';
 import { useEndpointId } from '@/state/current-endpoint';
+import { usePressPlace } from '@/state/places';
 import { useSettings } from '@/state/settings';
 import { useUi } from '@/state/ui';
 import { NodeNotice } from '@/surface/nodes/NodeNotice';
@@ -158,13 +159,18 @@ function LaunchPicker({ view, failed }: { view: LaunchView; failed: LaunchStatus
  */
 function LaunchDevice({ target }: { target: DeviceTarget }) {
     const { t } = useTranslation('launches');
+    const pressPlace = usePressPlace();
     const endpointId = useEndpointId();
     const { devices } = useDeviceList(endpointId);
     useEffect(() => deviceClientFor(endpointId)?.watch(), [endpointId]);
     const matched = matchLaunchDevice(target, devices);
     if (matched !== null) {
         return (
-            <button type="button" className="flex shrink-0 items-center gap-1 text-accent hover:underline" onClick={() => showLaunchDevice(matched)}>
+            <button
+                type="button"
+                className="flex shrink-0 items-center gap-1 text-accent hover:underline"
+                onClick={() => showLaunchDevice(matched, pressPlace())}
+            >
                 <Icon icon={Smartphone} size={12} /> {t('device.show')}
             </button>
         );
@@ -178,7 +184,7 @@ function LaunchDevice({ target }: { target: DeviceTarget }) {
             <Menu.Popup align="end">
                 {choices.length === 0 && <Menu.Item disabled>{t('device.none')}</Menu.Item>}
                 {choices.map((choice) => (
-                    <Menu.Item key={`${choice.backendId}:${choice.deviceId}`} onClick={() => showLaunchDevice(choice)}>
+                    <Menu.Item key={`${choice.backendId}:${choice.deviceId}`} onClick={() => showLaunchDevice(choice, pressPlace())}>
                         {choice.name} · {choice.runtime}
                     </Menu.Item>
                 ))}
@@ -197,6 +203,7 @@ interface LaunchLineMenuProps {
 
 function LaunchLineMenu({ command, address, reachable, className, children }: LaunchLineMenuProps) {
     const { t } = useTranslation('launches');
+    const pressPlace = usePressPlace();
 
     // A group has no command of its own, and a menu with no items would open empty.
     if (command === undefined && address === null) {
@@ -211,7 +218,7 @@ function LaunchLineMenu({ command, address, reachable, className, children }: La
             <ContextMenu.Popup>
                 {address !== null && reachable && (
                     <>
-                        <ContextMenu.Item onClick={() => openLaunchAddress(address)}>
+                        <ContextMenu.Item onClick={() => openLaunchAddress(address, pressPlace())}>
                             <Icon icon={ExternalLink} size={14} /> {t('line.openAddress')}
                         </ContextMenu.Item>
                         <ContextMenu.Separator />
@@ -235,6 +242,7 @@ function LaunchLineMenu({ command, address, reachable, className, children }: La
 /* The line above the output: where the command runs, what it is, and the address it answers on. */
 function LaunchOutput({ view }: { view: LaunchView }) {
     const { t } = useTranslation('launches');
+    const pressPlace = usePressPlace();
     const reachable = useAddressReachable();
     const { launch, status } = view;
     // The run knows the address with its own port in it, which the launch only names.
@@ -258,7 +266,7 @@ function LaunchOutput({ view }: { view: LaunchView }) {
                         <button
                             type="button"
                             className="flex shrink-0 items-center gap-1 text-accent hover:underline"
-                            onClick={() => openLaunchAddress(address)}
+                            onClick={() => openLaunchAddress(address, pressPlace())}
                         >
                             {shortAddress(address)}
                             <Icon icon={ExternalLink} size={12} />

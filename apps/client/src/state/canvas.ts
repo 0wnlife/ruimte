@@ -335,7 +335,7 @@ export const {
 } = editorBindings(defaultCanvases, (stores) => stores.canvases);
 
 /* What the editor of a view on screen holds. An editor made for a cell holds nothing until its view is loaded into it, so before that this is null too. */
-export function loadedCanvas(viewId: string, canvases: EditorRegistry<CanvasState> = defaultCanvases): CanvasState | null {
+export function loadedCanvas(viewId: string, canvases: EditorRegistry<CanvasState>): CanvasState | null {
     const canvas = canvases.peek(viewId)?.getState();
 
     return canvas?.viewId === viewId ? canvas : null;

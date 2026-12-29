@@ -72,6 +72,7 @@ describe('frontFallbacks', () => {
     test.each([
         ['a default of a parameter', 'function open(path, place = placeInFront()) {}'],
         ['a default in a taken-apart parameter', 'function open({ place = placeInFront() }) {}'],
+        ['a store of it', 'function open(path, stores = placeInFront) {}'],
         ['a method of a store', 'const files = { open(path, place = placeInFront()) {} };'],
         ['what stands behind ??', 'function open(place) { return place ?? placeInFront(); }']
     ])('finds the project in front as %s', (_, text) => {
