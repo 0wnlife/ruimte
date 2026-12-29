@@ -13,7 +13,9 @@ import { closeAfterSaving } from '@/state/unsaved-close';
 import { nodesOfView } from '@/state/view-nodes';
 import { transportFor } from '@/transport';
 import type { Transport } from '@/transport-api/transport';
+import { machineAnswers } from '@/transport/features';
 import { worktreeSessionsOf, worktreesLeftBy } from '@/worktree-rules/worktree-rows';
+import { withoutSetMembers } from '@/worktree-rules/worktree-sets';
 
 /*
  * Deletes what is selected on a canvas, the way `deleteSelected` does, but asks first when the chats
@@ -23,7 +25,7 @@ import { worktreeSessionsOf, worktreesLeftBy } from '@/worktree-rules/worktree-r
  */
 export function deleteSelectionAsking(
     store: StoreApi<CanvasState>,
-    transport: Pick<Transport, 'request'> | null,
+    transport: Pick<Transport, 'request' | 'connection'> | null,
     folder: string | null = useProject.getState().current?.folder ?? null
 ): Promise<void> {
     const { nodes, texts, lines, selection } = store.getState();
@@ -65,7 +67,15 @@ export function deleteSelectionAsking(
             worktreesLeftBy(worktrees, worktreeSessionsOf(going.map((id) => nodes[id]).filter((node) => node !== undefined)), worktreeSessionsOf(staying));
         // Counting the work runs git status in each worktree, so it waits until one is left behind and counts only those.
         const listed = await transport.request('git.worktree-list', { repo: folder });
-        const left = leftBy(listed.worktrees);
+        const leftListed = leftBy(listed.worktrees);
+
+        if (leftListed.length === 0) {
+            return { folder, worktrees: [] };
+        }
+
+        // A worktree set goes only as a whole, from its own dialog, so none of its worktrees is offered here.
+        const { sets } = machineAnswers(transport.connection, 'git.worktreeSets') ? await transport.request('git.worktreeSets', { folder }) : { sets: [] };
+        const left = withoutSetMembers(leftListed, sets);
 
         if (left.length === 0) {
             return { folder, worktrees: [] };

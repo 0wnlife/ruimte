@@ -76,6 +76,7 @@ const UNBOUNDED_REQUESTS: ReadonlySet<RequestType> = new Set<RequestType>([
     'git.suggestMessage',
     'git.worktree-add',
     'git.worktree-merge',
+    'git.worktreeSetAdd',
     'language.install',
     'language.rollback',
     'language.workspaceProblems',

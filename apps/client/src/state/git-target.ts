@@ -110,7 +110,8 @@ export function gitTargets(
               : [{ cwd: folder, label: basenameOf(folder), branch: null, kind: 'project' }];
     for (const set of sets) {
         if (set.members.some((member) => member.missing !== true)) {
-            targets.push({ cwd: set.path, label: set.branch, branch: set.branch, kind: 'worktree' });
+            const group = groups.find((entry) => entry.path === set.path);
+            targets.push({ cwd: set.path, label: set.branch, branch: set.branch, kind: 'worktree', ...(group ? { group: group.title } : {}) });
         }
     }
     for (const worktree of withoutSetMembers(worktrees, sets)) {

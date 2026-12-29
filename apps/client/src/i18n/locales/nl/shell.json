@@ -277,6 +277,13 @@
         "bind": "Koppelen",
         "failed": "Kon de worktree niet maken"
     },
+    "worktreeScope": {
+        "label": "Repositories",
+        "own": "Alleen {{name}}",
+        "every_one": "{{count}} repository",
+        "every_other": "Alle {{count}} repositories",
+        "everyHint": "Je krijgt één map met een worktree van elke repository, allemaal op deze branch. Elke repository begint bij zijn eigen HEAD."
+    },
     "newWorktreeChat": {
         "title": "Nieuwe chat in worktree",
         "description": "De chat werkt op een nieuwe branch, in een eigen kopie van je bestanden.",
@@ -285,6 +292,7 @@
         "baseCommit": "Basis: {{commit}} {{subject}}",
         "baseMissing": "Deze repository heeft geen branch, tag of commit met die naam.",
         "reusesWorktree": "Deze branch heeft al een worktree. De chat opent daarin.",
+        "reusesSet": "Deze branch heeft al een worktree van elke repository. De chat opent daarin.",
         "baseLooking": "De basis opzoeken…",
         "baseEmpty": "Typ een branch, tag of commit om vanaf te beginnen.",
         "noProvider": "Installeer eerst een agent zoals Claude Code of Codex op deze machine.",

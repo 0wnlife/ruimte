@@ -1,5 +1,5 @@
 import { Button, Dialog, ErrorBoundary, FormError, Icon, messageOf } from '@adecore/ui';
-import type { UncopiedFile, Worktree } from '@ruimte/contracts';
+import type { Worktree } from '@ruimte/contracts';
 import { GitBranch } from 'lucide-react';
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -7,10 +7,12 @@ import { openChatWith } from '@/action-port/chat-opening';
 import { useEndpointId } from '@/state/current-endpoint';
 import { useDocument } from '@/state/document';
 import { useProject } from '@/state/project';
+import { useTransport } from '@/workspace/context';
 import { newWorktreeChatDialog } from '@/worktrees/dialogs';
+import { makeWorktree, type MadeWorktree } from '@/worktrees/make-worktree';
 import { copyWorktreeFilesAgain, useWorktreeFiles } from '@/worktrees/use-worktree-files';
 import { useWorktreePort } from '@/worktrees/use-worktree-port';
-import { createStartWorktree, useWorktreeStart } from '@/worktrees/use-worktree-start';
+import { useWorktreeStart, wantedWorktree } from '@/worktrees/use-worktree-start';
 import { createWorktreeChat } from '@/worktrees/worktree-chat';
 import { WorktreeFilesField } from '@/worktrees/WorktreeFilesPicker';
 import { ReusedWorktreePort, WorktreePortField } from '@/worktrees/WorktreePortField';
@@ -41,14 +43,15 @@ export function NewWorktreeChatDialog() {
 function NewWorktreeChatForm({ onDone }: { onDone(): void }) {
     const { t } = useTranslation(['shell', 'common']);
     const endpointId = useEndpointId();
+    const transport = useTransport();
     const project = useProject((s) => s.current);
     const folder = project?.folder ?? null;
     const rule = useDocument((s) => s.accounts);
-    const start = useWorktreeStart(folder, rule);
+    const start = useWorktreeStart(folder, { rule, sets: true });
     const files = useWorktreeFiles(endpointId, project?.projectId ?? null);
     const port = useWorktreePort(endpointId, project?.projectId ?? null);
     // The worktree stands and misses files, so the person decides whether the chat starts without them.
-    const [held, setHeld] = useState<{ worktree: Worktree; uncopied: UncopiedFile[] } | null>(null);
+    const [held, setHeld] = useState<MadeWorktree | null>(null);
     const [busy, setBusy] = useState(false);
     const [failure, setFailure] = useState<string | null>(null);
     const readingFiles = files !== null && files.result === null && files.unread === null;
@@ -75,7 +78,7 @@ function NewWorktreeChatForm({ onDone }: { onDone(): void }) {
     }
 
     async function make(): Promise<void> {
-        if (start === null) {
+        if (start === null || project === null || folder === null) {
             return;
         }
 
@@ -84,7 +87,7 @@ function NewWorktreeChatForm({ onDone }: { onDone(): void }) {
             await files.save();
         }
 
-        const made = await createStartWorktree(start, port?.chosen ?? null);
+        const made = await makeWorktree(wantedWorktree(start, port?.chosen ?? null), { transport, folder, projectId: project.projectId });
 
         if (made.uncopied.length > 0) {
             setHeld(made);
@@ -159,8 +162,10 @@ function NewWorktreeChatForm({ onDone }: { onDone(): void }) {
         <>
             <Dialog.Text className="mt-1">{t('newWorktreeChat.description')}</Dialog.Text>
             {start !== null && <WorktreeStartFields start={start} idPrefix="new-worktree" onSubmit={begin} />}
-            {start !== null && !start.several && files !== null && <WorktreeFilesField files={files} reuses={start.reuses} project={project?.name ?? ''} />}
-            {start !== null && !start.several && !start.reuses && port !== null && (
+            {start !== null && start.scope.scope !== null && files !== null && (
+                <WorktreeFilesField files={files} reuses={start.reuses} project={project?.name ?? ''} />
+            )}
+            {start !== null && start.scope.scope !== null && !start.reuses && port !== null && (
                 <WorktreePortField port={port} folded={files !== null && files.result !== null && files.result.choice !== null} onSubmit={begin} />
             )}
             {start !== null && start.reusedPort !== null && <ReusedWorktreePort port={start.reusedPort} />}

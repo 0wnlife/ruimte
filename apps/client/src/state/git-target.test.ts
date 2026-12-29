@@ -137,6 +137,10 @@ describe('a worktree set', () => {
         expect(targets.filter((target) => target.kind === 'worktree').map((target) => target.cwd)).toEqual([set.path, lexer.path]);
     });
 
+    test('is named with the group that binds it', () => {
+        expect(gitTargets([{ path: set.path, title: 'Checkout' }], [], '/repo', [], [set]).at(-1)).toMatchObject({ cwd: set.path, group: 'Checkout' });
+    });
+
     test('a node working in it points the panel at the whole set', () => {
         expect(gitTarget(nodes(node('t1', { cwd: '/wt/feature/repo' })), ['t1'], '/repo', [member], [set])).toEqual({
             cwd: set.path,

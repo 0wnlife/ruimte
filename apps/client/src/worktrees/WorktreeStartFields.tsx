@@ -6,6 +6,7 @@ import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { submitOnEnter } from '@/surface/submit-on-enter';
 import type { WorktreeStart, WorktreeStartAccounts } from '@/worktrees/use-worktree-start';
+import { WorktreeScopeField } from '@/worktrees/WorktreeScopeField';
 
 // The item that leaves the account to the project and the order; no account id is empty.
 const DEFAULT_ACCOUNT = '';
@@ -24,23 +25,24 @@ export function WorktreeStartFields({ start, idPrefix, onSubmit }: { start: Work
             ? t('newWorktreeChat.baseCommit', { commit: commit.commit.slice(0, 7), subject: commit.subject })
             : t(baseEmpty ? 'newWorktreeChat.baseEmpty' : 'newWorktreeChat.baseLooking');
 
-    if (start.several) {
+    if (start.scope.scope === null) {
         return <Dialog.Text className="mt-3">{t('newWorktreeChat.severalRepos')}</Dialog.Text>;
     }
 
     return (
         <>
+            <WorktreeScopeField choice={start.scope} />
             {start.refsFailure !== null && <FormError className="mt-3 break-words">{start.refsFailure}</FormError>}
             {pickable.length === 0 && <Dialog.Text className="mt-3">{t('newWorktreeChat.noProvider')}</Dialog.Text>}
             <Field
                 label={t('newWorktreeChat.branchLabel')}
                 error={start.branchProblem}
-                hint={start.reuses ? t('newWorktreeChat.reusesWorktree') : undefined}
+                hint={start.reuses ? t(start.scope.scope === 'set' ? 'newWorktreeChat.reusesSet' : 'newWorktreeChat.reusesWorktree') : undefined}
                 className="mt-3"
             >
                 <Input mono value={start.branch} spellCheck={false} onChange={(e) => start.setBranch(e.target.value)} onKeyDown={keys} />
             </Field>
-            {!start.reuses && (
+            {!start.reuses && start.scope.scope === 'repository' && (
                 <Field label={t('newWorktreeChat.baseLabel')} hint={baseProblem === undefined ? baseHint : undefined} error={baseProblem} className="mt-3">
                     <Input
                         mono

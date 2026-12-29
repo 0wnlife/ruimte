@@ -50,7 +50,7 @@ import { ForkMenuItem } from '@/chat/ForkMenuItem';
 import { useOffersFork } from '@/chat/use-offers-fork';
 import { workflowCandidates, type WorkflowCandidate } from '@/chat/workflow/beside-workflows';
 import { useWorkflowBesideSwitch } from '@/chat/workflow/workflow-beside-state';
-import { useGroupWorktrees, useWorktreeOf } from '@/controllers/worktrees';
+import { useGroupWorktrees, useWorktreeOf, useWorktreeSetOf } from '@/controllers/worktrees';
 import { NodeMenuSlot } from '@/extensions/SlotSurfaces';
 import { FileActionItems } from '@/files/FileActionItems';
 import { FlagSubmenu } from '@/project/FlagSubmenu';
@@ -73,7 +73,7 @@ import { useWorkspace } from '@/workspace/connections';
 import { useTransport } from '@/workspace/context';
 import { NodeMachineScope } from '@/workspace/node-machine';
 import { workFolderOf, worktreeDiffTab } from '@/worktree-rules/worktree-rows';
-import { worktreeBindDialog, worktreeMergeDialog, worktreeRemovalDialog } from '@/worktrees/dialogs';
+import { worktreeBindDialog, worktreeMergeDialog, worktreeRemovalDialog, worktreeSetMergeDialog, worktreeSetRemovalDialog } from '@/worktrees/dialogs';
 
 interface NodeMenuProps {
     id: string;
@@ -143,7 +143,9 @@ function NodeMenuContent({ id, viewId: targetViewId, node, onRename, snooze, cre
     const transport = useTransport();
     // The project's worktrees, which a delete asks about, are the workspace's.
     const workspaceTransport = useWorkspace()?.connection.transport ?? transport;
-    const nodeWorktree = useWorktreeOf(node === undefined ? undefined : workFolderOf(node, chatId));
+    const workFolder = node === undefined ? undefined : workFolderOf(node, chatId);
+    const nodeWorktree = useWorktreeOf(workFolder);
+    const worktreeSet = useWorktreeSetOf(node?.kind === 'group' ? node.worktree?.path : workFolder);
     const groupWorktrees = useGroupWorktrees(node?.kind === 'group' ? id : null);
     const viewId = targetViewId ?? canvasViewId;
     const runsHidden = useRunsHidden(viewId, id);
@@ -358,13 +360,13 @@ function NodeMenuContent({ id, viewId: targetViewId, node, onRename, snooze, cre
                     </ContextMenu.Popup>
                 </ContextMenu.SubmenuRoot>
             )}
-            {(nodeWorktree !== null || groupWorktreePaths.length > 0) && projectFolder !== null && (
+            {(worktreeSet !== null || nodeWorktree !== null || groupWorktreePaths.length > 0) && projectFolder !== null && (
                 <ContextMenu.SubmenuRoot>
                     <ContextMenu.SubmenuTrigger>
                         <Icon icon={GitBranch} size={14} /> {t('menu.worktree')}
                     </ContextMenu.SubmenuTrigger>
                     <ContextMenu.Popup>
-                        {nodeWorktree !== null && (
+                        {worktreeSet === null && nodeWorktree !== null && (
                             <ContextMenu.Item
                                 onClick={() => {
                                     // Selecting the node is what points the git panel at the worktree it works in.
@@ -378,7 +380,10 @@ function NodeMenuContent({ id, viewId: targetViewId, node, onRename, snooze, cre
                                 <ContextMenu.Hint className="font-mono">{nodeWorktree.branch}</ContextMenu.Hint>
                             </ContextMenu.Item>
                         )}
-                        <WorktreeItems folder={projectFolder} paths={nodeWorktree !== null ? [nodeWorktree.path] : groupWorktreePaths} />
+                        <WorktreeItems
+                            folder={projectFolder}
+                            of={worktreeSet !== null ? { set: worktreeSet.path } : { paths: nodeWorktree !== null ? [nodeWorktree.path] : groupWorktreePaths }}
+                        />
                     </ContextMenu.Popup>
                 </ContextMenu.SubmenuRoot>
             )}
@@ -466,15 +471,20 @@ function NodeMenuContent({ id, viewId: targetViewId, node, onRename, snooze, cre
     );
 }
 
-function WorktreeItems({ folder, paths }: { folder: string; paths: string[] }) {
+/* A set merges and goes as a whole: removing the worktree of one repository would take the folders of the others inside it. */
+function WorktreeItems({ folder, of }: { folder: string; of: { set: string } | { paths: string[] } }) {
     const { t } = useTranslation('canvas');
+    const count = 'set' in of ? 1 : of.paths.length;
+    const merge = (): void => ('set' in of ? worktreeSetMergeDialog.set({ folder, path: of.set }) : worktreeMergeDialog.set({ folder, paths: of.paths }));
+    const remove = (): void => ('set' in of ? worktreeSetRemovalDialog.set({ folder, path: of.set }) : worktreeRemovalDialog.set({ folder, paths: of.paths }));
+
     return (
         <>
-            <ContextMenu.Item onClick={() => worktreeMergeDialog.set({ folder, paths })}>
-                <Icon icon={GitMerge} size={14} /> {t('menu.mergeWorktrees', { count: paths.length })}
+            <ContextMenu.Item onClick={merge}>
+                <Icon icon={GitMerge} size={14} /> {t('menu.mergeWorktrees', { count })}
             </ContextMenu.Item>
-            <ContextMenu.Item className="text-status-error" onClick={() => worktreeRemovalDialog.set({ folder, paths })}>
-                <Icon icon={Trash} size={14} /> {t('menu.removeWorktrees', { count: paths.length })}
+            <ContextMenu.Item className="text-status-error" onClick={remove}>
+                <Icon icon={Trash} size={14} /> {t('menu.removeWorktrees', { count })}
             </ContextMenu.Item>
         </>
     );
