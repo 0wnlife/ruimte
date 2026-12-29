@@ -75,6 +75,7 @@ async function linkedRig({
     const paths = new PathMap(KEY, [{ host: app, inside: INSIDE }]);
     const mounted = new MountedFs(fs, { life: 1, paths, title: 'Box' });
     const placement: Placement = {
+        container: null,
         environment: 'ext/box',
         title: 'Box',
         tty: ['box', '-it'],

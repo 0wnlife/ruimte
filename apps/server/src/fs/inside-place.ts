@@ -1,11 +1,13 @@
-import { join, posix } from 'node:path';
+import { isAbsolute, join, posix, resolve } from 'node:path';
 import { CodedError } from '@adecore/agents';
+import { isWithin } from '@adecore/utils/path';
 import { PROJECT_DIR, shownPath } from '@ruimte/contracts';
 import { isUnanswered, orAbsent, orUnseen, ProjectFsError } from '../disk/fs-error.ts';
 import { readInsideOnly } from '../disk/inside-path.ts';
 import { isMachineStatePath, MachineHomeError, type MachineHome } from '../disk/machine-home.ts';
 import { isInside } from '../disk/paths.ts';
-import type { ProjectFs } from '../disk/project-fs.ts';
+import { toPosix } from '../disk/posix-path.ts';
+import type { FsLookup, ProjectFs } from '../disk/project-fs.ts';
 import { realOrSelf as realOnMachine } from '../disk/real-path.ts';
 import type { WorkPlaces } from '../environments/work-places.ts';
 import { errorText } from '../error-text.ts';
@@ -31,7 +33,7 @@ export interface InsidePlace {
     /* The one folder a request keeps to besides, with its links resolved; null for a request that names none. */
     within: string | null;
     /* What the machine keeps for itself, which a folder it shows inside may hold (`landIn`). */
-    home: Pick<MachineHome, 'refuse' | 'policy'>;
+    home: Pick<MachineHome, 'refuse' | 'refuseHolding' | 'policy'>;
 }
 
 type InsideErrorCode = 'outside-project' | 'project-not-found' | 'environment-not-ready' | 'not-held' | 'bad-path' | 'git-state' | 'ruimte-state';
@@ -50,11 +52,15 @@ export interface InsidePlacesDeps {
 }
 
 /*
- * What a path stands for that a process of a project names. Inside its environment an absolute path is one of there, so
- * the machine's file of the same name is another one, and while nobody can say what it is there, neither can it stand in.
+ * What a path stands for that a process of a project names. Inside its environment an absolute path is one of there, and
+ * so is a relative one that leaves the folder it starts from, so the machine's file of the same name is another one, and
+ * while nobody can say what it is there, neither can it stand in.
  */
 export type NamedPath =
-    /* As written: a relative path, one that says itself that it exists only inside, or one of a project that runs on the machine. */
+    /*
+     * As written: a relative path that stays in the project or the folder it starts from, one that says itself that it exists
+     * only inside, or one of a project that runs on the machine.
+     */
     | { kind: 'here' }
     /* How the path inside goes by here; null for one this machine cannot spell. */
     | { kind: 'inside'; path: string | null }
@@ -82,8 +88,10 @@ export interface InsidePlaces {
     wholePlaceOf(projectId: string): Promise<InsidePlace | null>;
     /* The same for a client, held as above. */
     projectPlaceOf(clientId: string, projectId: string, within?: string): Promise<InsidePlace | null>;
-    /* What a path stands for that a process of the project in `folder` names. */
-    nameOf(folder: string, path: string): NamedPath;
+    /* What a path stands for that a process of the project in `folder` names, a relative one from `cwd`, the project's folder without it. */
+    nameOf(folder: string, path: string, cwd?: string): NamedPath;
+    /* Whether the project in `folder` runs inside an environment, also while that is not ready. */
+    runsInside(folder: string): boolean;
     /* Where the worktrees of the project in `folder` go that exist only inside. */
     rootsOf(folder: string): readonly string[];
 }
@@ -151,6 +159,14 @@ export function insidePlaces({ work, folderOf, projectOfFolder, holdersOf, workt
         };
     };
 
+    /* What the project in a folder of the machine runs in now, or null for one that runs on the machine. */
+    const insideOf = (folder: string): FsLookup | null => {
+        const projectId = projectOfFolder(folder);
+        const lookup = projectId === null ? null : work.now(projectId);
+
+        return lookup?.kind === 'ready' && lookup.fs.place.kind === 'machine' ? null : lookup;
+    };
+
     return {
         ownPathOf: async (path) => {
             const projectId = readInsideOnly(path) === null ? null : work.ownerOf(path);
@@ -170,21 +186,21 @@ export function insidePlaces({ work, folderOf, projectOfFolder, holdersOf, workt
 
             return place === null ? null : await heldBy(clientId, place, within);
         },
-        nameOf: (folder, path) => {
-            const projectId = projectOfFolder(folder);
+        nameOf: (folder, path, cwd = folder) => {
+            const lookup = insideOf(folder);
 
-            if (projectId === null || !posix.isAbsolute(path) || readInsideOnly(path) !== null) {
+            if (lookup === null || (posix.isAbsolute(path) ? readInsideOnly(path) !== null : staysIn([folder, cwd], path, cwd))) {
                 return { kind: 'here' };
             }
-
-            const lookup = work.now(projectId);
-
             if (lookup.kind === 'not-ready') {
                 return lookup;
             }
 
-            return lookup.fs.place.kind === 'machine' ? { kind: 'here' } : { kind: 'inside', path: namedHere(lookup.fs, posix.normalize(path)) };
+            const named = posix.isAbsolute(path) ? posix.normalize(path) : programPath(lookup.fs, cwd, path);
+
+            return { kind: 'inside', path: named === null ? null : namedHere(lookup.fs, named) };
         },
+        runsInside: (folder) => insideOf(folder) !== null,
         rootsOf: (folder) => {
             const projectId = projectOfFolder(folder);
 
@@ -208,6 +224,24 @@ function shownAs(fs: ProjectFs, path: string): string | null {
         return fs.fromProgram(fs.toProgram(path));
     } catch (e) {
         if (e instanceof ProjectFsError && e.code === 'outside-root') {
+            return null;
+        }
+
+        throw e;
+    }
+}
+
+/* Whether a path written from `cwd` needs no environment to say what it is: it stays in one of these folders, or is no path of a program inside. */
+function staysIn(folders: readonly string[], path: string, cwd: string): boolean {
+    return isAbsolute(path) || folders.some((folder) => isWithin(folder, resolve(cwd, path)));
+}
+
+/* A relative path as a program that stands in `cwd` means it inside; null when nothing inside shows that folder. */
+function programPath(fs: ProjectFs, cwd: string, path: string): string | null {
+    try {
+        return posix.resolve(fs.toProgram(cwd), toPosix(path));
+    } catch (e) {
+        if (e instanceof ProjectFsError) {
             return null;
         }
 
@@ -363,17 +397,47 @@ export async function mayRead(place: InsidePlace, roots: readonly string[], path
 }
 
 /*
- * Which of the names below a judged folder a list or a search tells of: every one, but for the machine's own state in a
- * folder of the machine, which its own lists leave out as well. `real` is the real path of that folder.
+ * Refuses a change of everything under a path that takes the home of the machine along, or any folder of the machine shown
+ * deeper in one that exists only inside: a removal would go through it, and a move would leave it at a path that hides whose
+ * it is.
+ */
+async function refuseTakingMachine({ fs, home }: InsidePlace, real: string): Promise<void> {
+    if (readInsideOnly(real) === null) {
+        await home.refuseHolding(real);
+
+        return;
+    }
+
+    const [shown] = fs.machineFoldersIn(real);
+
+    if (shown !== undefined) {
+        throw new InsideError('outside-project', `${shownPath(real)} holds a folder of this machine at ${shown.at}, so it is not changed from here`);
+    }
+}
+
+/*
+ * Which of the names below a judged folder a list, a search or a watch tells of: every one, but for the machine's own state in
+ * a folder of the machine, which its own lists leave out as well. `real` is the real path of that folder.
  */
 export async function namesOpenBelow(place: InsidePlace, real: string): Promise<(relative: string) => boolean> {
-    if (readInsideOnly(real) !== null) {
+    const shown = readInsideOnly(real) === null ? [{ at: '', folder: real }] : place.fs.machineFoldersIn(real);
+
+    if (shown.length === 0) {
         return () => true;
     }
 
-    const [policy, top] = await Promise.all([place.home.policy(), realOnMachine(real)]);
+    const policy = await place.home.policy();
+    const folders = await Promise.all(shown.map(async ({ at, folder }) => ({ at, folder: await realOnMachine(folder) })));
 
-    return (relative) => !isMachineStatePath(policy, join(top, relative));
+    // One may be shown inside another, and hides what that one has there.
+    folders.sort((left, right) => right.at.length - left.at.length);
+
+    return (relative) => {
+        const name = toPosix(relative);
+        const nearest = folders.find(({ at }) => at === '' || name === at || name.startsWith(`${at}/`));
+
+        return nearest === undefined || !isMachineStatePath(policy, join(nearest.folder, name.slice(nearest.at.length)));
+    };
 }
 
 /* The place for a request that keeps to one folder of the project, itself judged against the project's roots. */
@@ -421,6 +485,9 @@ export async function judgeChange(
     const asked = insidePath(place, path);
     const { real, exists } = await realInside(place.fs, asked, keepLink);
     const root = await landIn(place, known ?? (await realRootsOf(place)), real, asked);
+
+    await refuseTakingMachine(place, real);
+
     const segments = place.fs.path.relative(root, real).split(place.fs.path.sep);
     // A root holds worktrees, each with a folder of Ruimte of its own, so that folder is looked for at any depth.
     const state = segments.slice(Math.max(segments.indexOf(PROJECT_DIR), 0));

@@ -13,6 +13,8 @@ const REF_FORMAT = `%(refname:short)${FIELD}%(committerdate:unix)${FIELD}%(HEAD)
 /* One entry of `git worktree list --porcelain`. */
 export interface Listed {
     path: string;
+    /* The path as git wrote it, which it takes back as an argument wherever the worktree stands. */
+    printed: string;
     /* Null on a detached HEAD; `withOperationBranches` fills in the branch a rebase or a bisect left. */
     branch: string | null;
     head: string | null;
@@ -26,7 +28,8 @@ export function parseWorktreeList(output: string): Listed[] {
     let current: Listed | null = null;
     for (const line of output.split('\n')) {
         if (line.startsWith('worktree ')) {
-            current = { path: gitNative(line.slice('worktree '.length)), branch: null, head: null, locked: false, prunable: false };
+            const printed = line.slice('worktree '.length);
+            current = { path: gitNative(printed), printed, branch: null, head: null, locked: false, prunable: false };
             entries.push(current);
         } else if (current === null) {
             continue;

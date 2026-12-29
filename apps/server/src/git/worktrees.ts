@@ -5,7 +5,6 @@ import { KeyedSerializer } from '@adecore/utils/async';
 import type { GitRepo, GitReposResult, UncopiedFile, Worktree, WorktreeWork } from '@ruimte/contracts';
 import { homeFolder } from '@ruimte/service/home';
 import { ClientSinks } from '../client-sinks.ts';
-import { isHidden, orAbsent } from '../disk/fs-error.ts';
 import { isInside } from '../disk/paths.ts';
 import type { PlaceKey } from '../disk/place-key.ts';
 import { errorText } from '../error-text.ts';
@@ -13,14 +12,23 @@ import type { SessionSink } from '../wire.ts';
 import { trustGitFolder } from './bare-repository.ts';
 import { checkpointIndexFile, folderKey } from './checkpoints.ts';
 import { existingGitPaths } from './conflict.ts';
-import { currentGit, gitCacheKey, gitPath, gitPaths, gitReaches, gitWithin } from './executor.ts';
+import { currentGit, gitCacheKey, gitNative, gitPath, gitPaths, gitReaches, gitWithin } from './executor.ts';
 import type { NewWorktree } from './ignored-copies.ts';
 import { localBranch, parseWorktreeList, withOperationBranches, type Listed } from './refs.ts';
 import { cachedRepos } from './repo-cache.ts';
-import { makeRepoFolder, repoFileExists, worktreeFolderMode } from './repo-files.ts';
+import { makeRepoFolder, refuseHoldingMachine, repoFileExists, worktreeFolderMode } from './repo-files.ts';
 import { GitError, isOutsideRepository, READ_ONLY_GIT, git, gitOrThrow as run, runGit, toplevel, verifyRev } from './run.ts';
 import { parsePorcelain, resolveBase } from './status.ts';
 import type { WorktreeAgent, WorktreeAgents } from './worktree-merge.ts';
+import {
+    elsewhere,
+    locateWorktrees,
+    standingOf,
+    standingOfRecord,
+    type LocatedWorktree,
+    type RememberedElsewhere,
+    type Repository
+} from './worktree-places.ts';
 import { WorktreeRegister, type WorktreeRecord } from './worktree-register.ts';
 import { WorktreeSetRegister } from './worktree-set-register.ts';
 import { clearSubmodules, countOwnSubmoduleCommits, initSubmodules } from './worktree-submodules.ts';
@@ -71,14 +79,19 @@ interface RemoveOptions {
 }
 
 export interface WorktreeState {
-    entry: Listed | null;
-    /* The register key, which is the path git reported when the worktree was made. */
+    entry: LocatedWorktree | null;
+    /* The register key, which is the path git reported when the worktree was made; null when the register does not have it. */
     key: string | null;
     record: WorktreeRecord | undefined;
     missing: boolean;
     work: WorktreeWork;
     target: string | null;
     label: string;
+}
+
+/* A worktree git or the register knows, among the others of its repository. */
+interface FoundWorktree extends Pick<WorktreeState, 'entry' | 'key' | 'record' | 'label'> {
+    entries: LocatedWorktree[];
 }
 
 interface RemoveResult {
@@ -91,6 +104,18 @@ export function countStatus(output: string): { changed: number; untracked: numbe
     const { entries } = parsePorcelain(output);
     const untracked = entries.filter((entry) => entry.untracked).length;
     return { changed: entries.length - untracked, untracked };
+}
+
+/* The changes in a checkout. `nested` are the other members of a worktree set inside it, which are checkouts of their own and not files of it. */
+export async function changesIn(checkout: string, nested: readonly string[]): Promise<{ changed: number; untracked: number }> {
+    // A submodule with changes, or with commits its pointer does not hold yet, is work too, whatever its `ignore` setting hides.
+    const status = await run(
+        ['status', '--porcelain=v2', '-z', '-uall', '--ignore-submodules=none', '--', '.', ...nested.map((path) => `:(exclude)${path}`)],
+        checkout,
+        READ_ONLY_GIT
+    );
+
+    return countStatus(status);
 }
 
 export function workSentence(branch: string, work: WorktreeWork, target: string | null): string {
@@ -195,9 +220,19 @@ export interface WorktreesInside {
     rootsOf(project: PlaceKey): readonly { repository: string; root: string }[];
     /* Hears the worktrees git lists for a repository there, wherever a person made them, so their files are reached. */
     listed(project: PlaceKey, repository: string, worktrees: readonly string[]): Promise<void>;
+    remembered: RememberedElsewhere;
+    sharesEnvironment(left: string, right: string): boolean;
+    /* Whether what a project changes inside in a folder of the machine changes that folder, and no copy of it. */
+    writesTo(project: PlaceKey, folder: string): boolean;
 }
 
-const NONE_INSIDE: WorktreesInside = { rootsOf: () => [], listed: async () => undefined };
+const NONE_INSIDE: WorktreesInside = {
+    rootsOf: () => [],
+    listed: async () => undefined,
+    remembered: async () => null,
+    sharesEnvironment: () => false,
+    writesTo: () => true
+};
 
 /*
  * Worktrees of a repository, kept outside it so the repository itself stays clean:
@@ -256,11 +291,14 @@ export class Worktrees {
     /*
      * The folder a new worktree or worktree set of a folder goes in, made when it was not there: the one place that decides
      * it. Git that runs inside an environment for a folder of the machine sees only what is shared with it, so without the
-     * machine's worktree folder among that they exist only inside, beside the folder there and never in it.
+     * machine's worktree folder among that, or with a copy of it or one nobody inside may write, they exist only inside,
+     * beside the folder there and never in it.
      */
     async roomFor(folder: string): Promise<string> {
         const own = this.checkoutFolder();
-        const room = gitReaches(own) ? join(own, folderKey(folder)) : this.roomInside(folder);
+        const { place } = currentGit().fs;
+        const isShared = gitReaches(own) && (place.kind !== 'mounted' || this.inside.writesTo(place.id, own));
+        const room = isShared ? join(own, folderKey(folder)) : this.roomInside(folder);
 
         await makeRepoFolder(room, worktreeFolderMode());
 
@@ -464,17 +502,16 @@ export class Worktrees {
 
     /* Every worktree of the repository, or only those at `paths`, each written as this list answered it before. */
     async list(repo: string, options: { inspect?: boolean; paths?: readonly string[] } = {}): Promise<Worktree[]> {
-        const { main, entries } = await this.read(repo);
-        const records = await this.registerOf(main).read();
+        const { main, entries: found } = await this.read(repo);
+        const { entries, records } = await this.locate(main, found);
         const asked = options.paths === undefined ? null : new Set(options.paths);
         const wanted = (path: string): boolean => asked === null || asked.has(path);
         // Only the rows are narrowed: `inspect` needs every entry, or a submodule commit another worktree holds too counts as work.
         const rows = entries.filter((entry) => wanted(entry.path));
         const listed = await Promise.all(
             rows.map(async (entry): Promise<Worktree> => {
-                const record = records.get(entry.path);
-                const standing = entry.prunable ? 'missing' : await standingOf(entry.path);
-                const missing = standing === 'missing';
+                const record = entry.key === null ? undefined : records.get(entry.key);
+                const missing = entry.standing.kind === 'missing';
                 return {
                     path: entry.path,
                     branch: entry.branch ?? '(detached)',
@@ -482,22 +519,23 @@ export class Worktrees {
                     ...(missing ? { missing: true } : {}),
                     ...(entry.locked ? { locked: true } : {}),
                     // What an environment does not share cannot be counted, and a row without work says so.
-                    ...(options.inspect && standing !== 'hidden' ? { work: (await this.inspect(main, entries, entry, record, missing)).work } : {})
+                    ...(options.inspect && entry.standing.kind !== 'hidden' ? { work: (await this.inspect(main, entries, entry, record, missing)).work } : {})
                 };
             })
         );
         // A register entry whose worktree git no longer knows still has a branch with work on it, until that branch goes too.
-        const known = new Set(entries.map((entry) => entry.path));
+        const known = new Set(entries.flatMap((entry) => [entry.path, ...(entry.key === null ? [] : [entry.key])]));
         for (const [path, record] of records) {
             if (!wanted(path) || known.has(path) || !(await this.branchExists(main, record.branch))) {
                 continue;
             }
+            const { kind } = await standingOfRecord(this.placesOf(main, records), path);
             listed.push({
                 path,
                 branch: record.branch,
                 ...recordFields(record),
-                missing: true,
-                ...(options.inspect ? { work: (await this.inspect(main, entries, null, record, true)).work } : {})
+                ...(kind === 'hidden' ? {} : { missing: true }),
+                ...(options.inspect && kind !== 'hidden' ? { work: (await this.inspect(main, entries, null, record, true)).work } : {})
             });
         }
         return listed;
@@ -527,11 +565,15 @@ export class Worktrees {
         const { main } = await this.read(repo);
         return await this.serialize(main, async () => {
             const { entries } = await this.read(repo);
-            const existing = entries.find((entry) => entry.path !== main && entry.branch === branch);
-            if (existing === undefined) {
+            if (!entries.some((entry) => entry.path !== main && entry.branch === branch)) {
                 return await this.make(repo, main, entries, branch, origin, options);
             }
-            const record = (await this.registerOf(main).read()).get(existing.path);
+            const { entries: located, records } = await this.locate(main, entries);
+            const existing = located.find((entry) => entry.path !== main && entry.branch === branch)!;
+            if (existing.standing.kind === 'hidden') {
+                throw elsewhere(branch, existing.standing.where);
+            }
+            const record = existing.key === null ? undefined : records.get(existing.key);
             if (origin.madeBy !== 'client' && record?.nodeId !== undefined && record.nodeId !== origin.nodeId) {
                 throw new GitError('worktree-taken', `The worktree of ${branch} belongs to ${record.nodeId}; name another branch.`);
             }
@@ -793,9 +835,13 @@ export class Worktrees {
 
     /* Refuses while an agent is in a turn in the worktree, or stops the agents there when told to. */
     private async settleAgents(main: string, path: string, stop: boolean): Promise<void> {
-        const { entry, record, label } = await this.describe(main, path);
+        const { entry, record, label } = await this.find(main, path);
         if (entry === null) {
             return;
+        }
+        // Before anyone is stopped for a removal that is refused.
+        if (entry.standing.kind === 'there') {
+            refuseHoldingMachine(entry.path);
         }
         await stopOrRefuse(this.agents, this.agents.in(entry.path, record?.nodeId), label, stop);
     }
@@ -815,22 +861,67 @@ export class Worktrees {
      * or against the branch `against` names.
      */
     async describe(main: string, path: string, against?: string): Promise<WorktreeState> {
-        const { entries } = await this.read(main);
-        const records = await this.registerOf(main).read();
+        const { entries, entry, key, record, label } = await this.find(main, path);
+        const missing = entry === null || entry.standing.kind === 'missing';
+        const { work, target } = await this.inspect(main, entries, entry, record, missing, against);
+        return { entry, key, record, missing, work, target, label };
+    }
+
+    /* Refuses while a worktree stands where git does not reach it from here. Whatever else is wrong with it is for the caller to find. */
+    async refuseElsewhere(main: string, path: string): Promise<void> {
+        try {
+            await this.find(main, path);
+        } catch (error) {
+            if (error instanceof GitError && error.code === 'worktree-elsewhere') {
+                throw error;
+            }
+        }
+    }
+
+    /* A worktree by its path, the one git writes for it included. Refuses one that is hidden, whatever is asked of it. */
+    private async find(main: string, path: string): Promise<FoundWorktree> {
+        const { entries, records } = await this.locate(main, (await this.read(main)).entries);
         const { resolve, basename } = gitPaths();
         const wanted = resolve(path);
-        const entry = entries.find((candidate) => candidate.path !== main && resolve(candidate.path) === wanted) ?? null;
-        const key = entry?.path ?? [...records.keys()].find((candidate) => resolve(candidate) === wanted) ?? null;
+        const others = entries.filter((candidate) => candidate.path !== main);
+        const entry =
+            others.find((candidate) => resolve(candidate.path) === wanted) ??
+            others.find((candidate) => resolve(gitNative(candidate.printed)) === wanted) ??
+            null;
+        const key = entry === null ? ([...records.keys()].find((candidate) => resolve(candidate) === wanted) ?? null) : entry.key;
         const record = key === null ? undefined : records.get(key);
+        const label = entry?.branch ?? record?.branch ?? basename(wanted);
+        const standing = entry?.standing ?? (key === null ? null : await standingOfRecord(this.placesOf(main, records), key));
+        if (standing?.kind === 'hidden') {
+            throw elsewhere(label, standing.where);
+        }
         if (entry === null && (record === undefined || !(await this.branchExists(main, record.branch)))) {
             if (key !== null) {
                 await this.registerOf(main).delete(key);
             }
             throw new GitError('worktree-not-found', `${path} is not a worktree of ${main}`);
         }
-        const missing = entry === null || entry.prunable || !(await repoFileExists(entry.path));
-        const { work, target } = await this.inspect(main, entries, entry, record, missing, against);
-        return { entry, key, record, missing, work, target, label: entry?.branch ?? record?.branch ?? basename(wanted) };
+        return { entries, entry, key, record, label };
+    }
+
+    private placesOf(main: string, records: ReadonlyMap<string, WorktreeRecord>): Repository {
+        const { remembered, sharesEnvironment } = this.inside;
+
+        return { main, records, remembered, sharesEnvironment };
+    }
+
+    /* The main checkout of a repository, and every other worktree git lists with where it stands. */
+    async located(repo: string): Promise<{ main: string; entries: LocatedWorktree[] }> {
+        const { main, entries } = await this.read(repo);
+
+        return { main, entries: (await this.locate(main, entries)).entries };
+    }
+
+    /* What git lists with where each stands, and the register that says so. */
+    private async locate(main: string, entries: readonly Listed[]): Promise<{ entries: LocatedWorktree[]; records: Map<string, WorktreeRecord> }> {
+        const records = await this.registerOf(main).read();
+
+        return { entries: await locateWorktrees(this.placesOf(main, records), entries), records };
     }
 
     /* Every checkout of the repository, the main one first, with the branch each has out. */
@@ -843,7 +934,7 @@ export class Worktrees {
         const { entry, key, record, missing, work: counted, target, label } = await this.describe(main, path, options.mergedInto);
 
         // Before the counts and whatever `force` says: they never cover what a folder git forgot still holds.
-        if (entry === null && key !== null && (await repoFileExists(key))) {
+        if (entry === null && key !== null && gitReaches(key) && (await repoFileExists(key))) {
             throw folderStays(label, key);
         }
 
@@ -986,7 +1077,7 @@ export class Worktrees {
 
     private async inspect(
         main: string,
-        entries: readonly Listed[],
+        entries: readonly LocatedWorktree[],
         entry: Listed | null,
         record: WorktreeRecord | undefined,
         missing: boolean,
@@ -1017,19 +1108,14 @@ export class Worktrees {
         if (missing || entry === null) {
             return { work: { changed: 0, untracked: 0, ahead, ...moved }, target };
         }
-        // The other members of a worktree set inside this one are checkouts of their own, not files of it.
-        const nested = await this.sets.nestedIn(entry.path);
-        const [status, operation, inSubmodules] = await Promise.all([
-            // A submodule with changes, or with commits its pointer does not hold yet, is work too, whatever its `ignore` setting hides.
-            run(
-                ['status', '--porcelain=v2', '-z', '-uall', '--ignore-submodules=none', '--', '.', ...nested.map((path) => `:(exclude)${path}`)],
-                entry.path,
-                READ_ONLY_GIT
-            ),
+        const [{ changed, untracked }, operation, inSubmodules] = await Promise.all([
+            changesIn(entry.path, await this.sets.nestedIn(entry.path)),
             this.operationIn(entry.path),
-            countOwnSubmoduleCommits(entry.path, [main, ...entries.map((other) => other.path).filter((path) => path !== entry.path)])
+            countOwnSubmoduleCommits(entry.path, [
+                main,
+                ...entries.flatMap((other) => (other.standing.kind === 'there' && other.path !== entry.path ? [other.path] : []))
+            ])
         ]);
-        const { changed, untracked } = countStatus(status);
         return { work: { changed, untracked, ahead: ahead + inSubmodules, ...(operation === null ? {} : { operation }), ...moved }, target };
     }
 
@@ -1042,23 +1128,32 @@ export class Worktrees {
     }
 
     private async removeCheckout(main: string, entry: Listed, missing: boolean, force: boolean): Promise<void> {
+        if (!missing) {
+            refuseHoldingMachine(entry.path);
+        }
         // Git refuses a worktree whose submodules hold a checkout.
         if (!missing && !(await clearSubmodules(entry.path, force))) {
             throw await this.refusal(main, entry, '');
         }
         // Without a person's force git does the last check itself, which closes the gap between the count and the removal.
         const flags = !force ? [] : entry.locked ? ['--force', '--force'] : ['--force'];
-        const removed = await runGit(['worktree', 'remove', ...flags, gitPath(entry.path)], main);
+        const removed = await runGit(['worktree', 'remove', ...flags, entry.printed], main);
         if (removed.code === 0) {
             return;
         }
         if (missing && !entry.locked) {
-            // A git that cannot remove a worktree whose folder is gone still prunes it; prune only touches entries in that state.
+            const hidden = (await this.locate(main, (await this.read(main)).entries)).entries.find(
+                (other) => other.prunable && other.standing.kind === 'hidden'
+            );
+            // A git that cannot remove a worktree whose folder is gone still prunes it, with every other one it does not find.
+            if (hidden !== undefined) {
+                throw new GitError('git-failed', removed.stderr.trim() || `git would not remove the worktree of ${entry.branch ?? entry.path}`);
+            }
             await run(['worktree', 'prune'], main);
             return;
         }
         // Git forgets a worktree also when it could not delete all of its folder, such as files a container left as root.
-        if (!(await this.read(main)).entries.some((candidate) => candidate.path === entry.path)) {
+        if (!(await this.read(main)).entries.some((candidate) => candidate.printed === entry.printed)) {
             throw folderStays(entry.branch ?? gitPaths().basename(entry.path), entry.path, removed.stderr.trim());
         }
         if (!force) {
@@ -1113,19 +1208,6 @@ interface MakeOptions {
     path?: string;
     /* The port a person typed for it. */
     port?: number;
-}
-
-/* Whether something stands at a path, or `hidden` when that cannot be seen from where git runs. */
-async function standingOf(path: string): Promise<'there' | 'missing' | 'hidden'> {
-    try {
-        return (await orAbsent(currentGit().fs.stat(path))) === null ? 'missing' : 'there';
-    } catch (error) {
-        if (isHidden(error)) {
-            return 'hidden';
-        }
-
-        throw error;
-    }
 }
 
 function folderStays(label: string, path: string, reason = ''): GitError {

@@ -6,10 +6,10 @@ import { isWithin } from '@adecore/utils/path';
 import { checkInsideOnlyFile, outsidePath } from '../agent-calls/project-paths.ts';
 import { tempFolders } from '../disk/agent-folders.ts';
 import { AGENT_FILE_PREFIX, copyOut, type CopyOutRules } from '../disk/copy-out.ts';
-import { readInsideOnly } from '../disk/inside-path.ts';
+import { isOnMachine, readInsideOnly } from '../disk/inside-path.ts';
 import { READ_CHUNK, type ProjectFs } from '../disk/project-fs.ts';
 import { realOrNull } from '../disk/real-path.ts';
-import { namedInside } from '../fs/inside-lookup.ts';
+import { namedInside, runsInside } from '../fs/inside-lookup.ts';
 import type { ImageFiles } from './visual-images.ts';
 
 // How a refusal says that a path is outside the folders: of the machine, and of an environment.
@@ -106,18 +106,18 @@ async function openedPath(handle: FileHandle, resolved: string): Promise<string 
  * what was opened, and read from that same handle, so a symlink inside one of them that leads out is
  * refused even when it appears after a check, and `/tmp` matches `/private/tmp`. A picture a tool hands
  * back may also come from the folders the machine keeps its shots in. An agent inside an environment has a
- * temp folder of its own there, so the machine's is none of the folders for a path it names.
+ * temp folder of its own there, so the machine's is none of the folders, however the path it names or a link leads there.
  */
 export class AgentFiles {
     private readonly folder: string;
     private readonly roots: readonly string[];
-    private readonly tempRoots: readonly string[];
+    private readonly temp: readonly string[];
     private readonly shotRoots: readonly string[];
 
     constructor(folder: string, roots: readonly string[], { temp = [], shots = [] }: { temp?: readonly string[]; shots?: readonly string[] } = {}) {
         this.folder = folder;
         this.roots = roots;
-        this.tempRoots = temp;
+        this.temp = temp;
         this.shotRoots = shots;
     }
 
@@ -224,13 +224,13 @@ export class AgentFiles {
         const resolved = resolve(this.folder, path);
 
         if (readInsideOnly(resolved) !== null) {
-            return await this.findInside(resolved);
+            return await this.findInside(resolved, roots);
         }
 
         const named = namedInside(this.folder, path);
 
         if (named.kind === 'here') {
-            return { kind: 'machine', file: await openOnMachine(resolved, [...roots, ...this.tempRoots]) };
+            return { kind: 'machine', file: await openOnMachine(resolved, runsInside(this.folder) ? roots : [...roots, ...this.temp]) };
         }
 
         try {
@@ -252,13 +252,14 @@ export class AgentFiles {
 
     /* A path an agent named inside, by how it goes here: in a folder of the machine that its environment shows, or only there. */
     private async findNamed(named: string, roots: readonly string[]): Promise<FoundFile> {
-        return readInsideOnly(named) === null
-            ? { kind: 'machine', file: await openOnMachine(named, [...roots, ...this.tempRoots]) }
-            : await this.findInside(named);
+        return readInsideOnly(named) === null ? { kind: 'machine', file: await openOnMachine(named, roots) } : await this.findInside(named, roots);
     }
 
-    private async findInside(path: string): Promise<FoundFile> {
-        return { kind: 'inside', ...(await checkInsideOnlyFile(this.folder, path)) };
+    /* A link inside may lead to a file of the machine, which is then read here like any other. */
+    private async findInside(path: string, roots: readonly string[]): Promise<FoundFile> {
+        const found = await checkInsideOnlyFile(this.folder, path);
+
+        return isOnMachine(found.fs, found.real) ? { kind: 'machine', file: await openOnMachine(found.real, roots) } : { kind: 'inside', ...found };
     }
 }
 

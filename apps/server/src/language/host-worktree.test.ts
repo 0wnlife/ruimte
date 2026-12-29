@@ -442,7 +442,10 @@ describe('the language servers of a worktree that exists only inside an environm
         const worktrees = new Worktrees(join(root, 'home'), { in: () => [], stop: async () => undefined });
         worktrees.provideInside({
             rootsOf: (key) => [{ repository: app, root: insideOnlyFrom(key, ['workspaces', 'app.worktrees']) }],
-            listed: async () => undefined
+            listed: async () => undefined,
+            remembered: async () => null,
+            sharesEnvironment: () => false,
+            writesTo: () => true
         });
         const rig = (): ReturnType<typeof worktreeRig> =>
             worktreeRig({ agentWorktrees: (_projectId, folder) => onGit(git, () => worktrees.agentWorktrees(folder)) });

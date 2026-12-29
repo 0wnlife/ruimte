@@ -10,6 +10,7 @@ import { projectKey } from '../disk/place-key.ts';
 import { readyFs } from '../disk/project-fs.ts';
 import { Environments } from '../environments/environments.ts';
 import type { EnvironmentProvider } from '../environments/provider.ts';
+import { noWork } from '../environments/test-helpers.ts';
 import { LanguageHost } from './host.ts';
 import { environmentLanguage } from './inside-exec.ts';
 import { nativeProgramFile, nativeStubsOf } from './native.ts';
@@ -132,6 +133,7 @@ describe.skipIf(process.platform === 'win32' || Bun.which('node') === null)('a l
         await writeFile(join(appPath, 'index.php'), '<?php\n');
 
         const linked = new Environments({
+            insideWork: noWork(),
             connect: () => new Socket(),
             folderOf: () => appPath,
             projectsHolding: () => [],

@@ -1,11 +1,13 @@
 import { expect, test } from 'bun:test';
 import { Dispatcher } from '../dispatcher.ts';
+import { DiscardError, type CheckedDiscard } from '../environments/discard-check.ts';
 import type { Environments } from '../environments/environments.ts';
 import { environmentArea } from './environment.ts';
 import { askOnce, OWNER } from './test-helpers.ts';
 
 /* The area over a project bound to `bound`, with what reached the environment. */
-function setup(bound: string | null) {
+function setup(first: string | null, checking: () => Promise<void> = async () => undefined) {
+    let bound = first;
     const reached: string[] = [];
     const environments = {
         onChange: () => () => undefined,
@@ -13,7 +15,14 @@ function setup(bound: string | null) {
         serves: () => true,
         offers: () => true,
         isControlling: () => false,
-        control: async (_projectId: string, action: string) => {
+        checkDiscard: async (projectId: string) => {
+            const checked = { projectId, environment: bound, together: [projectId] };
+
+            await checking();
+
+            return checked;
+        },
+        discard: async (_checked: CheckedDiscard, action: string) => {
             reached.push(action);
         },
         controllingStatus: (projectId: string, environment: string, action: string) => ({ projectId, environment, state: 'stopping', busy: true, action }),
@@ -25,9 +34,15 @@ function setup(bound: string | null) {
     } as unknown as Environments;
     const dispatcher = new Dispatcher();
 
-    environmentArea({ environments, folderOf: () => '/work/a', holdersOf: () => [], listWorktrees: async () => [] }).handlers?.(dispatcher);
+    environmentArea({ environments, folderOf: () => '/work/a', holdersOf: () => [] }).handlers?.(dispatcher);
 
-    return { dispatcher, reached };
+    return {
+        dispatcher,
+        reached,
+        bind: (environment: string) => {
+            bound = environment;
+        }
+    };
 }
 
 const CLIENT = { id: 'a', access: OWNER };
@@ -49,44 +64,19 @@ test('rebuilds, removes and installs only in the environment the person was aske
     expect(reached).toEqual(['remove', 'install claude']);
 });
 
-/* The area over an environment that knew one worktree inside and hears of a second when git lists them. */
-function listing(ready: boolean, list: () => Promise<void> = async () => undefined) {
-    let known = ['/old'];
-    const asked: string[] = [];
-    const status = { projectId: 'p1', environment: 'docker/box', state: ready ? 'running' : 'stopped', ready };
-    const environments = {
-        onChange: () => () => undefined,
-        withLosses: () => ({ ...status, worktreesInside: known }),
-        status: async () => ({ ...status, worktreesInside: known })
-    } as unknown as Environments;
-    const dispatcher = new Dispatcher();
-    const listWorktrees = async (folder: string): Promise<void> => {
-        asked.push(folder);
-        await list();
-        known = ['/old', '/new'];
-    };
+test('rebuilds and removes nothing while work inside would be lost, or once the project went elsewhere during the check', async () => {
+    const now = { projectId: 'p1', environment: 'docker/box', action: 'rebuild' };
+    const holding = setup('docker/box', async () => {
+        throw new DiscardError('environment-holds-work', 'work inside would be lost');
+    });
 
-    environmentArea({ environments, folderOf: () => '/work/a', holdersOf: () => [], listWorktrees }).handlers?.(dispatcher);
+    expect(await askOnce(holding.dispatcher, CLIENT, 'environment.manage', now)).toMatchObject({ ok: false, error: { code: 'environment-holds-work' } });
+    expect(holding.reached).toEqual([]);
 
-    return { asked, ask: (payload: object) => askOnce(dispatcher, CLIENT, 'environment.status', { projectId: 'p1', ...payload }) };
-}
+    const moved = setup('docker/box', async () => moved.bind('docker/other'));
 
-test('has git list the worktrees inside again only for whoever is about to lose them', async () => {
-    const { asked, ask } = listing(true);
-
-    expect(await ask({})).toMatchObject({ result: { worktreesInside: ['/old'] } });
-    expect(asked).toEqual([]);
-    expect(await ask({ worktrees: true })).toMatchObject({ result: { worktreesInside: ['/old', '/new'] } });
-    expect(asked).toEqual(['/work/a']);
-});
-
-test('answers with the worktrees it knew when git cannot list them', async () => {
-    const stopped = listing(false);
-    const broken = listing(true, () => Promise.reject(new Error('git is gone')));
-
-    expect(await stopped.ask({ worktrees: true })).toMatchObject({ ok: true, result: { worktreesInside: ['/old'] } });
-    expect(stopped.asked).toEqual([]);
-    expect(await broken.ask({ worktrees: true })).toMatchObject({ ok: true, result: { worktreesInside: ['/old'] } });
+    expect(await askOnce(moved.dispatcher, CLIENT, 'environment.manage', now)).toMatchObject({ ok: false, error: { code: 'environment-changed' } });
+    expect(moved.reached).toEqual([]);
 });
 
 test('refuses each for a project that runs on the machine by now', async () => {

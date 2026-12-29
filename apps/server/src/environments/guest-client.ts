@@ -14,6 +14,7 @@ import {
     type ProjectFs,
     type RunOptions,
     type RunResult,
+    type ShownFolder,
     type SpawnOptions,
     type SpawnResult,
     type Unwatch,
@@ -78,9 +79,14 @@ export class GuestFs implements ProjectFs {
         this.link.end('it was ended');
     }
 
-    /* Widens the folders the guest may touch, as a worktree is made in a folder only inside; the machine never narrows them. */
-    async allow(roots: readonly string[]): Promise<void> {
-        await this.tell('allow', { roots: [...roots] });
+    /*
+     * Widens the folders the guest may touch, as a worktree is made in a folder only inside; the machine never narrows them.
+     * Answers the ones it opened, which leaves out any that a link leads to.
+     */
+    async allow(roots: readonly string[]): Promise<readonly string[]> {
+        const opened = await this.link.call('allow', { roots: [...roots] }, RESULTS.paths);
+
+        return roots.filter((root) => opened.includes(root));
     }
 
     toProgram(path: string): string {
@@ -89,6 +95,10 @@ export class GuestFs implements ProjectFs {
 
     fromProgram(path: string): string {
         return path;
+    }
+
+    machineFoldersIn(): readonly ShownFolder[] {
+        return [];
     }
 
     stat(path: string): Promise<FsStat> {
@@ -235,6 +245,8 @@ export interface StartGuestFsOptions {
     joinsArguments: boolean;
     /* The folders inside the guest may touch: the projects' paths and their worktree root. */
     roots: readonly string[];
+    /* What it never touches, also not in one of those, such as the sign-in of the accounts. */
+    closed?: readonly string[];
     spawn: SpawnChatProcess;
     env: Record<string, string>;
     /* Where the exec client runs on the machine. */
@@ -243,10 +255,10 @@ export interface StartGuestFsOptions {
 }
 
 /* Starts the file guest inside and settles once it answers, or rejects with why it did not. */
-export async function startGuestFs({ prefix, joinsArguments, roots, ...options }: StartGuestFsOptions): Promise<GuestFs> {
+export async function startGuestFs({ prefix, joinsArguments, roots, closed = [], ...options }: StartGuestFsOptions): Promise<GuestFs> {
     const guest = new GuestFs({
         ...options,
-        command: insideCommand(prefix, guestArgs('ruimte-fs', 'fs', JSON.stringify(roots)), joinsArguments)
+        command: insideCommand(prefix, guestArgs('ruimte-fs', 'fs', JSON.stringify({ roots, closed })), joinsArguments)
     });
 
     await guest.ready;

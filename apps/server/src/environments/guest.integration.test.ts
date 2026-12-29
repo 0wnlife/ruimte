@@ -63,6 +63,8 @@ const runtimes = (['node', 'bun'] as const).filter((runtime) => Bun.which(runtim
 for (const runtime of runtimes) {
     describe.skipIf(process.platform === 'win32')(`the file guest under ${runtime}`, () => {
         const root = join(base, runtime);
+        // A sign-in the environment shows within a folder it shares.
+        const signIn = join(root, 'home', '.account');
         const bin = join(base, `${runtime}-bin`);
         let guest: GuestFs;
         const startGuest = (prefix: string[] = [], spawn: SpawnChatProcess = spawnChatProcess): Promise<GuestFs> =>
@@ -71,6 +73,7 @@ for (const runtime of runtimes) {
                 prefix,
                 joinsArguments: false,
                 roots: [root],
+                closed: [signIn],
                 spawn,
                 env: { PATH: bin },
                 cwd: base
@@ -211,8 +214,39 @@ for (const runtime of runtimes) {
 
         test('reaches a folder the machine allows once it is allowed, and only then', async () => {
             expect(await codeOf(guest.read(join(outside, 'secret')))).toBe('outside-root');
-            await guest.allow([outside]);
+            expect(await guest.allow([outside])).toEqual([outside]);
             expect(new TextDecoder().decode(await guest.read(join(outside, 'secret')))).toBe('secret');
+        });
+
+        test('never opens the sign-in, by its own path, by a link or when it is allowed', async () => {
+            const link = join(root, 'to-account');
+
+            await mkdir(signIn, { recursive: true });
+            await writeFile(join(signIn, 'token'), 'token');
+            await symlink(signIn, link);
+
+            await guest.allow([signIn]);
+            for (const folder of [signIn, link]) {
+                expect(await codeOf(guest.read(join(folder, 'token')))).toBe('outside-root');
+                expect(await codeOf(guest.write(join(folder, 'token'), new Uint8Array(), { atomic: true }))).toBe('outside-root');
+            }
+            await rm(link);
+        });
+
+        test('opens no link, neither one that is there nor one put in the place of an opened folder', async () => {
+            const secret = join(base, `${runtime}-secret`);
+            const worktree = join(base, `${runtime}-worktree`);
+
+            await Promise.all([mkdir(secret), mkdir(worktree)]);
+            await writeFile(join(secret, 'key'), 'key');
+            await symlink(secret, join(base, `${runtime}-link`));
+
+            expect(await guest.allow([join(base, `${runtime}-link`), join(base, `${runtime}-gone`), worktree])).toEqual([worktree]);
+            expect(await codeOf(guest.read(join(base, `${runtime}-link`, 'key')))).toBe('outside-root');
+
+            await rm(worktree, { recursive: true });
+            await symlink(secret, worktree);
+            expect(await codeOf(guest.read(join(worktree, 'key')))).toBe('outside-root');
         });
 
         test('runs a program inside a root', async () => {

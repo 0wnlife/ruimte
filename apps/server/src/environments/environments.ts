@@ -1,5 +1,6 @@
 import { realpathSync } from 'node:fs';
 import type { Socket } from 'node:net';
+import { CodedError } from '@adecore/agents';
 import { spawnChatProcess, type SpawnChatProcess } from '@adecore/agents/chat';
 import { isWithin } from '@adecore/utils/path';
 import { ANSWER_TIMEOUT_MS, MAX_ENVIRONMENT_PATH, MAX_WORKTREES_INSIDE, type EnvironmentManageAction } from '@ruimte/contracts';
@@ -12,6 +13,7 @@ import type { Mount } from './boot.ts';
 import { BoundGuests, type BoundFiles, type StartFileGuest } from './bound-files.ts';
 import { shortDetail } from './bounded-output.ts';
 import { ChatStarts } from './chat-starts.ts';
+import { DiscardCheck, DiscardError, type CheckedDiscard, type InsideWork } from './discard-check.ts';
 import { startGuestFs } from './guest-client.ts';
 import type { InsideProcess } from './inside-process.ts';
 import { InsideRunner } from './inside-runner.ts';
@@ -32,7 +34,7 @@ import {
 import { ReadySignal } from './ready-signal.ts';
 import { ownerOfNode, type StartOwner } from './start-owner.ts';
 import { WorkPlaces, type WritingProject } from './work-places.ts';
-import { InsideWorktreeRoots } from './worktree-roots.ts';
+import { InsideWorktreeRoots, standingWorktrees } from './worktree-roots.ts';
 
 // Status, prepare and relay together end within the wait of the request that asked, so the person reads the machine's reason.
 const READY_DEADLINE_MS = ANSWER_TIMEOUT_MS - 5_000;
@@ -52,6 +54,8 @@ export interface EnvironmentsOptions {
     folderOf(projectId: string): string | null;
     // The projects that hold a node, a chat or a view now.
     projectsHolding(nodeId: string): readonly string[];
+    // What a rebuild or a removal would lose.
+    insideWork: InsideWork;
     // The machine's own variables, which a launch's are compared to so only what it added goes inside.
     machineEnv: Readonly<Record<string, string | undefined>>;
     log(message: string): void;
@@ -89,6 +93,7 @@ export class Environments {
     private readonly preparer: EnvironmentPreparer;
     private readonly places: PlaceResolver;
     private readonly installs: EnvironmentInstalls;
+    private readonly discards: DiscardCheck;
     private readonly prepared = new Map<string, ReadyProject>();
     private readonly refreshing = new Map<string, { generation: number; done: Promise<EnvironmentStatus> }>();
     private readonly generations = new Map<string, number>();
@@ -113,7 +118,7 @@ export class Environments {
         this.preparer = new EnvironmentPreparer(runner, this.agents, options.connect, options.log);
         this.places = new PlaceResolver(this.bindings, {
             prepared: (projectId) => this.prepared.get(projectId)?.placement,
-            failure: (projectId) => this.failures.get(projectId),
+            failure: (projectId) => this.failures.get(projectId) ?? this.controlled(projectId),
             title: (environment) => this.provider(environment)?.title ?? environment
         });
         this.work = new WorkPlaces({
@@ -122,7 +127,10 @@ export class Environments {
             writing: () => this.writing(),
             files: (projectId) => this.prepared.get(projectId)?.files,
             notReady: (projectId) => this.places.notReady(projectId),
-            keepWorktrees: (projectId, repository, worktrees) => this.keepWorktrees(projectId, repository, worktrees),
+            keepWorktrees: (projectId, repository, worktrees, more) => this.keepWorktrees(projectId, repository, worktrees, more),
+            environmentOf: (projectId) => this.bindings.of(projectId),
+            remembered: () => this.bindings.everyWorktreeInside(),
+            titleOf: (environment) => this.provider(environment)?.title ?? environment,
             settled: async (projectId) => await this.refreshing.get(projectId)?.done
         });
         this.installs = new EnvironmentInstalls(runner, this.agents, {
@@ -147,6 +155,26 @@ export class Environments {
                     this.announce(this.readyStatus(projectId));
                 }
             }
+        });
+        this.discards = new DiscardCheck({
+            work: options.insideWork,
+            bound: () => this.bindings.projects().filter((projectId) => options.folderOf(projectId) !== null),
+            bindingOf: (projectId) => this.bindingOf(projectId),
+            titleOf: (environment) => this.provider(environment)?.title ?? environment,
+            status: (projectId) => this.status(projectId),
+            placementOf: (projectId) => this.prepared.get(projectId)?.placement,
+            lastContainerOf: (projectId) => this.bindings.containerOf(projectId),
+            execOf: async (projectId) => {
+                const [provider, target] = [this.boundProvider(projectId), this.targetOf(projectId)];
+
+                if (provider === null || target === null) {
+                    throw new Error('its extension is not running');
+                }
+
+                return await provider.exec(target, { tty: false });
+            },
+            remembered: () => this.bindings.everyWorktreeInside(),
+            standingIn: (placement, paths) => standingWorktrees(runner, placement, paths)
         });
         this.chats = new ChatStarts(
             {
@@ -232,7 +260,72 @@ export class Environments {
         return await this.refresh(projectId);
     }
 
-    async control(projectId: string, action: EnvironmentAction): Promise<EnvironmentStatus> {
+    /* A person deleted the project, so nothing of it counts for the others any more. What is left of it inside stays there. */
+    forget(projectId: string): void {
+        this.bindings.forget(projectId);
+        this.installs.stop(projectId);
+        this.invalidate(projectId);
+        this.failures.delete(projectId);
+        this.work.moved(projectKey(projectId));
+    }
+
+    /* Starts, stops or restarts it, which keeps what is inside. */
+    async control(projectId: string, action: Exclude<EnvironmentAction, EnvironmentManageAction>): Promise<EnvironmentStatus> {
+        return await this.run(projectId, action, [projectId]);
+    }
+
+    /* Whether a rebuild or a removal loses work, for `discard` to go on with at once; throws a `DiscardError` when it does or nobody can tell. */
+    checkDiscard(projectId: string): Promise<CheckedDiscard> {
+        return this.discards.check(projectId);
+    }
+
+    /*
+     * Rebuilds or removes it, which only what `checkDiscard` answered lets through. What may have changed since is looked at
+     * again before anything runs, and a refusal is thrown at once and not in the answer.
+     */
+    discard(checked: CheckedDiscard, action: EnvironmentManageAction): Promise<EnvironmentStatus> {
+        this.discards.confirm(checked);
+        if (checked.together.some((projectId) => this.isControlling(projectId))) {
+            throw new CodedError('environment-busy', 'The environment is already starting or stopping, for another project in it');
+        }
+
+        return this.run(checked.projectId, action, checked.together);
+    }
+
+    /* The status for a person about to rebuild or remove it, with everything in the container that goes along, or why that is refused now. */
+    async beforeDiscard(projectId: string): Promise<EnvironmentStatus> {
+        const environment = this.bindingOf(projectId);
+
+        if (environment === null) {
+            return await this.status(projectId);
+        }
+
+        // The check waits for this very answer, and no longer than a person's request does.
+        let known: EnvironmentStatus = { projectId, environment, state: 'unknown', ready: false };
+        const asked = this.status(projectId).then((status) => {
+            known = status;
+        });
+
+        // A refusal does not wait for it.
+        asked.catch(() => undefined);
+
+        try {
+            const { together } = await this.checkDiscard(projectId);
+
+            await asked;
+
+            return this.withLosses(known, together);
+        } catch (e) {
+            if (e instanceof DiscardError) {
+                return { ...this.withLosses(known), discardRefused: e.message };
+            }
+
+            throw e;
+        }
+    }
+
+    /* `together` are the projects it is done to, the one that asks included: all of them are under the control for as long as it runs. */
+    private async run(projectId: string, action: EnvironmentAction, together: readonly string[]): Promise<EnvironmentStatus> {
         const provider = this.boundProvider(projectId);
         const target = this.targetOf(projectId);
 
@@ -242,15 +335,18 @@ export class Environments {
         if ((action === 'rebuild' || action === 'remove') && !provider.actions.includes(action)) {
             throw new Error(`${provider.title} cannot ${action} itself`);
         }
-        const control = controlKey(projectId, provider.id);
+        // Taken now: one of them may be bound elsewhere by the time it ended.
+        const taken = together.map((each) => ({ projectId: each, environment: this.bindingOf(each) ?? provider.id }));
 
-        if (this.controlling.has(control)) {
+        if (taken.some((each) => this.controlling.has(controlKey(each.projectId, each.environment)))) {
             throw new Error(`${provider.title} is already starting or stopping`);
         }
-        this.installs.stop(projectId);
-        this.invalidate(projectId);
-        this.controlling.set(control, action);
-        this.announce(this.controllingStatus(projectId, provider.id, action));
+        for (const each of taken) {
+            this.installs.stop(each.projectId);
+            this.invalidate(each.projectId);
+            this.controlling.set(controlKey(each.projectId, each.environment), action);
+            this.announce(this.controllingStatus(each.projectId, each.environment, action));
+        }
         let failure: EnvironmentStatus | null = null;
 
         try {
@@ -258,10 +354,20 @@ export class Environments {
         } catch (e) {
             failure = failed(projectId, provider.id, e);
         }
-        this.controlling.delete(control);
+        for (const each of taken) {
+            this.controlling.delete(controlKey(each.projectId, each.environment));
+        }
         if (failure === null && (action === 'rebuild' || action === 'remove')) {
-            this.bindings.lostWorktrees(projectId, provider.id);
+            for (const gone of taken) {
+                this.bindings.lostWorktrees(gone.projectId, gone.environment);
+            }
             this.saveSeen();
+        }
+        for (const each of taken) {
+            if (each.projectId !== projectId && this.bindingOf(each.projectId) === each.environment) {
+                this.invalidate(each.projectId);
+                void bestEffort(`Refreshing the environment of ${each.projectId}`, this.refresh(each.projectId));
+            }
         }
 
         // Bound elsewhere while it ran: how it ended is no news about the environment the project has now.
@@ -569,6 +675,8 @@ export class Environments {
                 return { projectId, environment: provider.id, state: 'running', ready: false };
             }
             this.prepared.set(projectId, { ...prepared, files: this.open(projectId, prepared, target) });
+            this.bindings.ranIn(projectId, prepared.placement.container);
+            this.saveSeen();
             this.ready.set(projectKey(projectId), true);
             this.work.moved(projectKey(projectId));
         } else {
@@ -635,7 +743,7 @@ export class Environments {
     }
 
     /* With what a person has to know before the environment is rebuilt or removed, in any state. */
-    withLosses(status: EnvironmentStatus): EnvironmentStatus {
+    private withLosses(status: EnvironmentStatus, together: readonly string[] = [status.projectId]): EnvironmentStatus {
         const { accountsCopied: _copied, worktreesInside: _worktrees, ...rest } = status;
         const { projectId, environment } = rest;
 
@@ -643,8 +751,8 @@ export class Environments {
             return rest;
         }
 
-        const worktrees = this.bindings
-            .worktreesInside(projectId, environment)
+        const worktrees = together
+            .flatMap((each) => this.bindings.worktreesInside(each, this.bindingOf(each) ?? environment))
             .filter((path) => path.length <= MAX_ENVIRONMENT_PATH)
             .slice(0, MAX_WORKTREES_INSIDE);
 
@@ -655,11 +763,11 @@ export class Environments {
         };
     }
 
-    private keepWorktrees(projectId: string, repository: string, worktrees: readonly string[]): void {
+    private keepWorktrees(projectId: string, repository: string, worktrees: readonly string[], more: boolean): void {
         const environment = this.bindingOf(projectId);
 
         if (environment !== null) {
-            this.bindings.listedWorktrees(projectId, environment, repository, worktrees);
+            this.bindings.listedWorktrees(projectId, environment, repository, worktrees, more);
             this.saveSeen();
         }
     }
@@ -669,7 +777,7 @@ export class Environments {
         try {
             this.bindings.save();
         } catch (e) {
-            this.options.log(`Writing down the worktrees inside an environment failed: ${errorText(e)}`);
+            this.options.log(`Writing down what is known of an environment failed: ${errorText(e)}`);
         }
     }
 
@@ -695,6 +803,14 @@ export class Environments {
             })),
             ...(install === undefined ? {} : { install })
         };
+    }
+
+    /* What is being done to the project's environment, for the reason a start gives that has to wait for it. */
+    private controlled(projectId: string): string | undefined {
+        const environment = this.bindingOf(projectId);
+        const action = environment === null ? undefined : this.controlling.get(controlKey(projectId, environment));
+
+        return action === undefined ? undefined : `it is ${CONTROLLED[action]}. Try again once that is done.`;
     }
 
     /* What a control under way is announced as, and what its request answers. */
@@ -748,6 +864,14 @@ function realOf(folder: string): string {
         return folder;
     }
 }
+
+const CONTROLLED: Record<EnvironmentAction, string> = {
+    start: 'starting',
+    stop: 'stopping',
+    restart: 'restarting',
+    rebuild: 'being rebuilt',
+    remove: 'being removed'
+};
 
 function controlKey(projectId: string, environment: string): string {
     return `${projectId}\0${environment}`;

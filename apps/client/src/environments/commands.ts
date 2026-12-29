@@ -1,9 +1,11 @@
 import type { EnvironmentManageAction } from '@ruimte/contracts';
+import i18next from 'i18next';
 import { defineBehaviors } from '@/commands/behavior';
 import type { CommandMoment } from '@/commands/moment';
 import { controlEnvironment, environmentProject, lossesOf, machineHasEnvironments, machineManagesEnvironments } from '@/environments/actions';
 import { environmentDialog, manageEnvironmentDialog } from '@/environments/dialogs';
 import { environmentStatusOf, environmentTitle, offeredActions, providedActions, type EnvironmentAction } from '@/environments/state';
+import { useToasts } from '@/state/toasts';
 
 function offersEnvironments(moment: CommandMoment): boolean {
     if (!moment.inWorkspace || moment.scratch) {
@@ -38,6 +40,10 @@ async function askToManage(action: EnvironmentManageAction): Promise<void> {
     const open = environmentProject();
     // The person went on to another project meanwhile, where this question would be about something they do not see.
     if (open?.endpointId !== owner.endpointId || open.projectId !== owner.projectId) {
+        return;
+    }
+    if (losses.discardRefused !== undefined) {
+        useToasts.getState().show({ kind: 'error', title: i18next.t(`shell:environment.${action}.failed`), description: losses.discardRefused });
         return;
     }
     manageEnvironmentDialog.set({ owner, environment, title: environmentTitle(owner.endpointId, environment), action, losses });

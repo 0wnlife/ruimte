@@ -121,6 +121,12 @@ export interface WatchListener {
 /* Stops a watch, which tells nothing from then on; calling it twice is fine. */
 export type Unwatch = () => void;
 
+/* A folder of this machine shown inside another: where, by its names from that one joined with `/`, and its path on the machine. */
+export interface ShownFolder {
+    at: string;
+    folder: string;
+}
+
 export interface ProjectFs {
     readonly place: FsPlace;
     readonly path: PathFlavor;
@@ -131,6 +137,11 @@ export interface ProjectFs {
      */
     toProgram(path: string): string;
     fromProgram(path: string): string;
+    /*
+     * The folders of this machine that an environment shows in a folder that exists only inside it, however deep: what acts on
+     * everything in that folder acts on them as well. None for any other port.
+     */
+    machineFoldersIn(folder: string): readonly ShownFolder[];
     stat(path: string): Promise<FsStat>;
     lstat(path: string): Promise<FsStat>;
     realpath(path: string): Promise<string>;

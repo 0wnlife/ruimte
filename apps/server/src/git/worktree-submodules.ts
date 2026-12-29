@@ -131,7 +131,7 @@ export async function initializedSubmodules(checkout: string): Promise<string[]>
  * The same with every submodule that holds a checkout, also one `.gitmodules` no longer names: its commits go with the
  * worktree too. A checkout git cannot list throws, since an empty answer would say there is nothing to lose.
  */
-async function populatedSubmodules(checkout: string): Promise<string[]> {
+export async function populatedSubmodules(checkout: string): Promise<string[]> {
     const found: string[] = [];
 
     for (const path of submodulePathsIn(await gitOrThrow(['ls-files', '--stage', '-z'], checkout))) {

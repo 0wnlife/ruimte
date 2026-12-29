@@ -1,8 +1,9 @@
 import { posix, sep, win32 } from 'node:path';
 import { insideOnlyFrom, insideOwnerOf, readInsideOnly } from '../disk/inside-path.ts';
-import { isSegment, type PathFlavor } from '../disk/paths.ts';
+import { isBelow, isSegment, type PathFlavor } from '../disk/paths.ts';
 import type { PlaceKey } from '../disk/place-key.ts';
-import { hostPath, insidePath, type Mount } from './boot.ts';
+import type { ShownFolder } from '../disk/project-fs.ts';
+import { hostPath, insidePath, mountOf, type Mount } from './boot.ts';
 
 /* The machine's own flavor, since every path a project goes by here is the machine's. */
 export const NATIVE: PathFlavor = sep === '\\' ? win32 : posix;
@@ -31,6 +32,25 @@ export class PathMap {
         }
 
         return insidePath(path, this.mounts);
+    }
+
+    /* Whether what is changed inside in a folder of the machine changes that folder itself. */
+    writesTo(folder: string): boolean {
+        const shown = mountOf(folder, this.mounts);
+
+        return shown !== null && shown.mount.as === undefined;
+    }
+
+    /* Whether the environment has a copy of a folder of the machine, whose changes stay inside. */
+    isCopy(folder: string): boolean {
+        return mountOf(folder, this.mounts)?.mount.as === 'copy';
+    }
+
+    /* The folders of the machine shown below a path inside. */
+    shownIn(inside: string): ShownFolder[] {
+        return this.mounts
+            .filter((mount) => isBelow(posix, inside, mount.inside))
+            .map((mount) => ({ at: posix.relative(inside, mount.inside), folder: mount.host }));
     }
 
     /* How an absolute path inside goes by here; null for one with a name this machine cannot spell. */

@@ -32,8 +32,9 @@ export type FsBrowseResult = z.infer<typeof FsBrowseResultSchema>;
  * Opens the machine's file manager on `path`. A file that exists only inside an environment, which that file manager
  * cannot see, is copied to the machine's temporary folder first and the copy is what opens, answered as `copy`. `copyOnly`
  * opens nothing and only makes that copy, of a folder as well, for what needs a file of the machine (Quick Look, the
- * clipboard, a browser); a path of the machine needs none, so it answers without one. `maxBytes` refuses a larger copy
- * than what asks for it is worth.
+ * clipboard, a browser); a path of the machine needs none, so it answers without one, and a link inside that leads to one
+ * is answered with that path as `copy`. `maxBytes` refuses a larger copy than what asks for it is worth, never allows a
+ * larger one than the machine does.
  */
 export const FsRevealPayloadSchema = z.object({
     path: z.string().min(1),

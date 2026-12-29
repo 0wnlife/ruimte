@@ -135,15 +135,16 @@ describe('signInEnv', () => {
 });
 
 describe('preparedOf', () => {
-    test('reads the five lines, an older script without the last ones included', () => {
-        expect(preparedOf('/home/dev\n curl\n/usr/bin:/home/dev/.local/bin\n claude codex\nboot/net:[4026531840]')).toEqual({
+    test('reads the six lines, an older script without the last ones included', () => {
+        expect(preparedOf('/home/dev\n curl\n/usr/bin:/home/dev/.local/bin\n claude codex\nboot/net:[4026531840]\nboot/mnt:[4026532000]\n')).toEqual({
             home: '/home/dev',
             missing: ['curl'],
             path: '/usr/bin:/home/dev/.local/bin',
             found: ['claude', 'codex'],
-            network: 'boot/net:[4026531840]'
+            network: 'boot/net:[4026531840]',
+            container: 'boot/mnt:[4026532000]'
         });
-        expect(preparedOf('/home/dev\n')).toEqual({ home: '/home/dev', missing: [], path: '', found: [], network: null });
+        expect(preparedOf('/home/dev\n')).toEqual({ home: '/home/dev', missing: [], path: '', found: [], network: null, container: null });
     });
 });
 

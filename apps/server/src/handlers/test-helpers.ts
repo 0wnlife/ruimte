@@ -37,6 +37,7 @@ export const NOTHING_INSIDE: InsidePlaces = {
     projectPlaceOf: async () => null,
     heldPlaceOf: async () => null,
     nameOf: () => ({ kind: 'here' }),
+    runsInside: () => false,
     rootsOf: () => []
 };
 

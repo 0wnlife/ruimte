@@ -132,7 +132,7 @@ function insideRig(
         },
         changeRefusal: async (projectId, paths) => {
             requireReady();
-            const home = { refuse: async () => undefined, policy: async () => NO_MACHINE_HOME };
+            const home = { refuse: async () => undefined, refuseHolding: async () => undefined, policy: async () => NO_MACHINE_HOME };
 
             return await changeRefusal({ projectId, fs: mounted, folder: app, roots: [app], shownWorktrees: async () => [], within: null, home }, paths);
         },

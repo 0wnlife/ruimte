@@ -26,6 +26,8 @@ export type GitErrorCode =
     | 'worktree-refused'
     | 'worktree-locked'
     | 'worktree-missing'
+    // It stands where git does not reach it from here: on the machine, or inside another environment.
+    | 'worktree-elsewhere'
     | 'worktree-busy'
     | 'worktree-taken'
     | 'no-branch'

@@ -16,6 +16,7 @@ import { fakeSpawner, settle } from './test-fakes.ts';
 const PLACEMENT: Placement = {
     environment: 'ext/box',
     title: 'Box',
+    container: null,
     tty: ['box', 'exec', '-it', 'c1'],
     pipe: ['box', 'exec', '-i', 'c1'],
     joinsArguments: false,
