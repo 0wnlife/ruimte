@@ -6,6 +6,16 @@ import { withCreateParent } from '../disk/create-parent.ts';
 
 type HeldFolder = Parameters<Parameters<typeof withCreateParent>[3]>[0];
 
+/* A file over the most its reader takes, which was not read. */
+export class FileTooLarge extends Error {
+    readonly size: number;
+
+    constructor(path: string, size: number, limit: number) {
+        super(`${path} is larger than ${limit} bytes`);
+        this.size = size;
+    }
+}
+
 /*
  * The bytes of the file `open` opens, or null where there is none. Only of a regular file, up to `maxBytes`, and never
  * waiting: a fifo under the name would hold a plain open until something writes to it.
@@ -30,7 +40,7 @@ export function readRegularFile(path: string, open: (flags: number) => number, m
             throw new Error(`${path} is not a file`);
         }
         if (info.size > maxBytes) {
-            throw new Error(`${path} is larger than ${maxBytes} bytes`);
+            throw new FileTooLarge(path, info.size, maxBytes);
         }
 
         return readFileSync(descriptor);
@@ -62,8 +72,8 @@ async function inFolderOf<T>(root: string, path: string, work: (folder: HeldFold
  * link, and what was opened is what is read, written or removed. A link in the way fails with `isLinkInTheWay`.
  */
 export function heldFiles(root: string) {
-    const readBytes = (path: string): Promise<Buffer | null> =>
-        inFolderOf(root, path, (folder, name) => readRegularFile(path, (flags) => folder.open(name, flags, 0)));
+    const readBytes = (path: string, maxBytes?: number): Promise<Buffer | null> =>
+        inFolderOf(root, path, (folder, name) => readRegularFile(path, (flags) => folder.open(name, flags, 0), maxBytes));
 
     return {
         /* The bytes of a file, or null where there is none. */

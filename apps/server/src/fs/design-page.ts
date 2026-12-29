@@ -18,7 +18,9 @@ import {
     type ProjectView
 } from '@ruimte/contracts';
 import { toPosix } from '../disk/posix-path.ts';
-import { decodeWhole, inspect, readServedFile } from './read.ts';
+import { FileTooLarge } from '../projects/held-files.ts';
+import { readOwnBytes } from '../projects/own-files.ts';
+import { decodeWhole, mimeOfBytes, servedMimeOf } from './read.ts';
 
 type DesignPathErrorCode = 'not-a-design' | 'outside-design';
 
@@ -108,60 +110,58 @@ export function designPageByPath(project: DesignProject, path: string): DesignPa
 /*
  * The files of a design folder as the inliner reads them, each judged by where it really is: a path that
  * leaves the folder, also through a symlink, is read as a file that is not there, and so is the folder
- * itself when it really lies outside the project. Every bound is the one the client keeps when it reads
+ * itself when it really lies outside the project. It is then read by the way for the files of Ruimte, since a process inside
+ * an environment may put a link there after that look. Every bound is the one the client keeps when it reads
  * the same files over `fs.read` and `bytes.read`, so the page comes out the same.
  */
 async function folderFiles(projectFolder: string, folder: string): Promise<DesignFiles> {
     const [project, root] = await Promise.all([realpath(projectFolder).catch(() => null), realpath(folder).catch(() => null)]);
     const usable = project !== null && root !== null && isBelow(project, root);
 
-    const inside = async (path: string): Promise<string | null> => {
+    const read = async (path: string, maxBytes: number): Promise<Buffer | null> => {
         if (!usable || assetPathOf(path) !== path) {
             return null;
         }
 
-        const real = await realpath(join(root, ...path.split('/'))).catch(() => null);
+        const parts = path.split('/');
+        const real = await realpath(join(root, ...parts)).catch(() => null);
 
-        return real !== null && isBelow(root, real) ? real : null;
+        return real !== null && isBelow(root, real) ? await readOwnBytes(join(folder, ...parts), maxBytes) : null;
     };
 
     return {
         readPage: async (path) => {
-            const real = await inside(path);
+            const bytes = await read(path, DESIGN_PAGE_MAX_BYTES).catch((e: unknown) => {
+                throw e instanceof FileTooLarge ? new DesignPageError({ kind: 'too-large', name: path, size: e.size, limit: DESIGN_PAGE_MAX_BYTES }) : e;
+            });
 
-            if (real === null) {
+            if (bytes === null) {
                 throw new DesignPageError({ kind: 'missing', name: path });
             }
 
-            const { file, mime } = await inspect(real);
-
-            if (mime !== null) {
-                throw new DesignPageError({ kind: 'not-text', name: path });
-            }
-
-            if (file.size > DESIGN_PAGE_MAX_BYTES) {
-                throw new DesignPageError({ kind: 'too-large', name: path, size: file.size, limit: DESIGN_PAGE_MAX_BYTES });
-            }
-
-            const text = decodeWhole(await Bun.file(file.path).bytes());
+            const text = mimeOfBytes(bytes) === null ? decodeWhole(bytes) : null;
 
             if (text === null) {
                 throw new DesignPageError({ kind: 'not-text', name: path });
             }
 
-            return { text, size: file.size };
+            return { text, size: bytes.length };
         },
         readAsset: async (path) => {
-            const real = await inside(path);
-            const served = real === null ? null : await readServedFile(real);
+            const bytes = await read(path, DESIGN_ASSET_MAX_BYTES).catch((e: unknown) => {
+                if (e instanceof FileTooLarge) {
+                    return null;
+                }
 
-            if (served === null || served.size > DESIGN_ASSET_MAX_BYTES) {
+                throw e;
+            });
+            const mime = bytes === null ? null : servedMimeOf(mimeOfBytes(bytes));
+
+            if (bytes === null || mime === null) {
                 throw new DesignPathError('outside-design', `${path} is not a file the page may carry`);
             }
 
-            const bytes = Buffer.from(await served.bytes.arrayBuffer());
-
-            return { url: `data:${designAssetType(path, served.mime)};base64,${bytes.toString('base64')}`, size: served.size };
+            return { url: `data:${designAssetType(path, mime)};base64,${bytes.toString('base64')}`, size: bytes.length };
         }
     };
 }

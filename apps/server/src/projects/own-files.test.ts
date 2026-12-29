@@ -3,9 +3,11 @@ import { lstat, mkdir, readdir, readFile, realpath, rename, rm, symlink, writeFi
 import { join } from 'node:path';
 import { provideInsideFolders } from '../disk/machine-start.ts';
 import { tempHomes } from '../temp-home-test-helpers.ts';
+import { FileTooLarge } from './held-files.ts';
 import {
     makeOwnFolder,
     ownNamesIn,
+    readOwnBytes,
     readOwnText,
     readOwnTextNow,
     refuseLinkOut,
@@ -155,6 +157,15 @@ describe('the files of Ruimte in a project that runs inside an environment', () 
 
         await expect(refuseLinkOut(join(own, 'project.json'))).rejects.toMatchObject({ code: 'project-invalid' });
     });
+});
+
+test.each(['inside an environment', 'on the machine'])('a file of a project that runs %s is read only up to the limit, and a folder is none', async (where) => {
+    inside = where === 'on the machine' ? [] : [folder];
+
+    expect((await readOwnBytes(join(own, 'project.json'), 4))?.toString()).toBe('ours');
+    await expect(readOwnBytes(join(own, 'project.json'), 3)).rejects.toBeInstanceOf(FileTooLarge);
+    await expect(readOwnBytes(join(own, 'private'), 4)).rejects.toThrow('is not a file');
+    expect(await readOwnBytes(join(own, 'gone.json'), 4)).toBeNull();
 });
 
 test('a project that runs on the machine keeps its files where a person linked them', async () => {

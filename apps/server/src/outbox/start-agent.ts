@@ -184,7 +184,7 @@ export interface StartAgentDeps {
     /* Refuses a directory the node may not start in; asked right before the start, not when the tool ran. */
     checkCwd(nodeId: string, cwd: string): Promise<void>;
     /* Refuses a start that was approved for another place than where its project runs now. */
-    checkPlace(entry: StartAgentEntry): void;
+    checkPlace(nodeId: string): Promise<void>;
 }
 
 function agentChatPayload(entry: StartAgentEntry, preference: ComposerPreference): ChatCreatePayload {
@@ -227,7 +227,7 @@ export function startAgentHandler(deps: StartAgentDeps) {
                 await deps.checkCwd(nodeId, cwd);
             }
             // After the wait for the folder, in which a project may move.
-            deps.checkPlace(entry);
+            await deps.checkPlace(nodeId);
             if (node === 'chat') {
                 if (deps.hasChat(nodeId)) {
                     return;

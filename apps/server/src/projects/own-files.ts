@@ -97,16 +97,19 @@ export async function refuseLinkOut(path: string): Promise<void> {
     await guardedPlaceOf(path);
 }
 
-/* The bytes of a file, or null where there is none. */
-export async function readOwnBytes(path: string): Promise<Buffer | null> {
+/*
+ * The bytes of a file, or null where there is none. With `maxBytes`, for a file anyone may have put there, a larger one is
+ * refused with `FileTooLarge`, and one that is no regular file too, which could be a fifo that never answers.
+ */
+export async function readOwnBytes(path: string, maxBytes?: number): Promise<Buffer | null> {
     const place = await guardedPlaceOf(path);
 
     if (place !== null) {
-        return place.isThere ? await heldAt(place, (files, real) => files.readBytes(real)) : null;
+        return place.isThere ? await heldAt(place, (files, real) => files.readBytes(real, maxBytes)) : null;
     }
 
     try {
-        return await readFile(path);
+        return maxBytes === undefined ? await readFile(path) : readRegularFile(path, (flags) => openSync(path, flags), maxBytes);
     } catch (e) {
         if (isNotFound(e)) {
             return null;

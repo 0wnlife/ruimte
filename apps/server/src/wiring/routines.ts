@@ -156,7 +156,7 @@ interface RoutinesInput {
     projects: ProjectsBundle;
     launches: LaunchesBundle;
     artifacts: ArtifactsBundle;
-    environments: Pick<Environments, 'environmentOf' | 'readyWorkOf' | 'work'>;
+    environments: Pick<Environments, 'environmentOf' | 'environmentOfAgent' | 'readyWorkOf' | 'work'>;
 }
 
 /* Routines on this machine: their files in each project, what ran and the clock the outbox keeps for them. */
@@ -187,7 +187,7 @@ export async function wireRoutines({ home, machineId, stores, agents, projects, 
             remove: (id) => stores.outbox.remove(id)
         },
         agents: {
-            start: async ({ projectId, folder, chatId, routine, environment, account, prompt, brief }) => {
+            start: async ({ projectId, folder, chatId, routine, account, prompt, brief }) => {
                 // A hidden agent of the routine: in the project without a canvas, and kept when the routine goes.
                 await project.hiddenAgents.put({
                     projectId,
@@ -205,7 +205,6 @@ export async function wireRoutines({ home, machineId, stores, agents, projects, 
                         runtimeMode: routine.mode,
                         // The mode a person approved is the widest anything the run starts may have.
                         ceiling: routine.mode,
-                        environment,
                         ...(account === undefined ? {} : { account })
                     }
                 });
@@ -214,9 +213,10 @@ export async function wireRoutines({ home, machineId, stores, agents, projects, 
             starting: (chatId) => stores.outbox.owes('start-agent', chatId),
             continueIn: async (chatId, { prompt, brief }, routine) => {
                 const chat = await openChat(chatId);
-                if (chat === null || chat.relocating?.() === true) {
+                if (chat === null || chat.relocating?.() === true || chat.inTurn?.() === true) {
                     return false;
                 }
+                await routines.checkPlace(chatId);
                 const { mentions, skills } = routine.picked ?? {};
                 return chat.wake({
                     text: prompt,
@@ -229,7 +229,9 @@ export async function wireRoutines({ home, machineId, stores, agents, projects, 
             },
             // Opens a stored chat as well, so what it ran before is known before the run's turn opens.
             exists: async (chatId) => placed(chatId) && (await openChat(chatId)) !== null,
-            adapt: (chatId, routine, account) => adaptRunChat(chats, chatId, routine, account)
+            adapt: (chatId, routine, account) => adaptRunChat(chats, chatId, routine, account),
+            runsIn: (chatId) => (chats.get(chatId)?.pid == null ? undefined : environments.environmentOfAgent(chatId)),
+            endProcess: (chatId) => endRunProcess(chats, chatId)
         },
         accountsOf: (projectId) => project.index.accountsOf(projectId),
         commands: {
@@ -281,11 +283,21 @@ export async function wireRoutines({ home, machineId, stores, agents, projects, 
         timeZone: () => machineTimeZone(),
         onChanged: (projectId) => watchers.changed(projectId)
     });
+    /* A run nothing resumes any more. Its chat would go on waiting for the limit, which keeps the next run out of it, and nobody closes its CLI. */
+    const limitGivenUp = async (chatId: string, error: string): Promise<void> => {
+        // First, since the chat that stops waiting is read as a run that stopped on the limit alone.
+        await routines.startFailed(chatId, error);
+        chats.get(chatId)?.lapseResume();
+        await endRunProcess(chats, chatId);
+    };
     outboxLink.worker.handle('routine-run', (entry) => routines.handle(entry));
     outboxLink.worker.handle('end-run-process', (entry) => endRunProcess(chats, entry.target));
     outboxLink.worker.onParked((entry, error) => {
         if (entry.kind === 'start-agent' || entry.kind === 'resume-run') {
             void routines.startFailed(entry.target, errorText(error)).catch((e: unknown) => console.error('Noting a routine run failed:', errorText(e)));
+        }
+        if (entry.kind === 'resume-limit' && routines.provenanceOf(entry.target) !== null) {
+            void limitGivenUp(entry.target, errorText(error)).catch((e: unknown) => console.error('Noting a routine run failed:', errorText(e)));
         }
     });
     environments.work.onMove((key) => {

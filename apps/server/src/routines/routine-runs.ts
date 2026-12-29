@@ -1,46 +1,54 @@
 import { createHash } from 'node:crypto';
 import { join } from 'node:path';
 import { RecordDirectory } from '@adecore/agents';
-import { RoutineMadeBySchema, RoutineRunSchema, type RoutineMadeBy, type RoutineRun } from '@ruimte/contracts';
+import { RoutineMadeBySchema, RoutineRunSchema, type RoutineMadeBy } from '@ruimte/contracts';
 import { z } from 'zod';
+
+/*
+ * A run as this machine keeps it: with the environment its routine was approved in, null for the machine, which no client is
+ * told. A run without one is from before an approval had a place, which was always the machine.
+ */
+const KeptRunSchema = RoutineRunSchema.extend({ environment: z.string().nullable().optional() });
+
+export type KeptRun = z.infer<typeof KeptRunSchema>;
 
 /* What this machine ran of the routines, one record per run, under `$RUIMTE_HOME/routine-runs`. A removed routine keeps them. */
 export class RoutineRunStore {
-    private readonly records: RecordDirectory<RoutineRun>;
+    private readonly records: RecordDirectory<KeptRun>;
 
     constructor(home: string) {
-        this.records = new RecordDirectory({ dir: join(home, 'routine-runs'), schema: RoutineRunSchema, idOf: (run) => run.runId });
+        this.records = new RecordDirectory({ dir: join(home, 'routine-runs'), schema: KeptRunSchema, idOf: (run) => run.runId });
     }
 
     load(): Promise<void> {
         return this.records.load();
     }
 
-    get(runId: string): RoutineRun | undefined {
+    get(runId: string): KeptRun | undefined {
         return this.records.get(runId);
     }
 
     /* Newest first. */
-    of(projectId: string, routineId: string): RoutineRun[] {
+    of(projectId: string, routineId: string): KeptRun[] {
         return this.records
             .all()
             .filter((run) => run.projectId === projectId && run.routineId === routineId)
             .sort((left, right) => right.at - left.at || right.due - left.due);
     }
 
-    all(): RoutineRun[] {
+    all(): KeptRun[] {
         return this.records.all();
     }
 
     /* The run a chat belongs to now: the newest one that ran in it. */
-    ofChat(chatId: string): RoutineRun | undefined {
+    ofChat(chatId: string): KeptRun | undefined {
         return this.records
             .all()
             .filter((run) => run.chatId === chatId)
             .sort((left, right) => right.at - left.at)[0];
     }
 
-    async put(run: RoutineRun): Promise<void> {
+    async put(run: KeptRun): Promise<void> {
         await this.records.write(run);
     }
 }

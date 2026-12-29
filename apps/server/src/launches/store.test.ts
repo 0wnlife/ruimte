@@ -7,6 +7,7 @@ import { FakeWatch } from '@adecore/agents/testing';
 import { fileExists } from '@adecore/utils/fs';
 import type { LaunchConfig, LaunchConfigEntry } from '@ruimte/contracts';
 import { projectKey } from '../disk/place-key.ts';
+import { UnknownEnvironment, type ProjectEnvironment } from '../disk/project-environment.ts';
 import { PROJECT_WRITE_IO } from '../projects/project-write.ts';
 import { CommandApprovals } from '../sessions/command-approvals.ts';
 import type { SessionEvent } from '../wire.ts';
@@ -594,7 +595,7 @@ describe('after a worktree chat settles', () => {
 });
 
 describe('an approval and the place it was given for', () => {
-    let environment: string | null;
+    let environment: ProjectEnvironment;
     let chosen: Record<string, string>;
     const { shared: _shared, ...task } = tests;
 
@@ -621,7 +622,7 @@ describe('an approval and the place it was given for', () => {
 
     test('counts nowhere else, whoever gave it', async () => {
         await store.save('p1', 0, [server]);
-        await store.saveByAgent('p1', task, false, { approve: true, ranIn: environment });
+        await store.saveByAgent('p1', task, false, { approve: true, ranIn: 'docker/container' });
         await store.approveWorktrees('p1', 'run-tests');
 
         expect(await approvedIn('docker/container')).toEqual({ folder: ['run-server', 'run-tests'], worktrees: ['run-tests'] });
@@ -635,6 +636,20 @@ describe('an approval and the place it was given for', () => {
         expect((await store.inWorktree('p1', 'run-tests', '/worktrees/fix')).approved).toBe(true);
         expect(await approvedIn('docker/other')).toEqual({ folder: [], worktrees: [] });
         expect((await store.inWorktree('p1', 'run-tests', '/worktrees/fix')).approved).toBe(false);
+    });
+
+    test('is given for no place while nobody can tell where the project runs, and an explicit one is refused with the reason', async () => {
+        const unknown = new UnknownEnvironment('environments.json does not read');
+        environment = unknown;
+        await store.save('p1', 0, [server]);
+        expect(await store.saveByAgent('p1', task, false, { approve: true, ranIn: null })).toMatchObject({ approval: 'held' });
+        await expect(store.approveTogether('p1', (all) => all)).rejects.toMatchObject({ code: 'environment-not-ready', message: unknown.reason });
+
+        environment = null;
+        expect((await store.read('p1')).approved).toEqual([]);
+        await store.approveTogether('p1', (all) => all);
+        environment = unknown;
+        expect((await store.read('p1')).approved).toEqual([]);
     });
 
     test('keeps the key it had on the machine, so nobody is asked again there', async () => {
@@ -654,7 +669,7 @@ describe('an approval and the place it was given for', () => {
     });
 
     test('is not given by an agent that runs somewhere else than its project does by now', async () => {
-        await store.saveByAgent('p1', task, false, { approve: true, ranIn: environment });
+        await store.saveByAgent('p1', task, false, { approve: true, ranIn: 'docker/container' });
         await store.chooseBeforeStart('p1', 'run-tests');
         environment = null;
         await store.approveTogether('p1', (all) => all);

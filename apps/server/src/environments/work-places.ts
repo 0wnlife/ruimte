@@ -5,6 +5,7 @@ import { insideOnlyFrom, insideOwnerOf, readInsideOnly } from '../disk/inside-pa
 import { startPlaceOf } from '../disk/machine-start.ts';
 import { projectKey, projectOfKey, type PlaceKey } from '../disk/place-key.ts';
 import { MACHINE_REACH, type PortReach } from '../disk/port-reach.ts';
+import type { ProjectEnvironment } from '../disk/project-environment.ts';
 import type { FsLookup } from '../disk/project-fs.ts';
 import { realOfNearest, realOrSelf } from '../disk/real-path.ts';
 import type { Standings } from '../disk/standing-inside.ts';
@@ -40,7 +41,7 @@ export interface WorkHost {
      * about to rebuild or remove it. `more` says that these are not all.
      */
     listedWorktrees(projectId: string, repository: string, worktrees: readonly string[], more: boolean): Promise<Standings>;
-    environmentOf(projectId: string): string | null;
+    environmentOf(projectId: string): ProjectEnvironment;
     titleOf(environment: string): string;
     /* The worktrees that exist only inside, of every project in every environment, until they are gone. */
     remembered(): readonly RememberedWorktrees[];

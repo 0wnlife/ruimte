@@ -4,6 +4,7 @@ import type { LaunchConfigKind, LaunchStartResult, LaunchState, LaunchStatus } f
 import { bestEffort } from '../best-effort.ts';
 import { ClientSinks } from '../client-sinks.ts';
 import { projectKey, type PlaceKey } from '../disk/place-key.ts';
+import type { ProjectEnvironment } from '../disk/project-environment.ts';
 import { errorText } from '../error-text.ts';
 import type { WorktreePlace } from '../git/worktree-place.ts';
 import type { WorktreePort } from '../git/worktree-ports.ts';
@@ -29,7 +30,7 @@ export interface LaunchSessions {
         cwd: string;
         exec: string;
         env: Record<string, string>;
-        environment: string | null;
+        environment: ProjectEnvironment;
     }): Promise<void>;
     /* Ctrl+C, typed into the terminal, so it reaches whatever holds its foreground. */
     interrupt(sessionId: string): void;
@@ -104,7 +105,7 @@ interface Run {
     /* Where that port is, since the same one in two networks is two services. */
     network: string;
     /* The environment it was started in, null for the machine. */
-    environment: string | null;
+    environment: ProjectEnvironment;
     url: string | null;
     host: string | null;
     stopped: boolean;
@@ -692,7 +693,7 @@ export class LaunchRunner {
      * The network of a project whose launches were read for `environment`. Refused when it is not ready, and when a person
      * moved the project since: an approval read there counts nowhere else.
      */
-    private async networkOf(projectId: string, environment: string | null | undefined, anew = false): Promise<string> {
+    private async networkOf(projectId: string, environment: ProjectEnvironment | undefined, anew = false): Promise<string> {
         const place = await this.placeOf(projectId, anew);
 
         if ('notReady' in place) {
