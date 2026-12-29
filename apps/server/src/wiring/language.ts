@@ -4,8 +4,11 @@ import type { SqlAnalysis } from '../database/sql-analysis.ts';
 import type { MachineHome } from '../disk/machine-home.ts';
 import type { SharedWatch } from '../disk/shared-watch.ts';
 import { EditorAssistModel } from '../editor-assist/model.ts';
+import type { Environments } from '../environments/environments.ts';
 import { LanguageHost } from '../language/host.ts';
+import { environmentLanguage } from '../language/inside-exec.ts';
 import { NativePolicy, phpLanguageServerCheckout, sqlLanguageServerCheckout } from '../language/native.ts';
+import { spawnLanguageProcess } from '../language/runtime.ts';
 import type { ProjectStore } from '../projects/project-store.ts';
 import { provenanceChat } from '../provenance/chat-facts.ts';
 import { CommitOrigins } from '../provenance/commit-origins.ts';
@@ -30,6 +33,7 @@ interface LanguageInput {
     machineHome: MachineHome;
     watches: SharedWatch;
     projects: ProjectStore;
+    environments: Pick<Environments, 'place'>;
     sqlAnalysis: SqlAnalysis;
     agents: AgentsBundle;
     providers: ProvidersBundle;
@@ -44,6 +48,7 @@ export async function wireLanguage({
     machineHome,
     watches,
     projects,
+    environments,
     sqlAnalysis,
     agents,
     providers,
@@ -56,15 +61,22 @@ export async function wireLanguage({
         run: seams.language.run,
         findProgram: seams.language.findProgram,
         watch: { seams: watches },
-        // The servers run on the machine, so a project inside an environment has none yet; its path there is no folder here.
-        folderOf: (projectId) => (projects.locationOf(projectId) === null ? projects.index.folderOf(projectId) : null),
+        folderOf: (projectId) => projects.index.folderOf(projectId),
         holders: (projectId) => projects.holdersOf(projectId),
         machineHome,
         // A compiled daemon ignores local sources and installs the pinned native releases.
         native: new NativePolicy({ checkouts: { 'php-native': phpLanguageServerCheckout(compiled), 'sql-native': sqlLanguageServerCheckout(compiled) } }),
         sqlSettings: (projectId) => sqlAnalysis.settingsOf(projectId),
         untrusted: (path) => agents.untrusted.inFolder(path),
-        agentWorktrees: (folder) => git.worktrees.agentWorktrees(folder)
+        agentWorktrees: (folder) => git.worktrees.agentWorktrees(folder),
+        // A project that lives inside an environment runs its servers there, found on its PATH, with its files through its guest.
+        inside: environmentLanguage({
+            place: (place) => environments.place(place),
+            locationOf: (projectId) => projects.locationOf(projectId),
+            fsOf: (projectId) => projects.fsOf(projectId),
+            agentWorktrees: (folder) => git.worktrees.agentWorktrees(folder),
+            spawn: spawnLanguageProcess
+        })
     });
     await host.load();
     const editorAssist = new EditorAssistModel({ home, registry: providers.providers, accounts: providers.accounts });
@@ -75,6 +87,8 @@ export async function wireLanguage({
         folderOf: (projectId) => projects.index.folderOf(projectId),
         projectIds: () => projects.index.projectIds(),
         holders: (projectId) => projects.holdersOf(projectId),
+        // Only a project inside an environment needs its files from elsewhere; one on the machine reads its disk as always.
+        fsOf: (projectId) => (projects.locationOf(projectId) === null ? null : projects.fsOf(projectId)),
         chat: (chatId) => provenanceChat(agents.chats, chatId)
     });
     agents.chats.observe((event) => provenance.consume(event));

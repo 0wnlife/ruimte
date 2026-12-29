@@ -1,7 +1,6 @@
-import { ToolRefusal } from '@adecore/agents/context';
 import type { ActionHandlers } from '@ruimte/actions';
 import { checkInsideFile } from '../agent-calls/project-paths.ts';
-import { projectFsOf } from '../agent-calls/project-place.ts';
+import { onProjectFs, projectFsOf } from '../agent-calls/project-place.ts';
 import type { LanguageAgentHost } from '../language/agent-language.ts';
 import { hostService, type ServerActionContext } from './context.ts';
 
@@ -10,15 +9,12 @@ function languageOf(context: ServerActionContext): LanguageAgentHost {
 }
 
 /*
- * The file the call names, held to the project folder and its worktrees the way every tool's path is. A project inside an
- * environment has no language servers yet, so its path there is never handed to one on the machine.
+ * The file the call names, held to the project folder and its worktrees the way every tool's path is, on the file
+ * system the project lives on: a project inside an environment is judged there, and its servers run there too.
  */
-async function fileOf(context: ServerActionContext, path: string): Promise<string> {
-    if (projectFsOf(context.host.projects, context.place.projectId).key !== 'machine') {
-        throw new ToolRefusal('no-language-servers', 'This project lives inside an environment, where Ruimte runs no language servers yet');
-    }
-
-    return await checkInsideFile(context.place.folder, path, context.host.checkouts.paths);
+function fileOf(context: ServerActionContext, path: string): Promise<string> {
+    const fs = projectFsOf(context.host.projects, context.place.projectId);
+    return onProjectFs(fs, () => checkInsideFile(context.place.folder, path, (folder) => context.host.checkouts.paths(folder), fs));
 }
 
 export const languageActions: ActionHandlers<ServerActionContext> = {

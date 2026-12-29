@@ -257,6 +257,7 @@ export async function wireDaemon({ runtime, launcher, seams, shutdown }: WireInp
             machineHome: machine.machineHome,
             watches: git.watches,
             projects: projects.store,
+            environments: environments.environments,
             sqlAnalysis: databases.sqlAnalysis,
             agents,
             providers,

@@ -31,6 +31,10 @@ interface ProjectFileWatcherOptions {
     platform?: NodeJS.Platform;
     seams?: WatchSeams;
     stat?: StatPath;
+    /* Whether one watch takes the whole tree, which the platform says when absent; a project inside watches through its `ProjectFs`, which does. */
+    recursive?: boolean;
+    /* How a file's path is made of its folder's; the machine's flavor when absent, POSIX for a project inside. */
+    join?: (directory: string, name: string) => string;
 }
 
 /*
@@ -57,7 +61,7 @@ export class ProjectFileWatcher {
     constructor(options: ProjectFileWatcherOptions) {
         this.options = options;
         this.seams = options.seams ?? SYSTEM_WATCH;
-        this.recursive = supportsRecursive(options.platform ?? process.platform);
+        this.recursive = options.recursive ?? supportsRecursive(options.platform ?? process.platform);
         this.stat = options.stat ?? statPath;
         this.settle = settled(this.seams, SETTLE_MS, () => this.flush());
         this.watchDirectory(options.folder);
@@ -112,7 +116,7 @@ export class ProjectFileWatcher {
         if (filename === null) {
             return;
         }
-        const path = join(directory, filename);
+        const path = (this.options.join ?? join)(directory, filename);
         if (!this.options.wants(path)) {
             return;
         }

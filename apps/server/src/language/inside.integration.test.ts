@@ -1,0 +1,202 @@
+import { afterAll, describe, expect, test } from 'bun:test';
+import { chmod, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
+import { Socket } from 'node:net';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { FakeWatch } from '@adecore/agents/testing';
+import { pathToFileUri } from '@adecore/lsp';
+import { Environments, type EnvironmentProvider } from '../environments/environments.ts';
+import type { InsideLocation } from '../environments/location.ts';
+import { projectOverlays } from '../projects/overlays.ts';
+import { projectLinks } from '../projects/project-file-test-helpers.ts';
+import { ProjectStore } from '../projects/project-store.ts';
+import { LanguageHost } from './host.ts';
+import { environmentLanguage } from './inside-exec.ts';
+import { nativeProgramFile, nativeStubsOf } from './native.ts';
+import { spawnLanguageProcess } from './runtime.ts';
+import { eventually } from './test-integration.ts';
+
+/*
+ * A language server of a project that lives inside an environment, end to end: a provider whose exec prefix only names
+ * the instance (`env RUIMTE_TEST_INSTANCE=<id>`), so "inside" is a folder on this machine, with the real boot script, the
+ * real file guest and the login PATH the environment reads, where a tiny server stands in as `marksman`.
+ */
+const base = await realpath(await mkdtemp(join(tmpdir(), 'ruimte-language-inside-')));
+const home = join(base, 'home');
+const insideHome = join(base, 'inside-home');
+const BOX: InsideLocation = { environment: 'test/box', instance: 'one' };
+const appPath = join(base, 'one', 'app');
+
+// Speaks just enough LSP: the handshake, documents, a hover that says where it runs and what it started with, and a clean exit.
+const SERVER = `
+const fs = require('node:fs');
+let buffer = Buffer.alloc(0);
+let init = null;
+const documents = new Map();
+const send = (message) => {
+    const body = Buffer.from(JSON.stringify({ jsonrpc: '2.0', ...message }));
+    process.stdout.write('Content-Length: ' + body.length + '\\r\\n\\r\\n');
+    process.stdout.write(body);
+};
+const handle = (message) => {
+    if (message.method === 'initialize') {
+        init = message.params.initializationOptions || null;
+        send({ id: message.id, result: { capabilities: { textDocumentSync: 1, hoverProvider: true } } });
+    } else if (message.method === 'textDocument/didOpen') {
+        documents.set(message.params.textDocument.uri, message.params.textDocument.text);
+    } else if (message.method === 'textDocument/hover') {
+        const uri = message.params.textDocument.uri;
+        send({ id: message.id, result: { contents: JSON.stringify({ cwd: process.cwd(), uri, text: documents.get(uri), instance: process.env.RUIMTE_TEST_INSTANCE, path: process.env.PATH, init, stubs: init && init.stubsPath ? fs.readFileSync(init.stubsPath + '/standard/basic.php', 'utf8') : null }) } });
+    } else if (message.method === 'shutdown') {
+        send({ id: message.id, result: null });
+    } else if (message.method === 'exit') {
+        process.exit(0);
+    } else if (message.id !== undefined && message.method !== undefined) {
+        send({ id: message.id, result: null });
+    }
+};
+process.stdin.on('data', (chunk) => {
+    buffer = Buffer.concat([buffer, chunk]);
+    while (true) {
+        const end = buffer.indexOf('\\r\\n\\r\\n');
+        if (end < 0) return;
+        const length = Number(/Content-Length: (\\d+)/i.exec(buffer.subarray(0, end).toString())[1]);
+        if (buffer.length < end + 4 + length) return;
+        const body = buffer.subarray(end + 4, end + 4 + length).toString();
+        buffer = buffer.subarray(end + 4 + length);
+        handle(JSON.parse(body));
+    }
+});
+`;
+
+function provider(): EnvironmentProvider {
+    return {
+        id: 'test/box',
+        instance: 1,
+        title: 'Box',
+        description: '',
+        joinsArguments: false,
+        actions: [],
+        instances: () => Promise.resolve([{ id: BOX.instance, title: BOX.instance }]),
+        network: () => Promise.resolve('host'),
+        detect: () => Promise.resolve(false),
+        status: () => Promise.resolve({ state: 'running' }),
+        control: () => Promise.resolve(),
+        exec: (target) => Promise.resolve(['env', `RUIMTE_TEST_INSTANCE=${target.instance ?? ''}`]),
+        mounts: () => Promise.resolve([])
+    };
+}
+
+let store: ProjectStore | undefined;
+let environments: Environments | undefined;
+let host: LanguageHost | undefined;
+
+afterAll(async () => {
+    await host?.close();
+    environments?.dispose();
+    store?.closeAll();
+    await rm(base, { recursive: true, force: true });
+});
+
+describe.skipIf(process.platform === 'win32' || Bun.which('node') === null)('a language server of a project inside an environment', () => {
+    test('runs inside through the exec prefix, found on the login PATH there, on the paths inside', async () => {
+        await mkdir(appPath, { recursive: true });
+        await writeFile(join(appPath, 'README.md'), '# App\n');
+        // Where a CLI's own installer puts it, which the login PATH inside always has behind it.
+        const bin = join(insideHome, '.local', 'bin');
+        await mkdir(bin, { recursive: true });
+        await writeFile(join(base, 'server.cjs'), SERVER);
+        for (const program of ['marksman', 'php-language-server']) {
+            await writeFile(join(bin, program), `#!/bin/sh\nexec '${Bun.which('node')}' '${join(base, 'server.cjs')}'\n`);
+            await chmod(join(bin, program), 0o755);
+        }
+        // PHP installed on the machine, with the stubs a server inside gets from here.
+        const php = join(home, 'language-servers', 'php-native');
+        const stubs = nativeStubsOf(php, 'a'.repeat(40));
+        const install = join(php, 'versions', '1.0.0');
+        const executable = join(install, 'bin', nativeProgramFile('php-native', process.platform));
+        await mkdir(join(install, 'bin'), { recursive: true });
+        await writeFile(executable, '');
+        await mkdir(join(stubs, 'standard'), { recursive: true });
+        await writeFile(join(stubs, 'standard', 'basic.php'), '<?php function strlen(string $string): int {}\n');
+        await writeFile(join(stubs, '.complete'), '');
+        await writeFile(
+            join(install, 'installed.json'),
+            JSON.stringify({ versions: { 'php-language-server': '1.0.0' }, version: '1.0.0', source: 'release', stubs: 'a'.repeat(40), executable })
+        );
+        await writeFile(join(php, 'current.json'), JSON.stringify({ current: '1.0.0' }));
+        await writeFile(join(appPath, 'index.php'), '<?php\n');
+
+        const projects = new ProjectStore(home, projectLinks(), projectOverlays(home), new FakeWatch());
+        store = projects;
+        const located = new Environments({
+            connect: () => new Socket(),
+            folderOf: (projectId) => projects.index.folderOf(projectId),
+            located: () =>
+                projects.locatedProjects().map(({ projectId, location, folder }) => ({
+                    projectId,
+                    location: { environment: location.environment, instance: location.instance },
+                    folder
+                })),
+            hostCwd: base,
+            machineEnv: { PATH: process.env.PATH ?? '/usr/bin:/bin', HOME: insideHome, SHELL: '/bin/sh' },
+            log: () => undefined
+        });
+        environments = located;
+        located.attach({ environments: () => [provider()], onEnvironmentsChanged: () => () => undefined });
+        projects.useFiles(located);
+        const projectId = (await projects.openProject({ folder: appPath, location: { ...BOX, title: 'one' } })).summary.projectId;
+        expect(await located.status(projectId)).toMatchObject({ ready: true });
+
+        const language = new LanguageHost({
+            root: join(home, 'language-servers'),
+            folderOf: (id) => projects.index.folderOf(id),
+            holders: () => ['client-1'],
+            machineHome: { refuse: async () => undefined },
+            inside: environmentLanguage({
+                place: (place) => located.place(place),
+                locationOf: (id) => projects.locationOf(id),
+                fsOf: (id) => projects.fsOf(id),
+                agentWorktrees: async () => null,
+                spawn: spawnLanguageProcess
+            })
+        });
+        host = language;
+        await language.load();
+        language.subscribe('client-1', () => undefined);
+
+        const statuses = await language.status(projectId);
+        expect(statuses.find((status) => status.server === 'markdown')).toMatchObject({ state: 'stopped' });
+        expect(statuses.find((status) => status.server === 'sql-native')?.message).toContain('sql-language-server is not installed in one');
+
+        const opened = await language.open('client-1', { projectId, path: 'README.md', languageId: 'markdown', text: '# App\n' });
+        expect(opened.servers).toEqual(['markdown']);
+
+        const answer = await eventually(
+            'a hover from the server inside',
+            () => language.request({ projectId, path: 'README.md', method: 'textDocument/hover', params: { position: { line: 0, character: 2 } } }),
+            (result) => result.result !== null
+        );
+        const said = JSON.parse((answer.result as { contents: string }).contents) as Record<string, string>;
+
+        expect(said.cwd).toBe(appPath);
+        expect(said.uri).toBe(pathToFileUri(join(appPath, 'README.md')));
+        expect(said.text).toBe('# App\n');
+        expect(said.instance).toBe('one');
+        expect(said.path).toContain(bin);
+
+        // PHP inside reads the stubs of the machine, copied into the home there, so it fetches none itself.
+        await language.open('client-1', { projectId, path: 'index.php', languageId: 'php', text: '<?php\n' });
+        const phpAnswer = await eventually(
+            'a hover from the PHP server inside',
+            () => language.request({ projectId, path: 'index.php', method: 'textDocument/hover', params: { position: { line: 0, character: 2 } } }),
+            (result) => result.result !== null
+        );
+        const phpSaid = JSON.parse((phpAnswer.result as { contents: string }).contents) as { init: { stubsPath: string; storagePath: string }; stubs: string };
+
+        expect(phpSaid.init.storagePath).toBe(join(insideHome, '.cache', 'ruimte', 'php-language-server'));
+        expect(phpSaid.init.stubsPath).toStartWith(join(insideHome, '.cache', 'ruimte', 'php-stubs') + '/');
+        expect(phpSaid.stubs).toBe('<?php function strlen(string $string): int {}\n');
+        expect(await readFile(join(phpSaid.init.stubsPath, '.complete'), 'utf8')).toBe('');
+    }, 30_000);
+});

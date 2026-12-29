@@ -4,7 +4,7 @@ import { ManualClock } from '@adecore/agents/testing';
 import { emptyCanvasView } from '@ruimte/contracts';
 import { resolveMachine } from '../agent-calls/remote-agent.ts';
 import { FakeProjectFs } from '../testing/fake-project-fs.ts';
-import { bootTestDaemon, invokeTool, releasedProject, type TestDaemon } from '../testing/test-daemon.ts';
+import { bootTestDaemon, releasedProject, type TestDaemon } from '../testing/test-daemon.ts';
 
 /*
  * What does not reach a project inside an environment yet, each refused with the reason: its path would otherwise be
@@ -44,10 +44,6 @@ describe('a project inside an environment', () => {
             code: 'project-not-found',
             message: 'This project lives in Dev box, where routines do not run yet'
         });
-    });
-
-    test('has no language servers yet', async () => {
-        expect((await invokeTool(daemon, 'asker', 'language_file', { action: 'diagnostics', path: 'a.ts' }))[0]).toStartWith('refused\tno-language-servers\t');
     });
 
     test('gives no task to another machine', () => {

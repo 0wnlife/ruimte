@@ -23,6 +23,8 @@ export interface LanguageProcessSpec {
     args: string[];
     cwd: string;
     env: Record<string, string>;
+    /* Written to stdin before the server speaks, such as the variables a process inside reads first. */
+    input?: string;
 }
 
 export interface LanguageExit {
@@ -71,6 +73,9 @@ export function spawnLanguageProcess(spec: LanguageProcessSpec): LanguageChild {
         });
     });
     child.stdin.on('error', (error) => finish(error));
+    if (spec.input !== undefined) {
+        child.stdin.write(spec.input);
+    }
     const transport = createStreamTransport({
         write: (chunk) =>
             new Promise<void>((resolve, reject) => {

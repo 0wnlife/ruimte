@@ -24,7 +24,7 @@ import {
     renameInside,
     writeInside
 } from '../fs/inside-files.ts';
-import { judgeRead, type InsidePlaces } from '../fs/inside-place.ts';
+import { judgeRead, type InsidePlace, type InsidePlaces } from '../fs/inside-place.ts';
 import { grepInside, listInsideFiles, searchInside } from '../fs/inside-search.ts';
 import type { InsideWatcher } from '../fs/inside-watch.ts';
 import { indexLines } from '../fs/line-index.ts';
@@ -67,6 +67,23 @@ function editsOf(boundary: WriteBoundary): Omit<FileMove, 'move'> {
         delete: async (path) => {
             await (await planDelete(path, boundary)).run();
         }
+    };
+}
+
+/* The same for a project inside an environment: an edit's files change there, under the place's rules, never on the machine. */
+function insideEditsOf(place: InsidePlace): Omit<FileMove, 'move'> {
+    return {
+        write: async (path, text) => {
+            const read = await readInside(place, path);
+            if (read.kind === 'text') {
+                await writeInside(place, path, text, read.mtime);
+            }
+        },
+        create: async (path, text) => {
+            await createInside(place, { path, kind: 'file', text });
+        },
+        rename: (from, to, overwrite) => renameInside(place, from, to, { overwrite }),
+        delete: (path) => deleteInside(place, path)
     };
 }
 
@@ -242,9 +259,11 @@ function registerRequests(
         'fs.write',
         async (payload, client) => {
             const place = await inside.heldPlaceOf(client.id, payload.projectId);
-            // Inside an environment no language server runs, so none hears of the save.
             if (place !== null) {
-                return writeInside(place, payload.path, payload.text, payload.expectedMtime);
+                const written = await writeInside(place, payload.path, payload.text, payload.expectedMtime);
+                // Its servers run inside, and hear of the save by the project, since the same path here is another file.
+                void bestEffort('language.saved', language.saved(payload.path, payload.text, place.projectId));
+                return written;
             }
             await machineHome.refuse(payload.path);
             const boundary = await narrowTo(await boundaryOf(client.id), payload.within);
@@ -327,7 +346,11 @@ function registerRequests(
             const place = await inside.heldPlaceOf(client.id, target.projectId);
 
             if (place !== null) {
-                return writeInside(place, target.path, text, target.expectedMtime, FS_WRITE_MAX_BYTES);
+                const written = await writeInside(place, target.path, text, target.expectedMtime, FS_WRITE_MAX_BYTES);
+
+                void bestEffort('language.saved', language.saved(target.path, text, place.projectId));
+
+                return written;
             }
 
             if (target.projectId !== undefined) {
@@ -354,7 +377,14 @@ function registerRequests(
     dispatcher.register('fs.create', async (payload, client) => {
         const place = await inside.heldPlaceOf(client.id, payload.projectId);
         if (place !== null) {
-            return createInside(place, payload);
+            let made: FsCreateResult | undefined;
+            const edited = await language.createFiles(client.id, place.projectId, payload.path, payload.kind === 'directory', payload.edits !== false, {
+                ...insideEditsOf(place),
+                move: async () => {
+                    made = await createInside(place, payload);
+                }
+            });
+            return edited.length > 0 ? { ...made!, edited } : made!;
         }
         await machineHome.refuse(payload.path);
         const boundary = await narrowTo(await boundaryOf(client.id), payload.within);
@@ -375,8 +405,11 @@ function registerRequests(
     dispatcher.register('fs.delete', async (payload, client) => {
         const place = await inside.heldPlaceOf(client.id, payload.projectId);
         if (place !== null) {
-            await deleteInside(place, payload.path);
-            return {};
+            const edited = await language.deleteFiles(client.id, place.projectId, payload.path, payload.edits !== false, {
+                ...insideEditsOf(place),
+                move: () => deleteInside(place, payload.path)
+            });
+            return edited.length > 0 ? { edited } : {};
         }
         await machineHome.refuse(payload.path);
         const boundary = await boundaryOf(client.id);
@@ -395,8 +428,11 @@ function registerRequests(
     dispatcher.register('fs.rename', async (payload, client) => {
         const place = await inside.heldPlaceOf(client.id, payload.projectId);
         if (place !== null) {
-            await renameInside(place, payload.path, payload.to, { overwrite: payload.overwrite });
-            return {};
+            const edited = await language.renameFiles(client.id, place.projectId, payload.path, payload.to, payload.edits !== false, {
+                ...insideEditsOf(place),
+                move: () => renameInside(place, payload.path, payload.to, { overwrite: payload.overwrite })
+            });
+            return edited.length > 0 ? { edited } : {};
         }
         await Promise.all([machineHome.refuse(payload.path), machineHome.refuse(payload.to)]);
         const boundary = await boundaryOf(client.id);

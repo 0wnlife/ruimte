@@ -286,7 +286,8 @@ function kindOfProcess(process: string): string {
 }
 
 interface AgentLanguageOptions {
-    host: Pick<LanguageHost, 'forAgent' | 'programOf' | 'cachedWorkspaceProblems'>;
+    /* `readProjectText` reads a file of a project inside through its file system; without it every file is read on the machine. */
+    host: Pick<LanguageHost, 'forAgent' | 'programOf' | 'cachedWorkspaceProblems'> & Partial<Pick<LanguageHost, 'readProjectText'>>;
     sql: { fileContext(projectId: string, path: string): Promise<SqlFileContext> };
     readText?: (path: string) => Promise<string | null>;
 }
@@ -411,7 +412,7 @@ export class AgentLanguage {
             );
         }
 
-        const textOf = this.textReader();
+        const textOf = this.textReader(place);
         const withheld = new Set<string>();
         const found: AgentDiagnostic[] = [];
 
@@ -464,7 +465,7 @@ export class AgentLanguage {
 
             const answer = await document.request(method, { item });
             const items = Array.isArray(answer.result) ? (answer.result as TypeItem[]) : [];
-            const textOf = this.textReader(document);
+            const textOf = this.textReader(place, document);
             const typeOf = async (entry: TypeItem): Promise<AgentType | null> => {
                 const target = fileUriToPath(entry.uri);
 
@@ -503,7 +504,7 @@ export class AgentLanguage {
     ): Promise<AgentAnswerHead & { locations: AgentSpan[] }> {
         return this.ask(place, caller, path, async (document, head) => {
             const answer = await document.request(method, { position: positionIn(document.text, at), ...extra });
-            const textOf = this.textReader(document);
+            const textOf = this.textReader(place, document);
             const locations: AgentSpan[] = [];
             for (const { uri, range } of locationsOf(answer.result)) {
                 const target = fileUriToPath(uri);
@@ -523,7 +524,7 @@ export class AgentLanguage {
         work: (document: AgentDocument, head: AgentAnswerHead) => Promise<T>
     ): Promise<T> {
         const stored = storedPathOf(place.folder, path);
-        const disk = await this.readText(path);
+        const disk = await this.readText(place, path);
         if (disk === null) {
             throw new ToolRefusal('bad-path', `${stored} cannot be read as text`);
         }
@@ -576,12 +577,16 @@ export class AgentLanguage {
         throw new ToolRefusal('language-server-starting', `The language server of ${stored} did not come up in time; ask again in a moment`);
     }
 
-    private readText(path: string): Promise<string | null> {
-        return (this.options.readText ?? readTextOrNull)(path);
+    private readText(place: AgentLanguagePlace, path: string): Promise<string | null> {
+        const { readText, host } = this.options;
+        if (readText !== undefined) {
+            return readText(path);
+        }
+        return host.readProjectText === undefined ? readTextOrNull(path) : host.readProjectText(place.projectId, path);
     }
 
     /* Reads each file once; the document that is open answers with its own text, which may be newer than the disk. */
-    private textReader(open?: AgentDocument): (path: string) => Promise<string | null> {
+    private textReader(place: AgentLanguagePlace, open?: AgentDocument): (path: string) => Promise<string | null> {
         const texts = new Map<string, string | null>(open === undefined ? [] : [[open.absolutePath, open.text]]);
 
         return async (path) => {
@@ -591,7 +596,7 @@ export class AgentLanguage {
                 return known;
             }
 
-            const text = await this.readText(path);
+            const text = await this.readText(place, path);
             texts.set(path, text);
 
             return text;

@@ -220,6 +220,48 @@ describe('a project inside an environment', () => {
         expect(guest.text(trashed[0]!.path)).toBe('made');
     });
 
+    test('tells its language servers of a save, a create, a move and a delete by the project, their edits made inside', async () => {
+        const heard: unknown[][] = [];
+        setUp(true, {
+            saved: async (path, text, projectId) => void heard.push(['saved', path, text, projectId]),
+            createFiles: async (_client, projectId, path, directory, _edits, file) => {
+                heard.push(['create', projectId, path, directory]);
+                await file.move();
+                return [];
+            },
+            renameFiles: async (_client, projectId, from, to, _edits, file) => {
+                heard.push(['rename', projectId, from, to]);
+                // A server's edit of an import, made in the guest before the move.
+                await file.write(`${FOLDER}/src/main.ts`, 'import "./moved";\n');
+                await file.move();
+                return [`${FOLDER}/src/main.ts`];
+            },
+            deleteFiles: async (_client, projectId, path, _edits, file) => {
+                heard.push(['delete', projectId, path]);
+                await file.move();
+                return [];
+            }
+        });
+        const read = (await ask('fs.read', { path: `${FOLDER}/README.md` })) as { result: { mtime: number } };
+
+        await ask('fs.write', { path: `${FOLDER}/README.md`, text: 'saved', expectedMtime: read.result.mtime });
+        await ask('fs.create', { path: `${FOLDER}/docs/new.md`, kind: 'file', text: 'made' });
+        expect(await ask('fs.rename', { path: `${FOLDER}/docs/new.md`, to: `${FOLDER}/docs/moved.md` })).toMatchObject({
+            ok: true,
+            result: { edited: [`${FOLDER}/src/main.ts`] }
+        });
+        await ask('fs.delete', { path: `${FOLDER}/docs/moved.md` });
+
+        expect(heard).toEqual([
+            ['saved', `${FOLDER}/README.md`, 'saved', 'inside'],
+            ['create', 'inside', `${FOLDER}/docs/new.md`, false],
+            ['rename', 'inside', `${FOLDER}/docs/new.md`, `${FOLDER}/docs/moved.md`],
+            ['delete', 'inside', `${FOLDER}/docs/moved.md`]
+        ]);
+        expect(guest.text(`${FOLDER}/src/main.ts`)).toBe('import "./moved";\n');
+        expect(guest.exists(`${FOLDER}/docs/moved.md`)).toBe(false);
+    });
+
     test('never deletes the project folder itself', async () => {
         expect(await ask('fs.delete', { path: FOLDER })).toMatchObject({ ok: false, error: { code: 'project-root' } });
     });

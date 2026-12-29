@@ -44,7 +44,7 @@ import { reportHelperExit } from '../telemetry/reporter.ts';
 import { realTimers, type Timers } from '../timers.ts';
 import type { FileChange } from './file-watch.ts';
 import { LanguageLog } from './log.ts';
-import { findManifests, topmostManifests } from './manifests.ts';
+import { findManifests, topmostManifests, type ReadDirectory } from './manifests.ts';
 import { mergeCodeActions, mergeProviders } from './merge.ts';
 import {
     CARGO_DEPTH,
@@ -146,6 +146,10 @@ export interface LanguageServerOptions {
     exists(path: string): Promise<boolean>;
     readText?: (path: string) => Promise<string | null>;
     realPath?: (path: string) => Promise<string>;
+    /* How a folder of the project is listed, for the manifests a kind looks for; the machine's disk by default. */
+    readDirectory?: ReadDirectory;
+    /* False for a server Ruimte did not ship, such as the one an environment has inside, whose exit is no fault of Ruimte's to report. */
+    reportsExits?: boolean;
     /* False for a project folder made from another machine's work, whose own TypeScript is never run; the pinned one is. */
     ownTypescript?: boolean;
     /* True while the project lies in a worktree whose build code a person has not allowed; asked at each start. */
@@ -1029,7 +1033,7 @@ export class LanguageServer {
                     })
                   : pinnedNativeTypescript(installDirectory),
             ...(this.options.profile.components.some((component) => component.cargoManifests)
-                ? { cargoManifests: topmostManifests(await findManifests(folder, 'Cargo.toml', CARGO_DEPTH)) }
+                ? { cargoManifests: topmostManifests(await findManifests(folder, 'Cargo.toml', CARGO_DEPTH, this.options.readDirectory)) }
                 : {})
         };
     }
@@ -1335,7 +1339,7 @@ export class LanguageServer {
         const said = this.log.last('server');
         const message = `The ${titleOf(component.profile)} language server ${reason}${said ? `: ${said}` : ''}`;
         // A person's own server, or a command that is not there, is no fault of Ruimte's to report.
-        if (exit.error === undefined && SHIPPED_COMPONENTS.has(component.profile.name)) {
+        if (exit.error === undefined && this.options.reportsExits !== false && SHIPPED_COMPONENTS.has(component.profile.name)) {
             reportHelperExit({
                 helper: 'language-server',
                 kind: component.profile.name,
