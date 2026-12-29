@@ -24,6 +24,10 @@ describe('offeredActions', () => {
         expect([...offeredActions(status({ state: 'failed' }))]).toEqual(['start', 'restart']);
         expect([...offeredActions(status({ state: 'unknown' }))]).toEqual(['start', 'stop', 'restart']);
     });
+
+    test('offers nothing while the machine runs a start or stop, which it would refuse', () => {
+        expect([...offeredActions(status({ state: 'starting', busy: true }))]).toEqual([]);
+    });
 });
 
 describe('orderedEnvironments', () => {

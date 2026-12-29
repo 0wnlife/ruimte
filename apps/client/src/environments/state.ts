@@ -30,10 +30,13 @@ export type EnvironmentAction = 'start' | 'stop' | 'restart';
 
 /*
  * What a person may ask of the environment now. Nothing while the project runs on the machine, and nothing
- * while it stops, since a second ask would race the first. An unknown state offers every way out.
+ * while it stops or a start of Ruimte's own runs, since the machine takes one ask at a time. An unknown state offers every way out.
  */
 export function offeredActions(status: EnvironmentStatus | null): ReadonlySet<EnvironmentAction> {
     if (status === null || status.environment === null) {
+        return new Set();
+    }
+    if (status.busy === true) {
         return new Set();
     }
     switch (status.state) {

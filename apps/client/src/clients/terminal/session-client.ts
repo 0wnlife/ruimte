@@ -16,6 +16,8 @@ const DEFAULT_GRID: Grid = { cols: 80, rows: 24 };
 
 interface OpenOptions {
     cwd?: string;
+    /* The project the node belongs to, for a machine that has not heard of the node yet. */
+    projectId?: string;
     /* Typed into the shell as its first line when the session is created. */
     command?: string;
     /* An agent CLI to start instead; the daemon builds the line it types. */
@@ -104,6 +106,7 @@ export class SessionClient {
             const info = await this.transport.request('session.create', {
                 sessionId: nodeId,
                 cwd: options.cwd,
+                projectId: options.projectId,
                 command: options.command,
                 agent: options.agent,
                 ...(grid ?? DEFAULT_GRID)
@@ -353,7 +356,13 @@ export class SessionClient {
 
     private async reattach(nodeId: string, entry: Mounted, sessions: () => Promise<MachineSession[] | null>, created: () => void): Promise<void> {
         const attachment = this.register(nodeId, entry);
-        if (await this.ensure(nodeId, { cwd: entry.cwd, command: entry.command, agent: entry.agent, follow: entry.follow }, entry.grid)) {
+        if (
+            await this.ensure(
+                nodeId,
+                { cwd: entry.cwd, projectId: entry.projectId, command: entry.command, agent: entry.agent, follow: entry.follow },
+                entry.grid
+            )
+        ) {
             created();
         }
         // The node may have left the canvas while the create was on the wire, or mounted again with an open of its own.

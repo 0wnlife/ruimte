@@ -3,6 +3,7 @@ import type { EnvironmentStatus, RequestType } from '@ruimte/contracts';
 import { REQUEST_SCHEMAS } from '@ruimte/contracts';
 import { act } from 'react';
 import { environmentDialog } from '@/environments/dialogs';
+import { useEnvironments } from '@/environments/state';
 import { useToasts } from '@/state/toasts';
 import { useUi } from '@/state/ui';
 import { clickOn, mount, until, type Mounted } from '../../testing/dom';
@@ -150,4 +151,14 @@ test('a machine without environments is never asked and offers none', async () =
     await until(() => labels().length > 0);
     expect(labels().some((label) => label.startsWith('Environment:'))).toBe(false);
     expect(machine.sent.filter((request) => request.type.startsWith('environment.'))).toEqual([]);
+});
+
+test('what a machine said of its environments goes with the machine', async () => {
+    status = { projectId: PROJECT, environment: 'docker/container', state: 'running', ready: true };
+    await open();
+    await until(() => Object.keys(useEnvironments.getState().statuses).length === 1);
+
+    await act(async () => workspace.close());
+
+    expect(useEnvironments.getState().statuses).toEqual({});
 });
