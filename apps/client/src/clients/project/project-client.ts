@@ -32,7 +32,7 @@ import { restoreDesignFolders } from './design-folder-refusal';
 import { projectIconAppearance } from './icon-appearance';
 import { rememberProject } from './last-project';
 import { mergeProject } from './merge';
-import type { PanelsPort } from './panels-port';
+import type { PanelsAccess } from './panels-port';
 import { dropProjectDraft, readProjectDraft, writeProjectDraft } from './project-draft';
 import { withoutSessionLayout } from './session-local';
 
@@ -168,6 +168,10 @@ interface ProjectClientOptions {
     storage?: KeyValueStorage;
     /* An auxiliary window keeps its grid on this client only, so the machine's copy stays the one of the window that has the project. Null is that window. */
     aux?: string | null;
+    /* Whether this is the project the window opens again next time; one that only stands on a main canvas is not. */
+    remembered?: boolean;
+    /* Whether another place in this page has the project open. The machine counts a page once, so a release would take it from there too. */
+    openBeside?: () => boolean;
     /* Which daemon the client is talking to; what it remembers about a project is that daemon's. */
     endpointId?: () => string;
     drawings?: DrawingsAccess;
@@ -232,10 +236,12 @@ function sameContent(left: ProjectContent, right: ProjectContent): boolean {
 export class ProjectClient {
     private readonly transport: Transport;
     private readonly documents: DocumentAccess;
-    private readonly panels: PanelsPort;
+    private readonly panels: PanelsAccess;
     private readonly sink: ProjectSink;
     private readonly storage: KeyValueStorage | null;
     private readonly aux: string | null;
+    private readonly remembered: boolean;
+    private readonly openBeside: () => boolean;
     private readonly endpointId: () => string;
     private readonly saveDelayMs: number;
     private readonly localDelayMs: number;
@@ -279,7 +285,7 @@ export class ProjectClient {
         transport: Transport,
         canvases: CanvasesAccess,
         documents: DocumentAccess,
-        panels: PanelsPort,
+        panels: PanelsAccess,
         sink: ProjectSink,
         options: ProjectClientOptions = {}
     ) {
@@ -289,6 +295,8 @@ export class ProjectClient {
         this.sink = sink;
         this.storage = options.storage ?? browserStorage();
         this.aux = options.aux === undefined ? auxWindowId() : options.aux;
+        this.remembered = options.remembered ?? true;
+        this.openBeside = options.openBeside ?? ((): boolean => false);
         this.endpointId = options.endpointId ?? (() => LOCAL_ENDPOINT_ID);
         this.saveDelayMs = options.saveDelayMs ?? 400;
         this.localDelayMs = options.localDelayMs ?? 1000;
@@ -374,7 +382,7 @@ export class ProjectClient {
         this.flushLocal();
         this.opened = false;
         this.remote.release();
-        if (current && this.transport.status === 'open' && !this.locallyDrafted) {
+        if (current && this.transport.status === 'open' && !this.locallyDrafted && !this.openBeside()) {
             await fireAndForget('project.release', this.transport.request('project.release', { projectId: current.projectId }));
         }
     }
@@ -595,7 +603,9 @@ export class ProjectClient {
 
     /* What is open on this endpoint now; the other endpoints keep what they had. */
     private remember(projectId: string | null): void {
-        rememberProject(this.endpointId(), projectId, this.storage);
+        if (this.remembered) {
+            rememberProject(this.endpointId(), projectId, this.storage);
+        }
     }
 
     private async open(payload: { projectId?: string; folder?: string; createFolder?: boolean }): Promise<void> {
@@ -828,7 +838,8 @@ export class ProjectClient {
         return { ...this.documents.getState().exportLocal(), panels: this.panels.export() };
     }
 
-    private keepDraft(): void {
+    /* Keeps what could not be saved in this browser, so the next open of the project takes it up again. */
+    keepDraft(): void {
         const { current, rev } = this.sink.getState();
         if (!this.opened || !current || !this.base) {
             return;

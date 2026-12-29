@@ -39,6 +39,9 @@ function read(): PanelsState {
     };
 }
 
+/* What a project client reads and writes of the panels. */
+export type PanelsAccess = Pick<PanelsPort, 'load' | 'export' | 'sessionIds' | 'subscribe'>;
+
 /*
  * The panels on one side, the project's machine-local file on the other. It puts a project's panels
  * on screen the moment it opens and reports every change made after that, so the client can write

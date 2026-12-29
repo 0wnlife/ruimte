@@ -1,10 +1,12 @@
-import type { CanvasNodeKind, ProjectView } from '@ruimte/contracts';
+import { isCanvasView, type CanvasNodeKind, type ProjectView } from '@ruimte/contracts';
 import { browserRegistry } from '@/clients/browser/registry';
 import { watchNodes, type NodeExit } from '@/clients/terminal/lifecycle-watch';
 import { forgetScreen } from '@/clients/terminal/registry';
+import type { CanvasNode } from '@/state/canvas';
 import { useChatTextSizes } from '@/state/chat-text-size';
 import { endpointKey, endpointOfNode } from '@/state/keys';
 import { nodeRefsOfView } from '@/state/view-nodes';
+import type { WorkspaceStores } from '@/state/workspace-stores';
 import { fireAndForget } from '@/transport-api/transport';
 import { browserClientFor, chatClientFor, sessionClientFor } from '@/workspace/connections';
 
@@ -30,8 +32,14 @@ function end(endpointId: string, id: string, kind: CanvasNodeKind, exit: NodeExi
     void fireAndForget('client.kill', client?.kill(id));
 }
 
-export function startSessionLifecycle(): () => void {
-    return watchNodes(end);
+/* The nodes of the window's own project, or of the one whose stores are given. */
+export function startSessionLifecycle(stores?: WorkspaceStores): () => void {
+    return watchNodes(end, stores);
+}
+
+/* Out of the view itself: the editors on screen may be those of another project, with a canvas of the same id. */
+function nodesInView(view: ProjectView): readonly CanvasNode[] {
+    return isCanvasView(view) ? view.nodes : [];
 }
 
 /*
@@ -42,7 +50,7 @@ export function startSessionLifecycle(): () => void {
  * nothing shows again before the project opens, which loads it anew.
  */
 export function forgetProjectSessions(endpointId: string, views: readonly ProjectView[]): void {
-    for (const node of views.flatMap((view) => nodeRefsOfView(view))) {
+    for (const node of views.flatMap((view) => nodeRefsOfView(view, nodesInView))) {
         const machine = endpointOfNode(node, endpointId);
 
         if (node.kind === 'terminal') {
