@@ -26,6 +26,8 @@
         "alreadyThere": "{{agent}} wees {{view}} aan, die je al zag",
         "follow": "{{agent}} liet {{view}} zien waar je aan het werk was",
         "go": "{{agent}} vroeg je om naar {{view}} te kijken",
+        "guest": "{{agent}} in {{project}} vroeg je om naar {{view}} te kijken",
+        "guestAlreadyThere": "{{agent}} in {{project}} wees {{view}} aan, die je al zag",
         "newTab": "{{view}} geopend als tabblad"
     },
     "showProject": {

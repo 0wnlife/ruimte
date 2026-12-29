@@ -214,6 +214,7 @@
     "projectBanner": {
         "inProject": "{{project}}: {{message}}",
         "goThere": "Go there",
+        "show": "Show",
         "back": "Back",
         "takeTheirs": "Take the file",
         "keepMine": "Keep mine",
