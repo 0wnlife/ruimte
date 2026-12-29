@@ -24,7 +24,11 @@ interface ApprovalItem {
 /* The services behind the approvals, so a test hands in fakes. Each answers as the person would from the app. */
 export interface ApprovalPorts {
     content(projectId: string): Promise<ProjectContent>;
-    folderOf(projectId: string): string | null;
+    /*
+     * What a terminal agent's mode approval is kept under: the folder of the project it runs in, which is another
+     * project's for a node a person placed there; null for a node no project this machine knows places.
+     */
+    modePlaceOf(nodeId: string): string | null;
     chatApprovals(chatId: string): Array<{ requestId: string; toolName: string; description: string | null }>;
     answerChat(chatId: string, requestId: string, decision: 'allow' | 'deny'): void;
     /* The terminals of this machine that hold a command a person has not approved. */
@@ -37,13 +41,12 @@ export interface ApprovalPorts {
     approveLaunch(projectId: string, launchId: string, digest: string): Promise<boolean>;
     unapprovedRoutines(projectId: string): Promise<Array<{ routineId: string; name: string; digest: string }>>;
     answerRoutine(projectId: string, routineId: string, digest: string, approve: boolean): Promise<void>;
-    approvedMode(folder: string, nodeId: string): RuntimeMode | null;
-    approveMode(folder: string, nodeId: string, mode: RuntimeMode): Promise<void>;
+    approvedMode(place: string, nodeId: string): RuntimeMode | null;
+    approveMode(place: string, nodeId: string, mode: RuntimeMode): Promise<void>;
 }
 
 async function pendingApprovals(ports: ApprovalPorts, projectId: string): Promise<ApprovalItem[]> {
     const content = await ports.content(projectId);
-    const folder = ports.folderOf(projectId);
     const items: ApprovalItem[] = [];
 
     for (const chat of chatsOfViews(content.views, true)) {
@@ -88,11 +91,11 @@ async function pendingApprovals(ports: ApprovalPorts, projectId: string): Promis
         items.push({ kind: 'routine', projectId, subject: routine.routineId, key: routine.digest, text: `The routine ${routine.name} waits for approval` });
     }
 
-    if (folder !== null) {
-        for (const { id, node } of terminals) {
-            if (node.provider && node.runtimeMode && ports.approvedMode(folder, id) !== node.runtimeMode) {
-                items.push({ kind: 'mode', projectId, subject: id, key: node.runtimeMode, text: `A terminal agent is saved to run in ${node.runtimeMode}` });
-            }
+    for (const { id, node } of terminals) {
+        const place = ports.modePlaceOf(id);
+
+        if (place !== null && node.provider && node.runtimeMode && ports.approvedMode(place, id) !== node.runtimeMode) {
+            items.push({ kind: 'mode', projectId, subject: id, key: node.runtimeMode, text: `A terminal agent is saved to run in ${node.runtimeMode}` });
         }
     }
 
@@ -196,10 +199,10 @@ export function approvalTools(ports: ApprovalPorts): Tool[] {
                             throw new ToolRefusal('not-waiting', `${input.id} changed since approval_list showed it; nothing was approved`);
                         }
                     } else {
-                        const folder = ports.folderOf(waiting.projectId);
+                        const place = ports.modePlaceOf(waiting.subject);
                         const mode = waiting.key as RuntimeMode;
 
-                        if (folder === null) {
+                        if (place === null) {
                             throw new ToolRefusal('unknown-approval', `${input.id} is in no project folder on this machine`);
                         }
 
@@ -210,7 +213,7 @@ export function approvalTools(ports: ApprovalPorts): Tool[] {
                             );
                         }
 
-                        await ports.approveMode(folder, waiting.subject, mode);
+                        await ports.approveMode(place, waiting.subject, mode);
                     }
 
                     break;

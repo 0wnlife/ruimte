@@ -292,6 +292,32 @@ describe('agent', () => {
         expect((await fx.canvasOnDisk('board')).edges).toEqual([]);
     });
 
+    test('an agent a person placed in another project opens its children there: cwd judged against that folder, placement inherited', async () => {
+        const other = join(fx.outside, 'other');
+        await mkdir(join(other, 'src'), { recursive: true });
+        const otherId = (await fx.store.openProject({ folder: other })).summary.projectId;
+        fx.store.release(otherId);
+        await fx.store.placed.bind(fx.projectId, new Map([['term-1', otherId]]), new Set(['term-1']));
+
+        expect((await fx.invoke('agent_start', { cli: 'claude', cwd: join(fx.folder) })).lines[0]).toStartWith('refused\tcwd-outside-project\t');
+        const inside = await fx.invoke('agent_start', { cli: 'claude', cwd: 'src' });
+        const child = inside.lines[0]!.split('\t')[0]!;
+        expect(fx.started.map((start) => start.cwd)).toEqual([join(other, 'src')]);
+        expect(fx.store.placed.projectOf(fx.projectId, child)).toBe(otherId);
+        expect(fx.store.placementOf(child)).toEqual({ projectId: otherId, folder: other });
+        // It stands on the caller's canvas, with its line, as any child does.
+        expect((await fx.canvasOnDisk()).edges.some((edge) => edge.from === 'term-1' && edge.to === child)).toBe(true);
+
+        const bare = await fx.invoke('agent_start', { cli: 'claude' });
+        expect(fx.started.at(-1)?.cwd).toBe(other);
+        expect(fx.store.placed.projectOf(fx.projectId, bare.lines[0]!.split('\t')[0]!)).toBe(otherId);
+
+        const team = await fx.invoke('agent_team', { label: 'Team', roles: JSON.stringify([{ title: 'Builder', prompt: 'build', provider: 'claude' }]) });
+        expect(team.status).toBe(200);
+        expect(fx.started.at(-1)?.cwd).toBe(other);
+        expect(Object.values(fx.store.placed.nodesOf(fx.projectId)).filter((placedIn) => placedIn === otherId)).toHaveLength(4);
+    });
+
     test('cwd has to stay inside the project folder', async () => {
         expect((await fx.invoke('agent_start', { cli: 'claude', cwd: fx.outside })).lines[0]).toStartWith('refused\tcwd-outside-project\t');
         const { lines } = await fx.invoke('agent_start', { cli: 'claude', cwd: 'src' });

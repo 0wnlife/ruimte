@@ -61,13 +61,15 @@ export interface AgentHost {
  * moved past `expectedRev`. A tool changes the content only; what a move of a view between projects reads
  * besides is the store's own.
  */
-export type ProjectHost = Pick<ProjectStore, 'locate' | 'read' | 'revision' | 'showView' | 'machineOfNode'> & {
-    mutate<T>(
-        projectId: string,
-        apply: (content: ProjectContent, context: { readonly shared: readonly string[] }) => ProjectMutation<T> | Promise<ProjectMutation<T>>,
-        expectedRev?: number
-    ): Promise<T>;
-};
+export type ProjectHost = Pick<ProjectStore, 'locate' | 'read' | 'revision' | 'showView' | 'machineOfNode'> &
+    /* The other project of this machine a node runs in; absent on a host whose nodes all run in the project of their canvas. */
+    Partial<Pick<ProjectStore, 'placementOf'>> & {
+        mutate<T>(
+            projectId: string,
+            apply: (content: ProjectContent, context: { readonly shared: readonly string[] }) => ProjectMutation<T> | Promise<ProjectMutation<T>>,
+            expectedRev?: number
+        ): Promise<T>;
+    };
 
 /* Who made a node and how deep it sits, kept under `$RUIMTE_HOME` and across a restart, never in the project an agent can rewrite. */
 type LineageHost = Pick<AgentLineageStore, 'depthOf' | 'madeBy' | 'put'>;

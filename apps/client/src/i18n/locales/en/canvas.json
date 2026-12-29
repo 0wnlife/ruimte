@@ -316,6 +316,17 @@
         "failed": "Could not change the default size of {{kind}} nodes",
         "resetFailed": "Could not reset the size of {{kind}} nodes"
     },
+    "runsIn": {
+        "menu": "Run in project",
+        "none": "No other project",
+        "noneTip": "Open another project on this machine to run a node in it",
+        "pill": "Runs in {{project}}, in {{folder}}, with its worktrees",
+        "pillGone": "Runs in a project this machine no longer knows, so it starts nothing",
+        "frame": "Runs in {{project}}",
+        "refused": "A node could not run in that project, so it runs in this one again",
+        "canvasProject": "This canvas's project",
+        "started": "It already started where it runs now, and its work would stay behind. Start a new node in the other project instead."
+    },
     "remote": {
         "offline": "{{machine}} is not answering. It may be asleep.",
         "retrying": "Trying to reach {{machine}} again…",

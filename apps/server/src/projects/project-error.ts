@@ -22,6 +22,8 @@ type ProjectErrorCode =
     | 'remote-node-view'
     // A machine named for a node that cannot run there: wrong kind, this very machine, or work already started here.
     | 'remote-node-invalid'
+    // Another project named for a node that cannot run there: wrong kind, on another machine, its own project, Chats, or work already started.
+    | 'placed-node-invalid'
     // The canvas a machine keeps for another one is not a view to commit.
     | 'hidden-view-shared'
     // A design would move onto the folder of another, such as one a teammate shared under the same name.

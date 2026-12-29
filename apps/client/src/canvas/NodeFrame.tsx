@@ -2,9 +2,9 @@ import { useSubagentTrail } from '@adecore/agents-react/chat';
 import { SubagentTitleCrumb } from '@adecore/agents-react/chat/ui';
 import { AgentIcon } from '@adecore/agents-react/providers';
 import { ButtonGroup, ErrorBoundary, Pill, messageOf, Tooltip, FileIcon, Icon, IconButton, ContextMenu, tintStyle } from '@adecore/ui';
-import { notePaperOf, type CanvasNodeKind, type ProjectNode } from '@ruimte/contracts';
+import { notePaperOf, type CanvasNodeKind, type NodeRunsIn, type ProjectNode } from '@ruimte/contracts';
 import clsx from 'clsx';
-import { ChevronDown, ChevronRight, CirclePower, CircleX, Crosshair, GitBranch, Hand, Shrink, X, type LucideIcon } from 'lucide-react';
+import { ChevronDown, ChevronRight, CirclePower, CircleX, Crosshair, FolderGit2, GitBranch, Hand, Shrink, X, type LucideIcon } from 'lucide-react';
 import { memo, useDeferredValue, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { renameNodeAction } from '@/action-port/person-actions';
@@ -116,6 +116,23 @@ function WorktreePill({ worktree }: { worktree: { path: string; branch: string }
         <Tooltip label={worktree.path}>
             <Pill mono icon={<Icon icon={GitBranch} size={12} />}>
                 {worktree.branch}
+            </Pill>
+        </Tooltip>
+    );
+}
+
+/*
+ * Which other project of the machine a node runs in: its folder and worktrees are that
+ * project's, while the node stays on this canvas with its lines.
+ */
+function ProjectPill({ runsIn, narrow }: { runsIn: NodeRunsIn; narrow: boolean }) {
+    const { t } = useTranslation('canvas');
+    const name = runsIn.name ?? runsIn.projectId;
+    const label = runsIn.folder === undefined ? t('runsIn.pillGone') : t('runsIn.pill', { project: name, folder: runsIn.folder });
+    return (
+        <Tooltip label={label}>
+            <Pill icon={<Icon icon={FolderGit2} size={12} />} className="max-w-40" {...(runsIn.folder === undefined ? { tone: 'error' as const } : {})}>
+                {narrow ? null : name}
             </Pill>
         </Tooltip>
     );
@@ -367,7 +384,8 @@ function NodeFrameContent({ id, z }: { id: string; z: number }) {
     const task = useChildTask(id);
     const waitingFor = useWaitingMachines(id);
     const unstarted = useUntakenTask(id, node?.machine);
-    const nodeWorktree = useWorktreeOf(node === undefined ? undefined : workFolderOf(node, chatId));
+    // A node that runs in another project has its worktrees among that project's.
+    const nodeWorktree = useWorktreeOf(node === undefined ? undefined : workFolderOf(node, chatId), node?.runsIn?.folder ?? undefined);
     const groupWorktrees = useGroupWorktrees(node?.kind === 'group' && !node.worktree ? id : null);
     const hidden = useCanvas((s) => s.hidden.has(id));
     const hovered = useCanvas((s) => s.hoverGroupId === id);
@@ -532,6 +550,7 @@ function NodeFrameContent({ id, z }: { id: string; z: number }) {
                     {node.machine !== undefined && nodeEndpointId !== workspaceId && !renaming && (
                         <MachinePill machineId={node.machine} endpointId={nodeEndpointId} narrow={node.w < MACHINE_PILL_MIN_WIDTH} />
                     )}
+                    {node.runsIn != null && !renaming && <ProjectPill runsIn={node.runsIn} narrow={node.w < MACHINE_PILL_MIN_WIDTH} />}
                     {!renaming && waitingFor.map(({ machine, count }) => <RemoteWaitPill key={machine} machine={machine} count={count} />)}
                     {nodeWorktree && !renaming && <WorktreePill worktree={nodeWorktree} />}
                     {isGroup && !node.worktree && groupWorktrees.length > 0 && (

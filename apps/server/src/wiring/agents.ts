@@ -172,6 +172,8 @@ export interface AgentsBundle {
     skills: RuimteSkills;
     /* Refuses a directory an agent node may not start in, at every start. */
     startCwd(nodeId: string, cwd: string): Promise<void>;
+    /* What a node's command and mode approvals are kept under, the folder of the project it runs in; null for a node no project this machine knows places. */
+    approvalPlaceOf(nodeId: string): string | null;
     /* A bearer token speaks for a terminal session or a chat, for reading context and for agent commands alike. */
     targetForToken(token: string): string | null;
     /* What a terminal's agent hears the moment it can: taken here, so whichever channel gets there first is the only one that delivers it. */
@@ -193,7 +195,12 @@ export async function wireAgents({
     const { clock } = seams;
     const { snapshots, prompts, lineage, notices, outbox, tasks, commandApprovals, modeApprovals } = stores;
     const index = () => later.projects().store.index;
-    const folderOf = (nodeId: string): string | null => index().locate(nodeId)?.folder ?? null;
+    /* The folder a node runs in: the project it was placed in when a person placed it in another one, else the project of its canvas. */
+    const folderOf = (nodeId: string): string | null => {
+        const placement = later.projects().store.placementOf(nodeId);
+
+        return placement === null ? (index().locate(nodeId)?.folder ?? null) : placement.folder;
+    };
     const projectAccount = projectAccountChooser({
         projectOf: (id) => index().locate(id)?.projectId ?? null,
         accountsOf: (projectId) => index().accountsOf(projectId),
@@ -504,6 +511,7 @@ export async function wireAgents({
         proposals,
         skills,
         startCwd: bounds.checkCwd,
+        approvalPlaceOf: folderOf,
         targetForToken,
         messagesFor
     };
