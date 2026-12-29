@@ -215,6 +215,16 @@ describe('the canvas of a linked machine', () => {
     });
 });
 
+test('a project whose work runs inside an environment cannot be linked', async () => {
+    store.worksOnMachine = () => false;
+
+    expect(await ask('peer.bind', { machineId: 'machine-a', label: 'MacBook Pro', projectId })).toMatchObject({
+        ok: false,
+        error: { code: 'peer-project-inside' }
+    });
+    expect(await ask('peer.list', {})).toMatchObject({ result: { links: [] } });
+});
+
 describe('the nodes another machine draws here', () => {
     const TERM = { id: 'remote-term', kind: 'terminal' as const, title: 'shell' };
     const CHAT = { id: 'remote-chat', kind: 'chat' as const, title: 'chat' };
@@ -239,6 +249,16 @@ describe('the nodes another machine draws here', () => {
         });
         expect((await store.sidebar()).projects[0]?.views).toEqual([]);
         expect(await store.openProject({ projectId }).then((opened) => opened.document.shared)).toEqual([]);
+    });
+
+    test('takes no new node once the project is bound to an environment, and still lets go of the ones it has', async () => {
+        await linked();
+        await place([TERM, CHAT]);
+        store.worksOnMachine = () => false;
+
+        expect(await place([TERM, CHAT, { ...TERM, id: 'another' }])).toMatchObject({ ok: false, error: { code: 'peer-project-inside' } });
+        expect(await place([CHAT])).toMatchObject({ ok: true });
+        expect(ended).toEqual(['terminal:remote-term']);
     });
 
     test('twice is the same as once', async () => {

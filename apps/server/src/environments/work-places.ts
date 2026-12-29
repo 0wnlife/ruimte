@@ -54,7 +54,14 @@ export class WorkPlaces {
         return this.host.files(projectId)?.lookup() ?? { kind: 'not-ready', reason: this.host.notReady(projectId) };
     }
 
-    /* The same for a caller that can wait for an environment that is just being made ready. It never starts one. */
+    /* Whether the work of a project runs on the machine itself; false as well while that cannot be told. */
+    onMachine(projectId: string): boolean {
+        const lookup = this.now(projectId);
+
+        return lookup.kind === 'ready' && lookup.fs.place.kind === 'machine';
+    }
+
+    /* Where a project's work runs, for a caller that can wait for an environment that is just being made ready. It never starts one. */
     async of(projectId: string): Promise<FsLookup> {
         if (this.host.isBound(projectId)) {
             await this.host.settled(projectId);

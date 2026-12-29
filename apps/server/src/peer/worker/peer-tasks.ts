@@ -37,11 +37,12 @@ import { peerCanvasId, type PeerLinks } from '../../projects/peer-links.ts';
 import type { ProjectStore } from '../../projects/project-store.ts';
 import { peerLane } from '../giver/connect-peer.ts';
 import { MAX_REFUSAL_LENGTH, resultText } from '../result-text.ts';
+import { PEER_PROJECT_INSIDE } from './peer-access.ts';
 import { idTakenOutside, nodeOf, sameCanvas, stripHidden } from './peer-canvas.ts';
 
 export interface PeerTasksDeps {
     links: Pick<PeerLinks, 'linkOf' | 'touch' | 'placedOf' | 'setPlaced' | 'taskRecord' | 'taskRecordsOf' | 'recordTask' | 'forgetTask' | 'untrustFolder'>;
-    projects: Pick<ProjectStore, 'mutate' | 'hold' | 'letGo'> & { index: Pick<ProjectStore['index'], 'folderOf'> };
+    projects: Pick<ProjectStore, 'mutate' | 'hold' | 'letGo' | 'worksOnMachine'> & { index: Pick<ProjectStore['index'], 'folderOf'> };
     lineage: Pick<AgentLineageStore, 'put' | 'peerOf' | 'openedCount'>;
     tasks: Pick<TaskStore, 'open' | 'all' | 'get' | 'markWoken' | 'settle'>;
     outbox: Pick<OutboxStore, 'ofKind' | 'remove'>;
@@ -119,6 +120,9 @@ export class PeerTasks {
         const folder = deps.projects.index.folderOf(projectId);
         if (folder === null) {
             throw new CodedError('project-not-found', `No project ${projectId} is on this machine`);
+        }
+        if (!deps.projects.worksOnMachine(projectId)) {
+            throw new CodedError('peer-project-inside', PEER_PROJECT_INSIDE);
         }
         const held = deps.lineage.peerOf(nodeId);
         if (held !== null && held.machineId !== machineId) {
@@ -411,6 +415,10 @@ export class PeerTasks {
         // An agent that worked in the project folder itself has no work of its own to carry back.
         if (folder === null || record === null || !record.worktree) {
             return null;
+        }
+        // Bound to an environment after the task started.
+        if (!deps.projects.worksOnMachine(task.projectId)) {
+            throw new CodedError('peer-project-inside', `its project is bound to an environment now. It is in ${record.cwd} there.`);
         }
         // Read from what this machine wrote down, never from the project file, which an agent with a shell can rewrite.
         const { cwd } = record;

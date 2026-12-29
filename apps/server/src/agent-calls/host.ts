@@ -116,6 +116,8 @@ export function referencedBy(host: { context?: { referenced(targetId: string): R
 interface RemoteAgentHost {
     /* The machines a project is linked to; `ready` is whether this machine holds the link that lets it work in them. */
     machines(projectId: string): Array<{ machineId: string; label: string; remoteProjectId: string; ready: boolean }>;
+    /* Whether the work of a project runs on this machine, the only kind that gives a task to another one. */
+    worksOnMachine(projectId: string): boolean;
     /* Owes the start of a task on another machine for the node that stands for it here. */
     give(projectId: string, nodeId: string, work: StartRemoteAgentPayload): Promise<void>;
 }

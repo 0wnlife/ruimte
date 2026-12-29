@@ -23,6 +23,7 @@ One protocol (`peer.*`, `remote.*`, bundle chunks, outbox lanes) between two mac
 
 ## Tasks a peer gives
 
+- Neither side takes part with a project whose work runs inside an environment (`ProjectStore.worksOnMachine`): B links no such project and starts no task in one, A gives no task from one and brings no result into it. Each is refused with the reason.
 - The folder, mode and depth are B's: the linked project, `cwd` inside it or its worktrees (`startCwdGuard` at every start), the narrowest of A's mode, A's ceiling and the link's ceiling, and depth `max(1, depth A gives)`, refused above B's maximum.
 - Everything a peer starts runs as `actor: 'agent'` with B's own `start-agent` entry and lineage (`openedBy` = `peer:<A>:<parentNodeId>`, the stored form of a `peer` opener, `opener.ts`). A launch there stays held until a person approves it through B. Worktrees go under B's worktree folder.
 - A peer drives no device (`peer-no-device`), and `peer.placeNodes` drops any line to a device or a task node.
