@@ -1,8 +1,15 @@
-import { existsSync, readFileSync, statSync } from 'node:fs';
-import { dirname, join, relative, resolve } from 'node:path';
+import { realpathSync } from 'node:fs';
+import { errorText } from '../error-text.ts';
 import type { EnvironmentBindings } from './bindings.ts';
-import { insidePath, isWithin } from './boot.ts';
+import { insidePath } from './boot.ts';
 import type { PlaceLookup, Placement } from './placement.ts';
+import type { StartOwner } from './start-owner.ts';
+
+/* Whose start it is, and the folder on the machine it starts in. */
+export interface PlacedStart {
+    owner: StartOwner;
+    cwd: string;
+}
 
 /* What is known of the environments at the moment of a lookup. */
 export interface KnownPlaces {
@@ -10,33 +17,50 @@ export interface KnownPlaces {
     /* Why a bound project is not ready, for the reason a refused start gives. */
     failure(projectId: string): string | undefined;
     title(environment: string): string;
+    /* Whether a project of this machine lives inside an environment, which no binding says. */
+    projectsInside(): boolean;
 }
 
-/* Decides where a process runs: on the machine, inside a ready environment, or nowhere. */
+/*
+ * Decides where a process runs: on the machine, inside a ready environment, or nowhere. The project that owns the start
+ * decides, never the folder: a process inside can write in a folder it shares with the machine, its `.git` included, and
+ * would otherwise choose where the next one runs. The folder only says where inside it starts. Whatever cannot be told
+ * is blocked, never on the machine instead.
+ */
 export class PlaceResolver {
     private readonly bindings: EnvironmentBindings;
-    private readonly folderOf: (projectId: string) => string | null;
     private readonly known: KnownPlaces;
 
-    constructor(bindings: EnvironmentBindings, folderOf: (projectId: string) => string | null, known: KnownPlaces) {
+    constructor(bindings: EnvironmentBindings, known: KnownPlaces) {
         this.bindings = bindings;
-        this.folderOf = folderOf;
         this.known = known;
     }
 
-    /* Where a folder runs, from what is known now; what a chat's start, which cannot wait, goes by. */
-    placeNow(cwd: string): PlaceLookup {
-        const bound = this.boundProjectOf(cwd);
-
-        if (bound === null) {
+    placeNow({ owner, cwd }: PlacedStart): PlaceLookup {
+        if (owner.kind === 'none') {
             return { kind: 'machine' };
         }
+        if (this.bindings.unreadable !== null) {
+            return { kind: 'blocked', reason: this.bindings.unreadable };
+        }
+        if (owner.kind === 'unknown') {
+            return this.bindings.projects().length > 0 || this.known.projectsInside()
+                ? {
+                      kind: 'blocked',
+                      reason: 'Ruimte cannot tell which project this belongs to, and a project on this machine runs in an environment. Save the project and start it again.'
+                  }
+                : { kind: 'machine' };
+        }
 
-        const { projectId, environment } = bound;
-        const prepared = this.known.prepared(projectId);
-        const title = this.known.title(environment);
+        const environment = this.bindings.of(owner.projectId);
 
-        if (prepared === undefined) {
+        return environment === null ? { kind: 'machine' } : this.placeBound(owner.projectId, this.known.title(environment), cwd);
+    }
+
+    private placeBound(projectId: string, title: string, cwd: string): PlaceLookup {
+        const placement = this.known.prepared(projectId);
+
+        if (placement === undefined) {
             const failure = this.known.failure(projectId);
 
             return {
@@ -48,7 +72,15 @@ export class PlaceResolver {
             };
         }
 
-        const inside = insidePath(resolve(cwd), prepared.mounts);
+        let real: string;
+
+        try {
+            real = realpathSync(cwd);
+        } catch (e) {
+            return { kind: 'blocked', reason: `Ruimte cannot tell where ${cwd} is inside ${title}: ${errorText(e)}` };
+        }
+
+        const inside = insidePath(real, placement.mounts);
 
         if (inside === null) {
             return {
@@ -57,80 +89,6 @@ export class PlaceResolver {
             };
         }
 
-        return { kind: 'inside', placement: prepared, cwd: inside };
-    }
-
-    /*
-     * The bound project a folder belongs to: the one whose folder holds it, or, for a git worktree, the one whose folder
-     * and the worktree's main checkout hold each other. The most specific folder wins, so two projects in one repository
-     * each keep their own worktrees.
-     */
-    boundProjectOf(cwd: string): { projectId: string; environment: string } | null {
-        const bound = this.bindings.projects();
-
-        if (bound.length === 0) {
-            return null;
-        }
-
-        const path = resolve(cwd);
-        // Read at every start, never cached: a worktree made since the last look must not run on the machine.
-        const worktree = worktreeOf(path);
-        let best: { projectId: string; environment: string; folder: string } | null = null;
-
-        for (const projectId of bound) {
-            const environment = this.bindings.of(projectId);
-            const folder = this.folderOf(projectId);
-
-            if (environment !== null && folder !== null && holdsFolder(folder, path, worktree) && (best === null || folder.length > best.folder.length)) {
-                best = { projectId, environment, folder };
-            }
-        }
-
-        return best === null ? null : { projectId: best.projectId, environment: best.environment };
-    }
-}
-
-/*
- * Whether a project folder holds a path: directly, or as the same place in a git worktree of the checkout the folder is
- * in, so a worktree of a repository's root project is the root's and one of its `web` subfolder project is that one's.
- * A folder above the repository holds all of its worktrees.
- */
-function holdsFolder(folder: string, path: string, worktree: { root: string; main: string } | null): boolean {
-    if (isWithin(folder, path)) {
-        return true;
-    }
-    if (worktree === null) {
-        return false;
-    }
-    if (isWithin(worktree.main, folder)) {
-        return isWithin(join(worktree.root, relative(worktree.main, folder)), path);
-    }
-
-    return isWithin(folder, worktree.main);
-}
-
-/* The git worktree a folder sits in, its root and main checkout read from its `.git` file; null for any other folder. */
-function worktreeOf(path: string): { root: string; main: string } | null {
-    try {
-        for (let folder = path; ; folder = dirname(folder)) {
-            const dotGit = join(folder, '.git');
-
-            if (existsSync(dotGit)) {
-                if (statSync(dotGit).isDirectory()) {
-                    return null;
-                }
-
-                const main = /^gitdir:\s*(.+?)[\\/]\.git[\\/]worktrees[\\/]/m.exec(readFileSync(dotGit, 'utf8'))?.[1];
-
-                // Git writes a relative gitdir with `worktree.useRelativePaths`, relative to the worktree's own folder.
-                return main === undefined ? null : { root: folder, main: resolve(folder, main) };
-            }
-            if (dirname(folder) === folder) {
-                return null;
-            }
-        }
-    } catch {
-        // A folder that cannot be read is in no worktree Ruimte can tell; its own folder still decides.
-        return null;
+        return { kind: 'inside', placement, cwd: inside };
     }
 }

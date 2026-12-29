@@ -13,8 +13,9 @@ import { borrowedHook, modeOfHook, normalizeHook, requestOfHook, settleWaiting }
 import { bestEffort } from '../best-effort.ts';
 import { ClientSinks } from '../client-sinks.ts';
 import { contextHint, toolsNote } from '../context/context-note.ts';
-import type { BootRun } from '../environments/boot.ts';
-import type { TerminalPlace } from '../environments/environments.ts';
+import { realOrNull } from '../disk/real-path.ts';
+import type { StartVariables } from '../environments/boot.ts';
+import type { Environments } from '../environments/environments.ts';
 import type { InsideTerminal } from '../environments/inside-starts.ts';
 import { errorText } from '../error-text.ts';
 import {
@@ -92,6 +93,8 @@ interface CreateSessionOptions {
     cols: number;
     rows: number;
     cwd?: string;
+    // The project it belongs to, for a node no save holds yet or a session that is no node.
+    projectId?: string;
     shell?: string;
     command?: string;
     // An agent CLI to start instead of a plain command; the daemon builds the line it types.
@@ -110,8 +113,13 @@ interface CreateSessionOptions {
 }
 
 /* The part of `Environments` a terminal needs. */
-export interface TerminalEnvironments {
-    placeTerminal(cwd: string, sessionId: string, env: Readonly<Record<string, string | undefined>>, run: BootRun, agent?: string): Promise<TerminalPlace>;
+export type TerminalEnvironments = Pick<Environments, 'ownerOf' | 'placeTerminal'>;
+
+interface SessionVariables {
+    env: Record<string, string>;
+    // The same by who chose them, for a session that starts inside an environment.
+    variables: StartVariables;
+    hookToken: string;
 }
 
 interface ClientSession {
@@ -150,7 +158,7 @@ export interface SessionManagerOptions {
     claudeTitles?: { forTranscript(path: string): Promise<string | null> };
     // Where the Codex TUI's own name for a thread is read, by the thread id its hooks carry, in the index of the home it runs under.
     codexTitles?: { forThread(threadId: string, index?: string): Promise<string | null> };
-    // Where a folder's terminals run: on the machine, or inside the environment its project is bound to.
+    // Where a project's terminals run: on the machine, or inside the environment its project is bound to.
     environments?: TerminalEnvironments;
     // Which commands a person on this machine let a shell type; a test about something else passes `OPEN_BOUNDS` (`open-bounds-test-helpers.ts`).
     commands: CommandGate;
@@ -364,10 +372,10 @@ export class SessionManager {
             options.command && options.forClient === undefined && !(await this.commands.approved(options.sessionId, options.command, cwd))
                 ? options.command
                 : null;
-        const prepared = this.sessionEnv(options.sessionId, options.env ? { ...env, ...options.env } : env);
+        const prepared = this.sessionEnv(options.sessionId, env, options.env);
         // A plain shell inside gets Ruimte's integration as one on the machine does (`spawn`), its files put there first.
         const integrated = this.shellEnvironment !== undefined && launch === undefined && (options.command === undefined || held !== null);
-        const inside = await this.insideOf(options.sessionId, cwd, prepared.env, options.exec, launch?.kind, integrated);
+        const inside = await this.insideOf(options, cwd, prepared.variables, launch?.kind, integrated);
         let command: string | undefined;
         let session: Session;
         try {
@@ -561,6 +569,8 @@ export class SessionManager {
             reported.subagentId !== null && current !== null && reported.agentSessionId !== current.agentSessionId
                 ? { ...reported, agentSessionId: current.agentSessionId, transcriptPath: null }
                 : reported;
+        // Read on this machine, so it is the file here that counts, or none.
+        const transcriptPath = outcome.transcriptPath === null ? null : session.transcriptFile(outcome.transcriptPath);
         const settled = settleWaiting(this.waiting.get(session.id) ?? new Set(), outcome, session.agent?.status ?? null);
         this.waiting.set(session.id, settled.waiting);
         const updatedAt = Date.now();
@@ -579,7 +589,7 @@ export class SessionManager {
                 : {
                       kind,
                       agentSessionId: outcome.agentSessionId,
-                      transcriptPath: outcome.transcriptPath ?? session.agent?.transcriptPath ?? null,
+                      transcriptPath: transcriptPath ?? session.agent?.transcriptPath ?? null,
                       ...(suggestedTitle !== undefined ? { suggestedTitle } : {}),
                       status: settled.status,
                       ...(requests.length > 0 ? { requests } : {}),
@@ -959,7 +969,7 @@ export class SessionManager {
             restoredScreen: string | undefined;
             restoredAgent: AgentInfo | undefined;
             launch: AgentLaunch | undefined;
-            prepared: { env: Record<string, string>; hookToken: string };
+            prepared: SessionVariables;
             inside: InsideTerminal | null;
         }
     ): Session {
@@ -977,52 +987,58 @@ export class SessionManager {
             restoredScreen: start.restoredScreen,
             restoredAgent: start.restoredAgent,
             launch: start.launch,
-            ...start.prepared,
+            env: start.prepared.env,
+            hookToken: start.prepared.hookToken,
             ...(inside === null ? {} : { inside })
         });
     }
 
     /* The variables of a session and the token its hooks present, before it is placed anywhere. */
-    private sessionEnv(sessionId: string, base: Record<string, string | undefined>): { env: Record<string, string>; hookToken: string } {
-        const env = Object.fromEntries(Object.entries(base).filter((entry): entry is [string, string] => entry[1] !== undefined));
-        env.TERM = 'xterm-256color';
-        env.COLORTERM = 'truecolor';
-        env.RUIMTE_SESSION_ID = sessionId;
+    private sessionEnv(sessionId: string, machine: Record<string, string | undefined>, approved: Record<string, string> = {}): SessionVariables {
         const hookToken = randomBytes(24).toString('base64url');
-        if (this.hookUrl) {
-            env.RUIMTE_HOOK_URL = this.hookUrl;
-            env.RUIMTE_HOOK_TOKEN = hookToken;
-        }
-        if (this.contextUrl) {
-            env.RUIMTE_CONTEXT_URL = this.contextUrl;
-        }
-        return { env, hookToken };
+        const own: Record<string, string> = {
+            TERM: 'xterm-256color',
+            COLORTERM: 'truecolor',
+            RUIMTE_SESSION_ID: sessionId,
+            ...(this.hookUrl ? { RUIMTE_HOOK_URL: this.hookUrl, RUIMTE_HOOK_TOKEN: hookToken } : {}),
+            ...(this.contextUrl ? { RUIMTE_CONTEXT_URL: this.contextUrl } : {})
+        };
+        const env = Object.fromEntries(
+            Object.entries({ ...machine, ...approved, ...own }).filter((entry): entry is [string, string] => entry[1] !== undefined)
+        );
+
+        return { env, variables: { base: { ...machine, ...own }, approved }, hookToken };
     }
 
-    /* The program that runs this session inside its project's environment, or null on the machine; refuses one that is not ready. */
-    /* With `agent`, the CLI a terminal agent starts, which an environment without it refuses rather than a shell that cannot find it. */
+    /*
+     * The program that runs this session inside its project's environment, or null on the machine; refuses one that is not
+     * ready. With `agent`, the CLI a terminal agent starts, an environment without that CLI refuses it too, rather than open
+     * a shell that cannot find it.
+     */
     private async insideOf(
-        sessionId: string,
+        { sessionId, projectId, exec, forClient }: CreateSessionOptions,
         cwd: string,
-        env: Record<string, string>,
-        exec: string | undefined,
+        variables: StartVariables,
         agent: string | undefined,
         integrated: boolean
     ): Promise<InsideTerminal | null> {
         if (this.environments === null) {
             return null;
         }
-        const placed = await this.environments.placeTerminal(
+        const placed = await this.environments.placeTerminal({
+            // A login, or a shell a person opens outside any project, is the machine's own.
+            owner: forClient !== undefined && projectId === undefined ? { kind: 'none' } : this.environments.ownerOf(sessionId, projectId),
             cwd,
             sessionId,
-            env,
-            exec !== undefined
-                ? { kind: 'shell-command', command: exec }
-                : integrated
-                  ? { kind: 'shell', integration: INSIDE_SHELL_INTEGRATION }
-                  : { kind: 'shell' },
+            variables,
+            run:
+                exec !== undefined
+                    ? { kind: 'shell-command', command: exec }
+                    : integrated
+                      ? { kind: 'shell', integration: INSIDE_SHELL_INTEGRATION }
+                      : { kind: 'shell' },
             agent
-        );
+        });
         if (placed.kind === 'blocked') {
             throw new SessionError('spawn-failed', placed.reason);
         }
@@ -1081,7 +1097,8 @@ export class SessionManager {
         const source = this.providers.get(agent.kind).subagentSource;
         // The hooks name the transcript, which already sits in the folder of the account the CLI runs under.
         if (source === 'claude-transcript' && claude && path !== null) {
-            return () => claude.forTranscript(path);
+            // A process inside can put a link where the file was since its hook named it.
+            return async () => (session.runsInside && (await realOrNull(path)) !== path ? null : await claude.forTranscript(path));
         }
         if (source === 'codex-thread' && codex && threadId !== null) {
             if (this.accounts === null) {

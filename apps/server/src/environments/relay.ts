@@ -1,5 +1,8 @@
 import type { Socket } from 'node:net';
 import type { ChatSpawnOptions, SpawnChatProcess } from '@adecore/agents/chat';
+import { z } from 'zod';
+import { errorText } from '../error-text.ts';
+import { lastOf } from './bounded-output.ts';
 
 type ChatProcess = ReturnType<SpawnChatProcess>;
 
@@ -8,28 +11,42 @@ type ChatProcess = ReturnType<SpawnChatProcess>;
  * listens on its own `127.0.0.1:<port>` and carries each connection over the stdio of one exec, and the machine opens
  * the same connection to itself. Hooks, the context URL and MCP keep the address they have outside.
  *
- * A frame is one line of JSON: `{ c, t, d? }`, the connection and its turn: `o` open, `d` data in base64, `e` end, and
- * the guest's one `r` when it listens. A line that is no frame (a login banner of the exec) is skipped on both ends.
+ * A frame is one line of JSON: `{ c, t, d?, n? }`, the connection and its turn: `o` open, `d` data in base64, `a` how many
+ * bytes of data its other end took, `e` end, and the guest's one `r` when it listens. Either side stops reading a
+ * connection that has `RELAY_WINDOW` bytes the other has not taken, so a slow end never piles data up in between. A line
+ * that is no frame (a login banner of the exec) is skipped on both ends.
  */
-interface Frame {
-    c: number;
-    t: 'o' | 'd' | 'e' | 'r';
-    d?: string;
-}
+const FrameSchema = z.discriminatedUnion('t', [
+    z.object({ c: z.int(), t: z.enum(['o', 'e', 'r']) }),
+    z.object({ c: z.int(), t: z.literal('d'), d: z.string() }),
+    z.object({ c: z.int(), t: z.literal('a'), n: z.int().positive() })
+]);
+type Frame = z.infer<typeof FrameSchema>;
+
+// The bytes of one connection that may be on their way at once, in either direction.
+const RELAY_WINDOW = 256 * 1024;
+// A guest that sends on past the window, which Ruimte's own never does, loses the connection.
+const MAX_WAITING = 4 * RELAY_WINDOW;
 
 /* The guest, run by `node -e` or `bun -e` inside; it needs nothing else there. */
 export const RELAY_GUEST = `
 const net = require('node:net');
 const port = Number(process.argv[process.argv.length - 1]);
 const sockets = new Map();
+const sent = new Map();
 let next = 0;
 const send = (frame) => process.stdout.write(JSON.stringify(frame) + '\\n');
 const server = net.createServer((socket) => {
     const c = next++;
     sockets.set(c, socket);
     send({ c, t: 'o' });
-    socket.on('data', (data) => send({ c, t: 'd', d: data.toString('base64') }));
-    socket.on('close', () => { if (sockets.delete(c)) send({ c, t: 'e' }); });
+    sent.set(c, 0);
+    socket.on('data', (data) => {
+        send({ c, t: 'd', d: data.toString('base64') });
+        sent.set(c, sent.get(c) + data.length);
+        if (sent.get(c) >= ${RELAY_WINDOW}) socket.pause();
+    });
+    socket.on('close', () => { sent.delete(c); if (sockets.delete(c)) send({ c, t: 'e' }); });
     socket.on('error', () => socket.destroy());
 });
 server.on('error', (error) => { process.stderr.write('ruimte-relay: ' + error.message + '\\n'); process.exit(1); });
@@ -45,7 +62,14 @@ process.stdin.on('data', (chunk) => {
         try { frame = JSON.parse(line); } catch { continue; }
         const socket = sockets.get(frame.c);
         if (!socket) continue;
-        if (frame.t === 'd') socket.write(Buffer.from(frame.d, 'base64'));
+        if (frame.t === 'd') {
+            const data = Buffer.from(frame.d, 'base64');
+            socket.write(data, (error) => { if (!error && data.length > 0) send({ c: frame.c, t: 'a', n: data.length }); });
+        }
+        else if (frame.t === 'a') {
+            sent.set(frame.c, Math.max(0, sent.get(frame.c) - frame.n));
+            if (sent.get(frame.c) < ${RELAY_WINDOW}) socket.resume();
+        }
         else if (frame.t === 'e') { sockets.delete(frame.c); socket.end(); }
     }
 });
@@ -61,6 +85,7 @@ const MAX_CONNECTIONS = 256;
 
 // How long a relay that never listened waits for what its guest said, before it gives the reason without it.
 const STDERR_WAIT_MS = 1_000;
+const MAX_SAID = 8 * 1024;
 
 /* The command after the exec prefix that runs the guest with whatever JavaScript runtime the environment has. */
 export function relayGuestArgs(port: number): string[] {
@@ -70,11 +95,10 @@ export function relayGuestArgs(port: number): string[] {
     return ['sh', '-c', pick, 'ruimte-relay', RELAY_GUEST, String(port)];
 }
 
+/* The lines come from inside, where any process could have written them, so one that is no whole frame counts for nothing. */
 function frameOf(line: string): Frame | null {
     try {
-        const frame: unknown = JSON.parse(line);
-
-        return typeof frame === 'object' && frame !== null && 'c' in frame && 't' in frame ? (frame as Frame) : null;
+        return FrameSchema.safeParse(JSON.parse(line)).data ?? null;
     } catch {
         return null;
     }
@@ -88,13 +112,19 @@ export interface RelayDeps {
     onEnd(reason: string): void;
 }
 
+/* One connection of the relay, with the bytes of it the guest has not taken yet. */
+interface Connection {
+    socket: Socket;
+    sent: number;
+}
+
 /* The machine's half of one relay: one exec, every connection the guest opens carried to the machine's own port. */
 export class Relay {
     /* Settles once the guest listens; rejects with why when it ends first or takes too long. */
     readonly ready: Promise<void>;
     // Null until the spawn answered: an exec that fails at once can end the relay from inside the spawn.
     private process: ChatProcess | null = null;
-    private readonly sockets = new Map<number, Socket>();
+    private readonly sockets = new Map<number, Connection>();
     private readonly port: number;
     private readonly deps: RelayDeps;
     private readonly listening = Promise.withResolvers<void>();
@@ -124,7 +154,7 @@ export class Relay {
         this.readyTimer = setTimeout(() => this.close('the way back to the machine did not start in time'), RELAY_READY_TIMEOUT_MS);
         this.read(spawned).then(
             () => this.close('the way back to the machine stopped answering'),
-            (e: unknown) => this.close(e instanceof Error ? e.message : String(e))
+            (e: unknown) => this.close(errorText(e))
         );
     }
 
@@ -140,7 +170,7 @@ export class Relay {
         this.ended = true;
         this.stopProcess();
         clearTimeout(this.readyTimer);
-        for (const socket of this.sockets.values()) {
+        for (const { socket } of this.sockets.values()) {
             socket.destroy();
         }
         this.sockets.clear();
@@ -169,7 +199,7 @@ export class Relay {
         const gaveUp = new Promise<string>((done) => {
             timer = setTimeout(() => done(''), STDERR_WAIT_MS);
         });
-        const said = new Response(stderr).text().then(
+        const said = lastOf(stderr, MAX_SAID).then(
             (text) => text.trim().split('\n').slice(-3).join(' '),
             () => ''
         );
@@ -216,7 +246,7 @@ export class Relay {
 
             // Out of the map first, so its close sends the guest no end for the new connection of that id.
             this.sockets.delete(frame.c);
-            old?.destroy();
+            old?.socket.destroy();
             if (this.sockets.size >= MAX_CONNECTIONS) {
                 this.send({ c: frame.c, t: 'e' });
 
@@ -227,27 +257,56 @@ export class Relay {
             return;
         }
 
-        const socket = this.sockets.get(frame.c);
+        const connection = this.sockets.get(frame.c);
 
-        if (socket === undefined) {
+        if (connection === undefined) {
             return;
         }
-        if (frame.t === 'd' && frame.d !== undefined) {
-            socket.write(Buffer.from(frame.d, 'base64'));
-        } else if (frame.t === 'e') {
+
+        const { socket } = connection;
+
+        if (frame.t === 'd') {
+            const data = Buffer.from(frame.d, 'base64');
+
+            socket.write(data, (error) => {
+                if (!error && data.length > 0) {
+                    this.send({ c: frame.c, t: 'a', n: data.length });
+                }
+            });
+            if (socket.writableLength > MAX_WAITING) {
+                socket.destroy();
+            }
+        } else if (frame.t === 'a') {
+            connection.sent = Math.max(0, connection.sent - frame.n);
+            if (connection.sent < RELAY_WINDOW) {
+                socket.resume();
+            }
+        } else {
             this.sockets.delete(frame.c);
             socket.end();
         }
     }
 
-    private open(connection: number): void {
+    private open(id: number): void {
         const socket = this.deps.connect(this.port);
+        const connection: Connection = { socket, sent: 0 };
 
-        this.sockets.set(connection, socket);
-        socket.on('data', (data: Buffer) => this.send({ c: connection, t: 'd', d: data.toString('base64') }));
+        this.sockets.set(id, connection);
+        socket.on('data', (data: Buffer) => {
+            // A connection whose id was taken over by a new one says nothing under it any more.
+            if (this.sockets.get(id) !== connection) {
+                return;
+            }
+            this.send({ c: id, t: 'd', d: data.toString('base64') });
+            connection.sent += data.length;
+            if (connection.sent >= RELAY_WINDOW) {
+                socket.pause();
+            }
+        });
         socket.on('close', () => {
-            if (this.sockets.delete(connection)) {
-                this.send({ c: connection, t: 'e' });
+            if (this.sockets.get(id) === connection) {
+                this.sockets.delete(id);
+                this.send({ c: id, t: 'e' });
             }
         });
         socket.on('error', () => socket.destroy());
@@ -260,10 +319,12 @@ export class Relay {
     }
 }
 
-/* One placement's hold on a relay it may share: `end` lets go, and the relay ends once nobody holds it. */
+/* One hold on a relay others may share: `end` lets go, and the relay ends once nobody holds it. */
 export interface RelayLease {
     readonly ready: Promise<void>;
     end(): void;
+    /* One more hold on the same relay, which may outlive this one; answers how to let go of it. */
+    join(): () => void;
 }
 
 interface SharedRelay {
@@ -273,38 +334,50 @@ interface SharedRelay {
 
 /*
  * The relays of this machine, one per network inside. Every guest listens on the same `127.0.0.1:<port>`, so two
- * placements that reach one network through different execs (two folders bound to one container) share one guest: a second would fail with the address in use. A placement whose network is not known (null) gets
- * one of its own. A relay that ends tells every holder, and is never started again by itself.
+ * placements that reach one network through different execs (two folders bound to one container) share one guest: a second
+ * would fail with the address in use. So does a placement made again with the processes of the one before, each of which
+ * holds the relay until it ends. A relay that ends tells every holder, and is never started again by itself.
  */
 export class SharedRelays {
     private readonly relays = new Map<string, SharedRelay>();
 
     /* A hold on the relay of `network`, started with `start` when none runs; `onEnd` hears once when it ends by itself. */
-    lease(network: string | null, start: (onEnd: (reason: string) => void) => Relay, onEnd: (reason: string) => void): RelayLease {
-        const shared = (network === null ? undefined : this.relays.get(network)) ?? this.start(network, start);
-        // A function of this lease alone, so the same callback held twice is still two holds.
+    lease(network: string, start: (onEnd: (reason: string) => void) => Relay, onEnd: (reason: string) => void): RelayLease {
+        const shared = this.relays.get(network) ?? this.start(network, start);
+        const letGo = this.hold(network, shared, onEnd);
+
+        return { ready: shared.relay.ready, end: letGo, join: () => this.hold(network, shared, () => undefined) };
+    }
+
+    /* Ends every relay, whoever still holds it. */
+    end(): void {
+        for (const { relay } of [...this.relays.values()]) {
+            relay.end();
+        }
+        this.relays.clear();
+    }
+
+    private hold(network: string, shared: SharedRelay, onEnd: (reason: string) => void): () => void {
+        // A function of this hold alone, so the same callback held twice is still two holds.
         const holder = (reason: string) => onEnd(reason);
         let released = false;
 
         shared.holders.add(holder);
 
-        return {
-            ready: shared.relay.ready,
-            end: () => {
-                if (released) {
-                    return;
-                }
-                released = true;
-                shared.holders.delete(holder);
-                if (shared.holders.size === 0) {
-                    this.forget(network, shared);
-                    shared.relay.end();
-                }
+        return () => {
+            if (released) {
+                return;
+            }
+            released = true;
+            shared.holders.delete(holder);
+            if (shared.holders.size === 0) {
+                this.forget(network, shared);
+                shared.relay.end();
             }
         };
     }
 
-    private start(network: string | null, start: (onEnd: (reason: string) => void) => Relay): SharedRelay {
+    private start(network: string, start: (onEnd: (reason: string) => void) => Relay): SharedRelay {
         const holders = new Set<(reason: string) => void>();
         const shared: SharedRelay = {
             relay: start((reason) => {
@@ -316,17 +389,15 @@ export class SharedRelays {
             holders
         };
 
-        if (network !== null) {
-            this.relays.set(network, shared);
-            // A guest that never listened is no relay to join; whoever waited on it hears why through `ready`.
-            shared.relay.ready.catch(() => this.forget(network, shared));
-        }
+        this.relays.set(network, shared);
+        // A guest that never listened is no relay to join; whoever waited on it hears why through `ready`.
+        shared.relay.ready.catch(() => this.forget(network, shared));
 
         return shared;
     }
 
-    private forget(network: string | null, shared: SharedRelay): void {
-        if (network !== null && this.relays.get(network) === shared) {
+    private forget(network: string, shared: SharedRelay): void {
+        if (this.relays.get(network) === shared) {
             this.relays.delete(network);
         }
     }

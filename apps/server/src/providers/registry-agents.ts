@@ -13,10 +13,10 @@ import { extractArchive } from '../disk/archive.ts';
 import { downloadFile, type FileDownload } from '../disk/download.ts';
 import { sha256Of } from '../disk/hash.ts';
 import { errorText } from '../error-text.ts';
-import { withRuimteMcp } from '../ruimte-mcp.ts';
 import { acpCatalogStore } from './acp-catalog-store.ts';
 import { RUIMTE_ACP_CLIENT } from './acp-providers.ts';
 import type { AcpRegistry, RegistryDistribution, RegistryEntry } from './acp-registry.ts';
+import { MACHINE_PLACES, type ChatPlaces } from './chat-places.ts';
 import { throwOnFailure } from './cli-versions.ts';
 
 /* Downloads to the file and holds it to the checksum, where there is one, before anything unpacks it. */
@@ -70,8 +70,8 @@ interface RegistryAgentsOptions {
     run?: InstallRun;
     which?: (command: string) => string | null;
     platform?: NodeJS.Platform;
-    // What the daemon adds to each launch of an agent; Ruimte's MCP server alone without it.
-    launch?: LaunchDecorator;
+    // Where chats run; on the machine without it.
+    places?: ChatPlaces;
 }
 
 const INSTALLED_FILE = 'installed.json';
@@ -149,7 +149,7 @@ export class RegistryAgents {
         this.run = options.run ?? runInstall;
         this.which = options.which ?? ((command) => Bun.which(command));
         this.platform = options.platform ?? process.platform;
-        this.launchDecorator = options.launch ?? withRuimteMcp;
+        this.launchDecorator = (options.places ?? MACHINE_PLACES).ofProtocol;
     }
 
     /* Offers every agent installed before this start; one whose record or program is gone is left out. */

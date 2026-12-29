@@ -1,15 +1,15 @@
 import type { Socket } from 'node:net';
-import { spawnChatProcess, type ChatSpawnOptions, type SpawnChatProcess } from '@adecore/agents/chat';
-import type { LaunchDecorator } from '@adecore/agents/providers';
-import { ANSWER_TIMEOUT_MS } from '@ruimte/contracts';
+import { spawnChatProcess, type BackendLaunch, type ChatSpawnOptions, type SpawnChatProcess } from '@adecore/agents/chat';
+import { ANSWER_TIMEOUT_MS, MAX_ENVIRONMENT_DETAIL } from '@ruimte/contracts';
 import { bestEffort } from '../best-effort.ts';
+import { projectKey } from '../disk/place-key.ts';
 import { errorText } from '../error-text.ts';
 import { AgentsInside } from './agents-inside.ts';
 import { EnvironmentBindings } from './bindings.ts';
-import type { BootRun } from './boot.ts';
+import { insidePath } from './boot.ts';
 import { InsideRunner } from './inside-runner.ts';
-import { InsideStarts, type InsideTerminal } from './inside-starts.ts';
-import { PlaceResolver } from './place-resolver.ts';
+import { InsideStarts, type InsideTerminal, type TerminalStart } from './inside-starts.ts';
+import { PlaceResolver, type PlacedStart } from './place-resolver.ts';
 import type { PlaceLookup } from './placement.ts';
 import { EnvironmentPreparer, type Prepared } from './preparer.ts';
 import {
@@ -21,6 +21,8 @@ import {
     type EnvironmentStatus,
     type EnvironmentTarget
 } from './provider.ts';
+import { ReadySignal } from './ready-signal.ts';
+import { CHAT_ID_VARIABLE, ownerOfNode, type StartOwner } from './start-owner.ts';
 
 // Status, prepare and relay together end within the wait of the request that asked, so the person reads the machine's reason.
 const READY_DEADLINE_MS = ANSWER_TIMEOUT_MS - 5_000;
@@ -34,13 +36,23 @@ export interface EnvironmentsOptions {
     connect(port: number): Socket;
     // The project's folder on this machine now; null for a project it does not know.
     folderOf(projectId: string): string | null;
+    // The projects that hold a node, a chat or a view now.
+    projectsHolding(nodeId: string): readonly string[];
+    // Whether a project of this machine lives inside an environment, so a start whose project is not known may be one of its.
+    hasProjectsInside(): boolean;
     // The machine's own variables, which a launch's are compared to so only what it added goes inside.
     machineEnv: Readonly<Record<string, string | undefined>>;
     log(message: string): void;
 }
 
-/* Where a terminal of a folder runs, settled within one deadline: the terminal inside, ready to spawn, or why it cannot. */
+/* Where a terminal runs, settled within one deadline: the terminal inside, ready to spawn, or why it cannot. */
 export type TerminalPlace = { kind: 'machine' } | { kind: 'inside'; terminal: InsideTerminal } | { kind: 'blocked'; reason: string };
+
+/* A start of a chat, and which project's it is. */
+interface ChatStart {
+    launch: BackendLaunch;
+    owner: StartOwner;
+}
 
 /*
  * The environments of this machine: which project runs in which, whether each is ready, and how a process gets
@@ -52,6 +64,8 @@ export type TerminalPlace = { kind: 'machine' } | { kind: 'inside'; terminal: In
  * so a slow answer about the old state never marks the new one ready.
  */
 export class Environments {
+    /* Whether each bound project's environment is ready, for whoever keeps something running inside. */
+    readonly ready = new ReadySignal();
     private readonly options: EnvironmentsOptions;
     private readonly bindings: EnvironmentBindings;
     private readonly agents: AgentsInside;
@@ -62,6 +76,7 @@ export class Environments {
     private readonly prepared = new Map<string, Prepared>();
     private readonly refreshing = new Map<string, { generation: number; done: Promise<EnvironmentStatus> }>();
     private readonly generations = new Map<string, number>();
+    // By project and environment: a project bound elsewhere meanwhile has nothing to do with the control of the one before.
     private readonly controlling = new Map<string, EnvironmentAction>();
     private readonly listeners = new Set<(status: EnvironmentStatus) => void>();
     // Why a bound project is not ready, for the reason a refused start gives.
@@ -77,10 +92,11 @@ export class Environments {
         this.agents = new AgentsInside(options.machineEnv);
         this.starts = new InsideStarts(runner, this.agents, options.log);
         this.preparer = new EnvironmentPreparer(runner, this.agents, options.connect, options.log);
-        this.places = new PlaceResolver(this.bindings, options.folderOf, {
+        this.places = new PlaceResolver(this.bindings, {
             prepared: (projectId) => this.prepared.get(projectId)?.placement,
             failure: (projectId) => this.failures.get(projectId),
-            title: (environment) => this.provider(environment)?.title ?? environment
+            title: (environment) => this.provider(environment)?.title ?? environment,
+            projectsInside: () => options.hasProjectsInside()
         });
     }
 
@@ -139,8 +155,8 @@ export class Environments {
         if (environment !== null && this.provider(environment) === null) {
             throw new Error(`No environment ${environment} on this machine`);
         }
-        this.invalidate(projectId);
         this.bindings.set(projectId, environment);
+        this.invalidate(projectId);
 
         return await this.refresh(projectId);
     }
@@ -152,23 +168,31 @@ export class Environments {
         if (provider === null || target === null) {
             throw new Error('This project runs on the machine, with no environment to start or stop');
         }
-        if (this.controlling.has(projectId)) {
+        const control = controlKey(projectId, provider.id);
+
+        if (this.controlling.has(control)) {
             throw new Error(`${provider.title} is already starting or stopping`);
         }
         this.invalidate(projectId);
-        this.controlling.set(projectId, action);
+        this.controlling.set(control, action);
         this.announce(this.controllingStatus(projectId, provider.id, action));
+        let failure: EnvironmentStatus | null = null;
+
         try {
             await provider.control(target, action);
         } catch (e) {
-            const status: EnvironmentStatus = { projectId, environment: provider.id, state: 'failed', ready: false, detail: errorText(e) };
+            failure = failed(projectId, provider.id, e);
+        }
+        this.controlling.delete(control);
 
-            this.announce(status);
-
-            return status;
-        } finally {
-            this.controlling.delete(projectId);
+        // Bound elsewhere while it ran: how it ended is no news about the environment the project has now.
+        if (this.bindingOf(projectId) === provider.id) {
             this.invalidate(projectId);
+            if (failure !== null) {
+                this.announce(failure);
+
+                return failure;
+            }
         }
 
         return await this.refresh(projectId);
@@ -205,88 +229,146 @@ export class Environments {
     }
 
     isControlling(projectId: string): boolean {
-        return this.controlling.has(projectId);
+        const environment = this.bindingOf(projectId);
+
+        return environment !== null && this.controlling.has(controlKey(projectId, environment));
     }
 
-    /* Where a folder runs, from what is known now; what a chat's start, which cannot wait, goes by. */
-    placeNow(cwd: string): PlaceLookup {
-        return this.places.placeNow(cwd);
+    /* Whose start of a node, a chat or a session it is; `named` is the project a client says it is for, refused when another holds the node. */
+    ownerOf(nodeId: string, named?: string): StartOwner {
+        return ownerOfNode(this.options.projectsHolding(nodeId), named, (projectId) => this.options.folderOf(projectId) !== null);
+    }
+
+    /* Where a start runs, from what is known now; what a chat's start, which cannot wait, goes by. */
+    placeNow(start: PlacedStart): PlaceLookup {
+        return this.places.placeNow(start);
+    }
+
+    /* Where a start runs, after making a bound environment ready that is not known to be: what every start that can wait asks. */
+    async place(start: PlacedStart): Promise<PlaceLookup> {
+        const { owner } = start;
+
+        if (owner.kind === 'project' && this.bindingOf(owner.projectId) !== null && !this.prepared.has(owner.projectId)) {
+            await this.refresh(owner.projectId);
+        }
+
+        return this.placeNow(start);
     }
 
     /*
-     * A terminal of a folder, its environment made ready and its variables written inside, all within one deadline. With
-     * `agent`, the kind of the CLI it starts, a terminal whose environment lacks that CLI does not start.
+     * A terminal, its environment made ready and its variables written inside, all within one deadline. With `agent`, the
+     * kind of the CLI it starts, a terminal whose environment lacks that CLI does not start.
      */
-    async placeTerminal(
-        cwd: string,
-        sessionId: string,
-        env: Readonly<Record<string, string | undefined>>,
-        run: BootRun,
-        agent?: string
-    ): Promise<TerminalPlace> {
+    async placeTerminal(start: PlacedStart & TerminalStart): Promise<TerminalPlace> {
         const placing = async (): Promise<TerminalPlace> => {
-            const lookup = await this.place(cwd);
+            const lookup = await this.place(start);
 
             if (lookup.kind !== 'inside') {
                 return lookup;
             }
 
-            const lacking = agent === undefined ? null : this.agents.lacking(lookup.placement, this.agents.cliOf(agent));
+            const lacking = start.agent === undefined ? null : this.agents.lacking(lookup.placement, this.agents.cliOf(start.agent));
 
-            return lacking === null
-                ? { kind: 'inside', terminal: await this.starts.terminal(lookup, sessionId, env, run) }
-                : { kind: 'blocked', reason: lacking };
+            return lacking === null ? { kind: 'inside', terminal: await this.starts.terminal(lookup, start) } : { kind: 'blocked', reason: lacking };
         };
 
         try {
-            return await withDeadline(placing(), TERMINAL_DEADLINE_MS, 'its environment did not get ready in time');
+            // One that settles later has a variable file inside that no process will read and remove.
+            return await withDeadline(placing(), TERMINAL_DEADLINE_MS, 'its environment did not get ready in time', (late) => {
+                if (late.kind === 'inside') {
+                    late.terminal.discard();
+                }
+            });
         } catch (e) {
             return { kind: 'blocked', reason: `This terminal cannot start inside its environment: ${errorText(e)}` };
         }
     }
 
-    /* Where a folder runs, after making a bound environment ready that is not known to be: what every start that can wait asks. */
-    async place(cwd: string): Promise<PlaceLookup> {
-        const bound = this.places.boundProjectOf(cwd);
+    /*
+     * A chat whose CLI works in the folder its process starts in. Where it runs is decided at every start, since a project
+     * may be bound after the launch was made: the launch's own `spawn` (a test's) or the real one, on the exec prefix, with
+     * its variables on the first line of stdin. Composed after `withRuimteMcp`, whose server keeps its loopback address,
+     * which the relay answers inside.
+     */
+    ofProcess(given: BackendLaunch): BackendLaunch {
+        const { launch, owner } = this.chatStart(given);
+        const base = launch.spawn ?? this.spawn;
 
-        if (bound !== null && !this.prepared.has(bound.projectId)) {
-            await this.refresh(bound.projectId);
-        }
-
-        return this.placeNow(cwd);
-    }
-
-    /* The program, folder and variables of a terminal inside, its variables going through a file written first. */
-    terminal(
-        lookup: Extract<PlaceLookup, { kind: 'inside' }>,
-        sessionId: string,
-        env: Readonly<Record<string, string | undefined>>,
-        run: BootRun
-    ): Promise<InsideTerminal> {
-        return this.starts.terminal(lookup, sessionId, env, run);
+        return { ...launch, spawn: (options) => this.spawnChat(owner, base, options) };
     }
 
     /*
-     * Runs a chat's CLI inside when its folder's project is bound, decided at every start, since a project may be bound
-     * after the launch was made: the launch's own `spawn` (a test's) or the real one, on the exec prefix, with its variables
-     * on the first line of stdin. Composed after `withRuimteMcp`, whose server keeps its loopback address, which the relay
-     * answers inside.
+     * A chat whose CLI hears its folder over its protocol, which nothing maps: it can only run where that folder has the
+     * same path inside. A folder beside it that has another path there is left out, since the agent would not find it.
      */
-    readonly decorate: LaunchDecorator = (launch) => {
+    ofProtocol(given: BackendLaunch): BackendLaunch {
+        const { launch, owner } = this.chatStart(given);
         const base = launch.spawn ?? this.spawn;
+        const lookup = this.placeNow({ owner, cwd: launch.cwd });
+        const folders = lookup.kind === 'inside' ? launch.folders?.filter((folder) => insidePath(folder, lookup.placement.mounts) === folder) : launch.folders;
 
-        return { ...launch, spawn: (options) => this.spawnChat(base, options) };
-    };
+        return {
+            ...launch,
+            ...(folders === undefined ? {} : { folders }),
+            spawn: (options) => {
+                const now = this.placeNow({ owner, cwd: options.cwd });
+
+                if (now.kind === 'inside' && now.cwd !== options.cwd) {
+                    throw new Error(
+                        `This agent is told its folder by its path on the machine, and ${now.placement.title} has it at ${now.cwd}. Mount it at ${options.cwd} there too, or use Claude Code in this project.`
+                    );
+                }
+
+                return this.spawnChat(owner, base, options);
+            }
+        };
+    }
+
+    /*
+     * A chat that runs in the daemon itself, its commands and file tools included, so it can work only for a project that
+     * runs on the machine. `check` throws why it cannot, and is asked again as it goes on, since a project may be bound
+     * while its chat runs.
+     */
+    inDaemon(given: BackendLaunch): { launch: BackendLaunch; check(): void } {
+        const { launch, owner } = this.chatStart(given);
+
+        return {
+            launch,
+            check: () => {
+                const environment = owner.kind === 'project' ? this.bindingOf(owner.projectId) : null;
+
+                if (environment !== null) {
+                    throw new Error(
+                        `runs its commands on this machine, while this project runs in ${this.provider(environment)?.title ?? environment}. Use an agent that is installed there.`
+                    );
+                }
+
+                const lookup = this.placeNow({ owner, cwd: launch.cwd });
+
+                if (lookup.kind === 'blocked') {
+                    throw new Error(`cannot run here: ${lookup.reason}`);
+                }
+            }
+        };
+    }
 
     /* Ends every relay; the environments themselves keep running, as a person left them. */
     dispose(): void {
         for (const projectId of [...this.prepared.keys()]) {
             this.drop(projectId);
         }
+        this.preparer.dispose();
     }
 
-    private spawnChat(base: SpawnChatProcess, options: ChatSpawnOptions): ReturnType<SpawnChatProcess> {
-        const lookup = this.placeNow(options.cwd);
+    /* Whose chat it is, by the id the launch carries, which goes no further than here. */
+    private chatStart(given: BackendLaunch): ChatStart {
+        const { [CHAT_ID_VARIABLE]: chatId, ...env } = given.env;
+
+        return { launch: { ...given, env }, owner: chatId === undefined ? { kind: 'unknown' } : this.ownerOf(chatId) };
+    }
+
+    private spawnChat(owner: StartOwner, base: SpawnChatProcess, options: ChatSpawnOptions): ReturnType<SpawnChatProcess> {
+        const lookup = this.placeNow({ owner, cwd: options.cwd });
 
         if (lookup.kind === 'machine') {
             return base(options);
@@ -308,11 +390,14 @@ export class Environments {
         const environment = this.bindingOf(projectId);
         const provider = this.boundProvider(projectId);
         const target = this.targetOf(projectId);
-        const action = this.controlling.get(projectId);
+        const action = environment === null ? undefined : this.controlling.get(controlKey(projectId, environment));
 
         if (environment !== null && action !== undefined) {
             // A start or stop under way says how it ended itself; asking now would only report the middle of it.
             return this.controllingStatus(projectId, environment, action);
+        }
+        if (this.bindings.unreadable !== null) {
+            return this.settle(generation, failed(projectId, null, this.bindings.unreadable));
         }
         if (provider === null || target === null) {
             this.drop(projectId);
@@ -324,7 +409,7 @@ export class Environments {
         try {
             return await withDeadline(this.makeReady(projectId, generation, provider, target), READY_DEADLINE_MS, `${provider.title} did not answer in time`);
         } catch (e) {
-            const status: EnvironmentStatus = { projectId, environment: provider.id, state: 'failed', ready: false, detail: errorText(e) };
+            const status = failed(projectId, provider.id, e);
 
             if (generation !== this.generationOf(projectId)) {
                 return status;
@@ -338,14 +423,23 @@ export class Environments {
     }
 
     private async makeReady(projectId: string, generation: number, provider: EnvironmentProvider, target: EnvironmentTarget): Promise<EnvironmentStatus> {
-        const reported = await provider.status(target);
+        const { state, detail } = await provider.status(target);
+        const reported: EnvironmentStatus = {
+            projectId,
+            environment: provider.id,
+            state,
+            ready: false,
+            ...(detail === undefined ? {} : { detail: shortDetail(detail) })
+        };
 
-        if (reported.state !== 'running') {
-            if (generation === this.generationOf(projectId)) {
-                this.drop(projectId);
-            }
+        // Bound or controlled since: what is ready now is not this answer's to take away.
+        if (generation !== this.generationOf(projectId)) {
+            return reported;
+        }
+        if (state !== 'running') {
+            this.drop(projectId);
 
-            return this.settle(generation, { projectId, environment: provider.id, ...reported, ready: false });
+            return this.settle(generation, reported);
         }
         if (this.prepared.get(projectId)?.instance !== provider.instance) {
             this.drop(projectId);
@@ -354,7 +448,7 @@ export class Environments {
                     return;
                 }
                 this.drop(projectId);
-                this.announce({ projectId, environment: provider.id, state: 'failed', ready: false, detail: reason });
+                this.announce(failed(projectId, provider.id, reason));
             });
 
             if (generation !== this.generationOf(projectId)) {
@@ -364,6 +458,7 @@ export class Environments {
                 return { projectId, environment: provider.id, state: 'running', ready: false };
             }
             this.prepared.set(projectId, prepared);
+            this.ready.set(projectKey(projectId), true);
         }
 
         return this.settle(generation, this.readyStatus(projectId));
@@ -419,7 +514,7 @@ export class Environments {
     }
 
     private controllingStatus(projectId: string, environment: string, action: EnvironmentAction): EnvironmentStatus {
-        return { projectId, environment, state: controlState(action), ready: false };
+        return { projectId, environment, state: controlState(action), ready: false, busy: true };
     }
 
     /* The placements of providers that are gone or were defined again, which may run a different exec than the one prepared. */
@@ -436,8 +531,10 @@ export class Environments {
     private drop(projectId: string): void {
         const prepared = this.prepared.get(projectId);
 
-        // Out of the map first, so the relay's end is no news about a placement still in use.
+        // Out of the map first, so the relay's end is no news about a placement still in use, and whoever keeps something
+        // running inside hears it before the way there is let go of.
         this.prepared.delete(projectId);
+        this.ready.set(projectKey(projectId), false);
         prepared?.relay?.end();
     }
 
@@ -453,11 +550,29 @@ export class Environments {
     }
 }
 
-function withDeadline<Value>(work: Promise<Value>, ms: number, reason: string): Promise<Value> {
+function controlKey(projectId: string, environment: string): string {
+    return `${projectId}\0${environment}`;
+}
+
+/* The end of a reason, where a failed build or command says why, within what the wire carries. */
+function shortDetail(detail: string): string {
+    return detail.length <= MAX_ENVIRONMENT_DETAIL ? detail : `...${detail.slice(3 - MAX_ENVIRONMENT_DETAIL)}`;
+}
+
+function failed(projectId: string, environment: string | null, reason: unknown): EnvironmentStatus {
+    return { projectId, environment, state: 'failed', ready: false, detail: shortDetail(errorText(reason)) };
+}
+
+/* `late` gets what the work still answers after the deadline passed. */
+function withDeadline<Value>(work: Promise<Value>, ms: number, reason: string, late?: (value: Value) => void): Promise<Value> {
     let timer: ReturnType<typeof setTimeout> | undefined;
-    const late = new Promise<never>((_done, failed) => {
-        timer = setTimeout(() => failed(new Error(reason)), ms);
+    const passed = new Promise<never>((_done, reject) => {
+        timer = setTimeout(() => {
+            reject(new Error(reason));
+            // Its failure was told by the race.
+            void work.then(late, () => undefined);
+        }, ms);
     });
 
-    return Promise.race([work, late]).finally(() => clearTimeout(timer));
+    return Promise.race([work, passed]).finally(() => clearTimeout(timer));
 }

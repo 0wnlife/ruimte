@@ -6,6 +6,7 @@ import { ToolRefusal } from '@adecore/agents/context';
 import { isNotFound } from '@adecore/utils/errors';
 import {
     ANSWER_TIMEOUT_MS,
+    EnvironmentStateSchema,
     EXTENSION_API_VERSION,
     type ExtensionActionName,
     type ExtensionInfo,
@@ -75,7 +76,7 @@ const MountsSchema = z.array(
 );
 
 const EnvironmentStatusSchema = z.object({
-    state: z.enum(['stopped', 'starting', 'running', 'stopping', 'failed', 'unknown']),
+    state: EnvironmentStateSchema,
     detail: z.string().optional()
 });
 

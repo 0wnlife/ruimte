@@ -77,6 +77,6 @@ export function environmentArea({ environments, folderOf, holdersOf }: Environme
         // Its end comes as `environment.changed`: a start may build an image for longer than a request waits.
         void bestEffort(`Environment ${action}`, environments.control(projectId, action));
 
-        return { projectId, environment, state: controlState(action), ready: false };
+        return { projectId, environment, state: controlState(action), ready: false, busy: true };
     }
 }

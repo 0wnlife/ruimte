@@ -1,4 +1,3 @@
-import { randomBytes } from 'node:crypto';
 import { basename, isAbsolute } from 'node:path';
 import type { ChatSpawnOptions, SpawnChatProcess } from '@adecore/agents/chat';
 import { errorText } from '../error-text.ts';
@@ -6,39 +5,46 @@ import type { AgentsInside } from './agents-inside.ts';
 import {
     bootArgs,
     exportScript,
+    hostFile,
     hostPath,
     INSIDE_TEMP,
     insideArg,
     insideCommand,
     insidePath,
     integrationArgs,
-    pidFileOf,
-    removeArgs,
     stdinLine,
-    stopArgs,
     type BootRun,
     type Mount,
-    type ShellIntegration
+    type ShellIntegration,
+    type StartVariables
 } from './boot.ts';
+import { insideProcess, type InsideProcess } from './inside-process.ts';
 import type { InsideRunner } from './inside-runner.ts';
 import type { PlaceLookup, Placement } from './placement.ts';
 
 type ChatProcess = ReturnType<SpawnChatProcess>;
 
-export type InsideSignal = 'INT' | 'HUP' | 'TERM' | 'KILL';
-
 /* A terminal inside: its program on the machine, and what reaches the process inside. */
-export interface InsideTerminal {
-    shell: string;
-    args: string[];
+export interface InsideTerminal extends InsideProcess {
+    readonly shell: string;
+    readonly args: string[];
     // The folder here a path inside stands for (`hostPath` in boot.ts); null for one no mount shows.
     hostPath(path: string): string | null;
-    stop(signal: InsideSignal): void;
-    // The process inside ended: its pid file goes, so a later stop can never reach another process with that pid.
-    ended(): void;
+    // The file here a path inside names, its links followed; null for one that is not there or leads out of the mounts.
+    hostFile(path: string): string | null;
     // The terminal never started: its variable file, which holds its hook token, goes.
     discard(): void;
 }
+
+export interface TerminalStart {
+    sessionId: string;
+    run: BootRun;
+    // The kind of the CLI the terminal is started for.
+    agent?: string | undefined;
+    variables: StartVariables;
+}
+
+type InsideLookup = Extract<PlaceLookup, { kind: 'inside' }>;
 
 /* Starts terminals and chat CLIs inside an environment, and reaches them there once they run. */
 export class InsideStarts {
@@ -54,67 +60,73 @@ export class InsideStarts {
         this.log = log;
     }
 
-    /* The program, folder and variables of a terminal inside, its variables going through a file written first. */
-    async terminal(
-        lookup: Extract<PlaceLookup, { kind: 'inside' }>,
-        sessionId: string,
-        env: Readonly<Record<string, string | undefined>>,
-        run: BootRun
-    ): Promise<InsideTerminal> {
-        const { placement } = lookup;
-        const file = await this.writeEnvFile(placement, this.agents.insideEnv(env, placement));
-        // One file per life of the session: a removal queued by the life before must not take the next one's.
-        const pidFile = pidFileOf(`${sessionId}-${randomBytes(4).toString('hex')}`);
+    /* The program and folder of a terminal inside, its variables going through a file written first. */
+    async terminal({ placement, cwd }: InsideLookup, { sessionId, run, agent, variables }: TerminalStart): Promise<InsideTerminal> {
+        const cli = agent === undefined ? null : this.agents.cliOf(agent);
+        const file = await this.writeEnvFile(placement, this.agents.insideEnv(variables, cli, placement));
         // A terminal whose exec failed before the boot script ran leaves its variable file; it goes with the pid file.
-        const stops = this.stopsOf(placement, pidFile, [file]);
+        const process = this.process(sessionId, placement, [file]);
         const integration = run.kind === 'shell' && run.integration !== undefined ? await this.integrationIn(placement, run.integration) : null;
         const [shell, ...args] = insideCommand(
             placement.tty,
-            bootArgs({ file }, pidFile, lookup.cwd, insideRun(run, placement.mounts), integration),
+            bootArgs({ file }, process.pidFile, cwd, insideRun(run, placement.mounts), integration),
             placement.joinsArguments
         );
 
         return {
+            ...process,
             shell: shell!,
             args,
             // It reports its cwd as its mount inside, which the session maps back here through the mounts.
             hostPath: (path) => hostPath(path, placement.mounts),
-            stop: stops.stop,
-            ended: stops.ended,
+            hostFile: (path) => hostFile(path, placement.mounts),
             discard: () => {
-                void this.runner.attempt(placement, removeArgs(file), 'remove a variable file');
+                void process.ended();
             }
         };
     }
 
     /* A chat's CLI inside, on the exec prefix without a tty, with its variables on the first line of stdin. */
-    chat(lookup: Extract<PlaceLookup, { kind: 'inside' }>, base: SpawnChatProcess, options: ChatSpawnOptions): ChatProcess {
-        const { placement } = lookup;
+    chat({ placement, cwd }: InsideLookup, base: SpawnChatProcess, options: ChatSpawnOptions): ChatProcess {
         const argv = options.command.map((arg) => insideArg(arg, placement.mounts));
         // The machine may start a CLI by its path here, which is not where the one inside is: that one goes by its name.
         if (argv[0] !== undefined && isAbsolute(argv[0]) && insidePath(argv[0], placement.mounts) === null) {
             argv[0] = basename(argv[0]);
         }
 
-        const lacking = this.agents.lacking(placement, this.agents.cliByExecutable(argv[0]));
+        const cli = this.agents.cliByExecutable(argv[0]);
+        const lacking = this.agents.lacking(placement, cli);
 
         if (lacking !== null) {
             throw new Error(lacking);
         }
 
-        const stops = this.stopsOf(placement, pidFileOf(randomBytes(8).toString('hex')));
-        const child = base({
-            ...options,
-            command: insideCommand(placement.pipe, bootArgs('stdin', stops.pidFile, lookup.cwd, { kind: 'argv', argv }), placement.joinsArguments),
-            env: this.runner.env,
-            onExit: (code, signal) => {
-                stops.ended();
-                options.onExit(code, signal);
-            }
-        });
-
         // Started without a shell, so it gets the PATH a login shell inside has, where a CLI a person installed there is.
-        child.stdin.write(stdinLine({ ...this.agents.insideEnv(options.env, placement), ...(placement.path === '' ? {} : { PATH: placement.path }) }));
+        const variables = stdinLine({
+            ...this.agents.insideEnv({ base: options.env }, cli, placement),
+            ...(placement.path === '' ? {} : { PATH: placement.path })
+        });
+        const process = this.process('chat', placement);
+        let exited = false;
+        let child: ChatProcess;
+
+        try {
+            child = base({
+                ...options,
+                command: insideCommand(placement.pipe, bootArgs('stdin', process.pidFile, cwd, { kind: 'argv', argv }), placement.joinsArguments),
+                env: this.runner.env,
+                onExit: (code, signal) => {
+                    exited = true;
+                    void process.ended();
+                    options.onExit(code, signal);
+                }
+            });
+        } catch (e) {
+            void process.ended();
+            throw e;
+        }
+
+        child.stdin.write(variables);
 
         return {
             pid: child.pid,
@@ -122,27 +134,22 @@ export class InsideStarts {
             stdout: child.stdout,
             ...(child.stderr === undefined ? {} : { stderr: child.stderr }),
             kill: (signal) => {
-                stops.stop(signal === 'SIGKILL' ? 'KILL' : 'TERM');
-                child.kill(signal);
+                // The exec client goes last: it may be the only sign the process inside still runs.
+                void process.stop(signal === 'SIGKILL' ? { graceMs: 0 } : {}).then(() => {
+                    if (!exited) {
+                        child.kill(signal);
+                    }
+                });
             }
         };
     }
 
-    /*
-     * The stops of one process inside and the removal of its pid file, one after another: the exec client ends at once on
-     * a stop, and a removal that ran beside the stop could take the pid before the kill read it.
-     */
-    private stopsOf(placement: Placement, pidFile: string, leftovers: string[] = []): { pidFile: string; stop(signal: InsideSignal): void; ended(): void } {
-        let queue: Promise<void> = Promise.resolve();
-        const next = (argv: readonly string[], what: string) => {
-            queue = queue.then(() => this.runner.attempt(placement, argv, what));
-        };
+    /* A process inside that holds the way back to the machine until it ended. */
+    private process(id: string, placement: Placement, leftovers: readonly string[] = []): InsideProcess {
+        const process = insideProcess(id, (argv) => this.runner.run(placement, argv), leftovers);
+        const release = placement.holdRelay();
 
-        return {
-            pidFile,
-            stop: (signal) => next(stopArgs(pidFile, signal), 'stop a process'),
-            ended: () => next(removeArgs(pidFile, ...leftovers), 'remove what it left')
-        };
+        return { ...process, ended: () => process.ended().finally(release) };
     }
 
     /*

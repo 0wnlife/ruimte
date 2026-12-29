@@ -4,9 +4,9 @@ import { isAbsolute } from 'node:path';
 import type { AgentKind } from '@ruimte/contracts';
 import { defaultConfigFolder, hookPathIn, mergeHooks } from '../agents/install.ts';
 import type { AgentsInside } from './agents-inside.ts';
-import { insideCommand, insidePath, PREPARE_SCRIPT, preparedOf, type Mount } from './boot.ts';
+import { hooksInput, insideCommand, insidePath, PREPARE_SCRIPT, preparedOf, WRITE_HOOKS_SCRIPT, type Mount } from './boot.ts';
 import type { InsideRunner } from './inside-runner.ts';
-import type { Placement } from './placement.ts';
+import type { InsideExec, Placement } from './placement.ts';
 import type { EnvironmentProvider, EnvironmentTarget } from './provider.ts';
 import { Relay, relayGuestArgs, SharedRelays, type RelayLease } from './relay.ts';
 
@@ -21,6 +21,9 @@ export interface Prepared {
     // The provider's `instance` it was made with.
     instance: number;
 }
+
+// How often a settings file that changes meanwhile is read again.
+const HOOK_ATTEMPTS = 3;
 
 /* The relay a placement holds ended by itself. */
 type RelayEnded = (lease: RelayLease, reason: string) => void;
@@ -63,17 +66,10 @@ export class EnvironmentPreparer {
             throw new Error(`${provider.title} does not share the project folder ${target.folder}`);
         }
 
-        const base = { environment: provider.id, title: provider.title, tty, pipe, joinsArguments: provider.joinsArguments, mounts: shared };
+        const exec: InsideExec = { title: provider.title, pipe, joinsArguments: provider.joinsArguments };
         const executables = [...new Set(this.agents.clis().map((cli) => cli.executable))];
         const printed = preparedOf(
-            await this.runner.run({ ...base, path: '', clis: new Set(), sharesSignIn: false }, [
-                'sh',
-                '-c',
-                PREPARE_SCRIPT,
-                'ruimte',
-                network === 'isolated' ? 'relay' : 'host',
-                ...executables
-            ])
+            await this.runner.run(exec, ['sh', '-c', PREPARE_SCRIPT, 'ruimte', network === 'isolated' ? 'relay' : 'host', ...executables])
         );
         const lacking = printed.missing.filter((tool) => tool !== 'curl');
 
@@ -84,31 +80,39 @@ export class EnvironmentPreparer {
             this.log(`${provider.title} has no curl, so the agents inside report no status`);
         }
 
-        const placement: Placement = {
-            ...base,
-            path: printed.path,
-            clis: new Set(printed.found),
-            sharesSignIn: target.shares.every((share) => insidePath(share.host, shared) !== null)
-        };
+        const sharesSignIn = target.shares.every((share) => insidePath(share.host, shared) !== null);
 
-        if (!placement.sharesSignIn) {
+        if (!sharesSignIn) {
             this.log(`${provider.title} does not show every account folder of this machine, so the CLIs inside use their own sign-in`);
         }
 
-        await this.installHooks(placement, printed.home);
-
-        return {
-            placement,
-            relay: network === 'isolated' ? await this.openRelay(placement, target, printed.network, onRelayEnd) : null,
-            instance: provider.instance
+        await this.installHooks(exec, printed.home);
+        const relay = network === 'isolated' ? await this.openRelay(exec, target, printed.network, onRelayEnd) : null;
+        const placement: Placement = {
+            ...exec,
+            environment: provider.id,
+            tty,
+            mounts: shared,
+            path: printed.path,
+            clis: new Set(printed.found),
+            sharesSignIn,
+            holdRelay: () => relay?.join() ?? (() => undefined)
         };
+
+        return { placement, relay, instance: provider.instance };
+    }
+
+    /* Ends every relay, also those a process inside still holds: the machine they lead to is going away. */
+    dispose(): void {
+        this.relays.end();
     }
 
     /*
      * A hold on the relay of the network the placement runs in: the one already there when another placement reached the
-     * same network (`network`, from `PREPARE_SCRIPT`), else a new one; a network not known gets a relay of its own.
+     * same network (`network`, from `PREPARE_SCRIPT`), else a new one. A network not known goes by the exec prefix: the same
+     * one leads to the same place, where an earlier relay may still run for the processes that hold it.
      */
-    private async openRelay(placement: Placement, target: EnvironmentTarget, network: string | null, onRelayEnd: RelayEnded): Promise<RelayLease> {
+    private async openRelay(exec: InsideExec, target: EnvironmentTarget, network: string | null, onRelayEnd: RelayEnded): Promise<RelayLease> {
         const port = this.port;
 
         if (port === null) {
@@ -116,9 +120,9 @@ export class EnvironmentPreparer {
         }
 
         const lease: RelayLease = this.relays.lease(
-            network === null ? null : `${port}\0${network}`,
+            `${port}\0${network ?? JSON.stringify(exec.pipe)}`,
             (onEnd) =>
-                new Relay(insideCommand(placement.pipe, relayGuestArgs(port), placement.joinsArguments), target.folder, port, {
+                new Relay(insideCommand(exec.pipe, relayGuestArgs(port), exec.joinsArguments), target.folder, port, {
                     spawn: this.runner.spawn,
                     connect: this.connect,
                     env: this.runner.env,
@@ -139,9 +143,9 @@ export class EnvironmentPreparer {
     }
 
     /* Ruimte's hooks in the CLIs' own folders inside, which a CLI there reads instead of the machine's. */
-    private async installHooks(placement: Placement, home: string): Promise<void> {
+    private async installHooks(exec: InsideExec, home: string): Promise<void> {
         if (!isAbsolute(home)) {
-            throw new Error(`${placement.title} has no home folder for the CLIs' hooks`);
+            throw new Error(`${exec.title} has no home folder for the CLIs' hooks`);
         }
 
         for (const kind of HOOKED) {
@@ -153,44 +157,70 @@ export class EnvironmentPreparer {
             }
             if (
                 !ALWAYS_HOOKED.includes(kind) &&
-                (await this.runner.run(placement, ['sh', '-c', '[ -d "$1" ] && echo yes; exit 0', 'ruimte', folder])).trim() !== 'yes'
+                (await this.runner.run(exec, ['sh', '-c', '[ -d "$1" ] && echo yes; exit 0', 'ruimte', folder])).trim() !== 'yes'
             ) {
                 continue;
             }
 
-            const text = await this.runner.run(placement, ['sh', '-c', 'cat "$1" 2>/dev/null; exit 0', 'ruimte', path]);
+            await this.mergeHooksInto(exec, kind, path);
+        }
+    }
+
+    /* A CLI inside may write its settings between the read and the write; the write then changes nothing, and it is read again. */
+    private async mergeHooksInto(exec: InsideExec, kind: AgentKind, path: string): Promise<void> {
+        for (let attempt = 0; attempt < HOOK_ATTEMPTS; attempt++) {
+            const text = await this.runner.run(exec, ['sh', '-c', 'cat "$1" 2>/dev/null; exit 0', 'ruimte', path]);
             let existing: unknown = {};
 
             try {
                 existing = text.trim() === '' ? {} : JSON.parse(text);
             } catch {
-                this.log(`${path} inside ${placement.title} is no JSON, so its hooks are left alone`);
-                continue;
+                this.log(`${path} inside ${exec.title} is no JSON, so its hooks are left alone`);
+
+                return;
             }
 
             const merged = mergeHooks(existing, kind);
 
-            if (merged.changed && !merged.refused) {
-                await this.runner.run(
-                    placement,
-                    ['sh', '-c', 'mkdir -p "$(dirname "$1")" && cat > "$1"', 'ruimte', path],
-                    `${JSON.stringify(merged.config, null, 4)}\n`
-                );
+            if (!merged.changed || merged.refused) {
+                return;
+            }
+
+            const written = await this.runner.run(
+                exec,
+                ['sh', '-c', WRITE_HOOKS_SCRIPT, 'ruimte', path],
+                hooksInput(text, `${JSON.stringify(merged.config, null, 4)}\n`)
+            );
+
+            if (written.trim() !== 'changed') {
+                return;
             }
         }
+        this.log(`${path} inside ${exec.title} kept changing, so its hooks are left alone`);
     }
 }
 
 /*
- * The mounts with the project folder as given, also when the provider named its real path (a symlink, such as macOS's
- * `/tmp`); null when the folder is not shared at all.
+ * The mounts, each also with the real path of its folder, which is what a lookup compares (a symlink, such as macOS's
+ * `/tmp`), and the project folder as given; null when the folder is not shared at all.
  */
 async function sharedMounts(folder: string, mounts: readonly Mount[]): Promise<Mount[] | null> {
-    if (insidePath(folder, mounts) !== null) {
-        return [...mounts];
+    const real = (path: string): Promise<string> => realpath(path).catch(() => path);
+    const shared: Mount[] = [];
+
+    for (const mount of mounts) {
+        shared.push(mount);
+        const host = await real(mount.host);
+
+        if (host !== mount.host) {
+            shared.push({ host, inside: mount.inside });
+        }
+    }
+    if (insidePath(folder, shared) !== null) {
+        return shared;
     }
 
-    const inside = insidePath(await realpath(folder).catch(() => folder), mounts);
+    const inside = insidePath(await real(folder), shared);
 
-    return inside === null ? null : [...mounts, { host: folder, inside }];
+    return inside === null ? null : [...shared, { host: folder, inside }];
 }

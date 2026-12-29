@@ -436,7 +436,7 @@ export async function wireAgents({
             // A chat in a bound project waits here for its environment, which its synchronous start cannot.
             checkCwd: async (chatId, cwd) => {
                 await bounds.checkCwd(chatId, cwd);
-                await environments.place(cwd);
+                await environments.place({ owner: environments.ownerOf(chatId), cwd });
             },
             projectFolder: folderOf,
             holdsProject: async (chatId, clientId) => {

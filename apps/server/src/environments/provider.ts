@@ -1,6 +1,7 @@
+import type { EnvironmentState, EnvironmentStatus } from '@ruimte/contracts';
 import type { CliHome, Mount } from './boot.ts';
 
-export type EnvironmentState = 'stopped' | 'starting' | 'running' | 'stopping' | 'failed' | 'unknown';
+export type { EnvironmentState, EnvironmentStatus };
 export type EnvironmentAction = 'start' | 'stop' | 'restart';
 
 /* A host folder the machine asks an environment to show inside, at a POSIX path the machine chose (`shareInside`). */
@@ -59,15 +60,6 @@ export interface EnvironmentProvider {
 export interface EnvironmentProviders {
     environments(): readonly EnvironmentProvider[];
     onEnvironmentsChanged(listener: () => void): () => void;
-}
-
-export interface EnvironmentStatus {
-    projectId: string;
-    environment: string | null;
-    state: EnvironmentState;
-    // Whether processes started now run inside: running, with its relay and hooks in place.
-    ready: boolean;
-    detail?: string;
 }
 
 /* What an environment is while a control runs: going away for a stop, coming up for the rest. */

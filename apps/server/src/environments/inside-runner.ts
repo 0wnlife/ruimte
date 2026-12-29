@@ -1,12 +1,16 @@
 import type { SpawnChatProcess } from '@adecore/agents/chat';
-import { bestEffort } from '../best-effort.ts';
+import { errorText } from '../error-text.ts';
 import { insideCommand } from './boot.ts';
-import type { Placement } from './placement.ts';
+import { lastOf, wholeUpTo } from './bounded-output.ts';
+import type { InsideExec } from './placement.ts';
 
 type ChatProcess = ReturnType<SpawnChatProcess>;
 
 // One short program inside; an exec that hangs, or an ssh that asks for a password, must not hold a start forever.
 const RUN_TIMEOUT_MS = 15_000;
+// Far above a settings file, the largest thing read from inside. What a program there writes is not the machine's to trust.
+const MAX_OUTPUT_BYTES = 1024 * 1024;
+const MAX_ERROR_LENGTH = 8 * 1024;
 
 /* Runs Ruimte's own short programs inside an environment. */
 export class InsideRunner {
@@ -19,38 +23,39 @@ export class InsideRunner {
         this.env = Object.fromEntries(Object.entries(machineEnv).filter((entry): entry is [string, string] => entry[1] !== undefined));
     }
 
-    /* A program inside whose failure only goes to the log, such as a stop or a cleanup. */
-    attempt(placement: Placement, argv: readonly string[], what: string): Promise<void> {
-        return bestEffort(`Trying to ${what} inside ${placement.title}`, this.run(placement, argv));
-    }
-
-    /* One short program inside, with its stdout whole; killed past `RUN_TIMEOUT_MS`, and its error carries what it said. */
-    run(placement: Placement, argv: readonly string[], input?: string): Promise<string> {
+    /* One short program inside, with its stdout whole; killed past its time or the output limit, and its error carries what it said. */
+    run(exec: InsideExec, argv: readonly string[], input?: string): Promise<string> {
         return new Promise((done, failed) => {
             let child: ChatProcess;
             let collected: Promise<[string, string]> = Promise.resolve(['', '']);
-            const timer = setTimeout(() => {
+            const giveUp = (reason: string): void => {
+                clearTimeout(timer);
                 child.kill('SIGKILL');
-                failed(new Error(`${argv[0]} inside ${placement.title} did not end in time`));
-            }, RUN_TIMEOUT_MS);
+                failed(new Error(`${argv[0]} inside ${exec.title} ${reason}`));
+            };
+            const timer = setTimeout(() => giveUp('did not end in time'), RUN_TIMEOUT_MS);
 
             try {
                 child = this.spawn({
-                    command: insideCommand(placement.pipe, argv, placement.joinsArguments),
+                    command: insideCommand(exec.pipe, argv, exec.joinsArguments),
                     cwd: process.cwd(),
                     env: this.env,
                     onExit: (code) => {
                         // The deadline holds until the pipes end too: a background child inside may keep them open.
-                        void collected.then(([stdout, stderr]) => {
-                            clearTimeout(timer);
-                            const said = stderr.trim().split('\n').slice(-3).join(' ');
+                        void collected.then(
+                            ([stdout, stderr]) => {
+                                clearTimeout(timer);
+                                const said = stderr.trim().split('\n').slice(-3).join(' ');
 
-                            if (code === 0) {
-                                done(stdout);
-                            } else {
-                                failed(new Error(`${argv[0]} inside ${placement.title} ended with ${code ?? 'a signal'}${said === '' ? '' : `: ${said}`}`));
-                            }
-                        });
+                                if (code === 0) {
+                                    done(stdout);
+                                } else {
+                                    failed(new Error(`${argv[0]} inside ${exec.title} ended with ${code ?? 'a signal'}${said === '' ? '' : `: ${said}`}`));
+                                }
+                            },
+                            // `giveUp` below told why.
+                            () => undefined
+                        );
                     },
                     onError: (error) => {
                         clearTimeout(timer);
@@ -64,7 +69,8 @@ export class InsideRunner {
                 return;
             }
 
-            collected = Promise.all([new Response(child.stdout).text(), child.stderr === undefined ? '' : new Response(child.stderr).text()]);
+            collected = Promise.all([wholeUpTo(child.stdout, MAX_OUTPUT_BYTES), child.stderr === undefined ? '' : lastOf(child.stderr, MAX_ERROR_LENGTH)]);
+            collected.catch((e: unknown) => giveUp(errorText(e)));
 
             if (input !== undefined) {
                 child.stdin.write(input);

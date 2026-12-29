@@ -1,9 +1,9 @@
 import { connect } from 'node:net';
 import { join } from 'node:path';
-import type { LaunchDecorator } from '@adecore/agents/providers';
 import type { AgentKind } from '@ruimte/contracts';
 import { Environments } from '../environments/environments.ts';
 import type { EnvironmentAgents, EnvironmentProviders } from '../environments/provider.ts';
+import type { ChatPlaces } from '../providers/chat-places.ts';
 import { withRuimteMcp } from '../ruimte-mcp.ts';
 import type { DaemonBundles } from './bundles.ts';
 import type { Later } from './later.ts';
@@ -12,8 +12,8 @@ import type { DaemonSeams } from './seams.ts';
 
 export interface EnvironmentsBundle {
     environments: Environments;
-    /* What the daemon adds to every launch of a chat CLI: Ruimte's MCP server, then where its project's environment runs it. */
-    launch: LaunchDecorator;
+    /* What the daemon adds to every launch of a chat: Ruimte's MCP server, then where its project's environment runs it. */
+    places: ChatPlaces;
 }
 
 /*
@@ -30,6 +30,9 @@ export function wireEnvironments(
         path: join(home, 'environments.json'),
         // Asked at every lookup, so a moved project is found where it is now, never by the folder it had when it was bound.
         folderOf: (projectId) => later.projects().store.index.folderOf(projectId),
+        projectsHolding: (nodeId) => later.projects().store.index.projectsPlacing(nodeId),
+        // Every project of this machine is a folder on it.
+        hasProjectsInside: () => false,
         spawn: seams.chatSpawn,
         connect: (port) => connect(port, '127.0.0.1'),
         machineEnv: seams.env,
@@ -38,7 +41,14 @@ export function wireEnvironments(
 
     environments.attach(providers);
 
-    return { environments, launch: (launch) => environments.decorate(withRuimteMcp(launch)) };
+    return {
+        environments,
+        places: {
+            ofProcess: (launch) => environments.ofProcess(withRuimteMcp(launch)),
+            ofProtocol: (launch) => environments.ofProtocol(withRuimteMcp(launch)),
+            inDaemon: (launch) => environments.inDaemon(withRuimteMcp(launch))
+        }
+    };
 }
 
 /*

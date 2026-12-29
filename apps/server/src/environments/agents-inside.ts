@@ -1,6 +1,6 @@
 import { existsSync } from 'node:fs';
 import { isAbsolute, resolve } from 'node:path';
-import { forwardedEnv, shareInside, signInEnv } from './boot.ts';
+import { insideVariables, shareInside, signInEnv, type StartVariables } from './boot.ts';
 import type { Placement } from './placement.ts';
 import type { EnvironmentAgents, EnvironmentCli, EnvironmentShare } from './provider.ts';
 
@@ -60,10 +60,16 @@ export class AgentsInside {
         return `${cli.title} is not installed in ${placement.title}. Install it there to use it in this project.`;
     }
 
-    /* The variables of a process inside: what the launch added, and the sign-in of its account. */
-    insideEnv(env: Readonly<Record<string, string | undefined>>, placement: Placement): Record<string, string> {
+    /*
+     * The variables of a process inside: what the start added or a person chose for it, and what signs in `started`, the CLI
+     * it is; null for a plain shell or a program Ruimte does not know.
+     */
+    insideEnv(variables: StartVariables, started: EnvironmentCli | null, placement: Placement): Record<string, string> {
         const homes = this.clis().flatMap((cli) => (cli.home === null ? [] : [cli.home]));
 
-        return { ...forwardedEnv(env, this.machineEnv, placement.mounts), ...signInEnv(env, homes, placement.mounts) };
+        return {
+            ...signInEnv(variables.base, homes, started?.home ?? null, placement.mounts),
+            ...insideVariables(variables, this.machineEnv, placement.mounts)
+        };
     }
 }

@@ -1,3 +1,4 @@
+import { existsSync } from 'node:fs';
 import { z } from 'zod';
 import { JsonFileStore } from '../json-file-store.ts';
 
@@ -5,14 +6,25 @@ import { JsonFileStore } from '../json-file-store.ts';
 const BindingsSchema = z.record(z.string(), z.object({ environment: z.string() }));
 type Bindings = z.infer<typeof BindingsSchema>;
 
-/* Which project runs in which environment, a person's choice kept under `$RUIMTE_HOME`; without a path it stays in memory. */
+/*
+ * Which project runs in which environment, a person's choice kept under `$RUIMTE_HOME`; without a path it stays in memory.
+ * A file that is there and will not read is no empty one: nobody knows then which projects are bound, so `unreadable` says
+ * why nothing may start, and the file is never written over.
+ */
 export class EnvironmentBindings {
+    readonly unreadable: string | null;
     private readonly store: JsonFileStore<Bindings>;
     private readonly bindings: Bindings;
 
     constructor(path: string | undefined) {
-        this.store = new JsonFileStore(path, BindingsSchema, 'every project runs on the machine');
-        this.bindings = this.store.read() ?? {};
+        this.store = new JsonFileStore(path, BindingsSchema, 'no project starts anything until it does');
+        const read = this.store.read();
+
+        this.bindings = read ?? {};
+        this.unreadable =
+            read === null && path !== undefined && existsSync(path)
+                ? `${path} cannot be read, so Ruimte cannot tell which projects run in an environment. Repair or remove the file and restart Ruimte.`
+                : null;
     }
 
     of(projectId: string): string | null {
@@ -25,6 +37,9 @@ export class EnvironmentBindings {
 
     /* Null runs the project on the machine again. */
     set(projectId: string, environment: string | null): void {
+        if (this.unreadable !== null) {
+            throw new Error(this.unreadable);
+        }
         if (environment === null) {
             delete this.bindings[projectId];
         } else {

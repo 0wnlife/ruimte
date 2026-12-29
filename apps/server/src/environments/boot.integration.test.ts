@@ -1,8 +1,8 @@
 import { afterAll, expect, test } from 'bun:test';
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { chmod, lstat, mkdir, mkdtemp, readdir, readFile, rm, stat, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { bootArgs, exportScript, PREPARE_SCRIPT, preparedOf, stdinLine } from './boot.ts';
+import { bootArgs, exportScript, hooksInput, PREPARE_SCRIPT, preparedOf, stdinLine, WRITE_HOOKS_SCRIPT } from './boot.ts';
 
 // The boot script is the one piece every environment runs, so a real `sh` runs it here, as `exec` would inside.
 const folder = await mkdtemp(join(tmpdir(), 'ruimte-boot-'));
@@ -25,7 +25,7 @@ test.skipIf(process.platform === 'win32')('a pipe reads its variables from the f
 
     expect(await new Response(child.stdout).text()).toBe(`a 'quoted' value|${folder}|rest of stdin`);
     expect(await child.exited).toBe(0);
-    expect(await readFile(pidFile, 'utf8')).toBe(String(child.pid));
+    expect((await readFile(pidFile, 'utf8')).split(' ')[0]).toBe(String(child.pid));
 });
 
 test.skipIf(process.platform === 'win32')('a terminal reads its variables from a file it then removes', async () => {
@@ -70,4 +70,46 @@ test.skipIf(process.platform === 'win32')('prepare finds the home, the login PAT
     if (process.platform === 'linux') {
         expect(printed.network).toMatch(/^[0-9a-f-]+\/(net:\[\d+\]|uts:.+)$/);
     }
+});
+
+async function writeHooks(path: string, was: string, text: string): Promise<string> {
+    const child = Bun.spawn(['sh', '-c', WRITE_HOOKS_SCRIPT, 'ruimte', path], {
+        stdin: new Blob([hooksInput(was, text)]),
+        stdout: 'pipe',
+        env: { PATH: process.env.PATH ?? '/usr/bin:/bin' }
+    });
+    const printed = await new Response(child.stdout).text();
+
+    expect(await child.exited).toBe(0);
+
+    return printed;
+}
+
+test.skipIf(process.platform === 'win32')('the hooks take the place of the settings that were read, keep their mode and follow a link', async () => {
+    const home = join(folder, 'hooks');
+    const real = join(home, 'dotfiles.json');
+    const path = join(home, '.claude', 'settings.json');
+    await mkdir(join(home, '.claude'), { recursive: true });
+    await writeFile(real, '{"a":1}\n');
+    await chmod(real, 0o600);
+    await symlink(real, path);
+
+    expect(await writeHooks(path, '{"a":1}\n', '{"a":1,"hooks":{}}\n')).toBe('');
+    expect(await readFile(real, 'utf8')).toBe('{"a":1,"hooks":{}}\n');
+    expect((await stat(real)).mode & 0o777).toBe(0o600);
+    expect((await lstat(path)).isSymbolicLink()).toBe(true);
+    // One that is not there yet gets its folder too.
+    expect(await writeHooks(join(home, '.codex', 'hooks.json'), '', '{}\n')).toBe('');
+    expect(await readFile(join(home, '.codex', 'hooks.json'), 'utf8')).toBe('{}\n');
+});
+
+test.skipIf(process.platform === 'win32')('settings that changed since they were read stay as they are, with nothing left beside them', async () => {
+    const home = join(folder, 'changed');
+    const path = join(home, 'settings.json');
+    await mkdir(home);
+    await writeFile(path, '{"a":2}\n');
+
+    expect(await writeHooks(path, '{"a":1}\n', '{"hooks":{}}\n')).toBe('changed');
+    expect(await readFile(path, 'utf8')).toBe('{"a":2}\n');
+    expect(await readdir(home)).toEqual(['settings.json']);
 });
