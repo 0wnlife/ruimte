@@ -1,9 +1,7 @@
-import { mkdir, readFile, rename, rm } from 'node:fs/promises';
 import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { settled, type DirectoryWatcher, type Settled, type WatchSeams } from '@adecore/agents';
 import type { Serializer } from '@adecore/utils/async';
-import { isNotFound } from '@adecore/utils/errors';
-import { fileExists, writeAtomic } from '@adecore/utils/fs';
+import { fileExists } from '@adecore/utils/fs';
 import { climbsOut } from '@adecore/utils/path';
 import { isRecord } from '@adecore/utils/record';
 import {
@@ -38,9 +36,9 @@ import {
     type SharedFileRead,
     mapDesignChats
 } from '@ruimte/contracts';
-import { retryingRename } from '../disk/busy-retry.ts';
 import { toPosix } from '../disk/posix-path.ts';
 import { errorText } from '../error-text.ts';
+import { readOwnText, removeOwnFile, renameOwnFile, writeOwnFile } from './own-files.ts';
 
 export const PROJECT_FILE = 'project.json';
 const GITIGNORE_FILE = '.gitignore';
@@ -95,14 +93,9 @@ export async function readJsonDocument<T>(
     parse: (text: string) => JsonDocumentParse<T>,
     options: JsonDocumentReadOptions = {}
 ): Promise<JsonDocumentRead<T>> {
-    let text: string;
-    try {
-        text = await readFile(path, 'utf8');
-    } catch (e) {
-        if (isNotFound(e)) {
-            return { kind: 'missing' };
-        }
-        throw e;
+    const text = await readOwnText(path);
+    if (text === null) {
+        return { kind: 'missing' };
     }
     const parsed = parse(text);
     if (parsed.kind === 'ok') {
@@ -115,7 +108,7 @@ export async function readJsonDocument<T>(
         return { kind: 'unreadable' };
     }
     const setAside = `${path}.corrupt-${new Date().toISOString().replace(/[:.]/g, '-')}`;
-    await retryingRename(rename)(path, setAside);
+    await renameOwnFile(path, basename(setAside));
     return { kind: 'corrupt', setAside };
 }
 
@@ -127,9 +120,8 @@ export interface ViewSides {
 
 /* The text that landed is the answer: a caller keeps it to tell its own write from someone else's. */
 export async function writeJsonDocument<T>(path: string, document: T, serialize: (document: T) => string): Promise<string> {
-    await mkdir(dirname(path), { recursive: true });
     const text = serialize(document);
-    await writeAtomic(path, text, 0o644, { durable: true });
+    await writeOwnFile(path, text, 0o644, { durable: true });
     return text;
 }
 
@@ -171,8 +163,7 @@ export async function writeGitignoreIfMissing(documentPath: string): Promise<voi
     if (await fileExists(path)) {
         return;
     }
-    await mkdir(dirname(path), { recursive: true });
-    await writeAtomic(path, GITIGNORE_TEXT, 0o644);
+    await writeOwnFile(path, GITIGNORE_TEXT, 0o644);
 }
 
 /* JSON that is not from a newer version, or the parse result that says why there is none. */
@@ -864,14 +855,13 @@ function iconPathInFolder(folder: string, extension: string, name: 'icon' | 'ico
  */
 export async function removeIconFiles(folder: string): Promise<void> {
     for (const extension of ICON_EXTENSIONS) {
-        await rm(iconPathInFolder(folder, extension), { force: true });
-        await rm(iconPathInFolder(folder, extension, 'icon_dark'), { force: true });
+        await removeOwnFile(iconPathInFolder(folder, extension));
+        await removeOwnFile(iconPathInFolder(folder, extension, 'icon_dark'));
     }
 }
 
 export async function writeIconFile(folder: string, extension: string, bytes: Uint8Array): Promise<void> {
     const path = iconPathInFolder(folder, extension);
-    await mkdir(dirname(path), { recursive: true });
     await removeIconFiles(folder);
-    await writeAtomic(path, bytes, 0o644);
+    await writeOwnFile(path, bytes, 0o644);
 }

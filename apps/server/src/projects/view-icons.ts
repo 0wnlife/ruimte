@@ -1,10 +1,10 @@
 import { createHash } from 'node:crypto';
-import { lstat, lutimes, mkdir, readdir, realpath, rm } from 'node:fs/promises';
+import { lstat, lutimes, mkdir, readdir, realpath } from 'node:fs/promises';
 import { dirname, join, relative, sep } from 'node:path';
 import { hasErrorCode, isNotFound } from '@adecore/utils/errors';
-import { writeAtomic } from '@adecore/utils/fs';
 import { ICON_MAX_BYTES, UNKNOWN_KIND, ViewImageSchema, viewImageOf, type ProjectView, type ViewImage, type ViewImageVariant } from '@ruimte/contracts';
 import { bestEffort } from '../best-effort.ts';
+import { removeOwnFile, writeOwnFile } from './own-files.ts';
 import { ProjectError } from './project-error.ts';
 import { ICON_EXTENSION_BY_MIME, privateDirOf, type ViewSides } from './project-files.ts';
 import { readImage, sniffIconMime } from './project-identity.ts';
@@ -198,7 +198,7 @@ export async function writeViewIcon(documentPath: string, side: ViewIconSide, de
         return false;
     }
     const dir = await writableDir(documentPath, side);
-    await writeAtomic(join(dir, viewIconFileOf(decoded.variant)), decoded.bytes, 0o644, { durable: true });
+    await writeOwnFile(join(dir, viewIconFileOf(decoded.variant)), decoded.bytes, 0o644, { durable: true });
     return true;
 }
 
@@ -206,7 +206,7 @@ export async function writeViewIcon(documentPath: string, side: ViewIconSide, de
 export async function removeViewIcon(documentPath: string, side: ViewIconSide, variant: ViewImageVariant): Promise<void> {
     const dir = await managedDir(documentPath, side, false);
     if (dir !== null && knownFile(viewIconFileOf(variant)) !== null) {
-        await rm(join(dir, viewIconFileOf(variant)), { force: true });
+        await removeOwnFile(join(dir, viewIconFileOf(variant)));
     }
 }
 
@@ -355,7 +355,7 @@ export async function sweepViewIcons(documentPath: string, views: readonly Proje
             }
             const info = await lstat(join(dir, name)).catch(() => null);
             if (info !== null && !info.isDirectory() && info.mtimeMs <= now - VIEW_ICON_RETENTION_MS) {
-                await rm(join(dir, name), { force: true });
+                await removeOwnFile(join(dir, name));
             }
         }
     }

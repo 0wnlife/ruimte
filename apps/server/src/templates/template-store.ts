@@ -1,9 +1,7 @@
 import { randomUUID } from 'node:crypto';
-import { mkdir } from 'node:fs/promises';
 import { basename, dirname, join } from 'node:path';
 import { CodedError, SYSTEM_WATCH, settled, type DirectoryWatcher, type Settled, type WatchSeams } from '@adecore/agents';
 import { Serializer } from '@adecore/utils/async';
-import { writeAtomic } from '@adecore/utils/fs';
 import {
     PROJECT_DIR,
     BUILT_IN_LIVE_TEMPLATE_KEYS,
@@ -27,6 +25,7 @@ import {
     type TemplateSaveResult
 } from '@ruimte/contracts';
 import { ClientSinks } from '../client-sinks.ts';
+import { writeOwnFile } from '../projects/own-files.ts';
 import {
     WATCH_SETTLE_MS,
     closeLoaded,
@@ -496,8 +495,7 @@ export class TemplateStore {
             return;
         }
 
-        await mkdir(dirname(file.path), { recursive: true });
-        await writeAtomic(file.path, text, file.personal ? 0o600 : 0o644, { durable: true });
+        await writeOwnFile(file.path, text, file.personal ? 0o600 : 0o644, { durable: true });
         file.text = text;
         file.document = document;
         file.revision = this.nextRevision();
