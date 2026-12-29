@@ -1,7 +1,8 @@
 import { mkdir, mkdtemp, open, rm } from 'node:fs/promises';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { bestEffort } from '../best-effort.ts';
-import { READ_CHUNK, type ProjectFs } from './project-fs.ts';
+import { isFileName } from './path-segment.ts';
+import { MAX_LIST_ENTRIES, READ_CHUNK, type ProjectFs } from './project-fs.ts';
 
 /* A copy on the machine of a file or folder from inside an environment, gone once `remove` ran. */
 export interface CopiedOut {
@@ -39,6 +40,18 @@ function spend(rules: CopyOutRules, budget: CopyBudget, bytes: number, path: str
     }
 }
 
+/*
+ * Where an entry from inside lands in `parent` on the machine. The name is the environment's word, which a program there
+ * can make anything, `../x` included, so it is refused unless it is one plain name, and where it lands is checked again.
+ */
+function targetIn(parent: string, name: string, rules: CopyOutRules): string {
+    const target = join(parent, name);
+    if (!isFileName(name) || dirname(target) !== parent) {
+        throw rules.refuse(`${JSON.stringify(name)} is no file name on this machine, so it is not copied out of its environment`);
+    }
+    return target;
+}
+
 async function copyFile(fs: ProjectFs, from: string, to: string, rules: CopyOutRules, budget: CopyBudget): Promise<void> {
     const { size, mode } = await fs.stat(from);
     spend(rules, budget, size, from);
@@ -46,8 +59,10 @@ async function copyFile(fs: ProjectFs, from: string, to: string, rules: CopyOutR
     const file = await open(to, 'wx', mode & 0o755);
     try {
         for (let offset = 0; offset < size;) {
-            const piece = await fs.read(from, { offset, length: Math.min(READ_CHUNK, size - offset) });
-            if (piece.byteLength === 0) {
+            const length = Math.min(READ_CHUNK, size - offset);
+            const piece = await fs.read(from, { offset, length });
+            // More than was asked for would go past the size the budget counted.
+            if (piece.byteLength === 0 || piece.byteLength > length) {
                 throw rules.refuse(`${from} changed while it was copied out of its environment`);
             }
             await file.write(piece);
@@ -61,9 +76,14 @@ async function copyFile(fs: ProjectFs, from: string, to: string, rules: CopyOutR
 async function copyFolder(fs: ProjectFs, from: string, to: string, rules: CopyOutRules, budget: CopyBudget): Promise<void> {
     // Not recursive: the folder is new in a folder of its own, so one already there is refused.
     await mkdir(to, { mode: 0o700 });
-    for (const entry of await fs.list(from, { depth: 1, hidden: true })) {
+    const entries = await fs.list(from, { depth: 1, hidden: true, limit: MAX_LIST_ENTRIES });
+    // A list that reached its limit may have been cut short, and a copy that misses files would say nothing of it.
+    if (entries.length >= MAX_LIST_ENTRIES) {
+        throw rules.refuse(`${from} holds too many files to copy out of its environment: at most ${MAX_LIST_ENTRIES - 1} in one folder`);
+    }
+    for (const entry of entries) {
+        const target = targetIn(to, entry.name, rules);
         const source = fs.path.join(from, entry.name);
-        const target = join(to, entry.name);
         if (entry.kind === 'directory') {
             spend(rules, budget, 0, source);
             await copyFolder(fs, source, target, rules, budget);
@@ -85,9 +105,10 @@ async function copyFolder(fs: ProjectFs, from: string, to: string, rules: CopyOu
 export async function copyOut(fs: ProjectFs, real: string, temp: string, rules: CopyOutRules): Promise<CopiedOut> {
     const folder = await mkdtemp(join(temp, rules.prefix));
     const remove = (): Promise<void> => bestEffort('copy out of an environment', rm(folder, { recursive: true, force: true }));
-    const path = join(folder, fs.path.basename(real));
     const budget: CopyBudget = { bytes: 0, entries: 0 };
+    let path: string;
     try {
+        path = targetIn(folder, fs.path.basename(real), rules);
         const kind = (await fs.stat(real)).kind;
         if (kind === 'directory') {
             await copyFolder(fs, real, path, rules, budget);
