@@ -1,7 +1,7 @@
 import { DeviceUnavailableSchema, type DeviceInfo, type DevicePlatform, type DeviceUnavailable } from '@ruimte/contracts';
 import { realTimers, type Timers } from '../timers.ts';
 import { DeviceError, deviceErrorOf } from './device-error.ts';
-import { backendsInside, insideTag, type ScrcpyServerBytes } from './inside-backend.ts';
+import { backendsInside, insideMark, insideTag, isInsideBackendId, type ScrcpyServerBytes } from './inside-backend.ts';
 import type { InsideDevicePlace } from './inside-place.ts';
 import { findDeviceTools } from './inside-tools.ts';
 import type { DeviceBackend, InsideBackends, InsideSurvey } from './manager.ts';
@@ -56,7 +56,12 @@ export interface InsideDevicesOptions {
 
 function unavailableAs(platform: DevicePlatform, place: InsideDevicePlace, error: unknown): DeviceUnavailable {
     const { code, message } = deviceErrorOf(error);
-    return { platform, code, message: `${place.title}: ${message}`.slice(0, DeviceUnavailableSchema.shape.message.maxLength ?? undefined) };
+    return {
+        platform,
+        code,
+        message: `${place.title}: ${message}`.slice(0, DeviceUnavailableSchema.shape.message.maxLength ?? undefined),
+        inside: insideMark(place)
+    };
 }
 
 async function listOf(found: Found): Promise<PlaceList> {
@@ -104,10 +109,19 @@ export class InsideDevices implements InsideBackends {
                 this.drop(key);
             }
         }
+        return await this.surveyIn(places);
+    }
+
+    async surveyOf(projectId: string): Promise<InsideSurvey> {
+        return await this.surveyIn(this.places().filter((place) => place.projects().includes(projectId)));
+    }
+
+    private async surveyIn(places: readonly InsideDevicePlace[]): Promise<InsideSurvey> {
         const lists = await Promise.all(places.map((place) => this.list(this.lookIn(place))));
         return {
             devices: lists.flatMap((list) => list.devices),
-            unavailable: lists.flatMap((list) => list.unavailable),
+            // One of a place whose last project left meanwhile concerns nobody, and the wire takes none without a project.
+            unavailable: lists.flatMap((list) => list.unavailable).filter((entry) => DeviceUnavailableSchema.safeParse(entry).success),
             answered: lists.some((list) => list.answered)
         };
     }
@@ -137,7 +151,11 @@ export class InsideDevices implements InsideBackends {
 
     async resolve(backendId: string): Promise<DeviceBackend | undefined> {
         const place = this.places().find((candidate) => backendId.endsWith(insideTag(candidate.key)));
-        return place === undefined ? undefined : (await this.lookIn(place).look).find((backend) => backend.id === backendId);
+        const backend = place === undefined ? undefined : (await this.lookIn(place).look).find((candidate) => candidate.id === backendId);
+        if (backend === undefined && isInsideBackendId(backendId)) {
+            throw new DeviceError('device-environment-unavailable', 'The environment this device lives in is not ready, so the device is out of reach');
+        }
+        return backend;
     }
 
     onGone(listener: (backendIds: ReadonlySet<string>) => void): void {
@@ -209,7 +227,7 @@ export class InsideDevices implements InsideBackends {
     }
 
     private async look(place: InsideDevicePlace): Promise<readonly DeviceBackend[]> {
-        return backendsInside(place, await findDeviceTools(place), this.scrcpyServer);
+        return backendsInside(place, await findDeviceTools(place), this.scrcpyServer, this.timers);
     }
 
     /* The devices of one place; one that does not answer in time is reported, and at once for as long as it still does not. */

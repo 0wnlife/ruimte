@@ -254,6 +254,16 @@ describe('copies of files inside an environment on the machine', () => {
         expect((await readdir(temp)).sort()).toEqual(['ruimte-agent-file-open', 'ruimte-inside-copy-recent', 'someone-else']);
     });
 
+    test('a sweep leaves a copy a device still reads, however old, until it is let go', async () => {
+        await leftBehind('ruimte-device-file-shown', INSIDE_COPY_KEEP_MS);
+        const kept = copies();
+        const letGo = kept.hold(join(temp, 'ruimte-device-file-shown'));
+
+        expect((await kept.sweep()).files).toBe(0);
+        letGo();
+        expect((await kept.sweep()).files).toBe(1);
+    });
+
     test('the copies of a project go once it left its environment, those of another stay', async () => {
         const kept = copies();
         await kept.copy(inside('one', { [`${FOLDER}/a.md`]: 'one' }), `${FOLDER}/a.md`);

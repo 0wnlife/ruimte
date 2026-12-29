@@ -2,6 +2,7 @@ import { describe, expect, test } from 'bun:test';
 import { writeFile } from 'node:fs/promises';
 import { basename } from 'node:path';
 import type { DeviceAction } from '@ruimte/contracts';
+import { NOTHING_KEPT } from './device-files.ts';
 import { FakeRecorder, pngOf } from './device-test-helpers.ts';
 import { DeviceHelperSource } from './helper-source.ts';
 import { IosSimulatorBackend, type SimctlRunner } from './ios-simulator.ts';
@@ -463,6 +464,24 @@ describe('IosSimulatorBackend', () => {
         expect(settings).toMatchObject({ hinge: 80, panel: 'cover' });
     });
 
+    test('without a settings helper, as inside an environment, hands no path of the machine to simctl', async () => {
+        const asked: string[][] = [];
+        const run: SimctlRunner = async (arguments_) => {
+            asked.push(arguments_);
+
+            return { exitCode: 0, stdout: '', stderr: '' };
+        };
+        const detail = async (helper: string | null): Promise<string[][]> => {
+            asked.length = 0;
+            await new IosSimulatorBackend(run, null, undefined, null, undefined, undefined, null, helper).detail('phone-1');
+
+            return asked.filter(([command]) => command === 'spawn');
+        };
+
+        expect(await detail('/machine/simax')).toEqual([['spawn', 'phone-1', '/machine/simax', 'status']]);
+        expect(await detail(null)).toEqual([]);
+    });
+
     test('announces the camera only with its helper, and hands the choice to it', async () => {
         const chosen: unknown[] = [];
         const camera = new SimulatorCamera(
@@ -492,6 +511,6 @@ describe('IosSimulatorBackend', () => {
             source: 'file',
             path: '/Users/bas/Code/app/qr.png'
         });
-        expect(chosen).toEqual([['phone-1', 'com.example.scan', 'file', '/Users/bas/Code/app/qr.png']]);
+        expect(chosen).toEqual([['phone-1', 'com.example.scan', 'file', '/Users/bas/Code/app/qr.png', NOTHING_KEPT]]);
     });
 });

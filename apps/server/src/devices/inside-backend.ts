@@ -9,6 +9,7 @@ import {
     type DeviceInside,
     type DeviceTool
 } from '@ruimte/contracts';
+import type { Timers } from '../timers.ts';
 import { AdbShellSource } from './adb-shell-source.ts';
 import { AndroidBackend } from './android.ts';
 import { DeviceError } from './device-error.ts';
@@ -44,6 +45,8 @@ const SIMULATOR_INSIDE: ReadonlySet<DeviceTool> = new Set([
     'addMedia'
 ]);
 
+const INSIDE_MARK = '-inside-';
+
 /* A short tag of a place, so its backend and device ids never equal the machine's or those of another place. */
 export function insideTag(key: string): string {
     return createHash('sha256').update(key).digest('hex').slice(0, 12);
@@ -51,7 +54,12 @@ export function insideTag(key: string): string {
 
 /* The backend id a backend inside has: the inner one's, marked with the place. */
 export function insideBackendId(innerId: string, key: string): string {
-    return `${innerId}-inside-${insideTag(key)}`;
+    return `${innerId}${INSIDE_MARK}${insideTag(key)}`;
+}
+
+/* Whether a backend id is one of a place, also of one that is gone. */
+export function isInsideBackendId(backendId: string): boolean {
+    return backendId.includes(INSIDE_MARK);
 }
 
 /* What of the inner backend a device inside keeps. */
@@ -68,6 +76,15 @@ function cut(text: string, schema: { maxLength: number | null }): string {
     return text.slice(0, schema.maxLength ?? undefined);
 }
 
+/* The environment and the projects a device of this place, or the reason there is none, is told with. */
+export function insideMark(place: InsideDevicePlace): DeviceInside {
+    return {
+        environment: place.environment,
+        title: cut(place.title, DeviceInsideSchema.shape.title),
+        projects: place.projects().slice(0, DEVICE_PROJECTS_MAX)
+    };
+}
+
 /*
  * A backend of the machine's kind running inside an environment: the same backend, its runners those inside, its ids
  * namespaced with the place (`inside-<tag>:<id>`), each device marked with the environment and the projects it belongs
@@ -76,11 +93,6 @@ function cut(text: string, schema: { maxLength: number | null }): string {
 export function insideBackend(inner: DeviceBackend, place: InsideDevicePlace, options: InsideBackendOptions): DeviceBackend {
     const id = insideBackendId(inner.id, place.key);
     const prefix = `inside-${insideTag(place.key)}:`;
-    const inside = (): DeviceInside => ({
-        environment: place.environment,
-        title: cut(place.title, DeviceInsideSchema.shape.title),
-        projects: place.projects().slice(0, DEVICE_PROJECTS_MAX)
-    });
     const takesInput = options.input && inner.createSource !== undefined;
     const own = (deviceId: string): string => {
         if (!deviceId.startsWith(prefix)) {
@@ -94,9 +106,10 @@ export function insideBackend(inner: DeviceBackend, place: InsideDevicePlace, op
         backendId: id,
         name: cut(device.name, DeviceInfoSchema.shape.name),
         runtime: cut(device.runtime, DeviceInfoSchema.shape.runtime),
-        inside: inside(),
+        inside: insideMark(place),
         capabilities: {
             ...device.capabilities,
+            // The input is for agents, who see the device through its shots: a client sends none to a device it has no picture of.
             stream: false,
             input: device.capabilities.input && takesInput,
             tools: deviceTools(device).filter((tool) => options.keeps(tool))
@@ -116,7 +129,7 @@ export function insideBackend(inner: DeviceBackend, place: InsideDevicePlace, op
         ...(inner.detail ? { detail: (deviceId: string) => inner.detail!(own(deviceId)) } : {}),
         ...(inner.action
             ? {
-                  action: async (deviceId: string, action: DeviceAction, session) => {
+                  action: async (deviceId: string, action: DeviceAction, session, keep) => {
                       const there = new Map(await Promise.all(actionPaths(action).map(async (path) => [path, await place.toInside(path)] as const)));
 
                       return await inner.action!(
@@ -126,7 +139,8 @@ export function insideBackend(inner: DeviceBackend, place: InsideDevicePlace, op
                               backendId: inner.id,
                               deviceId: own(deviceId)
                           } as DeviceAction,
-                          session
+                          session,
+                          keep
                       );
                   }
               }
@@ -149,7 +163,7 @@ export type ScrcpyServerBytes = (() => Promise<Uint8Array>) | null;
  * server is copied inside on first use. Without it an Android device there takes only what `input` in its shell does,
  * and its clipboard is out of reach.
  */
-export function backendsInside(place: InsideDevicePlace, tools: InsideDeviceTools, scrcpyServer: ScrcpyServerBytes): DeviceBackend[] {
+export function backendsInside(place: InsideDevicePlace, tools: InsideDeviceTools, scrcpyServer: ScrcpyServerBytes, timers: Timers): DeviceBackend[] {
     const backends: DeviceBackend[] = [];
     const sdk = tools.android;
     if (sdk !== null) {
@@ -159,12 +173,12 @@ export function backendsInside(place: InsideDevicePlace, tools: InsideDeviceTool
             locate: () => sdk,
             run,
             runBytes: bytesInside(place),
-            launch: emulatorInside(place),
+            launch: emulatorInside(place, timers),
             readAvds: avdsInside(place),
             createSource: (adb, serial) =>
                 new AdbShellSource(
-                    async (script) => {
-                        const ran = await run(adb, ['-s', serial, 'shell', script]);
+                    async (script, stdin) => {
+                        const ran = await run(adb, ['-s', serial, 'shell', script], stdin);
                         if (ran.exitCode !== 0) {
                             throw new DeviceError('adb-failed', ran.stderr.trim() || ran.stdout.trim() || 'adb failed');
                         }
@@ -177,7 +191,7 @@ export function backendsInside(place: InsideDevicePlace, tools: InsideDeviceTool
     }
     if (tools.simctl) {
         backends.push(
-            insideBackend(new IosSimulatorBackend(simctlInside(place)), place, {
+            insideBackend(new IosSimulatorBackend(simctlInside(place), null, undefined, null, undefined, undefined, null, null), place, {
                 input: false,
                 keeps: (tool) => SIMULATOR_INSIDE.has(tool),
                 screenshot: simulatorShotInside(place)

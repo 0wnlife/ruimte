@@ -3,9 +3,8 @@ import { chmod, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { createServer, type Server, type Socket } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { concatBytes } from './device-test-helpers.ts';
-import { BRIDGE_SCRIPT, BURST_SCREEN, BURST_SCRIPT, encodeBurst, type ControlStep } from './inside-control.ts';
-import { controlMessages, encodeSetClipboard, SCRCPY_PROTOCOL_VERSION } from './scrcpy-protocol.ts';
+import { BRIDGE_SCRIPT, BURST_SCRIPT, encodeBurst } from './inside-control.ts';
+import { encodeSetClipboard, SCRCPY_PROTOCOL_VERSION } from './scrcpy-protocol.ts';
 
 const cleanups: Array<() => Promise<unknown>> = [];
 
@@ -15,32 +14,15 @@ afterEach(async () => {
     }
 });
 
-/* What opens a video socket: the dummy byte, H.264, and the header of a session of this size. */
-function videoOpening(width: number, height: number): Uint8Array {
-    const bytes = new Uint8Array(17);
-    const view = new DataView(bytes.buffer);
-    view.setUint32(1, 0x68323634);
-    view.setUint32(5, 0x80000000);
-    view.setUint32(9, width);
-    view.setUint32(13, height);
-    return bytes;
-}
-
-/* A screen server on a loopback port: its first socket opens with `opening`, and `onControl` gets what the last one is sent. */
-async function screenServer(opening: Uint8Array, sockets: number, onControl: (chunk: Uint8Array, socket: Socket) => void): Promise<number> {
-    let opened = 0;
+/* A screen server on a loopback port, which opens its socket with the dummy byte; `onControl` gets what it is sent. */
+async function screenServer(onControl: (chunk: Uint8Array, socket: Socket) => void): Promise<number> {
     const open = new Set<Socket>();
     const server: Server = createServer((socket) => {
-        opened += 1;
         open.add(socket);
         socket.on('error', () => undefined);
-        if (opened === 1) {
-            socket.write(opening);
-        }
-        if (opened === sockets) {
-            // Bytes, since no encoding is set on the socket.
-            socket.on('data', (chunk) => onControl(chunk as Buffer, socket));
-        }
+        socket.write(new Uint8Array([0]));
+        // Bytes, since no encoding is set on the socket.
+        socket.on('data', (chunk) => onControl(chunk as Buffer, socket));
     });
     await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
     cleanups.push(async () => {
@@ -56,37 +38,16 @@ async function run(argv: string[], stdin: Uint8Array, env: Record<string, string
     return { code, stdout, stderr };
 }
 
-function bridge(port: number, steps: readonly ControlStep[], env: Record<string, string>): ReturnType<typeof run> {
-    return run([process.execPath, '-e', BRIDGE_SCRIPT], encodeBurst(steps), { RUIMTE_PORT: String(port), ...env });
+function bridge(port: number, messages: readonly Uint8Array[], env: Record<string, string>): ReturnType<typeof run> {
+    return run([process.execPath, '-e', BRIDGE_SCRIPT], encodeBurst(messages), { RUIMTE_PORT: String(port), ...env });
 }
 
 describe('the bridge to the screen server', () => {
-    test('scales a touch to the size the video opens with', async () => {
-        const received: Uint8Array[] = [];
-        const port = await screenServer(videoOpening(1080, 2400), 2, (chunk) => received.push(new Uint8Array(chunk)));
-        const steps = controlMessages({ kind: 'multiPointer', phase: 'down', first: { x: 0.5, y: 0.5 }, second: { x: 1, y: 1 } }, BURST_SCREEN).map(
-            (message) => ({ message })
-        );
-
-        const ran = await bridge(port, steps, { RUIMTE_VIDEO: 'true' });
-
-        expect({ code: ran.code, stderr: ran.stderr }).toEqual({ code: 0, stderr: '' });
-        const bytes = concatBytes(...received);
-        const touches = [0, 32].map((at) => {
-            const view = new DataView(bytes.buffer, at, 32);
-            return { x: view.getInt32(10), y: view.getInt32(14), width: view.getUint16(18), height: view.getUint16(20) };
-        });
-        expect(touches).toEqual([
-            { x: 540, y: 1200, width: 1080, height: 2400 },
-            { x: 1079, y: 2399, width: 1080, height: 2400 }
-        ]);
-    });
-
     test('hands back what the device answered once it acknowledged the clipboard', async () => {
         const ack = new Uint8Array([1, 0, 0, 0, 0, 0, 0, 0, 7]);
-        const port = await screenServer(new Uint8Array([0]), 1, (_chunk, socket) => socket.write(ack));
+        const port = await screenServer((_chunk, socket) => socket.write(ack));
 
-        const ran = await bridge(port, [{ message: encodeSetClipboard(7n, 'é', true) }], { RUIMTE_VIDEO: 'false', RUIMTE_ACKS: '1' });
+        const ran = await bridge(port, [encodeSetClipboard(7n, 'é', true)], { RUIMTE_ACKS: '1' });
 
         expect(ran.code).toBe(0);
         expect(new Uint8Array(Buffer.from(ran.stdout.trim(), 'base64'))).toEqual(ack);
@@ -117,14 +78,14 @@ esac
 
     function burst(adb: string, script: string): ReturnType<typeof run> {
         return run(
-            ['sh', '-c', BURST_SCRIPT, 'ruimte', '', adb, 'emulator-5554', '/jar', '1afe0001', SCRCPY_PROTOCOL_VERSION, 'false', '0', 'false', script],
-            encodeBurst([{ message: new Uint8Array([11]) }])
+            ['sh', '-c', BURST_SCRIPT, 'ruimte', '', adb, 'emulator-5554', '/jar', '1afe0001', SCRCPY_PROTOCOL_VERSION, '0', 'false', script],
+            encodeBurst([new Uint8Array([11])])
         );
     }
 
     test('leaves no server, port or file behind, whether the bridge worked or not', async () => {
         for (const script of [BRIDGE_SCRIPT, 'process.exit(6)']) {
-            const port = await screenServer(new Uint8Array([0]), 1, () => undefined);
+            const port = await screenServer(() => undefined);
             const { adb, calls } = await fakeAdb(port);
 
             const ran = await burst(adb, script);

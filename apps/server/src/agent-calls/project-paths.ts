@@ -3,6 +3,7 @@ import { join, relative, resolve } from 'node:path';
 import { ToolRefusal } from '@adecore/agents/context';
 import { isWithin } from '@adecore/utils/path';
 import { designNodeChats, isCanvasView, isChatHostView, isDesignView, type ProjectContent } from '@ruimte/contracts';
+import { DEVICE_BUNDLE_MAX_ENTRIES } from '../disk/copy-out.ts';
 import { readInsideOnly } from '../disk/inside-path.ts';
 import { readAll, type ProjectFs } from '../disk/project-fs.ts';
 import { realOrNull } from '../disk/real-path.ts';
@@ -279,9 +280,6 @@ export async function checkInsideOnlyFile(folder: string, path: string): Promise
     return { real, size: stat.size, fs: inside.fs };
 }
 
-// An app bundle has many files, but never this many.
-const MAX_BUNDLE_ENTRIES = 20_000;
-
 /* A path an agent hands a device, with every link in it followed. */
 export interface DevicePath {
     /* Where it really is, for a program of this machine. */
@@ -328,7 +326,7 @@ async function checkLinksInside(folder: string, fs: ProjectFs, bundle: string): 
         // A device inside reads the whole bundle, so a name nobody here can spell fails the check rather than going by it.
         const entries = await fs.names(current, { whole: true });
         seen += entries.length;
-        if (seen > MAX_BUNDLE_ENTRIES) {
+        if (seen > DEVICE_BUNDLE_MAX_ENTRIES) {
             throw new ToolRefusal(DEVICE_PATH_RULE.badCode, `${bundle} holds too many files to hand to a device`);
         }
         for (const entry of entries) {

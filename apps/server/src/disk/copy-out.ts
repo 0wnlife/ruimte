@@ -11,6 +11,9 @@ export const AGENT_FILE_PREFIX = 'ruimte-agent-file-';
 // The folders of the copies a device of the machine reads, which are gone once the device took them.
 export const DEVICE_FILE_PREFIX = 'ruimte-device-file-';
 
+// An app bundle a device is handed has many files, but never this many.
+export const DEVICE_BUNDLE_MAX_ENTRIES = 20_000;
+
 /* A copy on the machine of a file or folder from inside an environment, gone once `remove` ran. */
 export interface CopiedOut {
     path: string;

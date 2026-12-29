@@ -118,7 +118,9 @@ export const DeviceInfoSchema = z.object({
 export const DeviceUnavailableSchema = z.object({
     platform: DevicePlatformSchema,
     code: z.string().min(1).max(64),
-    message: z.string().max(1024)
+    message: z.string().max(1024),
+    /* The environment that could not be asked, as on its devices; absent for the machine itself. */
+    inside: DeviceInsideSchema.optional()
 });
 
 export const DeviceListResultSchema = z.object({

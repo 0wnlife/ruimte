@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
-import type { DeviceInfo } from '@ruimte/contracts';
+import type { DeviceInfo, DeviceUnavailable } from '@ruimte/contracts';
 import { act } from 'react';
 import { useUi } from '@/state/ui';
 import { clickOn, mount, until, type Mounted } from '../../testing/dom';
@@ -16,9 +16,10 @@ let devices: FakeDevices;
 let workspace: FakeWorkspace | null = null;
 let page: Mounted | null = null;
 
-async function showPanel(list: readonly DeviceInfo[]): Promise<void> {
+async function showPanel(list: readonly DeviceInfo[], unavailable: DeviceUnavailable[] = []): Promise<void> {
     machine = new FakeMachine();
     devices = answerDevices(machine, list);
+    machine.answer('device.list', () => ({ devices: [...list], unavailable }));
     workspace = await openFakeWorkspace(machine, { views: [MAIN] }, { activeViewId: MAIN.id, views: {} });
     page = mount();
     await page.renderApp();
@@ -97,6 +98,19 @@ describe('the devices inside an environment', () => {
 
         expect(document.body.textContent).toContain(FAKE_EMULATOR.name);
         expect(document.body.textContent).not.toContain(inside.name);
+    });
+
+    test('that could not be asked are told of in their own project alone', async () => {
+        const failed = (title: string, projectId: string) => ({
+            platform: 'android' as const,
+            code: 'device-environment-unavailable',
+            message: `${title}: its devices did not answer in time`,
+            inside: { environment: 'dev', title, projects: [projectId] }
+        });
+        await showPanel([FAKE_EMULATOR], [failed('Dev box', FAKE_PROJECT.projectId), failed('Borealis box', 'project-borealis')]);
+
+        expect(document.body.textContent).toContain('Dev box: its devices did not answer in time');
+        expect(document.body.textContent).not.toContain('Borealis box');
     });
 
     test('stand in a group of their own, named with the environment, beside the devices of the machine', async () => {

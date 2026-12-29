@@ -15085,11 +15085,13 @@ public struct DeviceUnavailable: Codable, Sendable, Equatable {
     public let `platform`: DevicePlatform
     public let `code`: String
     public let `message`: String
+    public let `inside`: DeviceUnavailableInside?
 
-    public init(`platform`: DevicePlatform, `code`: String, `message`: String) {
+    public init(`platform`: DevicePlatform, `code`: String, `message`: String, `inside`: DeviceUnavailableInside? = nil) {
         self.`platform` = `platform`
         self.`code` = `code`
         self.`message` = `message`
+        self.`inside` = `inside`
     }
 
     public init(from decoder: Decoder) throws {
@@ -15097,6 +15099,7 @@ public struct DeviceUnavailable: Codable, Sendable, Equatable {
         `platform` = try container.decode(DevicePlatform.self, forKey: .`platform`)
         `code` = try container.decode(String.self, forKey: .`code`)
         `message` = try container.decode(String.self, forKey: .`message`)
+        `inside` = try container.decodeIfPresent(DeviceUnavailableInside.self, forKey: .`inside`)
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -15104,12 +15107,46 @@ public struct DeviceUnavailable: Codable, Sendable, Equatable {
         try container.encode(`platform`, forKey: .`platform`)
         try container.encode(`code`, forKey: .`code`)
         try container.encode(`message`, forKey: .`message`)
+        try container.encodeIfPresent(`inside`, forKey: .`inside`)
     }
 
     private enum CodingKeys: String, CodingKey {
         case `platform` = "platform"
         case `code` = "code"
         case `message` = "message"
+        case `inside` = "inside"
+    }
+}
+
+public struct DeviceUnavailableInside: Codable, Sendable, Equatable {
+    public let `environment`: String
+    public let `title`: String
+    public let `projects`: [String]
+
+    public init(`environment`: String, `title`: String, `projects`: [String]) {
+        self.`environment` = `environment`
+        self.`title` = `title`
+        self.`projects` = `projects`
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        `environment` = try container.decode(String.self, forKey: .`environment`)
+        `title` = try container.decode(String.self, forKey: .`title`)
+        `projects` = try container.decode([String].self, forKey: .`projects`)
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(`environment`, forKey: .`environment`)
+        try container.encode(`title`, forKey: .`title`)
+        try container.encode(`projects`, forKey: .`projects`)
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case `environment` = "environment"
+        case `title` = "title"
+        case `projects` = "projects"
     }
 }
 

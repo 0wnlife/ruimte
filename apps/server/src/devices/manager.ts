@@ -20,11 +20,11 @@ import {
     type LiveStreamFrame
 } from '@ruimte/contracts';
 import { LiveSinks, type LiveEvent, type LiveSink } from '../client-sinks.ts';
-import type { CopiedOut } from '../disk/copy-out.ts';
 import { readInsideOnly } from '../disk/inside-path.ts';
 import { FrameFanout, streamKeyOf } from '../streams/frame-fanout.ts';
 import { LiveStreamHub, type LiveFrameSource } from '../streams/live-stream.ts';
 import { DeviceError, deviceErrorOf } from './device-error.ts';
+import { DeviceFiles, NOTHING_KEPT, type DeviceFile, type HandedFiles, type KeepFiles } from './device-files.ts';
 import { actionPaths, mapActionPaths } from './device-paths.ts';
 import type { DeviceTree } from './device-tree.ts';
 
@@ -86,8 +86,11 @@ export interface DeviceBackend {
     ready?(deviceId: string): Promise<DeviceInfo>;
     shutdown?(deviceId: string): Promise<DeviceInfo>;
     detail?(deviceId: string): Promise<DeviceSettings>;
-    /* `session` is the device's open source, for an action that goes through it; null while nobody has the device open. */
-    action?(deviceId: string, action: DeviceAction, session: DeviceSource | null): Promise<DeviceSettings>;
+    /*
+     * `session` is the device's open source, for an action that goes through it; null while nobody has the device open.
+     * `keep` is for an action whose files are read on after it.
+     */
+    action?(deviceId: string, action: DeviceAction, session: DeviceSource | null, keep: KeepFiles): Promise<DeviceSettings>;
     createSource?(deviceId: string): DeviceSource;
     /* A png of the screen as it is now, at the device's own resolution. */
     screenshot?(deviceId: string): Promise<Uint8Array>;
@@ -111,17 +114,20 @@ export interface DeviceBackend {
     closeAll?(): void;
 }
 
-/* The devices inside every environment that is ready, as one survey found them. */
+/* The devices inside the environments that were asked, as one survey found them. */
 export interface InsideSurvey {
     devices: DeviceInfo[];
     unavailable: DeviceUnavailable[];
-    /* Whether any environment has devices to ask for and answered. */
+    /* Whether any of them has devices to ask for and answered. */
     answered: boolean;
 }
 
 /* The backends that come and go with the environments projects run in (`inside-devices.ts`). */
 export interface InsideBackends {
+    /* The devices inside every environment that is ready. */
     survey(): Promise<InsideSurvey>;
+    /* Those inside the environment of one project alone, so a slow one of another project holds nobody up. */
+    surveyOf(projectId: string): Promise<InsideSurvey>;
     /* Why nothing inside the environment of a project can be asked now; null when it can, and for one that runs on the machine. */
     refusal(projectId: string): string | null;
     /* The backends inside the environment of a project; none when it runs in another one, and it rejects with the reason while that cannot be asked. */
@@ -135,9 +141,12 @@ export interface InsideBackends {
     closeAll(): void;
 }
 
+const NONE_INSIDE: InsideSurvey = { devices: [], unavailable: [], answered: false };
+
 /* A manager of the machine's own devices alone. */
 export const NOTHING_INSIDE: InsideBackends = {
-    survey: async () => ({ devices: [], unavailable: [], answered: false }),
+    survey: async () => NONE_INSIDE,
+    surveyOf: async () => NONE_INSIDE,
     refusal: () => null,
     of: async () => [],
     known: () => undefined,
@@ -146,18 +155,10 @@ export const NOTHING_INSIDE: InsideBackends = {
     closeAll: () => undefined
 };
 
-/* The rules for the paths a device is handed (`actionPaths`). */
-export interface HandedPaths {
-    /* Rejects a path a device may not be handed, such as the machine's own state. */
-    refuse(path: string): Promise<void>;
-    /*
-     * What a device of this machine reads instead of a file a process inside an environment can put another in the place of;
-     * null for a path no such process has a say in, which the device reads itself.
-     */
-    copy(path: string): Promise<CopiedOut | null>;
+/* A manager without rules or copies of its own, for one that hands a device what it is given. */
+function anyFile(): DeviceFiles {
+    return new DeviceFiles({ refuse: async () => undefined, copy: async () => null }, () => () => undefined);
 }
-
-const ANY_PATH: HandedPaths = { refuse: async () => undefined, copy: async () => null };
 
 interface DeviceSession {
     clients: Set<string>;
@@ -182,18 +183,15 @@ export class DeviceManager {
     private readonly sessions = new Map<string, DeviceSession>();
     private readonly sinks = new LiveSinks();
     private readonly frames: FrameFanout;
+    private readonly files: DeviceFiles;
 
-    private readonly paths: HandedPaths;
-    /* The picture or video a simulator's camera shows, which its helper goes on reading. */
-    private readonly cameraCopies = new Map<string, CopiedOut>();
-
-    constructor(backends: DeviceBackend[], streams = new LiveStreamHub(), paths: HandedPaths = ANY_PATH, inside: InsideBackends = NOTHING_INSIDE) {
+    constructor(backends: DeviceBackend[], streams = new LiveStreamHub(), files: DeviceFiles = anyFile(), inside: InsideBackends = NOTHING_INSIDE) {
         this.backends = new Map(backends.map((backend) => [backend.id, backend]));
         this.inside = inside;
         inside.onGone((backendIds) => this.destroyOf(backendIds));
         this.streams = streams;
         this.frames = new FrameFanout(streams, this.sinks);
-        this.paths = paths;
+        this.files = files;
     }
 
     subscribe(clientId: string, sink: LiveSink): () => void {
@@ -205,22 +203,36 @@ export class DeviceManager {
     }
 
     /*
-     * The devices the agents of a project reach, those inside its environment first. While that cannot be asked it fails
-     * with the reason, since the machine's devices alone would pass for all there are.
+     * The devices the agents of a project reach, those inside its environment first. While that cannot be asked, or did not
+     * answer in full, it fails with the reason, since what is left would pass for all there are.
      */
     async listFor(projectId: string): Promise<DeviceInfo[]> {
         const refusal = this.inside.refusal(projectId);
         if (refusal !== null) {
             throw new DeviceError('device-environment-unavailable', refusal);
         }
-        const devices = (await this.list()).filter((device) => deviceReachable(device, projectId));
+        const inside = this.inside.surveyOf(projectId).then((survey) => {
+            if (survey.unavailable.length > 0) {
+                throw new DeviceError('device-environment-unavailable', survey.unavailable.map(({ message }) => message).join('; '));
+            }
+
+            return survey;
+        });
+        const devices = (await this.surveyWith(inside)).devices.filter((device) => deviceReachable(device, projectId));
+
         return [...devices.filter((device) => device.inside !== undefined), ...devices.filter((device) => device.inside === undefined)];
     }
 
     async survey(): Promise<{ devices: DeviceInfo[]; unavailable: DeviceUnavailable[] }> {
+        return await this.surveyWith(this.inside.survey());
+    }
+
+    /* The machine's devices with those inside the environments `asked` answers for. */
+    private async surveyWith(asked: Promise<InsideSurvey>): Promise<{ devices: DeviceInfo[]; unavailable: DeviceUnavailable[] }> {
         const backends = [...this.backends.values()];
-        const [inside, results] = await Promise.all([this.inside.survey(), Promise.allSettled(backends.map((backend) => backend.list()))]);
-        const devices = [...inside.devices, ...results.flatMap((result) => (result.status === 'fulfilled' ? result.value : []))];
+        const [inside, results] = await Promise.all([asked, Promise.allSettled(backends.map((backend) => backend.list()))]);
+        // The machine's own first, which the sort keeps for two of one name and runtime: a client from before `inside` takes the first that matches.
+        const devices = [...results.flatMap((result) => (result.status === 'fulfilled' ? result.value : [])), ...inside.devices];
         const failure = results.find((result) => result.status === 'rejected');
         const nothingInside = !inside.answered && inside.unavailable.length === 0;
         if (failure?.status === 'rejected' && nothingInside && results.every((result) => result.status === 'rejected')) {
@@ -266,9 +278,7 @@ export class DeviceManager {
         }
         this.destroy(sessionKey(backendId, deviceId));
         backend.closeTree?.(deviceId);
-        const info = await backend.shutdown(deviceId);
-        await this.keepForCamera(sessionKey(backendId, deviceId), null);
-        return info;
+        return backend.shutdown(deviceId);
     }
 
     async detail(backendId: string, platform: DevicePlatform, deviceId: string): Promise<DeviceSettings> {
@@ -301,49 +311,31 @@ export class DeviceManager {
             this.destroy(sessionKey(action.backendId, action.deviceId));
             backend.closeTree?.(action.deviceId);
         }
-        const act = (handed: DeviceAction): Promise<DeviceSettings> =>
-            backend.action!(action.deviceId, handed, this.sessions.get(sessionKey(action.backendId, action.deviceId))?.source ?? null);
+        const act = (handed: DeviceAction, keep: KeepFiles): Promise<DeviceSettings> =>
+            backend.action!(action.deviceId, handed, this.sessions.get(sessionKey(action.backendId, action.deviceId))?.source ?? null, keep);
 
-        return this.backends.has(backend.id) ? await this.withCopies(action, act) : await act(action);
+        // A device inside reads its files there, by their path there.
+        return this.backends.has(backend.id) ? await this.withFiles(action, act) : await act(action, NOTHING_KEPT);
+    }
+
+    /* What a device of this machine reads for these files, for an agent whose files were judged where they are. */
+    hand(files: readonly DeviceFile[]): Promise<HandedFiles> {
+        return this.files.hand(files);
     }
 
     /* The action with a copy in the place of every path that something else could stand at by the time the device reads it. */
-    private async withCopies(action: DeviceAction, act: (handed: DeviceAction) => Promise<DeviceSettings>): Promise<DeviceSettings> {
-        const copies = new Map<string, CopiedOut>();
+    private async withFiles(action: DeviceAction, act: (handed: DeviceAction, keep: KeepFiles) => Promise<DeviceSettings>): Promise<DeviceSettings> {
+        const paths = [...new Set(actionPaths(action))];
+        const handed = await this.files.hand(paths.map((path) => ({ path, inside: null })));
 
         try {
-            for (const path of actionPaths(action)) {
-                const copy = copies.has(path) ? null : await this.paths.copy(path);
-
-                if (copy !== null) {
-                    copies.set(path, copy);
-                }
-            }
-
-            const settings = await act(mapActionPaths(action, (path) => copies.get(path)?.path ?? path));
-
-            if (action.action === 'erase') {
-                await this.keepForCamera(sessionKey(action.backendId, action.deviceId), null);
-            }
-            if (action.action === 'setCamera') {
-                await this.keepForCamera(sessionKey(action.backendId, action.deviceId), action.path === undefined ? null : (copies.get(action.path) ?? null));
-                copies.clear();
-            }
-
-            return settings;
+            return await act(
+                mapActionPaths(action, (path) => handed.paths[paths.indexOf(path)]!),
+                () => handed.keep()
+            );
         } finally {
-            await Promise.all([...copies.values()].map((copy) => copy.remove()));
+            await handed.done();
         }
-    }
-
-    private async keepForCamera(key: string, copy: CopiedOut | null): Promise<void> {
-        const shown = this.cameraCopies.get(key);
-
-        this.cameraCopies.delete(key);
-        if (copy !== null) {
-            this.cameraCopies.set(key, copy);
-        }
-        await shown?.remove();
     }
 
     async open(
@@ -595,9 +587,6 @@ export class DeviceManager {
         for (const backend of this.backends.values()) {
             backend.closeAll?.();
         }
-        for (const key of [...this.cameraCopies.keys()]) {
-            void this.keepForCamera(key, null);
-        }
         this.inside.closeAll();
     }
 
@@ -613,7 +602,7 @@ export class DeviceManager {
             );
         }
         try {
-            await this.paths.refuse(path);
+            await this.files.refuse(path);
         } catch (error) {
             throw new DeviceError('device-path-refused', error instanceof Error ? error.message : `${path} is not handed to a device`);
         }

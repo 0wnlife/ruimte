@@ -2096,6 +2096,7 @@
     "reply device.list #/properties/devices/items/properties/capabilities": ["boot","input","screenshot","shutdown","stream"],
     "reply device.list #/properties/devices/items/properties/inside": ["environment","projects","title"],
     "reply device.list #/properties/unavailable/items": ["code","message","platform"],
+    "reply device.list #/properties/unavailable/items/properties/inside": ["environment","projects","title"],
     "reply device.open #": ["backendId","capabilities","deviceId","kind","name","platform","runtime","state","streamId"],
     "reply device.open #/properties/capabilities": ["boot","input","screenshot","shutdown","stream"],
     "reply device.open #/properties/inside": ["environment","projects","title"],

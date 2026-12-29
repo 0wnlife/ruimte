@@ -1,36 +1,18 @@
 import type { DeviceInput } from '@ruimte/contracts';
-import { shellQuote } from '../shell-quote.ts';
 import { DISPLAY_SIZE_SCRIPT, parseDisplaySize } from './android-tree.ts';
 import { DeviceError } from './device-error.ts';
-import { BURST_SCREEN, type ControlStep, type InsideControl } from './inside-control.ts';
+import type { ControlBurst, InsideControl } from './inside-control.ts';
 import type { DeviceSource } from './manager.ts';
-import {
-    ANDROID_BUTTON_KEYCODES,
-    androidKeycodeOf,
-    controlMessages,
-    encodeGetClipboard,
-    encodeKeyChord,
-    encodeRotate,
-    encodeSetClipboard,
-    isModifierUsage
-} from './scrcpy-protocol.ts';
+import { ANDROID_BUTTON_KEYCODES, androidKeycodeOf, encodeGetClipboard, encodeKeyChord, encodeSetClipboard } from './scrcpy-protocol.ts';
 
 /* Below this share of the screen a finger that came up counts as staying where it went down. */
 const TAP_SLOP = 0.01;
 /* A finger that stays this long is a long press (`ViewConfiguration`'s default is 400 ms), held as long as it was. */
 const LONG_PRESS_MS = 400;
-/* Pixels of a wheel's delta that make one step of the device's scroll axis, as the screen server counts them. */
-const SCROLL_PIXELS_PER_STEP = 120;
-
 interface Press {
     x: number;
     y: number;
     at: number;
-}
-
-interface TwoFingers {
-    steps: ControlStep[];
-    last: number;
 }
 
 /* `input` writes its refusals to stdout and leaves with 0 on older releases, so a failed command is told by what it says. */
@@ -43,6 +25,12 @@ function typesAsText(text: string): boolean {
     return /^[\x20-\x7e]*$/.test(text) && !text.includes('%s');
 }
 
+/* Runs a script in the device's shell; `stdin` is for what no command line where adb runs may show. */
+export type DeviceShell = (script: string, stdin?: string) => Promise<string>;
+
+/* Types the one line it reads, so the text itself is on no command line but the device's own. */
+const TYPE_SCRIPT = 'IFS= read -r text && input text "$text"';
+
 export interface AdbShellSourceOptions {
     /* The screen server's control inside, for what `input` cannot do; absent where the server is not beside Ruimte. */
     control?: InsideControl | null;
@@ -50,25 +38,23 @@ export interface AdbShellSourceOptions {
 }
 
 /*
- * The input of an Android device that lives inside an environment. The screen server Ruimte pushes speaks over a port
- * forwarded to the loopback of wherever adb runs, which inside is not the machine's, so this source shows no frames:
- * an agent sees the device through its shots and its elements. What `input` in the device's shell does goes there,
- * since each is quick: a tap, a long press or a swipe of the time it took once the finger comes up, a key, a button,
- * the wheel and plain ASCII text. The rest goes through a short burst of the screen server's own control messages
- * (`inside-control.ts`), as on the machine: text past ASCII pasted through the device clipboard, the clipboard itself,
- * a chord `input` does not press, two fingers as they moved, and a rotation.
+ * The input an agent gives an Android device that lives inside an environment. The screen server Ruimte pushes speaks
+ * over a port forwarded to the loopback of wherever adb runs, which inside is not the machine's, so this source shows no
+ * frames: an agent sees the device through its shots and its elements. What `input` in the device's shell does goes there,
+ * since each is quick: a tap, a long press or a swipe of the time it took once the finger comes up, a key, a button and
+ * plain ASCII text. The rest goes through a short burst of the screen server's own control messages
+ * (`inside-control.ts`), as on the machine: text past ASCII pasted through the device clipboard, the clipboard itself and
+ * a chord `input` does not press. What only a person with the picture in front of them does is refused: two fingers, the
+ * wheel, a key held down and a rotation.
  */
 export class AdbShellSource implements DeviceSource {
-    private readonly shell: (script: string) => Promise<string>;
+    private readonly shell: DeviceShell;
     private readonly control: InsideControl | null;
     private readonly now: () => number;
     private press: Press | null = null;
-    private fingers: TwoFingers | null = null;
-    /* The modifier keys a person holds, pressed with the next key as one chord. */
-    private readonly modifiers = new Set<number>();
     private clipboardSequence = 0n;
 
-    constructor(shell: (script: string) => Promise<string>, options: AdbShellSourceOptions = {}) {
+    constructor(shell: DeviceShell, options: AdbShellSourceOptions = {}) {
         this.shell = shell;
         this.control = options.control ?? null;
         this.now = options.now ?? (() => performance.now());
@@ -80,13 +66,11 @@ export class AdbShellSource implements DeviceSource {
 
     async stop(): Promise<void> {
         this.cancel();
-        this.modifiers.clear();
     }
 
     /* A gesture reaches the device once the finger comes up, so one that is dropped before that never happened there. */
     cancel(): void {
         this.press = null;
-        this.fingers = null;
     }
 
     async input(input: DeviceInput): Promise<void> {
@@ -94,41 +78,20 @@ export class AdbShellSource implements DeviceSource {
             case 'pointer':
                 await this.pointer(input.phase, input.x, input.y);
                 return;
-            case 'multiPointer':
-                await this.twoFingers(input);
-                return;
-            case 'scroll':
-                await this.scroll(input);
-                return;
             case 'button': {
                 const code = ANDROID_BUTTON_KEYCODES[input.button === 'swipeHome' ? 'home' : input.button];
                 await this.shell(`input keyevent ${code}`);
                 return;
             }
-            case 'rotate':
-                await this.burst('rotate the device', { steps: [{ message: encodeRotate() }] });
-                return;
+            case 'multiPointer':
+            case 'scroll':
             case 'key':
-                await this.key(input.phase, input.usage);
-                return;
+            case 'rotate':
+                throw new DeviceError(
+                    'device-input-unavailable',
+                    'A device inside an environment takes this input from nobody: it shows no picture to give it on'
+                );
         }
-    }
-
-    /* A person's key: a modifier is held for the keys after it; any other key goes down with the modifiers held as one chord. */
-    private async key(phase: 'down' | 'up', usage: number): Promise<void> {
-        if (isModifierUsage(usage)) {
-            if (phase === 'down') {
-                this.modifiers.add(usage);
-            } else {
-                this.modifiers.delete(usage);
-            }
-            return;
-        }
-        // A key Android has no code for is dropped, as a keyboard's unknown key would be.
-        if (phase === 'up' || androidKeycodeOf(usage) === undefined) {
-            return;
-        }
-        await this.keys([...this.modifiers, usage]);
     }
 
     /* One key through `input keyevent`; a chord through `input keycombination` (Android 13 and later), else the screen server. */
@@ -154,7 +117,7 @@ export class AdbShellSource implements DeviceSource {
         if (messages === null) {
             throw new DeviceError('device-input-unavailable', 'Ruimte cannot press one of these keys on an Android device');
         }
-        await this.burst('press a chord of keys on it', { steps: messages.map((message) => ({ message })) });
+        await this.burst('press a chord of keys on it', { messages });
     }
 
     /*
@@ -166,7 +129,7 @@ export class AdbShellSource implements DeviceSource {
             return;
         }
         if (typesAsText(text)) {
-            await this.shell(`input text ${shellQuote(text.replaceAll(' ', '%s'))}`);
+            await this.shell(TYPE_SCRIPT, `${text.replaceAll(' ', '%s')}\n`);
             return;
         }
         await this.setClipboard(text, true);
@@ -178,7 +141,7 @@ export class AdbShellSource implements DeviceSource {
 
     /* The text of the device clipboard; empty when the server sends none, which it does for an empty clipboard. */
     async readClipboard(): Promise<string> {
-        const messages = await this.burst('read its clipboard', { steps: [{ message: encodeGetClipboard() }], clipboard: true });
+        const messages = await this.burst('read its clipboard', { messages: [encodeGetClipboard()], clipboard: true });
         for (const message of messages) {
             if (message.kind === 'clipboard') {
                 return message.text;
@@ -191,7 +154,7 @@ export class AdbShellSource implements DeviceSource {
         this.clipboardSequence += 1n;
         const sequence = this.clipboardSequence;
         const messages = await this.burst(paste ? 'type text past plain ASCII on it' : 'set its clipboard', {
-            steps: [{ message: encodeSetClipboard(sequence, text, paste) }],
+            messages: [encodeSetClipboard(sequence, text, paste)],
             acks: 1
         });
         if (!messages.some((message) => message.kind === 'ack' && message.sequence === sequence)) {
@@ -199,18 +162,14 @@ export class AdbShellSource implements DeviceSource {
         }
     }
 
-    private burst(what: string, burst: Parameters<InsideControl>[0]): ReturnType<InsideControl> {
-        return this.controlFor(what)(burst);
-    }
-
-    private controlFor(what: string): InsideControl {
+    private burst(what: string, burst: ControlBurst): ReturnType<InsideControl> {
         if (this.control === null) {
             throw new DeviceError(
                 'device-input-unavailable',
                 `Ruimte needs the Android screen server to ${what} inside an environment, and it is not installed beside Ruimte`
             );
         }
-        return this.control;
+        return this.control(burst);
     }
 
     private async pointer(phase: 'down' | 'move' | 'up', x: number, y: number): Promise<void> {
@@ -236,42 +195,6 @@ export class AdbShellSource implements DeviceSource {
             return;
         }
         await this.shell(`input swipe ${from.x} ${from.y} ${to.x} ${to.y} ${ms}`);
-    }
-
-    /* `input` has one finger, so two are kept from down to up and replayed through the screen server with the time between them. */
-    private async twoFingers(input: Extract<DeviceInput, { kind: 'multiPointer' }>): Promise<void> {
-        const control = this.controlFor('touch it with two fingers');
-        const at = this.now();
-        if (input.phase === 'down' || this.fingers === null) {
-            this.fingers = { steps: [], last: at };
-        }
-        const fingers = this.fingers;
-        const afterMs = Math.max(0, at - fingers.last);
-        fingers.last = at;
-        controlMessages(input, BURST_SCREEN).forEach((message, index) => fingers.steps.push({ message, afterMs: index === 0 ? afterMs : 0 }));
-        if (input.phase === 'up') {
-            this.fingers = null;
-            await control({ steps: fingers.steps, video: true });
-        }
-    }
-
-    /* The wheel through `input scroll` (Android 12 and later), its steps counted as the screen server counts them, else through the server. */
-    private async scroll(input: Extract<DeviceInput, { kind: 'scroll' }>): Promise<void> {
-        const screen = await this.size();
-        const x = Math.round(input.x * (screen.width - 1));
-        const y = Math.round(input.y * (screen.height - 1));
-        // A positive delta scrolls down on the web and up on Android.
-        const vertical = (-input.deltaY / SCROLL_PIXELS_PER_STEP).toFixed(2);
-        const horizontal = (-input.deltaX / SCROLL_PIXELS_PER_STEP).toFixed(2);
-        const answer = await this.shell(`input mouse scroll ${x} ${y} --axis VSCROLL,${vertical} --axis HSCROLL,${horizontal}`).catch((error: unknown) => {
-            if (this.control === null) {
-                throw error;
-            }
-            return 'Error: scroll failed';
-        });
-        if (refused(answer)) {
-            await this.burst('scroll on it', { steps: controlMessages(input, BURST_SCREEN).map((message) => ({ message })), video: true });
-        }
     }
 
     /* Asked for every gesture, since the screen turns and folds between them. */

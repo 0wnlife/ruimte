@@ -93,6 +93,41 @@ describe('the camera of a simulator', () => {
         expect(fake.simctl).toEqual([]);
     });
 
+    test('keeps the file it shows until it shows something else, goes off or its simulator stops', async () => {
+        const fake = fakeCamera();
+        const log: string[] = [];
+        const keep = (name: string) => () => {
+            log.push(`keeps ${name}`);
+
+            return () => void log.push(`lets go of ${name}`);
+        };
+        const show = (name: string) => fake.camera.set('C0FFEE', 'com.example.scan', 'file', `/tmp/${name}.png`, keep(name));
+
+        await show('one');
+        await show('two');
+        expect(log.splice(0)).toEqual(['keeps one', 'lets go of one', 'keeps two']);
+        await fake.camera.set('C0FFEE', 'com.example.scan', 'placeholder');
+        expect(log.splice(0)).toEqual(['lets go of two']);
+        await show('three');
+        await fake.camera.set('C0FFEE', 'com.example.scan', 'off');
+        await show('four');
+        fake.camera.stop('C0FFEE');
+        expect(log).toEqual(['keeps three', 'lets go of three', 'keeps four', 'lets go of four']);
+    });
+
+    test('keeps no file it never showed', async () => {
+        const fake = fakeCamera();
+        let kept = 0;
+        const keep = () => {
+            kept += 1;
+
+            return () => undefined;
+        };
+
+        await expect(fake.camera.set('C0FFEE', 'com.example.scan', 'file', '/tmp/notes.txt', keep)).rejects.toMatchObject({ code: 'device-path-refused' });
+        expect(kept).toBe(0);
+    });
+
     test('launches a second app with the library once', async () => {
         const fake = fakeCamera();
         await fake.camera.set('C0FFEE', 'com.example.scan', 'placeholder');

@@ -7,10 +7,11 @@ import { projectKey } from '../disk/place-key.ts';
 import type { ProjectFs, SpawnOptions, SpawnResult } from '../disk/project-fs.ts';
 import { FakeProjectFs } from '../testing/fake-project-fs.ts';
 import { DeviceError } from './device-error.ts';
+import { DeviceFiles, NOTHING_KEPT } from './device-files.ts';
 import { nextTurn, RecordingBackend, SIMULATOR } from './device-test-helpers.ts';
 import { insideBackend } from './inside-backend.ts';
 import { InsideDevices, LOOK_AGAIN_MS, SURVEY_LIMIT_MS, type InsideDevicesOptions } from './inside-devices.ts';
-import { emulatorInside, parseAvds } from './inside-emulator.ts';
+import { emulatorInside, parseAvds, WATCH_AGAIN_MS, WATCH_TRIES } from './inside-emulator.ts';
 import { pathInside, type InsideDevicePlace } from './inside-place.ts';
 import { INSIDE_FOLDER as FOLDER, INSIDE_PROJECT, INSIDE_SHOWN as SHOWN, insidePlaceOn, workOn } from './inside-test-helpers.ts';
 import { DEVICE_TOOLS_SCRIPT, parseDeviceTools } from './inside-tools.ts';
@@ -178,7 +179,10 @@ describe('the device tooling inside an environment', () => {
         const manager = new DeviceManager(
             [],
             undefined,
-            { refuse: async (path) => void judged.push(path), copy: () => Promise.reject(new Error('a device inside reads the file itself')) },
+            new DeviceFiles(
+                { refuse: async (path) => void judged.push(path), copy: () => Promise.reject(new Error('a device inside reads the file itself')) },
+                () => () => undefined
+            ),
             inside
         );
         const [device] = await manager.list();
@@ -235,7 +239,8 @@ describe('the device tooling inside an environment', () => {
                 platform: 'android',
                 deviceId: device!.deviceId
             },
-            null
+            null,
+            NOTHING_KEPT
         );
 
         expect(inner.actions).toMatchObject([{ action: 'addMedia', paths: [`${SHOWN}/a.png`, `${SHOWN}/b.png`] }]);
@@ -345,6 +350,7 @@ describe('an environment that does not answer', () => {
         const survey = await manager.survey();
         expect(survey.devices.map((device) => device.deviceId)).toEqual([SIMULATOR.deviceId]);
         expect(survey.unavailable.map((entry) => entry.message)).toEqual(['Dev box: the guest did not answer in time']);
+        expect(survey.unavailable[0]?.inside).toEqual({ environment: 'dev', title: 'Dev box', projects: [INSIDE_PROJECT] });
 
         failing = false;
         await manager.survey();
@@ -376,6 +382,60 @@ describe('an environment that does not answer', () => {
         answer();
         await nextTurn();
         expect(await manager.list()).toHaveLength(2);
+    });
+});
+
+describe('the devices an agent is told of', () => {
+    test('are none while a look in its own environment failed, never those of the machine as all there are', async () => {
+        const { fs } = sdkInside(TOOLS_FOUND);
+        const place = spawningOn(fs, () => Promise.reject(new Error('the guest is busy')));
+        const manager = managerOf(
+            insideDevices(() => [place]),
+            [new RecordingBackend()]
+        );
+
+        await expect(manager.listFor(INSIDE_PROJECT)).rejects.toMatchObject({
+            code: 'device-environment-unavailable',
+            message: 'Dev box: the guest is busy'
+        });
+        expect(await manager.listFor('borealis')).toHaveLength(1);
+    });
+
+    test('are none while its own environment answers late, which holds no other project up', async () => {
+        const { fs } = sdkInside(TOOLS_FOUND);
+        const place = spawningOn(fs, () => new Promise<never>(() => undefined));
+        const timers = new ManualTimers();
+        const manager = managerOf(
+            insideDevices(() => [place], { timers }),
+            [new RecordingBackend()]
+        );
+
+        expect(await manager.listFor('borealis')).toHaveLength(1);
+        const listed = manager.listFor(INSIDE_PROJECT);
+        timers.advance(SURVEY_LIMIT_MS);
+        await expect(listed).rejects.toMatchObject({ code: 'device-environment-unavailable', message: 'Dev box: its devices did not answer in time' });
+    });
+
+    test('are its own first, while a client from before environments finds the one of the machine first', async () => {
+        const { fs } = sdkInside(TOOLS_FOUND);
+        const manager = managerOf(
+            insideDevices(() => [placeOn(fs)]),
+            [new RecordingBackend(PIXEL)]
+        );
+
+        expect((await manager.list()).map((device) => device.inside?.environment)).toEqual([undefined, 'dev']);
+        expect((await manager.listFor(INSIDE_PROJECT)).map((device) => device.inside?.environment)).toEqual(['dev', undefined]);
+    });
+
+    test('that went with their environment are refused with that as the reason', async () => {
+        const { fs } = sdkInside(TOOLS_FOUND);
+        let places = [placeOn(fs)];
+        const manager = managerOf(insideDevices(() => places));
+        const [device] = await manager.list();
+        places = [];
+
+        await expect(manager.detail(device!.backendId, 'android', device!.deviceId)).rejects.toMatchObject({ code: 'device-environment-unavailable' });
+        await expect(manager.detail('android', 'android', 'Pixel_8')).rejects.toMatchObject({ code: 'platform-unavailable' });
     });
 });
 
@@ -504,13 +564,10 @@ describe('an emulator started inside', () => {
         expect(rounds).toEqual([]);
     });
 
-    test('is not told to have stopped by a look that failed: a slow one is followed by the next, and past an environment that went nobody tells', async () => {
+    /* An emulator there whose rounds answer in turn. */
+    function watched(rounds: Array<SpawnResult | Error>) {
         const { fs } = sdkInside(TOOLS_FOUND);
-        const rounds: Array<SpawnResult | Error> = [
-            new ProjectFsError('timeout', 'too slow'),
-            result(''),
-            new ProjectFsError('ended', 'the environment ended')
-        ];
+        const timers = new ManualTimers();
         const place = spawningOn(fs, async (_own, argv) => {
             if (argv[2]!.includes('echo $!')) {
                 return result('4242\n');
@@ -522,15 +579,34 @@ describe('an emulator started inside', () => {
             return round;
         });
 
-        const emulator = emulatorInside(place)(EMULATOR, ['-avd', 'Pixel_8'], 'Pixel_8');
-        let exited = false;
-        void emulator.exited.then(() => {
-            exited = true;
-        });
-        await nextTurn();
+        return { timers, emulator: emulatorInside(place, timers)(EMULATOR, ['-avd', 'Pixel_8'], 'Pixel_8') };
+    }
 
-        expect(rounds).toEqual([]);
-        expect(exited).toBe(false);
+    test('is not told to have stopped by a look that failed, which is taken again after a pause', async () => {
+        const failed = new ProjectFsError('timeout', 'too slow');
+        const rounds = [...Array.from({ length: WATCH_TRIES - 1 }, () => failed), result(''), failed, result('ended\nFATAL | no space left\n')];
+        const { timers, emulator } = watched(rounds);
+
+        for (let pause = 0; pause < WATCH_TRIES; pause += 1) {
+            await nextTurn();
+            expect(timers.waitingFor(WATCH_AGAIN_MS)).toBe(1);
+            timers.advance(WATCH_AGAIN_MS);
+        }
+
+        expect(await emulator.exited).toBe(1);
+        expect(emulator.output()).toContain('no space left');
+    });
+
+    test('counts as gone with the reason once no look at it works any more', async () => {
+        const { timers, emulator } = watched(Array.from({ length: WATCH_TRIES }, () => new ProjectFsError('ended', 'the environment ended')));
+
+        for (let pause = 1; pause < WATCH_TRIES; pause += 1) {
+            await nextTurn();
+            timers.advance(WATCH_AGAIN_MS);
+        }
+
+        expect(await emulator.exited).toBe(1);
+        expect(emulator.output()).toContain('the environment ended');
     });
 
     test('is looked at no longer once whoever started it let go', async () => {
@@ -553,6 +629,21 @@ describe('an emulator started inside', () => {
         await nextTurn();
 
         expect(looksAtIt).toBe(1);
+    });
+});
+
+describe('text an agent types on a device inside', () => {
+    test('is on no command line there', async () => {
+        const { fs } = sdkInside(TOOLS_FOUND);
+        const manager = managerOf(insideDevices(() => [placeOn(fs)]));
+        const [device] = await manager.list();
+        const { backendId, deviceId } = device!;
+
+        await manager.hold(backendId, 'android', deviceId, 'agent');
+        await manager.paste(backendId, deviceId, 'agent', 'hunter2');
+
+        expect(fs.ran.filter(({ argv }) => argv.join(' ').includes('hunter2'))).toEqual([]);
+        expect(fs.ran.at(-1)?.options.stdin).toBe('hunter2\n');
     });
 });
 

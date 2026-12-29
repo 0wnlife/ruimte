@@ -39833,6 +39833,36 @@
             "message": {
               "type": "string",
               "maxLength": 1024
+            },
+            "inside": {
+              "type": "object",
+              "properties": {
+                "environment": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 256
+                },
+                "title": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 256
+                },
+                "projects": {
+                  "minItems": 1,
+                  "maxItems": 64,
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 256
+                  }
+                }
+              },
+              "required": [
+                "environment",
+                "title",
+                "projects"
+              ]
             }
           },
           "required": [

@@ -2,7 +2,7 @@ import { sha256 } from '../disk/hash.ts';
 import { DeviceError } from './device-error.ts';
 import type { InsideDevicePlace } from './inside-place.ts';
 import { spawnInside } from './inside-runners.ts';
-import { newScid, SCRCPY_PROTOCOL_VERSION, ScrcpyDeviceMessageReader, VIDEO_OPENING, type ScrcpyDeviceMessage, type ScreenSize } from './scrcpy-protocol.ts';
+import { newScid, SCRCPY_PROTOCOL_VERSION, ScrcpyDeviceMessageReader, type ScrcpyDeviceMessage } from './scrcpy-protocol.ts';
 
 /*
  * The screen server's control socket for an Android device that lives inside an environment. The server listens on
@@ -10,76 +10,50 @@ import { newScid, SCRCPY_PROTOCOL_VERSION, ScrcpyDeviceMessageReader, VIDEO_OPEN
  * a socket held open from here is out of reach. A short burst is not: one program through the file guest there
  * pushes the pinned server, forwards a port, starts it and has the JavaScript runtime the guest runs on write the
  * burst's control messages to that port and hand back what the device answered. That is how a device inside gets
- * what only the server gives a machine's device: text past ASCII through its clipboard, the clipboard itself, a chord
- * of keys, two fingers, a wheel and a rotation.
+ * what only the server gives a machine's device: text past ASCII through its clipboard, the clipboard itself and a chord
+ * of keys. It runs without video, so nothing that needs the size of the screen goes this way.
  */
 
-/* One control message, sent `afterMs` after the one before it, so a gesture keeps the time it took. */
-export interface ControlStep {
-    message: Uint8Array;
-    afterMs?: number;
-}
-
 export interface ControlBurst {
-    steps: readonly ControlStep[];
+    messages: readonly Uint8Array[];
     /* How many clipboard acknowledgements the burst waits for before it ends. */
     acks?: number;
     /* Whether it waits for the clipboard's text; an empty clipboard sends none, so it then ends at its wait. */
     clipboard?: boolean;
-    /* Touches and the wheel land only on a screen the server streams, so such a burst runs it with video, which it drops. */
-    video?: boolean;
 }
 
 export type InsideControl = (burst: ControlBurst) => Promise<ScrcpyDeviceMessage[]>;
-
-/*
- * The size touch and scroll messages are encoded against here: the bridge inside scales them to the size of the video
- * the server announced, which only it reads and which the server requires to match exactly.
- */
-export const BURST_SCREEN: ScreenSize = { width: 0xffff, height: 0xffff };
 
 /* How long a burst waits after its last message for what it expects, such as a clipboard the server only answers when it holds text. */
 const ANSWER_WAIT_MS = 3_000;
 /* How long the server may take to listen, from its push to its first byte. */
 const CONNECT_DEADLINE_MS = 10_000;
-/* The longest a gesture is replayed; a longer one is played faster, its moves as far apart in proportion. */
-const REPLAY_MAX_MS = 8_000;
 /* The bridge as a whole ends on its own before the guest kills the program, which would leave the server and its port behind. */
-const BRIDGE_DEADLINE_MS = CONNECT_DEADLINE_MS + REPLAY_MAX_MS + ANSWER_WAIT_MS + 1_000;
+const BRIDGE_DEADLINE_MS = CONNECT_DEADLINE_MS + ANSWER_WAIT_MS + 1_000;
 /* The whole program, with the time left for the push before the bridge and the cleanup after it. */
 const BURST_TIMEOUT_MS = 30_000;
 
-/* The steps with their waits, shortened alike where they last longer than a replay may. */
-export function withinReplay(steps: readonly ControlStep[]): ControlStep[] {
-    const total = steps.reduce((sum, step) => sum + Math.max(0, step.afterMs ?? 0), 0);
-    const share = total > REPLAY_MAX_MS ? REPLAY_MAX_MS / total : 1;
-    return steps.map((step) => ({ message: step.message, afterMs: Math.floor(Math.max(0, step.afterMs ?? 0) * share) }));
-}
-
-/* The steps as the bridge reads them on stdin: for each, its wait and its length as big-endian 32-bit numbers, then its bytes. */
-export function encodeBurst(steps: readonly ControlStep[]): Uint8Array {
-    const size = steps.reduce((total, step) => total + 8 + step.message.byteLength, 0);
+/* The messages as the bridge reads them on stdin: for each, its length as a big-endian 32-bit number, then its bytes. */
+export function encodeBurst(messages: readonly Uint8Array[]): Uint8Array {
+    const size = messages.reduce((total, message) => total + 4 + message.byteLength, 0);
     const bytes = new Uint8Array(size);
     const view = new DataView(bytes.buffer);
     let offset = 0;
-    for (const step of steps) {
-        view.setUint32(offset, Math.round(step.afterMs ?? 0));
-        view.setUint32(offset + 4, step.message.byteLength);
-        bytes.set(step.message, offset + 8);
-        offset += 8 + step.message.byteLength;
+    for (const message of messages) {
+        view.setUint32(offset, message.byteLength);
+        bytes.set(message, offset + 4);
+        offset += 4 + message.byteLength;
     }
     return bytes;
 }
 
 /*
  * The bridge, run by node or bun inside. It connects until the server answers with its dummy byte (adb accepts and
- * closes at once until the server listens), reads the video's size from its codec header when the burst has video
- * and drops the rest, writes each message after its wait (a touch or a scroll scaled to that size), and prints every
- * byte the device sent back in base64 once it got what it waits for, or its wait ran out.
+ * closes at once until the server listens), writes the messages, and prints every byte the device sent back in base64
+ * once it got what it waits for, or its wait ran out.
  */
 export const BRIDGE_SCRIPT = `const net = require('net');
 const port = Number(process.env.RUIMTE_PORT);
-const video = process.env.RUIMTE_VIDEO === 'true';
 const acks = Number(process.env.RUIMTE_ACKS || 0);
 const wantsClipboard = process.env.RUIMTE_CLIPBOARD === 'true';
 const received = [];
@@ -115,44 +89,21 @@ function deviceData(chunk) {
     }
     if (satisfied()) { finish(0); }
 }
-function scaled(message, screen) {
-    const copy = Buffer.from(message);
-    const at = copy[0] === 2 && copy.length === 32 ? 10 : copy[0] === 3 && copy.length === 21 ? 1 : -1;
-    if (at < 0 || screen === null) { return copy; }
-    const width = copy.readUInt16BE(at + 8) || 1;
-    const height = copy.readUInt16BE(at + 10) || 1;
-    copy.writeInt32BE(Math.min(screen.width - 1, Math.round(copy.readInt32BE(at) * screen.width / width)), at);
-    copy.writeInt32BE(Math.min(screen.height - 1, Math.round(copy.readInt32BE(at + 4) * screen.height / height)), at + 4);
-    copy.writeUInt16BE(screen.width, at + 8);
-    copy.writeUInt16BE(screen.height, at + 10);
-    return copy;
-}
-function steps(input) {
+function messages(input) {
     const list = [];
     let offset = 0;
-    while (offset + 8 <= input.length) {
-        const wait = input.readUInt32BE(offset);
-        const length = input.readUInt32BE(offset + 4);
-        list.push({ wait, message: input.subarray(offset + 8, offset + 8 + length) });
-        offset += 8 + length;
+    while (offset + 4 <= input.length) {
+        const length = input.readUInt32BE(offset);
+        list.push(input.subarray(offset + 4, offset + 4 + length));
+        offset += 4 + length;
     }
     return list;
 }
-function send(control, list, screen) {
-    let index = 0;
-    const next = () => {
-        if (done) { return; }
-        if (index >= list.length) {
-            written = true;
-            if (satisfied()) { finish(0); return; }
-            setTimeout(() => finish(0), acks === 0 && !wantsClipboard ? 200 : ${ANSWER_WAIT_MS});
-            return;
-        }
-        const step = list[index];
-        index += 1;
-        setTimeout(() => { control.write(scaled(step.message, screen)); next(); }, step.wait);
-    };
-    next();
+function send(control, list) {
+    for (const message of list) { control.write(message); }
+    written = true;
+    // With nothing to wait for, the server still needs a moment to read the messages before it is stopped.
+    setTimeout(() => finish(0), acks === 0 && !wantsClipboard ? 200 : ${ANSWER_WAIT_MS});
 }
 function connect(attempts, onFirst, onData) {
     let answered = false;
@@ -175,24 +126,8 @@ function connect(attempts, onFirst, onData) {
 const input = [];
 process.stdin.on('data', (chunk) => input.push(chunk));
 process.stdin.on('end', () => {
-    const list = steps(Buffer.concat(input));
-    if (!video) {
-        connect(100, (socket) => { clearTimeout(connectTimer); send(socket, list, null); }, deviceData);
-        return;
-    }
-    let header = Buffer.alloc(0);
-    let screen = null;
-    connect(100, () => {}, (chunk) => {
-        if (screen !== null) { return; }
-        header = Buffer.concat([header, chunk]);
-        if (header.length < ${VIDEO_OPENING.bytes}) { return; }
-        screen = { width: header.readUInt32BE(${VIDEO_OPENING.widthAt}), height: header.readUInt32BE(${VIDEO_OPENING.heightAt}) };
-        clearTimeout(connectTimer);
-        const control = net.connect(port, '127.0.0.1');
-        control.on('data', deviceData);
-        control.on('error', () => finish(6, 'The Android screen server refused its control socket'));
-        control.on('connect', () => send(control, list, screen));
-    });
+    const list = messages(Buffer.concat(input));
+    connect(100, (socket) => { clearTimeout(connectTimer); send(socket, list); }, deviceData);
 });
 `;
 
@@ -202,7 +137,7 @@ process.stdin.on('end', () => {
  * pushed file goes, since a server that never got to run leaves it there.
  */
 export const BURST_SCRIPT = `PATH=\${1:-$PATH}; export PATH
-adb=$2; serial=$3; jar=$4; scid=$5; version=$6; video=$7
+adb=$2; serial=$3; jar=$4; scid=$5; version=$6
 remote=/data/local/tmp/ruimte-scrcpy-$scid.jar
 server=
 port=
@@ -216,12 +151,12 @@ trap 'exit 143' HUP INT TERM
 if ! "$adb" -s "$serial" push "$jar" "$remote" </dev/null >/dev/null 2>&1; then echo 'adb could not push the screen server to the device' >&2; exit 3; fi
 port=$("$adb" -s "$serial" forward tcp:0 "localabstract:scrcpy_$scid" </dev/null 2>/dev/null | tr -dc 0-9)
 if [ -z "$port" ]; then echo 'adb did not name the port it forwarded' >&2; exit 3; fi
-"$adb" -s "$serial" shell "CLASSPATH=$remote" app_process / com.genymobile.scrcpy.Server "$version" "scid=$scid" log_level=warn tunnel_forward=true "video=$video" audio=false control=true cleanup=true video_codec=h264 send_device_meta=false clipboard_autosync=false </dev/null >/dev/null 2>&1 &
+"$adb" -s "$serial" shell "CLASSPATH=$remote" app_process / com.genymobile.scrcpy.Server "$version" "scid=$scid" log_level=warn tunnel_forward=true video=false audio=false control=true cleanup=true video_codec=h264 send_device_meta=false clipboard_autosync=false </dev/null >/dev/null 2>&1 &
 server=$!
 js=
 if command -v node >/dev/null 2>&1; then js=node; elif command -v bun >/dev/null 2>&1; then js=bun; fi
 if [ -n "$js" ]; then
-  RUIMTE_PORT=$port RUIMTE_VIDEO=$video RUIMTE_ACKS=$8 RUIMTE_CLIPBOARD=$9 "$js" -e "\${10}"; status=$?
+  RUIMTE_PORT=$port RUIMTE_ACKS=$7 RUIMTE_CLIPBOARD=$8 "$js" -e "$9"; status=$?
 else
   echo 'Neither node nor bun is there to reach the screen server' >&2; status=4
 fi
@@ -287,12 +222,11 @@ export function controlInside(place: InsideDevicePlace, server: InsideScrcpyServ
                 jar,
                 scid(),
                 SCRCPY_PROTOCOL_VERSION,
-                burst.video === true ? 'true' : 'false',
                 String(burst.acks ?? 0),
                 burst.clipboard === true ? 'true' : 'false',
                 BRIDGE_SCRIPT
             ],
-            { timeoutMs: BURST_TIMEOUT_MS, stdin: encodeBurst(withinReplay(burst.steps)) }
+            { timeoutMs: BURST_TIMEOUT_MS, stdin: encodeBurst(burst.messages) }
         );
         if (ran.exitCode !== 0) {
             throw new DeviceError('scrcpy-failed', ran.stderr.trim() || `The Android screen server inside ${place.title} failed`);

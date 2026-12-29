@@ -7,24 +7,12 @@ import type { DeviceInput } from '@ruimte/contracts';
  */
 export const SCRCPY_PROTOCOL_VERSION = '4.1';
 
-const DUMMY_BYTES = 1;
-const CODEC_BYTES = 4;
 const CODEC_H264 = 0x68323634;
 const SESSION_FLAG = 0x80;
 const CONFIG_FLAG = 0x40;
 const KEY_FRAME_FLAG = 0x20;
 const HEADER_BYTES = 12;
-/* Where the header of a capture session has the size of its video, after its flags. */
-const SESSION_WIDTH_AT = 4;
-const SESSION_HEIGHT_AT = 8;
 const MAX_PACKET_BYTES = 8 * 1024 * 1024;
-
-/* The codec and the header of the first session, which open the video socket after its dummy byte, and where the size is in them. */
-export const VIDEO_OPENING = {
-    bytes: CODEC_BYTES + HEADER_BYTES,
-    widthAt: CODEC_BYTES + SESSION_WIDTH_AT,
-    heightAt: CODEC_BYTES + SESSION_HEIGHT_AT
-} as const;
 
 /* The id that keeps one start of the server apart from another. The server reads it as a signed 32-bit number, so it stays below 31 bits. */
 export function newScid(random: () => number = Math.random): string {
@@ -194,15 +182,15 @@ export class ScrcpyVideoReader {
             const available = bytes.byteLength - offset;
 
             if (this.stage === 'dummy') {
-                if (available < DUMMY_BYTES) {
+                if (available < 1) {
                     break;
                 }
-                offset += DUMMY_BYTES;
+                offset += 1;
                 this.stage = 'codec';
                 continue;
             }
             if (this.stage === 'codec') {
-                if (available < CODEC_BYTES) {
+                if (available < 4) {
                     break;
                 }
 
@@ -211,7 +199,7 @@ export class ScrcpyVideoReader {
                 if (codec !== CODEC_H264) {
                     throw new ScrcpyProtocolError(`The device sent video in codec 0x${codec.toString(16)} instead of H.264`);
                 }
-                offset += CODEC_BYTES;
+                offset += 4;
                 this.stage = 'packets';
                 continue;
             }
@@ -222,8 +210,8 @@ export class ScrcpyVideoReader {
             const header = view(bytes, offset);
             const flags = header.getUint8(0);
             if ((flags & SESSION_FLAG) !== 0) {
-                this.width = header.getUint32(SESSION_WIDTH_AT);
-                this.height = header.getUint32(SESSION_HEIGHT_AT);
+                this.width = header.getUint32(4);
+                this.height = header.getUint32(8);
                 this.config = null;
                 offset += HEADER_BYTES;
                 continue;
@@ -400,7 +388,7 @@ export function encodeGetClipboard(): Uint8Array {
     return new Uint8Array([TYPE_GET_CLIPBOARD, 0]);
 }
 
-export function encodeRotate(): Uint8Array {
+function encodeRotate(): Uint8Array {
     return new Uint8Array([TYPE_ROTATE_DEVICE]);
 }
 

@@ -109,6 +109,8 @@ export class InsideCopies {
     private readonly held = new Map<string, HeldCopy>();
     // What the copies being made have claimed so far, which is on the disk or about to be.
     private claimed = 0;
+    // Copies somebody else made and still reads, by their folder.
+    private readonly inUse = new Set<string>();
     // The claims one after another, so copies made side by side never take the same room.
     private claims: Promise<void> = Promise.resolve();
 
@@ -148,6 +150,13 @@ export class InsideCopies {
         });
     }
 
+    /* Keeps the folder of a copy made elsewhere from every sweep until the answer is called. */
+    hold(folder: string): () => void {
+        this.inUse.add(folder);
+
+        return () => void this.inUse.delete(folder);
+    }
+
     /* Removes the copies of each project that leaves its environment, until the answer is called. */
     follow(work: Pick<WorkPlaces, 'holds' | 'onMove'>): () => void {
         return work.onMove((place) => {
@@ -174,10 +183,10 @@ export class InsideCopies {
         };
 
         // The copies of files an agent handed a tool are gone as soon as they are open, but where a system keeps an open file.
-        // One made for a device goes with its action, but for a daemon that was killed meanwhile.
+        // One made for a device is held for as long as the device reads it, so only one of a daemon that was killed is taken.
         // A copy an earlier run did not finish is of no use to anybody either.
         for (const holder of await this.holders([AGENT_FILE_PREFIX, DEVICE_FILE_PREFIX, UNFINISHED_PREFIX])) {
-            if (holder.usedAt < this.now() - LEFT_OVER_MS && !signal?.aborted) {
+            if (!this.inUse.has(holder.folder) && holder.usedAt < this.now() - LEFT_OVER_MS && !signal?.aborted) {
                 await take(holder.folder, await bytesIn(holder.folder));
             }
         }

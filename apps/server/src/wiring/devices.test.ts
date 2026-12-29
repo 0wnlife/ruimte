@@ -100,7 +100,7 @@ async function wired(machine: ReturnType<typeof machineWith>, ownHome?: string) 
         new NodeLifecycle(),
         new MachineHome(home),
         { visualLauncher: undefined } as unknown as Pick<DaemonSeams, 'visualLauncher'>,
-        machine
+        { ...machine, copies: { hold: () => () => undefined } }
     ).devices;
 }
 

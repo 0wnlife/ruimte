@@ -7,7 +7,6 @@ import { checkDevicePath } from '../agent-calls/project-paths.ts';
 import { refuseOtherMachine } from '../canvas/remote-node.ts';
 import type { DeviceActionBody } from '../devices/agent-driver.ts';
 import type { DeviceDriveHost } from '../devices/agent-host.ts';
-import { copyOutForDevice, type CopiedOut } from '../devices/inside-files.ts';
 import { runsInside } from '../fs/inside-lookup.ts';
 import type { ServerActionContext } from './context.ts';
 
@@ -146,8 +145,8 @@ export async function machineDevice({ host, place }: ServerActionContext, device
 /*
  * Paths an agent hands a device: inside the project folder, one of its worktrees, the caller's own chat folders or, for
  * one that works on this machine, the system's temporary ones. A device inside the environment of the project reads them
- * there. A device of the machine reads its disk, so what exists only inside is copied out to a temporary folder first
- * (`copyOutForDevice`), which `act` reads and which goes once it is done.
+ * there. A device of the machine reads its disk, so what exists only inside is copied out first (`DeviceFiles`), which
+ * `act` reads and which goes once it is done.
  */
 async function withDevicePaths<T>(
     { host, place }: ServerActionContext,
@@ -163,21 +162,12 @@ async function withDevicePaths<T>(
         return await act(checked.map(({ shared }) => shared));
     }
 
-    const copies: CopiedOut[] = [];
+    const handed = await driverOf(host).hand(checked.map(({ real, inside }) => ({ path: real, inside })));
+
     try {
-        const handed: string[] = [];
-        for (const { real, inside } of checked) {
-            if (inside === null) {
-                handed.push(real);
-            } else {
-                const copy = await copyOutForDevice(inside, real);
-                copies.push(copy);
-                handed.push(copy.path);
-            }
-        }
-        return await act(handed);
+        return await act([...handed.paths]);
     } finally {
-        await Promise.all(copies.map((copy) => copy.remove()));
+        await handed.done();
     }
 }
 

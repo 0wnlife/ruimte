@@ -108,12 +108,16 @@ export function useRecordingEnded(endpointId: string, device: Pick<DeviceInfo, '
     return useDevices((state) => state.endedRecordings[recordingKey(endpointId, device)] === true);
 }
 
-/* The devices the project of this window has: those of the machine and those inside its own environment, not another project's. */
+/* What the project of this window has: the devices of the machine and those inside its own environment, and why some of those are missing, not another project's. */
 export function useDeviceList(endpointId: string): DeviceListState {
     const list = useDevices((state) => state.byEndpoint[endpointId] ?? EMPTY_DEVICE_LIST);
     const projectId = useProject((state) => state.current?.projectId ?? null);
 
-    return { ...list, devices: list.devices.filter((device) => deviceReachable(device, projectId)) };
+    return {
+        ...list,
+        devices: list.devices.filter((device) => deviceReachable(device, projectId)),
+        unavailable: list.unavailable.filter((entry) => deviceReachable(entry, projectId))
+    };
 }
 
 export function useResolvedDevice(endpointId: string, reference: DeviceReference | undefined): DeviceInfo | null {

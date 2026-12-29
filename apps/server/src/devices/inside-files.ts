@@ -1,5 +1,5 @@
 import { tmpdir } from 'node:os';
-import { copyOut, DEVICE_FILE_PREFIX, type CopiedOut } from '../disk/copy-out.ts';
+import { copyOut, DEVICE_BUNDLE_MAX_ENTRIES, DEVICE_FILE_PREFIX, type CopiedOut } from '../disk/copy-out.ts';
 import type { ProjectFs } from '../disk/project-fs.ts';
 import { DeviceError } from './device-error.ts';
 
@@ -7,8 +7,6 @@ export type { CopiedOut } from '../disk/copy-out.ts';
 
 // What one file or app bundle from inside an environment may weigh, so a device action never fills the machine's disk.
 export const DEVICE_COPY_MAX_BYTES = 2 * 1024 * 1024 * 1024;
-// An app bundle has many files, but never this many.
-export const DEVICE_COPY_MAX_ENTRIES = 20_000;
 
 /*
  * The copy a device of this machine reads instead of a file in a folder that a process inside can write. By its path here
@@ -34,7 +32,7 @@ export async function copySharedForDevice(
 export function copyOutForDevice(fs: ProjectFs, real: string, temp: string = tmpdir(), judgeOwn?: (path: string) => Promise<void>): Promise<CopiedOut> {
     return copyOut(fs, real, temp, {
         maxBytes: DEVICE_COPY_MAX_BYTES,
-        maxEntries: DEVICE_COPY_MAX_ENTRIES,
+        maxEntries: DEVICE_BUNDLE_MAX_ENTRIES,
         links: 'refuse',
         refuse: (message) => new DeviceError('device-path-refused', `${message}, for a device`),
         ...(judgeOwn === undefined ? {} : { judgeOwn }),

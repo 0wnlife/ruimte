@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import type { SpawnOptions, SpawnResult } from '../disk/project-fs.ts';
 import { FakeProjectFs } from '../testing/fake-project-fs.ts';
-import { BRIDGE_SCRIPT, BURST_SCRIPT, controlInside, encodeBurst, InsideScrcpyServer, SERVER_COPY_SCRIPT, withinReplay } from './inside-control.ts';
+import { BRIDGE_SCRIPT, BURST_SCRIPT, controlInside, encodeBurst, InsideScrcpyServer, SERVER_COPY_SCRIPT } from './inside-control.ts';
 import type { InsideDevicePlace } from './inside-place.ts';
 import { INSIDE_SHOWN, insidePlaceOn } from './inside-test-helpers.ts';
 import { encodeSetClipboard, SCRCPY_PROTOCOL_VERSION } from './scrcpy-protocol.ts';
@@ -44,7 +44,7 @@ describe('the screen server inside', () => {
 });
 
 describe('a burst of control messages inside', () => {
-    test('runs the server and the bridge through adb there, its steps on stdin, and reads what the device answered', async () => {
+    test('runs the server and the bridge through adb there, its messages on stdin, and reads what the device answered', async () => {
         const answer = Buffer.from([1, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 2, 0x68, 0x69]).toString('base64');
         const calls: Array<{ argv: readonly string[]; options: SpawnOptions }> = [];
         const fs = new FakeProjectFs({
@@ -55,9 +55,9 @@ describe('a burst of control messages inside', () => {
         });
         const place = placeOn(fs);
         const control = controlInside(place, new InsideScrcpyServer(place, async () => new Uint8Array([1])), ADB, 'emulator-5554', () => '1afe0001');
-        const steps = [{ message: encodeSetClipboard(1n, 'é', true) }];
+        const sent = [encodeSetClipboard(1n, 'é', true)];
 
-        const messages = await control({ steps, acks: 1 });
+        const messages = await control({ messages: sent, acks: 1 });
 
         expect(messages).toEqual([
             { kind: 'ack', sequence: 1n },
@@ -65,19 +65,8 @@ describe('a burst of control messages inside', () => {
         ]);
         const burst = calls[1]!;
         expect(burst.argv.slice(0, 4)).toEqual(['sh', '-c', BURST_SCRIPT, 'ruimte']);
-        expect(burst.argv.slice(4)).toEqual([
-            '/usr/bin:/bin',
-            ADB,
-            'emulator-5554',
-            JAR,
-            '1afe0001',
-            SCRCPY_PROTOCOL_VERSION,
-            'false',
-            '1',
-            'false',
-            BRIDGE_SCRIPT
-        ]);
-        expect(burst.options.stdin).toEqual(encodeBurst(steps));
+        expect(burst.argv.slice(4)).toEqual(['/usr/bin:/bin', ADB, 'emulator-5554', JAR, '1afe0001', SCRCPY_PROTOCOL_VERSION, '1', 'false', BRIDGE_SCRIPT]);
+        expect(burst.options.stdin).toEqual(encodeBurst(sent));
         expect(burst.options.cwd).toBe('/workspaces/atlas');
     });
 
@@ -88,38 +77,10 @@ describe('a burst of control messages inside', () => {
         const place = placeOn(fs);
         const control = controlInside(place, new InsideScrcpyServer(place, async () => new Uint8Array([1])), ADB, 'emulator-5554');
 
-        await expect(control({ steps: [] })).rejects.toMatchObject({ code: 'scrcpy-failed', message: 'The Android screen server did not start' });
+        await expect(control({ messages: [] })).rejects.toMatchObject({ code: 'scrcpy-failed', message: 'The Android screen server did not start' });
     });
 
-    test('replays a gesture as it was, and one longer than a burst may last faster, its moves as far apart in proportion', () => {
-        const message = new Uint8Array([2]);
-        const waits = (...afterMs: number[]): Array<number | undefined> =>
-            withinReplay(afterMs.map((ms) => ({ message, afterMs: ms }))).map((step) => step.afterMs);
-
-        expect(waits(0, 16, 500)).toEqual([0, 16, 500]);
-        expect(waits(0, 4_000, 12_000)).toEqual([0, 2_000, 6_000]);
-    });
-
-    test('hands the bridge a long gesture already shortened, so it ends before the guest kills it', async () => {
-        const sent: SpawnOptions[] = [];
-        const fs = new FakeProjectFs({
-            spawn: (argv: readonly string[], options: SpawnOptions) => {
-                sent.push(options);
-                return argv[2] === SERVER_COPY_SCRIPT ? result(JAR) : result('\n');
-            }
-        });
-        const place = placeOn(fs);
-        const control = controlInside(place, new InsideScrcpyServer(place, async () => new Uint8Array([1])), ADB, 'emulator-5554');
-        const message = new Uint8Array([2]);
-
-        await control({ steps: [{ message }, { message, afterMs: 32_000 }], video: true });
-
-        expect(sent[1]!.stdin).toEqual(encodeBurst([{ message }, { message, afterMs: 8_000 }]));
-    });
-
-    test('frames each step with its wait and its length', () => {
-        expect(encodeBurst([{ message: new Uint8Array([11]), afterMs: 16 }, { message: new Uint8Array([4, 5]) }])).toEqual(
-            new Uint8Array([0, 0, 0, 16, 0, 0, 0, 1, 11, 0, 0, 0, 0, 0, 0, 0, 2, 4, 5])
-        );
+    test('frames each message with its length', () => {
+        expect(encodeBurst([new Uint8Array([11]), new Uint8Array([4, 5])])).toEqual(new Uint8Array([0, 0, 0, 1, 11, 0, 0, 0, 2, 4, 5]));
     });
 });

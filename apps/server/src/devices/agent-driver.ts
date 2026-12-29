@@ -15,6 +15,7 @@ import type { NodeLifecycle } from '../node-lifecycle.ts';
 import { captureFile, writeShot } from '../shots.ts';
 import { realTimers, type Timers } from '../timers.ts';
 import { DeviceClaims, deviceKey } from './device-claims.ts';
+import type { DeviceFile, HandedFiles } from './device-files.ts';
 import { centerOf, findElements, flattenTree, type DeviceElement } from './device-tree.ts';
 import { DEVICE_READY_WAIT_MS, type DeviceManager } from './manager.ts';
 
@@ -124,6 +125,7 @@ type Manager = Pick<
     | 'type'
     | 'screenshot'
     | 'action'
+    | 'hand'
     | 'canTree'
     | 'tree'
     | 'closeTree'
@@ -195,6 +197,11 @@ export class DeviceDriver {
     /* The devices the agents of this project reach. */
     list(projectId: string): Promise<DeviceInfo[]> {
         return this.manager.listFor(projectId);
+    }
+
+    /* What a device of this machine reads for the files an agent hands it. */
+    hand(files: readonly DeviceFile[]): Promise<HandedFiles> {
+        return this.manager.hand(files);
     }
 
     /* Claims the device for this agent, or refuses with `device-in-use` while another agent holds it. */

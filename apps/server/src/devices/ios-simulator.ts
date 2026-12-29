@@ -15,6 +15,7 @@ import {
 import { z } from 'zod';
 import { collect, type CommandResult } from './command.ts';
 import { DeviceError } from './device-error.ts';
+import { NOTHING_KEPT, type KeepFiles } from './device-files.ts';
 import { requireExtension, requireMedia } from './device-paths.ts';
 import { simulatorTree, type DeviceTree } from './device-tree.ts';
 import { DeviceHelperSource, type DeviceHelperLauncher } from './helper-source.ts';
@@ -189,6 +190,7 @@ function textSizeFromIos(category: string): DeviceTextSize {
     return ['extra-small', 'small', 'medium'].includes(category) ? 'small' : 'default';
 }
 
+/* The machine's program that reads and changes the accessibility settings of a simulator of its own; null where it has none. */
 function axHelperPath(): string | null {
     return serveSimFile('serve-sim-ax-settings', 'simax');
 }
@@ -222,6 +224,7 @@ export class IosSimulatorBackend implements DeviceBackend {
     private readonly folds = new Map<string, SimulatorFold>();
     private readonly panelMonitor: PanelMonitorFactory;
     private readonly camera: SimulatorCamera | null;
+    private readonly settingsHelper: string | null;
 
     constructor(
         run: SimctlRunner = defaultRunner,
@@ -230,9 +233,11 @@ export class IosSimulatorBackend implements DeviceBackend {
         treeReader: ((udid: string) => SimulatorTreeReader) | null = null,
         recordings: DeviceRecordings = new DeviceRecordings(),
         panelMonitor: PanelMonitorFactory = realPanelMonitor,
-        camera: SimulatorCamera | null = null
+        camera: SimulatorCamera | null = null,
+        settingsHelper: string | null = axHelperPath()
     ) {
         this.camera = camera;
+        this.settingsHelper = settingsHelper;
         this.run = run;
         this.launch = launch;
         this.sleep = sleep;
@@ -301,11 +306,12 @@ export class IosSimulatorBackend implements DeviceBackend {
 
     async shutdown(deviceId: string): Promise<DeviceInfo> {
         const current = await this.find(deviceId);
+        // Also for one that was stopped outside Ruimte, whose feed nothing ended.
+        this.camera?.stop(deviceId);
         if (current.state === 'shutdown') {
             return current;
         }
         this.recordings.drop(deviceId);
-        this.camera?.stop(deviceId);
         await this.command(['shutdown', deviceId]);
         return this.find(deviceId);
     }
@@ -318,7 +324,7 @@ export class IosSimulatorBackend implements DeviceBackend {
                 return undefined;
             }
         };
-        const helper = axHelperPath();
+        const helper = this.settingsHelper;
         const [appearance, contentSize, contrast, axOutput] = await Promise.all([
             read(['ui', deviceId, 'appearance']),
             read(['ui', deviceId, 'content_size']),
@@ -359,7 +365,7 @@ export class IosSimulatorBackend implements DeviceBackend {
         };
     }
 
-    async action(deviceId: string, action: DeviceAction, session: DeviceSource | null = null): Promise<DeviceSettings> {
+    async action(deviceId: string, action: DeviceAction, session: DeviceSource | null = null, keep: KeepFiles = NOTHING_KEPT): Promise<DeviceSettings> {
         if (action.action === 'erase') {
             await this.erase(deviceId);
             return {};
@@ -423,7 +429,7 @@ export class IosSimulatorBackend implements DeviceBackend {
                 if (this.camera === null) {
                     throw new DeviceError('device-action-unavailable', 'This machine has no camera helper for simulators');
                 }
-                await this.camera.set(deviceId, action.appId, action.source, action.path);
+                await this.camera.set(deviceId, action.appId, action.source, action.path, keep);
                 break;
             case 'installApp':
                 requireExtension(action.path, ['.app'], 'an .app built for the simulator; an .ipa is for an iPhone');
@@ -585,7 +591,7 @@ export class IosSimulatorBackend implements DeviceBackend {
     }
 
     private async ax(deviceId: string, arguments_: string[]): Promise<void> {
-        const helper = axHelperPath();
+        const helper = this.settingsHelper;
         if (!helper) {
             throw new DeviceError('device-action-unavailable', 'The simulator accessibility helper is not installed');
         }

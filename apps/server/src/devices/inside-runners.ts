@@ -46,11 +46,11 @@ function spawnOnPath(place: InsideDevicePlace, argv: readonly string[], options:
     return spawnInside(place, ON_PATH, [place.loginPath, ...argv], options);
 }
 
-/* adb there, by the path the detection found; a transfer gets longer than a shell. */
-export function adbInside(place: InsideDevicePlace): (command: string, arguments_: string[]) => Promise<CommandResult> {
-    return (command, arguments_) => {
+/* adb there, by the path the detection found; a transfer gets longer than a shell. `stdin` is for what no command line there may show. */
+export function adbInside(place: InsideDevicePlace): (command: string, arguments_: string[], stdin?: string) => Promise<CommandResult> {
+    return (command, arguments_, stdin) => {
         const transfer = arguments_.some((argument) => argument === 'install' || argument === 'push' || argument === 'pull');
-        return spawnOnPath(place, [command, ...arguments_], { timeoutMs: transfer ? TRANSFER_TIMEOUT_MS : BRIEF_TIMEOUT_MS });
+        return spawnOnPath(place, [command, ...arguments_], { timeoutMs: transfer ? TRANSFER_TIMEOUT_MS : BRIEF_TIMEOUT_MS, stdin });
     };
 }
 

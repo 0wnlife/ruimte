@@ -10,6 +10,7 @@ import { DeviceDriver } from '../devices/agent-driver.ts';
 import { AndroidBackend } from '../devices/android.ts';
 import { DeviceControl } from '../devices/control.ts';
 import { DeviceError } from '../devices/device-error.ts';
+import { DeviceFiles, type HandedPaths } from '../devices/device-files.ts';
 import { DeviceWatch } from '../devices/device-watch.ts';
 import { createDeviceHelperLauncher } from '../devices/helper-source.ts';
 import { InsideDevices } from '../devices/inside-devices.ts';
@@ -17,7 +18,7 @@ import { copySharedForDevice } from '../devices/inside-files.ts';
 import { pathInside, type InsideDevicePlace, type InsideWork } from '../devices/inside-place.ts';
 import { createPhysicalBatteryReader, IosPhysicalBackend } from '../devices/ios-physical.ts';
 import { IosSimulatorBackend } from '../devices/ios-simulator.ts';
-import { DeviceManager, type HandedPaths } from '../devices/manager.ts';
+import { DeviceManager } from '../devices/manager.ts';
 import { createPhysicalStreamSourceFactory, physicalStreamHelperPath } from '../devices/physical-stream-source.ts';
 import { ScrcpyServerFile, scrcpyServerDirectory } from '../devices/scrcpy-server.ts';
 import { adbScrcpyHost, ScrcpySource } from '../devices/scrcpy-source.ts';
@@ -27,6 +28,7 @@ import type { MachineHome } from '../disk/machine-home.ts';
 import { projectOfKey, type PlaceKey } from '../disk/place-key.ts';
 import type { Environments } from '../environments/environments.ts';
 import type { Placement } from '../environments/placement.ts';
+import type { InsideCopies } from '../fs/inside-copies.ts';
 import { refuseClosed } from '../fs/inside-lookup.ts';
 import type { NodeLifecycle } from '../node-lifecycle.ts';
 import { LiveStreamHub } from '../streams/live-stream.ts';
@@ -197,7 +199,7 @@ export function wireDevices(
     lifecycle: NodeLifecycle,
     machineHome: MachineHome,
     seams: Pick<DaemonSeams, 'visualLauncher'>,
-    { environments, projects }: { environments: DeviceEnvironments; projects: OpenProjects }
+    { environments, projects, copies }: { environments: DeviceEnvironments; projects: OpenProjects; copies: Pick<InsideCopies, 'hold'> }
 ): DevicesBundle {
     const { config, compiled, sourceDir } = runtime;
     const liveStreams = new LiveStreamHub();
@@ -248,7 +250,7 @@ export function wireDevices(
               ? [android]
               : [],
         liveStreams,
-        devicePaths(environments, machineHome),
+        new DeviceFiles(devicePaths(environments, machineHome), (folder) => copies.hold(folder)),
         insideDevices
     );
     const deviceControl = new DeviceControl();

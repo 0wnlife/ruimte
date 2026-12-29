@@ -4,6 +4,7 @@ import { rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { withDeadline, type DeadlineTimer } from '@adecore/utils/async';
 import { DeviceError } from './device-error.ts';
+import { NOTHING_KEPT, type KeepFiles, type LetGo } from './device-files.ts';
 import { isVideo, requireMedia } from './device-paths.ts';
 import { besideDaemon, serveSimFolder } from './serve-sim.ts';
 
@@ -32,6 +33,8 @@ interface Feed {
     socket: string;
     shm: string;
     apps: Set<string>;
+    /* Lets go of the picture or video the helper reads now. */
+    letGo: LetGo;
 }
 
 /* What one simulator's camera does until the simulator stops. */
@@ -44,6 +47,7 @@ interface Slot {
 
 function endFeed(slot: Slot): void {
     slot.feed?.process.kill();
+    slot.feed?.letGo();
     slot.feed = null;
 }
 
@@ -92,16 +96,17 @@ export class SimulatorCamera {
         return this.host.files !== null;
     }
 
-    set(deviceId: string, appId: string, source: CameraSource, path?: string): Promise<void> {
+    /* `keep` holds on to the file at `path` from when the helper reads it until the feed shows something else or ends. */
+    set(deviceId: string, appId: string, source: CameraSource, path?: string, keep: KeepFiles = NOTHING_KEPT): Promise<void> {
         const slot = this.slots.get(deviceId) ?? { feed: null, turn: Promise.resolve(), ended: false };
         this.slots.set(deviceId, slot);
-        const choice = slot.turn.then(() => this.choose(slot, deviceId, appId, source, path));
+        const choice = slot.turn.then(() => this.choose(slot, deviceId, appId, source, path, keep));
         slot.turn = choice.catch(() => undefined);
 
         return choice;
     }
 
-    private async choose(slot: Slot, deviceId: string, appId: string, source: CameraSource, path: string | undefined): Promise<void> {
+    private async choose(slot: Slot, deviceId: string, appId: string, source: CameraSource, path: string | undefined, keep: KeepFiles): Promise<void> {
         requireRunning(slot);
 
         if (source === 'off') {
@@ -117,11 +122,18 @@ export class SimulatorCamera {
             throw new DeviceError('device-helper-unavailable', 'This machine has no camera helper for simulators');
         }
         const command = this.sourceCommand(source, path);
-        // A helper that went away since is started again, and its apps with it.
-        if (slot.feed !== null && !(await this.sendWithin(slot.feed.socket, { action: 'switch', ...command }))) {
-            endFeed(slot);
+        const shown = slot.feed;
+        if (shown !== null) {
+            const switched = await this.sendWithin(shown.socket, { action: 'switch', ...command });
+            if (!switched) {
+                // A helper that went away since is started again, and its apps with it.
+                endFeed(slot);
+            } else if (slot.feed === shown) {
+                shown.letGo();
+                shown.letGo = keep();
+            }
         }
-        const feed = slot.feed ?? (await this.start(slot, deviceId, files.helper, command));
+        const feed = slot.feed ?? (await this.start(slot, deviceId, files.helper, command, keep));
         if (!feed.apps.has(appId)) {
             await this.simctl(['privacy', deviceId, 'grant', 'camera', appId], {});
             await this.relaunch(deviceId, appId, { SIMCTL_CHILD_DYLD_INSERT_LIBRARIES: files.injector, SIMCTL_CHILD_SIMCAM_SHM_NAME: feed.shm });
@@ -161,7 +173,7 @@ export class SimulatorCamera {
         return { source: isVideo(path) ? 'video' : 'image', arg: path };
     }
 
-    private async start(slot: Slot, deviceId: string, helper: string, command: { source: string; arg?: string }): Promise<Feed> {
+    private async start(slot: Slot, deviceId: string, helper: string, command: { source: string; arg?: string }, keep: KeepFiles): Promise<Feed> {
         const key = createHash('sha1').update(`${this.home}\n${deviceId}`).digest('hex');
         // A socket path holds at most 104 bytes and a shared memory name 31, so both stay short and out of the home folder.
         const socket = `/tmp/ruimte-cam-${key.slice(0, 12)}.sock`;
@@ -170,7 +182,7 @@ export class SimulatorCamera {
         // What a helper of an earlier daemon left there would answer for this one, or keep it from listening.
         await rm(socket, { force: true });
         requireRunning(slot);
-        const feed = { process: this.host.spawn(helper, arguments_), socket, shm, apps: new Set<string>() };
+        const feed: Feed = { process: this.host.spawn(helper, arguments_), socket, shm, apps: new Set(), letGo: keep() };
         slot.feed = feed;
         const listening = await this.host.listening(socket);
         requireRunning(slot);
