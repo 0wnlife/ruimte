@@ -16,7 +16,7 @@ test('a cwd reported inside becomes the folder on the machine, encoded as a file
     expect(rewrite.take('\x1b]7;file://box/workspaces/app\x1b\\$ ')).toBe('\x1b]7;file:///home/person/app\x07$ ');
 });
 
-test('a cwd no mount shows, or no file URL, becomes unknown rather than a folder here it is not', () => {
+test('a cwd that has no path here, or no file URL, becomes unknown rather than a folder here it is not', () => {
     const rewrite = rewriter();
 
     expect(rewrite.take('\x1b]7;file://localhost/root\x07')).toBe('\x1b]7;unknown\x07');
