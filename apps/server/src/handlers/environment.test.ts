@@ -17,6 +17,7 @@ function setup(bound: string | null) {
         control: async (_projectId: string, action: string) => {
             reached.push(action);
         },
+        controllingStatus: (projectId: string, environment: string, action: string) => ({ projectId, environment, state: 'stopping', busy: true, action }),
         install: (projectId: string, kind: string) => {
             reached.push(`install ${kind}`);
 

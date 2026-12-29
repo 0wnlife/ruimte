@@ -7,12 +7,16 @@ import type { BackendLaunch, ChatSpawnOptions, SpawnChatProcess } from '@adecore
 import { ANSWER_TIMEOUT_MS, MAX_ENVIRONMENT_DETAIL } from '@ruimte/contracts';
 import { provideInsideFolders, startRefusal } from '../disk/machine-start.ts';
 import { projectKey } from '../disk/place-key.ts';
+import { Dispatcher } from '../dispatcher.ts';
+import { environmentArea } from '../handlers/environment.ts';
+import { askOnce, OWNER } from '../handlers/test-helpers.ts';
 import { EnvironmentBindings } from './bindings.ts';
 import { shareInside, WRITE_HOOKS_SCRIPT } from './boot.ts';
 import { Environments, type EnvironmentsOptions, type TerminalPlace } from './environments.ts';
 import { INSTALL_TIMEOUT_MS } from './installs.ts';
 import type { PlaceLookup } from './placement.ts';
 import type { EnvironmentAgents, EnvironmentProvider, EnvironmentState, EnvironmentStatus } from './provider.ts';
+import { SharedSet } from './shared-set.ts';
 import { CHAT_ID_VARIABLE } from './start-owner.ts';
 
 type ChatProcess = ReturnType<SpawnChatProcess>;
@@ -1202,28 +1206,41 @@ describe('the agent CLIs inside', () => {
         }
     });
 
-    test('says in every state that the accounts are a copy, also after a restart, until the project is bound elsewhere', async () => {
-        const account = await mkdtemp(join(tmpdir(), 'ruimte-account-'));
-        const path = join(folder, 'environments.json');
+    describe('with the accounts as a copy inside', () => {
         const answers = { path: '/usr/bin', found: ' claude' };
-        const showing = (id: string, as?: 'copy') =>
-            provider(state, {
-                id,
-                mounts: (target) =>
-                    Promise.resolve([
-                        { host: target.folder, inside: '/workspaces/app' },
-                        ...target.shares.map((share) => ({ ...share, ...(as === undefined ? {} : { as }) }))
-                    ])
-            });
+        let account: string;
 
-        try {
-            const start = (): void => {
-                environments.dispose();
-                setUp(insideAnswers('', answers), path);
-                withProviders(showing('docker/container', 'copy'), showing('docker/mounted'));
-                environments.useAgents(agents([account]));
-            };
+        beforeEach(async () => {
+            account = await mkdtemp(join(tmpdir(), 'ruimte-account-'));
+        });
 
+        afterEach(async () => {
+            await rm(account, { recursive: true, force: true });
+        });
+
+        /* The daemon after a restart, with one environment that has the accounts as a copy and one that shows them. */
+        function start(copied: () => Promise<void> = () => Promise.resolve()): void {
+            const showing = (id: string, as?: 'copy') =>
+                provider(state, {
+                    id,
+                    actions: ['rebuild', 'remove'],
+                    mounts: async (target) => {
+                        await (as === undefined ? undefined : copied());
+
+                        return [
+                            { host: target.folder, inside: '/workspaces/app' },
+                            ...target.shares.map((share) => ({ ...share, ...(as === undefined ? {} : { as }) }))
+                        ];
+                    }
+                });
+
+            environments.dispose();
+            setUp(insideAnswers('', answers), join(folder, 'environments.json'));
+            withProviders(showing('docker/container', 'copy'), showing('docker/mounted'));
+            environments.useAgents(agents([account]));
+        }
+
+        test('says so in every state, also after a restart, and not of another environment', async () => {
             start();
             expect(await environments.bind('p1', 'docker/container')).toMatchObject({ ready: true, accountsCopied: true });
 
@@ -1234,9 +1251,62 @@ describe('the agent CLIs inside', () => {
 
             state.value = 'running';
             expect((await environments.bind('p1', 'docker/mounted')).accountsCopied).toBeUndefined();
-        } finally {
-            await rm(account, { recursive: true, force: true });
-        }
+        });
+
+        test.each([null, 'docker/mounted'])('still says so of a stopped one after the project was bound to %p and back', async (elsewhere) => {
+            start();
+            await environments.bind('p1', 'docker/container');
+            await environments.bind('p1', elsewhere);
+            state.value = 'stopped';
+            start();
+
+            expect(environments.bindingOf('p1')).toBe(elsewhere);
+            expect((await environments.status('p1')).accountsCopied).toBeUndefined();
+            expect(await environments.bind('p1', 'docker/container')).toMatchObject({ state: 'stopped', accountsCopied: true });
+        });
+
+        test('keeps an answer that lands after a bind elsewhere for the environment that was asked', async () => {
+            const asked = Promise.withResolvers<void>();
+            const shown = Promise.withResolvers<void>();
+
+            start(() => {
+                asked.resolve();
+
+                return shown.promise;
+            });
+            const first = environments.bind('p1', 'docker/container');
+
+            await asked.promise;
+
+            expect(await environments.bind('p1', 'docker/mounted')).toMatchObject({ ready: true });
+            shown.resolve();
+            await first;
+
+            expect((await environments.status('p1')).accountsCopied).toBeUndefined();
+            state.value = 'stopped';
+            expect((await environments.status('p1')).accountsCopied).toBeUndefined();
+            expect(await environments.bind('p1', 'docker/container')).toMatchObject({ state: 'stopped', accountsCopied: true });
+        });
+
+        test('answers a control with the status it announces', async () => {
+            start();
+            await environments.bind('p1', 'docker/container');
+            const announced: EnvironmentStatus[] = [];
+            const dispatcher = new Dispatcher();
+            const shared = new SharedSet({ home: folder, env: {}, platform: 'linux', ruimteHome: join(folder, '.ruimte'), accounts: () => [] });
+
+            environmentArea({ environments, shared, folderOf: () => folder, holdersOf: () => [] }).handlers?.(dispatcher);
+            environments.onChange((status) => announced.push(status));
+            const reply = await askOnce(dispatcher, { id: 'a', access: OWNER }, 'environment.manage', {
+                projectId: 'p1',
+                environment: 'docker/container',
+                action: 'rebuild'
+            });
+
+            expect(announced[0]).toMatchObject({ busy: true, accountsCopied: true });
+            expect(reply).toMatchObject({ ok: true, result: announced[0] });
+            await environments.status('p1');
+        });
     });
 
     test('says when the environment does not show the account folders, so the CLIs inside use their own sign-in', async () => {
