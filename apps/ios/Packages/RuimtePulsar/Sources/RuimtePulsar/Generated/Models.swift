@@ -8547,13 +8547,13 @@ public struct ProjectSummaryLocation: Codable, Sendable, Equatable {
     public let `environment`: String
     public let `instance`: String
     public let `title`: String
-    public let `worktreeRoot`: String?
+    public let `worktreeRoots`: [String]?
 
-    public init(`environment`: String, `instance`: String, `title`: String, `worktreeRoot`: String? = nil) {
+    public init(`environment`: String, `instance`: String, `title`: String, `worktreeRoots`: [String]? = nil) {
         self.`environment` = `environment`
         self.`instance` = `instance`
         self.`title` = `title`
-        self.`worktreeRoot` = `worktreeRoot`
+        self.`worktreeRoots` = `worktreeRoots`
     }
 
     public init(from decoder: Decoder) throws {
@@ -8561,7 +8561,7 @@ public struct ProjectSummaryLocation: Codable, Sendable, Equatable {
         `environment` = try container.decode(String.self, forKey: .`environment`)
         `instance` = try container.decode(String.self, forKey: .`instance`)
         `title` = try container.decode(String.self, forKey: .`title`)
-        `worktreeRoot` = try container.decodeIfPresent(String.self, forKey: .`worktreeRoot`)
+        `worktreeRoots` = try container.decodeIfPresent([String].self, forKey: .`worktreeRoots`)
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -8569,14 +8569,14 @@ public struct ProjectSummaryLocation: Codable, Sendable, Equatable {
         try container.encode(`environment`, forKey: .`environment`)
         try container.encode(`instance`, forKey: .`instance`)
         try container.encode(`title`, forKey: .`title`)
-        try container.encodeIfPresent(`worktreeRoot`, forKey: .`worktreeRoot`)
+        try container.encodeIfPresent(`worktreeRoots`, forKey: .`worktreeRoots`)
     }
 
     private enum CodingKeys: String, CodingKey {
         case `environment` = "environment"
         case `instance` = "instance"
         case `title` = "title"
-        case `worktreeRoot` = "worktreeRoot"
+        case `worktreeRoots` = "worktreeRoots"
     }
 }
 

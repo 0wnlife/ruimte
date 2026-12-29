@@ -1699,8 +1699,8 @@ export const ProjectLocalV1Schema = z.object({
 export const ProjectLocationSchema = EnvironmentPlaceSchema.extend({
     // The instance's title when the project was opened, so a list shows it without asking the provider.
     title: z.string().max(256),
-    // The POSIX folder inside that its worktrees go under, as the machine decided it; absent from an older machine.
-    worktreeRoot: z.string().min(1).optional()
+    // The POSIX folders inside that hold its worktrees, as the machine decided them: its own and, once its instance is ready, that of the repository it is a subfolder of.
+    worktreeRoots: z.array(z.string().min(1)).optional()
 });
 export type ProjectLocation = z.infer<typeof ProjectLocationSchema>;
 

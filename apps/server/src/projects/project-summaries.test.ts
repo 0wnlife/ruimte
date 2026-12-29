@@ -44,9 +44,24 @@ describe('the location of a project inside an environment', () => {
             environment: 'ext/box',
             instance: 'one',
             title: 'Box',
-            worktreeRoot: '/home/node/worktree/app'
+            worktreeRoots: ['/home/node/worktree/app']
         });
         expect(asked).toEqual(['ext/box/one:/workspaces/app']);
+        expect(fs.spawned).toEqual([]);
+    });
+
+    test('names the root of its repository too once the instance is ready, since git makes the worktrees of a subfolder there', async () => {
+        const fs = new FakeProjectFs({
+            key: 'ext/box/one',
+            spawn: () => ({ code: 0, stdout: new TextEncoder().encode('/workspaces/repo\n'), stderr: '' })
+        }).seed({ '/workspaces/repo/web/a.ts': '' });
+        const summaries = new ProjectSummaries('/scratch');
+        summaries.useFiles(source(fs, { now: true }));
+
+        expect((await summaries.summarize({ ...ENTRY, folder: '/workspaces/repo/web' })).location?.worktreeRoots).toEqual([
+            '/workspaces/repo/worktree/web',
+            '/workspaces/worktree/repo'
+        ]);
     });
 });
 

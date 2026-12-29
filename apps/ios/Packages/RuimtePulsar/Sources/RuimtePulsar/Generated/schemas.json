@@ -30894,9 +30894,12 @@
                 "type": "string",
                 "maxLength": 256
               },
-              "worktreeRoot": {
-                "type": "string",
-                "minLength": 1
+              "worktreeRoots": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "minLength": 1
+                }
               }
             },
             "required": [
@@ -67913,9 +67916,12 @@
                   "type": "string",
                   "maxLength": 256
                 },
-                "worktreeRoot": {
-                  "type": "string",
-                  "minLength": 1
+                "worktreeRoots": {
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "minLength": 1
+                  }
                 }
               },
               "required": [
@@ -68465,9 +68471,12 @@
                 "type": "string",
                 "maxLength": 256
               },
-              "worktreeRoot": {
-                "type": "string",
-                "minLength": 1
+              "worktreeRoots": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "minLength": 1
+                }
               }
             },
             "required": [
@@ -69106,9 +69115,12 @@
                 "type": "string",
                 "maxLength": 256
               },
-              "worktreeRoot": {
-                "type": "string",
-                "minLength": 1
+              "worktreeRoots": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "minLength": 1
+                }
               }
             },
             "required": [
@@ -76889,9 +76901,12 @@
                       "type": "string",
                       "maxLength": 256
                     },
-                    "worktreeRoot": {
-                      "type": "string",
-                      "minLength": 1
+                    "worktreeRoots": {
+                      "type": "array",
+                      "items": {
+                        "type": "string",
+                        "minLength": 1
+                      }
                     }
                   },
                   "required": [
@@ -77504,9 +77519,12 @@
                 "type": "string",
                 "maxLength": 256
               },
-              "worktreeRoot": {
-                "type": "string",
-                "minLength": 1
+              "worktreeRoots": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "minLength": 1
+                }
               }
             },
             "required": [
@@ -85888,9 +85906,12 @@
                 "type": "string",
                 "maxLength": 256
               },
-              "worktreeRoot": {
-                "type": "string",
-                "minLength": 1
+              "worktreeRoots": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "minLength": 1
+                }
               }
             },
             "required": [
@@ -86845,9 +86866,12 @@
                 "type": "string",
                 "maxLength": 256
               },
-              "worktreeRoot": {
-                "type": "string",
-                "minLength": 1
+              "worktreeRoots": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "minLength": 1
+                }
               }
             },
             "required": [
@@ -88922,9 +88946,12 @@
                       "type": "string",
                       "maxLength": 256
                     },
-                    "worktreeRoot": {
-                      "type": "string",
-                      "minLength": 1
+                    "worktreeRoots": {
+                      "type": "array",
+                      "items": {
+                        "type": "string",
+                        "minLength": 1
+                      }
                     }
                   },
                   "required": [
@@ -124515,9 +124542,12 @@
                 "type": "string",
                 "maxLength": 256
               },
-              "worktreeRoot": {
-                "type": "string",
-                "minLength": 1
+              "worktreeRoots": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "minLength": 1
+                }
               }
             },
             "required": [
