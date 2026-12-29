@@ -144,7 +144,7 @@ export function fsErrorOf(error: unknown): ProjectFsError {
     }
 }
 
-function kindOf(stats: { isFile(): boolean; isDirectory(): boolean; isSymbolicLink(): boolean }): FsKind {
+export function kindOfStats(stats: { isFile(): boolean; isDirectory(): boolean; isSymbolicLink(): boolean }): FsKind {
     if (stats.isFile()) {
         return 'file';
     }
@@ -156,7 +156,7 @@ function kindOf(stats: { isFile(): boolean; isDirectory(): boolean; isSymbolicLi
 }
 
 function statOf(stats: Awaited<ReturnType<typeof lstat>>): FsStat {
-    return { kind: kindOf(stats), size: Number(stats.size), mtimeMs: Math.floor(Number(stats.mtimeMs)), mode: Number(stats.mode) & 0o7777 };
+    return { kind: kindOfStats(stats), size: Number(stats.size), mtimeMs: Math.floor(Number(stats.mtimeMs)), mode: Number(stats.mode) & 0o7777 };
 }
 
 async function guarded<T>(run: () => Promise<T>): Promise<T> {
