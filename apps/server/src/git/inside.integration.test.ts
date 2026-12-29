@@ -1,5 +1,5 @@
 import { afterAll, describe, expect, test } from 'bun:test';
-import { chmod, mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { spawnChatProcess } from '@adecore/agents/chat';
@@ -13,6 +13,7 @@ import { folderKey } from './checkpoints.ts';
 import { abortOperation } from './conflict.ts';
 import { diffCheckout } from './diff.ts';
 import { gitExecutorOn, onGit, type GitExecutor } from './executor.ts';
+import { expectProcessTerminated, installHangingHook, killFromPidFile } from './process-test-helpers.ts';
 import { runGit, streamGit } from './run.ts';
 import { readStatusAt } from './status.ts';
 import { gitIn, initRepo, NO_WORKTREE_AGENTS } from './test-repo.ts';
@@ -175,22 +176,27 @@ for (const name of places) {
         });
 
         test('ends a hook that hangs when a person cancels, with everything it started', async () => {
-            const hook = join(repo, '.git', 'hooks', 'pre-commit');
-            await writeFile(hook, '#!/bin/sh\necho waiting >&2\nsleep 600\n');
-            await chmod(hook, 0o755);
+            // It waits by itself: a bash, which is the sh of macOS, that starts a program right as the TERM comes can lose it for that program.
+            const pidFile = join(folder, 'hook.pid');
+            await installHangingHook(repo, pidFile, 'waiting');
             let cancel = (): void => undefined;
 
-            const { code } = await inside(() =>
-                streamGit(['commit', '--allow-empty', '--message', 'never'], repo, {
-                    onSpawn: (kill) => {
-                        cancel = kill;
-                    },
-                    onLine: () => cancel()
-                })
-            );
+            try {
+                const { code } = await inside(() =>
+                    streamGit(['commit', '--allow-empty', '--message', 'never'], repo, {
+                        onSpawn: (kill) => {
+                            cancel = kill;
+                        },
+                        onLine: () => cancel()
+                    })
+                );
 
-            expect(code).not.toBe(0);
-            expect((await gitIn(repo, ['log', '-1', '--format=%s'])).trim()).not.toBe('never');
+                expect(code).not.toBe(0);
+                await expectProcessTerminated(Number(await readFile(pidFile, 'utf8')), 'SIGTERM');
+                expect((await gitIn(repo, ['log', '-1', '--format=%s'])).trim()).not.toBe('never');
+            } finally {
+                await killFromPidFile(pidFile);
+            }
         });
     });
 }

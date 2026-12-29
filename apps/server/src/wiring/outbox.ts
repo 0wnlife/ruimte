@@ -141,6 +141,8 @@ interface OutboxWiringDeps {
     observers: Pick<WiringObservers, 'dropped' | 'failed' | 'log'>;
     /* Refuses a directory an agent node may not start in, the same check the managers make. */
     checkCwd(nodeId: string, cwd: string): Promise<void>;
+    /* The environment a project belongs to, null for the machine (`Environments.environmentOf`). */
+    environmentOf(projectId: string): string | null;
     /* The machine's switch for taking a limited chat up again on a clock. */
     resumeAtReset(): boolean;
     /*
@@ -304,7 +306,15 @@ export function wireOutbox(deps: OutboxWiringDeps): OutboxWiring {
             hasSession: (sessionId) => sessions.get(sessionId) !== undefined,
             createSession: (options) => sessions.create(options),
             killSession: (sessionId) => sessions.kill(sessionId),
-            checkCwd: deps.checkCwd
+            checkCwd: deps.checkCwd,
+            checkPlace: ({ projectId, target, payload }) => {
+                const opener = projects.hiddenAgents.get(target)?.openedBy;
+
+                // Only a routine starts by itself on a yes a person gave earlier; every other agent runs where its project does.
+                if (opener !== undefined && openerOf(opener).kind === 'routine' && (payload.environment ?? null) !== deps.environmentOf(projectId)) {
+                    throw new Error('This project runs somewhere else than where this routine was approved, so its agent did not start');
+                }
+            }
         })
     );
     worker.handle('resume-run', resumeRunHandler(chats));

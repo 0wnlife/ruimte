@@ -1,12 +1,12 @@
 import { CodedError } from '@adecore/agents';
 import { MAX_ENVIRONMENT_DETAIL, MAX_WORKTREES_INSIDE, shownPath } from '@ruimte/contracts';
 import { readInsideOnly } from '../disk/inside-path.ts';
+import type { StandingInside, Standings } from '../disk/standing-inside.ts';
 import { errorText } from '../error-text.ts';
 import { withinLimit } from '../timers.ts';
 import type { RememberedWorktrees } from './bindings.ts';
 import type { Placement } from './placement.ts';
 import type { EnvironmentStatus } from './provider.ts';
-import type { StandingInside } from './worktree-roots.ts';
 
 /* A worktree that exists only inside, with what of its work nothing outside holds. */
 export interface WorktreeWithWork {
@@ -33,6 +33,8 @@ export interface InsideWork {
     nameOf(projectId: string): Promise<string | null>;
     /* Has git look in the environment of the project, also at these repositories, and throws when it cannot say. */
     worktreesInside(projectId: string, repositories: readonly string[]): Promise<WorkInside>;
+    /* Has git in the environment of the project forget those of these worktrees of a repository that are gone there. */
+    forgetGone(projectId: string, repository: string, paths: readonly string[]): Promise<void>;
     /* Whether an agent of the project is in a turn, one that waits for the person included. */
     hasAgentInTurn(projectId: string): boolean;
 }
@@ -52,7 +54,7 @@ export interface DiscardHost {
     execOf(projectId: string): Promise<readonly string[]>;
     remembered(): readonly RememberedWorktrees[];
     /* Whether each of these paths inside holds a checkout in the container. */
-    standingIn(placement: Placement, paths: readonly string[]): Promise<ReadonlyMap<string, StandingInside>>;
+    standingIn(placement: Placement, paths: readonly string[]): Promise<Standings>;
 }
 
 /* A project with the environment it was bound to when it was looked at. */

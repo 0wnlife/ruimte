@@ -3,8 +3,19 @@ import { lstat, mkdir, readdir, readFile, realpath, rename, rm, symlink, writeFi
 import { join } from 'node:path';
 import { provideInsideFolders } from '../disk/machine-start.ts';
 import { tempHomes } from '../temp-home-test-helpers.ts';
-import { makeOwnFolder, ownNamesIn, readOwnText, refuseLinkOut, removeOwnFile, removeOwnFolder, renameOwnFile, writeOwnFile } from './own-files.ts';
+import {
+    makeOwnFolder,
+    ownNamesIn,
+    readOwnText,
+    readOwnTextNow,
+    refuseLinkOut,
+    removeOwnFile,
+    removeOwnFolder,
+    renameOwnFile,
+    writeOwnFile
+} from './own-files.ts';
 import { readJsonDocument, writeJsonDocument } from './project-files.ts';
+import { PROJECT_WRITE_IO } from './project-write.ts';
 
 const newHome = tempHomes('ruimte-own-files-');
 
@@ -114,6 +125,30 @@ describe('the files of Ruimte in a project that runs inside an environment', () 
         expect(await readFile(join(elsewhere, 'private', 'project.json'), 'utf8')).toBe('theirs');
     });
 
+    test('a read that cannot wait goes by the same rule, and has nothing where the others refuse', async () => {
+        expect(readOwnTextNow(join(own, 'project.json'))).toBe('ours');
+        expect(readOwnTextNow(join(own, 'private', 'databases.json'))).toBeNull();
+        expect(readOwnTextNow(join(own, 'private'))).toBeNull();
+        await writeFile(join(own, 'large.json'), 'x'.repeat(4 * 1024 * 1024 + 1));
+        expect(readOwnTextNow(join(own, 'large.json'))).toBeNull();
+
+        await linkedAway(join(own, 'databases.json'), join(elsewhere, 'project.json'));
+        expect(readOwnTextNow(join(own, 'databases.json'))).toBeNull();
+        await rename(own, join(folder, 'kept'));
+        await symlink('kept', own);
+        expect(readOwnTextNow(join(own, 'project.json'))).toBe('ours');
+        await linkedAway(own, elsewhere);
+        expect(readOwnTextNow(join(own, 'project.json'))).toBeNull();
+    });
+
+    test('a removal that has to last opens no folder by its name', async () => {
+        await rm(join(own, 'private'), { recursive: true });
+        await expect(PROJECT_WRITE_IO.remove(join(own, 'private', 'pending-save.json'))).resolves.toBeUndefined();
+
+        await PROJECT_WRITE_IO.remove(join(own, 'project.json'));
+        expect(await readdir(own)).toEqual([]);
+    });
+
     test('is refused as well while nobody can tell which projects run inside', async () => {
         inside = null;
         await linkedAway(own, elsewhere);
@@ -127,6 +162,7 @@ test('a project that runs on the machine keeps its files where a person linked t
     await linkedAway(own, elsewhere);
 
     expect(await readOwnText(join(own, 'project.json'))).toBe('theirs');
+    expect(readOwnTextNow(join(own, 'project.json'))).toBe('theirs');
     await writeOwnFile(join(own, 'project.json'), 'new');
     expect(await readFile(join(elsewhere, 'project.json'), 'utf8')).toBe('new');
 });

@@ -17,6 +17,8 @@ let starts: Started[];
 let prompts: string[];
 let reached: string[];
 let refusal: string | null;
+// The environment the project belongs to now.
+let environment: string | null;
 let holders: Map<string, string[]>;
 let transcripts: string[];
 // What each stop inside waits for; a test ends one when the process there is gone.
@@ -27,6 +29,7 @@ function environments(): TerminalEnvironments {
     const mounts = () => [{ host: harness.home, inside: '/app' }];
 
     return {
+        environmentOfOwner: (owner) => (owner.kind === 'project' ? environment : null),
         ownerOf: (nodeId, named) => ownerOfNode(holders.get(nodeId) ?? [], named, () => true),
         placeTerminal: (start) => {
             starts.push(start);
@@ -81,6 +84,7 @@ beforeEach(async () => {
     reached = [];
     stops = [];
     refusal = null;
+    environment = 'docker/container';
     transcripts = [];
     holders = new Map();
     harness = await makeHarness({
@@ -166,9 +170,17 @@ test('a start says whose it is: the project that holds the node, else the one th
 test('what a person approved for a launch goes apart from what the machine has', async () => {
     const launches = managerSessions(harness.manager, () => Promise.resolve(null));
 
-    await launches.create({ sessionId: 'launch-1', projectId: 'p1', cwd: harness.home, exec: 'bun dev', env: { API_PREFIX: '/api' } });
+    await launches.create({
+        sessionId: 'launch-1',
+        projectId: 'p1',
+        cwd: harness.home,
+        exec: 'bun dev',
+        env: { API_PREFIX: '/api' },
+        environment: 'docker/container'
+    });
 
     expect(starts[0]).toMatchObject({
+        onlyIn: 'docker/container',
         owner: { projectId: 'p1' },
         run: { kind: 'shell-command', command: 'bun dev' },
         variables: { approved: { API_PREFIX: '/api' } }
@@ -185,7 +197,8 @@ test('a launch keeps the program that leads inside on the variables of the machi
         projectId: 'p1',
         cwd: harness.home,
         exec: 'bun dev',
-        env: { PATH: '/app/bin', DOCKER_HOST: 'tcp://elsewhere' }
+        env: { PATH: '/app/bin', DOCKER_HOST: 'tcp://elsewhere' },
+        environment: 'docker/container'
     });
 
     const { env } = harness.adapter.forSession('launch-1').options;

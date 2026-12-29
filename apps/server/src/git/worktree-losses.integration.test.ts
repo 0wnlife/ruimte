@@ -69,6 +69,26 @@ describe('what a worktree takes along', () => {
         expect(await losses()).toMatchObject([{ path: fix, operation: 'merge' }]);
     });
 
+    test.each([
+        ['closed', 'git does not reach the worktree'],
+        ['unanswered', 'it did not say whether the worktree'],
+        ['environment', null]
+    ] as const)('cannot be told of a locked one that is hidden (%s), unless another environment has it', async (known, reason) => {
+        const { main, entries } = await worktrees.located(repo);
+        const hidden = entries.map((entry) => ({ ...entry, lock: 'other' as const, standing: { kind: 'hidden' as const, known, where: 'elsewhere' } }));
+        const looking = worktreeLosses(
+            { sets: worktrees.sets, operationIn: (path) => worktrees.operationIn(path), located: async () => ({ main, entries: hidden }) },
+            repo,
+            () => true
+        );
+
+        if (reason === null) {
+            expect(await looking).toEqual({ looked: [], withWork: [] });
+        } else {
+            await expect(looking).rejects.toThrow(reason);
+        }
+    });
+
     test('names what it looked at, and is nothing of a worktree that is gone already', async () => {
         expect((await worktreeLosses(worktrees, repo, (path) => path === fix)).looked).toEqual([fix]);
         await rm(fix, { recursive: true });

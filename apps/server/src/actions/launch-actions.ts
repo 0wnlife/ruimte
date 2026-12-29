@@ -240,13 +240,15 @@ function launchFrom(before: LaunchConfig, overlay: LaunchConfigOverlay | undefin
 /* Why the store left a launch waiting after a save in Full access. */
 const STORE_HELD = {
     outside: 'it waited on a person before your save (a pull, a hand edit or an import changed it), and your save did not decide what it runs',
-    group: 'a group is approved only once every launch it starts is'
+    group: 'a group is approved only once every launch it starts is',
+    elsewhere: 'the project runs somewhere else than you do since you were started, and your save approves nothing there'
 } as const;
 
 async function save(context: ServerActionContext, actor: ActionActor, launch: LaunchConfig, shared: boolean, expected: LaunchConfigEntry | null) {
     const host = launchHostOf(context);
     const because = await saveHeldBecause(context, actor);
-    const saved = await host.save(context.place.projectId, launch, shared, { approve: because === null, expected });
+    const caller = actor.kind === 'agent' ? actor.id : null;
+    const saved = await host.save(context.place.projectId, launch, shared, { approve: because === null, caller, expected });
     const reason = saved.held === null ? (because ?? STORE_HELD.outside) : STORE_HELD[saved.held];
     const heldBecause = saved.approval === 'held' ? reason : null;
 

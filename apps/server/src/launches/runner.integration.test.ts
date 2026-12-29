@@ -38,7 +38,12 @@ beforeEach(async () => {
     const approvals = new CommandApprovals(join(root, 'home'));
     await approvals.load();
     store = new LaunchStore({
-        projects: { folderOf: () => root, worktreePaths: () => Promise.resolve([]), describedIn: () => Promise.resolve(DESCRIBED_ON_MACHINE) },
+        projects: {
+            folderOf: () => root,
+            worktreePaths: () => Promise.resolve([]),
+            environmentOf: () => null,
+            describedIn: () => Promise.resolve(DESCRIBED_ON_MACHINE)
+        },
         approvals,
         afterSettle: choicesIn(),
         beforeStart: choicesIn()
@@ -88,7 +93,12 @@ test('what a project describes is not answered from this machine while its envir
     const fs = new FakeProjectFs();
     fs.refuse(root, 'ended');
     const away = new LaunchStore({
-        projects: { folderOf: () => root, worktreePaths: () => Promise.resolve([]), describedIn: () => Promise.resolve({ fs, spell: (path) => path }) },
+        projects: {
+            folderOf: () => root,
+            worktreePaths: () => Promise.resolve([]),
+            environmentOf: () => null,
+            describedIn: () => Promise.resolve({ fs, spell: (path) => path })
+        },
         approvals: new CommandApprovals(join(root, 'home')),
         afterSettle: choicesIn(),
         beforeStart: choicesIn()

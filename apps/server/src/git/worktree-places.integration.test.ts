@@ -22,7 +22,7 @@ let stopped: string[];
 
 const INSIDE = '/workspaces/repo.worktrees/fix';
 const FIX = insideOnlyFrom(projectKey('one'), ['workspaces', 'repo.worktrees', 'fix']);
-const box: RememberedElsewhere = async (_repository, inside) => (inside === INSIDE ? { path: FIX, title: 'Dev container' } : null);
+const box: RememberedElsewhere = async (_repository, inside) => (inside === INSIDE ? { path: FIX, title: 'Dev container', isRemembered: true } : null);
 const nowhere: RememberedElsewhere = async () => null;
 
 function worktreesWith(remembered: RememberedElsewhere): Worktrees {
@@ -31,9 +31,7 @@ function worktreesWith(remembered: RememberedElsewhere): Worktrees {
 
     worktrees.provideInside({
         rootsOf: () => [],
-        listed: async () => [],
-        gone: async () => [],
-        taken: async () => false,
+        listed: async () => new Map(),
         remembered,
         sharesEnvironment: () => false,
         writesTo: () => true
@@ -168,6 +166,18 @@ describe('a worktree that exists only in the environment a project ran in', () =
     });
 });
 
+test('a folder that lost its `.git` refuses its removal before an agent in it is stopped', async () => {
+    const worktrees = worktreesWith(nowhere);
+    const { path } = (await worktrees.add(repo, 'side')).worktree;
+
+    await rm(join(path, '.git'));
+    await expect(worktrees.remove(repo, path, { force: true, stopAgent: true })).rejects.toMatchObject({
+        code: 'worktree-refused',
+        message: expect.stringContaining(path)
+    });
+    expect(stopped).toEqual([]);
+});
+
 test('a worktree made in the environment in a folder of the machine is hidden where it stands here, and only the very same one', async () => {
     const path = join(repo, '.worktrees', 'side');
 
@@ -191,7 +201,7 @@ test('a worktree made in the environment in a folder of the machine is hidden wh
 
 test('git may list any number it does not find: only so many are looked for, those of the register first, and the rest are hidden', async () => {
     const asked: string[] = [];
-    const entry = (path: string): Listed => ({ path, printed: path, branch: null, head: null, lock: null, prunable: true });
+    const entry = (path: string): Listed => ({ path, printed: path, branch: null, head: null, lock: null, prunable: true, unanswered: false });
     const made = Array.from({ length: 2000 }, (_, index) => entry(`/made/up/${index}`));
     const deep = entry(`/${Array.from({ length: 40 }, (_, index) => `d${index}`).join('/')}`);
     const own = entry('/workspaces/repo.worktrees/own');

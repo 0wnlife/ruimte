@@ -1,4 +1,3 @@
-import { readFileSync } from 'node:fs';
 import { isAbsolute, join, resolve } from 'node:path';
 import { CodedError, SYSTEM_WATCH, type DirectoryWatcher, type Settled, type WatchSeams } from '@adecore/agents';
 import { Serializer } from '@adecore/utils/async';
@@ -21,6 +20,7 @@ import {
     type DatabasesSharedFile
 } from '@ruimte/contracts';
 import { ClientSinks } from '../client-sinks.ts';
+import { readOwnTextNow } from '../projects/own-files.ts';
 import { PairedWriteRaced, PairedWriteStuck, recoverPaired, writePaired, type PairedFile } from '../projects/paired-write.ts';
 import {
     PROJECT_FILE,
@@ -359,11 +359,9 @@ export function hasDatabaseConnections(folder: string): boolean {
 }
 
 function holdsConnections(path: string, schema: typeof DatabasesSharedFileSchema | typeof DatabasesPrivateFileSchema): boolean {
-    let text: string;
+    const text = readOwnTextNow(path);
 
-    try {
-        text = readFileSync(path, 'utf8');
-    } catch {
+    if (text === null) {
         return false;
     }
 

@@ -30,19 +30,19 @@ export function agentBounds(deps: AgentBoundsDeps): AgentBounds {
     return {
         // A node no project places yet has no folder to approve against, so its command waits for the save that adds it.
         commands: {
-            approved: (nodeId, command, cwd) => {
+            approved: (nodeId, command, cwd, environment) => {
                 const folder = deps.folderOf(nodeId);
 
-                return folder !== null && deps.commandApprovals.admit(folder, nodeId, command, cwd);
+                return folder !== null && deps.commandApprovals.admit({ folder, environment }, nodeId, command, cwd);
             },
-            approve: async (nodeId, command, cwd) => {
+            approve: async (nodeId, command, cwd, environment) => {
                 const folder = deps.folderOf(nodeId);
 
                 if (folder === null) {
                     throw new SessionError('session-not-found', `No project this machine knows places ${nodeId}`);
                 }
 
-                await deps.commandApprovals.approve(folder, nodeId, command, cwd);
+                await deps.commandApprovals.approve({ folder, environment }, nodeId, command, cwd);
             }
         },
         // A chat an extension opened before its ceiling was lifted still has supervised written down, which no longer holds.

@@ -10,6 +10,7 @@ import {
     foundClisOf,
     hooksInput,
     integrationArgs,
+    loginCommandArgs,
     PREPARE_SCRIPT,
     preparedOf,
     stdinLine,
@@ -220,3 +221,21 @@ test.skipIf(process.platform === 'win32' || process.getuid?.() === 0)('a worktre
         await chmod(closed, 0o700);
     }
 });
+
+test.skipIf(process.platform === 'win32')(
+    'a command without a terminal runs in the login shell of the user inside, or in sh when that is not there',
+    async () => {
+        const bin = await mkdtemp(join(folder, 'login-'));
+        const own = join(bin, 'own-shell');
+        const command = `printf '%s' "$1" 'two words'`;
+        await writeFile(own, '#!/bin/sh\nprintf "own|%s|%s" "$1" "$2"\n', { mode: 0o755 });
+        const ran = async (shell: string, given: string): Promise<string> => {
+            const env = { PATH: process.env.PATH ?? '/usr/bin:/bin', HOME: folder, SHELL: shell };
+
+            return await new Response(Bun.spawn(loginCommandArgs(given), { stdout: 'pipe', env }).stdout).text();
+        };
+
+        expect(await ran(own, command)).toBe(`own|-lc|${command}`);
+        expect(await ran('/bin/sh', 'printf "%s" "$SHELL"')).toBe('/bin/sh');
+    }
+);

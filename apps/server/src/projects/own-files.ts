@@ -1,4 +1,5 @@
-import { lstat, mkdir, readdir, readFile, readlink, rename, rm } from 'node:fs/promises';
+import { openSync, realpathSync } from 'node:fs';
+import { lstat, mkdir, open, readdir, readFile, readlink, rename, rm } from 'node:fs/promises';
 import { basename, dirname, join, relative, sep } from 'node:path';
 import { isNotFound } from '@adecore/utils/errors';
 import { writeAtomic, type WriteAtomicOptions } from '@adecore/utils/fs';
@@ -7,7 +8,7 @@ import { PROJECT_DIR } from '@ruimte/contracts';
 import { retryingRename } from '../disk/busy-retry.ts';
 import { mayBeWrittenInside } from '../disk/machine-start.ts';
 import { realOrNull } from '../disk/real-path.ts';
-import { heldFiles, isLinkInTheWay } from './held-files.ts';
+import { heldFiles, isLinkInTheWay, readHeldNow, readRegularFile } from './held-files.ts';
 import { ProjectError } from './project-error.ts';
 
 /*
@@ -118,6 +119,33 @@ export async function readOwnText(path: string): Promise<string | null> {
     return (await readOwnBytes(path))?.toString('utf8') ?? null;
 }
 
+// Far past any settings file, and little enough to read while everything else waits.
+const MAX_NOW_BYTES = 4 * 1024 * 1024;
+
+/*
+ * `readOwnText` for a caller that cannot wait, with the same rule for links; null also for a file that is not to be read. The
+ * daemon stands still until this answers, so it takes no fifo, no device and nothing over `MAX_NOW_BYTES`.
+ */
+export function readOwnTextNow(path: string): string | null {
+    const names = path.split(sep);
+    const at = names.lastIndexOf(PROJECT_DIR);
+
+    try {
+        const root = realpathSync(names.slice(0, at).join(sep) || sep);
+
+        if (at < 1 || !mayBeWrittenInside(join(root, PROJECT_DIR))) {
+            return readRegularFile(path, (flags) => openSync(path, flags), MAX_NOW_BYTES)?.toString('utf8') ?? null;
+        }
+
+        const real = realpathSync(path);
+
+        // Opened from the root down without following a link, so one put there since is none that is followed.
+        return isWithin(root, real) ? (readHeldNow(root, real, MAX_NOW_BYTES)?.toString('utf8') ?? null) : null;
+    } catch {
+        return null;
+    }
+}
+
 /* Puts a whole file in place, and makes the folders it needs. */
 export async function writeOwnFile(path: string, content: string | Uint8Array, mode?: number, options?: WriteAtomicOptions): Promise<void> {
     // A link at the end counts too: the write would replace it, and with it a file the person keeps elsewhere.
@@ -152,14 +180,36 @@ export async function ownNamesIn(path: string): Promise<string[]> {
     }
 }
 
-/* Takes a file away; one that is not there is fine, and a link goes as the link it is. */
-export async function removeOwnFile(path: string): Promise<void> {
+/*
+ * Takes a file away; one that is not there is fine, and a link goes as the link it is. With `durable` it stays gone after a
+ * crash, which it does either way where folders are held open.
+ */
+export async function removeOwnFile(path: string, { durable = false } = {}): Promise<void> {
     const place = await guardedPlaceOf(path, 'kept');
 
     if (place === null) {
         await rm(path, { force: true });
+
+        if (durable) {
+            await syncFolder(dirname(path));
+        }
     } else if (place.isThere) {
         await heldAt(place, (files, real) => files.remove(real));
+    }
+}
+
+/* A folder cannot be synced on Windows. */
+async function syncFolder(path: string): Promise<void> {
+    if (process.platform === 'win32') {
+        return;
+    }
+
+    const folder = await open(path, 'r');
+
+    try {
+        await folder.sync();
+    } finally {
+        await folder.close();
     }
 }
 

@@ -1,6 +1,7 @@
 import { spawn } from 'node:child_process';
 import { refuseStartInside } from '../disk/machine-start.ts';
 import type { FsLookup, ProjectFs } from '../disk/project-fs.ts';
+import { loginCommandArgs } from '../environments/boot.ts';
 import { RoutineError } from './routine-store.ts';
 import type { CommandResult } from './routines.ts';
 
@@ -77,7 +78,7 @@ async function runCommandInside(fs: ProjectFs, cwd: string, command: string, cap
     const kept = keptOutput(capBytes);
     // One byte past the cap, so the cut is told; the rest is dropped inside and never sent.
     const limit = { maxBytes: capBytes + 1, past: 'discard' as const };
-    const { code } = await fs.run(['sh', '-lc', command], { cwd, timeoutMs: null, stdout: limit, stderr: limit, onOutput: kept.take });
+    const { code } = await fs.run(loginCommandArgs(command), { cwd, timeoutMs: null, stdout: limit, stderr: limit, onOutput: kept.take });
 
     return { exitCode: code, output: kept.output() };
 }

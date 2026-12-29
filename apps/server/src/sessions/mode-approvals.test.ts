@@ -145,7 +145,7 @@ describe('a mode an agent writes into the private project file', () => {
         const store = new ProjectStore(
             join(root, 'home'),
             projectLinks({
-                personSaved: async (saved, before, after) => {
+                personSaved: async ({ folder: saved }, before, after) => {
                     for (const { nodeId, mode } of modesSet(before, after)) {
                         await approvals.approve(saved, nodeId, mode);
                     }

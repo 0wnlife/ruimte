@@ -552,6 +552,7 @@ describe('the launches an agent reaches', () => {
         env: {},
         url: null,
         port: null,
+        environment: null,
         approved: true,
         ...overrides
     });
@@ -584,7 +585,8 @@ describe('the launches an agent reaches', () => {
                 }
             },
             async () => null,
-            { ownerOf: () => undefined, takeUnheard: () => null }
+            { ownerOf: () => undefined, takeUnheard: () => null },
+            () => null
         );
 
         await reached.start('p1', 'dev', false, null);
@@ -596,6 +598,44 @@ describe('the launches an agent reaches', () => {
             { actor: 'agent', chatId: 'chat-1', place: null }
         ]);
         expect(stops).toEqual([['p1', 'dev', {}]]);
+    });
+
+    test('save as the agent that asks, from where it was started, and without a node approve nothing', async () => {
+        const saves: unknown[] = [];
+        const reached = agentLaunches(
+            {
+                resolveAll: async () => [],
+                read: unused,
+                saveByAgent: async (_projectId, _launch, _shared, options) => {
+                    saves.push(options);
+
+                    return { rev: 1, approval: 'held', held: null, worktrees: false };
+                }
+            },
+            {
+                list: () => [],
+                inPlace: async (launch) => launch,
+                portOf: async () => null,
+                sessionOf: () => null,
+                ranIn: () => null,
+                start: unused,
+                restart: unused,
+                stop: unused
+            },
+            async () => null,
+            { ownerOf: () => undefined, takeUnheard: () => null },
+            (nodeId) => (nodeId === 'chat-1' ? 'docker/container' : null)
+        );
+        const { launch } = resolved('dev');
+        await reached.save('p1', launch, false, { approve: true, expected: null, caller: 'chat-1' });
+        await reached.save('p1', launch, false, { approve: true, expected: null, caller: 'chat-2' });
+        await reached.save('p1', launch, false, { approve: true, expected: null, caller: null });
+
+        expect(saves).toEqual([
+            { approve: true, expected: null, ranIn: 'docker/container' },
+            { approve: true, expected: null, ranIn: null },
+            { approve: false, expected: null }
+        ]);
     });
 
     test('a group is approved once every launch it starts is, and reads the state of this project only', async () => {
@@ -621,7 +661,8 @@ describe('the launches an agent reaches', () => {
                 stop: async () => 0
             },
             async (sessionId) => `screen of ${sessionId}`,
-            { ownerOf: () => undefined, takeUnheard: () => null }
+            { ownerOf: () => undefined, takeUnheard: () => null },
+            () => null
         );
         const list = await reached.list('p1');
 

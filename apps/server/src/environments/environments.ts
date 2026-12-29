@@ -7,6 +7,8 @@ import { ANSWER_TIMEOUT_MS, MAX_ENVIRONMENT_PATH, MAX_WORKTREES_INSIDE, type Env
 import { bestEffort } from '../best-effort.ts';
 import { readInsideOnly } from '../disk/inside-path.ts';
 import { projectKey } from '../disk/place-key.ts';
+import type { ProjectFs } from '../disk/project-fs.ts';
+import type { Standings } from '../disk/standing-inside.ts';
 import { errorText } from '../error-text.ts';
 import { AgentsInside } from './agents-inside.ts';
 import { EnvironmentBindings, type RememberedWorktrees } from './bindings.ts';
@@ -68,6 +70,14 @@ export type TerminalPlace = { kind: 'machine' } | { kind: 'inside'; terminal: In
 /* What the programs of a project have around them: the network their servers listen on, and inside also their home folder. */
 export type Surroundings = { kind: 'machine'; network: string } | { kind: 'inside'; network: string; home: string } | { kind: 'not-ready'; reason: string };
 
+/* Where the work of a project runs once it can: what a program finds there and how its files are reached. */
+export type ReadyWork =
+    | { kind: 'ready'; surroundings: Exclude<Surroundings, { kind: 'not-ready' }>; fs: ProjectFs }
+    | Extract<Surroundings, { kind: 'not-ready' }>;
+
+// Stands for the environment of a project while the file of bindings will not read. No provider has it, since an id of one holds a slash.
+const UNREADABLE = 'unreadable';
+
 /* A project whose environment is ready, with the way git and the searches reach its folders inside. */
 interface ReadyProject extends Prepared {
     files: BoundFiles;
@@ -99,13 +109,13 @@ export class Environments {
     private readonly installs: EnvironmentInstalls;
     private readonly discards: DiscardCheck;
     private readonly prepared = new Map<string, ReadyProject>();
+    // Which environment an agent was last started in, for those inside one. It keeps running there when its project moves.
+    private readonly agentsIn = new Map<string, string>();
     private readonly refreshing = new Map<string, { generation: number; done: Promise<EnvironmentStatus> }>();
     private readonly generations = new Map<string, number>();
     private readonly runner: InsideRunner;
     // By project and environment: a project bound elsewhere meanwhile has nothing to do with the control of the one before.
     private readonly controlling = new Map<string, EnvironmentAction>();
-    // Git forgets these where it runs next. After a restart a person removes them from the list.
-    private readonly taken: RememberedWorktrees[] = [];
     private readonly listeners = new Set<(status: EnvironmentStatus) => void>();
     // Why a bound project is not ready, for the reason a refused start gives.
     private readonly failures = new Map<string, string>();
@@ -135,9 +145,7 @@ export class Environments {
             writing: () => this.writing(),
             files: (projectId) => this.prepared.get(projectId)?.files,
             notReady: (projectId) => this.places.notReady(projectId),
-            keepWorktrees: (projectId, repository, worktrees, more) => this.keepWorktrees(projectId, repository, worktrees, more),
-            goneInside: (projectId, paths) => this.goneInside(projectId, paths),
-            taken: () => this.taken,
+            listedWorktrees: (projectId, repository, worktrees, more) => this.listedWorktrees(projectId, repository, worktrees, more),
             environmentOf: (projectId) => this.bindings.of(projectId),
             remembered: () => this.bindings.everyWorktreeInside(),
             titleOf: (environment) => this.provider(environment)?.title ?? environment,
@@ -190,7 +198,8 @@ export class Environments {
             {
                 ownerOf: (chatId) => this.ownerOf(chatId),
                 placeNow: (start) => this.placeNow(start),
-                boundTitle: (owner) => this.boundTitle(owner)
+                boundTitle: (owner) => this.boundTitle(owner),
+                started: (chatId, environment) => this.startedIn(chatId, environment)
             },
             this.starts,
             spawn
@@ -245,6 +254,32 @@ export class Environments {
 
     bindingOf(projectId: string): string | null {
         return this.bindings.of(projectId);
+    }
+
+    /*
+     * The environment a project belongs to, by its provider and id, ready or not; null for one that runs on the machine. What
+     * a yes to a command counts for. While nobody can read the bindings it is one of its own, where nothing starts.
+     */
+    environmentOf(projectId: string): string | null {
+        return this.bindings.unreadable === null ? this.bindingOf(projectId) : UNREADABLE;
+    }
+
+    /* The same for whoever owns a start; one of no project has its place decided when it starts. */
+    environmentOfOwner(owner: StartOwner): string | null {
+        return owner.kind === 'project' ? this.environmentOf(owner.projectId) : null;
+    }
+
+    /* The environment the agent of a node was started in, which stays the same when its project moves; null for the machine. */
+    environmentOfAgent(nodeId: string): string | null {
+        return this.agentsIn.get(nodeId) ?? null;
+    }
+
+    private startedIn(nodeId: string, environment: string | null): void {
+        if (environment === null) {
+            this.agentsIn.delete(nodeId);
+        } else {
+            this.agentsIn.set(nodeId, environment);
+        }
     }
 
     /* The environment a project is linked to, ready or not, as a person knows it; null for one that runs on the machine. */
@@ -340,10 +375,10 @@ export class Environments {
     }
 
     /*
-     * `taken` are the projects it is done to, the one that asks included, each with the environment it is in now, since one may be
+     * `together` are the projects it is done to, the one that asks included, each with the environment it is in now, since one may be
      * bound elsewhere by the time it ended. All of them are under the control for as long as it runs.
      */
-    private async run(projectId: string, action: EnvironmentAction, taken: readonly BoundProject[]): Promise<EnvironmentStatus> {
+    private async run(projectId: string, action: EnvironmentAction, together: readonly BoundProject[]): Promise<EnvironmentStatus> {
         const provider = this.boundProvider(projectId);
         const target = this.targetOf(projectId);
 
@@ -353,10 +388,10 @@ export class Environments {
         if ((action === 'rebuild' || action === 'remove') && !provider.actions.includes(action)) {
             throw new Error(`${provider.title} cannot ${action} itself`);
         }
-        if (taken.some((each) => this.controlling.has(controlKey(each.projectId, each.environment)))) {
+        if (together.some((each) => this.controlling.has(controlKey(each.projectId, each.environment)))) {
             throw new Error(`${provider.title} is already starting or stopping`);
         }
-        for (const each of taken) {
+        for (const each of together) {
             this.installs.stop(each.projectId);
             this.invalidate(each.projectId);
             this.controlling.set(controlKey(each.projectId, each.environment), action);
@@ -369,22 +404,16 @@ export class Environments {
         } catch (e) {
             failure = failed(projectId, provider.id, e);
         }
-        for (const each of taken) {
+        for (const each of together) {
             this.controlling.delete(controlKey(each.projectId, each.environment));
         }
-        if (failure === null && (action === 'rebuild' || action === 'remove')) {
-            for (const gone of taken) {
-                this.taken.push(
-                    ...this.bindings.everyWorktreeInside().filter((each) => each.projectId === gone.projectId && each.environment === gone.environment)
-                );
-                this.bindings.lostWorktrees(gone.projectId, gone.environment);
-            }
-            this.saveSeen();
-        }
-        for (const each of taken) {
+        const lost = failure === null && (action === 'rebuild' || action === 'remove') ? together.flatMap((each) => this.bindings.lostWorktrees(each)) : [];
+
+        this.saveSeen();
+        for (const each of together) {
             if (each.projectId !== projectId && this.bindingOf(each.projectId) === each.environment) {
                 this.invalidate(each.projectId);
-                void bestEffort(`Refreshing the environment of ${each.projectId}`, this.refresh(each.projectId));
+                void bestEffort(`Refreshing the environment of ${each.projectId}`, this.refreshWithout(each.projectId, lost));
             }
         }
 
@@ -398,7 +427,20 @@ export class Environments {
             }
         }
 
-        return await this.refresh(projectId);
+        return await this.refreshWithout(projectId, lost);
+    }
+
+    /* Makes it ready again, and has git there forget the worktrees of the project that went with the environment before. */
+    private async refreshWithout(projectId: string, lost: readonly RememberedWorktrees[]): Promise<EnvironmentStatus> {
+        const status = await this.refresh(projectId);
+
+        if (status.ready) {
+            for (const { repository, paths, environment } of lost.filter((each) => each.projectId === projectId && each.environment === status.environment)) {
+                await bestEffort(`Forgetting the worktrees that went with ${environment}`, this.options.insideWork.forgetGone(projectId, repository, paths));
+            }
+        }
+
+        return status;
     }
 
     /*
@@ -478,12 +520,16 @@ export class Environments {
         return this.placeNow(start);
     }
 
-    /* What a program of the project finds around it, after making a bound environment ready that is not known to be. It never starts one. */
-    async surroundingsOf(projectId: string): Promise<Surroundings> {
+    /*
+     * What a program of the project finds around it, after making a bound environment ready that is not known to be. With
+     * `anew` its provider is asked whatever is known, since one that stopped outside Ruimte may still pass for ready. It never
+     * starts one.
+     */
+    async surroundingsOf(projectId: string, { anew = false } = {}): Promise<Surroundings> {
         if (this.bindings.unreadable !== null) {
             return { kind: 'not-ready', reason: this.bindings.unreadable };
         }
-        if (this.bindingOf(projectId) !== null && !this.prepared.has(projectId)) {
+        if (this.bindingOf(projectId) !== null && (anew || !this.prepared.has(projectId))) {
             await this.refresh(projectId);
         }
 
@@ -496,6 +542,29 @@ export class Environments {
         return prepared === undefined
             ? { kind: 'not-ready', reason: this.places.notReady(projectId) }
             : { kind: 'inside', network: prepared.network, home: prepared.home };
+    }
+
+    /*
+     * `surroundingsOf` and the way to the files of the project together, for work that needs both. A launch needs no files, and
+     * asks for its surroundings alone.
+     */
+    async readyWorkOf(projectId: string): Promise<ReadyWork> {
+        for (;;) {
+            const environment = this.environmentOf(projectId);
+            // First, since it makes ready what nobody knows to be, and the files only wait for what is being made ready.
+            const surroundings = await this.surroundingsOf(projectId);
+            const work = surroundings.kind === 'not-ready' ? surroundings : await this.work.of(projectId);
+
+            // A person moved the project in between, so the two may be of different places.
+            if (this.environmentOf(projectId) !== environment) {
+                continue;
+            }
+            if (surroundings.kind === 'not-ready') {
+                return surroundings;
+            }
+
+            return work.kind === 'not-ready' ? work : { kind: 'ready', surroundings, fs: work.fs };
+        }
     }
 
     /* What reaches a process inside that its caller starts itself through the placement's exec prefix, under the pid file this names. */
@@ -526,7 +595,14 @@ export class Environments {
     async placeTerminal(start: PlacedStart & TerminalStart): Promise<TerminalPlace> {
         const placing = async (): Promise<TerminalPlace> => {
             const lookup = await this.place(start);
+            const environment = lookup.kind === 'inside' ? lookup.placement.environment : null;
 
+            if (lookup.kind !== 'blocked' && start.onlyIn !== undefined && start.onlyIn !== environment) {
+                return { kind: 'blocked', reason: 'This project runs somewhere else than where this was approved.' };
+            }
+            if (lookup.kind !== 'blocked') {
+                this.startedIn(start.sessionId, environment);
+            }
             if (lookup.kind !== 'inside') {
                 return lookup;
             }
@@ -801,43 +877,30 @@ export class Environments {
         };
     }
 
-    private async keepWorktrees(projectId: string, repository: string, worktrees: readonly string[], more: boolean): Promise<readonly string[]> {
+    /* Asks the container about the worktrees git listed and those remembered, and remembers what it says. */
+    private async listedWorktrees(projectId: string, repository: string, worktrees: readonly string[], more: boolean): Promise<Standings> {
         const environment = this.bindingOf(projectId);
-
-        if (environment === null) {
-            return [];
-        }
-
-        const { unlisted, fresh } = this.bindings.listedWorktrees(projectId, environment, repository, worktrees, more);
-
-        this.saveSeen();
-
-        const gone = await this.goneInside(projectId, unlisted);
-
-        if (gone.length > 0) {
-            this.bindings.forgetWorktrees(projectId, environment, gone);
-            // Whether these are all is told again, without the ones that are gone.
-            this.bindings.listedWorktrees(projectId, environment, repository, worktrees, more);
-            this.saveSeen();
-        }
-
-        return fresh;
-    }
-
-    /* Which of these paths the container of a project says hold no checkout; none when it does not answer or was replaced meanwhile. */
-    private async goneInside(projectId: string, paths: readonly string[]): Promise<readonly string[]> {
         const placement = this.prepared.get(projectId)?.placement;
 
-        if (placement === undefined || paths.length === 0) {
-            return [];
+        if (environment === null || placement === undefined) {
+            return new Map();
         }
 
+        const paths = [...new Set([...this.bindings.worktreesOf(projectId, environment, repository), ...worktrees])];
         const inside = paths.map((path) => readInsideOnly(path)?.path ?? path);
-        const standing = await standingWorktrees(this.runner, placement, inside).catch(() => null);
+        const answers = paths.length === 0 ? null : await standingWorktrees(this.runner, placement, inside).catch(() => null);
 
-        return standing === null || this.prepared.get(projectId)?.placement !== placement
-            ? []
-            : paths.filter((_, index) => standing.get(inside[index]!) === 'gone');
+        // Of the container before, when it was replaced meanwhile.
+        if (this.prepared.get(projectId)?.placement !== placement) {
+            return new Map();
+        }
+
+        const standing: Standings = answers === null ? new Map() : new Map(paths.map((path, index) => [path, answers.get(inside[index]!) ?? 'unknown']));
+
+        this.bindings.listedWorktrees(projectId, environment, repository, { worktrees, standing, more });
+        this.saveSeen();
+
+        return standing;
     }
 
     /* What was only seen costs no answer when it cannot be written: it counts until a restart, and the next write takes it along. */

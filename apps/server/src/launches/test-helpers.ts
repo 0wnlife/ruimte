@@ -2,6 +2,8 @@ import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { FakeWatch } from '@adecore/agents/testing';
 import type { CommandApprovals } from '../sessions/command-approvals.ts';
+import { SessionError } from '../sessions/manager.ts';
+import { LaunchRunner } from './runner.ts';
 import { DESCRIBED_ON_MACHINE } from './spelling.ts';
 import { LaunchStore, type WorktreeTaskChoices } from './store.ts';
 
@@ -30,6 +32,7 @@ export function launchStoreFor(
         projects: {
             folderOf: (projectId) => (projectId === 'p1' ? folder : null),
             worktreePaths: () => Promise.resolve([]),
+            environmentOf: () => null,
             describedIn: () => Promise.resolve(DESCRIBED_ON_MACHINE)
         },
         approvals,
@@ -37,6 +40,22 @@ export function launchStoreFor(
         beforeStart: choicesIn(),
         seams: fake,
         ...options
+    });
+}
+
+/** A runner whose sessions all fail to start, as they do in an environment that stopped after it was last asked about. */
+export function runnerInStoppedEnvironment(): LaunchRunner {
+    return new LaunchRunner({
+        store: { environmentOf: () => 'docker/container' } as unknown as LaunchStore,
+        sessions: {
+            create: () => Promise.reject(new SessionError('spawn-failed', 'the environment is gone')),
+            interrupt: () => undefined,
+            signal: async () => undefined,
+            remove: async () => undefined,
+            observeExit: () => () => undefined
+        },
+        checkCwd: async () => undefined,
+        placeOf: async (_projectId, anew) => (anew ? { notReady: 'Start it first.' } : { network: 'net:[42]' })
     });
 }
 

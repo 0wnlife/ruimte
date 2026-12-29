@@ -3,6 +3,7 @@ import type { OutboxWorker } from '@adecore/agents/coordination';
 import { NodeActivityStore } from '../activity/node-activity.ts';
 import { DraftStore } from '../chat/draft-store.ts';
 import type { EndpointIdentity } from '../endpoint-id.ts';
+import type { Environments } from '../environments/environments.ts';
 import { errorText } from '../error-text.ts';
 import { BundleStore } from '../git/bundles.ts';
 import { AfterSettleStore } from '../launches/after-settle.ts';
@@ -53,6 +54,7 @@ interface AgentWorkInput {
     projects: ProjectStore;
     remote: RemoteBundle;
     providers: ProvidersBundle;
+    environments: Pick<Environments, 'environmentOf'>;
     seams: Pick<DaemonSeams, 'clock' | 'random' | 'git' | 'remote' | 'peerNotify' | 'observers'>;
     later: {
         push(): PushService;
@@ -71,7 +73,7 @@ function settledNodeOf(raw: string): string | null {
     }
 }
 
-export function wireAgentWork({ home, identity, stores, agents, projects, remote, providers, seams, later }: AgentWorkInput): AgentWorkBundle {
+export function wireAgentWork({ home, identity, stores, agents, projects, remote, providers, environments, seams, later }: AgentWorkInput): AgentWorkBundle {
     const { outbox, lifecycle } = stores;
     const { outboxLink } = agents;
     const { worker } = outboxLink;
@@ -115,6 +117,7 @@ export function wireAgentWork({ home, identity, stores, agents, projects, remote
         now: () => clock.now(),
         observers: seams.observers,
         checkCwd: agents.startCwd,
+        environmentOf: (projectId) => environments.environmentOf(projectId),
         resumeAtReset: () => identity.resumeAtReset,
         isPeerTask: (task) => peerTasks.isPeerTask(task),
         peerParents: (projectId) => projects.peers.canvasIdsOf(projectId),

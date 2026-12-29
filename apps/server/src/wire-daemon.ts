@@ -136,7 +136,10 @@ export async function wireDaemon({ runtime, launcher, seams, shutdown }: WireInp
     );
     const databases = provide('databases', await wireDatabases(home, machine.machineHome, projects.store, later));
     const remote = provide('remote', await wireRemote({ home, identity, machine, outbox: stores.outbox, later }));
-    const work = provide('work', wireAgentWork({ home, identity, stores, agents, projects: projects.store, remote, providers, seams, later }));
+    const work = provide(
+        'work',
+        wireAgentWork({ home, identity, stores, agents, projects: projects.store, remote, providers, environments: environments.environments, seams, later })
+    );
     const launches = provide(
         'launches',
         wireLaunches({ home, stores, agents, work, projects: projects.store, environments: environments.environments, later })

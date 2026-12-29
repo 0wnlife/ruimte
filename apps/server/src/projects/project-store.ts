@@ -254,7 +254,7 @@ interface CurrentDocument {
 type SessionEnder = (kind: 'terminal' | 'chat', nodeId: string, closing?: boolean) => Promise<void>;
 
 /* Told what a person's save changed, with the views as they were before it and as it wrote them. */
-type SaveListener = (folder: string, before: readonly ProjectView[], after: readonly ProjectView[]) => Promise<void>;
+type SaveListener = (project: { projectId: string; folder: string }, before: readonly ProjectView[], after: readonly ProjectView[]) => Promise<void>;
 
 /* The environments projects are bound to. */
 interface ProjectEnvironments {
@@ -887,7 +887,7 @@ export class ProjectStore {
             before,
             document,
             async (daemonSide) => {
-                await this.links.personSaved(state.entry.folder, before, daemonSide.views);
+                await this.links.personSaved(state.entry, before, daemonSide.views);
                 if (identityChanged(state.entry, content)) {
                     state.entry = { ...state.entry, name: content.name, color: content.color, icon: content.icon ?? null };
                     await this.replaceEntry(state.entry);

@@ -2,6 +2,7 @@ import { expect, test } from 'bun:test';
 import { realpathSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { provideInsideFolders } from '../disk/machine-start.ts';
+import { loginCommandArgs } from '../environments/boot.ts';
 import { FakeProjectFs } from '../testing/fake-project-fs.ts';
 import { runCommand, runCommandAt, shellCall } from './command-run.ts';
 
@@ -29,7 +30,9 @@ test('a command of a project in an environment runs in the login shell there, wi
 
     expect(exitCode).toBe(3);
     expect(new TextDecoder().decode(output)).toBe('passed\na warning\n');
-    expect(fs.ran.map(({ argv, options }) => [argv, options.cwd, options.timeoutMs])).toEqual([[['sh', '-lc', COMMAND], '/workspace/api', null]]);
+    expect(fs.ran.map(({ argv, options }) => [argv, options.cwd, options.timeoutMs])).toEqual([[loginCommandArgs(COMMAND), '/workspace/api', null]]);
+    // Not `sh -lc`, which is dash in many images and reads none of the files of the person's own shell.
+    expect(fs.ran[0]!.argv).toEqual(['sh', '-c', expect.stringMatching(/exec "\$ruimte_shell" -lc "\$1"$/), 'ruimte', COMMAND]);
 });
 
 test('what it prints past the cap is cut, and says so', async () => {

@@ -9,8 +9,11 @@ import { projectKey } from '../disk/place-key.ts';
 import type { FsLookup } from '../disk/project-fs.ts';
 import { MountedFs } from '../environments/mounted-fs.ts';
 import { PathMap } from '../environments/path-map.ts';
+import { onGit } from '../git/executor.ts';
+import { gitAt } from '../git/folder-place.ts';
 import { provideFolderPlaces } from '../git/folder-place.ts';
-import { Worktrees } from '../git/worktrees.ts';
+import type { WorktreeRecord } from '../git/worktree-register.ts';
+import { Worktrees, type WorktreesInside } from '../git/worktrees.ts';
 import { FakeProjectFs } from '../testing/fake-project-fs.ts';
 import { answer, scriptedGit } from '../testing/scripted-git.ts';
 import { insideWork } from './inside-work.ts';
@@ -22,6 +25,9 @@ let chats: ChatInfo[];
 let status: ReturnType<typeof answer>;
 let toplevel: ReturnType<typeof answer>;
 let lookup: FsLookup;
+let worktrees: Worktrees;
+let inside: FakeProjectFs;
+let lock: string;
 
 const key = projectKey('one');
 const FIX = insideOnlyFrom(key, ['w', 'app.worktrees', 'fix']);
@@ -38,7 +44,7 @@ function work() {
                 known: async () => [{ projectId: 'one', name: 'App' }]
             }
         }),
-        git: () => ({ addedFolders: { ofFolder: () => [] }, placed: { worktrees: new Worktrees(home, { in: () => [], stop: async () => undefined }) } }),
+        git: () => ({ addedFolders: { ofFolder: () => [] }, placed: { worktrees } }),
         agents: () => ({ chats: { list: () => chats }, sessions: { list: () => [] } }),
         environments: () => ({ environments: { work: { isCopy: () => false, of: async () => lookup } } })
     };
@@ -51,15 +57,16 @@ beforeEach(async () => {
     app = join(home, 'app');
     await mkdir(app);
     chats = [];
+    lock = '';
+    worktrees = new Worktrees(home, { in: () => [], stop: async () => undefined });
     status = answer();
     toplevel = answer('/w/app\n');
-    const inside = new FakeProjectFs({
+    inside = new FakeProjectFs({
         place: { kind: 'environment', id: key, life: 1 },
         spawn: scriptedGit({
             'rev-parse --show-toplevel': () => toplevel,
-            'worktree list --porcelain': answer(
-                'worktree /w/app\nHEAD abc\nbranch refs/heads/main\n\nworktree /w/app.worktrees/fix\nHEAD abc\nbranch refs/heads/fix\n\n'
-            ),
+            'worktree list --porcelain': () =>
+                answer(`worktree /w/app\nHEAD abc\nbranch refs/heads/main\n\nworktree /w/app.worktrees/fix\nHEAD abc\nbranch refs/heads/fix\n${lock}\n`),
             'ls-files --stage -z': answer(),
             status: () => status,
             'rev-list --count abc --not --branches --tags --remotes': answer('0\n'),
@@ -91,6 +98,83 @@ test("the work of a project is what git in its own environment says, also of a r
     await expect(work().worktreesInside('one', [])).rejects.toThrow('bad config line 1');
     lookup = { kind: 'not-ready', reason: 'It is being rebuilt.' };
     await expect(work().worktreesInside('one', [])).rejects.toThrow('being rebuilt');
+});
+
+const ALONE: WorktreesInside = {
+    rootsOf: () => [],
+    listed: async () => new Map(),
+    remembered: async () => null,
+    sharesEnvironment: () => false,
+    writesTo: () => true
+};
+const RECORD = { branch: 'fix', from: { commit: 'abc' }, madeBy: 'client', branchMade: true, madeAt: 1 } satisfies WorktreeRecord;
+
+/* A person's lock on the worktree, in a folder that is closed to the user inside. */
+function hideFix(): void {
+    lock = 'locked on a stick\n';
+    inside.refuse('/w/app.worktrees/fix', 'denied');
+    inside.refuse('/w/app.worktrees/fix/.git', 'denied');
+}
+
+test.each([
+    ['did not answer', false, null, 'did not say whether the worktree /w/app.worktrees/fix is in it'],
+    ['did not answer', false, 'Other box', 'did not say whether the worktree /w/app.worktrees/fix is in it'],
+    ['may not look there', true, null, 'git does not reach the worktree /w/app.worktrees/fix'],
+    ['may not look there', true, 'Other box', null],
+    ['may not look there', true, 'too many', 'git does not reach the worktree /w/app.worktrees/fix']
+])('one a person locked that was never seen before cannot be told when the environment %s (%p, also in: %p)', async (_what, answers, other, reason) => {
+    hideFix();
+    worktrees.provideInside({
+        ...ALONE,
+        listed: async (_project, _repository, paths) => new Map(answers ? paths.map((path) => [path, 'unknown']) : []),
+        remembered: async () =>
+            other === null ? null : { path: insideOnlyFrom(projectKey('two'), ['w', 'app.worktrees', 'fix']), title: other, isRemembered: other !== 'too many' }
+    });
+
+    if (reason === null) {
+        expect(await work().worktreesInside('one', [])).toEqual({ looked: [], withWork: [] });
+    } else {
+        await expect(work().worktreesInside('one', [])).rejects.toThrow(reason);
+    }
+});
+
+test.each([true, false])(
+    'one that is hidden is told by where git has it, also when the register has an older one of its branch (answered: %p)',
+    async (answers) => {
+        hideFix();
+        worktrees.provideInside({ ...ALONE, listed: async (_project, _repository, paths) => new Map(answers ? paths.map((path) => [path, 'unknown']) : []) });
+        await worktrees.registerOf(app).put(join(home, 'worktrees', 'old'), RECORD);
+        await expect(work().worktreesInside('one', [])).rejects.toThrow('/w/app.worktrees/fix');
+    }
+);
+
+test('another environment that has an older worktree of the same branch is no word about this one', async () => {
+    const old = insideOnlyFrom(projectKey('two'), ['w', 'old']);
+
+    hideFix();
+    worktrees.provideInside({
+        ...ALONE,
+        listed: async (_project, _repository, paths) => new Map(paths.map((path) => [path, 'unknown'])),
+        remembered: async (_repository, path) => (path === '/w/old' ? { path: old, title: 'Other box', isRemembered: true } : null)
+    });
+    await worktrees.registerOf(app).put(old, RECORD);
+    await expect(work().worktreesInside('one', [])).rejects.toThrow('git does not reach the worktree /w/app.worktrees/fix');
+});
+
+test('a folder that lost its `.git` is seen by the path git has for it, also when the register has it by that of another project', async () => {
+    const theirs = insideOnlyFrom(projectKey('two'), ['w', 'app.worktrees', 'fix']);
+
+    worktrees.provideInside({
+        ...ALONE,
+        listed: async (_project, _repository, paths) => new Map(paths.map((path) => [path, 'gone'])),
+        sharesEnvironment: () => true
+    });
+    await worktrees.registerOf(app).put(theirs, RECORD);
+    await expect(onGit(gitAt(lookup), () => worktrees.remove(app, FIX, { force: true }))).rejects.toMatchObject({
+        code: 'worktree-refused',
+        message: expect.stringContaining(FIX)
+    });
+    expect((await worktrees.registerOf(app).read()).has(theirs)).toBe(true);
 });
 
 test('an agent in a turn counts for the project that holds it, and an unsaved one for the folder it works in', () => {

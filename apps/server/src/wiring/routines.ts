@@ -156,7 +156,7 @@ interface RoutinesInput {
     projects: ProjectsBundle;
     launches: LaunchesBundle;
     artifacts: ArtifactsBundle;
-    environments: Pick<Environments, 'surroundingsOf' | 'work'>;
+    environments: Pick<Environments, 'environmentOf' | 'readyWorkOf' | 'work'>;
 }
 
 /* Routines on this machine: their files in each project, what ran and the clock the outbox keeps for them. */
@@ -179,6 +179,7 @@ export async function wireRoutines({ home, machineId, stores, agents, projects, 
         runs,
         authors,
         approvals: stores.commandApprovals,
+        environmentOf: (projectId) => environments.environmentOf(projectId),
         projects: async () => (await project.known()).filter((known) => project.index.has(known.projectId)),
         outbox: {
             enqueue: (projectId, target, work, notBefore) => outboxLink.enqueue(projectId, target, work, notBefore),
@@ -186,7 +187,7 @@ export async function wireRoutines({ home, machineId, stores, agents, projects, 
             remove: (id) => stores.outbox.remove(id)
         },
         agents: {
-            start: async ({ projectId, folder, chatId, routine, account, prompt, brief }) => {
+            start: async ({ projectId, folder, chatId, routine, environment, account, prompt, brief }) => {
                 // A hidden agent of the routine: in the project without a canvas, and kept when the routine goes.
                 await project.hiddenAgents.put({
                     projectId,
@@ -204,6 +205,7 @@ export async function wireRoutines({ home, machineId, stores, agents, projects, 
                         runtimeMode: routine.mode,
                         // The mode a person approved is the widest anything the run starts may have.
                         ceiling: routine.mode,
+                        environment,
                         ...(account === undefined ? {} : { account })
                     }
                 });
@@ -231,11 +233,14 @@ export async function wireRoutines({ home, machineId, stores, agents, projects, 
         },
         accountsOf: (projectId) => project.index.accountsOf(projectId),
         commands: {
-            run: async (projectId, cwd, command, capBytes) => {
-                // One a person started by hand is found ready here, as it is for a terminal.
-                await environments.surroundingsOf(projectId);
+            run: async ({ projectId, environment }, cwd, command, capBytes) => {
+                const work = await environments.readyWorkOf(projectId);
 
-                return await runCommandAt(await environments.work.of(projectId), cwd, command, capBytes);
+                if (environments.environmentOf(projectId) !== environment) {
+                    throw new RoutineError('environment-not-ready', 'This project runs somewhere else than where this was approved, so nothing ran');
+                }
+
+                return await runCommandAt(work, cwd, command, capBytes);
             }
         },
         launches: routineLaunches(launches.store, launches.runner, async (sessionId) => (await agents.sessions.get(sessionId)?.plainText()) ?? ''),
@@ -282,6 +287,9 @@ export async function wireRoutines({ home, machineId, stores, agents, projects, 
         if (entry.kind === 'start-agent' || entry.kind === 'resume-run') {
             void routines.startFailed(entry.target, errorText(error)).catch((e: unknown) => console.error('Noting a routine run failed:', errorText(e)));
         }
+    });
+    environments.work.onMove((key) => {
+        void routines.placeMoved(key).catch((e: unknown) => console.error('Scheduling routines after a project moved failed:', errorText(e)));
     });
     store.onOutsideChange = (projectId) => {
         void routines

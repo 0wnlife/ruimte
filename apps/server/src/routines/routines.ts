@@ -29,9 +29,11 @@ import {
     type RuntimeMode
 } from '@ruimte/contracts';
 import { PUBLISHED_INLINE_NOTE } from '../context/context-note.ts';
+import { projectKey, type PlaceKey } from '../disk/place-key.ts';
 import { errorText } from '../error-text.ts';
 import type { OutboxWork, RoutineRunEntry } from '../outbox/outbox.ts';
 import { freshId } from '../projects/ids.ts';
+import { approvalHash, type ApprovalPlace } from '../sessions/command-approvals.ts';
 import type { RoutineAuthorStore, RoutineRunStore } from './routine-runs.ts';
 import { RoutineError, type RoutinesDocument, type RoutineStore, type StoredRoutine } from './routine-store.ts';
 
@@ -53,6 +55,8 @@ export interface AgentRunStart {
     folder: string;
     chatId: string;
     routine: AgentRoutine;
+    /* The environment it was approved in, null for the machine, where alone it may start. */
+    environment: string | null;
     account?: string;
     prompt: string;
     brief: string;
@@ -78,7 +82,9 @@ interface RoutineDeps {
     store: Pick<RoutineStore, 'read' | 'fresh' | 'toRun' | 'put' | 'setLocal' | 'remove'>;
     runs: RoutineRunStore;
     authors: RoutineAuthorStore;
-    approvals: { has(folder: string, key: string, digest: string): boolean; approve(folder: string, key: string, digest: string): Promise<void> };
+    approvals: { has(place: ApprovalPlace, key: string, digest: string): boolean; approve(place: ApprovalPlace, key: string, digest: string): Promise<void> };
+    /* The environment a project belongs to, ready or not, which every approval counts for (`Environments.environmentOf`); null is the machine. */
+    environmentOf(projectId: string): string | null;
     /* Every project in the machine's register, open or not. */
     projects(): Promise<Array<{ projectId: string; name: string; folder: string }>>;
     outbox: {
@@ -98,7 +104,8 @@ interface RoutineDeps {
     };
     /* The accounts the project prefers and turns off, as its private file has them. */
     accountsOf(projectId: string): ProjectAccounts | undefined;
-    commands: { run(projectId: string, cwd: string, command: string, capBytes: number): Promise<CommandResult> };
+    /* Runs a command in the environment it was approved for, and nowhere else. */
+    commands: { run(place: { projectId: string; environment: string | null }, cwd: string, command: string, capBytes: number): Promise<CommandResult> };
     launches: RoutineLaunches;
     output: {
         latest(projectId: string, key: string): { artifactId: string; versionId: string; number: number } | null;
@@ -141,6 +148,13 @@ export function digestOf(routine: Routine): string {
         .update(JSON.stringify([...what, routine.schedule, routine.outputKey]))
         .digest('hex')
         .slice(0, 32);
+}
+
+/* The digest a person sees and answers: one shown inside an environment is no yes or no for the machine. */
+function shownDigest(routine: Routine, environment: string | null): string {
+    const digest = digestOf(routine);
+
+    return environment === null ? digest : approvalHash('inside', environment, digest).slice(0, 32);
 }
 
 /* The key of a routine's approval under `$RUIMTE_HOME/command-approvals`. Not an opener, though it shares the prefix. */
@@ -344,7 +358,7 @@ export class Routines {
         this.check(routine, before.routines.find((candidate) => candidate.routine.id === routine.id)?.routine);
         const local: Partial<RoutineLocal> = account === undefined ? {} : { account: account ?? undefined };
         const document = await this.deps.store.put(projectId, baseRev, routine, shared, local);
-        await this.deps.approvals.approve(document.folder, approvalKey(routine.id), digestOf(routine));
+        await this.deps.approvals.approve(this.placeOf(projectId, document.folder), approvalKey(routine.id), digestOf(routine));
         await this.changed(projectId);
         return { rev: document.rev, routineId: routine.id };
     }
@@ -374,10 +388,11 @@ export class Routines {
     async approve(projectId: string, routineId: string, digest: string): Promise<void> {
         const document = await this.deps.store.fresh(projectId);
         const stored = this.find(document, routineId);
-        if (digestOf(stored.routine) !== digest) {
+        const place = this.placeOf(projectId, document.folder);
+        if (shownDigest(stored.routine, place.environment) !== digest) {
             throw new RoutineError('digest-stale', 'This routine changed while you looked at it. Check it again before you approve');
         }
-        await this.deps.approvals.approve(document.folder, approvalKey(routineId), digest);
+        await this.deps.approvals.approve(place, approvalKey(routineId), digestOf(stored.routine));
         if (stored.local.declined !== undefined) {
             await this.deps.store.setLocal(projectId, routineId, { declined: undefined });
         }
@@ -412,7 +427,7 @@ export class Routines {
         const project = await this.projectOf(projectId);
         const document = await this.deps.store.toRun(projectId, routineId);
         const stored = this.find(document, routineId);
-        if (!this.approved(document.folder, stored)) {
+        if (!this.approved(projectId, document.folder, stored)) {
             return { outcome: 'held' };
         }
         if (this.busy(projectId, routineId)) {
@@ -472,7 +487,11 @@ export class Routines {
 
         const missed = late ? [due, ...dueTimesBetween(stored.routine.schedule, Math.max(due, here), now, this.deps.timeZone(), 20)] : [];
         const kind: RoutineRunKind = late ? 'caught-up' : 'scheduled';
-        const skip: RoutineSkip | null = !this.approved(document.folder, stored) ? 'held' : this.busy(entry.projectId, routineId) ? 'overlap' : null;
+        const skip: RoutineSkip | null = !this.approved(entry.projectId, document.folder, stored)
+            ? 'held'
+            : this.busy(entry.projectId, routineId)
+              ? 'overlap'
+              : null;
         if (skip !== null) {
             await this.deps.runs.put({
                 runId,
@@ -536,6 +555,15 @@ export class Routines {
         return run === undefined ? null : { routineId: run.routineId, runId: run.runId };
     }
 
+    /* A project may be in another place now, where other routines are approved. */
+    async placeMoved(key: PlaceKey): Promise<void> {
+        for (const { projectId } of await this.deps.projects()) {
+            if (projectKey(projectId) === key) {
+                await this.changed(projectId);
+            }
+        }
+    }
+
     /* Owes the next time of every routine of a project that runs here, and drops what is owed for one that no longer does. */
     async schedule(projectId: string): Promise<void> {
         const document = await this.deps.store.fresh(projectId);
@@ -562,8 +590,8 @@ export class Routines {
         const target = routineTarget(projectId, stored.routine.id);
         const now = this.deps.now();
         const owed = this.owedOf(target).filter((entry) => entry.id !== handled);
-        const next = this.nextOf(folder, stored, now);
-        const kept = this.standing(folder, stored, owed, now) ?? owed.find((entry) => entry.payload.due === next);
+        const next = this.nextOf(projectId, folder, stored, now);
+        const kept = this.standing(projectId, folder, stored, owed, now) ?? owed.find((entry) => entry.payload.due === next);
 
         for (const entry of owed) {
             if (entry !== kept) {
@@ -585,8 +613,8 @@ export class Routines {
      * The entry that runs although the schedule no longer names its time as the next: one that came due while the
      * machine was off or asleep, or one owed in another time zone whose time has already passed in this one.
      */
-    private standing(folder: string, stored: StoredRoutine, owed: readonly RoutineRunEntry[], now: number): RoutineRunEntry | undefined {
-        if (!this.runsHere(folder, stored)) {
+    private standing(projectId: string, folder: string, stored: StoredRoutine, owed: readonly RoutineRunEntry[], now: number): RoutineRunEntry | undefined {
+        if (!this.runsHere(projectId, folder, stored)) {
             return undefined;
         }
 
@@ -607,24 +635,28 @@ export class Routines {
 
     /* The next time a person is shown: the one owed from before a move, else the next one of the schedule. */
     private nextShown(projectId: string, folder: string, stored: StoredRoutine, now: number): number | null {
-        const standing = this.standing(folder, stored, this.owedOf(routineTarget(projectId, stored.routine.id)), now);
+        const standing = this.standing(projectId, folder, stored, this.owedOf(routineTarget(projectId, stored.routine.id)), now);
 
-        return standing !== undefined && standing.payload.due > now ? standing.payload.due : this.nextOf(folder, stored, now);
+        return standing !== undefined && standing.payload.due > now ? standing.payload.due : this.nextOf(projectId, folder, stored, now);
     }
 
-    private nextOf(folder: string, stored: StoredRoutine, now: number): number | null {
-        if (!this.runsHere(folder, stored)) {
+    private nextOf(projectId: string, folder: string, stored: StoredRoutine, now: number): number | null {
+        if (!this.runsHere(projectId, folder, stored)) {
             return null;
         }
         return nextDue(stored.routine.schedule, now, this.deps.timeZone());
     }
 
-    private runsHere(folder: string, stored: StoredRoutine): boolean {
-        return this.approved(folder, stored) && stored.local.pausedAt === undefined;
+    private runsHere(projectId: string, folder: string, stored: StoredRoutine): boolean {
+        return this.approved(projectId, folder, stored) && stored.local.pausedAt === undefined;
     }
 
-    private approved(folder: string, stored: StoredRoutine): boolean {
-        return this.deps.approvals.has(folder, approvalKey(stored.routine.id), digestOf(stored.routine));
+    private placeOf(projectId: string, folder: string): ApprovalPlace {
+        return { folder, environment: this.deps.environmentOf(projectId) };
+    }
+
+    private approved(projectId: string, folder: string, stored: StoredRoutine): boolean {
+        return this.deps.approvals.has(this.placeOf(projectId, folder), approvalKey(stored.routine.id), digestOf(stored.routine));
     }
 
     private busy(projectId: string, routineId: string): boolean {
@@ -657,10 +689,12 @@ export class Routines {
         start: { runId: string; kind: RoutineRunKind; due: number; missed?: number[] }
     ): Promise<RoutineRun> {
         const { routine } = stored;
+        // Read right after the approval was, so what runs is in the place that approval was for.
+        const environment = this.deps.environmentOf(project.projectId);
         const base: RoutineRun = { ...start, routineId: routine.id, projectId: project.projectId, at: this.deps.now(), state: 'starting' };
         try {
             if (routine.kind === 'agent') {
-                return await this.beginAgent(project.projectId, folder, stored, routine, base);
+                return await this.beginAgent({ projectId: project.projectId, environment }, folder, stored, routine, base);
             }
             if (routine.kind === 'command') {
                 const cwd = resolve(folder, routine.cwd ?? '.');
@@ -668,7 +702,7 @@ export class Routines {
                     throw new RoutineError('routines-invalid', 'The folder of this command is outside the project');
                 }
                 return await this.beginCommand(base, routine.title, routine.outputKey, () =>
-                    this.deps.commands.run(project.projectId, cwd, routine.command, OUTPUT_CAP_BYTES)
+                    this.deps.commands.run({ projectId: project.projectId, environment }, cwd, routine.command, OUTPUT_CAP_BYTES)
                 );
             }
             if (routine.kind === 'launch') {
@@ -694,7 +728,13 @@ export class Routines {
         }
     }
 
-    private async beginAgent(projectId: string, folder: string, stored: StoredRoutine, routine: AgentRoutine, base: RoutineRun): Promise<RoutineRun> {
+    private async beginAgent(
+        { projectId, environment }: { projectId: string; environment: string | null },
+        folder: string,
+        stored: StoredRoutine,
+        routine: AgentRoutine,
+        base: RoutineRun
+    ): Promise<RoutineRun> {
         const previous = this.deps.output.latest(projectId, routine.outputKey);
         const message: RunMessage = { prompt: routine.prompt, brief: runBrief(routine, formatDue(base.due, this.deps.timeZone()), previous, base.kind) };
         if (routine.perRun === 'continue') {
@@ -723,6 +763,7 @@ export class Routines {
             folder,
             chatId,
             routine,
+            environment,
             ...(stored.local.account === undefined ? {} : { account: stored.local.account }),
             ...message
         });
@@ -767,9 +808,9 @@ export class Routines {
 
     private entryOf(projectId: string, projectName: string, folder: string, stored: StoredRoutine, since: number): RoutineEntry {
         const { routine, shared, local } = stored;
-        const digest = digestOf(routine);
-        const approved = this.approved(folder, stored);
-        const madeBy = approved ? undefined : this.deps.authors.of(projectId, routine.id, digest);
+        const digest = shownDigest(routine, this.deps.environmentOf(projectId));
+        const approved = this.approved(projectId, folder, stored);
+        const madeBy = approved ? undefined : this.deps.authors.of(projectId, routine.id, digestOf(routine));
         const versions = this.deps.output.byRun(projectId, routine.outputKey);
         const runs = this.deps.runs
             .of(projectId, routine.id)
