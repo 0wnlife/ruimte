@@ -24,8 +24,9 @@ import {
     type FsReadResult,
     type FsWriteResult
 } from '@ruimte/contracts';
+import { moveToInsideTrash } from '../disk/inside-trash.ts';
 import { languageOf } from '../disk/language-of.ts';
-import { readAll, type FsStat, type ProjectFs } from '../disk/project-fs.ts';
+import { ProjectFsError, readAll, type FsStat, type ProjectFs } from '../disk/project-fs.ts';
 import { looksLikeSvg, sniffMime } from '../disk/sniff.ts';
 import { ignoredPaths } from '../git/ignore.ts';
 import { gitExecutorOn, onGit } from '../git/run.ts';
@@ -199,12 +200,24 @@ interface InsideFile {
     bom: boolean;
 }
 
+/* What is at a path, or null when nothing is; a guest that could not answer is a failure and never "not there". */
+async function orMissing(asked: Promise<FsStat>): Promise<FsStat | null> {
+    try {
+        return await asked;
+    } catch (e) {
+        if (e instanceof ProjectFsError && (e.code === 'not-found' || e.code === 'not-a-directory')) {
+            return null;
+        }
+        throw e;
+    }
+}
+
 /* A file and what its head says it is, as `inspect` on the machine; a link reads as the file it leads to. */
 async function inspectInside(fs: ProjectFs, path: string): Promise<InsideFile> {
-    const entry = await fs.lstat(path).catch(() => null);
-    const stat = entry?.kind === 'symlink' ? await fs.stat(path).catch(() => null) : entry;
+    const entry = await orMissing(fs.lstat(path));
+    const stat = entry?.kind === 'symlink' ? await orMissing(fs.stat(path)) : entry;
 
-    if (stat === null || stat === undefined) {
+    if (stat === null) {
         throw new ReadError('not-found', entry ? 'That link leads to nothing' : 'That file is not there');
     }
     if (stat.kind !== 'file') {
@@ -240,10 +253,11 @@ export async function readInside(place: InsidePlace, path: string): Promise<FsRe
             return { kind: 'too-large', size: file.stat.size, mtime };
         }
 
+        const bytes = await readAll(place.fs, asked, FS_READ_MAX_TEXT_BYTES);
         let text: string;
 
         try {
-            text = new TextDecoder('utf-8', { fatal: true }).decode(await readAll(place.fs, asked, FS_READ_MAX_TEXT_BYTES));
+            text = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
         } catch {
             return { kind: 'binary', mime: 'application/octet-stream', size: file.stat.size, mtime };
         }
@@ -272,7 +286,6 @@ export async function indexLinesInside(place: InsidePlace, payload: FsLineIndexP
  * tells of a file, its time and size, so it is weaker than the machine's, which also knows the inode.
  */
 export async function readBytesInside(place: InsidePlace, payload: FsReadBytesPayload): Promise<BytesReadHeader & { bytes: Uint8Array }> {
-    const within = await judgeRead(place, payload.within);
     const { real, exists } = await judgeChange(place, payload.path, 'read', false);
 
     if (!exists) {
@@ -280,8 +293,6 @@ export async function readBytesInside(place: InsidePlace, payload: FsReadBytesPa
     }
 
     return guarded(async () => {
-        rootIn([await place.fs.realpath(within)], real, payload.path);
-
         const versionNow = async (): Promise<{ size: number; version: string }> => {
             const { kind, size, mtimeMs } = await place.fs.stat(real);
 
@@ -372,7 +383,7 @@ export async function writeInside(
 
     return guarded(() =>
         saves.run(`${fs.key}\0${real}`, async () => {
-            const entry = await fs.lstat(real).catch(() => null);
+            const entry = await orMissing(fs.lstat(real));
 
             if (entry === null) {
                 throw new ReadError('not-found', 'That file is not there');
@@ -416,7 +427,7 @@ export async function createInside(place: InsidePlace, payload: FsCreatePayload)
     }
 
     return guarded(async () => {
-        const taken = await fs.lstat(real).catch(() => null);
+        const taken = await orMissing(fs.lstat(real));
         const replacing = payload.overwrite === true && payload.kind === 'file' && taken?.kind === 'file';
 
         if (taken !== null && !replacing) {
@@ -434,8 +445,8 @@ export async function createInside(place: InsidePlace, payload: FsCreatePayload)
             // Written aside and moved in without replacing, so a name that appears in between is `exists` and never overwritten.
             const aside = posix.join(parent, `.${posix.basename(real)}.ruimte-${crypto.randomUUID()}.tmp`);
 
-            await fs.write(aside, bytes, { atomic: false, mode: payload.mode ?? 0o644 });
             try {
+                await fs.write(aside, bytes, { atomic: false, mode: payload.mode ?? 0o644 });
                 await fs.rename(aside, real, { noReplace: true });
             } catch (e) {
                 await fs.delete(aside).catch(() => undefined);
@@ -449,22 +460,9 @@ export async function createInside(place: InsidePlace, payload: FsCreatePayload)
     });
 }
 
-/* Where a project inside keeps what was deleted from it: its own private folder there, never the machine's trash. */
-export function insideTrashOf(folder: string): string {
-    return posix.join(folder, '.ruimte', 'private', 'trash');
-}
-
-/* Moves an entry into the project's trash inside, under a folder of its own so a name is never taken. */
-async function trashInside(place: InsidePlace, real: string): Promise<void> {
-    const holder = posix.join(insideTrashOf(place.folder), `${new Date().toISOString().replaceAll(':', '-')}-${crypto.randomUUID().slice(0, 8)}`);
-
-    await place.fs.mkdir(holder, { recursive: true });
-    await place.fs.rename(real, posix.join(holder, posix.basename(real)), { noReplace: true });
-}
-
-/* `fs.delete` inside: to the project's trash, never the project or worktree folder itself, `.git` or `.ruimte`. */
+/* `fs.delete` inside: to the trash of the root it lies in, never the project or worktree folder itself, `.git` or `.ruimte`. */
 export async function deleteInside(place: InsidePlace, path: string): Promise<void> {
-    const { real, exists } = await judgeChange(place, path, 'deleted', true);
+    const { real, root, exists } = await judgeChange(place, path, 'deleted', true);
 
     if (!exists) {
         throw new InsideFileError('not-found', 'That path is not there');
@@ -472,10 +470,10 @@ export async function deleteInside(place: InsidePlace, path: string): Promise<vo
     if ((await realRootsOf(place)).includes(real)) {
         throw new InsideFileError('project-root', 'A project folder is removed by closing the project, not from here');
     }
-    await guarded(() => trashInside(place, real));
+    await guarded(() => moveToInsideTrash(place.fs, root, real));
 }
 
-/* `fs.rename` inside: never over a taken name, unless a file replaces a file and the old one goes to the project's trash. */
+/* `fs.rename` inside: never over a taken name, unless a file replaces a file and the old one goes to the trash of its root. */
 export async function renameInside(place: InsidePlace, path: string, to: string, options: { overwrite?: boolean } = {}): Promise<void> {
     const source = await judgeChange(place, path, 'moved', true);
     const target = await judgeChange(place, to, 'moved', true);
@@ -497,14 +495,14 @@ export async function renameInside(place: InsidePlace, path: string, to: string,
 
     await guarded(async () => {
         const moving = await fs.lstat(source.real);
-        const taken = await fs.lstat(target.real).catch(() => null);
+        const taken = await orMissing(fs.lstat(target.real));
 
         if (taken !== null && (options.overwrite !== true || taken.kind !== 'file' || moving.kind !== 'file')) {
             throw new InsideFileError('exists', `${to} is already there`);
         }
         await fs.mkdir(posix.dirname(target.real), { recursive: true });
         if (taken !== null) {
-            await trashInside(place, target.real);
+            await moveToInsideTrash(fs, target.root, target.real);
         }
         await fs.rename(source.real, target.real, { noReplace: true });
     });

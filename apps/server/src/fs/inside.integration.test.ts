@@ -3,9 +3,10 @@ import { mkdir, mkdtemp, realpath, rm, symlink, writeFile } from 'node:fs/promis
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { spawnChatProcess } from '@adecore/agents/chat';
+import { insideTrashOf } from '../disk/inside-trash.ts';
 import { startGuestFs, type GuestFs } from '../environments/guest-client.ts';
 import { insideWorktreeRoot } from '../environments/location.ts';
-import { createInside, deleteInside, insideTrashOf, listInside, readInside, renameInside, writeInside } from './inside-files.ts';
+import { createInside, deleteInside, listInside, readInside, renameInside, writeInside } from './inside-files.ts';
 import { insidePlaces, type InsidePlace } from './inside-place.ts';
 import { grepInside, searchInside } from './inside-search.ts';
 import { InsideWatcher } from './inside-watch.ts';

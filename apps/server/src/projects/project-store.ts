@@ -48,10 +48,18 @@ import {
 } from '@ruimte/contracts';
 import { bestEffort } from '../best-effort.ts';
 import { ClientSinks } from '../client-sinks.ts';
+import { INSIDE_TRASH, sweepInsideTrash } from '../disk/inside-trash.ts';
 import type { MachineHome } from '../disk/machine-home.ts';
 import { pathsOf } from '../disk/path-flavor.ts';
 import { hostFs, type ProjectFs } from '../disk/project-fs.ts';
-import { insideWorktreeRoot, LocationNotReady, locationKey, type InsideLocation, type ProjectFsSource } from '../environments/location.ts';
+import {
+    insideWorktreeRoot,
+    insideWorktreeRootsOf,
+    LocationNotReady,
+    locationKey,
+    type InsideLocation,
+    type ProjectFsSource
+} from '../environments/location.ts';
 import { errorText } from '../error-text.ts';
 import type { SessionEvent, SessionSink } from '../wire.ts';
 import { moveDesignFolders, settleDesignFolders, takenDesignFolders, type DesignAtWork } from './design-folders.ts';
@@ -947,6 +955,8 @@ export class ProjectStore {
         if (!missing && loaded.privateText !== null) {
             await this.sweepViewIcons(fs, entry.projectId, path, document.views, loaded.shared);
         }
+        // Not awaited: it asks git inside for the worktree roots, which an open does not wait for.
+        void this.sweepTrash(fs, entry.projectId, entry.folder);
 
         // Opening is what takes a project back out of Recent, wherever the open came from.
         const opened: RegistryEntry = {
@@ -1619,6 +1629,21 @@ export class ProjectStore {
         );
     }
 
+    /* What a person deleted from a project inside an environment, in its folder and its worktree roots; the machine has a trash of its own. */
+    private async sweepTrash(fs: ProjectFs, projectId: string, folder: string): Promise<void> {
+        if (onMachine(fs)) {
+            return;
+        }
+        try {
+            const roots = [folder, ...(await insideWorktreeRootsOf(fs, folder, this.files.worktreeRootOf))];
+            for (const root of roots) {
+                await sweepInsideTrash(fs, root, this.links.now());
+            }
+        } catch (e) {
+            console.warn(`Sweeping the trash of project ${projectId} failed:`, errorText(e));
+        }
+    }
+
     private async sweepViewIcons(fs: ProjectFs, projectId: string, path: string, views: readonly ProjectView[], shared: readonly string[]): Promise<void> {
         await sweepViewIcons(path, views, shared, this.links.now(), fs).catch((e: unknown) =>
             console.warn(`Sweeping the view images of project ${projectId} failed:`, errorText(e))
@@ -1778,6 +1803,7 @@ export class ProjectStore {
             const sides = await this.readCurrent(projectId, true).catch(() => null);
             if (sides !== null) {
                 await this.sweepViewIcons(sides.fs, projectId, sides.path, sides.content.views, sides.shared);
+                await this.sweepTrash(sides.fs, projectId, sides.entry.folder);
             }
             this.release(projectId);
             const closed = { ...(await this.registry.entry(projectId)), closedAt: Date.now() };
@@ -1815,6 +1841,25 @@ export class ProjectStore {
         return forgotten;
     }
 
+    /* Removes a private folder but the trash a project inside an environment keeps in it; answers whether one stayed. */
+    private async removePrivate(fs: ProjectFs, dir: string): Promise<boolean> {
+        if (onMachine(fs)) {
+            await removeTree(fs, dir);
+            return false;
+        }
+        const kept = (await existsIn(fs, dir)) ? await fs.list(dir) : [];
+        for (const { path, name } of kept) {
+            if (name !== INSIDE_TRASH) {
+                await removeTree(fs, path);
+            }
+        }
+        if (kept.some(({ name }) => name === INSIDE_TRASH)) {
+            return true;
+        }
+        await removeFile(fs, dir);
+        return false;
+    }
+
     private async deleteUnlocked(projectId: string, removeFiles: boolean): Promise<void> {
         const entry = await this.registry.entry(projectId);
         // Before anything goes: a project whose environment is not ready keeps its entry rather than lose its files' way back.
@@ -1836,12 +1881,15 @@ export class ProjectStore {
         if (fs === null) {
             return;
         }
-        // Only Ruimte's own files go; the rest of the folder is the person's project.
+        // Only Ruimte's own files go; the rest of the folder is the person's project, and so is what they deleted from it.
         const path = this.documentPath(entry);
-        for (const dir of [drawingsDirOf(path), diagramsDirOf(path), viewIconsDirOf(path, 'shared'), privateDirOf(path)]) {
+        for (const dir of [drawingsDirOf(path), diagramsDirOf(path), viewIconsDirOf(path, 'shared')]) {
             await removeTree(fs, dir);
         }
-        await removeFile(fs, gitignorePathOf(path));
+        const keptTrash = await this.removePrivate(fs, privateDirOf(path));
+        if (!keptTrash) {
+            await removeFile(fs, gitignorePathOf(path));
+        }
         await removeFile(fs, path);
         // An icon or a file a person put in `.ruimte` keeps it, and the removal of a folder that is not empty says so by failing.
         await bestEffort('rmdir', onMachine(fs) ? rmdir(dirname(path)) : fs.delete(fs.path.dirname(path)));

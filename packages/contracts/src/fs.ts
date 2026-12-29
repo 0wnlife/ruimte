@@ -434,7 +434,7 @@ export type FsCreateResult = z.infer<typeof FsCreateResultSchema>;
 /* To the machine's trash. Only inside an open project or one of its worktrees, and never the project
    folder itself, `.git` or `.ruimte`. With a `projectId` the language servers first make the edits the delete
    brings and then hear it was deleted. A project that lives inside an environment keeps its trash there, in
-   `.ruimte/private/trash` of its folder. */
+   `.ruimte/private/trash` of its folder or of the worktree root the entry lies in, for 30 days. */
 export const FsDeletePayloadSchema = z.object({
     path: z.string().min(1),
     projectId: ProjectIdSchema.optional(),

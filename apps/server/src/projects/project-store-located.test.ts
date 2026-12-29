@@ -4,8 +4,10 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { FakeWatch } from '@adecore/agents/testing';
 import { emptyCanvasView, type ProjectContent } from '@ruimte/contracts';
-import { locationKey } from '../environments/location.ts';
+import { insideTrashOf } from '../disk/inside-trash.ts';
+import { insideWorktreeRoot, locationKey } from '../environments/location.ts';
 import { FakeInstance } from '../testing/fake-instance.ts';
+import { settle } from '../testing/settle.ts';
 import type { SessionEvent } from '../wire.ts';
 import { DrawingStore } from './drawing-store.ts';
 import { projectOverlays } from './overlays.ts';
@@ -247,6 +249,54 @@ describe('a project that lives in an environment', () => {
 
         await expect(store.openProject({ projectId: summary.projectId })).rejects.toMatchObject({ code: 'folder-not-found' });
         expect(source.inside.text('/workspaces/typo/.ruimte/project.json')).toBeNull();
+    });
+
+    test('what was deleted inside goes from the trash of each root after its time, at an open and at a close', async () => {
+        const longAgo = '2001-01-01T00-00-00.000Z-0a1b2c3d';
+        const recent = '2026-01-30T00-00-00.000Z-0a1b2c3d';
+        const trashes = [PATH, insideWorktreeRoot(PATH)].map(insideTrashOf);
+        const fill = () => {
+            for (const trash of trashes) {
+                source.inside.seed({ [`${trash}/${longAgo}/old.txt`]: 'old', [`${trash}/${recent}/new.txt`]: 'new' });
+            }
+        };
+        const left = () => trashes.flatMap((trash) => [source.inside.exists(`${trash}/${longAgo}`), source.inside.exists(`${trash}/${recent}`)]);
+
+        const links = projectLinks();
+        links.now = () => Date.UTC(2026, 0, 31);
+        const projects = new ProjectStore(home, links, projectOverlays(home), watch);
+        projects.useFiles(source);
+
+        fill();
+        const { summary } = await projects.openProject({ folder: PATH, location: LOCATION }, 'c1');
+        await settle();
+        expect(left()).toEqual([false, true, false, true]);
+
+        fill();
+        await projects.closeProject(summary.projectId, 'c1');
+        expect(left()).toEqual([false, true, false, true]);
+    });
+
+    test('deleting it with its files leaves what the person deleted from it, still out of git', async () => {
+        const { summary } = await openInside();
+        const trashed = `${insideTrashOf(PATH)}/2026-01-01T00-00-00.000Z-0a1b2c3d/notes.txt`;
+        source.inside.seed({ [trashed]: 'mine' });
+
+        await store.delete(summary.projectId, true);
+
+        expect(source.inside.text(trashed)).toBe('mine');
+        expect(source.inside.text(`${PATH}/.ruimte/.gitignore`)).toContain('private/');
+        expect(source.inside.exists(`${PATH}/.ruimte/project.json`)).toBe(false);
+        expect(source.inside.exists(`${PATH}/.ruimte/private/project.json`)).toBe(false);
+    });
+
+    test('deleting it with its files leaves no folder of Ruimte behind when nothing was in its trash', async () => {
+        const { summary } = await openInside();
+
+        await store.delete(summary.projectId, true);
+
+        expect(source.inside.exists(`${PATH}/.ruimte`)).toBe(false);
+        expect(source.inside.text(`${PATH}/README.md`)).toBe('hello');
     });
 
     test('a client holding it holds no folder on the machine', async () => {
