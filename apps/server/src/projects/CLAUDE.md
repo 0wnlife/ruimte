@@ -31,6 +31,7 @@ The root `CLAUDE.md` names the invariants; this file holds how the two files kee
 ## Main canvases
 
 - `MainCanvasStore` keeps which canvases stand together, under `$RUIMTE_HOME` and never in a project file: it is one person's, and its canvases may be stored in several projects. It never removes a member by itself, and only a person's client writes it.
+- The nodes on a main canvas itself stand on a canvas of the Chats project that names its main canvas (`isGroundView`, `apps/server/src/chat/main-canvas-grounds.ts`). Whatever lists the canvases of a project leaves it out (`isUnlistedCanvasView`), and what finds a node by its id does not. An agent sees it only while it stands on it. What goes on in Chats when the main canvas ends is decided by `outlivesMainCanvas` alone, and the project is written before the main canvas goes, so a stop in between loses nothing.
 
 ## Nodes on another machine
 

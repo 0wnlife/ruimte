@@ -14,6 +14,8 @@ interface AgentBoundsDeps {
     /* The folder of the project that places the node; null when no project this machine knows does. */
     folderOf(nodeId: string): string | null;
     worktreePaths(folder: string): Promise<string[]>;
+    /* Makes the folder the node starts in where it is one the machine still has to make. */
+    prepareFolder(nodeId: string, cwd: string): Promise<void>;
 }
 
 /* What a terminal or a chat may start with: an approved command, a mode under its parent's and a cwd in its project. */
@@ -25,6 +27,8 @@ export interface AgentBounds {
 
 /* The one place the daemon's terminals and chats take their bounds from, so neither can be built without them. */
 export function agentBounds(deps: AgentBoundsDeps): AgentBounds {
+    const guardCwd = startCwdGuard({ madeByAgent: deps.madeByAgent, folderOf: deps.folderOf, worktreePaths: deps.worktreePaths });
+
     return {
         // A node no project places yet has no folder to approve against, so its command waits for the save that adds it.
         commands: {
@@ -45,6 +49,9 @@ export function agentBounds(deps: AgentBoundsDeps): AgentBounds {
         },
         // A chat an extension opened before its ceiling was lifted still has supervised written down, which no longer holds.
         modeCeiling: (nodeId) => (openerOf(deps.startedBy(nodeId) ?? '').kind === 'extension' ? null : deps.ceilingOf(nodeId)),
-        checkCwd: startCwdGuard({ madeByAgent: deps.madeByAgent, folderOf: deps.folderOf, worktreePaths: deps.worktreePaths })
+        checkCwd: async (nodeId, cwd) => {
+            await deps.prepareFolder(nodeId, cwd);
+            await guardCwd(nodeId, cwd);
+        }
     };
 }

@@ -41,7 +41,8 @@ export function arrangedCanvas(content: ProjectContent, caller: string, viewId: 
             ['see\tlink_new to <id>\tdraws that line from a node on the same canvas']
         );
     }
-    return canvasNamed(content, viewId);
+    // A view of its own stands on no canvas.
+    return canvasNamed(content, viewId, { canvasId: null });
 }
 
 /* An id the call asked for on one canvas while it stands on another; the call again with that canvas is the answer. */

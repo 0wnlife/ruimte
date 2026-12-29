@@ -36,8 +36,8 @@ export const moveActions: ActionHandlers<ServerActionContext> = {
         }
 
         return host.projects.mutate(place.projectId, (content, { shared }) => {
-            const source = canvasNamed(content, viewId);
-            const target = canvasNamed(content, targetViewId);
+            const source = canvasNamed(content, viewId, place);
+            const target = canvasNamed(content, targetViewId, place);
             const present = itemIds(source);
             const missing = [...new Set(ids)].filter((id) => !present.has(id));
 

@@ -343,7 +343,7 @@ async function createNodes(call: ServerActionCall, viewId: string, specs: readon
         checked.push(await forNode(counted ? index : null, () => checkNode(spec, call)));
     }
     const { output } = await host.projects.mutate<{ output: ActionOutput<'node.createMany'> }>(place.projectId, async (content) => {
-        let canvas = canvasNamed(content, viewId);
+        let canvas = canvasNamed(content, viewId, place);
         if (canvas.nodes.length + specs.length > MAX_CANVAS_NODES) {
             throw canvasFull(canvas, specs.length);
         }
@@ -439,7 +439,7 @@ export const nodeActions: ActionHandlers<ServerActionContext> = {
     'node.list': async ({ viewId }, { actor, context }) => {
         const revision = await context.host.projects.revision(context.place.projectId);
         const content = await context.host.projects.read(context.place.projectId);
-        const canvas = canvasNamed(content, viewId);
+        const canvas = canvasNamed(content, viewId, context.place);
         const containers = containersOf(canvas.nodes);
         return {
             output: {
@@ -475,7 +475,7 @@ export const nodeActions: ActionHandlers<ServerActionContext> = {
     'node.rename': async ({ viewId, nodeId, name }, { context }) => {
         const { host, place } = context;
         return host.projects.mutate(place.projectId, (content) => {
-            const { canvas, kind, previousName, changed } = renamedOn(content, canvasNamed(content, viewId), nodeId, name);
+            const { canvas, kind, previousName, changed } = renamedOn(content, canvasNamed(content, viewId, place), nodeId, name);
             return {
                 content: changed ? withCanvas(content, canvas) : null,
                 result: { output: { viewId, nodeId, kind, previousName, name, changed } }
@@ -485,7 +485,7 @@ export const nodeActions: ActionHandlers<ServerActionContext> = {
     'node.renameMany': async ({ viewId, nodes: renames }, { context }) => {
         const { host, place } = context;
         return host.projects.mutate(place.projectId, (content) => {
-            let canvas = canvasNamed(content, viewId);
+            let canvas = canvasNamed(content, viewId, place);
             const nodes: ActionOutput<'node.renameMany'>['nodes'] = [];
             for (const { nodeId, name } of renames) {
                 const renamed = renamedOn(content, canvas, nodeId, name);
@@ -521,7 +521,7 @@ export const nodeActions: ActionHandlers<ServerActionContext> = {
                     throw new ToolRefusal('unknown-node', `${id} is not a node on any canvas of this project`, lines);
                 }
             }
-            const canvas = canvasNamed(content, viewId);
+            const canvas = canvasNamed(content, viewId, place);
             const going = nodesNamed(content, canvas, ids, { cannot: 'there is no node to remove' });
             // A later chat of a design node lives in that node, so removing it would end the asker as well.
             const callerEnd = lineEndOf(canvas.nodes, caller.caller);
@@ -576,7 +576,7 @@ export const nodeActions: ActionHandlers<ServerActionContext> = {
             throw new ToolRefusal('bad-arguments', 'append has nothing to add: text is empty; leave append off to empty the note');
         }
         return host.projects.mutate(place.projectId, (content) => {
-            const canvas = canvasNamed(content, viewId);
+            const canvas = canvasNamed(content, viewId, place);
             const written = writtenOn(content, canvas, { nodeId, text, append }, caller, isChatView(content, caller.caller));
             return {
                 content: written.output.changed ? withCanvas(content, written.canvas) : null,
@@ -595,7 +595,7 @@ export const nodeActions: ActionHandlers<ServerActionContext> = {
             );
         }
         return host.projects.mutate(place.projectId, (content) => {
-            let canvas = canvasNamed(content, viewId);
+            let canvas = canvasNamed(content, viewId, place);
             const chatView = isChatView(content, caller.caller);
             const nodes: ActionOutput<'node.updateMany'>['nodes'] = [];
             for (const edit of edits) {
@@ -613,7 +613,7 @@ export const nodeActions: ActionHandlers<ServerActionContext> = {
         const { host, place } = call.context;
         const caller = agentCallOf(call);
         return host.projects.mutate(place.projectId, (content) => {
-            const canvas = canvasNamed(content, viewId);
+            const canvas = canvasNamed(content, viewId, place);
             const chatView = isChatView(content, caller.caller);
             const node = canvas.nodes.find((candidate) => candidate.id === nodeId);
             if (!node) {
@@ -655,7 +655,7 @@ export const nodeActions: ActionHandlers<ServerActionContext> = {
         const accent = color ?? undefined;
 
         return host.projects.mutate(place.projectId, async (content) => {
-            const canvas = canvasNamed(content, viewId);
+            const canvas = canvasNamed(content, viewId, place);
             if (canvas.nodes.length + 1 > MAX_CANVAS_NODES) {
                 throw canvasFull(canvas, 1);
             }

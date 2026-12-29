@@ -1,5 +1,5 @@
 import { searchThreadItems } from '@adecore/agents/chat';
-import { isHiddenCanvasView } from '@ruimte/contracts';
+import { isUnlistedCanvasView } from '@ruimte/contracts';
 import type { ChatFinder, FoundMessage } from '../context/agent-host.ts';
 import type { ProjectStore } from '../projects/project-store.ts';
 import { chatsLocatedIn, chatsOfViews, itemsOfChat, type ChatThreads } from './project-search.ts';
@@ -16,7 +16,7 @@ const FOUND_PER_CHAT = 3;
 export function agentChatSearch(projects: Pick<ProjectStore, 'read' | 'locate'>, threads: ChatThreads): ChatFinder {
     return {
         find: async (projectId, query, exceptChatId) => {
-            const views = (await projects.read(projectId)).views.filter((view) => !isHiddenCanvasView(view));
+            const views = (await projects.read(projectId)).views.filter((view) => !isUnlistedCanvasView(view));
             const chats = chatsLocatedIn(chatsOfViews(views), projectId, (chatId) => projects.locate(chatId));
             const found: FoundMessage[] = [];
             let more = false;

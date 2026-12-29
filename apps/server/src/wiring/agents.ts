@@ -194,7 +194,8 @@ export async function wireAgents({ runtime, identity, stores, providers, compute
         startedBy: (nodeId) => lineage.startedBy(nodeId),
         madeByAgent: (nodeId) => lineage.madeBy(nodeId) !== null,
         folderOf,
-        worktreePaths: (folder) => later.git().checkouts.paths(folder)
+        worktreePaths: (folder) => later.git().checkouts.paths(folder),
+        prepareFolder: (nodeId, cwd) => later.projects().grounds.prepareFolder(nodeId, cwd)
     });
     const untrusted = new UntrustedFolders({
         lineage,

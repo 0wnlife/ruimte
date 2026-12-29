@@ -116,7 +116,7 @@ export const layoutActions: ActionHandlers<ServerActionContext> = {
         rows.forEach((row) => forRow(row.nodeId, () => checkRow(row)));
 
         return host.projects.mutate(place.projectId, (content) => {
-            const before = canvasNamed(content, viewId);
+            const before = canvasNamed(content, viewId, place);
             let canvas = before;
             const settlings: Settling[] = [];
 
@@ -176,7 +176,7 @@ export const layoutActions: ActionHandlers<ServerActionContext> = {
         }
 
         return host.projects.mutate(place.projectId, (content) => {
-            const before = canvasNamed(content, viewId);
+            const before = canvasNamed(content, viewId, place);
             const moving = nodesNamed(content, before, ids, { cannot: 'there is nothing there to move' });
             const carried = withHeldIds(before, ids);
             const holder = moving.find((node) => node.kind === 'group' && ids.some((id) => id !== node.id && withHeldIds(before, [node.id]).has(id)));

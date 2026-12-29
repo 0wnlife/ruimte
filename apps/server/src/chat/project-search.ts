@@ -2,6 +2,7 @@ import { CodedError } from '@adecore/agents';
 import { searchThreadItems, type ChatCore } from '@adecore/agents/chat';
 import {
     isCanvasView,
+    isGroundView,
     nodeChats,
     viewChats,
     type ChatItem,
@@ -70,6 +71,11 @@ export function chatsOfViews(views: readonly ProjectView[], unlisted = false): S
             return viewChats(view).map((chat) => ({ chatId: chat.id, title: chat.name }));
         }
         if (isCanvasView(view)) {
+            // The nodes of a main canvas itself are opened from there, not from Chats.
+            if (!unlisted && isGroundView(view)) {
+                return [];
+            }
+
             return view.nodes.flatMap(nodeChats).map((chat) => ({ chatId: chat.id, title: chat.name }));
         }
         return [];

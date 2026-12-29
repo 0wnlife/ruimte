@@ -2,6 +2,7 @@ import { ChatError } from '@adecore/agents/chat';
 import { chatIsWorking, isShownCanvasView } from '@ruimte/contracts';
 import { StartClaims } from '../agent-calls/start-claims.ts';
 import { bestEffort } from '../best-effort.ts';
+import { MainCanvasGrounds } from '../chat/main-canvas-grounds.ts';
 import type { MachineHome } from '../disk/machine-home.ts';
 import { errorText } from '../error-text.ts';
 import { HeldDesignPages } from '../fs/held-design-pages.ts';
@@ -30,6 +31,7 @@ export interface ProjectsBundle {
     drawings: DrawingStore;
     diagrams: DiagramStore;
     mainCanvases: MainCanvasStore;
+    grounds: MainCanvasGrounds;
     /* The design pages built for clients, held until their bytes went out. */
     designPages: HeldDesignPages;
     /*
@@ -151,9 +153,10 @@ export async function wireProjects({ home, machineId, machineHome, stores, agent
     await startClaims.load();
     const drawings = new DrawingStore(store);
     const diagrams = new DiagramStore(store);
-    const mainCanvases = new MainCanvasStore({ home, isCanvas: (projectId, viewId) => canStandOnMainCanvas(store, projectId, viewId) });
+    const grounds = new MainCanvasGrounds({ store, endSession: (kind, nodeId) => endSession(kind, nodeId) });
+    const mainCanvases = new MainCanvasStore({ home, isCanvas: (projectId, viewId) => canStandOnMainCanvas(store, projectId, viewId), grounds });
 
-    return { store, startClaims, drawings, diagrams, mainCanvases, designPages: new HeldDesignPages(), endSession };
+    return { store, startClaims, drawings, diagrams, mainCanvases, grounds, designPages: new HeldDesignPages(), endSession };
 }
 
 /* The Chats project shows no canvases, and a hidden one was never put anywhere by a person. */

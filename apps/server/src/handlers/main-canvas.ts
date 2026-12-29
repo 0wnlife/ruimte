@@ -12,7 +12,8 @@ export function mainCanvasArea({ mainCanvases }: MainCanvasDeps): Area {
         sources: [mainCanvases],
         handlers: (dispatcher) => {
             dispatcher.register('canvas.mainCanvases', () => ({ mainCanvases: mainCanvases.list() }));
-            dispatcher.register('canvas.saveMainCanvases', ({ changes }) => ({ mainCanvases: mainCanvases.save(changes) }));
+            dispatcher.register('canvas.saveMainCanvases', async ({ changes }) => ({ mainCanvases: await mainCanvases.save(changes) }));
+            dispatcher.register('canvas.makeGround', async ({ id }) => ({ mainCanvases: await mainCanvases.makeGround(id) }));
         }
     };
 }

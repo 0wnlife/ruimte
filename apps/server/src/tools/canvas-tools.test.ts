@@ -654,3 +654,28 @@ describe('reaching another open project', () => {
         expect(nodes.lines[1]).toBe('self\t-\tnone of these nodes is you');
     });
 });
+
+describe('the ground of a main canvas', () => {
+    async function withGround(viewId: string): Promise<void> {
+        const changed = content();
+        changed.views = changed.views.map((view) => (view.id === viewId && view.kind === 'canvas' ? { ...view, mainCanvas: 'm' } : view));
+        await fx.replaceContent(changed);
+    }
+
+    test('is no canvas to an agent that stands off it', async () => {
+        await withGround('board');
+
+        expect((await fx.invoke('view_list', {})).lines.join('\n')).not.toContain('board');
+        const refused = await fx.invoke('node_list', { view: 'board' });
+        expect(refused.lines[0]).toBe('refused\tnot-a-canvas\tboard is not a canvas of this project');
+        expect(refused.lines.slice(1).join('\n')).not.toContain('board');
+    });
+
+    test('is the canvas an agent on it works on', async () => {
+        await withGround('main');
+
+        expect((await fx.invoke('node_list', {})).status).toBe(200);
+        expect((await fx.invoke('node_new', { kind: 'note', text: 'here' })).status).toBe(200);
+        expect((await fx.invoke('node_new', { kind: 'note', text: 'here', view: 'main' })).status).toBe(200);
+    });
+});

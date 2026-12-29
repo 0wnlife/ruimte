@@ -3,7 +3,7 @@ import {
     PROJECT_ICON_NAMES,
     PROJECT_VIEW_KINDS,
     emptyCanvasView,
-    isHiddenCanvasView,
+    isUnlistedCanvasView,
     type ProjectContent,
     type ProjectIconChoice,
     type ProjectView,
@@ -51,7 +51,7 @@ export function viewKindsFor(flag: ViewField): string {
 
 /* The views a refusal offers instead; the caller passes the ones its tool would actually take. */
 export function viewLines(views: readonly ProjectView[]): string[] {
-    return views.filter((view) => !isHiddenCanvasView(view)).map((view) => `view\t${view.id}\t${view.kind}\t${field(view.name ?? '')}`);
+    return views.filter((view) => !isUnlistedCanvasView(view)).map((view) => `view\t${view.id}\t${view.kind}\t${field(view.name ?? '')}`);
 }
 
 /*
@@ -89,7 +89,7 @@ export function iconChoice(value: string): ProjectIconChoice {
 
 export function viewNamed(content: ProjectContent, id: string, flag: string): ProjectView {
     const view = content.views.find((candidate) => candidate.id === id);
-    if (!view || isHiddenCanvasView(view)) {
+    if (!view || isUnlistedCanvasView(view)) {
         throw new ToolRefusal('unknown-view', `${id} is not a view of this project`, [
             ...viewLines(content.views),
             `note\t${flag} takes a view id, never a name`
