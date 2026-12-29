@@ -125,7 +125,8 @@ class LineReader {
     }
 }
 
-function notStarted(program: string): string {
+/* What a run says whose program is not there. */
+export function notStarted(program: string): string {
     return `${program} could not be started`;
 }
 

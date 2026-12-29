@@ -72,7 +72,8 @@ export interface EnvironmentMount {
     /**
      * Set when nothing inside can change the folder on this machine: `copy` for a copy of it, `read-only` for a mount that
      * cannot be written. Without it Ruimte counts the folder as one a process inside can change, and starts no git, language
-     * server or other command of its own there on this machine. The project's own folder always counts.
+     * server or other command of its own there on this machine. The project's own folder always counts, and has to be the folder itself:
+     * with a copy of it, or of the repository it is a part of, the environment never gets ready.
      */
     as?: 'copy' | 'read-only';
 }
@@ -118,12 +119,14 @@ export function defineEnvironment(environment: {
     restart?(target: EnvironmentTarget): Promise<void>;
     /**
      * Recreates it from its configuration, discarding what is inside, such as a container built again from its image or
-     * `devcontainer.json`, and leaves it running. Without it Ruimte offers no rebuild. Ruimte asks the person first. May take minutes, as `start` may.
+     * `devcontainer.json`, and leaves it running. Without it Ruimte offers no rebuild. Ruimte
+     * refuses it while work inside would be lost and asks the person otherwise. May take minutes, as `start` may.
      */
     rebuild?(target: EnvironmentTarget): Promise<void>;
     /**
      * Deletes what `start` created, such as the container and what is inside it, and leaves it stopped; its configuration
-     * stays, so the next `start` creates it again. Without it Ruimte offers no removal. Ruimte asks the person first.
+     * stays, so the next `start` creates it again. Without it Ruimte offers no removal. Ruimte
+     * refuses it while work inside would be lost and asks the person otherwise.
      */
     remove?(target: EnvironmentTarget): Promise<void>;
     /**

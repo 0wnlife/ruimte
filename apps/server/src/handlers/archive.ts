@@ -34,6 +34,7 @@ function registerRequests(dispatcher: Dispatcher, { boundaryOf, machineHome, lan
         // The servers hear of the folder once it is made and are asked for no edits, so only `move` is ever called.
         const unused = async (): Promise<void> => undefined;
         const host: FileMove = {
+            refusal: async () => null,
             write: unused,
             create: unused,
             rename: unused,

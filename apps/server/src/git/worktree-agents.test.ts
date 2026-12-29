@@ -1,5 +1,7 @@
 import { describe, expect, jest } from 'bun:test';
 import type { ChatInfo, SessionInfo } from '@ruimte/contracts';
+import { insideOnlyFrom } from '../disk/inside-path.ts';
+import { projectKey } from '../disk/place-key.ts';
 import { test } from '../testing/machine-test.ts';
 import { agentsWorkingIn, worktreeAgents } from './worktree-agents.ts';
 
@@ -26,6 +28,7 @@ describe('worktreeAgents', () => {
                 session('term-moved', '/elsewhere'),
                 session('term-sibling', '/wt/lexer-2')
             ],
+            sharesEnvironment: () => false,
             stopNode: async (nodeId) => {
                 stopped.push(nodeId);
             }
@@ -40,6 +43,29 @@ describe('worktreeAgents', () => {
         ]);
         void agents.stop('chat-lexer');
         expect(stopped).toEqual(['chat-lexer']);
+    });
+
+    test('finds an agent of another project in the same environment, which names the folder after itself', () => {
+        const at = (projectId: string, ...names: string[]): string => insideOnlyFrom(projectKey(projectId), ['w', 'app.worktrees', ...names]);
+        const agentsWith = (shared: boolean) =>
+            worktreeAgents({
+                chats: () => [
+                    chat('chat-same', at('two', 'fix', 'src')),
+                    chat('chat-sibling', at('two', 'fix-2')),
+                    chat('chat-machine', '/w/app.worktrees/fix')
+                ],
+                sessions: () => [],
+                sharesEnvironment: () => shared,
+                stopNode: async () => undefined
+            });
+
+        expect(
+            agentsWith(true)
+                .in(at('one', 'fix'), undefined)
+                .map(({ nodeId }) => nodeId)
+        ).toEqual(['chat-same']);
+        // The same path in the environment of another project is another folder.
+        expect(agentsWith(false).in(at('one', 'fix'), undefined)).toEqual([]);
     });
 });
 
@@ -84,7 +110,7 @@ describe('agentsWorkingIn', () => {
     test('names a terminal agent that waits for an approval, which still counts as waiting where a worktree is merged or removed', async () => {
         const asking = session('term-asking', '/project/api', { agent: { live: true, status: 'needs-you' } as SessionInfo['agent'] });
         const finished = session('term-finished', '/project/api', { agent: { live: true, status: 'idle' } as SessionInfo['agent'] });
-        const agents = worktreeAgents({ chats: () => [], sessions: () => [asking], stopNode: async () => undefined });
+        const agents = worktreeAgents({ chats: () => [], sessions: () => [asking], sharesEnvironment: () => false, stopNode: async () => undefined });
 
         expect(await workingIn(['/project/api'], [], [asking, finished])).toEqual(['term-asking']);
         expect(agents.in('/project/api', 'term-asking')).toEqual([{ nodeId: 'term-asking', working: false, live: true }]);

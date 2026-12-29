@@ -1,4 +1,5 @@
 import type { ProjectFiles, StagedFile } from '@adecore/editor-react';
+import { fileUriToPath, type WorkspaceEdit } from '@adecore/lsp';
 import { messageOf } from '@adecore/ui';
 import { isPathBelow } from '@ruimte/contracts';
 import i18next from 'i18next';
@@ -16,6 +17,8 @@ const stagedToasts = new Map<string, () => void>();
 export interface DraftProjectFiles extends ProjectFiles {
     /* Hears the unsaved text of every file of the machine, by path: at once, and again after every change of a draft. */
     watchUnsaved(listener: (texts: ReadonlyMap<string, string>) => void): () => void;
+    /* Runs an edit of a language server, so what it leaves unsaved in an open editor is saved as that edit. */
+    asServerEdit<Result>(edit: WorkspaceEdit, run: () => Promise<Result>): Promise<Result>;
 }
 
 function unsavedTexts(endpointId: string): Map<string, string> {
@@ -65,6 +68,9 @@ export function draftFiles(endpointId: string, transport: Transport, projectId: 
         savedByMove.delete(file.path);
         return moved !== undefined && file.disk.mtime < moved.mtime ? moved : file.disk;
     };
+    // What a server's edit reads, the machine keeps to the project of that server as well: the text goes back to the server.
+    const editOf = projectId === null ? {} : { editOf: projectId };
+
     return {
         read: async (path) => {
             const draft = drafts.draft(endpointId, path);
@@ -72,7 +78,7 @@ export function draftFiles(endpointId: string, transport: Transport, projectId: 
                 return { text: draft.text, mtime: draft.mtime };
             }
             try {
-                const read = await transport.request('fs.read', { path });
+                const read = await transport.request('fs.read', { path, ...editOf });
                 return read.kind === 'text' ? { text: read.text, mtime: read.mtime } : null;
             } catch {
                 return null;
@@ -80,7 +86,7 @@ export function draftFiles(endpointId: string, transport: Transport, projectId: 
         },
         save: async (files) => {
             for (const file of files) {
-                drafts.stage(endpointId, file.path, diskOf(file), file.text);
+                drafts.stage(endpointId, file.path, diskOf(file), file.text, projectId);
                 if (!(await drafts.save(endpointId, file.path, 'edit'))) {
                     return i18next.t('panels:language.edit.notSaved', { name: basenameOf(file.path) });
                 }
@@ -139,7 +145,7 @@ export function draftFiles(endpointId: string, transport: Transport, projectId: 
         isFolder,
         exists: async (path) => {
             try {
-                await transport.request('fs.read', { path });
+                await transport.request('fs.read', { path, ...editOf });
                 return true;
             } catch {
                 return isFolder(path);
@@ -147,7 +153,7 @@ export function draftFiles(endpointId: string, transport: Transport, projectId: 
         },
         stage: (files: readonly StagedFile[]) => {
             for (const file of files) {
-                drafts.stage(endpointId, file.path, file.disk, file.text);
+                drafts.stage(endpointId, file.path, file.disk, file.text, projectId);
             }
             const id = `language-staged-${endpointKey(endpointId, files[0]!.path)}`;
             // An edit that put a file back as it is on disk leaves nothing to save there.
@@ -174,6 +180,13 @@ export function draftFiles(endpointId: string, transport: Transport, projectId: 
                 }
             });
             dismissOnceSaved(id, () => unsaved.some((file) => drafts.isUnsaved(endpointId, file.path)));
+        },
+        asServerEdit: (edit, run) => {
+            const changed = (edit.documentChanges ?? []).flatMap((change) => ('textDocument' in change ? [change.textDocument.uri] : []));
+            const uris = new Set([...Object.keys(edit.changes ?? {}), ...changed]);
+            const paths = [...uris].map(fileUriToPath).filter((path) => path !== null);
+
+            return projectId === null ? run() : drafts.asEditOf(endpointId, paths, projectId, run);
         },
         watchUnsaved: (listener) => {
             let last = unsavedTexts(endpointId);

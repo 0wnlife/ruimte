@@ -6,7 +6,7 @@ import {
     TemplateRegistry,
     type RenameSuggestionsRequest
 } from '@adecore/editor-react';
-import { fileUriToPath, pathToFileUri, type Diagnostic } from '@adecore/lsp';
+import { fileUriToPath, pathToFileUri, type ApplyWorkspaceEditResult, type Diagnostic, type WorkspaceEdit } from '@adecore/lsp';
 import { isApplePlatform } from '@adecore/ui';
 import { isPathBelow, namesPrompt, parseNames, storedPathOf } from '@ruimte/contracts';
 import i18next from 'i18next';
@@ -31,6 +31,23 @@ import { TemplatesTracker } from './templates';
 import { abortable, WireLanguageService } from './wire-service';
 
 /*
+ * The shared project, with every edit of a server that reaches an open editor known to the drafts as one. The shared class
+ * has no other place to hear that such an edit runs, and an editor reports its change like typing.
+ */
+class DraftingProjectLanguage extends SharedProjectLanguage<WireLanguageService> {
+    private readonly drafts: DraftProjectFiles;
+
+    constructor(drafts: DraftProjectFiles, ...shared: ConstructorParameters<typeof SharedProjectLanguage<WireLanguageService>>) {
+        super(...shared);
+        this.drafts = drafts;
+    }
+
+    override applyWorkspaceEdit(edit: WorkspaceEdit): Promise<ApplyWorkspaceEditResult> {
+        return this.drafts.asServerEdit(edit, () => super.applyWorkspaceEdit(edit));
+    }
+}
+
+/*
  * What Ruimte keeps of a project's language: the shared project over a service that talks to the machine, with the
  * trackers a settings tab and the status item read.
  */
@@ -52,7 +69,8 @@ export class RuimteProject {
         const panelBodyHeight = readPanelHeight();
         const templates = new TemplateRegistry();
         this.transport = transport;
-        this.language = new SharedProjectLanguage(
+        this.language = new DraftingProjectLanguage(
+            files,
             (project) =>
                 new WireLanguageService({
                     transport,

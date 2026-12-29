@@ -9,6 +9,7 @@ import type { SharedWatch } from '../disk/shared-watch.ts';
 import { EditorAssistModel } from '../editor-assist/model.ts';
 import type { Environments } from '../environments/environments.ts';
 import { refuseClosed } from '../fs/inside-lookup.ts';
+import { changeRefusal, type InsidePlaces } from '../fs/inside-place.ts';
 import { LanguageHost } from '../language/host.ts';
 import { environmentLanguage } from '../language/inside-exec.ts';
 import type { InsideHome } from '../language/inside.ts';
@@ -45,6 +46,7 @@ interface LanguageInput {
     seams: Pick<DaemonSeams, 'clock' | 'language' | 'git'>;
     git: Pick<GitBundle, 'worktrees' | 'placed' | 'checkouts' | 'merges'>;
     environments: Pick<Environments, 'place' | 'processIn' | 'ready' | 'work' | 'linkOf' | 'onInsideGrew'>;
+    places: Pick<InsidePlaces, 'wholePlaceOf'>;
 }
 
 /* Where the servers of a project run: the environment it is linked to, or null for this machine. */
@@ -66,7 +68,8 @@ export async function wireLanguage({
     lineage,
     seams,
     git,
-    environments
+    environments,
+    places
 }: LanguageInput): Promise<LanguageBundle> {
     const host = new LanguageHost({
         root: join(home, 'language-servers'),
@@ -87,6 +90,11 @@ export async function wireLanguage({
             homeOf: (projectId) => languageHomeOf(environments, projectId),
             fsOf: (projectId) => readyFs(environments.work.now(projectId)),
             settled: (projectId) => environments.work.of(projectId),
+            changeRefusal: async (projectId, paths) => {
+                const place = await places.wholePlaceOf(projectId);
+
+                return place === null ? 'The project no longer runs inside an environment' : await changeRefusal(place, paths);
+            },
             agentWorktrees: (folder) => git.placed.worktrees.agentWorktrees(folder),
             spawn: spawnLanguageProcess,
             onChange: (listener) => {

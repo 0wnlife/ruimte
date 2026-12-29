@@ -103,8 +103,10 @@ interface AgentSqlFile {
     takenAt: string | null;
     /* The command that checks the file from a shell, with the dialect and the snapshot it is read against. */
     command: string;
-    /* Whether the program of the command is installed on this machine; without it the command names it bare. */
+    /* Whether the program of the command is there, where the project runs; without it the command names it bare. */
     installed: boolean;
+    /* Why it is not, and what installs it, for a project that runs inside an environment. */
+    missing?: string;
 }
 
 interface AgentLanguagePlace {
@@ -291,7 +293,7 @@ function namedBy({ folder }: AgentLanguagePlace, path: string): string {
 }
 
 interface AgentLanguageOptions {
-    host: Pick<LanguageHost, 'forAgent' | 'programOf' | 'cachedWorkspaceProblems' | 'readProjectText'>;
+    host: Pick<LanguageHost, 'forAgent' | 'shellCallOf' | 'cachedWorkspaceProblems' | 'readProjectText'>;
     sql: { fileContext(projectId: string, path: string): Promise<SqlFileContext> };
 }
 
@@ -383,13 +385,13 @@ export class AgentLanguage {
             choice.source === 'unbound'
                 ? 'generic'
                 : (snapshot?.dialect ?? (connection === null ? null : connection.config.engine === 'sqlite' ? 'sqlite' : 'mysql'));
-        const program = this.options.host.programOf('sql-native');
+        const { program, file, seesMachine, missing } = await this.options.host.shellCallOf(place.projectId, 'sql-native', path);
         const command = [
             `${program === null ? 'sql-language-server' : shellQuote(program)} check`,
             ...(dialect === null ? [] : [`--dialect ${dialect}`]),
             ...(snapshot?.version === undefined ? [] : [`--version ${shellQuote(snapshot.version)}`]),
-            ...(snapshot === null ? [] : [`--schema ${shellQuote(snapshot.path)}`]),
-            shellQuote(shownPath(path))
+            ...(snapshot === null || !seesMachine ? [] : [`--schema ${shellQuote(snapshot.path)}`]),
+            shellQuote(shownPath(file))
         ].join(' ');
         return {
             path: stored,
@@ -401,7 +403,8 @@ export class AgentLanguage {
             snapshot: snapshot?.path ?? null,
             takenAt: snapshot?.takenAt ?? null,
             command,
-            installed: program !== null
+            installed: program !== null,
+            ...(missing === undefined ? {} : { missing })
         };
     }
 

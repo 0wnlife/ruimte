@@ -1,11 +1,13 @@
 import { isWithin } from '@adecore/utils/path';
+import { MAX_ENVIRONMENT_PATH, MAX_WORKTREES_INSIDE } from '@ruimte/contracts';
 import { hostFs } from '../disk/host-fs.ts';
-import { insideOwnerOf, readInsideOnly } from '../disk/inside-path.ts';
+import { insideOnlyFrom, insideOwnerOf, readInsideOnly } from '../disk/inside-path.ts';
 import { startPlaceOf } from '../disk/machine-start.ts';
 import { projectKey, projectOfKey, type PlaceKey } from '../disk/place-key.ts';
 import { MACHINE_REACH, type PortReach } from '../disk/port-reach.ts';
 import type { FsLookup } from '../disk/project-fs.ts';
-import { realOfNearest } from '../disk/real-path.ts';
+import { realOfNearest, realOrSelf } from '../disk/real-path.ts';
+import type { RememberedWorktrees } from './bindings.ts';
 import type { BoundFiles, WorktreeRoot } from './bound-files.ts';
 
 /* A bound project with the folders of this machine a process in its environment can write, all by their real paths. */
@@ -16,6 +18,12 @@ export interface WritingProject {
     folders: readonly string[];
 }
 
+/* A worktree that exists only inside, by the path it goes by here, and the title of its environment. */
+export interface WorktreeElsewhere {
+    path: string;
+    title: string;
+}
+
 export interface WorkHost {
     /* Why nobody knows which projects are bound; null while that is known. */
     readonly unreadable: string | null;
@@ -24,8 +32,12 @@ export interface WorkHost {
     /* The way to the folders of a bound project inside, once its environment is ready. */
     files(projectId: string): BoundFiles | undefined;
     notReady(projectId: string): string;
-    /* Remembers which worktrees of a repository exist only inside, for whoever is about to rebuild or remove the environment. */
-    keepWorktrees(projectId: string, repository: string, worktrees: readonly string[]): void;
+    /* Remembers which worktrees of a repository exist only inside, for whoever is about to rebuild or remove the environment. `more` says that these are not all. */
+    keepWorktrees(projectId: string, repository: string, worktrees: readonly string[], more: boolean): void;
+    environmentOf(projectId: string): string | null;
+    titleOf(environment: string): string;
+    /* The worktrees that exist only inside, of every project in every environment, until a rebuild or a removal takes them. */
+    remembered(): readonly RememberedWorktrees[];
     /* Settles once nothing about the environment of the project is being asked or prepared. */
     settled(projectId: string): Promise<unknown>;
 }
@@ -129,10 +141,81 @@ export class WorkPlaces {
 
         if (projectId !== null) {
             const inside = worktrees.filter((path) => readInsideOnly(path) !== null);
+            // A program inside says what git lists, so how much of it is kept and opened is decided here.
+            const kept = inside.filter((path) => path.length <= MAX_ENVIRONMENT_PATH).slice(0, MAX_WORKTREES_INSIDE);
 
-            this.host.keepWorktrees(projectId, repository, inside);
-            await this.host.files(projectId)?.openWorktrees(inside);
+            this.host.keepWorktrees(projectId, repository, kept, kept.length < inside.length);
+            await this.host.files(projectId)?.openWorktrees(kept);
         }
+    }
+
+    /*
+     * The worktree of a repository that git wrote down by a path inside, when an environment other than that of the project
+     * `here` still has it; null for the machine.
+     */
+    async worktreeElsewhere(repository: string, inside: string, here: PlaceKey | null): Promise<WorktreeElsewhere | null> {
+        const own = here === null ? null : projectOfKey(here);
+        const isHere = ({ projectId, environment }: RememberedWorktrees): boolean =>
+            own !== null && environment === this.host.environmentOf(own) && this.inOneEnvironment(projectId, own);
+        const elsewhere = this.host.remembered().filter((remembered) => !isHere(remembered));
+        // Git names a repository by its real path, and an environment by the folder it was told to show.
+        const real = elsewhere.length === 0 ? repository : await realOrSelf(repository);
+
+        for (const { projectId, environment, repository: listed, paths, more } of elsewhere) {
+            const path = paths.find((kept) => readInsideOnly(kept)?.path === inside);
+
+            if ((path === undefined && !more) || (listed !== repository && (await realOrSelf(listed)) !== real)) {
+                continue;
+            }
+
+            return { path: path ?? insideOnlyFrom(projectKey(projectId), inside.split('/').filter(Boolean)), title: this.host.titleOf(environment) };
+        }
+
+        return null;
+    }
+
+    /* Whether two paths that exist only inside are of one environment, where projects bound to the same one each have a name for a folder. */
+    sharesEnvironment(left: string, right: string): boolean {
+        const [one, other] = [this.ownerOf(left), this.ownerOf(right)];
+
+        return one !== null && other !== null && this.inOneEnvironment(one, other);
+    }
+
+    /*
+     * Whether two projects run in the very same environment now. A provider may run one for each project under a single id, so
+     * the folders of both have to be shown at the same place in it as well.
+     */
+    private inOneEnvironment(one: string, other: string): boolean {
+        if (one === other) {
+            return true;
+        }
+
+        const environment = this.host.environmentOf(one);
+        const folders = this.host.writing().flatMap(({ projectId, own }) => (own !== null && (projectId === one || projectId === other) ? [own] : []));
+        const [left, right] = [this.host.files(one), this.host.files(other)];
+
+        return (
+            environment !== null &&
+            environment === this.host.environmentOf(other) &&
+            left !== undefined &&
+            right !== undefined &&
+            folders.length === 2 &&
+            folders.every((folder) => {
+                const place = left.insidePathOf(folder);
+
+                return place !== null && place === right.insidePathOf(folder);
+            })
+        );
+    }
+
+    /* Whether a process of a bound project changes a folder of this machine itself, and not a copy of it, nor finds it read-only. */
+    writesTo(key: PlaceKey, folder: string): boolean {
+        return this.filesOf(key)?.writesTo(folder) ?? false;
+    }
+
+    /* Whether a process of a bound project changes only a copy of a folder of this machine. */
+    isCopy(key: PlaceKey, folder: string): boolean {
+        return this.filesOf(key)?.isCopy(folder) ?? false;
     }
 
     /* The bound project a path that exists only inside belongs to; null for a path of the machine and one of no project bound now. */

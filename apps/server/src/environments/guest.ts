@@ -4,7 +4,7 @@
  *
  * - `relay <port>` listens on the environment's own `127.0.0.1:<port>` and carries each connection over its stdio
  *   (`relay.ts` has the frames).
- * - `fs <rootsJson>` answers file operations under the given roots over its stdio (`guest-link.ts` is the machine's
+ * - `fs <foldersJson>` answers file operations under the given `roots` and never in the `closed` ones over its stdio (`guest-link.ts` is the machine's
  *   half, and `guest-frames.ts` the shape of what goes over). A request is `{ q, op, args }`, a reply `{ a, ok: true, r }`
  *   or `{ a, ok: false, e: { code, message } }`. A program that runs tells its output as `{ o, s, d }`, a watch its
  *   changes as `{ w, changes }`, `{ w, overflow: true }` or `{ w, end }`, and the guest says `{ ready: true, platform }`
@@ -100,7 +100,11 @@ function files() {
     const { O_RDONLY, O_WRONLY, O_CREAT, O_EXCL, O_APPEND } = fs.constants;
     // A pipe opened without O_NONBLOCK waits for its other end, and with it everything asked of this process.
     const O_SAFE = (fs.constants.O_NONBLOCK || 0) | (fs.constants.O_NOFOLLOW || 0);
-    const roots = JSON.parse(arg).map((root) => path.resolve(root));
+    const folders = JSON.parse(arg);
+    const roots = folders.roots.map((root) => path.resolve(root));
+    const closed = folders.closed.map((folder) => path.resolve(folder));
+    // Opened later, for a folder a program here named. Only ever that real folder, so a link put in its place leads nowhere.
+    const opened = new Set();
     const scratches = new Set();
     const runs = new Map();
     const watches = new Map();
@@ -134,7 +138,8 @@ function files() {
     };
     const realRoot = (root) => { try { return fs.realpathSync(root); } catch { return root; } };
     const guard = (real, given) => {
-        if (!roots.map(realRoot).concat([...scratches]).some((root) => within(root, real))) throw fail('outside-root', given + ' is outside the folders this environment shares');
+        if (closed.some((folder) => within(folder, real) || within(realRoot(folder), real))) throw fail('outside-root', given + ' is closed to this machine');
+        if (!roots.map(realRoot).concat([...opened], [...scratches]).some((root) => within(root, real))) throw fail('outside-root', given + ' is outside the folders this environment shares');
         return real;
     };
     const absolute = (given) => {
@@ -172,7 +177,7 @@ function files() {
     // An entry that may go. A shared folder itself may not: it is a mount, or what a project stands on.
     const removable = (given) => {
         const target = entry(given);
-        if (roots.some((root) => target === root || target === realRoot(root))) throw fail('outside-root', given + ' is a folder this environment shares');
+        if (opened.has(target) || roots.some((root) => target === root || target === realRoot(root))) throw fail('outside-root', given + ' is a folder this environment shares');
         return target;
     };
 
@@ -548,7 +553,11 @@ function files() {
         kill,
         connect,
         watch,
-        allow: (args) => { for (const root of Array.isArray(args.roots) ? args.roots : []) { if (typeof root === 'string' && path.isAbsolute(root)) roots.push(path.resolve(root)); } return null; },
+        allow: (args) => {
+            const real = (Array.isArray(args.roots) ? args.roots : []).filter((root) => typeof root === 'string' && path.isAbsolute(root) && realRoot(root) === root && lstatOrNull(root));
+            for (const root of real) opened.add(root);
+            return real;
+        },
         unwatch: (args) => { const held = watches.get(Number(args.id)); if (held) held.finish(); return null; }
     };
 

@@ -16,6 +16,7 @@ import {
     WRITE_HOOKS_SCRIPT
 } from './boot.ts';
 import { InsideRunner } from './inside-runner.ts';
+import { standingWorktrees } from './worktree-roots.ts';
 
 // The boot script is the one piece every environment runs, so a real `sh` runs it here, as `exec` would inside.
 const folder = await mkdtemp(join(tmpdir(), 'ruimte-boot-'));
@@ -93,6 +94,7 @@ test.skipIf(process.platform === 'win32')('prepare finds the home, the login PAT
     // Linux names its network by the boot id and namespace; a system without /proc tells none.
     if (process.platform === 'linux') {
         expect(printed.network).toMatch(/^[0-9a-f-]+\/(net:\[\d+\]|uts:.+)$/);
+        expect(printed.container).toMatch(/^[0-9a-f-]+\/(mnt:\[\d+\]|uts:.+)$/);
     }
 });
 
@@ -178,4 +180,19 @@ test.skipIf(process.platform === 'win32')("a shell that is not there gives way t
     expect(await startedWith(join(bin, 'own-shell'), { kind: 'shell' })).toBe(`own|-l|${join(bin, 'own-shell')}`);
     expect(await startedWith('/not/here/fish', { kind: 'shell' })).toBe('sh|/bin/sh');
     expect(await startedWith('/not/here/fish', { kind: 'shell-command', command: 'printf "ran|%s" "$SHELL"' })).toContain('ran|/bin/sh');
+});
+
+test.skipIf(process.platform === 'win32')('the worktrees that stand somewhere are told by their git file, also one that leads nowhere', async () => {
+    const runner = new InsideRunner(spawnChatProcess, { PATH: process.env.PATH ?? '/usr/bin:/bin' });
+    const box = { title: 'Box', pipe: ['env'], joinsArguments: false };
+    const [fix, gone, broken, plain] = ['a fix', 'gone', 'broken', 'plain'].map((name) => join(folder, 'trees', name)) as [string, string, string, string];
+
+    for (const path of [fix, broken, plain]) {
+        await mkdir(path, { recursive: true });
+    }
+    await writeFile(join(fix, '.git'), 'gitdir: /nowhere\n');
+    await symlink('/nowhere', join(broken, '.git'));
+
+    expect(await standingWorktrees(runner, box, [gone, fix, plain, broken])).toEqual([fix, broken]);
+    expect(await standingWorktrees(runner, box, [])).toEqual([]);
 });

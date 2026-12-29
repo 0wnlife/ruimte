@@ -5,6 +5,7 @@ import { ifInside } from '../disk/machine-start.ts';
 import { parseSharedFile, PROJECT_FILE } from '../projects/project-files.ts';
 import { IDEA_NAME_FILE, ideaNameIn, NAME_MAX_BYTES } from '../projects/project-identity.ts';
 import { currentGit, gitBelow, gitPaths, realOfGit } from './executor.ts';
+import { inFolder } from './folder-place.ts';
 import { ignoredPaths } from './ignore.ts';
 import { readRepoText, repoFileExists } from './repo-files.ts';
 import { repositoryRoot, rootAsAsked } from './run.ts';
@@ -195,9 +196,16 @@ export async function listRepos(folder: string, outside: readonly string[] = [])
     // Added by a person outside the project folder, after the rest and never cut by the cap.
     const added: GitRepo[] = [];
     for (const path of outside) {
-        if (!known.has(path) && (await isCheckout(path))) {
+        if (known.has(path)) {
+            continue;
+        }
+        // The project's environment may not show it, so it is looked at where its own work runs. Where that cannot be, it is listed and its status says why.
+        const found = await inFolder(path, async () => ((await isCheckout(path)) ? { name: await declaredName(path) } : null)).catch(
+            ifInside({ name: undefined })
+        );
+        if (found !== null) {
+            const { name } = found;
             known.add(path);
-            const name = await declaredName(path);
             added.push({ path, label: gitPaths().basename(path), kind: 'nested', outside: true, ...(name === undefined ? {} : { name }) });
         }
     }

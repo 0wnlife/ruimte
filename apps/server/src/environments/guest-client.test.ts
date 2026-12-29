@@ -544,11 +544,20 @@ test('starts the guest through the exec prefix, quoted into one argument for a j
             kill: () => undefined
         };
     };
-    const guest = await startGuestFs({ place: BOX, prefix: ['ssh', 'host'], joinsArguments: true, roots: ['/work/app'], spawn, env: {}, cwd: '/' });
+    const guest = await startGuestFs({
+        place: BOX,
+        prefix: ['ssh', 'host'],
+        joinsArguments: true,
+        roots: ['/work/app'],
+        closed: ['/account'],
+        spawn,
+        env: {},
+        cwd: '/'
+    });
 
     expect(command.slice(0, 2)).toEqual(['ssh', 'host']);
     expect(command).toHaveLength(3);
     expect(command[2]).toContain("'ruimte-fs'");
-    expect(command[2]).toContain(`'["/work/app"]'`);
+    expect(command[2]).toContain(`'{"roots":["/work/app"],"closed":["/account"]}'`);
     guest.end();
 });

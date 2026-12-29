@@ -33,7 +33,7 @@ function linkOf(owner: EnvironmentOwner | null): Transport | null {
 
 /*
  * What goes with the environment, with the worktrees inside read anew: an agent may have made one since the machine
- * last said. What it said before counts when it cannot answer now.
+ * last said. What it said before counts when it cannot answer now; the machine checks again before it does anything.
  */
 export async function lossesOf(owner: EnvironmentOwner, known: EnvironmentStatus): Promise<EnvironmentLosses> {
     const now = await orNull('environment.status', linkOf(owner)?.request('environment.status', { projectId: owner.projectId, worktrees: true }));

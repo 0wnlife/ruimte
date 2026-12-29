@@ -32,8 +32,9 @@ export type FsBrowseResult = z.infer<typeof FsBrowseResultSchema>;
  * Opens the machine's file manager on `path`. A file that exists only inside an environment, which that file manager
  * cannot see, is copied to the machine's temporary folder first and the copy is what opens, answered as `copy`. `copyOnly`
  * opens nothing and only makes that copy, of a folder as well, for what needs a file of the machine (Quick Look, the
- * clipboard, a browser); a path of the machine needs none, so it answers without one. `maxBytes` refuses a larger copy
- * than what asks for it is worth.
+ * clipboard, a browser); a path of the machine needs none, so it answers without one, and a link inside that leads to one
+ * is answered with that path as `copy`. `maxBytes` refuses a larger copy than what asks for it is worth, never allows a
+ * larger one than the machine does.
  */
 export const FsRevealPayloadSchema = z.object({
     path: z.string().min(1),
@@ -250,12 +251,20 @@ export type FsChangedEvent = z.infer<typeof FsChangedEventSchema>;
 // The most text one JSON frame carries. Past it the client fetches the bytes over `GET /fs/file` or `bytes.read`.
 export const FS_READ_MAX_TEXT_BYTES = 2 * 1024 * 1024;
 
+/*
+ * The project whose language server's edit this request carries out: the text it is made against, or a save of text it filled.
+ * When that project runs inside an environment the machine keeps the request to the project's own files there. It only
+ * narrows, so a wrong claim opens nothing.
+ */
+const EditOfSchema = ProjectIdSchema;
+
 export const FsReadPayloadSchema = z.object({
     path: z.string().min(1),
     // As for `fs.list`.
     within: z.string().min(1).optional(),
     // The `version` of an earlier reply for this path. While the file is still that one, the machine answers `unchanged` without its contents.
-    knownVersion: z.string().min(1).optional()
+    knownVersion: z.string().min(1).optional(),
+    editOf: EditOfSchema.optional()
 });
 
 // Names one state of a file for `knownVersion`, opaque to a client. Left out of a reply for a file that changed
@@ -310,7 +319,8 @@ export const FsWritePayloadSchema = z.object({
     // The `mtime` the read answered with; overwriting a file that moved is a new write at its fresh mtime.
     expectedMtime: z.number(),
     // A folder the real target must stay in, past every symlink, instead of the client's whole boundary with its worktrees (`outside-project`).
-    within: z.string().min(1).optional()
+    within: z.string().min(1).optional(),
+    editOf: EditOfSchema.optional()
 });
 
 export const FsWriteResultSchema = z.object({
@@ -329,7 +339,8 @@ export const FS_WRITE_PIECE_BYTES = 64 * 1024;
 export const FsWriteStartPayloadSchema = z.object({
     path: z.string().min(1),
     size: z.number().int().positive().max(FS_WRITE_MAX_BYTES),
-    expectedMtime: z.number()
+    expectedMtime: z.number(),
+    editOf: EditOfSchema.optional()
 });
 
 export const FsWriteStartResultSchema = z.object({ uploadId: z.string().min(1) });

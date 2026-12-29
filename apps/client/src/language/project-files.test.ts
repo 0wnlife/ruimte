@@ -34,6 +34,20 @@ describe('the files a workspace edit creates', () => {
     });
 });
 
+test('what an edit reads is asked for as a read of that edit, and not where no project is', async () => {
+    const transport = fakeTransport();
+
+    await draftFiles('local', transport, 'p1').read('/work/a.ts');
+    await draftFiles('local', transport, 'p1').exists!('/work/a.ts');
+    await draftFiles('local', transport).read('/work/a.ts');
+
+    expect(transport.callsOf('fs.read').map(({ payload }) => payload)).toEqual([
+        { path: '/work/a.ts', editOf: 'p1' },
+        { path: '/work/a.ts', editOf: 'p1' },
+        { path: '/work/a.ts' }
+    ]);
+});
+
 describe('overwriting', () => {
     test('a create asks the machine to replace the file', async () => {
         const transport = new FakeLanguageTransport();

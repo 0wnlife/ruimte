@@ -10,7 +10,9 @@ const KeptDraftSchema = z.object({
     mtime: z.number(),
     text: z.string(),
     /* An edit nobody typed: it waits for a person's save, also after it came back. */
-    staged: z.boolean()
+    staged: z.boolean(),
+    /* The project whose language server's edit is in the text; without it all of it is the person's. */
+    editOf: z.string().optional()
 });
 export type KeptDraft = z.infer<typeof KeptDraftSchema>;
 

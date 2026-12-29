@@ -12,6 +12,7 @@ import {
     type ProjectFs,
     type RunOptions,
     type RunResult,
+    type ShownFolder,
     type SpawnOptions,
     type SpawnResult,
     type Unwatch,
@@ -71,6 +72,10 @@ export class MountedFs implements ProjectFs {
         return named;
     }
 
+    machineFoldersIn(folder: string): readonly ShownFolder[] {
+        return this.paths.shownIn(this.toProgram(folder));
+    }
+
     async stat(path: string): Promise<FsStat> {
         return await this.inside.stat(this.toProgram(path));
     }
@@ -95,7 +100,7 @@ export class MountedFs implements ProjectFs {
         if (whole && unspelled !== undefined) {
             throw new ProjectFsError(
                 'failed',
-                `${dir} holds ${JSON.stringify(unspelled.name)}, a name this machine cannot spell, so it is not copied from here`
+                `${dir} holds ${JSON.stringify(unspelled.name)}, a name this machine cannot spell, so nothing is done with the folder from here`
             );
         }
 

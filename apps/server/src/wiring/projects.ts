@@ -47,7 +47,7 @@ interface ProjectsInput {
     machineHome: MachineHome;
     stores: AgentStores;
     agents: AgentsBundle;
-    environments: Pick<Environments, 'work'>;
+    environments: Pick<Environments, 'work' | 'forget'>;
     seams: Pick<DaemonSeams, 'projectStore' | 'clock'>;
     later: Later<Pick<DaemonBundles, 'launches' | 'work' | 'databases' | 'language' | 'templates'>>;
 }
@@ -127,6 +127,7 @@ export async function wireProjects({ home, machineId, machineHome, stores, agent
             machineId,
             started: async (nodeId) => sessions.get(nodeId) !== undefined || stores.lineage.madeBy(nodeId) !== null || (await chats.readChat(nodeId)) !== null
         },
+        environments: { forget: (projectId) => environments.forget(projectId) },
         worksOnMachine: (projectId) => environments.work.onMachine(projectId),
         viewFiles: () => [drawings, diagrams],
         closing: (name, nodeIds) =>

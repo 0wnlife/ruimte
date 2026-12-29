@@ -116,7 +116,8 @@ export class ProjectFileWatcher {
             return;
         }
         const path = join(directory, filename);
-        if (!this.options.wants(path)) {
+        // A file that is written again within a burst was already asked about.
+        if (!this.touched.has(path) && !this.options.wants(path)) {
             return;
         }
         this.touched.set(path, (this.touched.get(path) ?? false) || event === 'rename');

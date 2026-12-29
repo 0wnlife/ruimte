@@ -179,6 +179,11 @@ test('a link to a path inside an environment that is stopped says so, and one in
         app.refuse(null);
 
         expect(await host.link!(info(), access, { type: 'File', path: '/workspaces/app/a.md' })).toMatchObject({ target: { path: join(folder, 'a.md') } });
+
+        // Beside the project here, and somewhere else inside.
+        await expect(host.link!(info(), access, { type: 'File', path: '../beside.md' })).rejects.toThrow('no longer available');
+        app.refuse('Box is stopped');
+        await expect(host.link!(info(), access, { type: 'File', path: '../beside.md' })).rejects.toThrow('Box is stopped');
     } finally {
         app.stop();
     }
