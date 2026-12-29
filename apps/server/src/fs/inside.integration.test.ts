@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { spawnChatProcess } from '@adecore/agents/chat';
 import { insideOnlyFrom } from '../disk/inside-path.ts';
 import { insideTrashOf } from '../disk/inside-trash.ts';
+import { MachineHome } from '../disk/machine-home.ts';
 import { projectKey } from '../disk/place-key.ts';
 import { startGuestFs, type GuestFs } from '../environments/guest-client.ts';
 import { MountedFs } from '../environments/mounted-fs.ts';
@@ -79,7 +80,8 @@ beforeAll(async () => {
         fs: new MountedFs(guest, { life: 1, paths: new PathMap(key, [{ host: machineProject, inside: project }]), title: 'Box' }),
         roots: [shown('app.worktrees')],
         folder: machineProject,
-        within: null
+        within: null,
+        home: new MachineHome(join(base, 'home'))
     };
 });
 

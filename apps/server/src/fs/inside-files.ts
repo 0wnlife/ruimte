@@ -25,7 +25,7 @@ import {
     type FsWriteResult
 } from '@ruimte/contracts';
 import type { GuestFile } from '../bytes/read-bytes.ts';
-import { orAbsent } from '../disk/fs-error.ts';
+import { orAbsent, orUnseen } from '../disk/fs-error.ts';
 import { cacheKey } from '../disk/fs-place.ts';
 import { moveToInsideTrash } from '../disk/inside-trash.ts';
 import { languageOf } from '../disk/language-of.ts';
@@ -36,7 +36,18 @@ import { readAll, type FsStat, type ProjectFs } from '../disk/project-fs.ts';
 import { looksLikeSvg, sniffMime } from '../disk/sniff.ts';
 import { gitExecutorOn, onGit } from '../git/executor.ts';
 import { ignoredPaths } from '../git/ignore.ts';
-import { insideFailure, insidePath, judgeChange, judgeRead, readableRootsOf, realRootsOf, rootIn, type InsidePlace } from './inside-place.ts';
+import {
+    insideFailure,
+    insidePath,
+    judgeChange,
+    judgeFolder,
+    judgeRead,
+    mayRead,
+    namesOpenBelow,
+    readableRootsOf,
+    realRootsOf,
+    type InsidePlace
+} from './inside-place.ts';
 import { indexSource } from './line-index.ts';
 import { ListError } from './list.ts';
 import { looksBinary, ReadError, SERVED_TEXT_MIME, SNIFF_BYTES, UTF8_BOM } from './read.ts';
@@ -88,7 +99,8 @@ async function repositoryOf(fs: ProjectFs, dir: string, cache: Map<string, strin
 
 /* `fs.list` inside: never below a link or what git ignores, and what git ignores hidden. */
 export async function listInside(place: InsidePlace, path: string, options: { depth?: number; hidden?: boolean } = {}): Promise<FsListResult> {
-    const root = await judgeRead(place, path);
+    const { asked: root, real } = await judgeFolder(place, path);
+    const isOpen = await namesOpenBelow(place, real);
     const { fs } = place;
     const depth = options.depth ?? 1;
     const includeHidden = options.hidden ?? false;
@@ -130,12 +142,14 @@ export async function listInside(place: InsidePlace, path: string, options: { de
             for (const entry of listed.entries) {
                 const visibility = classifyEntry(entry.name, { inRepository: repository !== null });
 
-                if (visibility === 'never' || (visibility === 'shy' && !includeHidden)) {
+                const entryPath = fs.path.join(dir, entry.name);
+
+                if (visibility === 'never' || (visibility === 'shy' && !includeHidden) || !isOpen(fs.path.relative(root, entryPath))) {
                     continue;
                 }
                 read.push({
                     name: entry.name,
-                    path: fs.path.join(dir, entry.name),
+                    path: entryPath,
                     kind: entry.kind,
                     size: entry.kind === 'file' ? entry.size : null,
                     mtime: Math.round(entry.mtimeMs),
@@ -532,15 +546,9 @@ export async function locateInside(
     const directory = payload.directory === true;
     const roots = await readableRootsOf(place);
     const open = async (path: string): Promise<boolean> => {
-        try {
-            const real = await fs.realpath(path);
+        const stat = (await mayRead(place, roots, path)) ? await orUnseen(fs.stat(path)) : null;
 
-            rootIn(place, roots, real, path);
-
-            return (await fs.stat(real)).kind === (directory ? 'directory' : 'file');
-        } catch {
-            return false;
-        }
+        return stat?.kind === (directory ? 'directory' : 'file');
     };
 
     if (payload.path.startsWith('/') || fs.path.isAbsolute(payload.path)) {

@@ -2,6 +2,7 @@ import { connect } from 'node:net';
 import { join } from 'node:path';
 import type { AgentKind } from '@ruimte/contracts';
 import { homeFolder } from '@ruimte/service/home';
+import { MachineHome } from '../disk/machine-home.ts';
 import { provideInsideFolders } from '../disk/machine-start.ts';
 import { Environments } from '../environments/environments.ts';
 import type { EnvironmentAgents, EnvironmentProviders } from '../environments/provider.ts';
@@ -64,7 +65,8 @@ export function wireEnvironments(
         work: environments.work,
         folderOf: (projectId) => later.projects().store.index.folderOf(projectId),
         projectOfFolder: (folder) => later.projects().store.index.projectOfFolder(folder),
-        holdersOf: (projectId) => later.projects().store.holdersOf(projectId)
+        holdersOf: (projectId) => later.projects().store.holdersOf(projectId),
+        home: new MachineHome(home)
     });
 
     environments.onDispose(provideInsidePlaces(inside));

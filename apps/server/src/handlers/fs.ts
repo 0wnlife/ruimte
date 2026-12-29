@@ -1,5 +1,5 @@
 import { CodedError } from '@adecore/agents';
-import { FS_WRITE_MAX_BYTES, type FsCreateResult } from '@ruimte/contracts';
+import { FS_WRITE_MAX_BYTES, type FsCreateResult, type RequestType } from '@ruimte/contracts';
 import type { Area } from '../area.ts';
 import { ReplyTurns } from '../backpressure.ts';
 import { bestEffort } from '../best-effort.ts';
@@ -25,7 +25,7 @@ import {
     readInside,
     writeInside
 } from '../fs/inside-files.ts';
-import { judgeRead, type InsidePlaces } from '../fs/inside-place.ts';
+import { judgeFolder, type InsidePlaces } from '../fs/inside-place.ts';
 import { grepInside, listInsideFiles, searchInside } from '../fs/inside-search.ts';
 import type { InsideWatcher } from '../fs/inside-watch.ts';
 import { indexLines } from '../fs/line-index.ts';
@@ -101,7 +101,10 @@ export function fsArea(deps: FsDeps): Area {
         name: 'fs',
         sources: [watcher, inside.watcher],
         holders: [watcher, inside.watcher],
-        handlers: (dispatcher) => registerRequests(dispatcher, deps, reads, uploads),
+        handlers: (dispatcher) => {
+            registerWatches(dispatcher, deps);
+            registerRequests(namedOnce(dispatcher, inside.places), deps, reads, uploads);
+        },
         closed: (clientId) => {
             reads.drop(clientId);
             uploads.drop(clientId);
@@ -116,9 +119,77 @@ function refuseClosed(client: ClientConnection): void {
     }
 }
 
+/* The watches, each kept under the path the client asked for: that is what it hears of and lets go by. */
+function registerWatches(dispatcher: Dispatcher, { watcher, inside, machineHome }: Pick<FsDeps, 'watcher' | 'inside' | 'machineHome'>): void {
+    dispatcher.register('fs.watch', async (payload, client) => {
+        const place = await inside.places.heldPlaceOf(client.id, payload.path);
+
+        if (place !== null) {
+            const { asked, real } = await judgeFolder(place, payload.path);
+
+            // The client hears of the folder it named, and one of the machine is told of under its own name only.
+            if (readInsideOnly(real) === null) {
+                throw new NotInsideError('not-inside', `That folder is one of this machine, watched under its own path: ${real}`);
+            }
+            inside.watcher.watch(client.id, place, asked);
+
+            if (client.closed) {
+                inside.watcher.detachAll(client.id);
+            }
+
+            return {};
+        }
+
+        await machineHome.refuse(payload.path);
+        await watcher.watch(client.id, payload.path, await machineHome.policy());
+
+        // The socket may have closed while the path was judged, and its cleanup ran before this watch existed.
+        if (client.closed) {
+            watcher.detachAll(client.id);
+        }
+
+        return {};
+    });
+
+    dispatcher.register('fs.unwatch', (payload, client) => {
+        (readInsideOnly(payload.path) === null ? watcher : inside.watcher).unwatch(client.id, payload.path);
+        return {};
+    });
+}
+
+const PATH_FIELDS = ['path', 'to', 'cwd', 'folder', 'within'] as const;
+
+/* The dispatcher with every path of a payload in its own spelling (`InsidePlaces.ownPathOf`), before a handler judges any. */
+function namedOnce(dispatcher: Dispatcher, places: Pick<InsidePlaces, 'ownPathOf'>): Pick<Dispatcher, 'register'> {
+    return {
+        register<T extends RequestType>(
+            type: T,
+            handler: Parameters<typeof dispatcher.register<T>>[1],
+            options?: Parameters<typeof dispatcher.register<T>>[2]
+        ) {
+            dispatcher.register(
+                type,
+                async (payload, client) => {
+                    const asked = payload as Partial<Record<(typeof PATH_FIELDS)[number], string>>;
+                    const named: Partial<typeof asked> = {};
+
+                    for (const field of PATH_FIELDS) {
+                        if (asked[field] !== undefined) {
+                            named[field] = await places.ownPathOf(asked[field]);
+                        }
+                    }
+
+                    return await handler(Object.assign({}, payload, named), client);
+                },
+                options
+            );
+        }
+    };
+}
+
 function registerRequests(
-    dispatcher: Dispatcher,
-    { watcher, inside, boundaryOf, machineHome, language }: FsDeps,
+    dispatcher: Pick<Dispatcher, 'register'>,
+    { inside, boundaryOf, machineHome, language }: Omit<FsDeps, 'watcher' | 'timers'>,
     reads: ReplyTurns,
     uploads: Uploads<UploadTarget>
 ): void {
@@ -418,35 +489,6 @@ function registerRequests(
             move: plan.run
         });
         return edited.length > 0 ? { edited } : {};
-    });
-
-    dispatcher.register('fs.watch', async (payload, client) => {
-        const place = await inside.places.heldPlaceOf(client.id, payload.path);
-
-        if (place !== null) {
-            inside.watcher.watch(client.id, place, await judgeRead(place, payload.path));
-
-            if (client.closed) {
-                inside.watcher.detachAll(client.id);
-            }
-
-            return {};
-        }
-
-        await machineHome.refuse(payload.path);
-        await watcher.watch(client.id, payload.path, await machineHome.policy());
-
-        // The socket may have closed while the path was judged, and its cleanup ran before this watch existed.
-        if (client.closed) {
-            watcher.detachAll(client.id);
-        }
-
-        return {};
-    });
-
-    dispatcher.register('fs.unwatch', (payload, client) => {
-        (readInsideOnly(payload.path) === null ? watcher : inside.watcher).unwatch(client.id, payload.path);
-        return {};
     });
 
     dispatcher.register('fs.reveal', async (payload, client) => {

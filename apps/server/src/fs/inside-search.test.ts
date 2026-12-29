@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { ProjectFsError } from '../disk/fs-error.ts';
+import { NO_MACHINE_HOME } from '../disk/machine-home.ts';
 import { projectKey } from '../disk/place-key.ts';
 import { MAX_LIST_ENTRIES, type FsName, type SpawnResult } from '../disk/project-fs.ts';
 import { FakeProjectFs } from '../testing/fake-project-fs.ts';
@@ -44,7 +45,14 @@ class BareGuest extends FakeProjectFs {
 }
 
 function placeOn(fs: FakeProjectFs): InsidePlace {
-    return { projectId: 'inside', fs, folder: FOLDER, roots: [FOLDER], within: null };
+    return {
+        projectId: 'inside',
+        fs,
+        folder: FOLDER,
+        roots: [FOLDER],
+        within: null,
+        home: { refuse: async () => undefined, policy: async () => NO_MACHINE_HOME }
+    };
 }
 
 describe('a search inside an environment without git or ripgrep', () => {

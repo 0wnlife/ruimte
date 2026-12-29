@@ -8,7 +8,7 @@ import { repositoryRoot } from '../git/run.ts';
 import { MAX_FILE_BYTES } from './grep-lines.ts';
 import { GrepThread } from './grep-thread.ts';
 import { grepResult, ripgrepFlags, toRegExp, type GrepOptions } from './grep.ts';
-import { insideFailure, judgeRead, type InsidePlace } from './inside-place.ts';
+import { insideFailure, judgeFolder, mayRead, namesOpenBelow, type InsidePlace } from './inside-place.ts';
 import { looksBinary, SNIFF_BYTES } from './read.ts';
 import { rankFiles } from './search.ts';
 import { classifyEntry } from './visibility.ts';
@@ -141,12 +141,17 @@ function isOpenName(path: string): boolean {
 
 /* `fs.search` inside: the files of the folder ranked against the query. */
 export async function searchInside(place: InsidePlace, cwd: string, query: string, limit = 20): Promise<FsSearchResult> {
-    const root = await judgeRead(place, cwd);
+    const { asked: root, real } = await judgeFolder(place, cwd);
+    const isOpen = await namesOpenBelow(place, real);
     const listed = await listInsideFiles(place.fs, root);
     const wanted = Math.min(limit, FS_SEARCH_MAX_RESULTS);
     const files: string[] = [];
 
-    for (const { path } of rankFiles(listed.files.filter(isOpenName), query.trim(), [])) {
+    for (const { path } of rankFiles(
+        listed.files.filter((file) => isOpenName(file) && isOpen(file)),
+        query.trim(),
+        []
+    )) {
         if (files.length >= wanted) {
             break;
         }
@@ -206,7 +211,7 @@ export async function grepInside(place: InsidePlace, cwd: string, query: string,
     }
 
     const pattern = toRegExp(trimmed, options);
-    const root = await judgeRead(place, cwd);
+    const { asked: root, real } = await judgeFolder(place, cwd);
     const hits = await filesWithHits(place.fs, root, trimmed, options);
     let candidates: string[];
     let truncated = false;
@@ -227,7 +232,9 @@ export async function grepInside(place: InsidePlace, cwd: string, query: string,
 
     try {
         for (const path of candidates) {
-            const content = await readText(place.fs, place.fs.path.join(root, path));
+            const file = place.fs.path.join(root, path);
+            // The name came from a program inside, and a link in the folder leads anywhere.
+            const content = (await mayRead(place, [real], file)) ? await readText(place.fs, file) : null;
 
             if (content === null && !thread.stopped) {
                 continue;

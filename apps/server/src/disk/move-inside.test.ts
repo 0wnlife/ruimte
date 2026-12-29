@@ -3,7 +3,6 @@ import { FakeProjectFs } from '../testing/fake-project-fs.ts';
 import { ProjectFsError } from './fs-error.ts';
 import { insideTrashOf, moveToInsideTrash } from './inside-trash.ts';
 import { moveInside } from './move-inside.ts';
-import type { FsName, FsStat } from './project-fs.ts';
 
 const ROOT = '/workspaces/app';
 const MOUNT = `${ROOT}/data`;
@@ -12,9 +11,8 @@ function mountOf(path: string): string {
     return path === MOUNT || path.startsWith(`${MOUNT}/`) ? MOUNT : ROOT;
 }
 
-/* A project with a mount of its own in it, which no rename crosses, and where one path may be a link or refuse its copy. */
+/* A project with a mount of its own in it, which no rename crosses, and where one path may refuse its copy. */
 class MountedFs extends FakeProjectFs {
-    link = '';
     uncopied = '';
 
     override async rename(from: string, to: string, options?: { noReplace?: boolean }): Promise<void> {
@@ -29,16 +27,6 @@ class MountedFs extends FakeProjectFs {
             throw new ProjectFsError('denied', `${from} is refused`);
         }
         await super.copy(from, to, options);
-    }
-
-    override async lstat(path: string): Promise<FsStat> {
-        const stat = await super.lstat(path);
-
-        return path === this.link ? { ...stat, kind: 'symlink' } : stat;
-    }
-
-    override async names(dir: string): Promise<FsName[]> {
-        return (await super.names(dir)).map((entry) => (`${dir}/${entry.name}` === this.link ? { ...entry, kind: 'symlink' } : entry));
     }
 }
 
@@ -80,7 +68,7 @@ describe('a move between two mounts inside an environment', () => {
     });
 
     test('never follows a link in the tree', async () => {
-        fs.link = `${MOUNT}/set/deep`;
+        fs.link(`${MOUNT}/set/away`, ROOT);
 
         await expect(moveInside(fs, `${MOUNT}/set`, `${ROOT}/set`)).rejects.toThrow('is a link, which cannot go to another mount, so nothing was moved');
         expect(fs.exists(`${MOUNT}/set/deep/b.txt`)).toBe(true);
