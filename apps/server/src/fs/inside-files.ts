@@ -25,7 +25,7 @@ import {
     type FsWriteResult
 } from '@ruimte/contracts';
 import type { GuestFile } from '../bytes/read-bytes.ts';
-import { orAbsent, orUnseen } from '../disk/fs-error.ts';
+import { isAbsent, isUnanswered, orAbsent, orUnread, orUnseen } from '../disk/fs-error.ts';
 import { cacheKey } from '../disk/fs-place.ts';
 import { moveToInsideTrash } from '../disk/inside-trash.ts';
 import { languageOf } from '../disk/language-of.ts';
@@ -91,7 +91,7 @@ async function repositoryOf(fs: ProjectFs, dir: string, cache: Map<string, strin
     }
 
     const parent = fs.path.dirname(dir);
-    const here = await fs.stat(fs.path.join(dir, '.git')).catch(() => null);
+    const here = await orUnseen(fs.stat(fs.path.join(dir, '.git')));
     const found = here !== null ? dir : parent === dir ? null : await repositoryOf(fs, parent, cache);
 
     cache.set(dir, found);
@@ -107,7 +107,7 @@ export async function listInside(place: InsidePlace, path: string, options: { de
     const depth = options.depth ?? 1;
     const includeHidden = options.hidden ?? false;
     const stats = await fs.stat(root).catch((e: unknown) => {
-        throw new ListError(insideCode(e) === 'not-found' ? 'not-found' : 'not-readable', 'That folder is not there');
+        throw listFailure(e);
     });
 
     if (stats.kind !== 'directory') {
@@ -120,21 +120,22 @@ export async function listInside(place: InsidePlace, path: string, options: { de
     let queue = [root];
     let total = 0;
     let truncated = false;
+    // Whether a folder deeper down is there but could not be read, so what it holds is not in the answer.
+    let isPartial = false;
 
     for (let level = 0; level < depth && queue.length > 0 && !truncated; level++) {
         const levelEntries: FsEntry[] = [];
         const byRepository = new Map<string, FsEntry[]>();
 
         for (const dir of queue) {
-            const repository = await repositoryOf(fs, dir, repositories);
-            let listed;
+            const repository = await guarded(() => repositoryOf(fs, dir, repositories));
+            const listing = fs.list(dir, { depth: 1, limit: FS_LIST_MAX_ENTRIES - total + 1 });
+            const listed = await (dir === root ? listing : orUnread(listing)).catch((e: unknown) => {
+                throw listFailure(e);
+            });
 
-            try {
-                listed = await fs.list(dir, { depth: 1, limit: FS_LIST_MAX_ENTRIES - total + 1 });
-            } catch (e) {
-                if (dir === root) {
-                    throw new ListError(insideCode(e) === 'not-found' ? 'not-found' : 'not-readable', 'That folder cannot be read');
-                }
+            if (listed === null || listed === 'unread') {
+                isPartial ||= listed === 'unread';
                 continue;
             }
 
@@ -207,13 +208,16 @@ export async function listInside(place: InsidePlace, path: string, options: { de
 
     emit(root);
 
-    return { path: root, entries, truncated };
+    return { path: root, entries, truncated: truncated || isPartial };
 }
 
-function insideCode(e: unknown): string | null {
-    const failure = insideFailure(e);
+/* Why a folder could not be listed. An environment that did not answer says so itself, never that the folder is not there. */
+function listFailure(e: unknown): unknown {
+    if (isUnanswered(e)) {
+        return e;
+    }
 
-    return failure instanceof CodedError ? failure.code : null;
+    return isAbsent(e) ? new ListError('not-found', 'That folder is not there') : new ListError('not-readable', 'That folder cannot be read');
 }
 
 interface InsideFile {
@@ -591,7 +595,7 @@ export async function locateInside(
         return { matches };
     }
     for (const folder of new Set(folders)) {
-        const found = (await list(folder).catch(() => [] as string[]))
+        const found = (await list(folder))
             .filter((listed) => listed === wanted || listed.endsWith(`/${wanted}`))
             .map((listed) => fs.path.join(folder, listed))
             .sort((a, b) => a.length - b.length || a.localeCompare(b));

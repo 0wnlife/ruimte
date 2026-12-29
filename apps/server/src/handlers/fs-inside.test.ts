@@ -43,7 +43,7 @@ function tools(guest: () => FakeProjectFs, ripgrep: boolean): FakeSpawn {
         const files = (await guest().list(options.cwd, { depth: 12 })).entries.filter((entry) => entry.kind === 'file' && !entry.path.includes('/.ruimte/'));
         const relative = files.map((entry) => entry.path.slice(options.cwd.length + 1));
 
-        if (argv[0] === 'git' && argv[1] === 'ls-files') {
+        if (argv[0] === 'git' && argv.includes('ls-files')) {
             return ran(relative.map((path) => `${path}\0`).join(''));
         }
         if (argv[0] === 'rg' && ripgrep) {
@@ -413,6 +413,30 @@ describe('a folder that exists only inside an environment', () => {
             return looking(asked);
         };
         expect(await ask('fs.write', { path, text: 'new', expectedMtime: 0 })).toMatchObject(ended);
+    });
+
+    test('says that the guest failed, never that a folder is empty or not there', async () => {
+        const ended = { ok: false, error: { code: 'ended' } };
+
+        for (const path of [INSIDE, `${INSIDE}/src`]) {
+            guest.refuse(path, 'ended');
+            expect(await ask('fs.list', { path: FOLDER, depth: 2 })).toMatchObject(ended);
+            guest.refuse(path, null);
+        }
+        guest.names = async () => {
+            throw new ProjectFsError('ended', 'the file guest ended');
+        };
+        guest.refuse(`${INSIDE}/README.md`, 'ended');
+        expect(await ask('fs.locate', { cwd: FOLDER, path: 'README.md' })).toMatchObject(ended);
+    });
+
+    test('lists what it can read around a folder that is closed to it, and says that something is missing', async () => {
+        guest.refuse(`${INSIDE}/src`, 'denied');
+
+        const listed = (await ask('fs.list', { path: FOLDER, depth: 2 })) as { result: { entries: { path: string }[]; truncated: boolean } };
+
+        expect(listed.result.truncated).toBe(true);
+        expect(listed.result.entries.map((entry) => entry.path)).toEqual([at('src'), at('logo.png'), at('README.md')]);
     });
 
     test('leaves no half file behind when a new file cannot be written whole', async () => {

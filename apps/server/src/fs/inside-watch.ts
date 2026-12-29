@@ -1,6 +1,6 @@
 import { resolve } from 'node:path';
 import { ClientSinks } from '../client-sinks.ts';
-import { ProjectFsError } from '../disk/fs-error.ts';
+import { isUnanswered } from '../disk/fs-error.ts';
 import { insideOwnerOf, readInsideOnly } from '../disk/inside-path.ts';
 import type { PlaceKey } from '../disk/place-key.ts';
 import type { FsBurst, ProjectFs, Unwatch } from '../disk/project-fs.ts';
@@ -29,7 +29,7 @@ export interface InsideWatcherDeps {
 
 /* Whether a watch that could not open may open later without the client asking again. */
 function mayComeBack(e: unknown): boolean {
-    return e instanceof InsideError ? e.code === 'environment-not-ready' : e instanceof ProjectFsError && ['ended', 'not-ready', 'timeout'].includes(e.code);
+    return isUnanswered(e) || (e instanceof InsideError && e.code === 'environment-not-ready');
 }
 
 /*
