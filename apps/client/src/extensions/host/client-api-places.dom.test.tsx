@@ -14,7 +14,7 @@ import { createWorkspaceStores, defaultWorkspaceStores } from '@/state/workspace
 import { CellViewContext, type WorkspaceStores } from '@/state/workspace-stores';
 import { mount, until, type Mounted } from '../../../testing/dom';
 import { connectFakeMachine, FakeMachine } from '../../../testing/fake-machine';
-import { canvasOf, noteNode, projectDocument, projectSummary } from '../../../testing/project-fixtures';
+import { canvasOf, chatView, noteNode, projectDocument, projectSummary } from '../../../testing/project-fixtures';
 
 const HOME = projectSummary('home', 'Home', '/work/home');
 const GUEST = projectSummary('guest', 'Guest', '/work/guest');
@@ -352,6 +352,18 @@ describe('the canvas calls of forProject while another project is in front', () 
 
         expect(await agents.start({ prompt: 'Go', near: [{ id: named[drawn] }] })).toEqual({ ok: true, value: { id: 'started' } });
         expect(machine.requests('extension.agentStart')).toMatchObject([{ projectId: drawn.toLowerCase(), viewId: 'main', beside: named[drawn] }]);
+    });
+
+    test.each(SIDES)('starts a chat on the canvas of $drawn when it names a chat in a view of its own', async ({ drawn, inFront }) => {
+        machine.answer('extension.agentStart', () => ({ nodeId: 'started' }));
+        const place = drawn === 'Home' ? defaultWorkspaceStores : guest;
+        place.document.setState(({ views }) => ({ views: [...views, chatView('talk')] }));
+        toFront(inFront);
+
+        const { agents } = loaded().forProject({ id: drawn.toLowerCase() });
+
+        expect(await agents.start({ prompt: 'Go', near: [{ id: 'talk' }] })).toEqual({ ok: true, value: { id: 'started' } });
+        expect(machine.requests('extension.agentStart')).toMatchObject([{ projectId: drawn.toLowerCase(), viewId: 'main' }]);
     });
 });
 
