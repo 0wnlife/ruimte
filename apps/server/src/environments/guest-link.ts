@@ -25,6 +25,9 @@ const STDERR_WAIT_MS = 1_000;
 // How long a guest that answered has to leave by itself once its input ended: it gives the programs it runs two seconds.
 export const GUEST_LEAVE_MS = 3_000;
 
+// How long it has after SIGTERM, which it only hears between two file operations: one that hangs, as on a dead mount, takes a SIGKILL.
+export const GUEST_KILL_MS = 3_000;
+
 /* A frame the guest sends by itself, for a program or a watch that goes on. */
 export type GuestEvent = Exclude<GuestFrame, { kind: 'ready' | 'answer' | 'refusal' }>;
 
@@ -319,10 +322,16 @@ export class GuestLink {
         if (this.hasExited) {
             return;
         }
-        if (this.isReady) {
-            this.cancelStop = this.schedule(() => process?.kill('SIGTERM'), GUEST_LEAVE_MS);
-        } else {
+
+        const signal = (): void => {
+            this.cancelStop = this.schedule(() => process?.kill('SIGKILL'), GUEST_KILL_MS);
             process?.kill('SIGTERM');
+        };
+
+        if (this.isReady) {
+            this.cancelStop = this.schedule(signal, GUEST_LEAVE_MS);
+        } else {
+            signal();
         }
     }
 

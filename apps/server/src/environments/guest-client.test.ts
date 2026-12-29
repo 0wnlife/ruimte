@@ -4,7 +4,7 @@ import { ProjectFsError } from '../disk/fs-error.ts';
 import { projectKey } from '../disk/place-key.ts';
 import type { FsBurst } from '../disk/project-fs.ts';
 import { GuestFs, startGuestFs } from './guest-client.ts';
-import { GUEST_LEAVE_MS, GUEST_MAX_IN_FLIGHT, GUEST_OP_TIMEOUT_MS, GUEST_READY_TIMEOUT_MS } from './guest-link.ts';
+import { GUEST_KILL_MS, GUEST_LEAVE_MS, GUEST_MAX_IN_FLIGHT, GUEST_OP_TIMEOUT_MS, GUEST_READY_TIMEOUT_MS } from './guest-link.ts';
 import { GUEST_CHUNK, GUEST_MAX_UNBOUNDED_RUNS } from './guest-runs.ts';
 
 type ChatProcess = ReturnType<SpawnChatProcess>;
@@ -468,6 +468,25 @@ test('a guest gets the time to leave by itself before its exec is signaled', asy
     expect(signals).toEqual(['SIGTERM']);
 });
 
+test('a guest stuck past its SIGTERM is killed, and one that left on it is not', async () => {
+    const stuck = await readyGuest();
+
+    stuck.guest.end();
+    stuck.clock.advance(GUEST_LEAVE_MS);
+    stuck.clock.advance(GUEST_KILL_MS - 1);
+    expect(stuck.signals).toEqual(['SIGTERM']);
+    stuck.clock.advance(1);
+    expect(stuck.signals).toEqual(['SIGTERM', 'SIGKILL']);
+
+    const left = await readyGuest();
+
+    left.guest.end();
+    left.clock.advance(GUEST_LEAVE_MS);
+    left.exit(0);
+    left.clock.advance(GUEST_KILL_MS);
+    expect(left.signals).toEqual(['SIGTERM']);
+});
+
 test('an exec that ended is not signaled, and one that never answered is at once', async () => {
     const left = await readyGuest();
 
@@ -480,6 +499,8 @@ test('an exec that ended is not signaled, and one that never answered is at once
 
     silent.guest.end();
     expect(silent.signals).toEqual(['SIGTERM']);
+    silent.clock.advance(GUEST_KILL_MS);
+    expect(silent.signals).toEqual(['SIGTERM', 'SIGKILL']);
     await silent.guest.ended.catch(() => undefined);
 });
 

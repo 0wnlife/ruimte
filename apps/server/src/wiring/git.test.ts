@@ -11,3 +11,13 @@ test('work from other machines is known by paths of the machine, never for the s
     expect(onGit(MACHINE_GIT, () => [work.branches(), work.folders()])).toEqual([['sent'], ['/work/sent']]);
     expect(onGit(inside, () => [work.branches(), work.folders()])).toEqual([[], []]);
 });
+
+test('a worktree cut from the work of another machine is written down on the machine and refused inside an environment', async () => {
+    const marked: unknown[] = [];
+    const work = foreignWork({ peerBranches: () => [], worktreeFolders: () => [], untrustFolder: async (...folder) => void marked.push(folder) });
+    const inside = gitExecutorOn(new FakeProjectFs({ place: { kind: 'environment', id: projectKey('one'), life: 1 } }));
+
+    await onGit(MACHINE_GIT, () => work.untrust('/work/cut', 'cut'));
+    await expect(onGit(inside, () => work.untrust('/work/other', 'other'))).rejects.toThrow('from work of another machine');
+    expect(marked).toEqual([['/work/cut', 'cut']]);
+});

@@ -13,7 +13,7 @@ import { IgnoredCopies } from '../git/ignored-copies.ts';
 import { machineService, readGit } from '../git/machine.ts';
 import { MergeProposals } from '../git/merge-proposals.ts';
 import { forgetRepos, provideAddedFolders } from '../git/repo-cache.ts';
-import { machineStateIn } from '../git/run.ts';
+import { GitError, machineStateIn } from '../git/run.ts';
 import { GitStatusWatcher } from '../git/status-watcher.ts';
 import { readStatusAt } from '../git/status.ts';
 import { agentsWorkingIn, worktreeAgents, type InsideFolder } from '../git/worktree-agents.ts';
@@ -79,7 +79,14 @@ export function foreignWork(peers: Pick<PeerLinks, 'peerBranches' | 'worktreeFol
     return {
         branches: () => (gitInside() ? [] : peers.peerBranches()),
         folders: () => (gitInside() ? [] : peers.worktreeFolders()),
-        untrust: (path, branch) => peers.untrustFolder(path, branch)
+        untrust: async (path, branch) => {
+            // Written down by its path here it would mark another folder, and unmarked it would pass for the person's own work.
+            if (gitInside()) {
+                throw new GitError('git-failed', 'Ruimte cannot make a worktree inside an environment from work of another machine yet.');
+            }
+
+            await peers.untrustFolder(path, branch);
+        }
     };
 }
 
