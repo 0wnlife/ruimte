@@ -722,7 +722,7 @@ describe('a bound project', () => {
             return Promise.resolve();
         };
         setUp(insideAnswers(), undefined, { sharesAccount: () => false, homeOf: () => Promise.resolve(home) });
-        environments.useAgents({ clis: () => [], accountFolders: () => [{ kind: 'claude', folder }] });
+        environments.useAgents({ clis: () => [], installLine: () => null, accountFolders: () => [{ kind: 'claude', folder }] });
         withProviders(provider(state, { control, copiesHome: true }), provider(state, { id: 'podman/container', control }));
 
         await environments.bind('p1', 'docker/container');

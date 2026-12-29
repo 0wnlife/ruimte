@@ -6845,6 +6845,7 @@ function createServerApi(options) {
         description: environment.description ?? "",
         network: typeof environment.network === "function" ? "ask" : environment.network ?? "isolated",
         joinsArguments: environment.joinsArguments === true,
+        copiesHome: environment.copiesHome === true,
         actions: [...environment.rebuild === undefined ? [] : ["rebuild"], ...environment.remove === undefined ? [] : ["remove"]]
       });
     },

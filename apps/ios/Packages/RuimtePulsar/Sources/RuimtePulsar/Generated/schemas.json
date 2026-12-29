@@ -50722,6 +50722,129 @@
       "registration"
     ]
   },
+  "request.environment.addCopy.payload": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+      "projectId": {
+        "anyOf": [
+          {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "path": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 4096
+      }
+    },
+    "required": [
+      "projectId",
+      "path"
+    ]
+  },
+  "request.environment.addCopy.result": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+      "items": {
+        "maxItems": 1000,
+        "type": "array",
+        "items": {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 4200
+            },
+            "kind": {
+              "type": "string",
+              "maxLength": 64
+            },
+            "group": {
+              "type": "string",
+              "maxLength": 64
+            },
+            "title": {
+              "type": "string",
+              "maxLength": 256
+            },
+            "paths": {
+              "maxItems": 16,
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "path": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 4096
+                  },
+                  "there": {
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "path",
+                  "there"
+                ]
+              }
+            },
+            "on": {
+              "type": "boolean"
+            },
+            "machine": {
+              "type": "boolean"
+            },
+            "removable": {
+              "type": "boolean"
+            },
+            "notes": {
+              "maxItems": 200,
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "code": {
+                    "type": "string",
+                    "maxLength": 64
+                  },
+                  "detail": {
+                    "type": "string",
+                    "maxLength": 4096
+                  }
+                },
+                "required": [
+                  "code",
+                  "detail"
+                ]
+              }
+            }
+          },
+          "required": [
+            "id",
+            "kind",
+            "paths",
+            "on"
+          ]
+        }
+      },
+      "unreadable": {
+        "type": "string",
+        "maxLength": 4000
+      }
+    },
+    "required": [
+      "items"
+    ]
+  },
   "request.environment.bind.payload": {
     "$schema": "https://json-schema.org/draft/2020-12/schema",
     "type": "object",
@@ -50988,6 +51111,123 @@
       "ready"
     ]
   },
+  "request.environment.copies.payload": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+      "projectId": {
+        "anyOf": [
+          {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256
+          },
+          {
+            "type": "null"
+          }
+        ]
+      }
+    },
+    "required": [
+      "projectId"
+    ]
+  },
+  "request.environment.copies.result": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+      "items": {
+        "maxItems": 1000,
+        "type": "array",
+        "items": {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 4200
+            },
+            "kind": {
+              "type": "string",
+              "maxLength": 64
+            },
+            "group": {
+              "type": "string",
+              "maxLength": 64
+            },
+            "title": {
+              "type": "string",
+              "maxLength": 256
+            },
+            "paths": {
+              "maxItems": 16,
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "path": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 4096
+                  },
+                  "there": {
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "path",
+                  "there"
+                ]
+              }
+            },
+            "on": {
+              "type": "boolean"
+            },
+            "machine": {
+              "type": "boolean"
+            },
+            "removable": {
+              "type": "boolean"
+            },
+            "notes": {
+              "maxItems": 200,
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "code": {
+                    "type": "string",
+                    "maxLength": 64
+                  },
+                  "detail": {
+                    "type": "string",
+                    "maxLength": 4096
+                  }
+                },
+                "required": [
+                  "code",
+                  "detail"
+                ]
+              }
+            }
+          },
+          "required": [
+            "id",
+            "kind",
+            "paths",
+            "on"
+          ]
+        }
+      },
+      "unreadable": {
+        "type": "string",
+        "maxLength": 4000
+      }
+    },
+    "required": [
+      "items"
+    ]
+  },
   "request.environment.install.payload": {
     "$schema": "https://json-schema.org/draft/2020-12/schema",
     "type": "object",
@@ -51169,6 +51409,9 @@
                   "remove"
                 ]
               }
+            },
+            "copiesHome": {
+              "type": "boolean"
             }
           },
           "required": [
@@ -51327,6 +51570,256 @@
       "environment",
       "state",
       "ready"
+    ]
+  },
+  "request.environment.removeCopy.payload": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+      "projectId": {
+        "anyOf": [
+          {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "id": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 4200
+      }
+    },
+    "required": [
+      "projectId",
+      "id"
+    ]
+  },
+  "request.environment.removeCopy.result": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+      "items": {
+        "maxItems": 1000,
+        "type": "array",
+        "items": {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 4200
+            },
+            "kind": {
+              "type": "string",
+              "maxLength": 64
+            },
+            "group": {
+              "type": "string",
+              "maxLength": 64
+            },
+            "title": {
+              "type": "string",
+              "maxLength": 256
+            },
+            "paths": {
+              "maxItems": 16,
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "path": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 4096
+                  },
+                  "there": {
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "path",
+                  "there"
+                ]
+              }
+            },
+            "on": {
+              "type": "boolean"
+            },
+            "machine": {
+              "type": "boolean"
+            },
+            "removable": {
+              "type": "boolean"
+            },
+            "notes": {
+              "maxItems": 200,
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "code": {
+                    "type": "string",
+                    "maxLength": 64
+                  },
+                  "detail": {
+                    "type": "string",
+                    "maxLength": 4096
+                  }
+                },
+                "required": [
+                  "code",
+                  "detail"
+                ]
+              }
+            }
+          },
+          "required": [
+            "id",
+            "kind",
+            "paths",
+            "on"
+          ]
+        }
+      },
+      "unreadable": {
+        "type": "string",
+        "maxLength": 4000
+      }
+    },
+    "required": [
+      "items"
+    ]
+  },
+  "request.environment.setCopy.payload": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+      "projectId": {
+        "anyOf": [
+          {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "id": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 4200
+      },
+      "on": {
+        "type": "boolean"
+      }
+    },
+    "required": [
+      "projectId",
+      "id",
+      "on"
+    ]
+  },
+  "request.environment.setCopy.result": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+      "items": {
+        "maxItems": 1000,
+        "type": "array",
+        "items": {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 4200
+            },
+            "kind": {
+              "type": "string",
+              "maxLength": 64
+            },
+            "group": {
+              "type": "string",
+              "maxLength": 64
+            },
+            "title": {
+              "type": "string",
+              "maxLength": 256
+            },
+            "paths": {
+              "maxItems": 16,
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "path": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 4096
+                  },
+                  "there": {
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "path",
+                  "there"
+                ]
+              }
+            },
+            "on": {
+              "type": "boolean"
+            },
+            "machine": {
+              "type": "boolean"
+            },
+            "removable": {
+              "type": "boolean"
+            },
+            "notes": {
+              "maxItems": 200,
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "code": {
+                    "type": "string",
+                    "maxLength": 64
+                  },
+                  "detail": {
+                    "type": "string",
+                    "maxLength": 4096
+                  }
+                },
+                "required": [
+                  "code",
+                  "detail"
+                ]
+              }
+            }
+          },
+          "required": [
+            "id",
+            "kind",
+            "paths",
+            "on"
+          ]
+        }
+      },
+      "unreadable": {
+        "type": "string",
+        "maxLength": 4000
+      }
+    },
+    "required": [
+      "items"
     ]
   },
   "request.environment.status.payload": {
