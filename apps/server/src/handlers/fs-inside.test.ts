@@ -504,4 +504,105 @@ describe('a folder that exists only inside an environment', () => {
             error: { code: 'outside-project' }
         });
     });
+
+    test('tells the language servers of its project of a save, a create, a move and a delete, their edits made where each file is', async () => {
+        const note = join(machineFolder, 'note.md');
+        await writeFile(note, 'see new');
+        const heard: unknown[][] = [];
+        setUp(true, {
+            saved: async (path, text) => void heard.push(['saved', path, text]),
+            createFiles: async (_client, projectId, path, directory, _edits, file) => {
+                heard.push(['create', projectId, path, directory]);
+                await file.move();
+
+                return [];
+            },
+            renameFiles: async (_client, projectId, from, to, _edits, file) => {
+                heard.push(['rename', projectId, from, to]);
+                // The edit of an import beside it, a file of the project's folder on the machine and one more made there.
+                await file.write(at('src/main.ts'), 'import "./moved";\n');
+                await file.write(note, 'see moved');
+                await file.create(at('src/index.ts'), 'made');
+                await file.rename(at('src/index.ts'), at('src/all.ts'), false);
+                await file.delete(at('logo.png'));
+                await file.move();
+
+                return [at('src/main.ts')];
+            },
+            deleteFiles: async (_client, projectId, path, _edits, file) => {
+                heard.push(['delete', projectId, path]);
+                await file.move();
+
+                return [];
+            }
+        });
+        const projectId = 'app';
+        const read = (await ask('fs.read', { path: at('README.md') })) as { result: { mtime: number } };
+
+        await ask('fs.write', { path: at('README.md'), text: 'saved', expectedMtime: read.result.mtime });
+        await ask('fs.create', { path: at('docs/new.md'), kind: 'file', text: 'made', projectId });
+        expect(await ask('fs.rename', { path: at('docs/new.md'), to: at('docs/moved.md'), projectId })).toMatchObject({
+            ok: true,
+            result: { edited: [at('src/main.ts')] }
+        });
+        // The path names its project itself, whatever the request says.
+        await ask('fs.delete', { path: at('docs/moved.md'), projectId: 'twin' });
+        // Without a project no server is asked, as on the machine.
+        expect(await ask('fs.create', { path: at('docs/quiet.md'), kind: 'file', text: '' })).toMatchObject({ ok: true });
+
+        expect(heard).toEqual([
+            ['saved', at('README.md'), 'saved'],
+            ['create', 'app', at('docs/new.md'), false],
+            ['rename', 'app', at('docs/new.md'), at('docs/moved.md')],
+            ['delete', 'app', at('docs/moved.md')]
+        ]);
+        expect(guest.text(`${INSIDE}/src/main.ts`)).toBe('import "./moved";\n');
+        expect(guest.text(`${INSIDE}/src/all.ts`)).toBe('made');
+        expect(guest.exists(`${INSIDE}/logo.png`)).toBe(false);
+        expect(guest.exists(`${INSIDE}/docs/moved.md`)).toBe(false);
+        expect(await readFile(note, 'utf8')).toBe('see moved');
+        expect(twin.text(`${INSIDE}/README.md`)).toBe('of the other project');
+    });
+
+    test('makes the edit of a file there that comes with a move in the folder on the machine', async () => {
+        const from = join(machineFolder, 'old.ts');
+        const to = join(machineFolder, 'new.ts');
+        await writeFile(from, 'here');
+        let crossing: unknown;
+        setUp(true, {
+            ...NO_LANGUAGE_SERVERS,
+            renameFiles: async (_client, _projectId, _from, _to, _edits, file) => {
+                await file.write(at('src/main.ts'), 'import "./new";\n');
+                crossing = await file.rename(at('README.md'), join(machineFolder, 'README.md'), false).catch((error: unknown) => error);
+                await file.move();
+
+                return [];
+            }
+        });
+
+        expect(await ask('fs.rename', { path: from, to, projectId: 'app' })).toMatchObject({ ok: true });
+        expect(guest.text(`${INSIDE}/src/main.ts`)).toBe('import "./new";\n');
+        expect(crossing).toMatchObject({ code: 'not-inside' });
+        expect(await readFile(to, 'utf8')).toBe('here');
+    });
+
+    test('asks no language server about a create, a move or a delete it refuses, so none edits a file first', async () => {
+        const asked: string[] = [];
+        const never = (what: string) => async (): Promise<string[]> => {
+            asked.push(what);
+
+            return [];
+        };
+        setUp(true, { saved: async () => undefined, createFiles: never('create'), renameFiles: never('rename'), deleteFiles: never('delete') });
+        const projectId = 'app';
+
+        expect(await ask('fs.create', { path: at('README.md'), kind: 'file', text: 'x', projectId })).toMatchObject({ ok: false, error: { code: 'exists' } });
+        expect(await ask('fs.create', { path: OUTSIDE, kind: 'file', text: 'x', projectId })).toMatchObject({ ok: false, error: { code: 'outside-project' } });
+        expect(await ask('fs.rename', { path: at('src/main.ts'), to: at('README.md'), projectId })).toMatchObject({ ok: false, error: { code: 'exists' } });
+        expect(await ask('fs.rename', { path: at('gone.ts'), to: at('new.ts'), projectId })).toMatchObject({ ok: false, error: { code: 'not-found' } });
+        expect(await ask('fs.delete', { path: at('gone.ts'), projectId })).toMatchObject({ ok: false, error: { code: 'not-found' } });
+        refusal = 'the box is stopped';
+        expect(await ask('fs.delete', { path: at('README.md'), projectId })).toMatchObject({ ok: false, error: { code: 'environment-not-ready' } });
+        expect(asked).toEqual([]);
+    });
 });
