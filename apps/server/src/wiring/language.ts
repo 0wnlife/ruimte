@@ -38,7 +38,7 @@ interface LanguageInput {
     lineage: Pick<AgentLineageStore, 'madeBy'>;
     seams: Pick<DaemonSeams, 'clock' | 'language' | 'git'>;
     git: Pick<GitBundle, 'worktrees' | 'checkouts' | 'merges'>;
-    environments: Pick<Environments, 'onInsideGrew'>;
+    environments: Pick<Environments, 'onInsideGrew' | 'projectsChanged'>;
 }
 
 export async function wireLanguage({
@@ -71,6 +71,8 @@ export async function wireLanguage({
         agentWorktrees: (folder) => git.worktrees.agentWorktrees(folder)
     });
     await host.load();
+    // Here, where the projects are wired, since the environments are built before them and ask them for their folders.
+    projects.onProjectsChanged(() => environments.projectsChanged());
     environments.onInsideGrew(() => void bestEffort('Stopping the language servers of a folder an environment shows', host.stopRefused()));
     const editorAssist = new EditorAssistModel({ home, registry: providers.providers, accounts: providers.accounts });
     const provenance = new ProvenanceService({
