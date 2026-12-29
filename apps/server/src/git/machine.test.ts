@@ -14,9 +14,11 @@ const IN_PLACE = new Set([
     'fs/inside-files.ts',
     'fs/inside-search.ts',
     'handlers/git.ts',
+    'hosts/providers/github/github-provider.ts',
     'provenance/file-versions.ts',
     'provenance/provenance-service.ts',
-    'wiring/agents.ts'
+    'wiring/agents.ts',
+    'wiring/git.ts'
 ]);
 
 test('only what runs in the place of a project calls git without naming the machine', async () => {

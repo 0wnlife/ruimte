@@ -150,7 +150,9 @@ export const HostBranchesPayloadSchema = z.object({
 export const HostBranchesResultSchema = z.object({
     // One per folder asked for, without a change where its branch has none or its remote is on no host this machine reads.
     branches: z.array(z.object({ cwd: z.string(), change: HostBranchChangeSchema.optional() })),
-    unreachable: HostUnreachableReasonSchema.optional()
+    unreachable: HostUnreachableReasonSchema.optional(),
+    // The host's CLI ran inside an environment, so that is where it is missing or signed out.
+    unreachableInside: z.boolean().optional()
 });
 export type HostBranchesResult = z.infer<typeof HostBranchesResultSchema>;
 

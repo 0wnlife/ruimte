@@ -3,8 +3,9 @@ import { hostFs } from '../disk/host-fs.ts';
 import { projectKey } from '../disk/place-key.ts';
 import { readyFs, type FsLookup } from '../disk/project-fs.ts';
 import type { Environments } from '../environments/environments.ts';
+import { currentGit } from '../git/executor.ts';
 import { FakeProjectFs } from '../testing/fake-project-fs.ts';
-import { gitPlaceOf } from './inside-places.ts';
+import { gitPlaceOf, inFolderPlace } from './inside-places.ts';
 
 const BOX = { environment: 'docker/container', instance: 'box' };
 const MACHINE: FsLookup = { kind: 'ready', fs: hostFs };
@@ -45,4 +46,18 @@ describe('where a git request runs', () => {
         expect(await placeOf({ location: { ...BOX, title: 'Box' } } as never)).toBe(STOPPED);
         expect(readyFs(await placeOf({}))).toBe(hostFs);
     });
+});
+
+test('what names only a folder runs where the work in it runs, and not at all while that is not ready', async () => {
+    const run = inFolderPlace({ at: async (path) => (path === '/bound' ? BOUND : path === '/stopped' ? STOPPED : MACHINE) });
+    let ran = false;
+
+    expect(await run('/bound', async () => currentGit().fs)).toBe(readyFs(BOUND));
+    expect(await run('/app', async () => currentGit().fs)).toBe(hostFs);
+    await expect(
+        run('/stopped', async () => {
+            ran = true;
+        })
+    ).rejects.toThrow('the container is stopped');
+    expect(ran).toBe(false);
 });

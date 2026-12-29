@@ -1,9 +1,7 @@
-import { tmpdir } from 'node:os';
 import type { GitAuthorsResult } from '@ruimte/contracts';
 import { cacheKey } from '../disk/fs-place.ts';
-import { currentGit, gitOnMachine } from './executor.ts';
+import { currentGit } from './executor.ts';
 import { ghOutput, runGh, type GhRunner } from './github.ts';
-import { git } from './run.ts';
 
 // Authors change rarely; a log that reloads on every status should not ask GitHub each time.
 const KEPT_MS = 60 * 60_000;
@@ -18,43 +16,12 @@ const COMMITS = [
 
 type Author = GitAuthorsResult['authors'][number];
 
-const SLUG_PART = /^[A-Za-z0-9._-]+$/;
-
-/* `owner/repo` of a GitHub remote in any spelling git takes (HTTPS, SSH, scp-style), or null for another host. */
-export function githubSlugOf(url: string): string | null {
-    const match =
-        /^(?:https?:\/\/(?:[^@/]+@)?github\.com\/|ssh:\/\/(?:[^@/]+@)?github\.com(?::\d+)?\/|[^@\s]+@github\.com:)([^/]+)\/([^/]+?)(?:\.git)?\/?$/.exec(
-            url.trim()
-        );
-    if (match === null || !SLUG_PART.test(match[1]!) || !SLUG_PART.test(match[2]!) || match[2] === '.' || match[2] === '..') {
-        return null;
-    }
-    return `${match[1]}/${match[2]}`;
-}
-
-/*
- * Where gh runs and which repository it names. gh is the machine's own CLI and fills `{owner}/{repo}` from the folder's
- * remotes, which are read where the checkout's git runs: git there reads `origin`, and gh is handed the name.
- */
-async function ghPlace(cwd: string): Promise<{ args: string[]; cwd: string } | null> {
-    if (gitOnMachine()) {
-        return { args: COMMITS, cwd };
-    }
-    const remote = await git(['remote', 'get-url', 'origin'], cwd);
-    const slug = remote === null ? null : githubSlugOf(remote);
-    return slug === null ? null : { args: COMMITS.map((arg) => arg.replace('{owner}/{repo}', slug)), cwd: tmpdir() };
-}
-
 /*
  * Which GitHub account wrote with which address, as GitHub linked the repository's last hundred commits.
  * Only the repository's own name goes to GitHub, which already holds those commits; an address never does.
  */
 export async function readAuthors(run: GhRunner, cwd: string): Promise<Author[]> {
-    const place = await ghPlace(cwd);
-    if (place === null) {
-        return [];
-    }
-    const parsed: unknown = JSON.parse(await ghOutput(run, place.args, place.cwd));
+    const parsed: unknown = JSON.parse(await ghOutput(run, COMMITS, cwd));
     const authors = new Map<string, number>();
 
     if (!Array.isArray(parsed)) {

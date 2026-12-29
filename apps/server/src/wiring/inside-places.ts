@@ -1,6 +1,9 @@
 import { hostFs } from '../disk/host-fs.ts';
+import { readyFs } from '../disk/project-fs.ts';
 import type { Environments } from '../environments/environments.ts';
+import type { WorkPlaces } from '../environments/work-places.ts';
 import { insidePlaces, type InsidePlaces } from '../fs/inside-place.ts';
+import { gitExecutorOn, onGit } from '../git/executor.ts';
 import type { GitDeps } from '../handlers/git.ts';
 import type { ProjectStore } from '../projects/project-store.ts';
 
@@ -60,4 +63,11 @@ export function gitPlaceOf(environments: Pick<Environments, 'work' | 'files'>): 
 
         return folder === null ? { kind: 'ready', fs: hostFs } : await environments.work.at(folder);
     };
+}
+
+/* Runs git, and what runs git itself, where the work in `folder` runs. It throws why while that is not ready. */
+export type InFolderPlace = <T>(folder: string, work: () => Promise<T>) => Promise<T>;
+
+export function inFolderPlace(places: Pick<WorkPlaces, 'at'>): InFolderPlace {
+    return async (folder, work) => await onGit(gitExecutorOn(readyFs(await places.at(folder))), work);
 }

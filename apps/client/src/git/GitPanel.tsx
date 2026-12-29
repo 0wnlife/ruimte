@@ -740,7 +740,7 @@ export function GitPanel() {
                     />
                 </div>
             )}
-            <PullRequestsUnreachable reason={pullRequests.unreachable} onRetry={() => pullRequests.ask(true)} />
+            <PullRequestsUnreachable host={pullRequests.unreachable} onRetry={() => pullRequests.ask(true)} />
             {showsWorktrees ? (
                 <WorktreeList
                     entries={entries}
