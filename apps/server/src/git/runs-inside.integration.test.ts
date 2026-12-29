@@ -1,4 +1,4 @@
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, spyOn, test } from 'bun:test';
+import { describe, expect, spyOn } from 'bun:test';
 import { appendFile, chmod, mkdir, realpath, stat, symlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { provideInsideFolders, startRefusal } from '../disk/machine-start.ts';
@@ -7,6 +7,7 @@ import { listDirectory } from '../fs/list.ts';
 import { listSearchableFiles } from '../fs/search.ts';
 import { ShownChanges } from '../hosts/shown-changes.ts';
 import { runCommand } from '../routines/command-run.ts';
+import { afterAll, afterEach, beforeAll, beforeEach, test } from '../testing/machine-test.ts';
 import { GitActions } from './actions.ts';
 import { findCommits } from './find-commits.ts';
 import { IdentityReader } from './identity.ts';

@@ -10,8 +10,8 @@ import { checkCwd } from '../agent-calls/project-paths.ts';
 import type { DatabasePlace } from '../database/agent-databases.ts';
 import { nullUnlessInside, RunsInsideError } from '../disk/machine-start.ts';
 import { locateFile } from '../fs/locate.ts';
-import { cachedRepos } from '../git/repo-cache.ts';
-import { git, toplevel, GitError } from '../git/run.ts';
+import { cachedRepos, git, toplevel } from '../git/machine.ts';
+import { GitError } from '../git/run.ts';
 import { UiSourceAccessSchema, type UiSourceAccess } from './ui-access.ts';
 import type { UiSourceHosts } from './ui-sources.ts';
 

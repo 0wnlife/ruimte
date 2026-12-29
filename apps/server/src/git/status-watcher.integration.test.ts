@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test';
+import { describe, expect, spyOn } from 'bun:test';
 import { mkdir, mkdtemp, realpath, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -9,6 +9,7 @@ import { provideInsideFolders } from '../disk/machine-start.ts';
 import { MAX_CHANGED_PATHS } from '../disk/shared-watch.ts';
 import { SharedWatch } from '../disk/shared-watch.ts';
 import { FolderWatcher } from '../fs/watch.ts';
+import { afterEach, beforeEach, test } from '../testing/machine-test.ts';
 import { RepositoryRoots } from './repository-roots.ts';
 import { GitStatusWatcher } from './status-watcher.ts';
 import { forgetBase, readStatusAt } from './status.ts';
@@ -314,20 +315,23 @@ describe('GitStatusWatcher', () => {
         expect(changed).toEqual([]);
     });
 
-    test('a checkout whose project went into an environment tells its panels once and is left alone', async () => {
-        await watcher.watch('c1', repo);
-        await watcher.status(repo);
-        const stop = provideInsideFolders({ folders: () => [repo], worktreeFolders: () => [] });
+    test.each(['tracked.txt', join('.git', 'index')])(
+        'a checkout whose project went into an environment tells its panels once and is left alone, after %s',
+        async (path) => {
+            await watcher.watch('c1', repo);
+            await watcher.status(repo);
+            const stop = provideInsideFolders({ folders: () => [repo], worktreeFolders: () => [] });
 
-        try {
-            fake.on(repo).emit('tracked.txt');
-            await fake.settle();
-            expect(changed).toEqual([{ cwd: repo }]);
-            await expect(watcher.status(repo)).rejects.toMatchObject({ code: 'runs-inside' });
-        } finally {
-            stop();
+            try {
+                fake.on(repo).emit(path);
+                await fake.settle();
+                expect(changed).toEqual([{ cwd: repo }]);
+                await expect(watcher.status(repo)).rejects.toMatchObject({ code: 'runs-inside' });
+            } finally {
+                stop();
+            }
         }
-    });
+    );
 
     test('an unwatched checkout goes quiet', async () => {
         await watcher.watch('c1', repo);

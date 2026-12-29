@@ -1,7 +1,7 @@
-import { readFile } from 'node:fs/promises';
-import { join, resolve } from 'node:path';
 import type { GitRef, GitRefCommitResult, GitRefsResult, GitStash } from '@ruimte/contracts';
-import { nativePath } from './native-path.ts';
+import { orUnseen } from '../disk/fs-error.ts';
+import { gitNative, gitPaths } from './executor.ts';
+import { readRepoText, repoKind } from './repo-files.ts';
 import { FIELD, GitError, git, toplevel, verifyRev } from './run.ts';
 import { resolveBase } from './status.ts';
 
@@ -26,7 +26,7 @@ export function parseWorktreeList(output: string): Listed[] {
     let current: Listed | null = null;
     for (const line of output.split('\n')) {
         if (line.startsWith('worktree ')) {
-            current = { path: nativePath(line.slice('worktree '.length)), branch: null, head: null, locked: false, prunable: false };
+            current = { path: gitNative(line.slice('worktree '.length)), branch: null, head: null, locked: false, prunable: false };
             entries.push(current);
         } else if (current === null) {
             continue;
@@ -45,8 +45,8 @@ export function parseWorktreeList(output: string): Listed[] {
 
 /* The git folder of a checkout: `.git` itself, or the folder a `gitdir:` line in a `.git` file names. */
 async function ownGitDir(checkout: string): Promise<string | null> {
-    const dotGit = join(checkout, '.git');
-    const pointer = await readFile(dotGit, 'utf8').catch((e: unknown) => (e instanceof Error && 'code' in e && e.code === 'EISDIR' ? '' : null));
+    const dotGit = gitPaths().join(checkout, '.git');
+    const pointer = (await repoKind(dotGit)) === 'directory' ? '' : await readRepoText(dotGit);
 
     if (pointer === null) {
         return null;
@@ -54,7 +54,7 @@ async function ownGitDir(checkout: string): Promise<string | null> {
 
     const named = /^gitdir: (.+)$/m.exec(pointer)?.[1]?.trim();
 
-    return named === undefined ? dotGit : resolve(checkout, named);
+    return named === undefined ? dotGit : gitPaths().resolve(checkout, named);
 }
 
 /*
@@ -69,7 +69,7 @@ async function operationBranch(checkout: string): Promise<string | null> {
     }
 
     for (const file of ['rebase-merge/head-name', 'rebase-apply/head-name']) {
-        const headName = (await readFile(join(gitDir, file), 'utf8').catch(() => '')).trim();
+        const headName = ((await readRepoText(gitPaths().join(gitDir, file))) ?? '').trim();
 
         if (headName.startsWith('refs/heads/')) {
             return headName.slice('refs/heads/'.length);
@@ -77,7 +77,7 @@ async function operationBranch(checkout: string): Promise<string | null> {
     }
 
     // A bisect started on a detached HEAD writes the commit instead of a branch.
-    const bisected = (await readFile(join(gitDir, 'BISECT_START'), 'utf8').catch(() => '')).trim();
+    const bisected = ((await readRepoText(gitPaths().join(gitDir, 'BISECT_START'))) ?? '').trim();
 
     return bisected === '' || /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/.test(bisected) ? null : bisected;
 }
@@ -90,7 +90,7 @@ export async function withOperationBranches(entries: Listed[]): Promise<Listed[]
                 return entry;
             }
 
-            const branch = await operationBranch(entry.path);
+            const branch = await orUnseen(operationBranch(entry.path));
 
             return branch === null ? entry : { ...entry, branch };
         })

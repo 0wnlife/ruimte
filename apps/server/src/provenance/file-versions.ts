@@ -1,7 +1,7 @@
 import { basename, dirname, join, relative } from 'node:path';
 import { splitLines } from '@adecore/merge';
 import { realOrSelf } from '../disk/real-path.ts';
-import { git, runGit } from '../git/run.ts';
+import { git, runGit } from '../git/machine.ts';
 
 /* Past this a file gets no provenance: its lines are not read. */
 export const MAX_TEXT_BYTES = 2 * 1024 * 1024;

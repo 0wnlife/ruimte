@@ -1,6 +1,7 @@
 import { join } from 'node:path';
 import { checkCwd } from '../agent-calls/project-paths.ts';
-import { GitError, pathInRepo } from '../git/run.ts';
+import { machineService, pathInRepo } from '../git/machine.ts';
+import { GitError } from '../git/run.ts';
 import { WorktreeTestStore, gitWorktreeFiles } from '../git/worktree-tests.ts';
 import { AfterSettleLaunches } from '../launches/after-settle.ts';
 import type { LaunchHost } from '../launches/agent-host.ts';
@@ -98,7 +99,7 @@ export function wireLaunches({ home, stores, agents, work, projects, later }: La
             });
     const worktreeTests = new WorktreeTestStore({
         path: join(home, 'worktree-tests.json'),
-        files: gitWorktreeFiles(agents.checkpoints),
+        files: machineService(gitWorktreeFiles(agents.checkpoints)),
         owed: (path, launchId) => stores.outbox.ofKind('run-after-settle').some(({ payload }) => payload.worktree === path && payload.launchId === launchId),
         unapproved: async ({ projectId, launchId }, path) => {
             if (work.afterSettleStore.choiceOf(projectId)?.launchId !== launchId) {

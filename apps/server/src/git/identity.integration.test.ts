@@ -1,9 +1,11 @@
-import { afterAll, beforeAll, expect, jest, test } from 'bun:test';
+import { expect, jest } from 'bun:test';
 import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { GitIdentity } from '@ruimte/contracts';
+import { KILL_AFTER_MS } from '../disk/project-fs.ts';
 import { killQuietly, processAlive } from '../process-test-helpers.ts';
+import { afterAll, beforeAll, test } from '../testing/machine-test.ts';
 import { IdentityReader } from './identity.ts';
 import { expectProcessTerminated } from './process-test-helpers.ts';
 import { readGit, runGit } from './run.ts';
@@ -116,7 +118,8 @@ test.skipIf(process.platform === 'win32')('a read of a git that hangs fails inst
     const pidFile = join(root, 'hanging.pid');
     await mkdir(bin);
     // Out of the group git is ended with, and holding its pipes, so only the limit itself can end the wait.
-    await writeFile(join(bin, 'git'), `#!/bin/sh\nset -m\nsleep 30 &\necho $! > '${pidFile}'\nwait\n`, { mode: 0o755 });
+    // By bash, since dash has no job control without a terminal and would leave the child in the group.
+    await writeFile(join(bin, 'git'), `#!/usr/bin/env bash\nset -m\n(trap '' TERM HUP; exec sleep 30) &\necho $! > '${pidFile}'\nwait\n`, { mode: 0o755 });
     const path = process.env.PATH;
     jest.useFakeTimers();
     let pid = NaN;
@@ -131,6 +134,7 @@ test.skipIf(process.platform === 'win32')('a read of a git that hangs fails inst
         }
 
         jest.advanceTimersByTime(100);
+        jest.advanceTimersByTime(KILL_AFTER_MS);
         jest.advanceTimersByTime(2000);
 
         expect(await failure).toMatchObject({ code: 'git-failed', message: `git status did not finish in ${root}` });
@@ -163,9 +167,10 @@ test.skipIf(process.platform === 'win32')('a git that left a child holding its p
         const result = await running;
         expect(result.timedOut).toBe(true);
         expect(result.code).toBe(137);
-        expect(result.stdout).toBe('child-ready\n');
+        // Half an answer is none.
+        expect(result.stdout).toBe('');
         jest.useRealTimers();
-        await expectProcessTerminated(pid, 'SIGKILL');
+        await expectProcessTerminated(pid, 'SIGTERM');
     } finally {
         jest.useRealTimers();
         if (Number.isSafeInteger(pid)) {

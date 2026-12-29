@@ -1,6 +1,7 @@
 import type { GitRepo, ProjectSearchHit, ProjectSearchResult } from '@ruimte/contracts';
 import { RunsInsideError } from '../disk/machine-start.ts';
-import { FIELD, GitError, readGit } from '../git/run.ts';
+import { readGit } from '../git/machine.ts';
+import { FIELD, GitError } from '../git/run.ts';
 import { mapLimited } from '../map-limited.ts';
 import type { SearchSource, SourceFound, SourceSearch } from './project-search.ts';
 import { titleMatcher, unmarked } from './title-match.ts';

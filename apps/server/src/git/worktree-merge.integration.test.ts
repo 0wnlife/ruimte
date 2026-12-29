@@ -1,4 +1,4 @@
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, spyOn, test } from 'bun:test';
+import { describe, expect, spyOn } from 'bun:test';
 import { chmod, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { fileExists } from '@adecore/utils/fs';
@@ -7,6 +7,7 @@ import { documentPathInFolder } from '../projects/project-files.ts';
 import { usageCounterAt } from '../stats/usage-counter-test-helpers.ts';
 import type { UsageCounter } from '../stats/usage-counter.ts';
 import { installUsageCounter } from '../stats/usage-stats.ts';
+import { afterAll, afterEach, beforeAll, beforeEach, test } from '../testing/machine-test.ts';
 import * as conflicts from './conflict.ts';
 import { GitError } from './run.ts';
 import { forgetBase } from './status.ts';
@@ -178,6 +179,26 @@ describe('WorktreeMerge', () => {
             expect(await fileExists(path)).toBe(true);
         }
     );
+
+    test('a merge that is done is reported as one, also when nobody can tell whether an agent stands in the worktree', async () => {
+        const path = await lexer();
+        const phases: string[] = [];
+        // The first ask comes before the merge, the second before the removal.
+        agents.in = () => {
+            agents.asked += 1;
+            if (agents.asked > 1) {
+                throw new GitError('agent-working', 'an agent that cannot be placed');
+            }
+            return [];
+        };
+
+        const result = await merges.merge(payload(path, { remove: true }), (phase) => phases.push(phase));
+
+        expect(result).toMatchObject({ into: 'main', removed: false, kept: 'an agent that cannot be placed' });
+        expect(phases.at(-1)).toBe('done');
+        expect(await fileExists(join(repo, 'lexer.txt'))).toBe(true);
+        expect(await fileExists(path)).toBe(true);
+    });
 
     test('without remove the worktree stays, and uncommitted work without commitFirst is refused', async () => {
         const path = await lexer();

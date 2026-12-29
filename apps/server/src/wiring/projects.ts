@@ -5,7 +5,7 @@ import { bestEffort } from '../best-effort.ts';
 import type { MachineHome } from '../disk/machine-home.ts';
 import { errorText } from '../error-text.ts';
 import { HeldDesignPages } from '../fs/held-design-pages.ts';
-import { isTrackedPath } from '../git/ignore.ts';
+import { isTrackedPath } from '../git/machine.ts';
 import { DiagramStore } from '../projects/diagram-store.ts';
 import { DrawingStore } from '../projects/drawing-store.ts';
 import { projectOverlays } from '../projects/overlays.ts';

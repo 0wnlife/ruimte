@@ -1,11 +1,12 @@
 import { mkdir, readdir, rm } from 'node:fs/promises';
-import { join, relative } from 'node:path';
+import { join } from 'node:path';
 import { KeyedSerializer } from '@adecore/utils/async';
 import { writeAtomic } from '@adecore/utils/fs';
-import { isWithin } from '@adecore/utils/path';
 import { z } from 'zod';
+import { storedKey, storedPlace } from '../disk/fs-place.ts';
 import { toPosix } from '../disk/posix-path.ts';
 import { folderKey } from './checkpoints.ts';
+import { currentGit, gitPaths, gitWithin } from './executor.ts';
 import { readRecords } from './record-file.ts';
 
 const MemberSchema = z.object({
@@ -17,6 +18,8 @@ const MemberSchema = z.object({
 });
 
 const SetSchema = z.object({
+    // The environment the set lies in (`storedPlace`); absent on the machine.
+    place: z.string().optional(),
     // The project folder the set branches, and the branch every member is on.
     folder: z.string().min(1),
     branch: z.string().min(1),
@@ -31,10 +34,15 @@ const SetSchema = z.object({
 export type WorktreeSetMember = z.infer<typeof MemberSchema>;
 export type WorktreeSetRecord = z.infer<typeof SetSchema>;
 
+/* Whether a set lies where git runs right now: the same path on the machine and inside an environment are two folders. */
+function isHere(record: WorktreeSetRecord): boolean {
+    return (record.place ?? null) === storedPlace(currentGit().fs.place);
+}
+
 /* The set whose folder holds `path`, or one of whose members does. */
 function holdingIn(sets: ReadonlyMap<string, WorktreeSetRecord>, path: string): { path: string; record: WorktreeSetRecord } | null {
     for (const [setPath, record] of sets) {
-        if (isWithin(setPath, path) || record.members.some((member) => isWithin(member.path, path))) {
+        if (isHere(record) && (gitWithin(setPath, path) || record.members.some((member) => gitWithin(member.path, path)))) {
             return { path: setPath, record };
         }
     }
@@ -45,7 +53,8 @@ function holdingIn(sets: ReadonlyMap<string, WorktreeSetRecord>, path: string): 
 /*
  * The worktree sets the daemon made for each project folder, keyed by the folder an agent of the set starts in:
  * `$RUIMTE_HOME/worktrees/sets/<folder key>.json`. A file of its own, since a new field of a worktree's record would
- * be dropped by an older release. Each member is also an ordinary worktree in its repository's register.
+ * be dropped by an older release. The register stays on the machine for a set inside an environment too, in a file
+ * keyed by that environment as well. Each member is also an ordinary worktree in its repository's register.
  */
 export class WorktreeSetRegister {
     private readonly dir: string;
@@ -58,7 +67,7 @@ export class WorktreeSetRegister {
     }
 
     private fileOf(folder: string): string {
-        return join(this.dir, `${folderKey(folder)}.json`);
+        return join(this.dir, `${folderKey(storedKey(currentGit().fs.place, folder))}.json`);
     }
 
     /* The sets of one project folder; a record a newer or broken write left is skipped. */
@@ -87,7 +96,9 @@ export class WorktreeSetRegister {
 
         for await (const [, sets] of this.stored()) {
             for (const [path, record] of sets) {
-                all.set(path, record);
+                if (isHere(record)) {
+                    all.set(path, record);
+                }
             }
         }
 
@@ -126,8 +137,8 @@ export class WorktreeSetRegister {
         for (const record of (await this.all()).values()) {
             if (record.members.some((member) => member.path === path)) {
                 return record.members
-                    .filter((member) => member.path !== path && isWithin(path, member.path))
-                    .map((member) => toPosix(relative(path, member.path)));
+                    .filter((member) => member.path !== path && gitWithin(path, member.path))
+                    .map((member) => toPosix(gitPaths().relative(path, member.path)));
             }
         }
 
@@ -136,7 +147,8 @@ export class WorktreeSetRegister {
 
     async put(path: string, record: WorktreeSetRecord): Promise<void> {
         await this.update(record.folder, (sets) => {
-            sets.set(path, record);
+            const place = storedPlace(currentGit().fs.place);
+            sets.set(path, { ...record, ...(place === null ? {} : { place }) });
         });
     }
 

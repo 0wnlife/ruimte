@@ -1,16 +1,16 @@
 import { createHash } from 'node:crypto';
-import { copyFile, mkdir, mkdtemp, rm } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { mkdir } from 'node:fs/promises';
 import { basename, join } from 'node:path';
 import { KeyedSerializer } from '@adecore/utils/async';
-import { fileExists } from '@adecore/utils/fs';
 import type { ChatCheckpointDiff } from '@ruimte/contracts';
 import { homeFolder } from '@ruimte/service/home';
-import { isDirectory } from '../disk/is-directory.ts';
 import type { MachineHome } from '../disk/machine-home.ts';
+import { withScratch } from '../disk/project-fs.ts';
 import { addAll } from './add-all.ts';
 import { diffTrees } from './diff.ts';
-import { git, GitError, gitOrThrow, leavingOut, repositoryRoot, runGit, toplevel, verifyRev } from './run.ts';
+import { currentGit, gitCacheKey, gitInside, gitPaths } from './executor.ts';
+import { copyRepoFile, gitPrinted, removeRepoFile, repoFileExists, repoKind } from './repo-files.ts';
+import { git, GitError, gitOrThrow, leavingOut, repositoryRoot, runGit, toplevel, verifyRev, machineStateIn, type LeftOut } from './run.ts';
 
 export interface CheckpointService {
     take(cwd: string): Promise<string | null>;
@@ -60,7 +60,7 @@ async function trackedOffDisk(top: string): Promise<IndexEntries | null> {
         const entry = tagged.slice(2);
         const submodule = SUBMODULE_ENTRY.exec(entry)?.[1];
 
-        if ((sparse && tagged.startsWith('S ')) || (submodule !== undefined && (await isUninitialized(join(top, submodule))))) {
+        if ((sparse && tagged.startsWith('S ')) || (submodule !== undefined && (await isUninitialized(gitPaths().join(top, submodule))))) {
             entries.push(entry);
         }
     }
@@ -70,7 +70,7 @@ async function trackedOffDisk(top: string): Promise<IndexEntries | null> {
 
 /* Git leaves an empty folder for a submodule it did not initialize; without that folder the submodule is deleted. */
 async function isUninitialized(path: string): Promise<boolean> {
-    return (await isDirectory(path)) && !(await fileExists(join(path, '.git')));
+    return (await repoKind(path)) === 'directory' && !(await repoFileExists(gitPaths().join(path, '.git')));
 }
 
 async function isSparse(top: string): Promise<boolean> {
@@ -97,14 +97,12 @@ async function writeTree(top: string, index: string, leftOut: readonly string[])
         return await git(['write-tree'], top, { GIT_INDEX_FILE: index });
     }
 
-    const scratch = await mkdtemp(join(tmpdir(), 'ruimte-checkpoint-'));
-
-    try {
-        const env = { GIT_INDEX_FILE: join(scratch, 'index') };
+    return await withScratch(currentGit().fs, async (scratch) => {
+        const env = { GIT_INDEX_FILE: gitPaths().join(scratch, 'index') };
 
         // Git writes no index for a checkout with nothing on disk to add.
-        if (await fileExists(index)) {
-            await copyFile(index, env.GIT_INDEX_FILE);
+        if (await repoFileExists(index)) {
+            await copyRepoFile(index, env.GIT_INDEX_FILE);
         }
 
         if (!(await addIgnored(top, env, ignored))) {
@@ -118,9 +116,7 @@ async function writeTree(top: string, index: string, leftOut: readonly string[])
 
         // A partial clone lacks the files a sparse checkout keeps off the disk, and git would download each of them to check.
         return await git(['write-tree', '--missing-ok'], top, env);
-    } finally {
-        await rm(scratch, { recursive: true, force: true });
-    }
+    });
 }
 
 function addEntries(top: string, env: Record<string, string>, entries: IndexEntries): Promise<boolean> {
@@ -150,11 +146,11 @@ const queue = new KeyedSerializer();
  */
 export class Checkpoints implements CheckpointService {
     readonly root: string;
-    private readonly machineHome: MachineHome;
+    private readonly leftOut: LeftOut;
 
     constructor(home: string, machineHome: MachineHome) {
         this.root = homeFolder(home, 'checkpoints');
-        this.machineHome = machineHome;
+        this.leftOut = machineStateIn(machineHome);
     }
 
     /* The tree of the working tree as it is now, or null when there is nothing to checkpoint. */
@@ -184,7 +180,7 @@ export class Checkpoints implements CheckpointService {
             return null;
         }
         // A tree taken before the home was left out still holds it, so the diff leaves it out too.
-        const diff = await diffTrees(top, tree, now, prefix.trim(), undefined, await this.machineHome.stateWithin(top));
+        const diff = await diffTrees(top, tree, now, prefix.trim(), undefined, await this.leftOut(top));
         return diff === null ? null : { diff, after: now };
     }
 
@@ -232,18 +228,33 @@ export class Checkpoints implements CheckpointService {
         }
     }
 
-    private async takeAt(top: string): Promise<string | null> {
+    /*
+     * The index a checkout's turns are written through: under the machine's own folder, or inside an environment
+     * beside the checkout's git files, the one place there git can write that is the checkout's and not the person's.
+     */
+    private async indexFor(top: string): Promise<string | null> {
+        if (gitInside()) {
+            const printed = (await git(['rev-parse', '--git-path', 'ruimte-checkpoint.index'], top))?.trim();
+            return printed ? gitPrinted(top, printed) : null;
+        }
         try {
             await mkdir(this.root, { recursive: true, mode: 0o700 });
         } catch {
             return null;
         }
-        const index = join(this.root, checkpointIndexFile(top));
-        const leftOut = await this.machineHome.stateWithin(top);
-        return await queue.run(index, async () => {
+        return join(this.root, checkpointIndexFile(top));
+    }
+
+    private async takeAt(top: string): Promise<string | null> {
+        const index = await this.indexFor(top);
+        if (index === null) {
+            return null;
+        }
+        const leftOut = await this.leftOut(top);
+        return await queue.run(gitCacheKey(index), async () => {
             const env = { GIT_INDEX_FILE: index };
             // Only this queue writes the index, so a lock here is one a stopped daemon left behind.
-            await rm(`${index}.lock`, { force: true });
+            await removeRepoFile(`${index}.lock`);
 
             if (!(await addAll(top, env, leftOut))) {
                 return null;

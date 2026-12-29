@@ -1,5 +1,6 @@
 import type { ServerFrame } from '@ruimte/contracts';
 import type { ByteSources } from '../bytes/read-bytes.ts';
+import { hostFs } from '../disk/host-fs.ts';
 import type { Dispatcher } from '../dispatcher.ts';
 import type { LanguageHost } from '../language/host.ts';
 import type { ClientAccess } from '../wire.ts';
@@ -27,6 +28,7 @@ export const HOME_WITHOUT_STATE: GitDeps['machineHome'] = {
 /* The git handlers over what a test names; a service it names nothing for fails the test that reaches it. */
 export function gitDepsWith(overrides: Partial<GitDeps> = {}): GitDeps {
     return {
+        placeOf: async () => ({ kind: 'ready', fs: hostFs }),
         worktrees: {} as never,
         sets: {} as never,
         tests: { describeAll: async (worktrees) => [...worktrees] },

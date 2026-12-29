@@ -1,8 +1,9 @@
 import { createHash } from 'node:crypto';
-import { constants } from 'node:fs';
-import { access, readFile, stat } from 'node:fs/promises';
-import { join, resolve } from 'node:path';
 import type { MergeHook, WorktreeMergeStrategy } from '@ruimte/contracts';
+import { orAbsent } from '../disk/fs-error.ts';
+import { readAll } from '../disk/project-fs.ts';
+import { errorText } from '../error-text.ts';
+import { currentGit, gitPaths } from './executor.ts';
 import { GitError, git, runGit } from './run.ts';
 
 /* The hooks a merge would run and a digest of what they are, which a confirm reads again to see that nothing changed. */
@@ -41,6 +42,9 @@ export function mergeHookEvents(strategy: WorktreeMergeStrategy, commitsWork: bo
             };
     }
 }
+
+// A hook may be a compiled program, and a digest of half of one would miss a change in the rest.
+const MAX_HOOK_BYTES = 256 * 1024 * 1024;
 
 interface ConfiguredHook {
     command?: string;
@@ -86,20 +90,24 @@ export function configuredHooks(output: string): Map<string, ConfiguredHook> {
     return hooks;
 }
 
-// Git for Windows runs a hook file without an executable bit, so there only being a file counts.
-async function runnable(path: string): Promise<boolean> {
+/*
+ * The bytes of the hook at a path, or null when git runs nothing there. A file that cannot be asked about may still
+ * run, so it ends the merge instead of being left out of what a person is shown.
+ */
+async function hookAt(path: string): Promise<Uint8Array | null> {
+    const { fs } = currentGit();
+
     try {
-        if (!(await stat(path)).isFile()) {
-            return false;
+        const found = await orAbsent(fs.stat(path));
+
+        // Git for Windows runs a hook file without an executable bit. Elsewhere any such bit counts, so a hook is shown rather than missed when another user owns it.
+        if (found?.kind !== 'file' || (fs.path.sep === '/' && (found.mode & 0o111) === 0)) {
+            return null;
         }
 
-        if (process.platform !== 'win32') {
-            await access(path, constants.X_OK);
-        }
-
-        return true;
-    } catch {
-        return false;
+        return await readAll(fs, path, MAX_HOOK_BYTES);
+    } catch (e) {
+        throw new GitError('git-failed', `Ruimte could not read the hook ${path}, so nothing was merged: ${errorText(e)}`);
     }
 }
 
@@ -111,7 +119,7 @@ async function hooksFolderOf(cwd: string): Promise<string> {
         throw new GitError('git-failed', `Ruimte could not read where the hooks of ${cwd} are, so nothing was merged.`);
     }
 
-    return resolve(cwd, folder);
+    return gitPaths().resolve(cwd, folder);
 }
 
 interface Found {
@@ -128,17 +136,17 @@ async function hooksIn(checkout: HookedCheckout, found: Map<string, Found>): Pro
     const folder = await hooksFolderOf(checkout.cwd);
 
     for (const event of checkout.events) {
-        const path = join(folder, event);
-
-        if (!(await runnable(path))) {
-            continue;
-        }
+        const path = gitPaths().join(folder, event);
 
         const key = `file\0${path}`;
 
-        if (!found.has(key)) {
-            const bytes = await readFile(path);
+        if (found.has(key)) {
+            continue;
+        }
 
+        const bytes = await hookAt(path);
+
+        if (bytes !== null) {
             found.set(key, { hook: { name: event, events: [event], path }, content: createHash('sha256').update(bytes).digest('hex') });
         }
     }

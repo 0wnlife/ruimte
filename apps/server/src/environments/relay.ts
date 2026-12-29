@@ -3,6 +3,7 @@ import type { ChatSpawnOptions, SpawnChatProcess } from '@adecore/agents/chat';
 import { z } from 'zod';
 import { errorText } from '../error-text.ts';
 import { lastOf } from './bounded-output.ts';
+import { guestArgs } from './guest.ts';
 
 type ChatProcess = ReturnType<SpawnChatProcess>;
 
@@ -24,60 +25,10 @@ const FrameSchema = z.discriminatedUnion('t', [
 ]);
 type Frame = z.infer<typeof FrameSchema>;
 
-// The bytes of one connection that may be on their way at once, in either direction.
+// The bytes of one connection that may be on their way at once, in either direction; the guest (`guest.ts`) holds the same number.
 const RELAY_WINDOW = 256 * 1024;
 // A guest that sends on past the window, which Ruimte's own never does, loses the connection.
 const MAX_WAITING = 4 * RELAY_WINDOW;
-
-/* The guest, run by `node -e` or `bun -e` inside; it needs nothing else there. */
-export const RELAY_GUEST = `
-const net = require('node:net');
-const port = Number(process.argv[process.argv.length - 1]);
-const sockets = new Map();
-const sent = new Map();
-let next = 0;
-const send = (frame) => process.stdout.write(JSON.stringify(frame) + '\\n');
-const server = net.createServer((socket) => {
-    const c = next++;
-    sockets.set(c, socket);
-    send({ c, t: 'o' });
-    sent.set(c, 0);
-    socket.on('data', (data) => {
-        if (sockets.get(c) !== socket) return;
-        send({ c, t: 'd', d: data.toString('base64') });
-        sent.set(c, sent.get(c) + data.length);
-        if (sent.get(c) >= ${RELAY_WINDOW}) socket.pause();
-    });
-    socket.on('close', () => { sent.delete(c); if (sockets.delete(c)) send({ c, t: 'e' }); });
-    socket.on('error', () => socket.destroy());
-});
-server.on('error', (error) => { process.stderr.write('ruimte-relay: ' + error.message + '\\n'); process.exit(1); });
-server.listen(port, '127.0.0.1', () => send({ c: -1, t: 'r' }));
-let buffered = '';
-process.stdin.setEncoding('utf8');
-process.stdin.on('data', (chunk) => {
-    buffered += chunk;
-    for (let end = buffered.indexOf('\\n'); end >= 0; end = buffered.indexOf('\\n')) {
-        const line = buffered.slice(0, end);
-        buffered = buffered.slice(end + 1);
-        let frame;
-        try { frame = JSON.parse(line); } catch { continue; }
-        const socket = sockets.get(frame.c);
-        if (!socket) continue;
-        if (frame.t === 'd') {
-            const data = Buffer.from(frame.d, 'base64');
-            socket.write(data, (error) => { if (!error && data.length > 0) send({ c: frame.c, t: 'a', n: data.length }); });
-        }
-        else if (frame.t === 'a') {
-            sent.set(frame.c, Math.max(0, sent.get(frame.c) - frame.n));
-            if (sent.get(frame.c) < ${RELAY_WINDOW}) socket.resume();
-        }
-        // Read on after the end, or a paused socket would never see the other side close.
-        else if (frame.t === 'e') { sockets.delete(frame.c); socket.end(); socket.resume(); }
-    }
-});
-process.stdin.on('end', () => process.exit(0));
-`;
 
 // How long the guest may take to listen; an exec that never answers would otherwise hold the environment's start forever.
 export const RELAY_READY_TIMEOUT_MS = 20_000;
@@ -95,12 +46,9 @@ const MAX_LOOK_MS = 1_000;
 const STDERR_WAIT_MS = 1_000;
 const MAX_SAID = 8 * 1024;
 
-/* The command after the exec prefix that runs the guest with whatever JavaScript runtime the environment has. */
+/* The command after the exec prefix that runs the guest (`guest.ts`) in its `relay` role with whatever JavaScript runtime the environment has. */
 export function relayGuestArgs(port: number): string[] {
-    const pick =
-        'if command -v node >/dev/null 2>&1; then exec node -e "$1" "$2"; fi; if command -v bun >/dev/null 2>&1; then exec bun -e "$1" "$2"; fi; echo "ruimte-relay: this environment has neither node nor bun" >&2; exit 127';
-
-    return ['sh', '-c', pick, 'ruimte-relay', RELAY_GUEST, String(port)];
+    return guestArgs('ruimte-relay', 'relay', String(port));
 }
 
 /* The lines come from inside, where any process could have written them, so one that is no whole frame counts for nothing. */

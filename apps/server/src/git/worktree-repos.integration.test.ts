@@ -1,8 +1,9 @@
-import { afterAll, beforeAll, expect, test } from 'bun:test';
+import { expect } from 'bun:test';
 import { mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileExists } from '@adecore/utils/fs';
+import { afterAll, beforeAll, test } from '../testing/machine-test.ts';
 import { gitIn, initRepo, NO_WORKTREE_AGENTS, testWorktrees } from './test-repo.ts';
 import { checkoutHost, type CheckoutHost } from './worktree-host.ts';
 import { WorktreeSets } from './worktree-sets.ts';

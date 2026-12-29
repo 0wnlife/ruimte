@@ -42,7 +42,7 @@ import { ifInside, nullUnlessInside } from '../disk/machine-start.ts';
 import { errorText } from '../error-text.ts';
 import type { Checkpoints } from '../git/checkpoints.ts';
 import { uncopiedSentence } from '../git/ignored-copies.ts';
-import { git } from '../git/run.ts';
+import { git, machineService } from '../git/machine.ts';
 import type { WorktreeWant } from '../git/worktree-host.ts';
 import { freeBranch, type Worktrees } from '../git/worktrees.ts';
 import type { HiddenAgent, HiddenAgentStore } from '../projects/hidden-agents.ts';
@@ -916,7 +916,7 @@ export function chatForkDeps(wiring: {
         },
         branchesOf: (folder) => worktrees.branches(folder).catch(nullUnlessInside),
         addWorktree: async ({ cwd, want, projectId, nodeId, from }) => {
-            if ((await worktrees.sets.holding(cwd)) !== null) {
+            if ((await machineService(worktrees.sets).holding(cwd)) !== null) {
                 throw new ChatError('worktree-several-repos', 'This chat has a worktree in every repository. Fork it without a worktree');
             }
             // A chat in a subfolder of the repository goes on in the same subfolder of the worktree.

@@ -1,7 +1,7 @@
 import { join } from 'node:path';
 import { homeFolder } from '@ruimte/service/home';
 import { chatsLocatedIn, chatsOfViews, chatThreadsOf } from '../chat/project-search.ts';
-import { cachedRepos } from '../git/repo-cache.ts';
+import { cachedRepos } from '../git/machine.ts';
 import { openerOf } from '../opener.ts';
 import { artifactSource } from '../search/artifact-source.ts';
 import { AgentSource, ChatSource, type SearchedChat } from '../search/chat-sources.ts';

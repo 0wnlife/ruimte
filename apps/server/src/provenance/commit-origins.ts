@@ -4,7 +4,7 @@ import { type AgentKind, type ChatToolItem, type ChatTurnItem, PROVENANCE_LIMITS
 import { ClientSinks } from '../client-sinks.ts';
 import { realOfNearest } from '../disk/real-path.ts';
 import { errorText } from '../error-text.ts';
-import { verifyRev } from '../git/run.ts';
+import { verifyRev } from '../git/machine.ts';
 import type { MergedWorktree, MergeNotes } from '../git/worktree-merge.ts';
 import { mapLimited } from '../map-limited.ts';
 import type { SessionSink } from '../wire.ts';

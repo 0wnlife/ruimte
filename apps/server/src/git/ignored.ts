@@ -1,7 +1,6 @@
-import { lstat, readdir } from 'node:fs/promises';
-import { join } from 'node:path';
 import type { GitIgnoredFilesResult } from '@ruimte/contracts';
-import { nativePath } from './native-path.ts';
+import { orUnseen } from '../disk/fs-error.ts';
+import { currentGit, gitNative, gitPaths } from './executor.ts';
 import { GitError, runGit } from './run.ts';
 
 // More than a checkout keeps beside its code; a list past it is cut and says so.
@@ -37,9 +36,9 @@ async function filesUnder(root: string, folder: string, room: number): Promise<s
     while (level.length > 0 && found.length < room) {
         const next: string[] = [];
         for (const current of level) {
-            for (const entry of await readdir(join(root, current), { withFileTypes: true }).catch(() => [])) {
+            for (const entry of (await orUnseen(currentGit().fs.names(gitPaths().join(root, current)))) ?? []) {
                 const path = `${current}${entry.name}`;
-                if (entry.isDirectory()) {
+                if (entry.kind === 'directory') {
                     next.push(`${path}/`);
                 } else {
                     found.push(path);
@@ -64,7 +63,7 @@ export async function listIgnoredFiles(cwd: string): Promise<GitIgnoredFilesResu
         throw new GitError('not-a-repo', `${cwd} is not in a git repository`);
     }
     const [printed = cwd, prefix = ''] = top.stdout.split('\n');
-    const root = nativePath(printed);
+    const root = gitNative(printed);
     const listed = await runGit(LIST, root);
     if (listed.code !== 0) {
         throw new GitError('git-failed', listed.stderr.trim() || 'git ls-files failed');
@@ -87,11 +86,11 @@ export async function listIgnoredFiles(cwd: string): Promise<GitIgnoredFilesResu
     const kept = [...paths].sort().slice(0, MAX_IGNORED_FILES);
     const files = await Promise.all(
         kept.map(async (path) => {
-            const found = await lstat(join(root, path)).catch(() => null);
+            const found = await orUnseen(currentGit().fs.lstat(gitPaths().join(root, path)));
             if (found === null) {
                 return null;
             }
-            return found.isSymbolicLink() ? { path, size: found.size, link: true } : { path, size: found.size, link: false, mode: found.mode & 0o777 };
+            return found.kind === 'symlink' ? { path, size: found.size, link: true } : { path, size: found.size, link: false, mode: found.mode & 0o777 };
         })
     );
     return {

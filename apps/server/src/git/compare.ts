@@ -2,8 +2,9 @@ import { basename } from 'node:path';
 import { GIT_BLOB_MAX_BYTES, type GitBlobResult, type GitCompareMode, type GitComparePage, type GitCompareResult } from '@ruimte/contracts';
 import { languageOf } from '../disk/language-of.ts';
 import { diffCommits } from './diff.ts';
+import { type GitResult } from './executor.ts';
 import { readRangeLog } from './log.ts';
-import { GitError, LEAVE_NOTHING_OUT, git, pinCommit, runGit, runGitBytes, toplevel, type GitResult, type LeftOut } from './run.ts';
+import { GitError, LEAVE_NOTHING_OUT, git, pinCommit, runGit, runGitBytes, toplevel, type LeftOut } from './run.ts';
 
 const KEEP_BOM = new TextDecoder('utf-8', { ignoreBOM: true });
 // The first page of each side that `git.compare` answers with.

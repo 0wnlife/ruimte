@@ -1,6 +1,3 @@
-import { readFile, rm, writeFile } from 'node:fs/promises';
-import { join } from 'node:path';
-import { fileExists } from '@adecore/utils/fs';
 import type {
     GitActionPhase,
     GitActionResult,
@@ -11,10 +8,14 @@ import type {
     GitOperation,
     GitResolvePayload
 } from '@ruimte/contracts';
-import { sha256 } from '../disk/hash.ts';
+import { orAbsent } from '../disk/fs-error.ts';
+import { digestStream } from '../disk/hash.ts';
+import { readChunks } from '../disk/project-fs.ts';
 import type { ProgressSink } from './actions.ts';
 import { parseNumstat } from './diff.ts';
-import { git, gitDirsOf, readGit, runGit, runGitBytes, streamGit, toplevel, GitError, type GitResult } from './run.ts';
+import { currentGit, gitPaths, type GitResult } from './executor.ts';
+import { readRepoText, removeRepoFile, repoFileExists, writeRepoText } from './repo-files.ts';
+import { git, gitDirsOf, readGit, runGit, runGitBytes, streamGit, toplevel, GitError } from './run.ts';
 
 // A side larger than this is one nobody merges line by line; the file is then a choice between whole sides.
 const MAX_SIDE_BYTES = 1024 * 1024;
@@ -38,14 +39,14 @@ export async function existingGitPaths(cwd: string, names: readonly string[]): P
     if (dirs === null) {
         return new Set();
     }
-    const found = await Promise.all(names.map((name) => fileExists(join(dirs.own, name))));
+    const found = await Promise.all(names.map((name) => repoFileExists(gitPaths().join(dirs.own, name))));
     return new Set(names.filter((_name, i) => found[i]));
 }
 
 /* The text of such a file, or null when the checkout has none. */
 async function readGitFile(cwd: string, name: string): Promise<string | null> {
     const dirs = await gitDirsOf(cwd);
-    return dirs === null ? null : await readFile(join(dirs.own, name), 'utf8').catch(() => null);
+    return dirs === null ? null : await readRepoText(gitPaths().join(dirs.own, name));
 }
 
 export async function hasStaged(cwd: string): Promise<boolean> {
@@ -219,10 +220,18 @@ async function sideText(root: string, stage: Stage | undefined): Promise<{ text:
     return text === null || text.includes('\0') ? { text: null, omitted: 'binary' } : { text, omitted: null };
 }
 
-/* The digest of what stands on disk right now, and the empty string for a file that is not there. */
+/* The digest of what stands on disk right now, whatever its size, and the empty string for no file. */
 async function workingDigest(root: string, path: string): Promise<string> {
-    const bytes = await readFile(join(root, path)).catch(() => null);
-    return bytes === null ? '' : sha256(bytes);
+    const { fs } = currentGit();
+    const file = fs.path.join(root, path);
+    const found = await orAbsent(fs.stat(file));
+
+    // A folder is what a submodule or a branch with a directory of this name left there.
+    if (found?.kind !== 'file') {
+        return '';
+    }
+
+    return (await orAbsent(digestStream(readChunks(fs, file))))?.sha256 ?? '';
 }
 
 /* The three versions of one unmerged file, with the digest a resolution is held against. */
@@ -279,7 +288,7 @@ export async function resolveConflict(payload: GitResolvePayload): Promise<numbe
         if (payload.content === undefined || payload.hash === undefined) {
             throw new GitError('git-failed', 'A resolution needs the merged file and the digest it was written over.');
         }
-        await writeFile(join(root, path), payload.content, 'utf8');
+        await writeRepoText(gitPaths().join(root, path), payload.content);
     }
     await mustRun(['add', '--', literal(path)], root, `git add ${path} failed`);
     return (await conflictedFiles(root)).length;
@@ -332,7 +341,7 @@ export async function abortOperation(cwd: string): Promise<{ operation: GitOpera
 export async function dropSquashMessage(cwd: string): Promise<void> {
     const dirs = await gitDirsOf(cwd);
     if (dirs !== null) {
-        await rm(join(dirs.own, 'SQUASH_MSG'), { force: true });
+        await removeRepoFile(gitPaths().join(dirs.own, 'SQUASH_MSG'));
     }
 }
 

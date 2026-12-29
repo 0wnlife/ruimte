@@ -6,7 +6,7 @@ import { looksLikeSvg, sniffMime } from '../disk/sniff.ts';
 import { ICON_EXTENSION_BY_MIME } from './project-files.ts';
 
 // `.idea/.name` holds one line. A file that is bigger is not that file.
-const NAME_MAX_BYTES = 4 * 1024;
+export const NAME_MAX_BYTES = 4 * 1024;
 const NAME_MAX_CHARS = 64;
 
 // A folder is not re-read on every list; an icon dropped in by hand shows up within this window.
@@ -15,7 +15,7 @@ const DERIVE_TTL_MS = 5 * 60 * 1000;
 // Only the `index.html` at the root is scanned, and only this far in: the head is at the top.
 const HTML_SCAN_BYTES = 16 * 1024;
 
-const IDEA_NAME_FILE = '.idea/.name';
+export const IDEA_NAME_FILE = '.idea/.name';
 
 /*
  * Where a project may declare its icon, best first. Ours comes before the editors' because it is
@@ -261,6 +261,11 @@ export async function readIdeaName(folder: string): Promise<string | null> {
     } catch {
         return null;
     }
+    return ideaNameIn(text);
+}
+
+/* The name in the text of an `.idea/.name`. */
+export function ideaNameIn(text: string): string | null {
     for (const line of text.split(/\r?\n/)) {
         // A name ends up in a window title and a menu row, so control characters go first.
         const cleaned = [...line]

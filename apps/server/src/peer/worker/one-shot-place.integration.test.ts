@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { suggestChatTitle } from '@adecore/agents/chat';
 import type { ProviderRegistry as AgentsProviderRegistry } from '@adecore/agents/providers';
+import { onMachine } from '../../git/executor.ts';
 import { suggestMessage } from '../../git/message.ts';
 import { resolveWithAgent } from '../../git/resolve-ai.ts';
 import { gitIn, initRepo } from '../../git/test-repo.ts';
@@ -63,13 +64,15 @@ function untrusted(): OneShotPlace {
 describe.skipIf(process.platform === 'win32')('outside a checkout that came from another machine', () => {
     test('a commit message is written', async () => {
         await stage();
-        await suggestMessage(repo, registry, { cwdFor: (folder) => untrusted().cwdFor(folder) });
+        await onMachine(() => suggestMessage(repo, registry, { cwdFor: (folder) => untrusted().cwdFor(folder) }));
         expect(await ranIn()).toBe(join(home, 'oneshot'));
     });
 
     test('help with a conflict runs', async () => {
         await conflict();
-        await resolveWithAgent(repo, 'file.txt', { ours: 'main', theirs: 'side' }, registry, { cwdFor: (folder) => untrusted().cwdFor(folder) });
+        await onMachine(() =>
+            resolveWithAgent(repo, 'file.txt', { ours: 'main', theirs: 'side' }, registry, { cwdFor: (folder) => untrusted().cwdFor(folder) })
+        );
         expect(await ranIn()).toBe(join(home, 'oneshot'));
     });
 

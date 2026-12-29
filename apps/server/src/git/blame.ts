@@ -1,7 +1,7 @@
-import { stat } from 'node:fs/promises';
-import { join } from 'node:path';
 import type { GitBlameCommit, GitBlameResult } from '@ruimte/contracts';
+import { orAbsent } from '../disk/fs-error.ts';
 import { assertInsideCheckout } from './diff.ts';
+import { currentGit, gitPaths } from './executor.ts';
 import { GitError, runGit, toplevel } from './run.ts';
 
 /* Past this the daemon does not blame: the walk grows with the file and the history behind each line. */
@@ -78,14 +78,11 @@ export function parseBlame(output: string): GitBlameResult {
 export async function blameFile(cwd: string, path: string): Promise<GitBlameResult> {
     const top = await toplevel(cwd);
     await assertInsideCheckout(top, path);
-    const size = await stat(join(top, path)).then(
-        (info) => info.size,
-        () => null
-    );
-    if (size === null) {
+    const found = await orAbsent(currentGit().fs.stat(gitPaths().join(top, path)));
+    if (found === null) {
         throw new GitError('git-failed', `${path} does not exist.`);
     }
-    if (size > MAX_BLAME_BYTES) {
+    if (found.size > MAX_BLAME_BYTES) {
         return { commits: [], lines: [], omitted: 'too-large' };
     }
     const result = await runGit(['blame', '--porcelain', '--', path], top, { env: { LC_ALL: 'C' } });

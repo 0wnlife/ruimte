@@ -9,6 +9,7 @@ import { chatForkDeps, forkChat, readForkInfo, readHandoff } from '../chat/fork.
 import { ChatImageFiles } from '../chat/image-files.ts';
 import { chatsLocatedIn, chatsOfViews, chatThreadsOf, ProjectChatSearch } from '../chat/project-search.ts';
 import { storedHiddenChats } from '../chat/stored-hidden-chats.ts';
+import { hostFs } from '../disk/host-fs.ts';
 import { readServedFile } from '../fs/read.ts';
 import { worktreeListsOnce, type WriteBoundary } from '../fs/write.ts';
 import type { ArchiveDeps } from '../handlers/archive.ts';
@@ -344,19 +345,21 @@ export function gitDeps({ machine, providers, projects, git, agents, language }:
     const store = projects.store;
 
     return {
-        worktrees: git.worktrees,
-        sets: git.sets,
+        // No request names an environment yet, so every checkout is one of the machine.
+        placeOf: async () => ({ kind: 'ready', fs: hostFs }),
+        worktrees: git.placed.worktrees,
+        sets: git.placed.sets,
         tests: git.tests,
-        merges: git.merges,
+        merges: git.placed.merges,
         origins: language.origins,
-        statuses: git.statuses,
+        statuses: git.placed.statuses,
         providers: providers.providers,
         machineHome: machine.machineHome,
         bundles: git.bundles,
         checkpoints: git.checkpoints,
-        ignoredCopies: git.ignoredCopies,
+        ignoredCopies: git.placed.ignoredCopies,
         ports: git.ports,
-        workingAgents: async (checkouts) => (await git.workingIn(checkouts)).map((nodeId) => ({ nodeId, title: store.index.titleFor(nodeId) ?? '' })),
+        workingAgents: async (checkouts) => (await git.placed.workingIn(checkouts)).map((nodeId) => ({ nodeId, title: store.index.titleFor(nodeId) ?? '' })),
         folderOf: async (projectId) => (await store.known()).find((project) => project.projectId === projectId)?.folder ?? null,
         untrusted: (path) => agents.untrusted.inFolder(path),
         untrustFolder: (path, branch) => store.peers.untrustFolder(path, branch),

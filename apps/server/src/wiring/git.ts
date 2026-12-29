@@ -8,19 +8,21 @@ import { forgetSearchCache } from '../fs/search.ts';
 import { FolderWatcher } from '../fs/watch.ts';
 import { BundleStore } from '../git/bundles.ts';
 import { Checkpoints } from '../git/checkpoints.ts';
+import { gitInside } from '../git/executor.ts';
 import { IgnoredCopies } from '../git/ignored-copies.ts';
+import { machineService, readGit } from '../git/machine.ts';
 import { MergeProposals } from '../git/merge-proposals.ts';
 import { forgetRepos, provideAddedFolders } from '../git/repo-cache.ts';
-import { readGit } from '../git/run.ts';
+import { GitError, machineStateIn } from '../git/run.ts';
 import { GitStatusWatcher } from '../git/status-watcher.ts';
 import { readStatusAt } from '../git/status.ts';
-import { agentsWorkingIn, worktreeAgents } from '../git/worktree-agents.ts';
+import { agentsWorkingIn, worktreeAgents, type InsideFolder } from '../git/worktree-agents.ts';
 import { checkoutHost, type CheckoutHost } from '../git/worktree-host.ts';
 import { WorktreeMerge } from '../git/worktree-merge.ts';
 import { WorktreePorts } from '../git/worktree-ports.ts';
 import { WorktreeSets } from '../git/worktree-sets.ts';
 import type { WorktreeTestStore } from '../git/worktree-tests.ts';
-import type { Worktrees } from '../git/worktrees.ts';
+import type { ForeignWork, Worktrees } from '../git/worktrees.ts';
 import { GitHubProvider } from '../hosts/providers/github/github-provider.ts';
 import { HostRegistry } from '../hosts/registry.ts';
 import { ShownChanges } from '../hosts/shown-changes.ts';
@@ -32,8 +34,20 @@ import { cardPorts } from './card-ports.ts';
 import type { LaunchesBundle } from './launches.ts';
 import type { DaemonSeams } from './seams.ts';
 
-/* The folders of projects as files and as checkouts. */
+/* The git services as the git requests use them: in the place the request names. Every other holder has the ones of the machine. */
+export interface PlacedGit {
+    worktrees: Worktrees;
+    sets: WorktreeSets;
+    ignoredCopies: IgnoredCopies;
+    merges: WorktreeMerge;
+    statuses: GitStatusWatcher;
+    /* The nodes of the agents in a turn on the files of these checkouts. */
+    workingIn(checkouts: readonly string[]): Promise<string[]>;
+}
+
+/* The folders of projects as files and as checkouts, all of them on the machine except through `placed`. */
 export interface GitBundle {
+    placed: PlacedGit;
     /* One platform watcher per folder for the file tree, git status and the language servers together. */
     watches: SharedWatch;
     folders: FolderWatcher;
@@ -41,8 +55,6 @@ export interface GitBundle {
     worktrees: Worktrees;
     /* The worktree sets that branch every repository of a project folder at once. */
     sets: WorktreeSets;
-    /* The ignored files a person chose for every new worktree of a project. */
-    ignoredCopies: IgnoredCopies;
     /* The port each worktree has for its launches. */
     ports: WorktreePorts;
     /* The checkouts outside each project a person handed its agents. */
@@ -53,8 +65,6 @@ export interface GitBundle {
     /* The cards in which an agent below Full access asks a person to let its merge run the repository's hooks. */
     mergeProposals: MergeProposals;
     checkouts: CheckoutHost;
-    /* The nodes of the agents in a turn on the files of these checkouts. */
-    workingIn(checkouts: readonly string[]): Promise<string[]>;
     /* The bundles written for and received from other machines. */
     bundles: BundleStore;
     checkpoints: Checkpoints;
@@ -62,6 +72,22 @@ export interface GitBundle {
     hosts: HostRegistry;
     /* The changes on them a person looks at. */
     shownChanges: ShownChanges;
+}
+
+/* What the links of this machine know of other machines' work. Their branches and folders are the machine's own, where a path inside an environment is another folder. */
+export function foreignWork(peers: Pick<PeerLinks, 'peerBranches' | 'worktreeFolders' | 'untrustFolder'>): ForeignWork {
+    return {
+        branches: () => (gitInside() ? [] : peers.peerBranches()),
+        folders: () => (gitInside() ? [] : peers.worktreeFolders()),
+        untrust: async (path, branch) => {
+            // Written down by its path here it would mark another folder, and unmarked it would pass for the person's own work.
+            if (gitInside()) {
+                throw new GitError('git-failed', 'Ruimte cannot make a worktree inside an environment from work of another machine yet.');
+            }
+
+            await peers.untrustFolder(path, branch);
+        }
+    };
 }
 
 export function wireGit(
@@ -80,13 +106,19 @@ export function wireGit(
     watches.onBurst(forgetSearchCache);
     watches.onBurst(forgetRepos);
     const folders = new FolderWatcher(process.platform, watches);
+    const leftOut = machineStateIn(machineHome);
     const statuses = new GitStatusWatcher(
         process.platform,
         watches,
         () => seams.clock.now(),
-        (root) => readStatusAt(root, (top) => machineHome.stateWithin(top))
+        (root) => readStatusAt(root, leftOut)
     );
-    const everyone = { chats: () => agents.chats.list(), sessions: () => agents.sessions.list() };
+    const everyone = {
+        chats: () => agents.chats.list(),
+        sessions: () => agents.sessions.list(),
+        // No request reaches a checkout inside an environment yet, so nothing says how a folder is seen there.
+        folderInside: (): InsideFolder => ({ kind: 'unknown' })
+    };
     const agentsInWorktrees = worktreeAgents({
         ...everyone,
         stopNode: (nodeId, reason) => work.endChildren.stopNode(nodeId, reason)
@@ -96,12 +128,9 @@ export function wireGit(
         agents: agentsInWorktrees,
         now: () => seams.clock.now(),
         checkoutRoot: () => identity.worktreeRoot,
-        foreign: {
-            branches: () => peers.peerBranches(),
-            folders: () => peers.worktreeFolders(),
-            untrust: (path, branch) => peers.untrustFolder(path, branch)
-        }
+        foreign: foreignWork(peers)
     });
+    const onMachine = machineService(worktrees);
     const ignoredCopies = new IgnoredCopies({
         path: join(home, 'worktree-files.json'),
         folderOf,
@@ -121,23 +150,25 @@ export function wireGit(
     worktrees.onRemoved((path) => tests.forget(path));
     worktrees.onRemoved((path) => void launches.worktreeRemoved(path));
     tests.onChange((path) => {
-        worktrees
+        onMachine
             .checkoutOf(path)
-            .then(({ main }) => worktrees.announce(main))
+            .then(({ main }) => onMachine.announce(main))
             .catch((e: unknown) => console.warn(`Telling clients how the tests in ${path} went failed:`, errorText(e)));
     });
     const merges = new WorktreeMerge(worktrees, agentsInWorktrees);
     const sets = new WorktreeSets(worktrees, agentsInWorktrees);
-    const addedFolders = new AddedFolders({ home, worktreeFolder: () => worktrees.checkoutFolder() });
+    const addedFolders = new AddedFolders({ home, worktreeFolder: () => onMachine.checkoutFolder() });
     provideAddedFolders((folder) => addedFolders.ofFolder(folder));
     // A chat's CLI asks for its folders as it starts, which cannot wait on the disk.
     addedFolders.load().catch((e: unknown) => console.warn('Reading the added folders failed:', errorText(e)));
-    worktrees.sets.load().catch((e: unknown) => console.warn('Reading the worktree sets failed:', errorText(e)));
+    machineService(worktrees.sets)
+        .load()
+        .catch((e: unknown) => console.warn('Reading the worktree sets failed:', errorText(e)));
     const mergeProposals = new MergeProposals(cardPorts(() => agents));
     tests.onChange((path) => void bestEffort('Reading a worktree again for the card that asks to merge it', mergeProposals.refresh(path)));
     const hosts = new HostRegistry({
         providers: [new GitHubProvider(seams.git.gh)],
-        repos: (folder) => worktrees.repos(folder),
+        repos: (folder) => onMachine.repos(folder),
         remoteOf: async (path) => (await readGit(['remote', 'get-url', 'origin'], path))?.trim() || null,
         branchOf: async (path) => (await readGit(['branch', '--show-current'], path))?.trim() || null,
         now: () => seams.clock.now()
@@ -148,17 +179,16 @@ export function wireGit(
     return {
         watches,
         folders,
-        statuses,
-        worktrees,
-        sets,
-        ignoredCopies,
+        placed: { worktrees, sets, ignoredCopies, merges, statuses, workingIn: (checkouts) => agentsWorkingIn(everyone, checkouts) },
+        statuses: machineService(statuses),
+        worktrees: onMachine,
+        sets: machineService(sets),
         ports,
         addedFolders,
         tests,
-        merges,
+        merges: machineService(merges),
         mergeProposals,
-        checkouts: checkoutHost(worktrees, sets),
-        workingIn: (checkouts) => agentsWorkingIn(everyone, checkouts),
+        checkouts: machineService(checkoutHost(worktrees, sets)),
         bundles,
         checkpoints: agents.checkpoints,
         hosts,

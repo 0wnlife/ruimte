@@ -3,6 +3,7 @@ import { errorText } from '../error-text.ts';
 import { countUsage } from '../stats/usage-stats.ts';
 import { Job, type ProgressSink } from './actions.ts';
 import { abortOperation, conflictedFiles, dropSquashMessage, existingGitPaths, hasStaged, operationOf, squashWaits } from './conflict.ts';
+import { gitInside } from './executor.ts';
 import { mergeHookEvents, readMergeHooks, type MergeHooks } from './merge-hooks.ts';
 import { GitError, git, gitOrThrow, readGit, runGit, streamGit, verifyRev } from './run.ts';
 import { resolveBase } from './status.ts';
@@ -17,7 +18,10 @@ export interface WorktreeAgent {
 }
 
 export interface WorktreeAgents {
-    /* The agents working in a folder: chats and terminals whose cwd is in it, and the node the worktree was made for. */
+    /*
+     * The agents working in a folder of the place git runs in: chats and terminals whose cwd is in it, and the node the
+     * worktree was made for. Throws when it cannot be told of an agent that runs, since a merge or a removal goes by this.
+     */
     in(path: string, nodeId: string | undefined): WorktreeAgent[];
     /* Stops a node the way stopping it by hand does, and resolves once its CLI or shell was told to end. */
     stop(nodeId: string): Promise<void>;
@@ -135,6 +139,11 @@ export class WorktreeMerge {
     /* Says who hears of every merge. */
     provideNotes(notes: MergeNotes): void {
         this.notes = notes;
+    }
+
+    /* Which chat a commit came from is kept by the path of a checkout on the machine, where the same path may be another repository. */
+    private noted(): MergeNotes | null {
+        return gitInside() ? null : this.notes;
     }
 
     /* Ends the git that runs now, and no step after it starts. */
@@ -263,8 +272,7 @@ export class WorktreeMerge {
             const notice = setTimeout(() => sink(phase, STILL_WAITING), this.waitNotice);
             const result = await streamGit([...settings, ...args], cwd, {
                 onLine: (line) => sink(phase, line),
-                onSpawn: (kill) => job.hold(kill),
-                group: true
+                onSpawn: (kill) => job.hold(kill)
             }).finally(() => clearTimeout(notice));
             if (job.canceled) {
                 const waiting = await operationOf(cwd);
@@ -417,7 +425,7 @@ export class WorktreeMerge {
                     conflicts
                 };
                 if (merge !== null) {
-                    this.notes?.waits(merge);
+                    this.noted()?.waits(merge);
                 }
                 sink('failed', result.summary);
                 this.worktrees.announce(main);
@@ -442,21 +450,22 @@ export class WorktreeMerge {
         }
 
         if (merge !== null && ahead > 0) {
-            await this.notes?.done(merge);
+            await this.noted()?.done(merge);
         }
 
         let removal: Pick<WorktreeMergeResult, 'removed' | 'branchDeleted' | 'kept'> = {};
         if (payload.remove === true) {
-            const still = this.agents.in(entry.path, record?.nodeId).filter((agent) => agent.live);
-            if (still.length > 0) {
-                removal = { removed: false, kept: `${plural(still.length, 'agent still runs', 'agents still run')} in it.` };
-            } else {
-                try {
+            // The merge is done by now, so whatever stands in the way of the removal only keeps the worktree.
+            try {
+                const still = this.agents.in(entry.path, record?.nodeId).filter((agent) => agent.live);
+                if (still.length > 0) {
+                    removal = { removed: false, kept: `${plural(still.length, 'agent still runs', 'agents still run')} in it.` };
+                } else {
                     const removed = await this.worktrees.removeHeld(main, entry.path, { mergedInto: into });
                     removal = { removed: true, branchDeleted: removed.branchDeleted };
-                } catch (e) {
-                    removal = { removed: false, kept: errorText(e) };
                 }
+            } catch (e) {
+                removal = { removed: false, kept: errorText(e) };
             }
         }
         this.worktrees.announce(main);

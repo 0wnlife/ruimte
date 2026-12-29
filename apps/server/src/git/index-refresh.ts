@@ -1,5 +1,6 @@
 import { copyFile, readdir, rename, rm, stat, utimes } from 'node:fs/promises';
 import { join } from 'node:path';
+import { gitInside } from './executor.ts';
 import { git, runGit } from './run.ts';
 
 /*
@@ -7,8 +8,13 @@ import { git, runGit } from './run.ts';
  * writes what it learned. After a checkout or touch that only moved mtimes, every status hashes each file
  * again until something writes the index. The refresh runs on a copy, which takes no lock on the real index.
  * The copy replaces the index only while nobody holds its lock and nobody wrote it since the copy.
+ * Inside an environment it saves nothing: the file system there cannot set a file's times, without which git may miss an edit.
  */
 export async function saveIndexRefresh(root: string): Promise<boolean> {
+    if (gitInside()) {
+        return false;
+    }
+
     const gitDir = (await git(['rev-parse', '--path-format=absolute', '--git-dir'], root))?.trim();
 
     if (!gitDir) {

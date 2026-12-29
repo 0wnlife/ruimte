@@ -1,6 +1,7 @@
 import { join, resolve } from 'node:path';
 import { isWithin } from '@adecore/utils/path';
 import { PROJECT_DIR, type GitReposResult } from '@ruimte/contracts';
+import { gitPaths, gitCacheKey } from './executor.ts';
 import { listRepos } from './repos.ts';
 
 // Covers the burst of commit links a chat resolves at once; past it a checkout no watcher saw shows up anyway.
@@ -34,7 +35,9 @@ export class RepoListCache {
 
     /* With `fresh` the folder is listed again whatever the cache holds, and the new list takes its place. */
     get(folder: string, fresh = false): Promise<GitReposResult> {
-        const key = resolve(folder);
+        const path = gitPaths().resolve(folder);
+        // Only the machine's folders are told of changes; one inside an environment waits out the time limit.
+        const key = gitCacheKey(path);
         const now = this.now();
 
         for (const [cachedKey, cached] of this.folders) {
@@ -49,7 +52,7 @@ export class RepoListCache {
             return cached.result;
         }
 
-        const entry: Remembered = { at: now, result: this.list(key), naming: null };
+        const entry: Remembered = { at: now, result: this.list(path), naming: null };
         this.folders.set(key, entry);
         entry.result.then(
             (result) => {

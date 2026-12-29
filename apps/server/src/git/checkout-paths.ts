@@ -1,6 +1,5 @@
-import { relative, sep } from 'node:path';
-import { isWithin } from '@adecore/utils/path';
 import type { GitStatus } from '@ruimte/contracts';
+import { isInside, type PathFlavor } from '../disk/paths.ts';
 import type { GitDirs } from './run.ts';
 import { baseSearchRefs } from './status.ts';
 
@@ -42,8 +41,11 @@ function followsRef(name: string, refs: ReadonlySet<string>): boolean {
  * worktree of the repository writes its HEAD, index, reflogs and branches into the common folder, so only
  * this checkout's own state, the refs its status names (`refs`, every ref while that is not known yet) and
  * what every checkout reads count. Loose objects and lock files move on every git command and never count.
+ * `paths` is the flavor the paths are spelled in: the machine's, or POSIX inside an environment.
  */
-export function movesStatus(path: string, gitDirs: GitDirs | null, refs: ReadonlySet<string> | null): boolean {
+export function movesStatus(path: string, gitDirs: GitDirs | null, refs: ReadonlySet<string> | null, paths: PathFlavor): boolean {
+    const { relative, sep } = paths;
+
     if (path.includes(`${sep}objects${sep}`) || path.endsWith('.lock') || path.endsWith('~')) {
         return false;
     }
@@ -55,11 +57,11 @@ export function movesStatus(path: string, gitDirs: GitDirs | null, refs: Readonl
     const { own, common } = gitDirs;
     const linked = own !== common;
 
-    if (linked && isWithin(own, path)) {
+    if (linked && isInside(paths, own, path)) {
         return !UNREAD.has(relative(own, path).split(sep)[0] ?? '');
     }
 
-    if (!isWithin(common, path)) {
+    if (!isInside(paths, common, path)) {
         return true;
     }
 
@@ -76,7 +78,7 @@ export function movesStatus(path: string, gitDirs: GitDirs | null, refs: Readonl
 
     // Another worktree's own state, unless the path is a folder above this checkout's.
     if (first === 'worktrees') {
-        return isWithin(path, own);
+        return isInside(paths, path, own);
     }
 
     if (first === 'refs') {

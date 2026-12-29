@@ -21,7 +21,7 @@ import { ClientSinks } from '../client-sinks.ts';
 import { ifInside } from '../disk/machine-start.ts';
 import { realOfNearest, realOrSelf } from '../disk/real-path.ts';
 import { errorText } from '../error-text.ts';
-import { repositoryRoot } from '../git/run.ts';
+import { repositoryRoot } from '../git/machine.ts';
 import { mapLimited } from '../map-limited.ts';
 import type { SessionSink } from '../wire.ts';
 import { filesBetweenCommits, linesAtHead, linesInTree, MAX_TEXT_BYTES, pathInRepository } from './file-versions.ts';
