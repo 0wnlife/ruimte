@@ -17,15 +17,20 @@ import { withinLimit } from '../timers.ts';
 // A copy a person reveals, previews or puts on the clipboard; past this it goes to the project's own files panel instead.
 export const INSIDE_COPY_MAX_BYTES = 512 * 1024 * 1024;
 export const INSIDE_COPY_MAX_ENTRIES = 10_000;
-// What all copies weigh together, whoever they are for; past it the ones longest out of use go.
+// What all copies weigh together, whoever they are for, those still being made included; past it the ones longest out of use go.
 export const INSIDE_COPIES_MAX_BYTES = 2 * 1024 * 1024 * 1024;
 // Long enough to paste what was put on the clipboard after lunch.
 export const INSIDE_COPY_KEEP_MS = 24 * 60 * 60 * 1000;
 const PREFIX = 'ruimte-inside-copy-';
 // A copy still being made is under another name, so what it weighs is not taken for the weight of a whole one.
 const UNFINISHED_PREFIX = 'ruimte-inside-copying-';
-// How long a folder copied after its request was answered waits for the person to ask again.
-const OWED_MS = 10 * 60 * 1000;
+/*
+ * How long a copy is safe from another that needs its room: whoever got its path is about to paste, open or show it. A copy
+ * made after its request was answered waits as long for the person to ask again.
+ */
+export const INSIDE_COPY_SAFE_MS = 10 * 60 * 1000;
+// Far longer than a copy takes to make or an agent's file to open, so what is left by then belongs to a run that stopped.
+const LEFT_OVER_MS = 60 * 60 * 1000;
 // Quick Look follows the focus row by row, so the last few copies are kept to show again without copying.
 const REUSED = 64;
 
@@ -42,6 +47,12 @@ interface KeptCopy {
 /* A folder in the temporary one that holds one copy. */
 interface Holder {
     folder: string;
+    usedAt: number;
+}
+
+/* What a finished copy weighs, which never changes again, and when it was last handed out. */
+interface HeldCopy {
+    bytes: number;
     usedAt: number;
 }
 
@@ -84,7 +95,8 @@ async function bytesIn(folder: string): Promise<number> {
  * disk: its file manager, Quick Look, the clipboard and a browser. A copy is a snapshot and never written back, so a
  * person edits the project's own file only in Ruimte. A copy outlives a restart, since what was put on the clipboard is
  * pasted whenever a person gets to it. It goes `INSIDE_COPY_KEEP_MS` after it was last handed out, with the next copy or
- * with the daemon's maintenance, earlier when all of them weigh too much, and when its project leaves its environment.
+ * with the daemon's maintenance, and when its project leaves its environment. One that has to make room for another goes
+ * earlier, but never within `INSIDE_COPY_SAFE_MS`: then the new copy is refused.
  */
 export class InsideCopies {
     private readonly temp: string;
@@ -93,8 +105,12 @@ export class InsideCopies {
     private readonly kept = new Map<string, KeptCopy>();
     // By file and version, so a second request for one that is still being copied waits for that copy.
     private readonly running = new Map<string, Promise<string>>();
-    // What each finished copy weighs, which never changes again.
-    private readonly weights = new Map<string, number>();
+    // The finished copies by their folder, as the disk had them at the last look.
+    private readonly held = new Map<string, HeldCopy>();
+    // What the copies being made have claimed so far, which is on the disk or about to be.
+    private claimed = 0;
+    // The claims one after another, so copies made side by side never take the same room.
+    private claims: Promise<void> = Promise.resolve();
 
     constructor(options: InsideCopiesOptions = {}) {
         this.temp = options.temp ?? tmpdir();
@@ -105,9 +121,10 @@ export class InsideCopies {
     /*
      * The copy of `real` inside `fs`, a kept one while the file there is unchanged and the copy still on the machine. One that
      * takes longer than a client waits goes on, and the next request finds it. `maxBytes` is for a look that is not worth a
-     * large copy.
+     * large copy, and comes from a client, so it only ever lowers the limit.
      */
-    async copy(fs: ProjectFs, real: string, { maxBytes = INSIDE_COPY_MAX_BYTES }: { maxBytes?: number } = {}): Promise<string> {
+    async copy(fs: ProjectFs, real: string, asked: { maxBytes?: number } = {}): Promise<string> {
+        const maxBytes = Math.min(asked.maxBytes ?? INSIDE_COPY_MAX_BYTES, INSIDE_COPY_MAX_BYTES);
         const { kind, size, mtimeMs } = await fs.stat(real);
 
         if (kind === 'file' && size > maxBytes) {
@@ -147,41 +164,97 @@ export class InsideCopies {
         }
     }
 
-    /* Removes the copies past their time, also those an earlier run left, and the oldest until the rest weighs little enough. */
-    async sweep({ signal, spared }: { signal?: AbortSignal; spared?: string } = {}): Promise<Reclaimed> {
+    /* Removes the copies past their time, also those an earlier run left, and those longest out of use until the rest fits. */
+    async sweep({ signal }: { signal?: AbortSignal } = {}): Promise<Reclaimed> {
         const reclaimed: Reclaimed = { files: 0, bytes: 0 };
-        const take = async ({ folder }: Holder, bytes: number): Promise<void> => {
+        const take = async (folder: string, bytes: number): Promise<void> => {
             await this.remove(folder);
             reclaimed.files += 1;
             reclaimed.bytes += bytes;
         };
-        const cutoff = this.now() - INSIDE_COPY_KEEP_MS;
-        let total = 0;
 
         // The copies of files an agent handed a tool are gone as soon as they are open, but where a system keeps an open file.
         // A copy an earlier run did not finish is of no use to anybody either.
         for (const holder of await this.holders([AGENT_FILE_PREFIX, UNFINISHED_PREFIX])) {
-            if (holder.usedAt < cutoff && !signal?.aborted) {
-                await take(holder, await bytesIn(holder.folder));
+            if (holder.usedAt < this.now() - LEFT_OVER_MS && !signal?.aborted) {
+                await take(holder.folder, await bytesIn(holder.folder));
             }
         }
-        // The one used last first, so what does not fit any more is what nobody asked for longest.
-        for (const holder of (await this.holders([PREFIX])).sort((left, right) => right.usedAt - left.usedAt)) {
-            if (signal?.aborted) {
+        await this.look();
+        for (const [folder, { bytes, usedAt }] of [...this.held]) {
+            if (usedAt < this.now() - INSIDE_COPY_KEEP_MS && !signal?.aborted) {
+                await take(folder, bytes);
+            }
+        }
+        while (this.weight() > this.maxTotalBytes && !signal?.aborted) {
+            const oldest = this.oldestToSpare();
+
+            if (oldest === null) {
                 break;
             }
 
-            const bytes = this.weights.get(holder.folder) ?? (await bytesIn(holder.folder));
-
-            this.weights.set(holder.folder, bytes);
-            total += bytes;
-            if (holder.folder !== spared && (holder.usedAt < cutoff || total > this.maxTotalBytes)) {
-                await take(holder, bytes);
-                total -= bytes;
-            }
+            await take(oldest, this.held.get(oldest)!.bytes);
         }
 
         return reclaimed;
+    }
+
+    /* What all copies weigh, those being made included. */
+    private weight(): number {
+        return [...this.held.values()].reduce((total, { bytes }) => total + bytes, this.claimed);
+    }
+
+    /* The copy longest out of use that may go for another; null when each was handed out too short ago. */
+    private oldestToSpare(): string | null {
+        const [oldest] = [...this.held].sort(([, left], [, right]) => left.usedAt - right.usedAt);
+
+        return oldest === undefined || oldest[1].usedAt > this.now() - INSIDE_COPY_SAFE_MS ? null : oldest[0];
+    }
+
+    /* Counts bytes of a copy being made before they are written, once there is room for them. */
+    private claim(bytes: number): Promise<void> {
+        const claim = this.claims.then(() => this.makeRoom(bytes));
+
+        // Whoever claimed hears that it was refused; the next one only waits for the answer.
+        this.claims = claim.catch(() => undefined);
+
+        return claim;
+    }
+
+    private async makeRoom(bytes: number): Promise<void> {
+        while (this.weight() + bytes > this.maxTotalBytes) {
+            const oldest = this.oldestToSpare();
+
+            if (oldest === null) {
+                throw new InsideCopyError(
+                    'copy-refused',
+                    `The files copied out of environments in the last minutes leave no room for another: at most ${Math.round(this.maxTotalBytes / 1024 / 1024)} MiB together. Try again in a few minutes.`
+                );
+            }
+
+            await this.remove(oldest);
+        }
+        this.claimed += bytes;
+    }
+
+    /* Learns which finished copies the disk has, also those of an earlier run. */
+    private async look(): Promise<void> {
+        const known = [...this.held.keys()];
+        const found = new Map((await this.holders([PREFIX])).map(({ folder, usedAt }) => [folder, usedAt]));
+
+        for (const folder of known.filter((candidate) => !found.has(candidate))) {
+            this.held.delete(folder);
+        }
+        for (const [folder, usedAt] of found) {
+            if (!known.includes(folder)) {
+                const bytes = await bytesIn(folder);
+
+                // One finished meanwhile says itself what it weighs.
+                if (!this.held.has(folder)) {
+                    this.held.set(folder, { bytes, usedAt });
+                }
+            }
+        }
     }
 
     private start(id: string, work: () => Promise<string>): Promise<string> {
@@ -193,12 +266,41 @@ export class InsideCopies {
     }
 
     private async make(fs: ProjectFs, real: string, key: string, version: string, maxBytes: number): Promise<string> {
+        // First, so what is past its time takes no room, and what an earlier run left is counted.
+        await this.sweep();
+
+        let claimed = 0;
+        const release = (): void => {
+            this.claimed -= claimed;
+            claimed = 0;
+        };
+
+        try {
+            const made = await this.copied(fs, real, maxBytes, async (bytes) => {
+                await this.claim(bytes);
+                claimed += bytes;
+            });
+
+            release();
+            this.held.set(dirname(made.path), { bytes: made.bytes, usedAt: this.now() });
+            await this.touch(dirname(made.path));
+            this.keep(key, { path: made.path, version, owedUntil: 0 });
+
+            return made.path;
+        } finally {
+            release();
+        }
+    }
+
+    /* A finished copy under the name of its project, and what it weighs. */
+    private async copied(fs: ProjectFs, real: string, maxBytes: number, claim: (bytes: number) => Promise<void>): Promise<{ path: string; bytes: number }> {
         const made = await copyOut(fs, real, this.temp, {
             maxBytes,
             maxEntries: INSIDE_COPY_MAX_ENTRIES,
             // A link inside leads somewhere else on the machine, so it stays out of the copy rather than refusing all of it.
             links: 'skip',
             refuse: (message) => new InsideCopyError('copy-refused', message),
+            claim,
             prefix: UNFINISHED_PREFIX
         });
         const unfinished = dirname(made.path);
@@ -212,12 +314,7 @@ export class InsideCopies {
             throw e;
         }
 
-        this.weights.set(folder, made.bytes);
-        await this.touch(path);
-        this.keep(key, { path, version, owedUntil: 0 });
-        await this.sweep({ spared: folder });
-
-        return path;
+        return { path, bytes: made.bytes };
     }
 
     /*
@@ -230,13 +327,22 @@ export class InsideCopies {
         if (kept === undefined || kept.version !== version || (kind === 'directory' && kept.owedUntil <= this.now())) {
             return null;
         }
+
+        const folder = dirname(kept.path);
+        const held = this.held.get(folder);
+
+        // Handed out from here on, so no other copy takes its room while it is looked at. One that is not held is being removed.
+        if (held === undefined) {
+            return null;
+        }
+        held.usedAt = this.now();
         if ((await stat(kept.path).catch(() => null)) === null) {
             return null;
         }
 
         kept.owedUntil = 0;
         this.keep(key, kept);
-        await this.touch(kept.path);
+        await this.touch(folder);
 
         return kept.path;
     }
@@ -245,7 +351,7 @@ export class InsideCopies {
         const kept = this.kept.get(key);
 
         if (kept?.path === path) {
-            kept.owedUntil = this.now() + OWED_MS;
+            kept.owedUntil = this.now() + INSIDE_COPY_SAFE_MS;
         }
     }
 
@@ -262,9 +368,9 @@ export class InsideCopies {
     }
 
     /* The mtime of a copy's own folder says when it was last handed out, which a later run of the daemon reads too. */
-    private async touch(path: string): Promise<void> {
+    private async touch(folder: string): Promise<void> {
         const at = new Date(this.now());
-        await utimes(dirname(path), at, at);
+        await utimes(folder, at, at);
     }
 
     private async holders(prefixes: readonly string[]): Promise<Holder[]> {
@@ -284,7 +390,8 @@ export class InsideCopies {
     }
 
     private async remove(folder: string): Promise<void> {
-        this.weights.delete(folder);
+        // Before it is gone, so nobody else counts on it or picks it to go.
+        this.held.delete(folder);
         await bestEffort('old copy out of an environment', rm(folder, { recursive: true, force: true }));
     }
 }

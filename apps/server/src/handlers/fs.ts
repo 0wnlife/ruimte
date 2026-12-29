@@ -1,3 +1,4 @@
+import { resolve } from 'node:path';
 import { CodedError } from '@adecore/agents';
 import { FS_WRITE_MAX_BYTES, type FsCreateResult } from '@ruimte/contracts';
 import type { Area } from '../area.ts';
@@ -25,7 +26,7 @@ import {
     readInside,
     writeInside
 } from '../fs/inside-files.ts';
-import { liesIn } from '../fs/inside-lookup.ts';
+import { liesIn, onlyIn } from '../fs/inside-lookup.ts';
 import { InsideError, type InsidePlaces } from '../fs/inside-place.ts';
 import { grepInside, listInsideFiles, searchInside } from '../fs/inside-search.ts';
 import type { InsideWatcher } from '../fs/inside-watch.ts';
@@ -229,11 +230,16 @@ function registerRequests(
             policy: await machineHome.policy(),
             list: async (folder) => (await listSearchableFiles(folder)).files
         };
-        const named = inside.places.nameOf(payload.folder ?? payload.cwd, payload.path);
+        const folder = payload.folder ?? payload.cwd;
+        const folders = [payload.cwd, folder];
+        const named = inside.places.nameOf(folder, payload.path, payload.cwd);
 
         // An agent inside names a file by its path there, which this machine has under another name, or as another file.
-        if (named.kind === 'here' || (await liesIn([payload.cwd, ...(payload.folder === undefined ? [] : [payload.folder])], payload.path))) {
-            return await locateFile(payload, deps);
+        if (named.kind === 'here' || (await liesIn(folders, resolve(payload.cwd, payload.path)))) {
+            const { matches } = await locateFile(payload, deps);
+
+            // Tried from every folder of the project, a relative path may climb out of one, where the machine has files of its own.
+            return { matches: inside.places.runsInside(folder) ? await onlyIn(folders, matches) : matches };
         }
         if (named.kind === 'not-ready') {
             throw new InsideError('environment-not-ready', named.reason);

@@ -127,18 +127,15 @@ async function resolveCommit(host: UiSourceHosts, place: DatabasePlace, access: 
 /* Where the agent's own folder has no such file, the first of the other folders `fs.locate` tries that holds it. */
 async function locatedPath(place: DatabasePlace, access: UiSourceAccess, wanted: string): Promise<string> {
     const own = resolve(access.cwd, wanted);
-    if (isAbsolute(wanted)) {
-        // An agent inside an environment writes a path as it sees it there, which may be another file on this machine.
-        const named = namedInside(place.folder, wanted);
-        if (named.kind === 'here' || (await liesIn(access.roots, own))) {
-            return own;
-        }
+    // An agent inside an environment writes a path as it sees it there, which may be another file on this machine.
+    const named = namedInside(place.folder, wanted, access.cwd);
+    if (named.kind !== 'here' && !(await liesIn(access.roots, own))) {
         if (named.kind === 'not-ready') {
             throw new ChatUiRefusal('target-unavailable', named.reason);
         }
         return named.path ?? own;
     }
-    if (!(await isGone(own))) {
+    if (isAbsolute(wanted) || !(await isGone(own))) {
         return own;
     }
     const { matches } = await locateFile({ path: wanted, cwd: access.cwd, folder: place.folder });
