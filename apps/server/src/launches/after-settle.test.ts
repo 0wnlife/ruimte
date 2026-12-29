@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, spyOn, test } from 'bun:test';
 import { join, resolve } from 'node:path';
+import { ToolRefusal } from '@adecore/agents/context';
 import { OutboxWorker } from '@adecore/agents/coordination';
 import type { ChatItem, LaunchStatus } from '@ruimte/contracts';
 import { OutboxStore, type OutboxEntry, type OutboxWork, type RunAfterSettleEntry } from '../outbox/outbox.ts';
@@ -545,6 +546,29 @@ describe('a project whose environment is not ready', () => {
 
         expect(await settle.handle(entry)).toBe('wait');
         expect(store.handledTurn('chat-1')).toBeNull();
+        expect(notes).toEqual([]);
+    });
+
+    test('counts a run that ended with its environment as no result', async () => {
+        ready = true;
+        await settle.handle(entry);
+        ready = false;
+        finish({ exitCode: 137 });
+        await flush();
+
+        expect(tested.at(-1)).toBe(`ended ${WORKTREE} undefined 137`);
+        expect(notes.at(-1)?.note).toBe('Run tests ended before it was done, because the environment of the project stopped.');
+    });
+
+    test('says nothing failed when only the check on the folder found the environment gone', async () => {
+        ready = true;
+        const reached = deps();
+        settle = new AfterSettleLaunches({
+            ...reached,
+            runner: { ...reached.runner, startIn: () => Promise.reject(new ToolRefusal('environment-not-ready', 'Start it first.')) }
+        });
+
+        expect(await settle.handle(entry)).toBe('wait');
         expect(notes).toEqual([]);
     });
 

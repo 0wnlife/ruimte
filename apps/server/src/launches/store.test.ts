@@ -132,6 +132,15 @@ describe('LaunchStore', () => {
         await expect(store.save('p1', 0, [{ ...tests, cwd: '/tmp' }])).rejects.toMatchObject({ code: 'launches-invalid' });
     });
 
+    test('a folder that may be in a worktree nobody can read now is refused with that', async () => {
+        const away = launchStoreFor(folder, approvals, fake, {
+            projects: { folderOf: () => folder, worktreePaths: () => Promise.reject(new Error('Box is stopped')) }
+        });
+
+        await expect(away.save('p1', 0, [{ ...tests, cwd: '/worktrees/fix' }])).rejects.toThrow('cannot be read now: Box is stopped');
+        await expect(away.save('p1', 0, [tests, tests])).rejects.toThrow(/share the id "[^"]+"$/);
+    });
+
     test('a group starts launches that exist and are no group', async () => {
         const group: LaunchConfigEntry = { id: 'all', name: 'All', kind: 'group', launches: ['run-server', 'nope'], shared: true };
         await expect(store.save('p1', 0, [server, group])).rejects.toMatchObject({ code: 'launches-invalid' });

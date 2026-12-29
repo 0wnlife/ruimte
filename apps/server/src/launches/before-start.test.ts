@@ -782,6 +782,28 @@ describe('a chat of a project whose environment is not ready', () => {
         expect(notes()).toContain('Install ended with exit code 0.');
     });
 
+    test('prepares the worktree again when the environment stopped during the task', async () => {
+        ready = true;
+        const work = workOff(entries[0]!);
+        await untilRuns(1);
+        ready = false;
+        asked = 0;
+        runs[0]!.end({ exitCode: 137 });
+        await until(() => asked === 2);
+        await flush();
+        expect(store.isPrepared(WORKTREE, MADE_AT)).toBe(false);
+        expect(manager.core.get('chat-1')?.isRelocating).toBe(true);
+
+        ready = true;
+        setup.readyAgain();
+        await untilRuns(2);
+        runs[1]!.end();
+        await work;
+
+        expect(store.isPrepared(WORKTREE, MADE_AT)).toBe(true);
+        expect(notes()).toContain('Install ended with exit code 0.');
+    });
+
     test('can be closed while it waits', async () => {
         const { work } = await untilItWaits();
         await setup.ended('chat-1');
