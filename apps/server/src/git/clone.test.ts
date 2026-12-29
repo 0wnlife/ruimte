@@ -3,6 +3,7 @@ import { mkdir, readdir, symlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tempHomes } from '../temp-home-test-helpers.ts';
 import { cloneRepository, isRemoteUrl } from './clone.ts';
+import { onMachine } from './executor.ts';
 import type { streamCommand } from './run.ts';
 
 let parent: string;
@@ -28,7 +29,7 @@ function fakeGit(code: number, asked: string[][] = []): typeof streamCommand {
 const job = { hold: () => undefined, canceled: false };
 
 function clone(path: string, run: typeof streamCommand, url = 'git@github.com:basmilius/app.git') {
-    return cloneRepository({ url, path, job, run, onProgress: (phase, line) => progress.push(`${phase}${line === '' ? '' : ` ${line}`}`) });
+    return onMachine(() => cloneRepository({ url, path, job, run, onProgress: (phase, line) => progress.push(`${phase}${line === '' ? '' : ` ${line}`}`) }));
 }
 
 describe('cloning a repository', () => {
@@ -77,13 +78,15 @@ describe('cloning a repository', () => {
     test('a canceled clone says so and leaves nothing', async () => {
         const canceled = { hold: () => undefined, canceled: true };
         await expect(
-            cloneRepository({
-                url: 'https://github.com/basmilius/app.git',
-                path: join(parent, 'app'),
-                job: canceled,
-                run: fakeGit(143),
-                onProgress: () => undefined
-            })
+            onMachine(() =>
+                cloneRepository({
+                    url: 'https://github.com/basmilius/app.git',
+                    path: join(parent, 'app'),
+                    job: canceled,
+                    run: fakeGit(143),
+                    onProgress: () => undefined
+                })
+            )
         ).rejects.toThrow('The clone was canceled.');
         expect(await readdir(parent)).toEqual([]);
     });
