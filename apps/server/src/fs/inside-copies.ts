@@ -4,7 +4,7 @@ import { basename, dirname, join } from 'node:path';
 import { CodedError } from '@adecore/agents';
 import { ANSWER_TIMEOUT_MS, shownPath } from '@ruimte/contracts';
 import { bestEffort } from '../best-effort.ts';
-import { AGENT_FILE_PREFIX, copyOut, DEVICE_FILE_PREFIX } from '../disk/copy-out.ts';
+import { AGENT_FILE_PREFIX, copyOut, devicePrefixOf } from '../disk/copy-out.ts';
 import { cacheKey, type FsPlace } from '../disk/fs-place.ts';
 import { insideOwnerOf } from '../disk/inside-path.ts';
 import type { PlaceKey } from '../disk/place-key.ts';
@@ -57,6 +57,8 @@ interface HeldCopy {
 }
 
 export interface InsideCopiesOptions {
+    /* The daemon's `$RUIMTE_HOME`, which tells the copies it made for a device from those of another daemon. */
+    home: string;
     temp?: string;
     now?: () => number;
     /* What all copies weigh together. */
@@ -99,6 +101,7 @@ async function bytesIn(folder: string): Promise<number> {
  * earlier, but never within `INSIDE_COPY_SAFE_MS`: then the new copy is refused.
  */
 export class InsideCopies {
+    readonly devicePrefix: string;
     private readonly temp: string;
     private readonly now: () => number;
     private readonly maxTotalBytes: number;
@@ -114,7 +117,8 @@ export class InsideCopies {
     // The claims one after another, so copies made side by side never take the same room.
     private claims: Promise<void> = Promise.resolve();
 
-    constructor(options: InsideCopiesOptions = {}) {
+    constructor(options: InsideCopiesOptions) {
+        this.devicePrefix = devicePrefixOf(options.home);
         this.temp = options.temp ?? tmpdir();
         this.now = options.now ?? Date.now;
         this.maxTotalBytes = options.maxTotalBytes ?? INSIDE_COPIES_MAX_BYTES;
@@ -183,9 +187,9 @@ export class InsideCopies {
         };
 
         // The copies of files an agent handed a tool are gone as soon as they are open, but where a system keeps an open file.
-        // One made for a device is held for as long as the device reads it, so only one of a daemon that was killed is taken.
+        // One made for a device is held for as long as the device reads it, so only one this daemon left when it was killed is taken.
         // A copy an earlier run did not finish is of no use to anybody either.
-        for (const holder of await this.holders([AGENT_FILE_PREFIX, DEVICE_FILE_PREFIX, UNFINISHED_PREFIX])) {
+        for (const holder of await this.holders([AGENT_FILE_PREFIX, this.devicePrefix, UNFINISHED_PREFIX])) {
             if (!this.inUse.has(holder.folder) && holder.usedAt < this.now() - LEFT_OVER_MS && !signal?.aborted) {
                 await take(holder.folder, await bytesIn(holder.folder));
             }

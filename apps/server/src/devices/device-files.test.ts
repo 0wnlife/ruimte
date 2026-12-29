@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import { existsSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
-import { dirname } from 'node:path';
+import { basename, dirname } from 'node:path';
 import { insideOnlyFrom } from '../disk/inside-path.ts';
 import { projectKey } from '../disk/place-key.ts';
 import { FakeProjectFs } from '../testing/fake-project-fs.ts';
@@ -14,14 +14,20 @@ const APK = insideOnlyFrom(projectKey(INSIDE_PROJECT), SHOWN.split('/').filter(B
 function files(copy: (path: string) => Promise<null> = async () => null) {
     const held = new Set<string>();
     const { promise: released, resolve: release } = Promise.withResolvers<void>();
-    const handing = new DeviceFiles({ refuse: async () => undefined, copy }, (folder) => {
-        held.add(folder);
+    const handing = new DeviceFiles(
+        { refuse: async () => undefined, copy },
+        {
+            devicePrefix: 'ruimte-device-file-own-',
+            hold: (folder) => {
+                held.add(folder);
 
-        return () => {
-            held.delete(folder);
-            release();
-        };
-    });
+                return () => {
+                    held.delete(folder);
+                    release();
+                };
+            }
+        }
+    );
 
     return { handing, held, released, inside: workOn(new FakeProjectFs().seed({ [SHOWN]: 'APK' })).fs };
 }
@@ -39,6 +45,7 @@ describe('the files a device of this machine is handed', () => {
         expect(own).toBe('/work/a.png');
         expect(await readFile(copy!, 'utf8')).toBe('APK');
         expect([...held]).toEqual([dirname(copy!)]);
+        expect(basename(dirname(copy!))).toStartWith('ruimte-device-file-own-');
 
         await handed.done();
         expect(existsSync(copy!)).toBe(false);

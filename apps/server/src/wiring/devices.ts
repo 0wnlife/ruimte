@@ -99,15 +99,19 @@ type DeviceEnvironments = Pick<Environments, 'placeNow' | 'ready' | 'work'>;
 
 /*
  * What a device of this machine may be handed, and the copy it reads instead of a file a process inside an environment could
- * swap for a link after the path was judged.
+ * swap for a link after the path was judged, in a folder that starts with `prefix`.
  */
-export function devicePaths(environments: { work: Pick<Environments['work'], 'sharedAt'> }, machineHome: Pick<MachineHome, 'refuse'>): HandedPaths {
+export function devicePaths(
+    environments: { work: Pick<Environments['work'], 'sharedAt'> },
+    machineHome: Pick<MachineHome, 'refuse'>,
+    prefix: string
+): HandedPaths {
     return {
         refuse: (path) => refuseClosed(machineHome, path),
         copy: async (path) => {
             const shared = await environments.work.sharedAt(path);
 
-            return shared === null ? null : await copySharedForDevice(shared, (real) => machineHome.refuse(real));
+            return shared === null ? null : await copySharedForDevice(shared, (real) => machineHome.refuse(real), prefix);
         }
     };
 }
@@ -199,7 +203,7 @@ export function wireDevices(
     lifecycle: NodeLifecycle,
     machineHome: MachineHome,
     seams: Pick<DaemonSeams, 'visualLauncher'>,
-    { environments, projects, copies }: { environments: DeviceEnvironments; projects: OpenProjects; copies: Pick<InsideCopies, 'hold'> }
+    { environments, projects, copies }: { environments: DeviceEnvironments; projects: OpenProjects; copies: Pick<InsideCopies, 'devicePrefix' | 'hold'> }
 ): DevicesBundle {
     const { config, compiled, sourceDir } = runtime;
     const liveStreams = new LiveStreamHub();
@@ -234,15 +238,11 @@ export function wireDevices(
     const devices = new DeviceManager(
         process.platform === 'darwin'
             ? [
-                  new IosSimulatorBackend(
-                      undefined,
-                      createDeviceHelperLauncher(deviceHelperCommand),
-                      undefined,
-                      treeLauncher === null ? null : (udid) => new SimulatorTreeReader(udid, treeLauncher),
-                      undefined,
-                      undefined,
-                      new SimulatorCamera(config.home, realCameraHost, simctlWithEnv)
-                  ),
+                  new IosSimulatorBackend({
+                      launch: createDeviceHelperLauncher(deviceHelperCommand),
+                      treeReader: treeLauncher === null ? null : (udid) => new SimulatorTreeReader(udid, treeLauncher),
+                      camera: new SimulatorCamera(config.home, realCameraHost, simctlWithEnv)
+                  }),
                   new IosPhysicalBackend(undefined, undefined, physicalStreamSource, createPhysicalBatteryReader(deviceBridge)),
                   android
               ]
@@ -250,7 +250,7 @@ export function wireDevices(
               ? [android]
               : [],
         liveStreams,
-        new DeviceFiles(devicePaths(environments, machineHome), (folder) => copies.hold(folder)),
+        new DeviceFiles(devicePaths(environments, machineHome, copies.devicePrefix), copies),
         insideDevices
     );
     const deviceControl = new DeviceControl();

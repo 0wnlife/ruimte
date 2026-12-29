@@ -20,6 +20,7 @@ import {
     type LiveStreamFrame
 } from '@ruimte/contracts';
 import { LiveSinks, type LiveEvent, type LiveSink } from '../client-sinks.ts';
+import { devicePrefixOf } from '../disk/copy-out.ts';
 import { readInsideOnly } from '../disk/inside-path.ts';
 import { FrameFanout, streamKeyOf } from '../streams/frame-fanout.ts';
 import { LiveStreamHub, type LiveFrameSource } from '../streams/live-stream.ts';
@@ -157,7 +158,7 @@ export const NOTHING_INSIDE: InsideBackends = {
 
 /* A manager without rules or copies of its own, for one that hands a device what it is given. */
 function anyFile(): DeviceFiles {
-    return new DeviceFiles({ refuse: async () => undefined, copy: async () => null }, () => () => undefined);
+    return new DeviceFiles({ refuse: async () => undefined, copy: async () => null }, { devicePrefix: devicePrefixOf(''), hold: () => () => undefined });
 }
 
 interface DeviceSession {
@@ -207,10 +208,7 @@ export class DeviceManager {
      * answer in full, it fails with the reason, since what is left would pass for all there are.
      */
     async listFor(projectId: string): Promise<DeviceInfo[]> {
-        const refusal = this.inside.refusal(projectId);
-        if (refusal !== null) {
-            throw new DeviceError('device-environment-unavailable', refusal);
-        }
+        this.requireInside(projectId);
         const inside = this.inside.surveyOf(projectId).then((survey) => {
             if (survey.unavailable.length > 0) {
                 throw new DeviceError('device-environment-unavailable', survey.unavailable.map(({ message }) => message).join('; '));
@@ -218,9 +216,19 @@ export class DeviceManager {
 
             return survey;
         });
-        const devices = (await this.surveyWith(inside)).devices.filter((device) => deviceReachable(device, projectId));
+        const survey = await this.surveyWith(inside);
+        // Again, since what an environment that went meanwhile did not answer is in no list and no failure.
+        this.requireInside(projectId);
+        const devices = survey.devices.filter((device) => deviceReachable(device, projectId));
 
         return [...devices.filter((device) => device.inside !== undefined), ...devices.filter((device) => device.inside === undefined)];
+    }
+
+    private requireInside(projectId: string): void {
+        const refusal = this.inside.refusal(projectId);
+        if (refusal !== null) {
+            throw new DeviceError('device-environment-unavailable', refusal);
+        }
     }
 
     async survey(): Promise<{ devices: DeviceInfo[]; unavailable: DeviceUnavailable[] }> {

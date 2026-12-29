@@ -14,6 +14,13 @@ export interface HandedPaths {
     copy(path: string): Promise<CopiedOut | null>;
 }
 
+/* The part of `InsideCopies` a copy for a device needs. */
+export interface DeviceCopies {
+    /* What the folder of such a copy starts with, which this daemon's maintenance knows its own by. */
+    readonly devicePrefix: string;
+    hold(folder: string): LetGo;
+}
+
 /* A file a device of this machine is to read. `inside` reads it when it exists only inside an environment; null for a path of the machine. */
 export interface DeviceFile {
     path: string;
@@ -60,11 +67,11 @@ export class HandedFiles {
  */
 export class DeviceFiles {
     private readonly rules: HandedPaths;
-    private readonly hold: (folder: string) => LetGo;
+    private readonly copies: DeviceCopies;
 
-    constructor(rules: HandedPaths, hold: (folder: string) => LetGo) {
+    constructor(rules: HandedPaths, copies: DeviceCopies) {
         this.rules = rules;
-        this.hold = hold;
+        this.copies = copies;
     }
 
     refuse(path: string): Promise<void> {
@@ -85,10 +92,10 @@ export class DeviceFiles {
 
         try {
             for (const { path, inside } of files) {
-                const copy = inside === null ? await this.rules.copy(path) : await copyOutForDevice(inside, path);
+                const copy = inside === null ? await this.rules.copy(path) : await copyOutForDevice(inside, path, this.copies.devicePrefix);
 
                 if (copy !== null) {
-                    copies.push({ copy, letGo: this.hold(dirname(copy.path)) });
+                    copies.push({ copy, letGo: this.copies.hold(dirname(copy.path)) });
                 }
                 paths.push(copy?.path ?? path);
             }

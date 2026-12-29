@@ -45,7 +45,7 @@ export function noInsideFiles(): InsideFiles {
     return {
         places: NOTHING_INSIDE,
         watcher: new InsideWatcher({ places: NOTHING_INSIDE, work: { onMove: () => () => undefined } }),
-        copies: new InsideCopies()
+        copies: new InsideCopies({ home: '/ruimte-home' })
     };
 }
 

@@ -181,7 +181,7 @@ describe('the device tooling inside an environment', () => {
             undefined,
             new DeviceFiles(
                 { refuse: async (path) => void judged.push(path), copy: () => Promise.reject(new Error('a device inside reads the file itself')) },
-                () => () => undefined
+                { devicePrefix: 'ruimte-device-file-', hold: () => () => undefined }
             ),
             inside
         );
@@ -469,6 +469,25 @@ describe('which device a reference points at', () => {
         });
         await expect(manager.listFor(INSIDE_PROJECT)).rejects.toMatchObject({ code: 'device-environment-unavailable', message: 'Dev box is stopped' });
         expect((await manager.listFor('borealis')).map((device) => device.deviceId)).toEqual([PIXEL.deviceId]);
+    });
+
+    test('an environment that goes while its devices are listed fails with the reason, and not with the devices of the machine alone', async () => {
+        const { fs } = sdkInside(TOOLS_FOUND);
+        let open = true;
+        const place = spawningOn(fs, async (own, argv, options) => {
+            if (argv.at(-1) !== DEVICE_TOOLS_SCRIPT && argv.includes('devices')) {
+                open = false;
+                throw new Error('the way inside broke');
+            }
+
+            return await own(argv, options);
+        });
+        const inside = insideDevices(() => (open ? [{ ...place, projects: () => (open ? [INSIDE_PROJECT] : []) }] : []), {
+            refusal: () => (open ? null : 'Dev box is stopped')
+        });
+        const listed = managerOf(inside, [new RecordingBackend(PIXEL)]).listFor(INSIDE_PROJECT);
+
+        await expect(listed).rejects.toMatchObject({ code: 'device-environment-unavailable', message: 'Dev box is stopped' });
     });
 
     test('a manager without environments finds nothing inside', async () => {

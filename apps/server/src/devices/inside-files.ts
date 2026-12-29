@@ -1,5 +1,5 @@
 import { tmpdir } from 'node:os';
-import { copyOut, DEVICE_BUNDLE_MAX_ENTRIES, DEVICE_FILE_PREFIX, type CopiedOut } from '../disk/copy-out.ts';
+import { copyOut, DEVICE_BUNDLE_MAX_ENTRIES, type CopiedOut } from '../disk/copy-out.ts';
 import type { ProjectFs } from '../disk/project-fs.ts';
 import { DeviceError } from './device-error.ts';
 
@@ -16,10 +16,11 @@ export const DEVICE_COPY_MAX_BYTES = 2 * 1024 * 1024 * 1024;
 export async function copySharedForDevice(
     { fs, path }: { fs: ProjectFs; path: string },
     refuse: (path: string) => Promise<void>,
+    prefix: string,
     temp?: string
 ): Promise<CopiedOut> {
     // By its real path, whose name says what the file is where a link has another one.
-    return await copyOutForDevice(fs, await fs.realpath(path), temp, refuse);
+    return await copyOutForDevice(fs, await fs.realpath(path), prefix, temp, refuse);
 }
 
 /*
@@ -27,15 +28,21 @@ export async function copySharedForDevice(
  * which a device may take a path from, since a device runs on the machine and reads only its disk. `real` is the
  * path inside as the device rules judged it there (`checkDevicePath` with the project's `ProjectFs`). The copy keeps
  * the name, whose extension says what the device takes. A link in a bundle is refused, never followed or copied. What the
- * environment shows of this machine is copied only when `judgeOwn` is there to judge it.
+ * environment shows of this machine is copied only when `judgeOwn` is there to judge it. `prefix` names the folder (`devicePrefixOf`).
  */
-export function copyOutForDevice(fs: ProjectFs, real: string, temp: string = tmpdir(), judgeOwn?: (path: string) => Promise<void>): Promise<CopiedOut> {
+export function copyOutForDevice(
+    fs: ProjectFs,
+    real: string,
+    prefix: string,
+    temp: string = tmpdir(),
+    judgeOwn?: (path: string) => Promise<void>
+): Promise<CopiedOut> {
     return copyOut(fs, real, temp, {
         maxBytes: DEVICE_COPY_MAX_BYTES,
         maxEntries: DEVICE_BUNDLE_MAX_ENTRIES,
         links: 'refuse',
         refuse: (message) => new DeviceError('device-path-refused', `${message}, for a device`),
         ...(judgeOwn === undefined ? {} : { judgeOwn }),
-        prefix: DEVICE_FILE_PREFIX
+        prefix
     });
 }

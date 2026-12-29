@@ -191,7 +191,7 @@ export function backendsInside(place: InsideDevicePlace, tools: InsideDeviceTool
     }
     if (tools.simctl) {
         backends.push(
-            insideBackend(new IosSimulatorBackend(simctlInside(place), null, undefined, null, undefined, undefined, null, null), place, {
+            insideBackend(new IosSimulatorBackend({ run: simctlInside(place), settingsHelper: null }), place, {
                 input: false,
                 keeps: (tool) => SIMULATOR_INSIDE.has(tool),
                 screenshot: simulatorShotInside(place)

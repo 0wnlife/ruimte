@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
-import { join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import type { DeviceReference } from '@ruimte/contracts';
 import type { ComputerUse } from '../computer/computer-use.ts';
 import { workOn } from '../devices/inside-test-helpers.ts';
@@ -100,7 +100,7 @@ async function wired(machine: ReturnType<typeof machineWith>, ownHome?: string) 
         new NodeLifecycle(),
         new MachineHome(home),
         { visualLauncher: undefined } as unknown as Pick<DaemonSeams, 'visualLauncher'>,
-        { ...machine, copies: { hold: () => () => undefined } }
+        { ...machine, copies: { devicePrefix: 'ruimte-device-file-', hold: () => () => undefined } }
     ).devices;
 }
 
@@ -118,11 +118,13 @@ describe('the paths a device of this machine is handed', () => {
                     sharedAt: async (path) => (path.startsWith('/home/dev/web/') ? { fs, path } : path.startsWith(home) ? { fs: toState, path } : null)
                 }
             },
-            new MachineHome(home)
+            new MachineHome(home),
+            'ruimte-device-file-'
         );
 
         const copy = await paths.copy('/home/dev/web/app.apk');
         expect(await readFile(copy!.path, 'utf8')).toBe('APK');
+        expect(basename(dirname(copy!.path))).toStartWith('ruimte-device-file-');
         await copy!.remove();
         expect(await paths.copy('/home/dev/own/app.apk')).toBeNull();
         await expect(paths.copy(join(home, 'local.key'))).rejects.toMatchObject({ code: 'machine-state' });

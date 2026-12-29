@@ -17,7 +17,7 @@ export function checkoutDeviceHelper(): DeviceHelperLauncher {
 
 /* Null on a machine that runs no simulators. */
 export function checkoutSimulatorBackend(): IosSimulatorBackend | null {
-    return process.platform === 'darwin' ? new IosSimulatorBackend(undefined, checkoutDeviceHelper()) : null;
+    return process.platform === 'darwin' ? new IosSimulatorBackend({ launch: checkoutDeviceHelper() }) : null;
 }
 
 export function checkoutAndroidBackend(): AndroidBackend {

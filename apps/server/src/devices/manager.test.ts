@@ -448,7 +448,11 @@ describe('DeviceManager', () => {
                     return { path: copy, bytes: 1, remove: async () => void removed.push(copy) };
                 }
             };
-            const manager = new DeviceManager([backend], undefined, new DeviceFiles(rules, () => () => undefined));
+            const manager = new DeviceManager(
+                [backend],
+                undefined,
+                new DeviceFiles(rules, { devicePrefix: 'ruimte-device-file-', hold: () => () => undefined })
+            );
 
             return { manager, actions, removed };
         }
@@ -496,7 +500,10 @@ describe('DeviceManager', () => {
         const manager = new DeviceManager(
             [backend],
             undefined,
-            new DeviceFiles({ refuse: (path) => new MachineHome(home).refuse(path), copy: async () => null }, () => () => undefined)
+            new DeviceFiles(
+                { refuse: (path) => new MachineHome(home).refuse(path), copy: async () => null },
+                { devicePrefix: 'ruimte-device-file-', hold: () => () => undefined }
+            )
         );
         const install = (path: string) => manager.action({ backendId: 'simctl', platform: 'ios', deviceId: 'phone-1', action: 'installApp', path });
 

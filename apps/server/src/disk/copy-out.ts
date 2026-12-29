@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { mkdir, mkdtemp, open, rm } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { bestEffort } from '../best-effort.ts';
@@ -8,8 +9,14 @@ import { READ_CHUNK, type ProjectFs } from './project-fs.ts';
 
 // The folders of the copies made of files an agent hands a tool, which are gone once the file is open.
 export const AGENT_FILE_PREFIX = 'ruimte-agent-file-';
-// The folders of the copies a device of the machine reads, which are gone once the device took them.
-export const DEVICE_FILE_PREFIX = 'ruimte-device-file-';
+/*
+ * The folders of the copies a device of the machine reads, which are gone once the device took them. Each names the home of
+ * the daemon that made it: an installed one and a development one share the temporary folder, and only its own daemon knows
+ * whether a device still reads a copy.
+ */
+export function devicePrefixOf(home: string): string {
+    return `ruimte-device-file-${createHash('sha1').update(home).digest('hex').slice(0, 12)}-`;
+}
 
 // An app bundle a device is handed has many files, but never this many.
 export const DEVICE_BUNDLE_MAX_ENTRIES = 20_000;

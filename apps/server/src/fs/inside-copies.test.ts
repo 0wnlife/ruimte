@@ -3,11 +3,14 @@ import { mkdir, mkdtemp, readdir, readFile, rm, utimes, writeFile } from 'node:f
 import { tmpdir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
 import { ANSWER_TIMEOUT_MS } from '@ruimte/contracts';
+import { devicePrefixOf } from '../disk/copy-out.ts';
 import { projectKey, type PlaceKey } from '../disk/place-key.ts';
 import { FakeProjectFs } from '../testing/fake-project-fs.ts';
 import { INSIDE_COPY_KEEP_MS, INSIDE_COPY_MAX_BYTES, INSIDE_COPY_SAFE_MS, InsideCopies } from './inside-copies.ts';
 
 const FOLDER = '/workspaces/app';
+const HOME = '/ruimte-home';
+const DEVICE_PREFIX = devicePrefixOf(HOME);
 const NOW = Date.UTC(2026, 11, 1, 12);
 
 let temp: string;
@@ -24,7 +27,7 @@ afterEach(async () => {
 });
 
 function copies(maxTotalBytes?: number): InsideCopies {
-    return new InsideCopies({ temp, now: () => now, maxTotalBytes });
+    return new InsideCopies({ home: HOME, temp, now: () => now, maxTotalBytes });
 }
 
 function folderOf(copy: string): string {
@@ -245,19 +248,26 @@ describe('copies of files inside an environment on the machine', () => {
         await leftBehind('ruimte-inside-copy-old', old);
         await leftBehind('ruimte-inside-copying-old', old);
         await leftBehind('ruimte-agent-file-old', old);
-        await leftBehind('ruimte-device-file-old', old);
+        await leftBehind(`${DEVICE_PREFIX}old`, old);
+        // Another daemon on this machine may have a device that still reads it.
+        await leftBehind(`${devicePrefixOf('/other-home')}shown`, old);
         await leftBehind('ruimte-agent-file-open', 1000);
         await leftBehind('ruimte-inside-copy-recent', 1000);
         await leftBehind('someone-else', old);
 
         expect(await copies().sweep()).toEqual({ files: 4, bytes: 16 });
-        expect((await readdir(temp)).sort()).toEqual(['ruimte-agent-file-open', 'ruimte-inside-copy-recent', 'someone-else']);
+        expect((await readdir(temp)).sort()).toEqual([
+            'ruimte-agent-file-open',
+            `${devicePrefixOf('/other-home')}shown`,
+            'ruimte-inside-copy-recent',
+            'someone-else'
+        ]);
     });
 
     test('a sweep leaves a copy a device still reads, however old, until it is let go', async () => {
-        await leftBehind('ruimte-device-file-shown', INSIDE_COPY_KEEP_MS);
+        await leftBehind(`${DEVICE_PREFIX}shown`, INSIDE_COPY_KEEP_MS);
         const kept = copies();
-        const letGo = kept.hold(join(temp, 'ruimte-device-file-shown'));
+        const letGo = kept.hold(join(temp, `${DEVICE_PREFIX}shown`));
 
         expect((await kept.sweep()).files).toBe(0);
         letGo();

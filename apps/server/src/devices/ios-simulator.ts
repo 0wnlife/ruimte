@@ -206,6 +206,18 @@ function axSettingsOf(output: string | undefined): Record<string, string> {
     }
 }
 
+export interface IosSimulatorBackendOptions {
+    run?: SimctlRunner;
+    launch?: DeviceHelperLauncher | null;
+    sleep?: (ms: number) => Promise<void>;
+    treeReader?: ((udid: string) => SimulatorTreeReader) | null;
+    recordings?: DeviceRecordings;
+    panelMonitor?: PanelMonitorFactory;
+    camera?: SimulatorCamera | null;
+    /* The program that reads and sets what simctl cannot, by its path on this machine unless it is given; null for none, as inside an environment. */
+    settingsHelper?: string | null;
+}
+
 export class IosSimulatorBackend implements DeviceBackend {
     readonly id = 'simctl';
     readonly platform = 'ios' as const;
@@ -226,24 +238,15 @@ export class IosSimulatorBackend implements DeviceBackend {
     private readonly camera: SimulatorCamera | null;
     private readonly settingsHelper: string | null;
 
-    constructor(
-        run: SimctlRunner = defaultRunner,
-        launch: DeviceHelperLauncher | null = null,
-        sleep: (ms: number) => Promise<void> = (ms) => Bun.sleep(ms),
-        treeReader: ((udid: string) => SimulatorTreeReader) | null = null,
-        recordings: DeviceRecordings = new DeviceRecordings(),
-        panelMonitor: PanelMonitorFactory = realPanelMonitor,
-        camera: SimulatorCamera | null = null,
-        settingsHelper: string | null = axHelperPath()
-    ) {
-        this.camera = camera;
-        this.settingsHelper = settingsHelper;
-        this.run = run;
-        this.launch = launch;
-        this.sleep = sleep;
-        this.treeReader = treeReader;
-        this.recordings = recordings;
-        this.panelMonitor = panelMonitor;
+    constructor(options: IosSimulatorBackendOptions = {}) {
+        this.camera = options.camera ?? null;
+        this.settingsHelper = options.settingsHelper === undefined ? axHelperPath() : options.settingsHelper;
+        this.run = options.run ?? defaultRunner;
+        this.launch = options.launch ?? null;
+        this.sleep = options.sleep ?? ((ms) => Bun.sleep(ms));
+        this.treeReader = options.treeReader ?? null;
+        this.recordings = options.recordings ?? new DeviceRecordings();
+        this.panelMonitor = options.panelMonitor ?? realPanelMonitor;
     }
 
     async list(): Promise<DeviceInfo[]> {
