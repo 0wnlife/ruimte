@@ -49,3 +49,28 @@ test('has the language servers ask again when a project is bound to an environme
 
     expect(asked).toHaveBeenCalledTimes(1);
 });
+
+test('has the language servers follow a project the moment it is linked, and back to this machine once it is not', async () => {
+    const { environments, language, git } = daemon.bundles;
+    spyOn(git.placed.worktrees, 'agentWorktrees').mockResolvedValue(null);
+    const typescript = async () => (await language.host.status(projectId)).find(({ server }) => server === 'typescript');
+    environments.environments.attach({ environments: () => [STOPPED], onEnvironmentsChanged: () => () => undefined });
+    spyOn(store, 'holdersOf').mockReturnValue(['client-1']);
+    const told = Promise.withResolvers<void>();
+    language.host.subscribe('client-1', (event) => {
+        if (event.event === 'language.status' && event.payload.status.message?.includes('Box is not ready') === true) {
+            told.resolve();
+        }
+    });
+    await language.host.open('client-1', { projectId, path: 'a.ts', languageId: 'typescript', text: '' });
+    expect(await typescript()).toMatchObject({ state: 'not-installed' });
+    expect((await typescript())?.message).toBeUndefined();
+
+    await environments.environments.bind(projectId, STOPPED.id);
+    // Told, without anyone asking.
+    await told.promise;
+    expect(await typescript()).toMatchObject({ state: 'not-installed', unavailable: true, message: expect.stringContaining('Box is not ready') });
+
+    await environments.environments.bind(projectId, null);
+    expect((await typescript())?.message).toBeUndefined();
+});

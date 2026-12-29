@@ -172,7 +172,8 @@ function rig(options: RigOptions = {}): Rig {
             resolve: (command) => (['nimlsp', 'taplo'].includes(command) ? `/bin/${command}` : null)
         }),
         exists: options.exists ?? (async (path) => (options.files ?? []).includes(path) || (options.folders ?? []).includes(path)),
-        isFolder: async (path) => (options.folders ?? []).includes(path),
+        // Only a test that names its folders needs them made up; the rest have theirs on the disk.
+        ...(options.folders === undefined ? {} : { isFolder: async (path: string) => options.folders!.includes(path) }),
         readText: async (path) => (path === join(WORK, 'package.json') ? (options.packageJson ?? null) : (options.texts?.[path] ?? null)),
         ...(options.sqlSettings === undefined ? {} : { sqlSettings: options.sqlSettings }),
         untrusted: (path) => (options.untrusted ?? []).some((folder) => path === folder || path.startsWith(`${folder}${sep}`))
@@ -878,7 +879,7 @@ describe('language servers of a person', () => {
         expect(opened.servers).toEqual([saved.id]);
         await ready(host, saved.id);
         const [process] = spawner.of('nimlsp');
-        expect(process!.spec).toMatchObject({ command: 'nimlsp', args: ['--stdio'], cwd: WORK, env: { ZLS_LOG: '1' } });
+        expect(process!.spec).toMatchObject({ command: 'nimlsp', args: ['--stdio'], cwd: WORK, approvedEnv: { ZLS_LOG: '1' } });
         expect(process!.spec.env.BUN_BE_BUN).toBeUndefined();
         expect(process!.server.received.find((message) => message.method === 'initialize')?.params).toMatchObject({
             initializationOptions: { snippets: true }
@@ -2555,6 +2556,14 @@ describe('build code in the worktree of an agent', () => {
             await host.stopRefused();
             expect((await host.status('p2')).find((status) => status.server === 'rust')).toMatchObject({ state: 'crashed' });
             expect((await host.status('p1')).find((status) => status.server === 'rust')).toMatchObject({ state: 'ready' });
+
+            // It says why it does not run, which is not that building is held, and a press on start changes nothing.
+            const started = spawner.of('rust').length;
+            await host.restart('p2', 'rust');
+            const refused = (await host.status('p2')).find((status) => status.server === 'rust');
+            expect(refused).toMatchObject({ state: 'crashed', message: expect.stringContaining('does not start here') });
+            expect(refused?.buildHeld).not.toBe(true);
+            expect(spawner.of('rust')).toHaveLength(started);
 
             // The project that comes last in the list still hears the choice.
             await host.end('p1');

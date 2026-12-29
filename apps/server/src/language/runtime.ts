@@ -23,6 +23,10 @@ export interface LanguageProcessSpec {
     args: string[];
     cwd: string;
     env: Record<string, string>;
+    /* What a person saved for this process, which wins over `env` and goes inside an environment as it is. */
+    approvedEnv?: Record<string, string>;
+    /* Written to stdin before the server speaks, such as the variables a process inside reads first. */
+    input?: string;
 }
 
 export interface LanguageExit {
@@ -48,7 +52,12 @@ export type SpawnLanguageProcess = (spec: LanguageProcessSpec) => LanguageChild;
  */
 export function spawnLanguageProcess(spec: LanguageProcessSpec): LanguageChild {
     const detached = process.platform !== 'win32';
-    const child = spawn(spec.command, spec.args, { cwd: spec.cwd, env: { ...process.env, ...spec.env }, stdio: ['pipe', 'pipe', 'pipe'], detached });
+    const child = spawn(spec.command, spec.args, {
+        cwd: spec.cwd,
+        env: { ...process.env, ...spec.env, ...spec.approvedEnv },
+        stdio: ['pipe', 'pipe', 'pipe'],
+        detached
+    });
     const closeListeners = new Set<(error?: Error) => void>();
     let ended = false;
     const finish = (error?: Error): void => {
@@ -71,6 +80,9 @@ export function spawnLanguageProcess(spec: LanguageProcessSpec): LanguageChild {
         });
     });
     child.stdin.on('error', (error) => finish(error));
+    if (spec.input !== undefined) {
+        child.stdin.write(spec.input);
+    }
     const transport = createStreamTransport({
         write: (chunk) =>
             new Promise<void>((resolve, reject) => {

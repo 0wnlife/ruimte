@@ -13,11 +13,12 @@ import { BoundGuests, type BoundFiles, type StartFileGuest } from './bound-files
 import { shortDetail } from './bounded-output.ts';
 import { ChatStarts } from './chat-starts.ts';
 import { startGuestFs } from './guest-client.ts';
+import type { InsideProcess } from './inside-process.ts';
 import { InsideRunner } from './inside-runner.ts';
 import { InsideStarts, type InsideTerminal, type TerminalStart } from './inside-starts.ts';
 import { EnvironmentInstalls } from './installs.ts';
 import { PlaceResolver, type PlacedStart } from './place-resolver.ts';
-import type { PlaceLookup } from './placement.ts';
+import type { Placement, PlaceLookup } from './placement.ts';
 import { EnvironmentPreparer, type Prepared } from './preparer.ts';
 import {
     controlState,
@@ -210,6 +211,13 @@ export class Environments {
         return this.bindings.of(projectId);
     }
 
+    /* The environment a project is linked to, ready or not, as a person knows it; null for one that runs on the machine. */
+    linkOf(projectId: string): { environment: string; title: string } | null {
+        const environment = this.bindingOf(projectId);
+
+        return environment === null ? null : { environment, title: this.provider(environment)?.title ?? environment };
+    }
+
     /* A person's choice; null runs the project on the machine again. Processes already running stay where they are. */
     async bind(projectId: string, environment: string | null): Promise<EnvironmentStatus> {
         if (environment !== null && this.provider(environment) === null) {
@@ -344,6 +352,11 @@ export class Environments {
         return this.placeNow(start);
     }
 
+    /* What reaches a process inside that its caller starts itself through the placement's exec prefix, under the pid file this names. */
+    processIn(placement: Placement, id: string): InsideProcess {
+        return this.starts.process(id, placement);
+    }
+
     /*
      * A terminal, its environment made ready and its variables written inside, all within one deadline. With `agent`, the
      * kind of the CLI it starts, a terminal whose environment lacks that CLI does not start.
@@ -452,9 +465,7 @@ export class Environments {
 
     /* What the environment of a start's project is called, ready or not; null for a project that runs on the machine. */
     private boundTitle(owner: StartOwner): string | null {
-        const environment = owner.kind === 'project' ? this.bindingOf(owner.projectId) : null;
-
-        return environment === null ? null : (this.provider(environment)?.title ?? environment);
+        return owner.kind === 'project' ? (this.linkOf(owner.projectId)?.title ?? null) : null;
     }
 
     private refreshAll(): void {

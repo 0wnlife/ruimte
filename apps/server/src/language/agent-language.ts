@@ -4,7 +4,7 @@ import { fileUriToPath, lspLanguageId, type Diagnostic, type Range } from '@adec
 import { storedPathOf, type LanguageMethod, type SqlChoice } from '@ruimte/contracts';
 import { languageOf } from '../disk/language-of.ts';
 import { shellQuote } from '../shell-quote.ts';
-import { readTextOrNull, type AgentDocument, type LanguageHost } from './host.ts';
+import type { AgentDocument, LanguageHost } from './host.ts';
 import { KIND_PROFILES } from './profiles.ts';
 import type { SqlFileContext } from './sql-file-context.ts';
 import { BUILD_HELD_MESSAGE } from './worktree-build.ts';
@@ -286,9 +286,8 @@ function kindOfProcess(process: string): string {
 }
 
 interface AgentLanguageOptions {
-    host: Pick<LanguageHost, 'forAgent' | 'programOf' | 'cachedWorkspaceProblems'>;
+    host: Pick<LanguageHost, 'forAgent' | 'programOf' | 'cachedWorkspaceProblems' | 'readProjectText'>;
     sql: { fileContext(projectId: string, path: string): Promise<SqlFileContext> };
-    readText?: (path: string) => Promise<string | null>;
 }
 
 function isSql(path: string): boolean {
@@ -411,7 +410,7 @@ export class AgentLanguage {
             );
         }
 
-        const textOf = this.textReader();
+        const textOf = this.textReader(place);
         const withheld = new Set<string>();
         const found: AgentDiagnostic[] = [];
 
@@ -464,7 +463,7 @@ export class AgentLanguage {
 
             const answer = await document.request(method, { item });
             const items = Array.isArray(answer.result) ? (answer.result as TypeItem[]) : [];
-            const textOf = this.textReader(document);
+            const textOf = this.textReader(place, document);
             const typeOf = async (entry: TypeItem): Promise<AgentType | null> => {
                 const target = fileUriToPath(entry.uri);
 
@@ -503,7 +502,7 @@ export class AgentLanguage {
     ): Promise<AgentAnswerHead & { locations: AgentSpan[] }> {
         return this.ask(place, caller, path, async (document, head) => {
             const answer = await document.request(method, { position: positionIn(document.text, at), ...extra });
-            const textOf = this.textReader(document);
+            const textOf = this.textReader(place, document);
             const locations: AgentSpan[] = [];
             for (const { uri, range } of locationsOf(answer.result)) {
                 const target = fileUriToPath(uri);
@@ -523,7 +522,7 @@ export class AgentLanguage {
         work: (document: AgentDocument, head: AgentAnswerHead) => Promise<T>
     ): Promise<T> {
         const stored = storedPathOf(place.folder, path);
-        const disk = await this.readText(path);
+        const disk = await this.readText(place, path);
         if (disk === null) {
             throw new ToolRefusal('bad-path', `${stored} cannot be read as text`);
         }
@@ -561,6 +560,13 @@ export class AgentLanguage {
         }
         const missing = document.servers.filter((server) => server.state === 'not-installed').map((server) => server.kind);
         if (missing.length === document.servers.length) {
+            const inside = document.servers.flatMap((server) => server.missingInside ?? []);
+            if (inside.length > 0) {
+                throw new ToolRefusal(
+                    'language-server-not-installed',
+                    `The ${missing.join(' and ')} language server does not run where this project lives. ${[...new Set(inside)].join('. ')}`
+                );
+            }
             throw new ToolRefusal(
                 'language-server-not-installed',
                 `The ${missing.join(' and ')} language server is not installed on this machine; a person installs it in the app, in Settings under Language servers, which an agent cannot do`
@@ -576,12 +582,12 @@ export class AgentLanguage {
         throw new ToolRefusal('language-server-starting', `The language server of ${stored} did not come up in time; ask again in a moment`);
     }
 
-    private readText(path: string): Promise<string | null> {
-        return (this.options.readText ?? readTextOrNull)(path);
+    private readText(place: AgentLanguagePlace, path: string): Promise<string | null> {
+        return this.options.host.readProjectText(place.projectId, path);
     }
 
     /* Reads each file once; the document that is open answers with its own text, which may be newer than the disk. */
-    private textReader(open?: AgentDocument): (path: string) => Promise<string | null> {
+    private textReader(place: AgentLanguagePlace, open?: AgentDocument): (path: string) => Promise<string | null> {
         const texts = new Map<string, string | null>(open === undefined ? [] : [[open.absolutePath, open.text]]);
 
         return async (path) => {
@@ -591,7 +597,7 @@ export class AgentLanguage {
                 return known;
             }
 
-            const text = await this.readText(path);
+            const text = await this.readText(place, path);
             texts.set(path, text);
 
             return text;
