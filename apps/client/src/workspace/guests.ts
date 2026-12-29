@@ -2,7 +2,7 @@ import { messageOf } from '@adecore/ui';
 import { isRecentProject, type MainCanvas } from '@ruimte/contracts';
 import i18next from 'i18next';
 import { create, useStore } from 'zustand';
-import { openGuestId } from '@/clients/project/guest-ids';
+import { openGuestId } from '@/clients/project/open-projects';
 import { defaultDocumentStore } from '@/state/document';
 import { mainCanvasesOf, useMainCanvases } from '@/state/main-canvases';
 import { defaultProjectStore } from '@/state/project';

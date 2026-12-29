@@ -22,11 +22,13 @@ import { focusedCanvas, type CanvasState } from '../../state/canvas';
 import { withClientClosedProject } from '../../state/closed-projects';
 import { useDocument } from '../../state/document';
 import { openCompareTab, useFiles } from '../../state/files';
+import { endpointKey } from '../../state/keys';
 import { useUi } from '../../state/ui';
 import { defaultWorkspaceStores } from '../../state/workspace';
 import type { WorkspaceStores } from '../../state/workspace-stores';
 import { TransportError } from '../../transport-api/transport';
 import { readLastProject } from './last-project';
+import { openProjects } from './open-projects';
 import { PanelsPort } from './panels-port';
 import { ProjectClient, type ProjectSink } from './project-client';
 import { sessionNodesOf } from './project-sessions';
@@ -974,6 +976,27 @@ describe('ProjectClient', () => {
             second.dispose();
         });
     }
+
+    test('a window says which project it has until it leaves or closes it or goes away', async () => {
+        const key = endpointKey('holding-machine', 'p1');
+        const windows = async () => (await openProjects()).windows.filter((held) => held === key);
+        const { client, dispose } = setup({ endpointId: 'holding-machine' });
+        await tick();
+        expect(await windows()).toEqual([key]);
+
+        await client.leave();
+        expect(await windows()).toEqual([]);
+
+        await client.openProject('p1');
+        expect(await windows()).toEqual([key]);
+
+        await client.closeProject();
+        expect(await windows()).toEqual([]);
+
+        await client.openProject('p1');
+        dispose();
+        expect(await windows()).toEqual([]);
+    });
 
     test('a full draft storage keeps the offline project open', async () => {
         const { client, transport, state, storage, dispose } = setup();

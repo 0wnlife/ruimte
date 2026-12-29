@@ -1,12 +1,13 @@
 import { afterEach, beforeEach, expect, test } from 'bun:test';
 import type { ProjectDocument } from '@ruimte/contracts';
 import { perform } from '@/action-port/perform';
-import { openGuestIds } from '@/clients/project/guest-ids';
+import { openProjects } from '@/clients/project/open-projects';
 import { useLeaveConflict } from '@/project/leave-conflict';
 import { deleteProject } from '@/project/open';
 import { closeProjectOn } from '@/project/windows';
 import { defaultDocumentStore } from '@/state/document';
 import { bringToFront, guestStores } from '@/state/front';
+import { endpointKey } from '@/state/keys';
 import { defaultProjectStore } from '@/state/project';
 import { useToasts } from '@/state/toasts';
 import { defaultWorkspaceStores } from '@/state/workspace';
@@ -113,17 +114,18 @@ test('a project with a conflict closes once the person agrees to drop the edits'
     expect(useToasts.getState().toasts).toEqual([]);
 });
 
-test('a guest counts as open under an id of its own until it is let go of', async () => {
+test('a guest counts as open under an id of its own until it is let go of, and only the window as having a project', async () => {
     await showGuest();
-    const first = await openGuestIds();
+    const first = (await openProjects()).guests;
     expect(first).toHaveLength(1);
+    expect((await openProjects()).windows).toEqual([endpointKey(GUEST_MACHINE, OWN)]);
 
     defaultDocumentStore.getState().leavePlane();
     await until(() => guestStores().length === 0 && machine.requests('project.release').length === 1);
-    expect(await openGuestIds()).toEqual([]);
+    expect((await openProjects()).guests).toEqual([]);
 
     await showGuest();
-    const second = await openGuestIds();
+    const second = (await openProjects()).guests;
     expect(second).toHaveLength(1);
     expect(second).not.toEqual(first);
 });

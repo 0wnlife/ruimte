@@ -3,6 +3,7 @@ import i18next from 'i18next';
 import { z } from 'zod';
 import { endpointKey } from '@/state/keys';
 import type { KeyValueStorage } from '@/state/stored-json';
+import type { OpenProjects } from './open-projects';
 
 const DraftSchema = z.object({ base: ProjectDocumentSchema, document: ProjectDocumentSchema });
 
@@ -40,25 +41,20 @@ export function readProjectDraft(storage: KeyValueStorage | null, keeper: DraftK
 /*
  * The draft a project opens with. Without one of its own it takes over another keeper's, so edits a guest could not save
  * come back when the project opens again, in a window of its own or on a main canvas, and the other way around. That one
- * goes, or it would be put back over what was made since. A guest in `openGuests` still works on its own.
+ * goes, or it would be put back over what was made since. A keeper that is in `open` still works on its own.
  */
-export function takeProjectDraft(
-    storage: DraftStorage | null,
-    keeper: DraftKeeper,
-    openGuests: readonly string[],
-    endpointId: string,
-    projectId: string
-): Draft | null {
+export function takeProjectDraft(storage: DraftStorage | null, keeper: DraftKeeper, open: OpenProjects, endpointId: string, projectId: string): Draft | null {
     const own = readProjectDraft(storage, keeper, endpointId, projectId);
 
     if (own !== null) {
         return own;
     }
 
+    const windowIsOpen = open.windows.includes(endpointKey(endpointId, projectId));
     const others: DraftKeeper[] = [
-        ...(keeper === 'window' ? [] : (['window'] as const)),
+        ...(keeper === 'window' || windowIsOpen ? [] : (['window'] as const)),
         ...guestsWithDraft(storage, endpointId, projectId)
-            .filter((guest) => !openGuests.includes(guest))
+            .filter((guest) => !open.guests.includes(guest))
             .map((guest) => ({ guest }))
     ];
 

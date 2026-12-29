@@ -102,7 +102,7 @@ export function focusChat(chatId: string, place: WorkspaceStores = placeOfAgent(
 
     if (agent !== undefined) {
         if (agent.kind === 'chat') {
-            agentChatDialog.set(agent.id);
+            agentChatDialog.set({ id: agent.id, place });
         } else {
             revealNode(agent.openedBy, place);
         }

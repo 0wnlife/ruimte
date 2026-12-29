@@ -18,6 +18,7 @@ import type { LooseStrip } from '@/layout/legacy-files-cell';
 import { openableViewIds } from '@/layout/split';
 import type { CanvasPatch } from '@/state/canvas-model';
 import { LOCAL_ENDPOINT_ID } from '@/state/endpoints';
+import { endpointKey } from '@/state/keys';
 import { stripOf } from '@/state/panel-state';
 import { same } from '@/state/same';
 import { browserStorage } from '@/state/stored-json';
@@ -29,13 +30,12 @@ import { isConnectionError, TransportError, type Transport, type TransportStatus
 import { localIdOf, overlayLocal, readClientLocal, withoutClientBrowserState, writeClientLocal } from './client-local';
 import { goneAuxWithDeletions, readDeletedViews, writeDeletedViews } from './deleted-views';
 import { restoreDesignFolders } from './design-folder-refusal';
-import { openGuestIds } from './guest-ids';
 import { projectIconAppearance } from './icon-appearance';
 import { rememberProject } from './last-project';
 import { mergeProject } from './merge';
+import { holdWindowProject, openProjects } from './open-projects';
 import type { PanelsAccess } from './panels-port';
-import type { DraftStorage } from './project-draft';
-import { dropProjectDraft, takeProjectDraft, writeProjectDraft, type DraftKeeper } from './project-draft';
+import { dropProjectDraft, takeProjectDraft, writeProjectDraft, type DraftKeeper, type DraftStorage } from './project-draft';
 import { withoutSessionLayout } from './session-local';
 
 type SaveOutcome = 'saved' | 'offline' | 'failed';
@@ -262,6 +262,8 @@ export class ProjectClient {
      * replaces, and an edit there is not this client's to save on its machine.
      */
     private opened = false;
+    /* Says no longer that this window has its project. */
+    private letGo: (() => void) | null = null;
     /* What the daemon's file holds at the rev this client is on, which a merge measures against. */
     private base: ProjectContent | null = null;
     private baseRev = 0;
@@ -383,6 +385,7 @@ export class ProjectClient {
         await this.flush();
         this.flushLocal();
         this.opened = false;
+        this.letGo?.();
         this.remote.release();
         if (current && this.transport.status === 'open' && !this.locallyDrafted && !this.openBeside()) {
             await fireAndForget('project.release', this.transport.request('project.release', { projectId: current.projectId }));
@@ -426,6 +429,7 @@ export class ProjectClient {
         }
         this.remember(null);
         this.opened = false;
+        this.letGo?.();
         this.base = null;
         this.documents.getState().load(null, null);
         this.panels.load(undefined);
@@ -577,6 +581,7 @@ export class ProjectClient {
 
     /* Lets go of the machine. No more events, and no timer that would write to a daemon the client left. */
     dispose(): void {
+        this.letGo?.();
         this.cancelHeld?.();
         this.cancelHeld = null;
         this.heldChange = null;
@@ -628,8 +633,9 @@ export class ProjectClient {
         this.lostSave = null;
         this.sink.setSwitching(true);
         try {
-            const [result, openGuests] = await Promise.all([this.transport.request('project.open', payload), openGuestIds()]);
-            const draft = takeProjectDraft(this.storage, this.draftKeeper(), openGuests, this.endpointId(), result.summary.projectId);
+            const [result, open] = await Promise.all([this.transport.request('project.open', payload), openProjects()]);
+            this.holdWindow(result.summary.projectId);
+            const draft = takeProjectDraft(this.storage, this.draftKeeper(), open, this.endpointId(), result.summary.projectId);
             forgetClosedProject(this.endpointId(), result.summary.projectId, this.storage);
             this.setBase(draft?.base ?? result.document);
             this.locallyDrafted = draft !== null;
@@ -664,6 +670,9 @@ export class ProjectClient {
             // The open reply carries the fresh summary, and the full list already loads when the link opens.
             this.sink.patchProject(result.summary);
         } finally {
+            if (!this.opened) {
+                this.letGo?.();
+            }
             this.sink.setSwitching(false);
         }
     }
@@ -869,6 +878,14 @@ export class ProjectClient {
 
     private draftKeeper(): DraftKeeper {
         return this.guest && this.aux !== null ? { guest: this.aux } : 'window';
+    }
+
+    /* A guest elsewhere takes over a draft nobody works on, so a window says which project it has. */
+    private holdWindow(projectId: string): void {
+        this.letGo?.();
+        if (this.draftKeeper() === 'window') {
+            this.letGo = holdWindowProject(endpointKey(this.endpointId(), projectId));
+        }
     }
 
     private forgetDraft(projectId: string): void {

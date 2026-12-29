@@ -949,7 +949,8 @@ function canvasForAgent(place: WorkspaceStores, near: readonly { id: string }[])
     const { views, activeViewId, plane } = place.document.getState();
     const [beside] = near;
     const holder = beside === undefined ? null : viewOfNode(views, nodesOfViewIn(place), beside.id);
-    const viewId = holder?.id ?? activeViewId;
+    // A node that is a view of its own stands beside nothing, so then it is the canvas in use as well.
+    const viewId = holder?.kind === 'canvas' ? holder.id : activeViewId;
 
     if (views.find((view) => view.id === viewId)?.kind === 'canvas') {
         return viewId;

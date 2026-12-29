@@ -279,7 +279,7 @@ export function frontFunctions(sources: Array<{ path: string; text: string }>): 
     for (let size = -1; size !== readers.size;) {
         size = readers.size;
         for (const [name, called] of calls) {
-            if (!readers.has(name) && !called.isDisjointFrom(readers)) {
+            if (!readers.has(name) && [...called].some((callee) => readers.has(callee))) {
                 readers.add(name);
             }
         }
