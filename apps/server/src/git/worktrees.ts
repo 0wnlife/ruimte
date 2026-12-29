@@ -14,11 +14,11 @@ import type { SessionSink } from '../wire.ts';
 import { trustGitFolder } from './bare-repository.ts';
 import { checkpointIndexFile, folderKey } from './checkpoints.ts';
 import { existingGitPaths } from './conflict.ts';
-import { currentGit, gitInside, gitPath, gitPaths, gitWithin, gitCacheKey } from './executor.ts';
+import { currentGit, gitCacheKey, gitInside, gitPath, gitPaths, gitReaches, gitWithin } from './executor.ts';
 import type { NewWorktree } from './ignored-copies.ts';
 import { localBranch, parseWorktreeList, withOperationBranches, type Listed } from './refs.ts';
 import { cachedRepos } from './repo-cache.ts';
-import { makeRepoFolder, repoFileExists } from './repo-files.ts';
+import { makeRepoFolder, repoFileExists, worktreeFolderMode, writeRepoText } from './repo-files.ts';
 import { GitError, READ_ONLY_GIT, git, gitOrThrow as run, runGit, toplevel, verifyRev } from './run.ts';
 import { parsePorcelain, resolveBase } from './status.ts';
 import type { WorktreeAgent, WorktreeAgents } from './worktree-merge.ts';
@@ -191,6 +191,9 @@ interface ForeignWork {
     untrust(path: string, branch: string): Promise<void>;
 }
 
+// The worktrees of a folder an environment shares without the machine's worktree folder. Not under `.ruimte`, whose files no file request writes.
+const WORKTREES_IN_FOLDER = '.worktrees';
+
 /*
  * Worktrees of a repository, kept outside it so the repository itself stays clean:
  * `<worktree folder>/<repo name>-<hash of its path>/<branch>`, with `worktrees.json` in `$RUIMTE_HOME/worktrees`.
@@ -270,6 +273,29 @@ export class Worktrees {
         const chosen = this.insideRoot(environment);
 
         return chosen === null ? (this.besideRoot(environment, main) ?? insideWorktreeFolder(main)) : insideWorktreeFolder(main, chosen);
+    }
+
+    /*
+     * The folder a new worktree or worktree set of a folder goes in, made when it was not there. Git that runs inside an
+     * environment for a folder of the machine sees only what is shared with it, so without the machine's worktree folder
+     * among that they go in the folder itself, out of sight of its git.
+     */
+    async roomFor(folder: string): Promise<string> {
+        const own = this.checkoutFolder(folder);
+
+        if (gitReaches(own)) {
+            // Inside an instance the folder is the one of this repository already.
+            const room = gitInside() ? own : join(own, folderKey(folder));
+            await makeRepoFolder(room, worktreeFolderMode());
+
+            return room;
+        }
+
+        const room = join(folder, WORKTREES_IN_FOLDER);
+        await makeRepoFolder(room, worktreeFolderMode());
+        await writeRepoText(join(room, '.gitignore'), '*\n');
+
+        return room;
     }
 
     subscribe(clientId: string, sink: SessionSink): () => void {
@@ -670,9 +696,8 @@ export class Worktrees {
         wanted: string | undefined
     ): Promise<string> {
         const paths = gitPaths();
-        const own = this.checkoutFolder(main);
-        const dir = wanted === undefined ? (gitInside() ? own : join(own, folderKey(main))) : paths.dirname(wanted);
-        await makeRepoFolder(dir, 0o700);
+        const dir = wanted === undefined ? await this.roomFor(main) : paths.dirname(wanted);
+        await makeRepoFolder(dir, worktreeFolderMode());
         const real = await currentGit().fs.realpath(dir);
 
         return wanted === undefined ? await freeFolder(real, branch, entries, records) : paths.join(real, paths.basename(wanted));
