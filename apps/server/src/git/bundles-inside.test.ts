@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import type { SpawnResult } from '../disk/project-fs.ts';
+import type { SpawnOptions, SpawnResult } from '../disk/project-fs.ts';
 import { FakeProjectFs } from '../testing/fake-project-fs.ts';
 import { BundleStore, fetchBundle, makeBundle } from './bundles.ts';
 import { gitExecutorOn, onGit } from './run.ts';
@@ -108,5 +108,50 @@ describe('a bundle of a repository inside an environment', () => {
         expect(taken.branch).toBe('ruimte/fix');
         expect(verified).toEqual([BUNDLE_BYTES]);
         expect((await fs.list(`${COMMON}/ruimte-bundles`)).map((entry) => entry.name)).toEqual([]);
+    });
+
+    test('leaves nothing inside when the copy in fails halfway', async () => {
+        const { fs } = insideRepository();
+        const store = new BundleStore(home);
+        await store.receive('bundle-back-1', 0, BUNDLE_BYTES, BUNDLE_BYTES.byteLength);
+        const { spawn } = fs;
+        Object.assign(fs, {
+            spawn: async (argv: readonly string[], options: SpawnOptions) => {
+                if (argv[0] !== 'sh') {
+                    return await spawn.call(fs, argv, options);
+                }
+                await fs.write(argv[4]!, BUNDLE_BYTES.slice(0, 4), { atomic: false });
+                return { code: 1, stdout: new Uint8Array(), stderr: 'no space left on device' };
+            }
+        });
+
+        await expect(
+            onGit(gitExecutorOn(fs), () =>
+                fetchBundle(store, {} as Worktrees, TOP, {
+                    projectId: 'p1',
+                    bundleId: 'bundle-back-1',
+                    sha256: new Bun.CryptoHasher('sha256').update(BUNDLE_BYTES).digest('hex'),
+                    branch: 'fix',
+                    into: 'remote-ref'
+                })
+            )
+        ).rejects.toThrow('no space left on device');
+
+        expect(await fs.list(`${COMMON}/ruimte-bundles`)).toEqual([]);
+    });
+
+    test('clears what an instance that ended left behind, and never a bundle still on its way', async () => {
+        const { fs } = insideRepository();
+        const store = new BundleStore(home);
+        const left = `${COMMON}/ruimte-bundles/left.incoming.bundle`;
+        fs.seed({ [left]: 'half' });
+        const make = (id: string): Promise<unknown> =>
+            onGit(gitExecutorOn(fs), () => makeBundle(store, checkpoints, { path: TOP, from: 'files', haves: [], name: 'task' }, id));
+
+        await Promise.all([make('bundle-inside-1'), make('bundle-inside-2')]);
+
+        expect(fs.exists(left)).toBe(false);
+        expect(new Uint8Array(await readFile(store.pathOf('bundle-inside-1')))).toEqual(BUNDLE_BYTES);
+        expect(new Uint8Array(await readFile(store.pathOf('bundle-inside-2')))).toEqual(BUNDLE_BYTES);
     });
 });

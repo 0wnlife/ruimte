@@ -25,19 +25,20 @@ import { checkCwd } from '../../agent-calls/project-paths.ts';
 import { onProjectFs } from '../../agent-calls/project-place.ts';
 import { taskFirstPrompt } from '../../agent-calls/tasks.ts';
 import { bestEffort } from '../../best-effort.ts';
-import { hostFs, type ProjectFs } from '../../disk/project-fs.ts';
+import { hostFs, ProjectFsError, type ProjectFs } from '../../disk/project-fs.ts';
 import { describeError, errorText } from '../../error-text.ts';
 import { BundleStore, fetchBundle, makeBundle } from '../../git/bundles.ts';
 import type { CheckpointService } from '../../git/checkpoints.ts';
 import { uncopiedSentence } from '../../git/ignored-copies.ts';
-import { git } from '../../git/run.ts';
+import { gitOrThrow } from '../../git/run.ts';
 import type { Worktrees } from '../../git/worktrees.ts';
 import { peerOpener } from '../../opener.ts';
 import type { DeliverRemoteResultEntry, OutboxStore, OutboxWork } from '../../outbox/outbox.ts';
-import { peerCanvasId, type PeerLinks } from '../../projects/peer-links.ts';
+import { peerCanvasId, placeField, placeOfRecord, type PeerLinks } from '../../projects/peer-links.ts';
 import type { ProjectStore } from '../../projects/project-store.ts';
 import { MACHINE_PLACE } from '../../projects/untrusted.ts';
 import { peerLane } from '../giver/connect-peer.ts';
+import { FileWaits, isNotReady, onReachableFs } from '../project-files.ts';
 import { MAX_REFUSAL_LENGTH, resultText } from '../result-text.ts';
 import { idTakenOutside, nodeOf, sameCanvas, stripHidden } from './peer-canvas.ts';
 
@@ -75,9 +76,13 @@ export const PEER_MAX_BRANCH_LENGTH = 100;
 // How many worktrees one machine's tasks may leave on this machine; a person removes them, nothing here does.
 export const PEER_MAX_WORKTREES = 8;
 
-/* The place a task's folder lies in, written down beside it: nothing for the machine, so a record stays as before. */
-function placeField(fs: ProjectFs): { place?: string } {
-    return fs.key === MACHINE_PLACE ? {} : { place: fs.key };
+/* Whether a folder is known not to be there any more; one that could not be looked at is not. */
+async function isGone(fs: ProjectFs, folder: string): Promise<boolean> {
+    try {
+        return (await fs.stat(folder)).kind !== 'directory';
+    } catch (e) {
+        return e instanceof ProjectFsError && (e.code === 'not-found' || e.code === 'not-a-directory');
+    }
 }
 
 /*
@@ -97,9 +102,12 @@ export class PeerTasks {
     private readonly uploads = new Map<string, { machineId: string; bundleIds: Set<string> }>();
     // The projects held for the tasks of each machine, by the channel that asked.
     private readonly holding = new Map<string, { clientId: string; machineId: string; projectId: string }>();
+    // The results a machine asked for while the instance they lie in was not ready.
+    private readonly waits: FileWaits;
 
     constructor(deps: PeerTasksDeps) {
         this.deps = deps;
+        this.waits = new FileWaits(deps.projects);
     }
 
     openCount(machineId: string): number {
@@ -132,16 +140,16 @@ export class PeerTasks {
         if (folder === null) {
             throw new CodedError('project-not-found', `No project ${projectId} is on this machine`);
         }
-        // Where the project lives: the machine, or the instance it lives inside, refused with the reason while that is not ready.
-        const fs = deps.projects.fsOf(projectId);
         const held = deps.lineage.peerOf(nodeId);
         if (held !== null && held.machineId !== machineId) {
             throw new CodedError('peer-node-taken', 'A node of another machine has that id here');
         }
         if (held !== null && this.taskOf(machineId, nodeId) !== undefined) {
-            // A start the other machine asks again because it never heard the answer.
-            return await this.startedAs(machineId, nodeId, folder, fs);
+            // A start the other machine asks again because it never heard the answer, which holds whatever became of the instance.
+            return await this.startedAs(machineId, projectId, nodeId, folder);
         }
+        // Where the project lives: the machine, or the instance it lives inside, refused with the reason while that is not ready.
+        const fs = deps.projects.fsOf(projectId);
         if (payload.branch !== undefined && payload.branch.length > PEER_MAX_BRANCH_LENGTH) {
             throw new CodedError('branch-too-long', `A branch from another machine may be ${PEER_MAX_BRANCH_LENGTH} characters long at most here`);
         }
@@ -187,7 +195,7 @@ export class PeerTasks {
         if (known !== null) {
             // An earlier try of this very start made the folder already, and its bundle was used up by it.
             cwd = known.cwd;
-            branch = known.worktree ? await this.branchOf(cwd, fs) : null;
+            branch = known.worktree ? await this.branchOf(folder, cwd, fs).catch(() => null) : null;
         } else if (payload.bundle !== undefined) {
             if (payload.branch === undefined) {
                 throw new CodedError('bad-request', 'Work that comes as a bundle names its branch');
@@ -197,7 +205,7 @@ export class PeerTasks {
             const taskBranch = payload.branch;
             // Untrusted before the folder exists, so there is no moment a folder with the files of that machine is trusted.
             // Inside an environment the bundle is copied in and taken in there, and the worktree goes under the worktree root inside.
-            const made = await onProjectFs(fs, () =>
+            const made = await onReachableFs(fs, folder, () =>
                 fetchBundle(
                     deps.peerBundles(machineId),
                     deps.git().worktrees,
@@ -209,11 +217,9 @@ export class PeerTasks {
             cwd = made.path ?? folder;
             branch = made.branch;
             missed = uncopiedSentence(made.uncopied);
-            await deps.links.recordTask(machineId, nodeId, { projectId, cwd, worktree: made.path !== undefined, ...placeField(fs) });
+            await deps.links.recordTask(machineId, nodeId, { projectId, cwd, worktree: made.path !== undefined, ...placeField(fs.key) });
         }
-        await this.checkCwd(folder, cwd, fs).catch((e: unknown) => {
-            throw e instanceof ToolRefusal ? new CodedError('cwd-outside', e.message) : e;
-        });
+        await this.heldCwd(folder, cwd, fs);
 
         await this.place(
             machineId,
@@ -273,13 +279,16 @@ export class PeerTasks {
     }
 
     /* The cwd of a task held to the project's folder and its worktrees, judged where the project lives. */
-    private checkCwd(folder: string, cwd: string, fs: ProjectFs): Promise<string> {
-        return checkCwd(folder, cwd, (inside) => onProjectFs(fs, () => this.deps.worktreePaths(inside)), fs);
+    private async heldCwd(folder: string, cwd: string, fs: ProjectFs): Promise<void> {
+        await onReachableFs(fs, folder, () => checkCwd(folder, cwd, this.deps.worktreePaths, fs)).catch((e: unknown) => {
+            throw e instanceof ToolRefusal ? new CodedError('cwd-outside', e.message) : e;
+        });
     }
 
     /*
      * A person removes worktrees, so the places still taken are those whose folder is still there, looked for in the place
-     * it was made in. One in a place this project does not live in (it moved) cannot be seen from here and still counts.
+     * it was made in. One that could not be looked for still counts: one in a place this project does not live in (it
+     * moved), or in an instance that did not answer.
      */
     private async refuseWhenFull(machineId: string, projectId: string, folder: string, fs: ProjectFs): Promise<void> {
         const { links } = this.deps;
@@ -288,12 +297,12 @@ export class PeerTasks {
             if (record.projectId !== projectId || !record.worktree) {
                 continue;
             }
-            const place = record.place ?? MACHINE_PLACE;
+            const place = placeOfRecord(record);
             const seenOn = place === fs.key ? fs : place === MACHINE_PLACE ? hostFs : null;
-            if (seenOn === null || (await seenOn.stat(record.cwd).catch(() => null))?.kind === 'directory') {
-                kept += 1;
-            } else {
+            if (seenOn !== null && (await isGone(seenOn, record.cwd))) {
                 await links.forgetTask(machineId, nodeId);
+            } else {
+                kept += 1;
             }
         }
         if (kept >= PEER_MAX_WORKTREES) {
@@ -352,15 +361,32 @@ export class PeerTasks {
         });
     }
 
-    private async startedAs(machineId: string, nodeId: string, folder: string, fs: ProjectFs): Promise<PeerTaskStartResult> {
+    private async startedAs(machineId: string, projectId: string, nodeId: string, folder: string): Promise<PeerTaskStartResult> {
         const record = this.deps.links.taskRecord(machineId, nodeId);
-        const cwd = record?.cwd ?? folder;
-        return { cwd, branch: record?.worktree === true ? await this.branchOf(cwd, fs) : null };
+        if (record === null || !record.worktree) {
+            return { cwd: record?.cwd ?? folder, branch: null };
+        }
+        try {
+            return { cwd: record.cwd, branch: await this.branchOf(folder, record.cwd, this.fsOfRecord(projectId, record)) };
+        } catch {
+            // The task runs either way; its branch only names it.
+            return { cwd: record.cwd, branch: null };
+        }
     }
 
-    private async branchOf(cwd: string, fs: ProjectFs): Promise<string | null> {
-        const name = (await onProjectFs(fs, () => git(['rev-parse', '--abbrev-ref', 'HEAD'], cwd)))?.trim();
-        return name === undefined || name === '' || name === 'HEAD' ? null : name;
+    /* The file system a task's folder lies on, refused when the project does not live there any more. */
+    private fsOfRecord(projectId: string, record: { cwd: string; place?: string | undefined }): ProjectFs {
+        const fs = this.deps.projects.fsOf(projectId);
+        if (placeOfRecord(record) !== fs.key) {
+            throw new CodedError('peer-work-elsewhere', `The project moved since, and the work lies in ${record.cwd} in the place it was in before.`);
+        }
+        return fs;
+    }
+
+    /* The branch checked out in a worktree of the project in `folder`; null when it is on none. */
+    private async branchOf(folder: string, cwd: string, fs: ProjectFs): Promise<string | null> {
+        const name = (await onReachableFs(fs, folder, () => gitOrThrow(['rev-parse', '--abbrev-ref', 'HEAD'], cwd))).trim();
+        return name === '' || name === 'HEAD' ? null : name;
     }
 
     /* Ends the agent and its task. A node this machine never started for that machine is nothing to end. */
@@ -396,6 +422,11 @@ export class PeerTasks {
 
             return { status: task.status, result: task.result, bundle };
         } catch (e) {
+            if (isNotReady(e)) {
+                // Told again once the instance is ready, or that machine would wait for good.
+                this.waits.add(task.childId, task.projectId);
+                throw e;
+            }
             // A place frees once that machine read another result, so it asks again. Any other refusal is the same at every try.
             if (!(e instanceof CodedError) || e.code === 'bundle-limit') {
                 throw e;
@@ -410,6 +441,7 @@ export class PeerTasks {
 
     /* The other machine has the result: it is not offered again, and the entry that waited for this goes. */
     private async settleDelivery(nodeId: string, known?: Task): Promise<void> {
+        this.waits.drop(nodeId);
         const task = known ?? this.deps.tasks.all().find((candidate) => candidate.childId === nodeId && this.peerOfTask(candidate) !== null);
         if (task !== undefined) {
             await this.deps.tasks.markWoken([task.id]);
@@ -431,26 +463,25 @@ export class PeerTasks {
 
     private async resultBundle(machineId: string, clientId: string, task: Task, haves: string[]): Promise<PeerResultResult['bundle']> {
         const { deps } = this;
-        const folder = deps.projects.index.folderOf(task.projectId);
         const record = deps.links.taskRecord(machineId, task.childId);
         // An agent that worked in the project folder itself has no work of its own to carry back.
-        if (folder === null || record === null || !record.worktree) {
+        if (record === null || !record.worktree) {
             return null;
+        }
+        const folder = deps.projects.index.folderOf(task.projectId);
+        if (folder === null) {
+            throw new CodedError('project-not-found', 'The project is not on that machine any more.');
         }
         // Read from what this machine wrote down, never from the project file, which an agent with a shell can rewrite.
         const { cwd } = record;
-        // Where the project lives now; a folder written down for another place is none of it.
-        const fs = deps.projects.fsOf(task.projectId);
-        if ((record.place ?? MACHINE_PLACE) !== fs.key) {
-            return null;
+        const fs = this.fsOfRecord(task.projectId, record);
+        if (await isGone(fs, cwd)) {
+            throw new CodedError('folder-missing', `${cwd} is not there any more.`);
         }
-        const inside = await this.checkCwd(folder, cwd, fs).then(
-            () => true,
-            () => false
-        );
-        const branch = inside ? await this.branchOf(cwd, fs) : null;
+        await this.heldCwd(folder, cwd, fs);
+        const branch = await this.branchOf(folder, cwd, fs);
         if (branch === null) {
-            return null;
+            throw new CodedError('no-branch', `${cwd} is on no branch.`);
         }
         await this.discardOffered(machineId, task.childId);
         const bundles = deps.peerBundles(machineId);
@@ -458,7 +489,7 @@ export class PeerTasks {
         const id = crypto.randomUUID();
         bundles.admit(clientId, id);
         // Inside an environment git writes the bundle there, and it is copied out into the store of that machine here.
-        const made = await onProjectFs(fs, () =>
+        const made = await onReachableFs(fs, folder, () =>
             makeBundle(bundles, checkpoints, { path: cwd, from: 'files', haves, name: task.title.slice(0, 120) }, id)
         ).catch(async (error: unknown) => {
             await bundles.discard(id);
@@ -568,6 +599,16 @@ export class PeerTasks {
             .all()
             .filter((task) => task.status === 'open' && task.projectId === projectId && this.peerOfTask(task) === machineId)
             .map((task) => task.childId);
+    }
+
+    /* An instance got ready or stopped being so: a machine that asked for a result in one that is ready now is told of it again. */
+    filesChanged(): void {
+        for (const nodeId of this.waits.takeReady()) {
+            const machineId = this.deps.lineage.peerOf(nodeId)?.machineId;
+            if (machineId !== undefined) {
+                this.deps.notify(machineId, nodeId);
+            }
+        }
     }
 
     /* Tells a machine that tasks of it ended without a result of their own, such as when its link goes. */

@@ -42,7 +42,8 @@ const WorktreeSchema = z.looseObject({ cwd: z.string().min(1), branch: z.string(
 
 type WorktreeRecord = z.infer<typeof WorktreeSchema>;
 
-function placeOfRecord(record: { place?: string | undefined }): string {
+/* The place a record's folder lies in; a record without one is the machine's. */
+export function placeOfRecord(record: { place?: string | undefined }): string {
     return record.place ?? MACHINE_PLACE;
 }
 
@@ -56,7 +57,8 @@ function folderKey(cwd: string, place: string): string {
         .digest('hex');
 }
 
-function placed(place: string): { place?: string } {
+/* The place as a record writes it down: nothing for the machine, so a record stays as before. */
+export function placeField(place: string): { place?: string } {
     return place === MACHINE_PLACE ? {} : { place };
 }
 
@@ -184,7 +186,7 @@ export class PeerLinks {
      */
     async untrustFolder(cwd: string, branch?: string, place: string = MACHINE_PLACE): Promise<void> {
         const kept = branch ?? this.worktrees.get(folderKey(cwd, place))?.branch;
-        await this.worktrees.write({ cwd, ...(kept === undefined ? {} : { branch: kept }), ...placed(place) });
+        await this.worktrees.write({ cwd, ...(kept === undefined ? {} : { branch: kept }), ...placeField(place) });
     }
 
     async recordTask(machineId: string, nodeId: string, record: PeerTaskRecord): Promise<void> {

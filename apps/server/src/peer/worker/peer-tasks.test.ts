@@ -5,18 +5,20 @@ import { AgentLineageStore, TaskStore } from '@adecore/agents/coordination';
 import { isCanvasView, type PeerTaskStartPayload, type ProjectCanvasView, type ProjectContent } from '@ruimte/contracts';
 import type { FirstPrompt } from '../../agent-calls/pending-prompts.ts';
 import { taskFirstPrompt } from '../../agent-calls/tasks.ts';
-import { hostFs, type SpawnResult } from '../../disk/project-fs.ts';
+import { hostFs, ProjectFsError, type SpawnResult } from '../../disk/project-fs.ts';
 import { Dispatcher } from '../../dispatcher.ts';
 import { BundleStore } from '../../git/bundles.ts';
 import { currentGit } from '../../git/run.ts';
 import { peerOpener } from '../../opener.ts';
 import type { OutboxEntry, OutboxWork } from '../../outbox/outbox.ts';
 import { PeerLinks, peerCanvasId } from '../../projects/peer-links.ts';
+import { ProjectError } from '../../projects/project-error.ts';
 import { UntrustedFolders } from '../../projects/untrusted.ts';
 import { ProviderRegistry } from '../../providers/registry.ts';
 import { tempHomes } from '../../temp-home-test-helpers.ts';
 import { FakeProjectFs } from '../../testing/fake-project-fs.ts';
 import type { ClientConnection } from '../../wire.ts';
+import { FilesUnreachable } from '../project-files.ts';
 import { peerTasksArea } from './area-tasks.ts';
 import { PEER_MAX_BRANCH_LENGTH, PEER_MAX_WORKTREES, PeerTasks, type PeerTasksDeps } from './peer-tasks.ts';
 
@@ -605,7 +607,10 @@ describe('a task for a project that lives inside an environment', () => {
         return fs;
     }
 
-    function located(fs: FakeProjectFs): { peerTasks: PeerTasks; bundles: BundleStore; claimed: Array<{ cwd: string; inside: boolean }> } {
+    function located(
+        fs: FakeProjectFs,
+        fsOf: () => FakeProjectFs = () => fs
+    ): { peerTasks: PeerTasks; bundles: BundleStore; claimed: Array<{ cwd: string; inside: boolean }> } {
         const bundles = new BundleStore(home, MACHINE);
         const claimed: Array<{ cwd: string; inside: boolean }> = [];
         const worktrees = {
@@ -621,7 +626,7 @@ describe('a task for a project that lives inside an environment', () => {
         const base = deps();
         const peerTasks = new PeerTasks({
             ...base,
-            projects: { ...base.projects, fsOf: () => fs, index: { folderOf: () => TOP } } as PeerTasksDeps['projects'],
+            projects: { ...base.projects, fsOf, index: { folderOf: () => TOP } } as PeerTasksDeps['projects'],
             git: () => ({ bundles: new BundleStore(home), checkpoints: { take: async () => 'tree1', head: async () => null }, worktrees: worktrees as never }),
             peerBundles: () => bundles,
             worktreePaths: async () => (currentGit().fs === fs && fs.exists(WORKTREE) ? [WORKTREE] : [])
@@ -684,6 +689,85 @@ describe('a task for a project that lives inside an environment', () => {
             code: 'peer-worktrees-full'
         });
         expect(peerLinks.taskRecordsOf(MACHINE)).toHaveLength(PEER_MAX_WORKTREES);
+    });
+
+    /* A settled task with its work in a worktree inside, and an instance the test stops and starts. */
+    async function settled(): Promise<{ fs: FakeProjectFs; peerTasks: PeerTasks; box: { ready: boolean } }> {
+        const fs = instance();
+        const box = { ready: true };
+        const { peerTasks, bundles } = located(fs, () => {
+            if (!box.ready) {
+                throw new ProjectError('environment-not-ready', 'The box is stopped. Start it first.');
+            }
+            return fs;
+        });
+        await peerTasks.start(MACHINE, 'client-1', start({ bundle: await sent(bundles), branch: 'fix-it' }));
+        await tasks.settle(tasks.all()[0]!.id, 'done', { text: 'Fixed', source: 'turn', at: 1 }, 2);
+        return { fs, peerTasks, box };
+    }
+
+    test('a result asked for while the instance is not ready is refused as such, and told again once it is', async () => {
+        const { peerTasks, box } = await settled();
+        box.ready = false;
+
+        await expect(peerTasks.result(MACHINE, 'client-1', { nodeId: 'chat-one' })).rejects.toMatchObject({ code: 'environment-not-ready' });
+        peerTasks.filesChanged();
+        expect(told).toEqual([]);
+
+        box.ready = true;
+        peerTasks.filesChanged();
+        peerTasks.filesChanged();
+        expect(told).toEqual(['chat-one']);
+        expect((await peerTasks.result(MACHINE, 'client-1', { nodeId: 'chat-one' })).bundle).not.toBeNull();
+    });
+
+    test('a result asked for as the instance ends is no final answer', async () => {
+        const { fs, peerTasks } = await settled();
+        const ended = async (): Promise<never> => {
+            throw new ProjectFsError('ended', 'the box stopped');
+        };
+        Object.assign(fs, { spawn: ended, stat: ended, realpath: ended });
+
+        await expect(peerTasks.result(MACHINE, 'client-1', { nodeId: 'chat-one' })).rejects.toBeInstanceOf(FilesUnreachable);
+    });
+
+    test('work that cannot be sent is named in the result: in another place, or in a worktree a person removed', async () => {
+        const { fs, peerTasks } = await settled();
+        await fs.deleteTree(WORKTREE);
+        const removed = await peerTasks.result(MACHINE, 'client-1', { nodeId: 'chat-one' });
+        expect(removed.bundle).toBeNull();
+        expect(removed.result?.text).toContain(`${WORKTREE} is not there any more`);
+
+        await peerLinks.recordTask(MACHINE, 'chat-one', { projectId: PROJECT, cwd: WORKTREE, worktree: true, place: 'dev/other' });
+        const moved = await peerTasks.result(MACHINE, 'client-1', { nodeId: 'chat-one' });
+        expect(moved.bundle).toBeNull();
+        expect(moved.result?.text).toContain('The project moved since');
+    });
+
+    test('a start asked again is answered while the instance is not ready', async () => {
+        const { peerTasks, box } = await settled();
+        box.ready = false;
+
+        expect(await peerTasks.start(MACHINE, 'client-1', start({ branch: 'fix-it' }))).toEqual({ cwd: WORKTREE, branch: null });
+    });
+
+    test('a worktree that could not be looked for keeps its place and its record', async () => {
+        const fs = instance();
+        await peerLinks.recordTask(MACHINE, 'old', { projectId: PROJECT, cwd: '/workspaces/worktree/atlas/old', worktree: true, place: PLACE });
+        const { peerTasks, bundles } = located(fs);
+        const { stat } = fs;
+        Object.assign(fs, {
+            stat: async (path: string) => {
+                if (path.endsWith('/old')) {
+                    throw new ProjectFsError('timeout', 'the file guest did not answer in time');
+                }
+                return await stat.call(fs, path);
+            }
+        });
+
+        await peerTasks.start(MACHINE, 'client-1', start({ bundle: await sent(bundles), branch: 'fix-it' }));
+
+        expect(peerLinks.taskRecord(MACHINE, 'old')).not.toBeNull();
     });
 
     test('an instance that is not ready starts nothing, with its reason', async () => {
