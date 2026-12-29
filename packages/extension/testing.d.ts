@@ -434,7 +434,7 @@ export interface TestServer<Api> {
      */
     environment(id: string): {
         detect(target: TestEnvironmentTarget): Promise<boolean>;
-        status(target: TestEnvironmentTarget): Promise<{ state: string; detail?: string }>;
+        status(target: TestEnvironmentTarget): Promise<{ state: string; detail?: string; notice?: string }>;
         start(target: TestEnvironmentTarget): Promise<void>;
         stop(target: TestEnvironmentTarget): Promise<void>;
         restart(target: TestEnvironmentTarget): Promise<void>;

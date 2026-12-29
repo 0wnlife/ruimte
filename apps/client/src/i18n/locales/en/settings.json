@@ -1250,10 +1250,10 @@
             "ceiling": "Highest agent mode",
             "expiry": "Expires",
             "expiryOption": {
+                "never": "Never",
                 "30": "In 30 days",
                 "90": "In 90 days",
-                "365": "In a year",
-                "never": "Never"
+                "365": "In a year"
             },
             "approvals": "Approve on your behalf",
             "approvalsWarning": "The client can then run any command on this machine as you."
@@ -1506,7 +1506,13 @@
             "notes": {
                 "helper": "Git asks {{detail}} for its sign-in. That program and its sign-in are not copied, so git inside may ask you to sign in.",
                 "outside": "The settings point at {{detail}}, which is not copied.",
-                "absolute": "The settings point at {{detail}}, a path of this computer that may not be there inside."
+                "command": "Git runs a command of your own for its sign-in. What that command needs may not be there inside.",
+                "absolute": "The settings point at {{detail}}, a path of this computer that may not be there inside.",
+                "kept": "Not copied: {{detail}} leads to an agent account or to the data of Ruimte itself.",
+                "written": "Not copied: the path goes through {{detail}}, which an environment can change.",
+                "untold": "Not copied: Ruimte cannot tell whether an environment can change what {{detail}} leads to.",
+                "within": "This is part of {{detail}}, which is off. It is copied all the same.",
+                "through": "{{detail}} is part of this and on your own list, so that is still copied."
             },
             "remove": "Remove {{path}} from the list",
             "unreachable": "The machine is not answering",

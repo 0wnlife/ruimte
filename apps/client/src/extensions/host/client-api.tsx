@@ -883,12 +883,13 @@ function grantsSettingsSection(extension: LoadedExtension): boolean {
 const ENVIRONMENT_CONTROLS: ReadonlySet<string> = new Set(['start', 'stop', 'restart', 'rebuild', 'remove']);
 
 /* An environment's status as an extension reads it, without the project it is of: that is always the one in front. */
-function environmentViewOf({ environment, state, ready, detail, clis, install, accountsCopied }: EnvironmentStatus): PublicClient.EnvironmentView {
+function environmentViewOf({ environment, state, ready, detail, notice, clis, install, accountsCopied }: EnvironmentStatus): PublicClient.EnvironmentView {
     return {
         environment,
         state,
         ready,
         ...(detail === undefined ? {} : { detail }),
+        ...(notice === undefined ? {} : { notice }),
         ...(clis === undefined ? {} : { clis }),
         ...(install === undefined ? {} : { install }),
         ...(accountsCopied === undefined ? {} : { accountsCopied })

@@ -34,7 +34,7 @@ const NAMES: Readonly<Record<string, string>> = {
 const GROUPS = ['usual', 'tools', 'shell', 'cloud'] as const;
 type Group = (typeof GROUPS)[number];
 
-const NOTES = ['helper', 'outside', 'absolute'] as const;
+const NOTES = ['helper', 'command', 'outside', 'absolute', 'kept', 'written', 'untold', 'within', 'through'] as const;
 
 /* A group of a newer machine stands with the tools, which say nothing special. */
 function groupOf(copy: Copy): Group {
@@ -85,16 +85,15 @@ function CopyRow({ copy, state, projectId, first }: { copy: Copy; state: CopiesS
                 )}
                 {missing && <p>{t('agents.copies.missing')}</p>}
                 {differs && <p>{t(copy.on ? 'agents.copies.differs.added' : 'agents.copies.differs.left')}</p>}
-                {copy.on &&
-                    copy.notes?.map((note) => {
-                        const code = NOTES.find((known) => known === note.code);
+                {copy.notes?.map((note) => {
+                    const code = NOTES.find((known) => known === note.code);
 
-                        return code === undefined ? null : (
-                            <p key={`${note.code}:${note.detail}`} className="break-words">
-                                {t(`agents.copies.notes.${code}`, { detail: note.detail })}
-                            </p>
-                        );
-                    })}
+                    return code === undefined ? null : (
+                        <p key={`${note.code}:${note.detail}`} className="break-words">
+                            {t(`agents.copies.notes.${code}`, { detail: note.detail })}
+                        </p>
+                    );
+                })}
             </div>
         </SettingsRow>
     );

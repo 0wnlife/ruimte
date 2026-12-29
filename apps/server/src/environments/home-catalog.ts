@@ -1,15 +1,13 @@
 import { isAbsolute, join } from 'node:path';
+import { gitNotes, sshNotes, type SettingsReader } from './home-notes.ts';
 
 /*
  * What of a person's home folder Ruimte offers to copy into an environment, beside the agent accounts. Only the daemon knows
  * this list: an extension gets the paths of what is on and copies them. Nothing here is a cache, a history or a log.
  */
 
-/* `usual` is on by default; `tools`, `shell` and `cloud` are off. The client says for each group what a person should know. */
+/* `usual` is what is on by default; `tools`, `shell` and `cloud` are off. The client says for each group what a person should know. */
 export type HomeGroup = 'usual' | 'tools' | 'shell' | 'cloud';
-
-/* The ids of the group that is on by default. */
-export const USUAL_ITEMS: ReadonlySet<string> = new Set(['git', 'gh', 'ssh']);
 
 export interface HomePath {
     /* On this machine. */
@@ -20,10 +18,17 @@ export interface HomePath {
     skip: readonly string[];
 }
 
+/* A settings file of an item that is read for what will not work inside, and what reads it. */
+export interface HomeSettings {
+    file: string;
+    notes: SettingsReader;
+}
+
 export interface HomeItem {
     id: string;
     group: HomeGroup;
     paths: readonly HomePath[];
+    settings: readonly HomeSettings[];
 }
 
 export interface HomeBase {
@@ -40,13 +45,19 @@ export function homeCatalog({ home, env, platform }: HomeBase): HomeItem[] {
     const local = absolute(env.LOCALAPPDATA) ?? join(home, 'AppData', 'Local');
     const inHome = (at: string, skip: readonly string[] = []): HomePath => ({ host: join(home, ...at.split('/')), at, skip });
     const inConfig = (name: string, skip: readonly string[] = []): HomePath => ({ host: join(config, ...name.split('/')), at: `.config/${name}`, skip });
-    const item = (group: HomeGroup, id: string, ...paths: HomePath[]): HomeItem => ({ id, group, paths });
+    const item = (group: HomeGroup, id: string, ...paths: HomePath[]): HomeItem => ({ id, group, paths, settings: [] });
 
     return [
-        item('usual', 'git', inHome('.gitconfig'), inConfig('git'), inHome('.git-credentials')),
+        {
+            ...item('usual', 'git', inHome('.gitconfig'), inConfig('git'), inHome('.git-credentials')),
+            settings: [
+                { file: join(home, '.gitconfig'), notes: gitNotes },
+                { file: join(config, 'git', 'config'), notes: gitNotes }
+            ]
+        },
         item('usual', 'gh', windows ? { host: join(roaming, 'GitHub CLI'), at: '.config/gh', skip: [] } : inConfig('gh')),
         // Who may sign in to this machine says nothing about who may sign in inside.
-        item('usual', 'ssh', inHome('.ssh', ['authorized_keys', 'agent'])),
+        { ...item('usual', 'ssh', inHome('.ssh', ['authorized_keys', 'agent'])), settings: [{ file: join(home, '.ssh', 'config'), notes: sshNotes }] },
 
         item('tools', 'netrc', inHome('.netrc')),
         item('tools', 'npm', inHome('.npmrc')),

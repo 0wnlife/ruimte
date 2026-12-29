@@ -1,19 +1,29 @@
-import { open } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { isAbsolute, join, resolve } from 'node:path';
 import { isWithin } from '@adecore/utils/path';
+import { MAX_ENVIRONMENT_COPY_NOTE_DETAIL, MAX_ENVIRONMENT_COPY_NOTES } from '@ruimte/contracts';
 
 /*
- * What of a person's git and ssh settings will not work inside, read from those settings alone, never from a key or a
- * sign-in. A client says it beside the item; nothing is rewritten.
+ * What of a person's git and ssh settings will not work inside, read from the text of those settings alone, never from a
+ * key or a sign-in. A client says it beside the item; nothing is rewritten.
  */
 export interface HomeNote {
-    /* `helper`: git asks a program of this machine for its sign-in. `outside`: a file that is not copied. `absolute`: a path of this machine. */
-    code: 'helper' | 'outside' | 'absolute';
+    /*
+     * Of the settings: `helper`, git asks a program of this machine for its sign-in; `command`, a command of the person's own
+     * for it; `outside`, a file that is not copied; `absolute`, a path of this machine. Of a path that is on and stays out:
+     * `kept`, it leads to an account or the data of Ruimte; `written`, through a folder a process inside can write; `untold`,
+     * whether it does cannot be told. `within`: a path of their own that is copied, in an item that is off; `through`: that item.
+     */
+    code: 'helper' | 'command' | 'outside' | 'absolute' | 'kept' | 'written' | 'untold' | 'within' | 'through';
     detail: string;
 }
 
-const MAX_SETTINGS_BYTES = 256 * 1024;
+/* `copied` is every path of this machine that goes inside, `beside` the folder of the file. */
+export type SettingsReader = (text: string, beside: string, copied: readonly string[], home?: string) => HomeNote[];
+
+export const MAX_SETTINGS_BYTES = 256 * 1024;
+// No path setting is longer; the patterns below never see a line that is.
+const MAX_LINE = 8 * 1024;
 // These keep the sign-in in a file or in memory inside, so they work there.
 const PLAIN_HELPERS = new Set(['store', 'cache']);
 const GIT_PATHS = new Set([
@@ -33,21 +43,11 @@ const GIT_PATHS = new Set([
 ]);
 const SSH_PATHS = new Set(['include', 'identityfile', 'certificatefile', 'userknownhostsfile', 'identityagent']);
 
-/* The text of a settings file, or nothing for one that is not there, is no plain file or is too large to be one. */
-export async function settingsText(path: string): Promise<string> {
-    try {
-        const handle = await open(path, 'r');
-
-        try {
-            const found = await handle.stat();
-
-            return found.isFile() && found.size <= MAX_SETTINGS_BYTES ? await handle.readFile('utf8') : '';
-        } finally {
-            await handle.close();
-        }
-    } catch {
-        return '';
-    }
+function linesOf(text: string): string[] {
+    return text
+        .split('\n')
+        .map((line) => line.trim())
+        .filter((line) => line.length <= MAX_LINE);
 }
 
 function unquoted(value: string): string {
@@ -71,19 +71,38 @@ function noteOfPath(value: string, beside: string, copied: readonly string[], ho
     return copied.some((folder) => isWithin(folder, path)) ? null : { code: 'outside', detail: value };
 }
 
-function once(notes: readonly (HomeNote | null)[]): HomeNote[] {
-    const seen = new Map(notes.filter((note) => note !== null).map((note) => [`${note.code}\0${note.detail}`, note]));
+/* The program of a credential helper, never a variable set before it, whose value may be a sign-in. */
+function helperNote(value: string): HomeNote | null {
+    const command = value.startsWith('!') ? value.slice(1).trim() : value;
+    const quoted = /^(["'])([^"'=]+)\1(?:\s|$)/.exec(command)?.[2];
+    const words = command.split(/\s+/);
+    const program = quoted ?? words.find((word) => !/^[A-Za-z_]\w*=[^"'`$\\(]*$/.test(word)) ?? '';
 
-    return [...seen.values()];
+    if (value === '' || (!value.startsWith('!') && PLAIN_HELPERS.has(program))) {
+        return null;
+    }
+
+    return quoted !== undefined || /^[\w./\\:~+@-]+$/.test(program) ? { code: 'helper', detail: program } : { code: 'command', detail: '' };
 }
 
-/* `copied` is every path of this machine that goes inside, `beside` the folder of the file. */
+/* Each note once, within what the wire carries: past that a client would refuse the whole list. */
+export function boundedNotes(notes: readonly HomeNote[]): HomeNote[] {
+    const seen = new Map<string, HomeNote>();
+
+    for (const { code, detail } of notes) {
+        const shown = detail.length <= MAX_ENVIRONMENT_COPY_NOTE_DETAIL ? detail : `${detail.slice(0, MAX_ENVIRONMENT_COPY_NOTE_DETAIL - 3)}...`;
+
+        seen.set(`${code}\0${shown}`, { code, detail: shown });
+    }
+
+    return [...seen.values()].slice(0, MAX_ENVIRONMENT_COPY_NOTES);
+}
+
 export function gitNotes(text: string, beside: string, copied: readonly string[], home: string = homedir()): HomeNote[] {
     let section = '';
 
-    return once(
-        text.split('\n').map((raw) => {
-            const line = raw.trim();
+    return linesOf(text)
+        .map((line) => {
             const header = /^\[\s*([A-Za-z0-9.-]+)(?:\s+"(.*)")?\s*\]/.exec(line);
 
             if (header !== null) {
@@ -103,9 +122,7 @@ export function gitNotes(text: string, beside: string, copied: readonly string[]
             const value = unquoted(setting[2]!.trim());
 
             if (key === 'credential.helper') {
-                const [program = ''] = value.split(/\s+/);
-
-                return program === '' || PLAIN_HELPERS.has(program) ? null : { code: 'helper', detail: program };
+                return helperNote(value);
             }
             // A signing key is most often an id; only a path can be missing inside. A bare program is looked for on the PATH there.
             if (!GIT_PATHS.has(key) || ((key === 'user.signingkey' || key.endsWith('.program')) && !/^[~/]|^[A-Za-z]:\\/.test(value))) {
@@ -114,13 +131,13 @@ export function gitNotes(text: string, beside: string, copied: readonly string[]
 
             return noteOfPath(value, beside, copied, home);
         })
-    );
+        .filter((note) => note !== null);
 }
 
 export function sshNotes(text: string, beside: string, copied: readonly string[], home: string = homedir()): HomeNote[] {
-    return once(
-        text.split('\n').flatMap((raw) => {
-            const setting = /^\s*([A-Za-z]+)(?:\s+|\s*=\s*)(.+?)\s*$/.exec(raw);
+    return linesOf(text)
+        .flatMap((line) => {
+            const setting = /^([A-Za-z]+)(?:\s*=\s*|\s+)(.*)$/.exec(line);
 
             if (setting === null || !SSH_PATHS.has(setting[1]!.toLowerCase())) {
                 return [];
@@ -129,5 +146,5 @@ export function sshNotes(text: string, beside: string, copied: readonly string[]
             // More than one path may stand on a line, each in quotes when it has a space.
             return (setting[2]!.match(/"[^"]*"|\S+/g) ?? []).map((value) => noteOfPath(unquoted(value), beside, copied, home));
         })
-    );
+        .filter((note) => note !== null);
 }

@@ -1,15 +1,12 @@
 import { createHash } from 'node:crypto';
 import { existsSync } from 'node:fs';
-import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
+import { isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { CodedError } from '@adecore/agents';
-import { isBelow, isWithin } from '@adecore/utils/path';
-import type { EnvironmentCopies, EnvironmentCopy } from '@ruimte/contracts';
+import { isBelow } from '@adecore/utils/path';
 import { z } from 'zod';
-import { writtenOnTheWay } from '../disk/machine-start.ts';
-import { realOfNearest } from '../disk/real-path.ts';
 import { JsonFileStore } from '../json-file-store.ts';
-import { homeCatalog, USUAL_ITEMS, type HomeBase, type HomeItem } from './home-catalog.ts';
-import { gitNotes, settingsText, sshNotes, type HomeNote } from './home-notes.ts';
+import { homeCatalog, type HomeBase, type HomeItem } from './home-catalog.ts';
+import { HomePaths, type JudgedItem, type OfferedItem } from './home-paths.ts';
 import type { EnvironmentHomeCopy } from './provider.ts';
 
 const ScopeSchema = z.object({
@@ -23,7 +20,8 @@ type Scope = z.infer<typeof ScopeSchema>;
 const FileSchema = z.object({ machine: ScopeSchema.optional(), projects: z.record(z.string(), ScopeSchema).optional() });
 type File = z.infer<typeof FileSchema>;
 
-const ACCOUNTS = 'accounts';
+/* The id of every account at once, those still to come included. */
+export const ACCOUNTS = 'accounts';
 const ACCOUNT = 'account:';
 const OWN = 'own:';
 const MAX_OWN = 100;
@@ -46,24 +44,28 @@ function accountId(folder: string): string {
     return `${ACCOUNT}${createHash('sha256').update(resolve(folder)).digest('hex').slice(0, 12)}`;
 }
 
-function overlaps(left: string, right: string): boolean {
-    return isWithin(left, right) || isWithin(right, left);
-}
-
 /*
- * What of this machine goes into every environment as a copy: the agent accounts and what of the person's home folder is
- * on. One list for the machine; a project can leave out and add for itself alone. Only a person on this machine changes it,
- * and it is kept in a file of its own under `$RUIMTE_HOME`, never in the project, which a process inside can write. A file
- * that is there and will not read copies nothing, since it may say that a key stays out, and is never written over.
+ * What a person chose to have in every environment as a copy: the agent accounts and what of their home folder is on. One
+ * list for the machine; a project can leave out and add for itself alone. Only a person on this machine changes it, and it
+ * is kept in a file of its own under `$RUIMTE_HOME`, never in the project, which a process inside can write. A file that is
+ * there and will not read copies nothing, since it may say that a key stays out, and is never written over. Whether a path
+ * may be copied is for `HomePaths` to say, and `copies-list.ts` makes of it what a client shows.
  */
 export class SharedSet {
     private readonly options: SharedSetOptions;
+    readonly home: string;
+    readonly paths: HomePaths;
+    /* Why nothing is copied: the file is there and will not read. */
+    readonly unreadable: string | null;
     private readonly store: JsonFileStore<File>;
-    private readonly unreadable: string | null;
+    private readonly catalog: readonly HomeItem[];
     private file: File;
 
     constructor(options: SharedSetOptions) {
         this.options = options;
+        this.home = options.home;
+        this.catalog = homeCatalog(options);
+        this.paths = new HomePaths({ ruimteHome: options.ruimteHome, accountFolders: () => options.accounts().map(({ folder }) => folder) });
         this.store = new JsonFileStore(options.path, FileSchema, 'nothing is copied into an environment until it does');
         const read = this.store.read();
 
@@ -74,9 +76,9 @@ export class SharedSet {
                 : null;
     }
 
-    /* Whether an account's folder goes inside for a project. */
-    sharesAccount(projectId: string, folder: string): boolean {
-        return this.unreadable === null && this.isOn(accountId(folder), projectId);
+    /* Whether an account goes inside for a project; one whose folder is not known follows the choice for all of them. */
+    sharesAccount(projectId: string, folder: string | null): boolean {
+        return this.unreadable === null && this.isOn(folder === null ? ACCOUNTS : accountId(folder), projectId);
     }
 
     /* The files and folders of the home folder that are on for a project and there, for its environment to copy. */
@@ -85,50 +87,35 @@ export class SharedSet {
             return [];
         }
 
-        const copies = await Promise.all(
-            this.homeItems(projectId)
-                .filter((item) => this.isOn(item.id, projectId))
-                .flatMap((item) =>
-                    item.paths.map(async ({ host, at, skip }): Promise<EnvironmentHomeCopy | null> => {
-                        const refused = !existsSync(host) || (await this.isKept(host)) || (await writtenBelow(host)) !== null;
-
-                        return refused ? null : { item: item.id, host, at, skip: [...skip] };
-                    })
-                )
+        return (await this.judged(projectId)).flatMap((item) =>
+            item.paths.filter(({ copied }) => copied).map(({ path: { host, at, skip } }) => ({ item: item.id, host, at, skip: [...skip] }))
         );
-
-        return copies.filter((copy) => copy !== null);
     }
 
-    /* The list as a client shows it, for the machine or for one project. */
-    async list(projectId: string | null): Promise<EnvironmentCopies> {
-        const items = this.homeItems(projectId);
-        const copied = items.filter((item) => this.isOn(item.id, projectId)).flatMap((item) => item.paths.map((path) => path.host));
+    /* Every item of the home folder with what becomes of it, a person's own last. */
+    judged(projectId: string | null): Promise<JudgedItem[]> {
+        return this.paths.judge(this.offered(projectId));
+    }
 
-        return {
-            ...(this.unreadable === null ? {} : { unreadable: this.unreadable }),
-            items: [
-                this.entry(ACCOUNTS, projectId, { kind: 'accounts', paths: [] }),
-                ...this.accounts().map(({ title, folder }) => this.entry(accountId(folder), projectId, { kind: 'account', title, paths: [folder] })),
-                ...(await Promise.all(
-                    items.map(async (item) => ({
-                        ...this.entry(item.id, projectId, {
-                            kind: item.group === null ? ('own' as const) : ('home' as const),
-                            ...(item.group === null ? {} : { group: item.group }),
-                            paths: item.paths.map((path) => path.host)
-                        }),
-                        ...(item.group === null && this.scope(projectId).own.includes(item.paths[0]!.at) ? { removable: true } : {}),
-                        notes: await this.notesOf(item, copied)
-                    }))
-                ))
-            ]
-        };
+    isOn(id: string, projectId: string | null): boolean {
+        return this.isOnIn(this.file, id, projectId);
+    }
+
+    /* The accounts of this machine whose folder is there. */
+    accounts(): (SharedAccount & { id: string })[] {
+        const byFolder = new Map(this.options.accounts().map((account) => [resolve(account.folder), account]));
+
+        return [...byFolder.values()].filter(({ folder }) => existsSync(folder)).map((account) => ({ ...account, id: accountId(account.folder) }));
+    }
+
+    /* Whether an item was added by the person in this very list, the machine's or the project's, so it can be removed there. */
+    owns(projectId: string | null, id: string): boolean {
+        return id.startsWith(OWN) && this.scope(projectId).own.includes(id.slice(OWN.length));
     }
 
     /* What a person chose for the machine, or for one project. A choice equal to what it would be anyway is not kept, so it follows the machine's from then on. */
     set(projectId: string | null, id: string, on: boolean): void {
-        const known =
-            id === ACCOUNTS || this.accounts().some(({ folder }) => accountId(folder) === id) || this.homeItems(projectId).some((item) => item.id === id);
+        const known = [{ id: ACCOUNTS }, ...this.accounts(), ...this.offered(projectId)].some((item) => item.id === id);
 
         if (!known) {
             throw new CodedError('environment-copy-unknown', 'This is not on the list of what is copied');
@@ -139,7 +126,7 @@ export class SharedSet {
         const others = Object.fromEntries(Object.entries(items).filter(([key]) => key !== id && !(id === ACCOUNTS && key.startsWith(ACCOUNT))));
         const without = this.with(projectId, { own, items: others });
 
-        this.write(isOn(without, id, projectId) === on ? without : this.with(projectId, { own, items: { ...others, [id]: on } }));
+        this.write(this.isOnIn(without, id, projectId) === on ? without : this.with(projectId, { own, items: { ...others, [id]: on } }));
     }
 
     /* Adds a file or folder of the person's own, for the machine or for one project, turned on. */
@@ -159,7 +146,7 @@ export class SharedSet {
         if (!existsSync(host)) {
             throw new CodedError('environment-copy-refused', `${host} is not there`);
         }
-        if (await this.isKept(host)) {
+        if (await this.paths.isKept(host)) {
             throw new CodedError(
                 'environment-copy-refused',
                 `${host} holds agent accounts or the data of Ruimte itself. Accounts have a place of their own on this list`
@@ -167,7 +154,7 @@ export class SharedSet {
         }
 
         const at = relative(home, host).split(sep).join('/');
-        const listed = this.homeItems(projectId).find((item) => item.paths.some((known) => known.host === host || known.at === at));
+        const listed = this.offered(projectId).find((item) => item.paths.some((known) => known.host === host || known.at === at));
 
         if (listed !== undefined) {
             throw new CodedError('environment-copy-refused', `${host} is on the list already`);
@@ -179,76 +166,47 @@ export class SharedSet {
             throw new CodedError('environment-copy-refused', `No more than ${MAX_OWN} files and folders can be added`);
         }
 
-        this.write(this.with(projectId, { items, own: [...own, at] }));
+        // It may have been turned off while it was on the machine's list, which is no choice about this one.
+        this.write(this.with(projectId, { items: withoutKey(items, `${OWN}${at}`), own: [...own, at] }));
     }
 
     remove(projectId: string | null, id: string): void {
         const { own, items } = this.scope(projectId);
 
-        if (!id.startsWith(OWN) || !own.includes(id.slice(OWN.length))) {
+        if (!this.owns(projectId, id)) {
             throw new CodedError('environment-copy-unknown', 'This is not on the list of what is copied');
         }
 
-        const kept = Object.fromEntries(Object.entries(items).filter(([key]) => key !== id));
-
-        this.write(this.with(projectId, { items: kept, own: own.filter((at) => at !== id.slice(OWN.length)) }));
-    }
-
-    private entry(id: string, projectId: string | null, item: Omit<EnvironmentCopy, 'id' | 'on' | 'paths' | 'machine'> & { paths: string[] }): EnvironmentCopy {
-        return {
-            ...item,
-            id,
-            on: this.isOn(id, projectId),
-            ...(projectId === null ? {} : { machine: this.isOn(id, null) }),
-            paths: item.paths.map((path) => ({ path, there: existsSync(path) }))
-        };
+        this.write(this.with(projectId, { items: withoutKey(items, id), own: own.filter((at) => at !== id.slice(OWN.length)) }));
     }
 
     /* Every item of the home folder on offer, a person's own last, the machine's before the project's. */
-    private homeItems(projectId: string | null): { id: string; group: HomeItem['group'] | null; paths: HomeItem['paths'] }[] {
+    private offered(projectId: string | null): OfferedItem[] {
         const own = new Set([...this.scope(null).own, ...(projectId === null ? [] : this.scope(projectId).own)]);
-
-        return [
-            ...homeCatalog(this.options),
-            ...[...own].map((at) => ({ id: `${OWN}${at}`, group: null, paths: [{ host: join(this.options.home, ...at.split('/')), at, skip: [] }] }))
+        const items = [
+            ...this.catalog,
+            ...[...own].map((at) => ({ id: `${OWN}${at}`, group: null, paths: [{ host: join(this.home, ...at.split('/')), at, skip: [] }], settings: [] }))
         ];
+
+        return items.map((item) => ({ ...item, on: this.isOn(item.id, projectId) }));
     }
 
-    private accounts(): SharedAccount[] {
-        const byFolder = new Map(this.options.accounts().map((account) => [resolve(account.folder), account]));
+    /* What a project chose, else what the machine did, else what an item is by default. */
+    private isOnIn(file: File, id: string, projectId: string | null): boolean {
+        const own = id.startsWith(OWN) ? id.slice(OWN.length) : null;
+        const machine = chosen(file.machine, id) ?? (own === null ? this.isUsual(id) : (file.machine?.own.includes(own) ?? false));
 
-        return [...byFolder.values()].filter((account) => existsSync(account.folder));
-    }
-
-    private isOn(id: string, projectId: string | null): boolean {
-        return isOn(this.file, id, projectId);
-    }
-
-    /* Whether a path holds, or lies in, what is never copied from here: `$RUIMTE_HOME` and the accounts, whose history stays. */
-    private async isKept(host: string): Promise<boolean> {
-        const kept = [this.options.ruimteHome, ...this.options.accounts().map(({ folder }) => folder)];
-        const real = await realOfNearest(host);
-
-        for (const folder of kept) {
-            if (overlaps(resolve(folder), host) || overlaps(await realOfNearest(resolve(folder)), real)) {
-                return true;
-            }
+        if (projectId === null) {
+            return machine;
         }
 
-        return false;
+        const project = file.projects?.[projectId];
+
+        return chosen(project, id) ?? ((own !== null && project?.own.includes(own) === true) || machine);
     }
 
-    private async notesOf(item: { id: string; paths: HomeItem['paths'] }, copied: readonly string[]): Promise<HomeNote[]> {
-        const { home } = this.options;
-        const [first, second] = item.paths.map((path) => path.host);
-
-        if (item.id === 'git') {
-            const files = [first!, join(second!, 'config')];
-
-            return (await Promise.all(files.map(async (file) => gitNotes(await settingsText(file), dirname(file), copied, home)))).flat();
-        }
-
-        return item.id === 'ssh' ? sshNotes(await settingsText(join(first!, 'config')), first!, copied, home) : [];
+    private isUsual(id: string): boolean {
+        return id === ACCOUNTS || id.startsWith(ACCOUNT) || this.catalog.some((item) => item.id === id && item.group === 'usual');
     }
 
     private scope(projectId: string | null): Scope {
@@ -277,27 +235,10 @@ export class SharedSet {
     }
 }
 
-function writtenBelow(host: string): Promise<string | null> {
-    // One that cannot be judged counts as written.
-    return writtenOnTheWay(host).catch(() => host);
+function withoutKey(items: Scope['items'], id: string): Scope['items'] {
+    return Object.fromEntries(Object.entries(items).filter(([key]) => key !== id));
 }
 
 function chosen(scope: Scope | undefined, id: string): boolean | undefined {
     return scope?.items[id] ?? (id.startsWith(ACCOUNT) ? scope?.items[ACCOUNTS] : undefined);
-}
-
-/* What a project chose, else what the machine did, else what an item is by default. */
-function isOn(file: File, id: string, projectId: string | null): boolean {
-    const own = id.startsWith(OWN) ? id.slice(OWN.length) : null;
-    const machine =
-        chosen(file.machine, id) ??
-        (own === null ? id === ACCOUNTS || id.startsWith(ACCOUNT) || USUAL_ITEMS.has(id) : (file.machine?.own.includes(own) ?? false));
-
-    if (projectId === null) {
-        return machine;
-    }
-
-    const project = file.projects?.[projectId];
-
-    return chosen(project, id) ?? ((own !== null && project?.own.includes(own) === true) || machine);
 }

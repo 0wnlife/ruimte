@@ -17,7 +17,7 @@ export interface EnvironmentHomeCopy {
     host: string;
     // Relative to the home folder inside, with `/`.
     at: string;
-    // What stays out, relative to `host`, with `/`.
+    // What stays out, relative to `host`, with `/`, at any depth: also an item below it that is off.
     skip: string[];
 }
 
@@ -69,7 +69,8 @@ export interface EnvironmentProvider {
     // `host`: its loopback is the machine's (a container on the host network), so nothing is relayed.
     network(target: EnvironmentTarget): Promise<'isolated' | 'host'>;
     detect(target: EnvironmentTarget): Promise<boolean>;
-    status(target: EnvironmentTarget): Promise<{ state: EnvironmentState; detail?: string }>;
+    // `detail` is why it is not running; `notice` is for the person while it runs fine, such as what it could not copy.
+    status(target: EnvironmentTarget): Promise<{ state: EnvironmentState; detail?: string; notice?: string }>;
     control(target: EnvironmentTarget, action: EnvironmentAction): Promise<void>;
     exec(target: EnvironmentTarget, options: { tty: boolean }): Promise<string[]>;
     mounts(target: EnvironmentTarget): Promise<Mount[]>;

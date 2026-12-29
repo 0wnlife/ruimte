@@ -2,6 +2,7 @@ import { CodedError } from '@adecore/agents';
 import type { Area } from '../area.ts';
 import { bestEffort } from '../best-effort.ts';
 import { ClientSinks } from '../client-sinks.ts';
+import { copiesOf } from '../environments/copies-list.ts';
 import type { Environments } from '../environments/environments.ts';
 import type { EnvironmentAction, EnvironmentStatus, EnvironmentTarget } from '../environments/provider.ts';
 import type { SharedSet } from '../environments/shared-set.ts';
@@ -83,13 +84,13 @@ export function environmentArea({ environments, shared, folderOf, holdersOf }: E
                 { owner: true }
             );
             // Only the owner, reading it too: it says which keys and sign-ins go inside. No agent, peer or extension has a way in.
-            dispatcher.register('environment.copies', ({ projectId }) => shared.list(scopeOf(projectId)), { owner: true });
+            dispatcher.register('environment.copies', ({ projectId }) => copiesOf(shared, scopeOf(projectId)), { owner: true });
             dispatcher.register(
                 'environment.setCopy',
                 ({ projectId, id, on }) => {
                     shared.set(scopeOf(projectId), id, on);
 
-                    return shared.list(projectId);
+                    return copiesOf(shared, projectId);
                 },
                 { owner: true }
             );
@@ -98,7 +99,7 @@ export function environmentArea({ environments, shared, folderOf, holdersOf }: E
                 async ({ projectId, path }) => {
                     await shared.add(scopeOf(projectId), path);
 
-                    return await shared.list(projectId);
+                    return await copiesOf(shared, projectId);
                 },
                 { owner: true }
             );
@@ -107,7 +108,7 @@ export function environmentArea({ environments, shared, folderOf, holdersOf }: E
                 ({ projectId, id }) => {
                     shared.remove(scopeOf(projectId), id);
 
-                    return shared.list(projectId);
+                    return copiesOf(shared, projectId);
                 },
                 { owner: true }
             );

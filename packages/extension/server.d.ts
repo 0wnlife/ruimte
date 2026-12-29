@@ -78,7 +78,7 @@ export interface EnvironmentHomeCopy {
     host: string;
     /** Where it goes in the home folder of the user inside, with `/`, such as `.config/git`. */
     at: string;
-    /** What stays out of a folder, relative to it, with `/`. */
+    /** What stays out of a folder, relative to `host`, with `/`, at any depth. Also what the person turned off that lies in it. */
     skip: string[];
 }
 
@@ -129,12 +129,17 @@ export function defineEnvironment(environment: {
     /**
      * Set when `start` copies what `target.home` lists into the home folder inside. Without it Ruimte sends no `home`, and
      * tells the person that this environment copies only the agent accounts. Nothing of it is written back, a link in it is
-     * followed only to something else that is listed, and what could not be copied goes in the `detail` of `status`.
+     * followed only to something else that is listed, and what could not be copied goes in the `notice` of `status`.
      */
     copiesHome?: boolean;
     /** Whether it fits a project, such as one with `.devcontainer/devcontainer.json`, so Ruimte offers it first. */
     detect?(target: EnvironmentTarget): boolean | Promise<boolean>;
-    status(target: EnvironmentTarget): Promise<{ state: EnvironmentState; detail?: string }>;
+    /**
+     * `detail` says why it does not run. `notice` is for while it runs: what the person should know all the same, such as
+     * what could not be copied, shown in Run, Environment. Ruimte asks again each time it needs the state and shows the
+     * notice of the last answer, up to 2000 characters.
+     */
+    status(target: EnvironmentTarget): Promise<{ state: EnvironmentState; detail?: string; notice?: string }>;
     start(target: EnvironmentTarget): Promise<void>;
     stop(target: EnvironmentTarget): Promise<void>;
     /** Stop, then start, when absent. */

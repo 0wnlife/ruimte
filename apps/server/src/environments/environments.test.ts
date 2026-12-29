@@ -4,7 +4,7 @@ import { Socket } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { BackendLaunch, ChatSpawnOptions, SpawnChatProcess } from '@adecore/agents/chat';
-import { ANSWER_TIMEOUT_MS, MAX_ENVIRONMENT_DETAIL } from '@ruimte/contracts';
+import { ANSWER_TIMEOUT_MS, MAX_ENVIRONMENT_DETAIL, MAX_ENVIRONMENT_NOTICE } from '@ruimte/contracts';
 import { provideInsideFolders, startRefusal } from '../disk/machine-start.ts';
 import { projectKey } from '../disk/place-key.ts';
 import { Dispatcher } from '../dispatcher.ts';
@@ -168,7 +168,10 @@ function withProviders(...providers: EnvironmentProvider[]): void {
     environments.attach({ environments: () => providers, onEnvironmentsChanged: () => () => undefined });
 }
 
-function setUp(reply: (argv: string[]) => Answer, path?: string, shared?: EnvironmentsOptions['shared']): void {
+// A person who left every account on and has nothing of the home folder there.
+const EVERY_ACCOUNT: EnvironmentsOptions['shared'] = { sharesAccount: () => true, homeOf: () => Promise.resolve([]) };
+
+function setUp(reply: (argv: string[]) => Answer, path?: string, shared: EnvironmentsOptions['shared'] = EVERY_ACCOUNT): void {
     fake = fakeSpawn(reply);
     environments = new Environments({
         path,
@@ -743,6 +746,58 @@ describe('a bound project', () => {
         ]);
     });
 
+    test.each(['bound elsewhere', 'moved'])('a start whose project is %s while its copies are looked up starts nothing', async (change) => {
+        const looked = Promise.withResolvers<void>();
+        const found = Promise.withResolvers<[]>();
+        const started: string[] = [];
+        const control: EnvironmentProvider['control'] = (_target, action) => {
+            started.push(action);
+
+            return Promise.resolve();
+        };
+        setUp(insideAnswers(), undefined, {
+            sharesAccount: () => true,
+            homeOf: () => {
+                looked.resolve();
+
+                return found.promise;
+            }
+        });
+        withProviders(provider(state, { control, copiesHome: true }), provider(state, { id: 'podman/container' }));
+        await environments.bind('p1', 'docker/container');
+        const starting = environments.control('p1', 'start');
+        await looked.promise;
+
+        if (change === 'moved') {
+            folders.set('p1', join(folder, 'elsewhere'));
+        } else {
+            await environments.bind('p1', 'podman/container');
+        }
+        found.resolve([]);
+        const status = await starting;
+
+        expect(started).toEqual([]);
+        expect(status).toMatchObject(
+            change === 'moved'
+                ? { state: 'failed', detail: expect.stringContaining('moved or bound elsewhere') }
+                : { environment: 'podman/container', ready: true }
+        );
+    });
+
+    test('passes on what the provider wants known while it is ready, within what the wire carries', async () => {
+        let notice: string | undefined = 'Not copied: .ssh is too large';
+        withProviders(provider(state, { status: () => Promise.resolve({ state: state.value, notice }) }));
+
+        expect(await environments.bind('p1', 'docker/container')).toMatchObject({ ready: true, notice });
+        notice = 'x'.repeat(MAX_ENVIRONMENT_NOTICE + 1);
+        expect((await environments.status('p1')).notice).toBe(`${'x'.repeat(MAX_ENVIRONMENT_NOTICE - 3)}...`);
+        notice = ' ';
+        expect(await environments.status('p1')).not.toHaveProperty('notice');
+        notice = 'late';
+        state.value = 'stopped';
+        expect(await environments.status('p1')).not.toHaveProperty('notice');
+    });
+
     test('keeps the folders of the environment before when a project moves to another', async () => {
         const [first, second] = [join(folder, 'first'), join(folder, 'second')];
         await mkdir(first);
@@ -1219,7 +1274,7 @@ describe('the agent CLIs inside', () => {
         });
 
         /* The daemon after a restart, with one environment that has the accounts as a copy and one that shows them. */
-        function start(copied: () => Promise<void> = () => Promise.resolve()): void {
+        function start(copied: () => Promise<void> = () => Promise.resolve(), shared: EnvironmentsOptions['shared'] = EVERY_ACCOUNT): void {
             const showing = (id: string, as?: 'copy') =>
                 provider(state, {
                     id,
@@ -1227,15 +1282,16 @@ describe('the agent CLIs inside', () => {
                     mounts: async (target) => {
                         await (as === undefined ? undefined : copied());
 
+                        // What it copied at its start is there until the next one, whatever is asked for by then.
                         return [
                             { host: target.folder, inside: '/workspaces/app' },
-                            ...target.shares.map((share) => ({ ...share, ...(as === undefined ? {} : { as }) }))
+                            { host: account, inside: shareInside('claude', account), ...(as === undefined ? {} : { as }) }
                         ];
                     }
                 });
 
             environments.dispose();
-            setUp(insideAnswers('', answers), join(folder, 'environments.json'));
+            setUp(insideAnswers('', answers), join(folder, 'environments.json'), shared);
             withProviders(showing('docker/container', 'copy'), showing('docker/mounted'));
             environments.useAgents(agents([account]));
         }
@@ -1263,6 +1319,15 @@ describe('the agent CLIs inside', () => {
             expect(environments.bindingOf('p1')).toBe(elsewhere);
             expect((await environments.status('p1')).accountsCopied).toBeUndefined();
             expect(await environments.bind('p1', 'docker/container')).toMatchObject({ state: 'stopped', accountsCopied: true });
+        });
+
+        test('still says so once the accounts were turned off, while the copy is there', async () => {
+            let on = true;
+            start(undefined, { ...EVERY_ACCOUNT, sharesAccount: () => on });
+            await environments.bind('p1', 'docker/container');
+            on = false;
+
+            expect(await environments.control('p1', 'restart')).toMatchObject({ ready: true, accountsCopied: true });
         });
 
         test('keeps an answer that lands after a bind elsewhere for the environment that was asked', async () => {
@@ -1307,6 +1372,39 @@ describe('the agent CLIs inside', () => {
             expect(reply).toMatchObject({ ok: true, result: announced[0] });
             await environments.status('p1');
         });
+    });
+
+    test.each([true, false])('a chat and a terminal agent get the sign-in variables of the machine only with the account on: %p', async (on) => {
+        const account = await mkdtemp(join(tmpdir(), 'ruimte-account-'));
+        const asked: unknown[] = [];
+
+        try {
+            environments.dispose();
+            setUp(insideAnswers('', { path: '/usr/bin', found: ' claude' }), undefined, {
+                ...EVERY_ACCOUNT,
+                sharesAccount: (projectId, asking) => {
+                    asked.push([projectId, asking]);
+
+                    return on;
+                }
+            });
+            environments.useAgents(agents([account]));
+            await environments.bind('p1', 'docker/container');
+            const key = { ANTHROPIC_API_KEY: 'fictional-key' };
+            const before = fake.spawned.length;
+
+            startChat(environments.chats.ofProcess(chatLaunch(folder)), { env: key });
+            expect(decodedEnv(fake.spawned[before]!).includes('fictional-key')).toBe(on);
+            expect((await placeTerminal('n1', { agent: 'claude', base: key })).kind).toBe('inside');
+            const written = fake.spawned.find((spawn) => scriptOf(spawn.options.command).includes('ruimte-env.XXXXXX'))!.written.join('');
+            expect(written.includes('fictional-key')).toBe(on);
+            // By the account the CLI runs as, in the project it runs for.
+            expect(asked).toContainEqual(['p1', account]);
+            // No command line and no other program inside has it either.
+            expect(JSON.stringify(fake.spawned.map(({ options }) => [options.command, options.env]))).not.toContain('fictional-key');
+        } finally {
+            await rm(account, { recursive: true, force: true });
+        }
     });
 
     test('says when the environment does not show the account folders, so the CLIs inside use their own sign-in', async () => {

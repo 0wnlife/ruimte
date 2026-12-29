@@ -30,10 +30,26 @@ test('names what of the git settings is missing inside, and never a setting that
 
     expect(gitNotes(text, HOME, COPIED, HOME)).toEqual([
         { code: 'helper', detail: 'osxkeychain' },
-        { code: 'helper', detail: '!/opt/homebrew/bin/gh' },
+        { code: 'helper', detail: '/opt/homebrew/bin/gh' },
         { code: 'outside', detail: '~/dotfiles/git/shared' },
         { code: 'absolute', detail: '/etc/gitconfig.work' },
         { code: 'absolute', detail: '/Applications/Sign.app/sign' }
+    ]);
+});
+
+test('names the program of a helper and never a value set in front of it', () => {
+    const noteOf = (helper: string) => gitNotes(`[credential]\n    helper = ${helper}`, HOME, COPIED, HOME);
+
+    expect(noteOf('!GH_TOKEN=hidden gh auth git-credential')).toEqual([{ code: 'helper', detail: 'gh' }]);
+    expect(noteOf("!'C:/Program Files/GitHub CLI/gh.exe' auth git-credential")).toEqual([{ code: 'helper', detail: 'C:/Program Files/GitHub CLI/gh.exe' }]);
+    expect(noteOf('!GH_TOKEN="hid den" gh auth git-credential')).toEqual([{ code: 'command', detail: '' }]);
+    expect(noteOf('"!f() { echo password=hidden; }; f"')).toEqual([{ code: 'command', detail: '' }]);
+    expect(noteOf('')).toEqual([]);
+});
+
+test('passes over a line longer than any path', () => {
+    expect(sshNotes(`IdentityFile /keys/id${' '.repeat(100_000)}x\nIdentityFile = /keys/other`, `${HOME}/.ssh`, COPIED, HOME)).toEqual([
+        { code: 'absolute', detail: '/keys/other' }
     ]);
 });
 

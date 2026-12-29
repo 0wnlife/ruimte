@@ -30,6 +30,9 @@ export type EnvironmentInfo = z.infer<typeof EnvironmentInfoSchema>;
 // How long the reason of a state may be; a machine keeps the end of a longer one, where a failed command says why.
 export const MAX_ENVIRONMENT_DETAIL = 4000;
 
+// How long what an environment reports beside a state that is fine may be; a machine keeps the start of a longer one.
+export const MAX_ENVIRONMENT_NOTICE = 2000;
+
 const CliKindSchema = z.string().min(1).max(64);
 
 // An agent CLI as a ready environment has it inside.
@@ -60,6 +63,8 @@ export const EnvironmentStatusSchema = z.object({
     // A start or stop Ruimte runs is under way, which refuses another one until it ended.
     busy: z.boolean().optional(),
     detail: z.string().max(MAX_ENVIRONMENT_DETAIL).optional(),
+    // Only while ready: what the environment wants the person to know all the same, such as what it could not copy.
+    notice: z.string().max(MAX_ENVIRONMENT_NOTICE).optional(),
     // Only while ready: which CLIs are inside.
     clis: z.array(EnvironmentCliSchema).max(64).optional(),
     install: EnvironmentInstallSchema.optional(),
@@ -74,6 +79,9 @@ export type EnvironmentStatus = z.infer<typeof EnvironmentStatusSchema>;
  */
 const CopyIdSchema = z.string().min(1).max(4200);
 const CopyPathSchema = z.string().min(1).max(4096);
+// How many notes an item has and how long the detail of one is; a machine leaves out what is past either.
+export const MAX_ENVIRONMENT_COPY_NOTES = 200;
+export const MAX_ENVIRONMENT_COPY_NOTE_DETAIL = 4096;
 
 export const EnvironmentCopySchema = z.object({
     id: CopyIdSchema,
@@ -89,10 +97,12 @@ export const EnvironmentCopySchema = z.object({
     machine: z.boolean().optional(),
     // Added by the person where they look now, so it can be removed there.
     removable: z.boolean().optional(),
-    // What of the settings will not work inside: `helper`, `outside` or `absolute`, with the program or path.
+    // What a person should know of it as it is now, each with the program or path it is about. Of the settings, what will not
+    // work inside: `helper`, `command` (no detail), `outside` or `absolute`. Why it stays out while it is on: `kept`, `written`
+    // or `untold`. Of a path of their own in an item that is off, still copied: `within` there, `through` at that item.
     notes: z
-        .array(z.object({ code: z.string().max(64), detail: z.string().max(4096) }))
-        .max(200)
+        .array(z.object({ code: z.string().max(64), detail: z.string().max(MAX_ENVIRONMENT_COPY_NOTE_DETAIL) }))
+        .max(MAX_ENVIRONMENT_COPY_NOTES)
         .optional()
 });
 export type EnvironmentCopy = z.infer<typeof EnvironmentCopySchema>;

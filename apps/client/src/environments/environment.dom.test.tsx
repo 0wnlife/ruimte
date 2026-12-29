@@ -181,6 +181,7 @@ test('a ready environment lists its agent CLIs, installs a missing one and says 
         environment: 'docker/container',
         state: 'running',
         ready: true,
+        notice: 'Not copied: .ssh is too large',
         clis: [
             { kind: 'claude', title: 'Claude Code', installed: true, installable: true },
             { kind: 'codex', title: 'Codex', installed: false, installable: true },
@@ -200,6 +201,7 @@ test('a ready environment lists its agent CLIs, installs a missing one and says 
 
     const rows = () => [...document.querySelectorAll('section[aria-label="Agent CLIs inside"] li')].map((row) => row.textContent);
     expect(rows()).toEqual(['Claude CodeInstalled', 'CodexInstall', 'GrokNot installed. Add it to the image.']);
+    expect(document.querySelector('[role="dialog"]')?.textContent).toContain('Not copied: .ssh is too large');
 
     await clickOn(buttonWithText('Install'));
     await until(() => machine.requests('environment.install').length === 1);

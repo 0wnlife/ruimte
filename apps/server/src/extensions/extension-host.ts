@@ -86,7 +86,8 @@ const MountsSchema = z.array(
 
 const EnvironmentStatusSchema = z.object({
     state: EnvironmentStateSchema,
-    detail: z.string().optional()
+    detail: z.string().optional(),
+    notice: z.string().optional()
 });
 
 function protocolMessage(line: string): ProtocolMessage | null {

@@ -1250,10 +1250,10 @@
             "ceiling": "Hoogste agent-modus",
             "expiry": "Verloopt",
             "expiryOption": {
+                "never": "Nooit",
                 "30": "Over 30 dagen",
                 "90": "Over 90 dagen",
-                "365": "Over een jaar",
-                "never": "Nooit"
+                "365": "Over een jaar"
             },
             "approvals": "Goedkeuren namens jou",
             "approvalsWarning": "De client kan dan elk commando op deze machine uitvoeren, als jij."
@@ -1506,7 +1506,13 @@
             "notes": {
                 "helper": "Git vraagt {{detail}} om de login. Dat programma en de login daarin worden niet gekopieerd, dus git in de omgeving kan je vragen om in te loggen.",
                 "outside": "De instellingen verwijzen naar {{detail}}, en dat wordt niet gekopieerd.",
-                "absolute": "De instellingen verwijzen naar {{detail}}, een pad van deze computer dat er in de omgeving misschien niet is."
+                "absolute": "De instellingen verwijzen naar {{detail}}, een pad van deze computer dat er in de omgeving misschien niet is.",
+                "command": "Git gebruikt een eigen commando van jou voor de login. Wat dat commando nodig heeft, is er in de omgeving misschien niet.",
+                "kept": "Niet gekopieerd: {{detail}} leidt naar een agentaccount of naar de gegevens van Ruimte zelf.",
+                "written": "Niet gekopieerd: het pad loopt via {{detail}}, en dat kan een omgeving wijzigen.",
+                "untold": "Niet gekopieerd: Ruimte kan niet nagaan of een omgeving kan wijzigen waar {{detail}} naartoe leidt.",
+                "within": "Dit hoort bij {{detail}}, en dat staat uit. Dit wordt toch gekopieerd.",
+                "through": "{{detail}} hoort hierbij en staat op je eigen lijst, dus dat wordt nog wel gekopieerd."
             },
             "remove": "{{path}} van de lijst halen",
             "unreachable": "De machine antwoordt niet",

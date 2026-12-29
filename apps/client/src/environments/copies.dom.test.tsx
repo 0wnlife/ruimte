@@ -36,13 +36,14 @@ beforeEach(() => {
         home('git', 'usual', '.gitconfig', true, {
             notes: [
                 { code: 'helper', detail: 'osxkeychain' },
+                { code: 'written', detail: `${HOME}/dotfiles` },
                 { code: 'from-a-newer-machine', detail: 'x' }
             ]
         }),
         home('ssh', 'usual', '.ssh', true),
         home('npm', 'tools', '.npmrc', false),
         { ...home('zsh', 'shell', '.zshrc', false), paths: [{ path: `${HOME}/.zshrc`, there: false }] },
-        home('aws', 'cloud', '.aws', false)
+        home('aws', 'cloud', '.aws', false, { notes: [{ code: 'through', detail: `${HOME}/.aws/config` }] })
     ];
     machine = new FakeMachine();
     machine.answer('environment.copies', () => ({ items }));
@@ -80,6 +81,9 @@ test('the settings list what is copied with what to know before turning it on', 
     expect(everything()).toContain('Everything that runs in the environment can read your private keys.');
     expect(everything()).toContain('they often reach production');
     expect(everything()).toContain('Git asks osxkeychain for its sign-in.');
+    expect(everything()).toContain(`Not copied: the path goes through ${HOME}/dotfiles, which an environment can change.`);
+    // Said while the item is off, since part of it goes inside all the same.
+    expect(everything()).toContain(`${HOME}/.aws/config is part of this and on your own list, so that is still copied.`);
     expect(everything()).not.toContain('from-a-newer-machine');
     expect(everything()).toContain('Not on this computer.');
 

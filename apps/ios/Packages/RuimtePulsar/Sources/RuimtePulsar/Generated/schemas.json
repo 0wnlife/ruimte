@@ -50914,6 +50914,10 @@
         "type": "string",
         "maxLength": 4000
       },
+      "notice": {
+        "type": "string",
+        "maxLength": 2000
+      },
       "clis": {
         "maxItems": 64,
         "type": "array",
@@ -51044,6 +51048,10 @@
       "detail": {
         "type": "string",
         "maxLength": 4000
+      },
+      "notice": {
+        "type": "string",
+        "maxLength": 2000
       },
       "clis": {
         "maxItems": 64,
@@ -51296,6 +51304,10 @@
         "type": "string",
         "maxLength": 4000
       },
+      "notice": {
+        "type": "string",
+        "maxLength": 2000
+      },
       "clis": {
         "maxItems": 64,
         "type": "array",
@@ -51505,6 +51517,10 @@
       "detail": {
         "type": "string",
         "maxLength": 4000
+      },
+      "notice": {
+        "type": "string",
+        "maxLength": 2000
       },
       "clis": {
         "maxItems": 64,
@@ -51877,6 +51893,10 @@
       "detail": {
         "type": "string",
         "maxLength": 4000
+      },
+      "notice": {
+        "type": "string",
+        "maxLength": 2000
       },
       "clis": {
         "maxItems": 64,
@@ -113867,6 +113887,10 @@
       "detail": {
         "type": "string",
         "maxLength": 4000
+      },
+      "notice": {
+        "type": "string",
+        "maxLength": 2000
       },
       "clis": {
         "maxItems": 64,

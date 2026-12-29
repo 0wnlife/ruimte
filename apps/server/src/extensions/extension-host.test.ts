@@ -319,6 +319,13 @@ describe('ExtensionHost', () => {
         expect(asked.args).toEqual([{ project: { id: 'p1' }, folder: '/work/app', shares: [], home }]);
         child.say({ type: 'result', id: asked.id });
         await starting;
+
+        const answering = box!.status({ projectId: 'p1', folder: '/work/app', shares: [] });
+
+        await until(() => child.told.filter((message) => message.type === 'environment').length === 2);
+        const { id } = child.told.findLast((message) => message.type === 'environment') as unknown as { id: number };
+        child.say({ type: 'result', id, result: { state: 'running', notice: 'Not copied: .ssh' } });
+        expect(await answering).toEqual({ state: 'running', notice: 'Not copied: .ssh' });
     });
 
     test('a mount says how it is there in a word this machine knows, and any other word says nothing', async () => {

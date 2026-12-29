@@ -156,6 +156,11 @@ export function EnvironmentDialog() {
                         onValueChange={(next) => setPicked({ token, value: next })}
                     />
                 )}
+                {status !== null && status.ready && status.notice !== undefined && value === bound && (
+                    <p role="status" className="mt-3 text-sm break-words whitespace-pre-line text-text-muted">
+                        {status.notice}
+                    </p>
+                )}
                 {owner !== null && status !== null && status.ready && value === bound && <EnvironmentClis owner={owner} status={status} />}
                 {owner !== null && copiesOffered && value !== ON_MACHINE && (
                     <Button

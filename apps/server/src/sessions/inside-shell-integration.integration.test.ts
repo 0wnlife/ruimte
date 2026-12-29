@@ -57,6 +57,7 @@ async function boundWith(shell: string): Promise<Environments> {
         folderOf: (projectId) => (projectId === 'b1' ? hostFolder : null),
         projectsHolding: () => [],
         hasProjectsInside: () => false,
+        shared: { sharesAccount: () => true, homeOf: () => Promise.resolve([]) },
         machineEnv: { PATH, HOME: insideHome, SHELL: shell },
         log: () => undefined
     });

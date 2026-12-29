@@ -1,7 +1,6 @@
 import { realpathSync } from 'node:fs';
 import type { Socket } from 'node:net';
 import { spawnChatProcess, type SpawnChatProcess } from '@adecore/agents/chat';
-import { isWithin } from '@adecore/utils/path';
 import { ANSWER_TIMEOUT_MS, type EnvironmentManageAction } from '@ruimte/contracts';
 import { bestEffort } from '../best-effort.ts';
 import { projectKey } from '../disk/place-key.ts';
@@ -9,7 +8,7 @@ import { errorText } from '../error-text.ts';
 import { AgentsInside } from './agents-inside.ts';
 import { EnvironmentBindings } from './bindings.ts';
 import type { Mount } from './boot.ts';
-import { shortDetail } from './bounded-output.ts';
+import { shortDetail, shortNotice } from './bounded-output.ts';
 import { ChatStarts } from './chat-starts.ts';
 import { InsideRunner } from './inside-runner.ts';
 import { InsideStarts, type InsideTerminal, type TerminalStart } from './inside-starts.ts';
@@ -23,7 +22,6 @@ import {
     type EnvironmentAgents,
     type EnvironmentProvider,
     type EnvironmentProviders,
-    type EnvironmentShare,
     type EnvironmentStatus,
     type EnvironmentTarget
 } from './provider.ts';
@@ -49,8 +47,8 @@ export interface EnvironmentsOptions {
     hasProjectsInside(): boolean;
     // The machine's own variables, which a launch's are compared to so only what it added goes inside.
     machineEnv: Readonly<Record<string, string | undefined>>;
-    // What a person has copied into every environment; absent shares every account and nothing of the home folder.
-    shared?: Pick<SharedSet, 'sharesAccount' | 'homeOf'>;
+    // What a person has copied into every environment.
+    shared: Pick<SharedSet, 'sharesAccount' | 'homeOf'>;
     log(message: string): void;
 }
 
@@ -96,7 +94,7 @@ export class Environments {
         const runner = new InsideRunner(spawn, options.machineEnv);
 
         this.bindings = new EnvironmentBindings(options.path);
-        this.agents = new AgentsInside(options.machineEnv);
+        this.agents = new AgentsInside(options.machineEnv, options.shared);
         this.starts = new InsideStarts(runner, this.agents, options.log);
         this.preparer = new EnvironmentPreparer(runner, this.agents, options.connect, options.log);
         this.places = new PlaceResolver(this.bindings, {
@@ -183,7 +181,7 @@ export class Environments {
 
     /* The environments that say they fit a project's folder, for a picker to offer first. */
     async detect(project: Omit<EnvironmentTarget, 'shares'>): Promise<string[]> {
-        const target = { ...project, shares: this.sharesOf(project.projectId) };
+        const target = { ...project, shares: this.agents.shares(project.projectId) };
         const fits = await Promise.all(
             (this.source?.environments() ?? []).map(async (provider) => ((await provider.detect(target).catch(() => false)) ? provider.id : null))
         );
@@ -233,9 +231,18 @@ export class Environments {
 
         try {
             const starts = action !== 'stop' && action !== 'remove';
-            const home = starts && provider.copiesHome ? await this.options.shared?.homeOf(projectId) : undefined;
 
-            await provider.control(home === undefined ? target : { ...target, home }, action);
+            if (starts && provider.copiesHome) {
+                const home = await this.options.shared.homeOf(projectId);
+
+                // The copies are for the environment and the folder the person started, which the wait may have changed.
+                if (this.bindingOf(projectId) !== provider.id || this.options.folderOf(projectId) !== target.folder) {
+                    throw new Error(`The project was moved or bound elsewhere, so ${provider.title} was left as it is`);
+                }
+                await provider.control({ ...target, home }, action);
+            } else {
+                await provider.control(target, action);
+            }
         } catch (e) {
             failure = failed(projectId, provider.id, e);
         }
@@ -400,18 +407,14 @@ export class Environments {
      * The real path is taken once, now, and kept beside the given one: the environment goes on with the folder it mounted,
      * while a process inside can point a link on the way there elsewhere.
      */
-    private showed({ projectId, shares }: EnvironmentTarget, environment: string, mounts: readonly Mount[]): void {
+    private showed({ projectId }: EnvironmentTarget, environment: string, mounts: readonly Mount[]): void {
         const writable = mounts.filter((mount) => mount.as === undefined).flatMap(({ host }) => [host, realOf(host)]);
 
         if (this.bindings.showed(projectId, writable)) {
             this.insideGrew();
         }
         // Of the one that was asked: its answer may land after the project was bound elsewhere.
-        this.bindings.showedAccounts(
-            projectId,
-            environment,
-            mounts.some((mount) => mount.as === 'copy' && shares.some((share) => isWithin(mount.host, share.host)))
-        );
+        this.bindings.showedAccounts(projectId, environment, this.agents.accountsCopied(mounts));
         // After the news: a write that fails ends the preparation, and what runs in a new folder has to stop all the same.
         this.bindings.save();
     }
@@ -481,7 +484,7 @@ export class Environments {
     }
 
     private async makeReady(projectId: string, generation: number, provider: EnvironmentProvider, target: EnvironmentTarget): Promise<EnvironmentStatus> {
-        const { state, detail } = await provider.status(target);
+        const { state, detail, notice } = await provider.status(target);
         const reported: EnvironmentStatus = {
             projectId,
             environment: provider.id,
@@ -523,6 +526,11 @@ export class Environments {
             this.prepared.set(projectId, prepared);
             this.ready.set(projectKey(projectId), true);
         }
+        const ready = this.prepared.get(projectId);
+
+        if (ready !== undefined) {
+            ready.notice = shortNotice(notice);
+        }
 
         return this.settle(generation, this.readyStatus(projectId));
     }
@@ -549,13 +557,7 @@ export class Environments {
     private targetOf(projectId: string): EnvironmentTarget | null {
         const folder = this.options.folderOf(projectId);
 
-        return folder === null ? null : { projectId, folder, shares: this.sharesOf(projectId) };
-    }
-
-    private sharesOf(projectId: string): EnvironmentShare[] {
-        const { shared } = this.options;
-
-        return this.agents.shares(shared === undefined ? undefined : (folder) => shared.sharesAccount(projectId, folder));
+        return folder === null ? null : { projectId, folder, shares: this.agents.shares(projectId) };
     }
 
     private generationOf(projectId: string): number {
@@ -580,7 +582,7 @@ export class Environments {
     }
 
     private readyStatus(projectId: string): EnvironmentStatus {
-        const placement = this.prepared.get(projectId)?.placement;
+        const { placement, notice = null } = this.prepared.get(projectId) ?? {};
         const install = this.installs.of(projectId);
         const status: EnvironmentStatus = { projectId, environment: this.bindingOf(projectId), state: 'running', ready: true };
 
@@ -593,6 +595,7 @@ export class Environments {
 
         return {
             ...status,
+            ...(notice === null ? {} : { notice }),
             clis: this.agents.clis().map((cli) => ({
                 kind: cli.kind,
                 title: cli.title,

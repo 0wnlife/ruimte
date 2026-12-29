@@ -421,7 +421,7 @@ export async function createTestServer<Api>(options: PublicTesting.TestServerOpt
 
             return {
                 detect: async (target) => (await call('detect', target)) === true,
-                status: async (target) => (await call('status', target)) as { state: string; detail?: string },
+                status: async (target) => (await call('status', target)) as { state: string; detail?: string; notice?: string },
                 start: async (target) => {
                     await call('start', target);
                 },
