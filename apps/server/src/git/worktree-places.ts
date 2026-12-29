@@ -3,6 +3,7 @@ import { isHidden, orAbsent, orUnseen } from '../disk/fs-error.ts';
 import { hostFs } from '../disk/host-fs.ts';
 import { readInsideOnly } from '../disk/inside-path.ts';
 import type { PlaceKey } from '../disk/place-key.ts';
+import { mapLimited } from '../map-limited.ts';
 import { currentGit, gitNative, gitPaths, gitReaches } from './executor.ts';
 import type { Listed } from './refs.ts';
 import { readRepoText } from './repo-files.ts';
@@ -36,13 +37,18 @@ export interface Repository {
     sharesEnvironment(left: string, right: string): boolean;
 }
 
-// Past any folder a person makes; each name costs two looks at the disk.
-const MAX_NAMES = 64;
+// Names at the end of a path that are tried on this machine; each costs two looks at the disk.
+const MAX_NAMES = 24;
+// A process inside writes what git lists, so how many of them this machine is searched for is decided here.
+const MAX_SOUGHT = 100;
+const MAX_AT_ONCE = 8;
 // What a `.git` file of a worktree holds is one path.
 const MAX_POINTER = 16 * 1024;
 
 const THERE: Standing = { kind: 'there' };
 const MISSING: Standing = { kind: 'missing' };
+// Never missing, or a limit would have git forget a worktree that is there.
+const NOT_SOUGHT: Standing = { kind: 'hidden', where: 'in a place Ruimte did not look, since git lists too many worktrees it does not find' };
 
 /* Whether something stands at a path, or `hidden` when that cannot be seen from where git runs. */
 export async function standingOf(path: string): Promise<Standing['kind']> {
@@ -59,16 +65,27 @@ export async function standingOf(path: string): Promise<Standing['kind']> {
 
 /* Every worktree git lists with where it stands. Only one git does not find costs more than a look at its folder. */
 export async function locateWorktrees(repository: Repository, entries: readonly Listed[]): Promise<LocatedWorktree[]> {
-    const seen = await Promise.all(entries.map(async (entry) => (entry.prunable ? 'missing' : await standingOf(entry.path))));
+    const seen = await mapLimited(entries, MAX_AT_ONCE, async (entry) => (entry.prunable ? 'missing' : await standingOf(entry.path)));
     const recorded = recordedPaths(repository, entries, (entry) => seen[entries.indexOf(entry)] === 'there');
 
-    return await Promise.all(
-        entries.map(async (entry, index): Promise<LocatedWorktree> => {
-            const kind = seen[index] ?? 'missing';
+    const absent = entries.filter((_, index) => seen[index] !== 'there');
+    // Those the register has first: the rest may be made up.
+    const sought = new Set([...absent.filter((entry) => recorded.has(entry)), ...absent.filter((entry) => !recorded.has(entry))].slice(0, MAX_SOUGHT));
+
+    return await mapLimited(
+        entries.map((entry, index) => ({ entry, kind: seen[index] ?? 'missing' })),
+        MAX_AT_ONCE,
+        async ({ entry, kind }): Promise<LocatedWorktree> => {
             const key = recorded.get(entry) ?? null;
 
-            return { ...(kind === 'there' ? { ...entry, standing: THERE } : await locate(repository, entry, kind, key)), key };
-        })
+            if (kind === 'there') {
+                return { ...entry, standing: THERE, key };
+            }
+
+            return sought.has(entry)
+                ? { ...(await locate(repository, entry, kind, key)), key }
+                : { ...entry, path: key ?? entry.path, standing: NOT_SOUGHT, key };
+        }
     );
 }
 
@@ -104,7 +121,9 @@ async function locate(
     if (recorded !== null && recorded !== entry.path && readInsideOnly(recorded) === null && (await pointerOf(recorded)) !== null) {
         return { ...entry, path: recorded, standing: onMachine(recorded) };
     }
-    for (const path of machinePaths(main, inside)) {
+    const { paths, isWhole } = machinePaths(main, inside);
+
+    for (const path of paths) {
         if (await isWorktreeOf(main, path, entry)) {
             return { ...entry, path, standing: onMachine(path) };
         }
@@ -121,7 +140,7 @@ async function locate(
     return {
         ...entry,
         path: recorded ?? entry.path,
-        standing: seen === 'missing' ? MISSING : { kind: 'hidden', where: 'in a folder that is not shared with the environment' }
+        standing: seen === 'missing' ? (isWhole ? MISSING : NOT_SOUGHT) : { kind: 'hidden', where: 'in a folder that is not shared with the environment' }
     };
 }
 
@@ -184,19 +203,21 @@ function lastName(path: string): string {
 
 /*
  * Where on this machine a worktree may stand that git wrote down by a path of elsewhere: at that path, or as far below or
- * beside the main checkout as it is there, where an environment shows the folder under another name.
+ * beside the main checkout as it is there, where an environment shows the folder under another name. Not `isWhole` when the
+ * path has more names than are tried.
  */
-function machinePaths(main: string, inside: string): string[] {
+function machinePaths(main: string, inside: string): { paths: string[]; isWhole: boolean } {
     const own = isAbsolute(inside) ? [inside] : [];
 
     if (readInsideOnly(main) !== null) {
-        return own;
+        return { paths: own, isWhole: true };
     }
 
-    const names = inside.split(/[\\/]/).filter(Boolean).slice(-MAX_NAMES);
+    const all = inside.split(/[\\/]/).filter(Boolean);
+    const names = all.slice(-MAX_NAMES);
     const below = names.flatMap((_, index) => [join(main, ...names.slice(index)), join(dirname(main), ...names.slice(index))]);
 
-    return [...new Set([...own, ...below])];
+    return { paths: [...new Set([...own, ...below])], isWhole: names.length === all.length };
 }
 
 /* What the `.git` file of a worktree on this machine names as its git folder; null when none stands there. */

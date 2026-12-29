@@ -4,11 +4,13 @@ import { join } from 'node:path';
 import { insideOnlyFrom } from '../disk/inside-path.ts';
 import { projectKey } from '../disk/place-key.ts';
 import { afterAll, beforeAll, beforeEach, test } from '../testing/machine-test.ts';
+import type { Listed } from './refs.ts';
 import * as runner from './run.ts';
 import { forgetBase } from './status.ts';
 import { gitIn, initRepo, NO_WORKTREE_AGENTS, repoSnapshots, type RepoSnapshots } from './test-repo.ts';
 import type { WorktreeAgents } from './worktree-merge.ts';
-import type { RememberedElsewhere } from './worktree-places.ts';
+import { locateWorktrees, type LocatedWorktree, type RememberedElsewhere } from './worktree-places.ts';
+import type { WorktreeRecord } from './worktree-register.ts';
 import { WorktreeSets } from './worktree-sets.ts';
 import { Worktrees } from './worktrees.ts';
 
@@ -170,4 +172,34 @@ test('a worktree made in the environment in a folder of the machine is hidden wh
     // Another worktree in that place is none of git's entry.
     await writeFile(join(path, '.git'), 'gitdir: /workspaces/repo/.git/worktrees/other\n');
     expect(await worktrees.list(repo)).toMatchObject([{ path: '/workspaces/repo/.worktrees/side', missing: true }]);
+});
+
+test('git may list any number it does not find: only so many are looked for, those of the register first, and the rest are hidden', async () => {
+    const asked: string[] = [];
+    const entry = (path: string): Listed => ({ path, printed: path, branch: null, head: null, locked: false, prunable: true });
+    const made = Array.from({ length: 2000 }, (_, index) => entry(`/made/up/${index}`));
+    const deep = entry(`/${Array.from({ length: 40 }, (_, index) => `d${index}`).join('/')}`);
+    const own = entry('/workspaces/repo.worktrees/own');
+    const located = async (entries: Listed[]): Promise<LocatedWorktree[]> =>
+        await locateWorktrees(
+            {
+                main: repo,
+                records: new Map([[own.path, { branch: 'own', repo, madeAt: 1 } as unknown as WorktreeRecord]]),
+                remembered: async (_repository, inside) => {
+                    asked.push(inside);
+
+                    return null;
+                },
+                sharesEnvironment: () => false
+            },
+            entries
+        );
+    const all = await located([...made, own]);
+
+    expect(new Set(asked).size).toBe(100);
+    expect(all.at(-1)?.standing).toEqual({ kind: 'missing' });
+    expect(all.filter(({ standing }) => standing.kind === 'missing')).toHaveLength(100);
+    expect(all.filter(({ standing }) => standing.kind === 'hidden')).toHaveLength(1901);
+    // Not every place it may stand was tried.
+    expect((await located([deep]))[0]?.standing.kind).toBe('hidden');
 });
