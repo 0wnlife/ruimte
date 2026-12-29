@@ -438,6 +438,7 @@
     },
     "mainCanvas": {
         "heading": "Hoofdcanvassen",
+        "unnamed": "Hoofdcanvas",
         "failed": "Dit hoofdcanvas tonen is mislukt",
         "close": "Terug naar het raster",
         "moreActions": "Meer acties",

@@ -1,6 +1,6 @@
 import { ContextMenu } from '@adecore/ui';
 import clsx from 'clsx';
-import { useRef, type PointerEvent as ReactPointerEvent } from 'react';
+import { useEffect, useRef, type PointerEvent as ReactPointerEvent } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { StoreApi } from 'zustand';
 import { snapToGrid, type Point } from '@/canvas-model/math';
@@ -17,7 +17,8 @@ interface FrameDrag {
     pointerId: number;
     from: Point;
     at: Point;
-    moved: boolean;
+    /* Where the frame was dragged to last, or null while it did not move. */
+    to: Point | null;
 }
 
 /*
@@ -35,6 +36,18 @@ export function CanvasFrame({ viewId, name, at, focused, plane }: { viewId: stri
     const dragRef = useRef<FrameDrag | null>(null);
     useZoomVariable(frameRef, canvasStore);
 
+    // A canvas that leaves in the middle of a drag must not stand at that place when it comes back.
+    useEffect(
+        () => () => {
+            const to = dragRef.current?.to ?? null;
+
+            if (to !== null) {
+                plane.getState().release(viewId, to);
+            }
+        },
+        [plane, viewId]
+    );
+
     const onPointerDown = (event: ReactPointerEvent<HTMLElement>): void => {
         // The canvas around it reads a press as one on its empty ground.
         event.stopPropagation();
@@ -44,7 +57,7 @@ export function CanvasFrame({ viewId, name, at, focused, plane }: { viewId: stri
         }
 
         event.currentTarget.setPointerCapture(event.pointerId);
-        dragRef.current = { pointerId: event.pointerId, from: { x: event.clientX, y: event.clientY }, at, moved: false };
+        dragRef.current = { pointerId: event.pointerId, from: { x: event.clientX, y: event.clientY }, at, to: null };
     };
 
     const onPointerMove = (event: ReactPointerEvent<HTMLElement>): void => {
@@ -57,29 +70,28 @@ export function CanvasFrame({ viewId, name, at, focused, plane }: { viewId: stri
         const { zoom } = plane.getState().camera;
         const next = { x: snapToGrid(drag.at.x + (event.clientX - drag.from.x) / zoom), y: snapToGrid(drag.at.y + (event.clientY - drag.from.y) / zoom) };
 
-        if (drag.moved || next.x !== drag.at.x || next.y !== drag.at.y) {
-            drag.moved = true;
+        if (drag.to !== null || next.x !== drag.at.x || next.y !== drag.at.y) {
+            drag.to = next;
             plane.getState().hold(viewId, next);
         }
     };
 
     const end = (save: boolean): void => {
-        const drag = dragRef.current;
-        const held = plane.getState().held[viewId];
+        const to = dragRef.current?.to ?? null;
         dragRef.current = null;
 
-        if (drag === null || !drag.moved || held === undefined) {
+        if (to === null) {
             return;
         }
 
         if (!save) {
-            plane.getState().release(viewId);
+            plane.getState().release(viewId, to);
 
             return;
         }
 
         // Held until the machine answered, or the frame would jump back for that moment. A refusal puts it back.
-        void placeCanvas(viewId, held).finally(() => plane.getState().release(viewId));
+        void placeCanvas(viewId, to).finally(() => plane.getState().release(viewId, to));
     };
 
     return (

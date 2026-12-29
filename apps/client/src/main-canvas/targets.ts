@@ -9,6 +9,15 @@ export interface CombineTargets {
     mainCanvases: MainCanvas[];
 }
 
+/* Whether a main canvas takes canvases of this project. The window draws the canvases of one project, so the others on it have to be of that project too. */
+export function takesCanvasesOf(mainCanvas: Pick<MainCanvas, 'members'>, projectId: string): boolean {
+    return mainCanvas.members.every((member) => member.projectId === projectId);
+}
+
+export function canJoin(mainCanvas: Pick<MainCanvas, 'members'>, projectId: string, viewId: string): boolean {
+    return takesCanvasesOf(mainCanvas, projectId) && !mainCanvas.members.some((member) => isMember(member, projectId, viewId));
+}
+
 export function combineTargetsOf(viewId: string, projectId: string | null, views: readonly ProjectView[], mainCanvases: readonly MainCanvas[]): CombineTargets {
     if (projectId === null || isElsewhere(viewId)) {
         return { canvases: [], mainCanvases: [] };
@@ -20,6 +29,6 @@ export function combineTargetsOf(viewId: string, projectId: string | null, views
                 (view) => isShownCanvasView(view) && view.id !== viewId && !isElsewhere(view.id) && mainCanvasHolding(mainCanvases, projectId, view.id) === null
             )
             .map((view) => ({ id: view.id, name: nameOf(view) })),
-        mainCanvases: mainCanvases.filter((mainCanvas) => !mainCanvas.members.some((member) => isMember(member, projectId, viewId)))
+        mainCanvases: mainCanvases.filter((mainCanvas) => canJoin(mainCanvas, projectId, viewId))
     };
 }

@@ -438,6 +438,7 @@
     },
     "mainCanvas": {
         "heading": "Main canvases",
+        "unnamed": "Main canvas",
         "failed": "Could not show this main canvas",
         "close": "Back to the grid",
         "moreActions": "More actions",

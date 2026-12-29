@@ -1,5 +1,6 @@
-import { planeOf } from '@/main-canvas/camera';
+import { keepPlanes, planeOf } from '@/main-canvas/camera';
 import { viewIdsHere } from '@/main-canvas/members';
+import { keepSaves } from '@/main-canvas/saves';
 import { showMainCanvas, shownMainCanvas } from '@/main-canvas/shown';
 import { useDocument } from '@/state/document';
 import { endpointKey } from '@/state/keys';
@@ -9,6 +10,16 @@ import { subscribeViewHomes } from '@/state/view-homes';
 import { auxWindowId } from '@/state/window-target';
 
 const REMEMBER_MS = 400;
+
+/* A main canvas that ended leaves no camera behind and a machine that is gone no history. The one on screen stays until the grid took its place. */
+function letGo(): void {
+    const { byEndpoint } = useMainCanvases.getState();
+    const { plane } = useDocument.getState();
+    const ids = Object.values(byEndpoint).flatMap((mainCanvases) => mainCanvases.map(({ id }) => id));
+
+    keepPlanes(new Set(plane === null ? ids : [...ids, plane.id]));
+    keepSaves(new Set(Object.keys(byEndpoint)));
+}
 
 /*
  * Holds the main canvas on screen against the list of the machine: a canvas that joined, left or went to another window
@@ -100,7 +111,10 @@ export function startMainCanvas(): () => void {
     follow();
 
     const offs = [
-        useMainCanvases.subscribe(follow),
+        useMainCanvases.subscribe(() => {
+            follow();
+            letGo();
+        }),
         useProject.subscribe((state, before) => {
             if (state.current?.projectId !== before.current?.projectId || state.currentEndpointId !== before.currentEndpointId) {
                 follow();

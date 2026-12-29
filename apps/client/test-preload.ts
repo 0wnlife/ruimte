@@ -9,6 +9,8 @@ import { UI_NAMESPACE, UI_RESOURCES } from '@adecore/ui';
 import i18next from 'i18next';
 import { connectPlatform } from './src/desktop/bridge';
 import { connectFormat } from './src/format/source';
+import { keepPlanes } from './src/main-canvas/camera';
+import { keepSaves } from './src/main-canvas/saves';
 import { defaultCanvases, focusedCanvas } from './src/state/canvas';
 import './src/extensions/built-in';
 import { defaultDiagrams } from './src/state/diagram';
@@ -86,5 +88,7 @@ afterEach(() => {
         editors.focus(null);
         editors.keep([]);
     }
+    keepPlanes(new Set());
+    keepSaves(new Set());
     sharedStores.forEach((store, index) => store.setState(firstStates[index]!, true));
 });

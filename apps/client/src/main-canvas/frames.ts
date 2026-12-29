@@ -24,6 +24,15 @@ export function shifted(frame: Rect, by: Point): Rect {
     return { ...frame, x: frame.x + by.x, y: frame.y + by.y };
 }
 
+/* The place that puts the middle of the frame on the point. */
+export function centeredOn(frame: Rect, point: Point): Point {
+    return { x: point.x - frame.x - frame.w / 2, y: point.y - frame.y - frame.h / 2 };
+}
+
+export function contains(outer: Rect, inner: Rect): boolean {
+    return inner.x >= outer.x && inner.y >= outer.y && inner.x + inner.w <= outer.x + outer.w && inner.y + inner.h <= outer.y + outer.h;
+}
+
 /* To the next line of the grid, away from the frame a canvas is put beside. */
 function up(value: number): number {
     return Math.ceil(value / GRID) * GRID;

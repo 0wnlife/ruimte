@@ -14,7 +14,7 @@ const STANDING: MainCanvas = {
 
 function takenApart(): MainCanvasHistory {
     const history = new MainCanvasHistory();
-    history.add(stepOf([STANDING], takeApart([STANDING], STANDING.id)!));
+    history.add({ changes: stepOf([STANDING], takeApart([STANDING], STANDING.id)!), projectId: 'shop', shown: null });
 
     return history;
 }

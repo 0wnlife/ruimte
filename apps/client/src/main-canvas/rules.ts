@@ -6,6 +6,7 @@ import {
     type MainCanvasContent,
     type MainCanvasMember
 } from '@ruimte/contracts';
+import i18next from 'i18next';
 import type { Point } from '@/canvas-model/math';
 import { isMember, mainCanvasHolding } from '@/state/main-canvases';
 import { same } from '@/state/same';
@@ -157,7 +158,10 @@ export function undoing(mainCanvases: MainCanvases, step: MainCanvasStep): MainC
 /* What the canvases of a main canvas are called: the canvas, and the project attached to it. */
 export type NameOfCanvas = (canvas: CanvasRef) => { project: string; canvas: string } | null;
 
-/* The name a person gave, else the attached projects in order of joining, or the canvases when they all have the same one. */
+/*
+ * The name a person gave, else the attached projects in order of joining, or the canvases when they all have the same one.
+ * Canvases whose project is gone have no name, and a main canvas of only those says what it is.
+ */
 export function nameOfMainCanvas(mainCanvas: Pick<MainCanvas, 'name' | 'members'>, nameOf: NameOfCanvas): string {
     if (mainCanvas.name !== undefined) {
         return mainCanvas.name;
@@ -166,5 +170,5 @@ export function nameOfMainCanvas(mainCanvas: Pick<MainCanvas, 'name' | 'members'
     const names = mainCanvas.members.flatMap((member) => nameOf(member) ?? []);
     const oneProject = new Set(mainCanvas.members.map((member) => member.projectId)).size === 1;
 
-    return [...new Set(names.map(({ project, canvas }) => (oneProject ? canvas : project)))].join(' + ');
+    return [...new Set(names.map(({ project, canvas }) => (oneProject ? canvas : project)))].join(' + ') || i18next.t('canvas:mainCanvas.unnamed');
 }

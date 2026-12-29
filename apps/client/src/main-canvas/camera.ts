@@ -11,7 +11,8 @@ export interface PlaneState extends CameraSlice {
     /* Where a canvas stands while a person drags its frame, until the machine answers the new place. */
     held: Readonly<Record<string, Point>>;
     hold(viewId: string, at: Point): void;
-    release(viewId: string): void;
+    /* Lets go of the place `at`, unless another drag holds the canvas somewhere else by now. */
+    release(viewId: string, at: Point): void;
 }
 
 /*
@@ -34,9 +35,12 @@ function createPlane(id: string): StoreApi<PlaneState> {
         hold(viewId, at) {
             set({ held: { ...get().held, [viewId]: at } });
         },
-        release(viewId) {
-            const { [viewId]: _released, ...held } = get().held;
-            set({ held });
+        release(viewId, at) {
+            const { [viewId]: standing, ...held } = get().held;
+
+            if (standing === at) {
+                set({ held });
+            }
         }
     }));
 }
@@ -57,8 +61,13 @@ export function hasPlane(id: string): boolean {
     return planes.has(id);
 }
 
-export function forgetPlanes(): void {
-    planes.clear();
+/* Lets go of the camera of every other main canvas. */
+export function keepPlanes(ids: ReadonlySet<string>): void {
+    for (const id of [...planes.keys()]) {
+        if (!ids.has(id)) {
+            planes.delete(id);
+        }
+    }
 }
 
 /* The main canvas the zoom and undo commands act on: the one on screen while no canvas on it has the focus. */

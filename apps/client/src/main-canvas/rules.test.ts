@@ -130,4 +130,8 @@ describe('the name of a main canvas', () => {
     test('is the canvases when they all have the same project attached', () => {
         expect(nameOfMainCanvas({ members: [A, B, member('gone')] }, nameOf)).toBe('A + B');
     });
+
+    test('says what it is when none of its canvases has a name left', () => {
+        expect(nameOfMainCanvas({ members: [member('gone'), member('gone', 'api')] }, nameOf)).toBe('Main canvas');
+    });
 });

@@ -1,0 +1,126 @@
+import type { MainCanvas, MainCanvasChange } from '@ruimte/contracts';
+import i18next from 'i18next';
+import { MainCanvasHistory, type HistoryMove, type MadeStep } from '@/main-canvas/history';
+import { stepOf } from '@/main-canvas/rules';
+import { mainCanvasesOf, saveMainCanvases, useMainCanvases } from '@/state/main-canvases';
+import { toastFailure, useToasts } from '@/state/toasts';
+import { TransportError, type Transport } from '@/transport-api/transport';
+
+/* What the machine answers to a save it will never take. After any other failure the same step may still work. */
+const REFUSED_FOR_GOOD: ReadonlySet<string> = new Set(['canvas-not-found', 'canvas-taken', 'rev-conflict']);
+
+function refusedForGood(error: unknown): boolean {
+    return error instanceof TransportError && REFUSED_FOR_GOOD.has(error.code);
+}
+
+/*
+ * The saves of one machine's main canvases and the way back through them. One save at a time, each worked out on what the
+ * one before it left, so two quick moves never meet as a conflict; a machine that does not answer holds up no other.
+ */
+export class MainCanvasSaves {
+    readonly endpointId: string;
+    readonly transport: Transport;
+    private readonly history = new MainCanvasHistory();
+    private saving: Promise<unknown> = Promise.resolve();
+
+    constructor(endpointId: string, transport: Transport) {
+        this.endpointId = endpointId;
+        this.transport = transport;
+    }
+
+    list(): readonly MainCanvas[] {
+        return mainCanvasesOf(useMainCanvases.getState(), this.endpointId);
+    }
+
+    /*
+     * Saves what `work` makes of the list, as one step to undo. `from` is where the person stood. Null when there was
+     * nothing to save or it failed, which is said here.
+     */
+    save(work: (mainCanvases: readonly MainCanvas[]) => MainCanvasChange[] | null, from: Omit<MadeStep, 'changes'>): Promise<MadeStep | null> {
+        return this.inTurn(async () => {
+            const mainCanvases = this.list();
+            const changes = work(mainCanvases);
+
+            if (changes === null) {
+                return null;
+            }
+
+            try {
+                await saveMainCanvases(this.endpointId, this.transport, changes);
+            } catch (e) {
+                toastFailure(i18next.t('canvas:mainCanvas.saveFailed'), e);
+
+                return null;
+            }
+
+            const step = { ...from, changes: stepOf(mainCanvases, changes) };
+            this.history.add(step);
+
+            return step;
+        });
+    }
+
+    /* Takes back or repeats a step, the newest one unless a toast names its own. Null when nothing was, which is said here too. */
+    move(way: HistoryMove, only?: MadeStep): Promise<MadeStep | null> {
+        return this.inTurn(async () => {
+            const taken = this.history.take(way, this.list(), only);
+            const failed = i18next.t(way === 'undo' ? 'canvas:mainCanvas.undoFailed' : 'canvas:mainCanvas.redoFailed');
+
+            if (taken.kind === 'overtaken') {
+                useToasts.getState().show({ kind: 'error', title: failed, description: i18next.t('canvas:mainCanvas.overtaken') });
+            }
+
+            if (taken.kind !== 'changes') {
+                return null;
+            }
+
+            try {
+                await saveMainCanvases(this.endpointId, this.transport, taken.changes);
+            } catch (e) {
+                if (refusedForGood(e)) {
+                    this.history.drop(taken.step);
+                }
+
+                toastFailure(failed, e);
+
+                return null;
+            }
+
+            this.history.moved(way, taken.step);
+
+            return taken.step;
+        });
+    }
+
+    private inTurn<Result>(run: () => Promise<Result>): Promise<Result> {
+        const next = this.saving.then(run, run);
+        this.saving = next.catch(() => null);
+
+        return next;
+    }
+}
+
+const machines = new Map<string, MainCanvasSaves>();
+
+export function savesOf(endpointId: string, transport: Transport): MainCanvasSaves {
+    const known = machines.get(endpointId);
+
+    // A machine that was taken off the list and added again has another link, and its old steps are of no use on it.
+    if (known !== undefined && known.transport === transport) {
+        return known;
+    }
+
+    const saves = new MainCanvasSaves(endpointId, transport);
+    machines.set(endpointId, saves);
+
+    return saves;
+}
+
+/* Lets go of the steps of every other machine. */
+export function keepSaves(endpointIds: ReadonlySet<string>): void {
+    for (const endpointId of [...machines.keys()]) {
+        if (!endpointIds.has(endpointId)) {
+            machines.delete(endpointId);
+        }
+    }
+}
