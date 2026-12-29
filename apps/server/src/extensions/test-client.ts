@@ -1119,6 +1119,46 @@ export function clientApi(host: TestHost) {
                     await host.scripted<void>('chats.send', [chatId, text]);
                 })
         },
+        environments: {
+            useStatus(): PublicClient.EnvironmentView | null {
+                host.hookPermission('environments.useStatus');
+
+                return host.project === null ? null : (host.answers['environments.status'] ?? null);
+            },
+            bind: (environment: string | null) =>
+                host.settle('environments.bind', [environment], async () => {
+                    if (environment !== null && typeof environment !== 'string') {
+                        throw new TypeError('environments.bind: the id of an environment, or null');
+                    }
+
+                    host.projectId();
+
+                    if (environment !== null && (environment === '' || environment.includes('/'))) {
+                        throw new TestRefusal('not-found', `${host.name} defines no environment ${environment}`);
+                    }
+
+                    host.ownEnvironment(true);
+                    await host.scripted<void>('environments.bind', [environment]);
+                }),
+            control: (action: 'start' | 'stop' | 'restart' | 'rebuild' | 'remove') =>
+                host.settle('environments.control', [action], async () => {
+                    if (!['start', 'stop', 'restart', 'rebuild', 'remove'].includes(action)) {
+                        throw new TypeError(`environments.control: ${String(action)} is none of start, stop, restart, rebuild and remove`);
+                    }
+
+                    host.ownEnvironment(false);
+                    await host.scripted<void>('environments.control', [action]);
+                }),
+            install: (kind: string) =>
+                host.settle('environments.install', [kind], async () => {
+                    if (typeof kind !== 'string' || kind === '') {
+                        throw new TypeError('environments.install: the kind of an agent CLI, such as claude');
+                    }
+
+                    host.ownEnvironment(false);
+                    await host.scripted<void>('environments.install', [kind]);
+                })
+        },
         views: {
             open(view: { id: string }): void {
                 host.openView(view.id);

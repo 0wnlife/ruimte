@@ -80,7 +80,7 @@ export type EnvironmentState = 'stopped' | 'starting' | 'running' | 'stopping' |
  * `network` is `host`, `node` or `bun` for its way back to the machine. It checks for them once the environment
  * runs, and shows the environment as failed with what is missing.
  *
- * A throw from `start`, `stop` or `restart` shows as `failed`, with its message. `start` may take minutes.
+ * A throw from `start`, `stop`, `restart`, `rebuild` or `remove` shows as `failed`, with its message. `start` and `rebuild` may take minutes.
  */
 export function defineEnvironment(environment: {
     id: string;
@@ -104,6 +104,16 @@ export function defineEnvironment(environment: {
     stop(target: EnvironmentTarget): Promise<void>;
     /** Stop, then start, when absent. */
     restart?(target: EnvironmentTarget): Promise<void>;
+    /**
+     * Recreates it from its configuration, discarding what is inside, such as a container built again from its image or
+     * `devcontainer.json`, and leaves it running. Without it Ruimte offers no rebuild. May take minutes, as `start` may.
+     */
+    rebuild?(target: EnvironmentTarget): Promise<void>;
+    /**
+     * Deletes what `start` created, such as the container and what is inside it, and leaves it stopped; its configuration
+     * stays, so the next `start` creates it again. Without it Ruimte offers no removal. Ruimte asks the person first.
+     */
+    remove?(target: EnvironmentTarget): Promise<void>;
     /**
      * The command that runs a program inside, which Ruimte puts in front of `sh -c ...`, such as
      * `['docker', 'exec', '-i', '-t', 'my-container']`. With `tty` the program gets a terminal; without it stdin and stdout are pipes.

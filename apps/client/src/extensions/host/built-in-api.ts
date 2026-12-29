@@ -96,6 +96,7 @@ export const routines = object('routines');
 export const artifacts = object('artifacts');
 export const browser = object('browser');
 export const devices = object('devices');
+export const environments = object('environments');
 export const terminals = object('terminals');
 export const database = object('database');
 export const chats = object('chats');

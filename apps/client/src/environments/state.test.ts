@@ -1,13 +1,13 @@
 import { afterEach, describe, expect, test } from 'bun:test';
 import type { EnvironmentStatus } from '@ruimte/contracts';
-import { environmentStatusOf, offeredActions, orderedEnvironments, useEnvironments } from './state';
+import { environmentStatusOf, offeredActions, orderedEnvironments, providedActions, useEnvironments } from './state';
 
 function status(patch: Partial<EnvironmentStatus> = {}): EnvironmentStatus {
     return { projectId: 'p1', environment: 'docker/container', state: 'stopped', ready: false, ...patch };
 }
 
 afterEach(() => {
-    useEnvironments.setState({ statuses: {} });
+    useEnvironments.setState({ statuses: {}, listed: {} });
 });
 
 describe('offeredActions', () => {
@@ -23,6 +23,15 @@ describe('offeredActions', () => {
         expect([...offeredActions(status({ state: 'stopping' }))]).toEqual([]);
         expect([...offeredActions(status({ state: 'failed' }))]).toEqual(['start', 'restart']);
         expect([...offeredActions(status({ state: 'unknown' }))]).toEqual(['start', 'stop', 'restart']);
+    });
+
+    test('offers a rebuild or removal only where the provider has one, and never while it starts or stops', () => {
+        const provided = new Set(['rebuild', 'remove'] as const);
+        expect([...offeredActions(status({ state: 'running' }), provided)]).toEqual(['stop', 'restart', 'rebuild', 'remove']);
+        expect([...offeredActions(status({ state: 'stopped' }), new Set(['remove'] as const))]).toEqual(['start', 'remove']);
+        expect([...offeredActions(status({ state: 'starting' }), provided)]).toEqual(['stop']);
+        expect([...offeredActions(status({ state: 'stopping' }), provided)]).toEqual([]);
+        expect([...offeredActions(status({ environment: null }), provided)]).toEqual([]);
     });
 });
 
@@ -42,5 +51,14 @@ describe('useEnvironments', () => {
         useEnvironments.getState().forget('m1');
         expect(environmentStatusOf('m1', 'p1')).toBeNull();
         expect(environmentStatusOf('m2', 'p1')?.state).toBe('running');
+    });
+
+    test('reads what a listed environment provides, and nothing for one the machine did not list', () => {
+        useEnvironments.getState().setListed('m1', [{ id: 'docker/container', title: 'Docker', description: '', actions: ['remove'] }]);
+        expect([...providedActions('m1', 'docker/container')]).toEqual(['remove']);
+        expect([...providedActions('m1', 'other/box')]).toEqual([]);
+        expect([...providedActions('m2', 'docker/container')]).toEqual([]);
+        useEnvironments.getState().forget('m1');
+        expect([...providedActions('m1', 'docker/container')]).toEqual([]);
     });
 });

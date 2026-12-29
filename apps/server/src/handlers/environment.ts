@@ -56,6 +56,20 @@ export function environmentArea({ environments, folderOf, holdersOf }: Environme
                 { owner: true }
             );
             dispatcher.register('environment.control', controlOf, { owner: true });
+            // Only the owner, as a control: a rebuild or a removal discards what is inside.
+            dispatcher.register('environment.manage', controlOf, { owner: true });
+            // Only the owner: it runs an installer from the network inside, as the user programs run as there.
+            dispatcher.register(
+                'environment.install',
+                ({ projectId, kind }) => {
+                    try {
+                        return environments.install(targetOf(projectId).projectId, kind);
+                    } catch (e) {
+                        throw e instanceof CodedError ? e : new CodedError('environment-not-ready', errorText(e));
+                    }
+                },
+                { owner: true }
+            );
         },
         stop: [{ phase: 'halt', label: 'Ending the relays into environments', run: () => environments.dispose() }]
     };
@@ -69,6 +83,9 @@ export function environmentArea({ environments, folderOf, holdersOf }: Environme
         // Answered here, since the request answers before the control runs and could not take a refusal back.
         if (!environments.serves(projectId)) {
             throw new CodedError('environment-not-running', 'The extension of this environment is not running');
+        }
+        if ((action === 'rebuild' || action === 'remove') && !environments.offers(projectId, action)) {
+            throw new CodedError('environment-action-unsupported', `This environment cannot ${action === 'rebuild' ? 'be rebuilt' : 'be removed'} from Ruimte`);
         }
         if (environments.isControlling(projectId)) {
             throw new CodedError('environment-busy', 'The environment is already starting or stopping');

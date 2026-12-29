@@ -6215,6 +6215,10 @@ var EXTENSION_CLIENT_PERMISSIONS = {
   useUsageLimits: "usage.read",
   Chat: "agents.start",
   FileDocument: "files.read",
+  "environments.useStatus": "environments.provide",
+  "environments.bind": "environments.provide",
+  "environments.control": "environments.provide",
+  "environments.install": "environments.provide",
   ...Object.fromEntries(Object.entries(EXTENSION_ACTIONS).map(([action, permission]) => [extensionActionCall(action), permission]))
 };
 function extensionCallPermission(call) {
@@ -6729,6 +6733,16 @@ async function runEnvironmentMethod(environment, method, args) {
       return await environment.start(target);
     case "stop":
       return await environment.stop(target);
+    case "rebuild":
+      if (environment.rebuild === undefined) {
+        throw new MissingHandler(`${environment.id} has no rebuild`);
+      }
+      return await environment.rebuild(target);
+    case "remove":
+      if (environment.remove === undefined) {
+        throw new MissingHandler(`${environment.id} has no remove`);
+      }
+      return await environment.remove(target);
     case "restart":
       if (environment.restart !== undefined) {
         return await environment.restart(target);
@@ -6830,7 +6844,8 @@ function createServerApi(options) {
         title: environment.title,
         description: environment.description ?? "",
         network: typeof environment.network === "function" ? "ask" : environment.network ?? "isolated",
-        joinsArguments: environment.joinsArguments === true
+        joinsArguments: environment.joinsArguments === true,
+        actions: [...environment.rebuild === undefined ? [] : ["rebuild"], ...environment.remove === undefined ? [] : ["remove"]]
       });
     },
     schedule(task) {
@@ -7319,6 +7334,12 @@ async function createTestServer(options = {}) {
         restart: async (target) => {
           await call("restart", target);
         },
+        rebuild: async (target) => {
+          await call("rebuild", target);
+        },
+        remove: async (target) => {
+          await call("remove", target);
+        },
         exec: async (target, options) => await call("exec", target, options),
         mounts: async (target) => await call("mounts", target),
         network: async (target) => await call("network", target)
@@ -7585,6 +7606,19 @@ class TestHost {
       return fallback();
     }
     throw new TestRefusal("unavailable", `Nothing answers ${path} in this test. Give it under answers`);
+  }
+  ownEnvironment(unbound) {
+    this.projectId();
+    const environment = this.answers["environments.status"]?.environment ?? null;
+    if (environment === null) {
+      if (!unbound) {
+        throw new TestRefusal("refused", "The project in front runs on the machine, in no environment of this extension");
+      }
+      return;
+    }
+    if (!environment.startsWith(`${this.id}/`)) {
+      throw new TestRefusal("refused", `The project in front runs in ${environment}, an environment of another extension`);
+    }
   }
   projectId() {
     if (this.project === null) {
@@ -8785,6 +8819,37 @@ function clientApi(host) {
         await host.scripted("chats.send", [chatId, text]);
       })
     },
+    environments: {
+      useStatus() {
+        host.hookPermission("environments.useStatus");
+        return host.project === null ? null : host.answers["environments.status"] ?? null;
+      },
+      bind: (environment) => host.settle("environments.bind", [environment], async () => {
+        if (environment !== null && typeof environment !== "string") {
+          throw new TypeError("environments.bind: the id of an environment, or null");
+        }
+        host.projectId();
+        if (environment !== null && (environment === "" || environment.includes("/"))) {
+          throw new TestRefusal("not-found", `${host.name} defines no environment ${environment}`);
+        }
+        host.ownEnvironment(true);
+        await host.scripted("environments.bind", [environment]);
+      }),
+      control: (action) => host.settle("environments.control", [action], async () => {
+        if (!["start", "stop", "restart", "rebuild", "remove"].includes(action)) {
+          throw new TypeError(`environments.control: ${String(action)} is none of start, stop, restart, rebuild and remove`);
+        }
+        host.ownEnvironment(false);
+        await host.scripted("environments.control", [action]);
+      }),
+      install: (kind) => host.settle("environments.install", [kind], async () => {
+        if (typeof kind !== "string" || kind === "") {
+          throw new TypeError("environments.install: the kind of an agent CLI, such as claude");
+        }
+        host.ownEnvironment(false);
+        await host.scripted("environments.install", [kind]);
+      })
+    },
     views: {
       open(view) {
         host.openView(view.id);
@@ -9188,7 +9253,11 @@ var ANSWERS = Object.keys({
   "database.query": true,
   "context.read": true,
   "machine.run": true,
-  "usage.limits": true
+  "usage.limits": true,
+  "environments.status": true,
+  "environments.bind": true,
+  "environments.control": true,
+  "environments.install": true
 });
 function assertKnownOptions(options) {
   const unknown = Object.keys(options).filter((key) => !OPTIONS.includes(key));

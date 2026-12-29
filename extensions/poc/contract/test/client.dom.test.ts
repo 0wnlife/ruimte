@@ -99,6 +99,11 @@ clientContract(async (permissions, seed = {}) => {
         ...(seed.providers === undefined ? {} : { providers: seed.providers }),
         answers: {
             ...(seed.server === undefined ? {} : { server: seed.server }),
+            // The machine binds and drives an environment as it is asked; the refusals are the host's own.
+            'environments.status': seed.environment ?? null,
+            'environments.bind': () => undefined,
+            'environments.control': () => undefined,
+            'environments.install': () => undefined,
             ...(seed.dialogs === undefined ? {} : { saveFile: seed.dialogs.save, pickFile: seed.dialogs.pick }),
             ...(seed.printer === undefined && seed.htmlDocument === undefined ? {} : { render: printerOf(seed.printer, seed.htmlDocument) }),
             ...(seed.printer === undefined ? {} : { print: dialogOf(seed.printer) }),

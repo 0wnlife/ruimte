@@ -73,11 +73,12 @@ function provider(state: { value: EnvironmentState }, overrides: Partial<Environ
         title: 'Docker',
         description: '',
         joinsArguments: false,
+        actions: [],
         network: () => Promise.resolve('isolated'),
         detect: () => Promise.resolve(false),
         status: () => Promise.resolve({ state: state.value }),
         control: (_target, action) => {
-            state.value = action === 'stop' ? 'stopped' : 'running';
+            state.value = action === 'stop' || action === 'remove' ? 'stopped' : 'running';
 
             return Promise.resolve();
         },
@@ -92,7 +93,9 @@ function scriptOf(argv: string[]): string {
     return argv[argv.indexOf('-c') + 1] ?? '';
 }
 
-function insideAnswers(missing = '', inside: { path?: string; found?: string; network?: string } = {}): (argv: string[]) => Answer {
+function insideAnswers(missing = '', inside: { path?: string; found?: string; afterInstall?: string; network?: string } = {}): (argv: string[]) => Answer {
+    let installed = false;
+
     return (argv) => {
         // The whole line, so a prefix that joins its arguments into one, as ssh does, answers the same.
         const script = argv.join(' ');
@@ -102,6 +105,13 @@ function insideAnswers(missing = '', inside: { path?: string; found?: string; ne
         }
         if (script.includes('missing=')) {
             return { stdout: `/home/dev\n${missing}\n${inside.path ?? ''}\n${inside.found ?? ''}\n${inside.network ?? ''}` };
+        }
+        if (script.includes('eval "$2"')) {
+            installed = true;
+            return { stdout: '' };
+        }
+        if (script.includes('login_path=${1:-$PATH}')) {
+            return { stdout: installed ? (inside.afterInstall ?? '') : (inside.found ?? '') };
         }
         if (script.includes('ruimte-env.XXXXXX')) {
             return { stdout: '/tmp/ruimte-env.abc' };
@@ -386,6 +396,56 @@ describe('a bound project', () => {
         expect(announced).not.toContain('failed');
     });
 
+    test('rebuilds and removes only through a provider that lists the action, as a control that moves the generation', async () => {
+        const asked: string[] = [];
+        const control: EnvironmentProvider['control'] = (_target, action) => {
+            asked.push(action);
+            state.value = action === 'remove' ? 'stopped' : 'running';
+
+            return Promise.resolve();
+        };
+        withProviders(provider(state, { control }));
+        await environments.bind('p1', 'docker/container');
+
+        await expect(environments.control('p1', 'rebuild')).rejects.toThrow('Docker cannot rebuild itself');
+        expect(environments.offers('p1', 'remove')).toBe(false);
+        expect(environments.list()[0]?.actions).toEqual([]);
+
+        withProviders(provider(state, { control, actions: ['rebuild', 'remove'] }));
+        expect(environments.offers('p1', 'remove')).toBe(true);
+        expect(environments.list()[0]?.actions).toEqual(['rebuild', 'remove']);
+        const changes: string[] = [];
+        environments.onChange((status) => changes.push(status.state));
+
+        expect(await environments.control('p1', 'remove')).toMatchObject({ state: 'stopped', ready: false });
+        expect(changes[0]).toBe('stopping');
+        expect(environments.placeNow(folder).kind).toBe('blocked');
+        expect(await environments.control('p1', 'rebuild')).toMatchObject({ state: 'running', ready: true });
+        expect(changes).toContain('starting');
+        expect(asked).toEqual(['remove', 'rebuild']);
+    });
+
+    test('never turns ready from a refresh that began before a rebuild', async () => {
+        const rebuilt = Promise.withResolvers<void>();
+        const status = Promise.withResolvers<{ state: EnvironmentState }>();
+        let calls = 0;
+        withProviders(
+            provider(state, {
+                actions: ['rebuild'],
+                status: () => (++calls === 1 ? status.promise : Promise.resolve({ state: state.value })),
+                control: () => rebuilt.promise
+            })
+        );
+        const binding = environments.bind('p1', 'docker/container');
+        const rebuilding = environments.control('p1', 'rebuild');
+
+        status.resolve({ state: 'running' });
+        expect(await binding).toMatchObject({ ready: false });
+        expect(environments.placeNow(folder).kind).toBe('blocked');
+        rebuilt.resolve();
+        expect(await rebuilding).toMatchObject({ ready: true });
+    });
+
     test('refuses a second start or stop while one is under way', async () => {
         const started = Promise.withResolvers<void>();
         withProviders(provider(state, { control: () => started.promise }));
@@ -540,9 +600,10 @@ function agents(accountFolders: string[] = []): EnvironmentAgents {
                 kind: 'claude',
                 title: 'Claude Code',
                 executable: 'claude',
+                install: 'curl -fsSL https://claude.ai/install.sh | bash',
                 home: { env: 'CLAUDE_CONFIG_DIR', folder: accountFolders[0] ?? null, loginEnv: ['ANTHROPIC_API_KEY'] }
             },
-            { kind: 'grok', title: 'Grok', executable: 'grok', home: null }
+            { kind: 'grok', title: 'Grok', executable: 'grok', install: null, home: null }
         ],
         accountFolders: () => accountFolders.map((folder) => ({ kind: 'claude', folder }))
     };
@@ -553,15 +614,21 @@ function decodedEnv(chat: Spawned): string {
 }
 
 describe('the agent CLIs inside', () => {
-    test('a chat whose CLI is not inside does not start, and says so', async () => {
+    test('a chat whose CLI is not inside does not start, and says how to install it', async () => {
         environments.useAgents(agents());
         await environments.bind('p1', 'docker/container');
         const decorated = environments.decorate(chatLaunch(folder));
 
         expect(() => decorated.spawn!({ command: ['/usr/local/bin/claude'], cwd: folder, env: {}, onExit: () => undefined })).toThrow(
-            'Claude Code is not installed in Docker. Install it there to use it in this project.'
+            'Claude Code is not installed in Docker. Install it from Run, Environment.'
         );
-        expect(await environments.status('p1')).toMatchObject({ ready: true });
+        expect(await environments.status('p1')).toMatchObject({
+            ready: true,
+            clis: [
+                { kind: 'claude', installed: false, installable: true },
+                { kind: 'grok', installed: false, installable: false }
+            ]
+        });
     });
 
     test('a terminal agent whose CLI is not inside does not start either', async () => {
@@ -628,6 +695,48 @@ describe('the agent CLIs inside', () => {
         } finally {
             await rm(account, { recursive: true, force: true });
         }
+    });
+
+    test('installs a CLI with its own install line and is ready with it once it is on the PATH', async () => {
+        environments.dispose();
+        setUp(insideAnswers('', { path: '/usr/bin', found: '', afterInstall: ' claude' }));
+        environments.useAgents(agents());
+        await environments.bind('p1', 'docker/container');
+        const changes: EnvironmentStatus[] = [];
+        environments.onChange((status) => changes.push(status));
+
+        expect(environments.install('p1', 'claude')).toMatchObject({ ready: true, install: { kind: 'claude', state: 'installing' } });
+        expect(() => environments.install('p1', 'claude')).toThrow('already being installed');
+        await settled();
+
+        const install = fake.spawned.find((spawn) => spawn.options.command.join(' ').includes('eval "$2"'))!;
+        expect(install.options.command.slice(-2)).toEqual(['/usr/bin', 'curl -fsSL https://claude.ai/install.sh | bash']);
+        expect(changes.at(-1)).toMatchObject({
+            ready: true,
+            clis: [
+                { kind: 'claude', installed: true },
+                { kind: 'grok', installed: false }
+            ]
+        });
+        expect(changes.at(-1)!.install).toBeUndefined();
+        expect(() => environments.decorate(chatLaunch(folder)).spawn!({ command: ['claude'], cwd: folder, env: {}, onExit: () => undefined })).not.toThrow();
+    });
+
+    test('says why an install failed, and keeps the CLI missing', async () => {
+        environments.dispose();
+        setUp((argv) => (argv.join(' ').includes('eval "$2"') ? { stdout: '', code: 1 } : insideAnswers('', { path: '/usr/bin' })(argv)));
+        environments.useAgents(agents());
+        await environments.bind('p1', 'docker/container');
+        const changes: EnvironmentStatus[] = [];
+        environments.onChange((status) => changes.push(status));
+
+        environments.install('p1', 'claude');
+        await settled();
+
+        expect(changes.at(-1)).toMatchObject({ install: { kind: 'claude', state: 'failed' }, clis: [{ kind: 'claude', installed: false }, expect.anything()] });
+        expect(() => environments.install('p1', 'grok')).toThrow('no way to install Grok');
+        expect(() => environments.install('p1', 'grok')).toThrow('gives no install line that runs on Linux');
+        expect(() => environments.install('p1', 'nobody')).toThrow('Ruimte drives no CLI nobody');
     });
 });
 

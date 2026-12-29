@@ -1008,6 +1008,8 @@
             "environmentStart": "Omgeving: starten",
             "environmentStop": "Omgeving: stoppen",
             "environmentRestart": "Omgeving: herstarten",
+            "environmentRebuild": "Omgeving: opnieuw bouwen",
+            "environmentRemove": "Omgeving: verwijderen…",
             "captureRecord": "Screenshot of opname van Ruimte maken",
             "captureScreenshot": "Screenshot van Ruimte maken",
             "captureStop": "Opname stoppen"
@@ -1417,6 +1419,8 @@
         "environmentStart": "Omgeving starten",
         "environmentStop": "Omgeving stoppen",
         "environmentRestart": "Omgeving herstarten",
+        "environmentRebuild": "Omgeving opnieuw bouwen",
+        "environmentRemove": "Omgeving verwijderen…",
         "captureRecord": "Screenshot of opname…",
         "captureScreenshot": "Screenshot maken…",
         "captureStop": "Opname stoppen"
@@ -1633,8 +1637,22 @@
         "controlFailed": {
             "start": "De omgeving kon niet starten",
             "stop": "De omgeving kon niet stoppen",
-            "restart": "De omgeving kon niet herstarten"
-        }
+            "restart": "De omgeving kon niet herstarten",
+            "rebuild": "De omgeving kon niet opnieuw gebouwd worden",
+            "remove": "De omgeving kon niet verwijderd worden"
+        },
+        "remove": {
+            "title": "{{environment}} verwijderen?",
+            "description": "De container en alles erin verdwijnen, zoals geïnstalleerde tools en bestanden buiten de projectmap. De projectmap en de configuratie van de omgeving blijven, dus een start maakt hem opnieuw.",
+            "confirm": "Verwijderen",
+            "failed": "De omgeving kon niet verwijderd worden."
+        },
+        "clis": "Agent-CLI's binnen",
+        "installed": "Geïnstalleerd",
+        "install": "Installeren",
+        "installing": "Installeren…",
+        "installInImage": "Niet geïnstalleerd. Voeg hem toe aan de image.",
+        "installFailed": "{{cli}} kon niet geïnstalleerd worden"
     },
     "capture": {
         "rail": {

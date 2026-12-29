@@ -29,7 +29,9 @@ const UNCOUNTED_ROWS = [
     'environment-choose',
     'environment-start',
     'environment-stop',
-    'environment-restart'
+    'environment-restart',
+    'environment-rebuild',
+    'environment-remove'
 ];
 
 describe('commandUsageName', () => {

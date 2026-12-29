@@ -139,6 +139,8 @@ export const PALETTE_ORDER: readonly PaletteOrderEntry[] = [
     'environment-start',
     'environment-stop',
     'environment-restart',
+    'environment-rebuild',
+    'environment-remove',
     'capture-record',
     'capture-screenshot',
     'capture-stop',

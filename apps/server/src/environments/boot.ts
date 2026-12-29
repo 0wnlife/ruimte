@@ -157,6 +157,17 @@ export const PREPARE_SCRIPT = [
     'exit 0'
 ].join('\n');
 
+/* Which of the CLIs, `sh -c FIND_CLIS_SCRIPT ruimte <login PATH> [cli executable...]`, that PATH finds now, as one line. */
+export const FIND_CLIS_SCRIPT = [
+    'login_path=${1:-$PATH}; shift',
+    "found=''",
+    'for cli in "$@"; do (PATH=$login_path; command -v "$cli") >/dev/null 2>&1 && found="$found $cli"; done',
+    'printf "%s" "$found"'
+].join('\n');
+
+/* A CLI's install line, run by `sh -c INSTALL_SCRIPT ruimte <login PATH> <line>` with the PATH a person's shell inside has. */
+export const INSTALL_SCRIPT = 'PATH=${1:-$PATH}; export PATH; eval "$2"';
+
 /* What `PREPARE_SCRIPT` printed, line by line; a line it did not print reads as empty, and an empty network as none. */
 export function preparedOf(printed: string): { home: string; missing: string[]; path: string; found: string[]; network: string | null } {
     const [home = '', missing = '', path = '', found = '', network = ''] = printed.split('\n');

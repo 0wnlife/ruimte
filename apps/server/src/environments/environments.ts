@@ -15,8 +15,10 @@ import {
     bootArgs,
     type CliHome,
     exportScript,
+    FIND_CLIS_SCRIPT,
     forwardedEnv,
     INSIDE_TEMP,
+    INSTALL_SCRIPT,
     hostPath,
     integrationArgs,
     insideArg,
@@ -40,7 +42,9 @@ import { Relay, type RelayLease, relayGuestArgs, SharedRelays } from './relay.ts
 type ChatProcess = ReturnType<SpawnChatProcess>;
 
 export type EnvironmentState = 'stopped' | 'starting' | 'running' | 'stopping' | 'failed' | 'unknown';
-export type EnvironmentAction = 'start' | 'stop' | 'restart';
+export type EnvironmentAction = 'start' | 'stop' | 'restart' | EnvironmentManageAction;
+// What only some providers can do, each listed on the provider: recreate it from its configuration, or delete what start created.
+export type EnvironmentManageAction = 'rebuild' | 'remove';
 export type InsideSignal = 'INT' | 'HUP' | 'TERM' | 'KILL';
 
 /* A host folder the machine asks an environment to show inside, at a POSIX path the machine chose (`shareInside`). */
@@ -64,6 +68,8 @@ export interface EnvironmentCli {
     title: string;
     // The name its launches start it by, looked for on the PATH inside.
     executable: string;
+    // The provider's own install line for Linux; null for a CLI it gives none for.
+    install: string | null;
     home: CliHome | null;
 }
 
@@ -72,6 +78,21 @@ export interface EnvironmentAgents {
     clis(): readonly EnvironmentCli[];
     // Every account's config folder on this machine, the default accounts' included, with the kind of CLI it is for.
     accountFolders(): readonly { kind: string; folder: string }[];
+}
+
+/* A CLI as an environment's status shows it. */
+export interface EnvironmentCliStatus {
+    kind: string;
+    title: string;
+    installed: boolean;
+    installable: boolean;
+}
+
+/* An install of a CLI inside, under way or how it ended. */
+export interface EnvironmentInstall {
+    kind: string;
+    state: 'installing' | 'failed';
+    detail?: string;
 }
 
 /*
@@ -86,6 +107,8 @@ export interface EnvironmentProvider {
     readonly description: string;
     // The exec prefix hands the rest to a shell as one string (`ssh host`), so the command inside goes quoted into one argument.
     readonly joinsArguments: boolean;
+    // What it can do beyond start, stop and restart; `control` is only asked for one of these when it is listed.
+    readonly actions: readonly EnvironmentManageAction[];
     // `host`: its loopback is the machine's (a container on the host network), so nothing is relayed.
     network(target: EnvironmentTarget): Promise<'isolated' | 'host'>;
     detect(target: EnvironmentTarget): Promise<boolean>;
@@ -108,6 +131,9 @@ export interface EnvironmentStatus {
     // Whether processes started now run inside: running, with its relay and hooks in place.
     ready: boolean;
     detail?: string;
+    // Which CLIs a ready environment has inside.
+    clis?: EnvironmentCliStatus[];
+    install?: EnvironmentInstall;
 }
 
 /* What a process started inside needs, settled once the environment is ready. */
@@ -148,6 +174,8 @@ type Bindings = z.infer<typeof BindingsSchema>;
 
 // One short program inside; an exec that hangs, or an ssh that asks for a password, must not hold a start forever.
 const RUN_TIMEOUT_MS = 15_000;
+// A CLI's installer downloads it first, so it gets far longer; it reports how it ended as `environment.changed`.
+const INSTALL_TIMEOUT_MS = 10 * 60_000;
 // Status, prepare and relay together end within the wait of the request that asked, so the person reads the machine's reason.
 const READY_DEADLINE_MS = ANSWER_TIMEOUT_MS - 5_000;
 // A terminal's create waits for its environment and then writes its variables inside, both within the create's own wait.
@@ -170,6 +198,7 @@ export interface EnvironmentsOptions {
 }
 
 interface Prepared {
+    // Replaced, not changed, when an install finds a CLI it did not have, so a process placed before keeps what it was given.
     placement: Placement;
     // Its hold on the relay of its network inside, which other placements in that network share.
     relay: RelayLease | null;
@@ -200,6 +229,7 @@ export class Environments {
     private readonly listeners = new Set<(status: EnvironmentStatus) => void>();
     // Why a bound project is not ready, for the reason a refused start gives.
     private readonly failures = new Map<string, string>();
+    private readonly installs = new Map<string, EnvironmentInstall>();
     private readonly spawn: SpawnChatProcess;
     private readonly relays = new SharedRelays();
     // Where each placement holds a shell integration's files, by the script that wrote them; a write that failed is tried again.
@@ -247,8 +277,8 @@ export class Environments {
         };
     }
 
-    list(): { id: string; title: string; description: string }[] {
-        return (this.source?.environments() ?? []).map(({ id, title, description }) => ({ id, title, description }));
+    list(): { id: string; title: string; description: string; actions: EnvironmentManageAction[] }[] {
+        return (this.source?.environments() ?? []).map(({ id, title, description, actions }) => ({ id, title, description, actions: [...actions] }));
     }
 
     /* The environments that say they fit a project's folder, for a picker to offer first. */
@@ -288,6 +318,9 @@ export class Environments {
         if (provider === null || target === null) {
             throw new Error('This project runs on the machine, with no environment to start or stop');
         }
+        if ((action === 'rebuild' || action === 'remove') && !provider.actions.includes(action)) {
+            throw new Error(`${provider.title} cannot ${action} itself`);
+        }
         if (this.controlling.has(projectId)) {
             throw new Error(`${provider.title} is already starting or stopping`);
         }
@@ -308,6 +341,79 @@ export class Environments {
         }
 
         return await this.refresh(projectId);
+    }
+
+    /*
+     * Installs a CLI in the project's ready environment with its provider's own install line, as the user programs run as
+     * there. It answers at once; how it ended comes as `environment.changed`, with the CLIs found inside afterwards.
+     */
+    install(projectId: string, kind: string): EnvironmentStatus {
+        const cli = this.cliOf(kind);
+        const prepared = this.prepared.get(projectId);
+
+        if (cli === null) {
+            throw new Error(`Ruimte drives no CLI ${kind}, so it has nothing to install inside an environment`);
+        }
+        if (cli.install === null) {
+            throw new Error(
+                `Ruimte has no way to install ${cli.title} inside an environment: its provider gives no install line that runs on Linux, and ${cli.executable} on this machine is not from an npm package. Install it there by hand.`
+            );
+        }
+        if (prepared === undefined) {
+            throw new Error('The environment is not ready; start it first');
+        }
+        if (this.installs.get(projectId)?.state === 'installing') {
+            throw new Error(`${this.cliOf(this.installs.get(projectId)!.kind)?.title ?? 'A CLI'} is already being installed`);
+        }
+
+        const generation = this.generationOf(projectId);
+
+        this.installs.set(projectId, { kind, state: 'installing' });
+        const status = this.readyStatus(projectId);
+        this.announce(status);
+        void this.installNow(projectId, generation, prepared, cli, cli.install);
+
+        return status;
+    }
+
+    private async installNow(projectId: string, generation: number, prepared: Prepared, cli: EnvironmentCli, line: string): Promise<void> {
+        const { placement } = prepared;
+        let failed: string | null = null;
+
+        try {
+            await this.run(placement, ['sh', '-c', INSTALL_SCRIPT, 'ruimte', placement.path, line], undefined, INSTALL_TIMEOUT_MS);
+        } catch (e) {
+            failed = errorText(e);
+        }
+
+        let found: ReadonlySet<string> = placement.clis;
+
+        try {
+            const executables = [...new Set(this.clis().map((each) => each.executable))];
+
+            found = new Set(
+                (await this.run(placement, ['sh', '-c', FIND_CLIS_SCRIPT, 'ruimte', placement.path, ...executables])).trim().split(/\s+/).filter(Boolean)
+            );
+        } catch (e) {
+            failed ??= errorText(e);
+        }
+        if (failed === null && !found.has(cli.executable)) {
+            failed = `The installer ended, but ${cli.executable} is not on the PATH inside ${placement.title}`;
+        }
+        // A bind, start or stop came between: what it installed is found again when the environment is next made ready.
+        if (generation !== this.generationOf(projectId) || this.prepared.get(projectId) !== prepared) {
+            this.installs.delete(projectId);
+
+            return;
+        }
+
+        prepared.placement = { ...placement, clis: found };
+        if (failed === null) {
+            this.installs.delete(projectId);
+        } else {
+            this.installs.set(projectId, { kind: cli.kind, state: 'failed', detail: failed });
+        }
+        this.announce(this.readyStatus(projectId));
     }
 
     /* Asks the provider and, when it runs, makes it ready: one at a time per project and generation, every caller sharing it. */
@@ -338,6 +444,11 @@ export class Environments {
     /* Whether a running extension defines the project's environment, which a start or stop needs. */
     serves(projectId: string): boolean {
         return this.boundProvider(projectId) !== null;
+    }
+
+    /* Whether the provider of the project's environment can do this beyond start and stop. */
+    offers(projectId: string, action: EnvironmentManageAction): boolean {
+        return this.boundProvider(projectId)?.actions.includes(action) ?? false;
     }
 
     isControlling(projectId: string): boolean {
@@ -803,15 +914,15 @@ export class Environments {
         return bestEffort(`Trying to ${what} inside ${placement.title}`, this.run(placement, argv));
     }
 
-    /* One short program inside, with its stdout whole; killed past `RUN_TIMEOUT_MS`, and its error carries what it said. */
-    private run(placement: Placement, argv: readonly string[], input?: string): Promise<string> {
+    /* One short program inside, with its stdout whole; killed past `timeoutMs`, and its error carries what it said. */
+    private run(placement: Placement, argv: readonly string[], input?: string, timeoutMs = RUN_TIMEOUT_MS): Promise<string> {
         return new Promise((done, failed) => {
             let child: ChatProcess;
             let collected: Promise<[string, string]> = Promise.resolve(['', '']);
             const timer = setTimeout(() => {
                 child.kill('SIGKILL');
                 failed(new Error(`${argv[0]} inside ${placement.title} did not end in time`));
-            }, RUN_TIMEOUT_MS);
+            }, timeoutMs);
 
             try {
                 child = this.spawn({
@@ -936,7 +1047,9 @@ export class Environments {
             return null;
         }
 
-        return `${cli.title} is not installed in ${placement.title}. Install it there to use it in this project.`;
+        return cli.install === null
+            ? `${cli.title} is not installed in ${placement.title}. Install it there to use it in this project.`
+            : `${cli.title} is not installed in ${placement.title}. Install it from Run, Environment.`;
     }
 
     /* The variables of a process inside: what the launch added, and the sign-in of its account. */
@@ -953,11 +1066,13 @@ export class Environments {
     /* What a bind or a control does first: whatever was ready or under way about the project is no longer true. */
     private invalidate(projectId: string): void {
         this.generations.set(projectId, this.generationOf(projectId) + 1);
+        this.installs.delete(projectId);
         this.drop(projectId);
     }
 
     private readyStatus(projectId: string): EnvironmentStatus {
         const placement = this.prepared.get(projectId)?.placement;
+        const install = this.installs.get(projectId);
         const status: EnvironmentStatus = { projectId, environment: this.bindingOf(projectId), state: 'running', ready: true };
 
         if (placement === undefined) {
@@ -967,7 +1082,16 @@ export class Environments {
             status.detail = `${placement.title} does not show this machine's account folders, so the CLIs inside use their own sign-in. Recreate it to share them.`;
         }
 
-        return status;
+        return {
+            ...status,
+            clis: this.clis().map((cli) => ({
+                kind: cli.kind,
+                title: cli.title,
+                installed: placement.clis.has(cli.executable),
+                installable: cli.install !== null
+            })),
+            ...(install === undefined ? {} : { install })
+        };
     }
 
     private controllingStatus(projectId: string, environment: string, action: EnvironmentAction): EnvironmentStatus {
@@ -1064,9 +1188,9 @@ async function sharedMounts(folder: string, mounts: readonly Mount[]): Promise<M
     return inside === null ? null : [...mounts, { host: folder, inside }];
 }
 
-/* What an environment is while a control runs: going away for a stop, coming up for the rest. */
+/* What an environment is while a control runs: going away for a stop or a remove, coming up for the rest. */
 export function controlState(action: EnvironmentAction): 'starting' | 'stopping' {
-    return action === 'stop' ? 'stopping' : 'starting';
+    return action === 'stop' || action === 'remove' ? 'stopping' : 'starting';
 }
 
 function withDeadline<Value>(work: Promise<Value>, ms: number, reason: string): Promise<Value> {

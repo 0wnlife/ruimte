@@ -50787,6 +50787,61 @@
       "detail": {
         "type": "string",
         "maxLength": 4000
+      },
+      "clis": {
+        "maxItems": 64,
+        "type": "array",
+        "items": {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64
+            },
+            "title": {
+              "type": "string",
+              "maxLength": 256
+            },
+            "installed": {
+              "type": "boolean"
+            },
+            "installable": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "kind",
+            "title",
+            "installed",
+            "installable"
+          ]
+        }
+      },
+      "install": {
+        "type": "object",
+        "properties": {
+          "kind": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "installing",
+              "failed"
+            ]
+          },
+          "detail": {
+            "type": "string",
+            "maxLength": 4000
+          }
+        },
+        "required": [
+          "kind",
+          "state"
+        ]
       }
     },
     "required": [
@@ -50857,6 +50912,183 @@
       "detail": {
         "type": "string",
         "maxLength": 4000
+      },
+      "clis": {
+        "maxItems": 64,
+        "type": "array",
+        "items": {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64
+            },
+            "title": {
+              "type": "string",
+              "maxLength": 256
+            },
+            "installed": {
+              "type": "boolean"
+            },
+            "installable": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "kind",
+            "title",
+            "installed",
+            "installable"
+          ]
+        }
+      },
+      "install": {
+        "type": "object",
+        "properties": {
+          "kind": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "installing",
+              "failed"
+            ]
+          },
+          "detail": {
+            "type": "string",
+            "maxLength": 4000
+          }
+        },
+        "required": [
+          "kind",
+          "state"
+        ]
+      }
+    },
+    "required": [
+      "projectId",
+      "environment",
+      "state",
+      "ready"
+    ]
+  },
+  "request.environment.install.payload": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+      "projectId": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 256
+      },
+      "kind": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 64
+      }
+    },
+    "required": [
+      "projectId",
+      "kind"
+    ]
+  },
+  "request.environment.install.result": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+      "projectId": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 256
+      },
+      "environment": {
+        "anyOf": [
+          {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "state": {
+        "type": "string",
+        "enum": [
+          "stopped",
+          "starting",
+          "running",
+          "stopping",
+          "failed",
+          "unknown"
+        ]
+      },
+      "ready": {
+        "type": "boolean"
+      },
+      "detail": {
+        "type": "string",
+        "maxLength": 4000
+      },
+      "clis": {
+        "maxItems": 64,
+        "type": "array",
+        "items": {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64
+            },
+            "title": {
+              "type": "string",
+              "maxLength": 256
+            },
+            "installed": {
+              "type": "boolean"
+            },
+            "installable": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "kind",
+            "title",
+            "installed",
+            "installable"
+          ]
+        }
+      },
+      "install": {
+        "type": "object",
+        "properties": {
+          "kind": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "installing",
+              "failed"
+            ]
+          },
+          "detail": {
+            "type": "string",
+            "maxLength": 4000
+          }
+        },
+        "required": [
+          "kind",
+          "state"
+        ]
       }
     },
     "required": [
@@ -50902,6 +51134,17 @@
             "description": {
               "type": "string",
               "maxLength": 2000
+            },
+            "actions": {
+              "maxItems": 8,
+              "type": "array",
+              "items": {
+                "type": "string",
+                "enum": [
+                  "rebuild",
+                  "remove"
+                ]
+              }
             }
           },
           "required": [
@@ -50924,6 +51167,130 @@
     "required": [
       "environments",
       "fitting"
+    ]
+  },
+  "request.environment.manage.payload": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+      "projectId": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 256
+      },
+      "action": {
+        "type": "string",
+        "enum": [
+          "rebuild",
+          "remove"
+        ]
+      }
+    },
+    "required": [
+      "projectId",
+      "action"
+    ]
+  },
+  "request.environment.manage.result": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+      "projectId": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 256
+      },
+      "environment": {
+        "anyOf": [
+          {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "state": {
+        "type": "string",
+        "enum": [
+          "stopped",
+          "starting",
+          "running",
+          "stopping",
+          "failed",
+          "unknown"
+        ]
+      },
+      "ready": {
+        "type": "boolean"
+      },
+      "detail": {
+        "type": "string",
+        "maxLength": 4000
+      },
+      "clis": {
+        "maxItems": 64,
+        "type": "array",
+        "items": {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64
+            },
+            "title": {
+              "type": "string",
+              "maxLength": 256
+            },
+            "installed": {
+              "type": "boolean"
+            },
+            "installable": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "kind",
+            "title",
+            "installed",
+            "installable"
+          ]
+        }
+      },
+      "install": {
+        "type": "object",
+        "properties": {
+          "kind": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "installing",
+              "failed"
+            ]
+          },
+          "detail": {
+            "type": "string",
+            "maxLength": 4000
+          }
+        },
+        "required": [
+          "kind",
+          "state"
+        ]
+      }
+    },
+    "required": [
+      "projectId",
+      "environment",
+      "state",
+      "ready"
     ]
   },
   "request.environment.status.payload": {
@@ -50978,6 +51345,61 @@
       "detail": {
         "type": "string",
         "maxLength": 4000
+      },
+      "clis": {
+        "maxItems": 64,
+        "type": "array",
+        "items": {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64
+            },
+            "title": {
+              "type": "string",
+              "maxLength": 256
+            },
+            "installed": {
+              "type": "boolean"
+            },
+            "installable": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "kind",
+            "title",
+            "installed",
+            "installable"
+          ]
+        }
+      },
+      "install": {
+        "type": "object",
+        "properties": {
+          "kind": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "installing",
+              "failed"
+            ]
+          },
+          "detail": {
+            "type": "string",
+            "maxLength": 4000
+          }
+        },
+        "required": [
+          "kind",
+          "state"
+        ]
       }
     },
     "required": [
@@ -112902,6 +113324,61 @@
       "detail": {
         "type": "string",
         "maxLength": 4000
+      },
+      "clis": {
+        "maxItems": 64,
+        "type": "array",
+        "items": {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64
+            },
+            "title": {
+              "type": "string",
+              "maxLength": 256
+            },
+            "installed": {
+              "type": "boolean"
+            },
+            "installable": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "kind",
+            "title",
+            "installed",
+            "installable"
+          ]
+        }
+      },
+      "install": {
+        "type": "object",
+        "properties": {
+          "kind": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "installing",
+              "failed"
+            ]
+          },
+          "detail": {
+            "type": "string",
+            "maxLength": 4000
+          }
+        },
+        "required": [
+          "kind",
+          "state"
+        ]
       }
     },
     "required": [

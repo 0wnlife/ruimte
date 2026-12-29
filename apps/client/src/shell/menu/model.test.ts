@@ -76,6 +76,7 @@ function context(patch: Partial<MenuContext> = {}): MenuContext {
         environments: false,
         environmentActions: new Set(),
         environmentBound: false,
+        environmentManages: new Set(),
         capture: { screenshot: false, video: false, recording: false },
         releaseNotes: true,
         safeModeRestart: false,
@@ -549,6 +550,18 @@ describe('the menus', () => {
         expect(offered(spec, 'environment-start').enabled).toBe(false);
         expect(offered(spec, 'environment-stop').enabled).toBe(true);
         expect(offered(spec, 'environment-restart').enabled).toBe(true);
+        expect(ids({ environments: true, environmentBound: true })).not.toContain('environment-remove');
+        const managed = menuModel(
+            context({
+                environments: true,
+                environmentBound: true,
+                environmentManages: new Set(['rebuild', 'remove'] as const),
+                environmentActions: new Set(['stop', 'remove'] as const)
+            })
+        );
+        expect(find(managed, 'environment-remove')).toMatchObject({ label: 'Remove Environment…' });
+        expect(offered(managed, 'environment-rebuild').enabled).toBe(false);
+        expect(offered(managed, 'environment-remove').enabled).toBe(true);
     });
 
     test('Run offers the tasks that may prepare a new worktree, with the one that does checked', () => {

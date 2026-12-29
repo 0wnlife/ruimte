@@ -2,7 +2,7 @@ import { afterEach, beforeEach, expect, test } from 'bun:test';
 import type { EnvironmentStatus, RequestType } from '@ruimte/contracts';
 import { REQUEST_SCHEMAS } from '@ruimte/contracts';
 import { act } from 'react';
-import { environmentDialog } from '@/environments/dialogs';
+import { environmentDialog, removeEnvironmentDialog } from '@/environments/dialogs';
 import { useToasts } from '@/state/toasts';
 import { useUi } from '@/state/ui';
 import { clickOn, mount, until, type Mounted } from '../../testing/dom';
@@ -79,12 +79,19 @@ beforeEach(() => {
         status = { ...status, state: action === 'stop' ? 'stopping' : 'starting' };
         return status;
     });
+    machine.answer('environment.manage', ({ action }) => {
+        status = { ...status, state: action === 'remove' ? 'stopping' : 'starting' };
+        return status;
+    });
 });
 
 afterEach(async () => {
     await closePalette();
     // A dialog's state outlives the page, so one a test left open would stand over the next file's window.
-    await act(async () => environmentDialog.set(false));
+    await act(async () => {
+        environmentDialog.set(false);
+        removeEnvironmentDialog.set(null);
+    });
     await act(async () => useToasts.setState({ toasts: [] }));
     await page.unmount();
     workspace.close();
@@ -150,4 +157,76 @@ test('a machine without environments is never asked and offers none', async () =
     await until(() => labels().length > 0);
     expect(labels().some((label) => label.startsWith('Environment:'))).toBe(false);
     expect(machine.sent.filter((request) => request.type.startsWith('environment.'))).toEqual([]);
+});
+
+test('a ready environment lists its agent CLIs, installs a missing one and says when the install failed', async () => {
+    status = {
+        projectId: PROJECT,
+        environment: 'docker/container',
+        state: 'running',
+        ready: true,
+        clis: [
+            { kind: 'claude', title: 'Claude Code', installed: true, installable: true },
+            { kind: 'codex', title: 'Codex', installed: false, installable: true },
+            { kind: 'grok', title: 'Grok', installed: false, installable: false }
+        ]
+    };
+    machine.answer('environment.install', ({ kind }) => {
+        status = { ...status, install: { kind, state: 'installing' } };
+        return status;
+    });
+    await open();
+    await until(() => machine.requests('environment.status').length > 0);
+    await searchPalette();
+    await until(() => labels().some((label) => label.startsWith('Environment: Choose…')));
+    await clickOn(option('Environment: Choose…'));
+    await until(() => document.querySelector('section[aria-label="Agent CLIs inside"]') !== null);
+
+    const rows = () => [...document.querySelectorAll('section[aria-label="Agent CLIs inside"] li')].map((row) => row.textContent);
+    expect(rows()).toEqual(['Claude CodeInstalled', 'CodexInstall', 'GrokNot installed. Add it to the image.']);
+
+    await clickOn(buttonWithText('Install'));
+    await until(() => machine.requests('environment.install').length === 1);
+    expect(machine.requests('environment.install')[0]).toEqual({ projectId: PROJECT, kind: 'codex' });
+    await until(() => buttonWithText('Installing…')?.disabled === true);
+
+    await act(async () => machine.emit('environment.changed', { ...status, install: { kind: 'codex', state: 'failed', detail: 'npm is not installed' } }));
+    await until(() => useToasts.getState().toasts.length > 0);
+    expect(useToasts.getState().toasts.map((toast) => [toast.title, toast.description])).toContainEqual([
+        'Codex could not be installed',
+        'npm is not installed'
+    ]);
+});
+
+test('rebuilds and removes only an environment whose provider can, and asks before a removal', async () => {
+    status = { projectId: PROJECT, environment: 'docker/container', state: 'running', ready: true };
+    machine.answer('environment.list', () => ({
+        environments: [{ id: 'docker/container', title: 'Docker container', description: '', actions: ['rebuild' as const, 'remove' as const] }],
+        fitting: []
+    }));
+    await open();
+    await until(() => machine.requests('environment.list').length > 0);
+    await searchPalette();
+    await until(() => labels().some((label) => label.startsWith('Environment: Remove…')));
+    expect(labels().some((label) => label.startsWith('Environment: Rebuild'))).toBe(true);
+
+    await clickOn(option('Environment: Remove…'));
+    await until(() => buttonWithText('Remove') !== null);
+    expect(document.body.textContent).toContain('Remove Docker container?');
+    expect(document.body.textContent).toContain('The container and everything inside it go');
+    // Nothing goes before the person confirms.
+    expect(machine.requests('environment.manage')).toEqual([]);
+    await clickOn(buttonWithText('Remove'));
+    await until(() => machine.requests('environment.manage').length === 1);
+    expect(machine.requests('environment.manage')[0]).toEqual({ projectId: PROJECT, action: 'remove' });
+    await until(() => buttonWithText('Remove') === null);
+});
+
+test('a provider without a rebuild or removal offers neither', async () => {
+    status = { projectId: PROJECT, environment: 'docker/container', state: 'running', ready: true };
+    await open();
+    await until(() => machine.requests('environment.list').length > 0);
+    await searchPalette();
+    await until(() => labels().some((label) => label.startsWith('Environment: Restart')));
+    expect(labels().some((label) => label.startsWith('Environment: Rebuild') || label.startsWith('Environment: Remove'))).toBe(false);
 });

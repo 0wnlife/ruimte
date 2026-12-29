@@ -431,6 +431,12 @@ export async function createTestServer<Api>(options: PublicTesting.TestServerOpt
                 restart: async (target) => {
                     await call('restart', target);
                 },
+                rebuild: async (target) => {
+                    await call('rebuild', target);
+                },
+                remove: async (target) => {
+                    await call('remove', target);
+                },
                 exec: async (target, options) => (await call('exec', target, options)) as string[],
                 mounts: async (target) => (await call('mounts', target)) as { host: string; inside: string }[],
                 network: async (target) => (await call('network', target)) as 'isolated' | 'host'

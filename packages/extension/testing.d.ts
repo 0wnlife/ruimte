@@ -10,6 +10,7 @@ import type {
     ContextOf,
     ContextSource,
     DatabaseValue,
+    EnvironmentView,
     FileEntry,
     GitCommit,
     GitFileDiff,
@@ -151,6 +152,15 @@ export interface TestHostAnswers {
     /** `launches`, `routines`, `artifacts`, `browser` and `devices`, by the action each call is: `launches.start` is `launch.start`. */
     'machine.run'?: { [Name in MachineActionName]?: (input: MachineInput<Name>, project: ProjectRef) => Answer<MachineOutput<Name>> };
     'usage.limits'?: ReturnType<typeof useUsageLimits>;
+    /**
+     * What `environments.useStatus` answers for the project in front, null by default. `bind`, `control` and `install` refuse
+     * by it as Ruimte does: a project in another extension's environment, and, apart from `bind`, one on the machine.
+     */
+    'environments.status'?: EnvironmentView | null;
+    /** `id` as the extension named it. */
+    'environments.bind'?(id: string | null): Answer<void>;
+    'environments.control'?(action: 'start' | 'stop' | 'restart' | 'rebuild' | 'remove'): Answer<void>;
+    'environments.install'?(kind: string): Answer<void>;
 }
 
 export interface TestHostOptions {
@@ -426,6 +436,10 @@ export interface TestServer<Api> {
         start(target: TestEnvironmentTarget): Promise<void>;
         stop(target: TestEnvironmentTarget): Promise<void>;
         restart(target: TestEnvironmentTarget): Promise<void>;
+        /** Rejects for a definition without `rebuild`, which the machine never asks. */
+        rebuild(target: TestEnvironmentTarget): Promise<void>;
+        /** Rejects for a definition without `remove`, which the machine never asks. */
+        remove(target: TestEnvironmentTarget): Promise<void>;
         exec(target: TestEnvironmentTarget, options: { tty: boolean }): Promise<string[]>;
         mounts(target: TestEnvironmentTarget): Promise<{ host: string; inside: string }[]>;
         /** `network` as the machine reads it for this project, the function form answered. */

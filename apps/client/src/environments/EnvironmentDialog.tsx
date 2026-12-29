@@ -1,9 +1,9 @@
-import { ChoiceCards, PromptDialog, type Choice } from '@adecore/ui';
-import type { EnvironmentInfo } from '@ruimte/contracts';
+import { Button, ChoiceCards, PromptDialog, type Choice } from '@adecore/ui';
+import type { EnvironmentInfo, EnvironmentStatus } from '@ruimte/contracts';
 import { Container, Monitor } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { bindEnvironment, listEnvironments } from '@/environments/actions';
+import { bindEnvironment, installEnvironmentCli, listEnvironments, machineInstallsClis, type EnvironmentOwner } from '@/environments/actions';
 import { environmentDialog } from '@/environments/dialogs';
 import { orderedEnvironments, useEnvironments } from '@/environments/state';
 import { endpointKey } from '@/state/keys';
@@ -43,6 +43,39 @@ function useEnvironmentList(open: boolean, endpointId: string | null, projectId:
     }, [open, endpointId, projectId]);
 
     return listed !== null && listed.key === key ? listed : null;
+}
+
+/* The agent CLIs a ready environment has inside, with an install for the ones it lacks where Ruimte knows how. */
+function EnvironmentClis({ owner, status }: { owner: EnvironmentOwner; status: EnvironmentStatus }) {
+    const { t } = useTranslation('shell');
+    const installing = status.install?.state === 'installing' ? status.install.kind : null;
+    const canInstall = machineInstallsClis(owner.endpointId);
+
+    if (status.clis === undefined || status.clis.length === 0) {
+        return null;
+    }
+
+    return (
+        <section className="mt-4" aria-label={t('environment.clis')}>
+            <h3 className="text-sm font-medium text-text">{t('environment.clis')}</h3>
+            <ul className="mt-2 flex flex-col gap-2">
+                {status.clis.map((cli) => (
+                    <li key={cli.kind} className="flex min-h-8 items-center justify-between gap-3">
+                        <span className="text-sm text-text">{cli.title}</span>
+                        {cli.installed ? (
+                            <span className="text-sm text-text-muted">{t('environment.installed')}</span>
+                        ) : cli.installable && canInstall ? (
+                            <Button variant="secondary" disabled={installing !== null} onClick={() => void installEnvironmentCli(owner, cli.kind, cli.title)}>
+                                {installing === cli.kind ? t('environment.installing') : t('environment.install')}
+                            </Button>
+                        ) : (
+                            <span className="text-sm text-text-muted">{t('environment.installInImage')}</span>
+                        )}
+                    </li>
+                ))}
+            </ul>
+        </section>
+    );
 }
 
 /* Where the terminals and agents of the project on screen start from now on; those that already run stay where they are. */
@@ -107,6 +140,7 @@ export function EnvironmentDialog() {
                         onValueChange={(next) => setPicked({ token, value: next })}
                     />
                 )}
+                {owner !== null && status !== null && status.ready && value === bound && <EnvironmentClis owner={owner} status={status} />}
             </div>
         </PromptDialog>
     );
