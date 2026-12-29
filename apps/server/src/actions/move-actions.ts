@@ -1,6 +1,15 @@
 import { ToolRefusal } from '@adecore/agents/context';
 import type { ActionHandlers, ActionName } from '@ruimte/actions';
-import { edgeKindCounts, edgeKindOf, isCanvasView, movedIdsOf, withItemsOnView, type EdgeKindCounts, type ProjectCanvasView } from '@ruimte/contracts';
+import {
+    edgeKindCounts,
+    edgeKindOf,
+    isCanvasView,
+    isUnlistedCanvasView,
+    movedIdsOf,
+    withItemsOnView,
+    type EdgeKindCounts,
+    type ProjectCanvasView
+} from '@ruimte/contracts';
 import { canvasLines, canvasNamed } from '../canvas/canvases.ts';
 import { isChatView } from '../canvas/chat-view.ts';
 import { nodeLines } from '../canvas/nodes.ts';
@@ -42,8 +51,10 @@ export const moveActions: ActionHandlers<ServerActionContext> = {
             const missing = [...new Set(ids)].filter((id) => !present.has(id));
 
             if (missing.length > 0) {
+                // One the caller cannot name is no answer, except the one it stands on itself.
+                const named = content.views.filter(isCanvasView).filter((view) => !isUnlistedCanvasView(view) || view.id === place.canvasId);
                 const elsewhere = missing.flatMap((id) => {
-                    const holder = content.views.filter(isCanvasView).find((view) => itemIds(view).has(id));
+                    const holder = named.find((view) => itemIds(view).has(id));
 
                     return holder === undefined ? [] : [`on\t${id}\t${holder.id}\tname that canvas with view`];
                 });

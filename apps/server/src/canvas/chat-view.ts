@@ -1,5 +1,5 @@
 import { ToolRefusal } from '@adecore/agents/context';
-import { chatHostOf, isCanvasView, isHiddenChatView, type ProjectCanvasView, type ProjectContent } from '@ruimte/contracts';
+import { chatHostOf, isCanvasView, isHiddenChatView, isUnlistedCanvasView, type ProjectCanvasView, type ProjectContent } from '@ruimte/contracts';
 import { isExternalActor } from '../agent-calls/external-caller.ts';
 import { canvasNamed } from './canvases.ts';
 
@@ -19,10 +19,10 @@ export function isChatView(content: Pick<ProjectContent, 'views'>, caller: strin
     return host !== null && !isHiddenChatView(host.view);
 }
 
-/* The canvas that holds this id: as a node, a text, or the drawing or diagram view a node shows. */
+/* The canvas that holds this id: as a node, a text, or the drawing or diagram view a node shows. One no agent can name with view is left out. */
 export function canvasHolding(content: Pick<ProjectContent, 'views'>, id: string): ProjectCanvasView | undefined {
     return content.views
-        .filter(isCanvasView)
+        .filter((view): view is ProjectCanvasView => isCanvasView(view) && !isUnlistedCanvasView(view))
         .find((view) => view.nodes.some((node) => node.id === id || node.viewId === id) || view.texts.some((text) => text.id === id));
 }
 
