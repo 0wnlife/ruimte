@@ -139,6 +139,7 @@ export function daemonAreas(input: AreaInput, later: AreaLater): Area[] {
         snoozeArea({ snoozes: work.snoozes, locate: (nodeId) => store.index.locate(nodeId) }),
         environmentArea({
             environments: input.environments.environments,
+            shared: input.environments.shared,
             folderOf: (projectId) => store.index.folderOf(projectId),
             holdersOf: (projectId) => store.holdersOf(projectId)
         }),

@@ -9,7 +9,7 @@ import { provideInsideFolders, startRefusal } from '../disk/machine-start.ts';
 import { projectKey } from '../disk/place-key.ts';
 import { EnvironmentBindings } from './bindings.ts';
 import { shareInside, WRITE_HOOKS_SCRIPT } from './boot.ts';
-import { Environments, type TerminalPlace } from './environments.ts';
+import { Environments, type EnvironmentsOptions, type TerminalPlace } from './environments.ts';
 import { INSTALL_TIMEOUT_MS } from './installs.ts';
 import type { PlaceLookup } from './placement.ts';
 import type { EnvironmentAgents, EnvironmentProvider, EnvironmentState, EnvironmentStatus } from './provider.ts';
@@ -95,6 +95,7 @@ function provider(state: { value: EnvironmentState }, overrides: Partial<Environ
         title: 'Docker',
         description: '',
         joinsArguments: false,
+        copiesHome: false,
         actions: [],
         network: () => Promise.resolve('isolated'),
         detect: () => Promise.resolve(false),
@@ -163,10 +164,11 @@ function withProviders(...providers: EnvironmentProvider[]): void {
     environments.attach({ environments: () => providers, onEnvironmentsChanged: () => () => undefined });
 }
 
-function setUp(reply: (argv: string[]) => Answer, path?: string): void {
+function setUp(reply: (argv: string[]) => Answer, path?: string, shared?: EnvironmentsOptions['shared']): void {
     fake = fakeSpawn(reply);
     environments = new Environments({
         path,
+        shared,
         spawn: fake.spawn,
         connect: () => new Socket(),
         folderOf: (projectId) => folders.get(projectId) ?? null,
@@ -709,6 +711,32 @@ describe('a bound project', () => {
         expect(() => bindings.set('p1', null)).toThrow();
         expect(() => bindings.set('p2', 'docker/container')).toThrow();
         expect([bindings.of('p1'), bindings.of('p2')]).toEqual(['docker/container', null]);
+    });
+
+    test('a start gets what is on of the home folder, for a provider that copies it, and a stop does not', async () => {
+        const home = [{ item: 'git', host: '/home/me/.gitconfig', at: '.gitconfig', skip: [] }];
+        const given: unknown[] = [];
+        const control: EnvironmentProvider['control'] = (target, action) => {
+            given.push([action, target.home, target.shares.length]);
+
+            return Promise.resolve();
+        };
+        setUp(insideAnswers(), undefined, { sharesAccount: () => false, homeOf: () => Promise.resolve(home) });
+        environments.useAgents({ clis: () => [], accountFolders: () => [{ kind: 'claude', folder }] });
+        withProviders(provider(state, { control, copiesHome: true }), provider(state, { id: 'podman/container', control }));
+
+        await environments.bind('p1', 'docker/container');
+        await environments.control('p1', 'start');
+        await environments.control('p1', 'stop');
+        await environments.bind('p1', 'podman/container');
+        await environments.control('p1', 'restart');
+
+        // The one account is turned off, so no share of it either.
+        expect(given).toEqual([
+            ['start', home, 0],
+            ['stop', undefined, 0],
+            ['restart', undefined, 0]
+        ]);
     });
 
     test('keeps the folders of the environment before when a project moves to another', async () => {

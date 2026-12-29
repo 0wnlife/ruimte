@@ -1250,10 +1250,10 @@
             "ceiling": "Highest agent mode",
             "expiry": "Expires",
             "expiryOption": {
-                "never": "Never",
                 "30": "In 30 days",
                 "90": "In 90 days",
-                "365": "In a year"
+                "365": "In a year",
+                "never": "Never"
             },
             "approvals": "Approve on your behalf",
             "approvalsWarning": "The client can then run any command on this machine as you."
@@ -1487,6 +1487,48 @@
                 "missing": "File not found",
                 "refused": "Left alone because Ruimte cannot read this file",
                 "failed": "Failed: {{message}}"
+            }
+        },
+        "copies": {
+            "title": "Copied into environments",
+            "description": "Every environment gets a copy of these at its start, so agents and git are signed in there. Nothing is copied back. A change counts from the next start.",
+            "search": "Which accounts, git sign-ins, SSH keys and settings an environment gets a copy of",
+            "accounts": {
+                "label": "Agent accounts",
+                "description": "With their sign-in, skills, agents, commands and MCP settings. Off means an agent uses the sign-in it has inside, or asks for one. A new account follows this switch."
+            },
+            "sshWarning": "Everything that runs in the environment can read your private keys.",
+            "missing": "Not on this computer.",
+            "differs": {
+                "added": "Only for this project. The list of this computer leaves it out.",
+                "left": "Left out for this project. The list of this computer has it on."
+            },
+            "notes": {
+                "helper": "Git asks {{detail}} for its sign-in. That program and its sign-in are not copied, so git inside may ask you to sign in.",
+                "outside": "The settings point at {{detail}}, which is not copied.",
+                "absolute": "The settings point at {{detail}}, a path of this computer that may not be there inside."
+            },
+            "remove": "Remove {{path}} from the list",
+            "unreachable": "The machine is not answering",
+            "own": {
+                "title": "Your own files and folders",
+                "description": "Anything else from your home folder. It goes to the same place in the home folder inside.",
+                "path": "File or folder to copy",
+                "add": "Add"
+            },
+            "groups": {
+                "tools": {
+                    "title": "Sign-ins and settings of tools",
+                    "description": "May hold passwords and tokens, which everything in the environment can read."
+                },
+                "shell": {
+                    "title": "Shell and editor settings",
+                    "description": "These replace what the environment set up itself, and may load programs it does not have."
+                },
+                "cloud": {
+                    "title": "Cloud sign-ins",
+                    "description": "Everything in the environment can use these, and they often reach production."
+                }
             }
         }
     },

@@ -34,6 +34,7 @@ function provider(id: string, mounts: { host: string; inside: string }[]): Envir
         title: 'Box',
         description: '',
         joinsArguments: false,
+        copiesHome: false,
         actions: [],
         network: () => Promise.resolve('host'),
         detect: () => Promise.resolve(false),

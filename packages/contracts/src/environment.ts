@@ -21,7 +21,9 @@ export const EnvironmentInfoSchema = z.object({
     title: z.string().max(256),
     description: z.string().max(2000),
     // Absent from a machine before `environment.manage`, which offers neither.
-    actions: z.array(EnvironmentManageActionSchema).max(8).optional()
+    actions: z.array(EnvironmentManageActionSchema).max(8).optional(),
+    // Whether it copies what is on in `environment.copies` beside the agent accounts.
+    copiesHome: z.boolean().optional()
 });
 export type EnvironmentInfo = z.infer<typeof EnvironmentInfoSchema>;
 
@@ -64,6 +66,45 @@ export const EnvironmentStatusSchema = z.object({
 });
 export type EnvironmentStatus = z.infer<typeof EnvironmentStatusSchema>;
 
+/*
+ * What a person has copied into every environment at its start: the agent accounts and what of their home folder is on.
+ * Only for the machine's owner, to read as to change, since it names where sign-ins and keys are.
+ */
+const CopyIdSchema = z.string().min(1).max(4200);
+const CopyPathSchema = z.string().min(1).max(4096);
+
+export const EnvironmentCopySchema = z.object({
+    id: CopyIdSchema,
+    // `accounts` for all of them and those still to come, `account`, `home` or `own`. No enum, as the group and the notes: a client passes over a word it does not know.
+    kind: z.string().max(64),
+    // Of a `home` item: `usual`, `tools`, `shell` or `cloud`.
+    group: z.string().max(64).optional(),
+    // The CLI of an account.
+    title: z.string().max(256).optional(),
+    paths: z.array(z.object({ path: CopyPathSchema, there: z.boolean() })).max(16),
+    on: z.boolean(),
+    // For a project: what the machine's list says.
+    machine: z.boolean().optional(),
+    // Added by the person where they look now, so it can be removed there.
+    removable: z.boolean().optional(),
+    // What of the settings will not work inside: `helper`, `outside` or `absolute`, with the program or path.
+    notes: z
+        .array(z.object({ code: z.string().max(64), detail: z.string().max(4096) }))
+        .max(200)
+        .optional()
+});
+export type EnvironmentCopy = z.infer<typeof EnvironmentCopySchema>;
+
+export const EnvironmentCopiesSchema = z.object({
+    items: z.array(EnvironmentCopySchema).max(1000),
+    // Why nothing is copied: the machine cannot read its list.
+    unreadable: z.string().max(4000).optional()
+});
+export type EnvironmentCopies = z.infer<typeof EnvironmentCopiesSchema>;
+
+// Null for the machine's own list; a project's choice counts for that project alone.
+const CopyScopeSchema = z.object({ projectId: ProjectIdSchema.nullable() });
+
 const ProjectPayloadSchema = z.object({ projectId: ProjectIdSchema });
 
 export const EnvironmentListResultSchema = z.object({
@@ -90,7 +131,13 @@ export const ENVIRONMENT_REQUEST_SCHEMAS = {
     'environment.manage': { payload: EnvironmentManagePayloadSchema, result: EnvironmentStatusSchema },
     // Installs an agent CLI inside a ready environment with the CLI's own installer, refusing as `environment.manage` does. Answers at once with `install`
     // set; how it ends comes as `environment.changed`.
-    'environment.install': { payload: EnvironmentInstallPayloadSchema, result: EnvironmentStatusSchema }
+    'environment.install': { payload: EnvironmentInstallPayloadSchema, result: EnvironmentStatusSchema },
+    // Each of these answers the list as it is afterwards. A change counts from the next start of an environment.
+    'environment.copies': { payload: CopyScopeSchema, result: EnvironmentCopiesSchema },
+    // `accounts` as the id is every account at once.
+    'environment.setCopy': { payload: CopyScopeSchema.extend({ id: CopyIdSchema, on: z.boolean() }), result: EnvironmentCopiesSchema },
+    'environment.addCopy': { payload: CopyScopeSchema.extend({ path: CopyPathSchema }), result: EnvironmentCopiesSchema },
+    'environment.removeCopy': { payload: CopyScopeSchema.extend({ id: CopyIdSchema }), result: EnvironmentCopiesSchema }
 } as const;
 
 export const ENVIRONMENT_EVENT_SCHEMAS = {

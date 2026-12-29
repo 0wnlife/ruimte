@@ -1250,10 +1250,10 @@
             "ceiling": "Hoogste agent-modus",
             "expiry": "Verloopt",
             "expiryOption": {
-                "never": "Nooit",
                 "30": "Over 30 dagen",
                 "90": "Over 90 dagen",
-                "365": "Over een jaar"
+                "365": "Over een jaar",
+                "never": "Nooit"
             },
             "approvals": "Goedkeuren namens jou",
             "approvalsWarning": "De client kan dan elk commando op deze machine uitvoeren, als jij."
@@ -1487,6 +1487,48 @@
                 "missing": "Bestand niet gevonden",
                 "refused": "Ongemoeid omdat Ruimte dit bestand niet kan lezen",
                 "failed": "Mislukt: {{message}}"
+            }
+        },
+        "copies": {
+            "title": "Gekopieerd naar omgevingen",
+            "description": "Elke omgeving krijgt hiervan een kopie als hij start, zodat agents en git daar zijn ingelogd. Er wordt niets teruggekopieerd. Een wijziging geldt vanaf de volgende start.",
+            "search": "Van welke accounts, git-logins, SSH-sleutels en instellingen een omgeving een kopie krijgt",
+            "accounts": {
+                "label": "Agentaccounts",
+                "description": "Met hun login, skills, agents, commando's en MCP-instellingen. Uit betekent dat een agent de login in de omgeving gebruikt, of erom vraagt. Een nieuw account volgt deze schakelaar."
+            },
+            "sshWarning": "Alles wat in de omgeving draait, kan je privésleutels lezen.",
+            "missing": "Niet op deze computer.",
+            "differs": {
+                "added": "Alleen voor dit project. In de lijst van deze computer staat dit uit.",
+                "left": "Weggelaten voor dit project. In de lijst van deze computer staat dit aan."
+            },
+            "notes": {
+                "helper": "Git vraagt {{detail}} om de login. Dat programma en de login daarin worden niet gekopieerd, dus git in de omgeving kan je vragen om in te loggen.",
+                "outside": "De instellingen verwijzen naar {{detail}}, en dat wordt niet gekopieerd.",
+                "absolute": "De instellingen verwijzen naar {{detail}}, een pad van deze computer dat er in de omgeving misschien niet is."
+            },
+            "remove": "{{path}} van de lijst halen",
+            "unreachable": "De machine antwoordt niet",
+            "own": {
+                "title": "Je eigen bestanden en mappen",
+                "description": "Iets anders uit je thuismap. Het komt op dezelfde plek in de thuismap van de omgeving.",
+                "path": "Bestand of map om te kopiëren",
+                "add": "Toevoegen"
+            },
+            "groups": {
+                "tools": {
+                    "title": "Logins en instellingen van tools",
+                    "description": "Hier kunnen wachtwoorden en tokens in staan, en alles in de omgeving kan die lezen."
+                },
+                "shell": {
+                    "title": "Instellingen van shell en editor",
+                    "description": "Deze vervangen wat de omgeving zelf heeft ingesteld, en kunnen programma's laden die daar niet zijn."
+                },
+                "cloud": {
+                    "title": "Cloudlogins",
+                    "description": "Alles in de omgeving kan deze gebruiken, en ze geven vaak toegang tot productie."
+                }
             }
         }
     },

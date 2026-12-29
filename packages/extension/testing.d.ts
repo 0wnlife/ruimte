@@ -404,6 +404,8 @@ export interface TestEnvironmentTarget {
     folder: string;
     /** The account folders the machine asks to share, and where inside; none when absent. */
     shares?: { host: string; inside: string }[];
+    /** What the machine asks an environment with `copiesHome` to copy at a start. */
+    home?: { item: string; host: string; at: string; skip: string[] }[];
 }
 
 export interface TestServer<Api> {

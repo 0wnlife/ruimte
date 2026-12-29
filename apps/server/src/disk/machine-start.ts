@@ -2,7 +2,7 @@ import { constants } from 'node:fs';
 import { lstat, open, readlink, stat } from 'node:fs/promises';
 import { dirname, isAbsolute, join, parse, resolve, sep } from 'node:path';
 import { CodedError } from '@adecore/agents';
-import { isWithin } from '@adecore/utils/path';
+import { isBelow, isWithin } from '@adecore/utils/path';
 import { realOfNearest, realOrNull } from './real-path.ts';
 
 /*
@@ -191,6 +191,33 @@ async function passedOnTheWay(path: string): Promise<string[]> {
     }
 
     return passed;
+}
+
+/*
+ * The folder a process inside can write in which a path lies, or through which it leads: what is there can be swapped for a
+ * link to any file of this machine. A path that is such a folder itself is not in it. Null for none; throws when that cannot
+ * be told.
+ */
+export async function writtenOnTheWay(path: string): Promise<string | null> {
+    for (const inside of known) {
+        const folders = inside.folders();
+
+        if (folders === null) {
+            throw new Unreadable();
+        }
+        if (folders.length === 0) {
+            continue;
+        }
+
+        const passed = await passedOnTheWay(resolve(path));
+        const written = folders.find((folder) => passed.some((place) => isBelow(folder, place)));
+
+        if (written !== undefined) {
+            return written;
+        }
+    }
+
+    return null;
 }
 
 /* The folder a process inside can write through which it has a say in what starts in `folder`; null when none has. */

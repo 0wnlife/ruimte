@@ -22,10 +22,12 @@ import {
     type EnvironmentAgents,
     type EnvironmentProvider,
     type EnvironmentProviders,
+    type EnvironmentShare,
     type EnvironmentStatus,
     type EnvironmentTarget
 } from './provider.ts';
 import { ReadySignal } from './ready-signal.ts';
+import type { SharedSet } from './shared-set.ts';
 import { ownerOfNode, type StartOwner } from './start-owner.ts';
 
 // Status, prepare and relay together end within the wait of the request that asked, so the person reads the machine's reason.
@@ -46,6 +48,8 @@ export interface EnvironmentsOptions {
     hasProjectsInside(): boolean;
     // The machine's own variables, which a launch's are compared to so only what it added goes inside.
     machineEnv: Readonly<Record<string, string | undefined>>;
+    // What a person has copied into every environment; absent shares every account and nothing of the home folder.
+    shared?: Pick<SharedSet, 'sharesAccount' | 'homeOf'>;
     log(message: string): void;
 }
 
@@ -166,13 +170,19 @@ export class Environments {
         };
     }
 
-    list(): { id: string; title: string; description: string; actions: EnvironmentManageAction[] }[] {
-        return (this.source?.environments() ?? []).map(({ id, title, description, actions }) => ({ id, title, description, actions: [...actions] }));
+    list(): { id: string; title: string; description: string; actions: EnvironmentManageAction[]; copiesHome: boolean }[] {
+        return (this.source?.environments() ?? []).map(({ id, title, description, actions, copiesHome }) => ({
+            id,
+            title,
+            description,
+            actions: [...actions],
+            copiesHome
+        }));
     }
 
     /* The environments that say they fit a project's folder, for a picker to offer first. */
     async detect(project: Omit<EnvironmentTarget, 'shares'>): Promise<string[]> {
-        const target = { ...project, shares: this.agents.shares() };
+        const target = { ...project, shares: this.sharesOf(project.projectId) };
         const fits = await Promise.all(
             (this.source?.environments() ?? []).map(async (provider) => ((await provider.detect(target).catch(() => false)) ? provider.id : null))
         );
@@ -219,7 +229,10 @@ export class Environments {
         let failure: EnvironmentStatus | null = null;
 
         try {
-            await provider.control(target, action);
+            const starts = action !== 'stop' && action !== 'remove';
+            const home = starts && provider.copiesHome ? await this.options.shared?.homeOf(projectId) : undefined;
+
+            await provider.control(home === undefined ? target : { ...target, home }, action);
         } catch (e) {
             failure = failed(projectId, provider.id, e);
         }
@@ -525,7 +538,13 @@ export class Environments {
     private targetOf(projectId: string): EnvironmentTarget | null {
         const folder = this.options.folderOf(projectId);
 
-        return folder === null ? null : { projectId, folder, shares: this.agents.shares() };
+        return folder === null ? null : { projectId, folder, shares: this.sharesOf(projectId) };
+    }
+
+    private sharesOf(projectId: string): EnvironmentShare[] {
+        const { shared } = this.options;
+
+        return this.agents.shares(shared === undefined ? undefined : (folder) => shared.sharesAccount(projectId, folder));
     }
 
     private generationOf(projectId: string): number {

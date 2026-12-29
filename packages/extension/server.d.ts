@@ -63,6 +63,23 @@ export interface EnvironmentTarget {
      * machine before this field.
      */
     shares?: { host: string; inside: string }[];
+    /**
+     * What else of this machine the person chose to have inside, such as their git settings and SSH keys. Only at `start`,
+     * `restart` and `rebuild`, and only for an environment with `copiesHome`.
+     */
+    home?: EnvironmentHomeCopy[];
+}
+
+/** A file or folder of the person's home folder to copy into an environment. */
+export interface EnvironmentHomeCopy {
+    /** What it belongs to, such as `git`; one of these may be more than one file. */
+    item: string;
+    /** The file or folder on this machine. It was there when Ruimte asked. */
+    host: string;
+    /** Where it goes in the home folder of the user inside, with `/`, such as `.config/git`. */
+    at: string;
+    /** What stays out of a folder, relative to it, with `/`. */
+    skip: string[];
 }
 
 /** A folder of this machine that is inside, and where. */
@@ -109,6 +126,12 @@ export function defineEnvironment(environment: {
      * `docker exec`, `podman exec` and `kubectl exec` do.
      */
     joinsArguments?: boolean;
+    /**
+     * Set when `start` copies what `target.home` lists into the home folder inside. Without it Ruimte sends no `home`, and
+     * tells the person that this environment copies only the agent accounts. Nothing of it is written back, a link in it is
+     * followed only to something else that is listed, and what could not be copied goes in the `detail` of `status`.
+     */
+    copiesHome?: boolean;
     /** Whether it fits a project, such as one with `.devcontainer/devcontainer.json`, so Ruimte offers it first. */
     detect?(target: EnvironmentTarget): boolean | Promise<boolean>;
     status(target: EnvironmentTarget): Promise<{ state: EnvironmentState; detail?: string }>;

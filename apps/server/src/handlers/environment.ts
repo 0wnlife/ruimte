@@ -4,10 +4,13 @@ import { bestEffort } from '../best-effort.ts';
 import { ClientSinks } from '../client-sinks.ts';
 import type { Environments } from '../environments/environments.ts';
 import { controlState, type EnvironmentAction, type EnvironmentStatus, type EnvironmentTarget } from '../environments/provider.ts';
+import type { SharedSet } from '../environments/shared-set.ts';
 import { errorText } from '../error-text.ts';
 
 interface EnvironmentDeps {
     environments: Environments;
+    /* What a person has copied into them. */
+    shared: SharedSet;
     /* The folder of a project of this machine; null for one it does not know. */
     folderOf(projectId: string): string | null;
     /* The clients that have the project open, the only ones its environment's news reaches, as with `project.changed`. */
@@ -15,7 +18,7 @@ interface EnvironmentDeps {
 }
 
 /* Lists, binds, starts and stops the environments a project's terminals and agents run in (`src/environments`). */
-export function environmentArea({ environments, folderOf, holdersOf }: EnvironmentDeps): Area {
+export function environmentArea({ environments, shared, folderOf, holdersOf }: EnvironmentDeps): Area {
     const sinks = new ClientSinks();
 
     environments.onChange((status) => {
@@ -83,9 +86,43 @@ export function environmentArea({ environments, folderOf, holdersOf }: Environme
                 },
                 { owner: true }
             );
+            // Only the owner, reading it too: it says which keys and sign-ins go inside. No agent, peer or extension has a way in.
+            dispatcher.register('environment.copies', ({ projectId }) => shared.list(scopeOf(projectId)), { owner: true });
+            dispatcher.register(
+                'environment.setCopy',
+                ({ projectId, id, on }) => {
+                    shared.set(scopeOf(projectId), id, on);
+
+                    return shared.list(projectId);
+                },
+                { owner: true }
+            );
+            dispatcher.register(
+                'environment.addCopy',
+                async ({ projectId, path }) => {
+                    await shared.add(scopeOf(projectId), path);
+
+                    return await shared.list(projectId);
+                },
+                { owner: true }
+            );
+            dispatcher.register(
+                'environment.removeCopy',
+                ({ projectId, id }) => {
+                    shared.remove(scopeOf(projectId), id);
+
+                    return shared.list(projectId);
+                },
+                { owner: true }
+            );
         },
         stop: [{ phase: 'halt', label: 'Ending the relays into environments', run: () => environments.dispose() }]
     };
+
+    // A project this machine knows, or the machine's own list.
+    function scopeOf(projectId: string | null): string | null {
+        return projectId === null ? null : targetOf(projectId).projectId;
+    }
 
     function boundOf(projectId: string): string {
         const environment = environments.bindingOf(targetOf(projectId).projectId);

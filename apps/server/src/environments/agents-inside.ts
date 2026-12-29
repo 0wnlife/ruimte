@@ -19,9 +19,9 @@ export class AgentsInside {
 
     /*
      * The account folders that exist, each at a POSIX path inside the machine chose, never its own path: a Windows path
-     * means nothing inside a Linux container. A bind of a folder that is not there fails a container's start.
+     * means nothing inside a Linux container. `allowed` leaves out what a person turned off (`SharedSet`). A bind of a folder that is not there fails a container's start.
      */
-    shares(): EnvironmentShare[] {
+    shares(allowed: (folder: string) => boolean = () => true): EnvironmentShare[] {
         const shares = new Map<string, EnvironmentShare>();
 
         for (const { kind, folder } of this.agents?.accountFolders() ?? []) {
@@ -31,7 +31,7 @@ export class AgentsInside {
 
             const host = resolve(folder);
 
-            if (!shares.has(host) && existsSync(host)) {
+            if (!shares.has(host) && existsSync(host) && allowed(host)) {
                 shares.set(host, { host, inside: shareInside(kind, host) });
             }
         }

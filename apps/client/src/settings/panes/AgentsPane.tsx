@@ -14,6 +14,7 @@ import {
     useKeepAwakeChoice,
     useMachineKeepsAwake
 } from '@/controllers/keep-awake';
+import { CopiesSection } from '@/environments/CopiesSection';
 import { MachineSwitchSection } from '@/machine-ui/MachineSwitchSection';
 import { SettingsSection } from '@/machines/SettingsSection';
 import { TextModelSection } from '@/settings/TextModelSection';
@@ -38,6 +39,7 @@ export function AgentsPane() {
                 <SettingSwitchRow id="agents.showViews" setting="agentsShowViews" />
             </SettingsSection>
             <WorkingSection />
+            <CopiesSection />
         </>
     );
 }

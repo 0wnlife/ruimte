@@ -1661,7 +1661,13 @@
         "install": "Install",
         "installing": "Installing…",
         "installInImage": "Not installed. Add it to the image.",
-        "installFailed": "{{cli}} could not be installed"
+        "installFailed": "{{cli}} could not be installed",
+        "copies": {
+            "open": "What is copied inside…",
+            "title": "Copied into the environment of this project",
+            "description": "Follows the list of this computer. What you change here counts for this project alone, from the next start.",
+            "accountsOnly": "{{environment}} copies only the agent accounts. Update its extension for the rest."
+        }
     },
     "capture": {
         "rail": {

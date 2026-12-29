@@ -1,10 +1,12 @@
 import { connect } from 'node:net';
+import { homedir } from 'node:os';
 import { join } from 'node:path';
 import type { AgentKind } from '@ruimte/contracts';
 import { homeFolder } from '@ruimte/service/home';
 import { provideInsideFolders } from '../disk/machine-start.ts';
 import { Environments } from '../environments/environments.ts';
 import type { EnvironmentAgents, EnvironmentProviders } from '../environments/provider.ts';
+import { SharedSet } from '../environments/shared-set.ts';
 import type { ChatPlaces } from '../providers/chat-places.ts';
 import { installLineInside } from '../providers/install-line.ts';
 import { withRuimteMcp } from '../ruimte-mcp.ts';
@@ -15,6 +17,8 @@ import type { DaemonSeams } from './seams.ts';
 
 export interface EnvironmentsBundle {
     environments: Environments;
+    /* What a person has copied into every environment. */
+    shared: SharedSet;
     /* What the daemon adds to every launch of a chat: Ruimte's MCP server, then where its project's environment runs it. */
     places: ChatPlaces;
 }
@@ -27,9 +31,23 @@ export function wireEnvironments(
     home: string,
     providers: EnvironmentProviders,
     seams: Pick<DaemonSeams, 'chatSpawn' | 'env'>,
-    later: Later<Pick<DaemonBundles, 'projects' | 'git'>>
+    later: Later<Pick<DaemonBundles, 'projects' | 'git' | 'providers'>>
 ): EnvironmentsBundle {
+    const shared = new SharedSet({
+        path: join(home, 'environment-copies.json'),
+        home: (process.platform === 'win32' ? seams.env.USERPROFILE : seams.env.HOME) ?? homedir(),
+        env: seams.env,
+        platform: process.platform,
+        ruimteHome: home,
+        accounts: () => {
+            const { clis, accountFolders } = environmentAgents(later.providers());
+            const titles = new Map(clis().map(({ kind, title }) => [kind, title]));
+
+            return accountFolders().map(({ kind, folder }) => ({ kind, folder, title: titles.get(kind) ?? kind }));
+        }
+    });
     const environments = new Environments({
+        shared,
         path: join(home, 'environments.json'),
         // Asked at every lookup, so a moved project is found where it is now, never by the folder it had when it was bound.
         folderOf: (projectId) => later.projects().store.index.folderOf(projectId),
@@ -57,6 +75,7 @@ export function wireEnvironments(
 
     return {
         environments,
+        shared,
         places: {
             ofProcess: (launch) => environments.chats.ofProcess(withRuimteMcp(launch)),
             ofProtocol: (launch) => environments.chats.ofProtocol(withRuimteMcp(launch)),
