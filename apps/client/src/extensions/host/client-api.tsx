@@ -127,7 +127,6 @@ import { FileBytesError, readFileWithin } from '@/transport-api/file-bytes';
 import { fireAndForget, orNull } from '@/transport-api/transport';
 import { Turns } from '@/transport-api/turns';
 import { machineAnswers } from '@/transport/features';
-import { isOwnFsChange } from '@/transport/project-scope';
 import { uploadPieces } from '@/transport/upload-pieces';
 import { useFocusedMachine } from '@/workspace/connections';
 import type * as PublicClient from '../../../../../packages/extension/client';
@@ -2230,11 +2229,7 @@ export function clientApiFor(extension: LoadedExtension, live: () => boolean = (
                     const scope = callScope();
                     const full = inProject(path);
                     // On the machine that holds the watch, so a path of the same name on another never wakes it.
-                    const stopListening = scope.link.on('fs.changed', (payload) => {
-                        const { root, changedPaths } = payload;
-                        if (!isOwnFsChange(scope.endpointId, payload)) {
-                            return;
-                        }
+                    const stopListening = scope.link.on('fs.changed', ({ root, changedPaths }) => {
                         // A watcher above it that could not name every change may have changed it too.
                         const unnamed = changedPaths === undefined && isPathBelow(root, full);
 

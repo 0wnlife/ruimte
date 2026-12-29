@@ -61,9 +61,6 @@ export type AgentMerge = Omit<WorktreeMergePayload, 'actionId' | 'stopAgent' | '
 /* A worktree of one of a project's repositories: `repo` is the label the git panel shows, `main` its main checkout. */
 export type RepoWorktree = Worktree & { repo: string; main: string };
 
-/* Runs work with git in the place of a project as that is by then, for what a person's answer starts long after the call. */
-export type InPlace = <T>(work: () => Promise<T>) => Promise<T>;
-
 export interface WorktreeHost {
     /* The worktrees of every repository of a project folder, with how the tests in each went; refused with `not-a-repo` when it holds none. */
     list(folder: string): Promise<RepoWorktree[]>;
@@ -81,7 +78,7 @@ export interface WorktreeHost {
      */
     merge(payload: AgentMerge): Promise<WorktreeMergeResult>;
     /* Holds a merge whose hooks the agent may not run on its own for a person's answer on a card in its chat. */
-    propose(chatId: string, payload: AgentMerge, hooks: PlannedHooks, inPlace: InPlace): Promise<MergeProposalAnswer>;
+    propose(chatId: string, payload: AgentMerge, hooks: PlannedHooks): Promise<MergeProposalAnswer>;
 }
 
 const AGENT_LIMITS = { cleanTarget: true, abortOnConflict: true } as const;
@@ -100,10 +97,8 @@ export function worktreeHost(
             ...(hooks === undefined ? {} : { hooks })
         });
     const hooksOf = (payload: AgentMerge): Promise<PlannedHooks> => merge.hooks({ ...payload, commitFirst: true }, AGENT_LIMITS);
-    // What is known of tests and sizes is kept by a path on the machine, where the same path may be another worktree.
-    const described = async <T extends Worktree>(listed: T[]): Promise<T[]> => (gitInside() ? listed : await tests.describeAll(listed));
     const asked = async ({ repo, path }: AgentMerge): Promise<MergeProposalAsk['worktree']> => {
-        const [worktree] = await described(await worktrees.list(repo, { inspect: true, paths: [path] }));
+        const [worktree] = await tests.describeAll(await worktrees.list(repo, { inspect: true, paths: [path] }));
         const base = worktree?.from?.branch ?? worktree?.from?.commit;
 
         return {
@@ -115,13 +110,13 @@ export function worktreeHost(
     };
 
     return {
-        list: async (folder) => await described(await everyWorktree(worktrees, folder)),
+        list: async (folder) => await tests.describeAll(await everyWorktree(worktrees, folder)),
         diff: async (path, base) => diffCheckout(path, await mergeBaseWith(path, base)),
         hooks: hooksOf,
         predict: (payload) => merge.predict(payload, AGENT_LIMITS),
         setOf: (path) => sets.holding(path),
         merge: (payload) => run(payload),
-        propose: async (chatId, payload, hooks, inPlace) =>
+        propose: async (chatId, payload, hooks) =>
             proposals.ask({
                 chatId,
                 path: payload.path,
@@ -132,9 +127,9 @@ export function worktreeHost(
                 hooks: hooks.hooks,
                 digest: hooks.digest,
                 worktree: await asked(payload),
-                readWorktree: () => inPlace(() => asked(payload)),
-                reread: async () => (await inPlace(() => hooksOf(payload))).digest,
-                run: (digest) => inPlace(() => run(payload, digest))
+                readWorktree: () => asked(payload),
+                reread: async () => (await hooksOf(payload)).digest,
+                run: (digest) => run(payload, digest)
             })
     };
 }

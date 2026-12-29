@@ -2,7 +2,7 @@ import { useSubagentTrail } from '@adecore/agents-react/chat';
 import { SubagentTitleCrumb } from '@adecore/agents-react/chat/ui';
 import { AgentIcon } from '@adecore/agents-react/providers';
 import { ButtonGroup, ErrorBoundary, Pill, messageOf, Tooltip, FileIcon, Icon, IconButton, ContextMenu, tintStyle } from '@adecore/ui';
-import { notePaperOf, type CanvasNodeKind, type ProjectNode } from '@ruimte/contracts';
+import { notePaperOf, shownPath, type CanvasNodeKind, type ProjectNode } from '@ruimte/contracts';
 import clsx from 'clsx';
 import { ChevronDown, ChevronRight, CirclePower, CircleX, Crosshair, GitBranch, Hand, Shrink, X, type LucideIcon } from 'lucide-react';
 import { memo, useDeferredValue, useRef, useState, type CSSProperties, type ReactNode } from 'react';
@@ -113,7 +113,7 @@ function WaitingOnLine({ chatId, endpointId }: { chatId: string; endpointId: str
 
 function WorktreePill({ worktree }: { worktree: { path: string; branch: string } }) {
     return (
-        <Tooltip label={worktree.path}>
+        <Tooltip label={shownPath(worktree.path)}>
             <Pill mono icon={<Icon icon={GitBranch} size={12} />}>
                 {worktree.branch}
             </Pill>

@@ -122,12 +122,7 @@ beforeEach(() => {
             read: async () => ({ views: [{ id: 'main', kind: 'canvas', nodes }] })
         },
         starts: { modeOf: (nodeId: string) => modes[nodeId] ?? 'supervised' },
-        untrusted: {
-            node: (nodeId: string) => untrusted.has(nodeId),
-            inFolder: () => false,
-            follow: async () => {},
-            fromPeer: (nodeId: string) => untrusted.has(nodeId)
-        },
+        untrusted: { node: (nodeId: string) => untrusted.has(nodeId), inFolder: () => false, fromPeer: (nodeId: string) => untrusted.has(nodeId) },
         launches: launchHost()
     } as unknown as AgentHost;
 });

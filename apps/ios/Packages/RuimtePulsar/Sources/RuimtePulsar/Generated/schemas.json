@@ -8359,10 +8359,6 @@
       "path": {
         "type": "string",
         "minLength": 1
-      },
-      "projectId": {
-        "type": "string",
-        "minLength": 1
       }
     },
     "required": [
@@ -10860,10 +10856,6 @@
                 "type": "string",
                 "minLength": 1,
                 "maxLength": 4096
-              },
-              "projectId": {
-                "type": "string",
-                "minLength": 1
               }
             },
             "required": [
@@ -30876,37 +30868,6 @@
           },
           "scratch": {
             "type": "boolean"
-          },
-          "location": {
-            "type": "object",
-            "properties": {
-              "environment": {
-                "type": "string",
-                "minLength": 1,
-                "maxLength": 256
-              },
-              "instance": {
-                "type": "string",
-                "minLength": 1,
-                "maxLength": 512
-              },
-              "title": {
-                "type": "string",
-                "maxLength": 256
-              },
-              "worktreeRoots": {
-                "type": "array",
-                "items": {
-                  "type": "string",
-                  "minLength": 1
-                }
-              }
-            },
-            "required": [
-              "environment",
-              "instance",
-              "title"
-            ]
           }
         },
         "required": [
@@ -50885,25 +50846,6 @@
           "state"
         ]
       },
-      "location": {
-        "type": "object",
-        "properties": {
-          "environment": {
-            "type": "string",
-            "minLength": 1,
-            "maxLength": 256
-          },
-          "instance": {
-            "type": "string",
-            "minLength": 1,
-            "maxLength": 512
-          }
-        },
-        "required": [
-          "environment",
-          "instance"
-        ]
-      },
       "accountsCopied": {
         "type": "boolean"
       }
@@ -50913,83 +50855,6 @@
       "environment",
       "state",
       "ready"
-    ]
-  },
-  "request.environment.browse.payload": {
-    "$schema": "https://json-schema.org/draft/2020-12/schema",
-    "type": "object",
-    "properties": {
-      "environment": {
-        "type": "string",
-        "minLength": 1,
-        "maxLength": 256
-      },
-      "instance": {
-        "type": "string",
-        "minLength": 1,
-        "maxLength": 512
-      },
-      "path": {
-        "type": "string",
-        "maxLength": 4096
-      }
-    },
-    "required": [
-      "environment",
-      "instance",
-      "path"
-    ]
-  },
-  "request.environment.browse.result": {
-    "$schema": "https://json-schema.org/draft/2020-12/schema",
-    "type": "object",
-    "properties": {
-      "path": {
-        "type": "string",
-        "minLength": 1,
-        "maxLength": 4096
-      },
-      "parent": {
-        "anyOf": [
-          {
-            "type": "string",
-            "maxLength": 4096
-          },
-          {
-            "type": "null"
-          }
-        ]
-      },
-      "folders": {
-        "maxItems": 5000,
-        "type": "array",
-        "items": {
-          "type": "object",
-          "properties": {
-            "name": {
-              "type": "string",
-              "maxLength": 1024
-            },
-            "path": {
-              "type": "string",
-              "maxLength": 4096
-            }
-          },
-          "required": [
-            "name",
-            "path"
-          ]
-        }
-      },
-      "truncated": {
-        "type": "boolean"
-      }
-    },
-    "required": [
-      "path",
-      "parent",
-      "folders",
-      "truncated"
     ]
   },
   "request.environment.control.payload": {
@@ -51110,25 +50975,6 @@
         "required": [
           "kind",
           "state"
-        ]
-      },
-      "location": {
-        "type": "object",
-        "properties": {
-          "environment": {
-            "type": "string",
-            "minLength": 1,
-            "maxLength": 256
-          },
-          "instance": {
-            "type": "string",
-            "minLength": 1,
-            "maxLength": 512
-          }
-        },
-        "required": [
-          "environment",
-          "instance"
         ]
       },
       "accountsCopied": {
@@ -51265,25 +51111,6 @@
           "state"
         ]
       },
-      "location": {
-        "type": "object",
-        "properties": {
-          "environment": {
-            "type": "string",
-            "minLength": 1,
-            "maxLength": 256
-          },
-          "instance": {
-            "type": "string",
-            "minLength": 1,
-            "maxLength": 512
-          }
-        },
-        "required": [
-          "environment",
-          "instance"
-        ]
-      },
       "accountsCopied": {
         "type": "boolean"
       }
@@ -51295,55 +51122,6 @@
       "ready"
     ]
   },
-  "request.environment.instances.payload": {
-    "$schema": "https://json-schema.org/draft/2020-12/schema",
-    "type": "object",
-    "properties": {
-      "environment": {
-        "type": "string",
-        "minLength": 1,
-        "maxLength": 256
-      }
-    },
-    "required": [
-      "environment"
-    ]
-  },
-  "request.environment.instances.result": {
-    "$schema": "https://json-schema.org/draft/2020-12/schema",
-    "type": "object",
-    "properties": {
-      "instances": {
-        "maxItems": 500,
-        "type": "array",
-        "items": {
-          "type": "object",
-          "properties": {
-            "id": {
-              "type": "string",
-              "minLength": 1,
-              "maxLength": 512
-            },
-            "title": {
-              "type": "string",
-              "maxLength": 256
-            },
-            "detail": {
-              "type": "string",
-              "maxLength": 2000
-            }
-          },
-          "required": [
-            "id",
-            "title"
-          ]
-        }
-      }
-    },
-    "required": [
-      "instances"
-    ]
-  },
   "request.environment.list.payload": {
     "$schema": "https://json-schema.org/draft/2020-12/schema",
     "type": "object",
@@ -51353,7 +51131,10 @@
         "minLength": 1,
         "maxLength": 256
       }
-    }
+    },
+    "required": [
+      "projectId"
+    ]
   },
   "request.environment.list.result": {
     "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -51388,9 +51169,6 @@
                   "remove"
                 ]
               }
-            },
-            "instances": {
-              "type": "boolean"
             }
           },
           "required": [
@@ -51540,25 +51318,6 @@
           "state"
         ]
       },
-      "location": {
-        "type": "object",
-        "properties": {
-          "environment": {
-            "type": "string",
-            "minLength": 1,
-            "maxLength": 256
-          },
-          "instance": {
-            "type": "string",
-            "minLength": 1,
-            "maxLength": 512
-          }
-        },
-        "required": [
-          "environment",
-          "instance"
-        ]
-      },
       "accountsCopied": {
         "type": "boolean"
       }
@@ -51679,25 +51438,6 @@
         "required": [
           "kind",
           "state"
-        ]
-      },
-      "location": {
-        "type": "object",
-        "properties": {
-          "environment": {
-            "type": "string",
-            "minLength": 1,
-            "maxLength": 256
-          },
-          "instance": {
-            "type": "string",
-            "minLength": 1,
-            "maxLength": 512
-          }
-        },
-        "required": [
-          "environment",
-          "instance"
         ]
       },
       "accountsCopied": {
@@ -54361,10 +54101,6 @@
       },
       "hidden": {
         "type": "boolean"
-      },
-      "projectId": {
-        "type": "string",
-        "minLength": 1
       }
     },
     "required": [
@@ -54537,10 +54273,6 @@
         "type": "integer",
         "exclusiveMinimum": 0,
         "maximum": 2000
-      },
-      "projectId": {
-        "type": "string",
-        "minLength": 1
       }
     },
     "required": [
@@ -54631,10 +54363,6 @@
         "type": "integer",
         "exclusiveMinimum": 0,
         "maximum": 200
-      },
-      "projectId": {
-        "type": "string",
-        "minLength": 1
       }
     },
     "required": [
@@ -54737,10 +54465,6 @@
       "check": {
         "type": "string",
         "maxLength": 64
-      },
-      "projectId": {
-        "type": "string",
-        "minLength": 1
       }
     },
     "required": [
@@ -54815,10 +54539,6 @@
         "type": "boolean"
       },
       "within": {
-        "type": "string",
-        "minLength": 1
-      },
-      "projectId": {
         "type": "string",
         "minLength": 1
       }
@@ -54910,10 +54630,6 @@
       },
       "directory": {
         "type": "boolean"
-      },
-      "projectId": {
-        "type": "string",
-        "minLength": 1
       }
     },
     "required": [
@@ -54949,10 +54665,6 @@
         "minLength": 1
       },
       "knownVersion": {
-        "type": "string",
-        "minLength": 1
-      },
-      "projectId": {
         "type": "string",
         "minLength": 1
       }
@@ -55105,10 +54817,6 @@
       "acceptEncoding": {
         "type": "string",
         "const": "deflate-raw"
-      },
-      "projectId": {
-        "type": "string",
-        "minLength": 1
       }
     },
     "required": [
@@ -55203,10 +54911,6 @@
         "type": "string",
         "minLength": 1
       },
-      "projectId": {
-        "type": "string",
-        "minLength": 1
-      },
       "copyOnly": {
         "type": "boolean"
       }
@@ -55240,10 +54944,6 @@
         "type": "integer",
         "exclusiveMinimum": 0,
         "maximum": 200
-      },
-      "projectId": {
-        "type": "string",
-        "minLength": 1
       }
     },
     "required": [
@@ -55277,10 +54977,6 @@
       "path": {
         "type": "string",
         "minLength": 1
-      },
-      "projectId": {
-        "type": "string",
-        "minLength": 1
       }
     },
     "required": [
@@ -55297,10 +54993,6 @@
     "type": "object",
     "properties": {
       "path": {
-        "type": "string",
-        "minLength": 1
-      },
-      "projectId": {
         "type": "string",
         "minLength": 1
       }
@@ -55329,10 +55021,6 @@
         "type": "number"
       },
       "within": {
-        "type": "string",
-        "minLength": 1
-      },
-      "projectId": {
         "type": "string",
         "minLength": 1
       }
@@ -55396,10 +55084,6 @@
       },
       "replace": {
         "type": "boolean"
-      },
-      "projectId": {
-        "type": "string",
-        "minLength": 1
       }
     },
     "required": [
@@ -55494,10 +55178,6 @@
       },
       "expectedMtime": {
         "type": "number"
-      },
-      "projectId": {
-        "type": "string",
-        "minLength": 1
       }
     },
     "required": [
@@ -55584,10 +55264,6 @@
       },
       "amend": {
         "type": "boolean"
-      },
-      "projectId": {
-        "type": "string",
-        "minLength": 1
       }
     },
     "required": [
@@ -55644,10 +55320,6 @@
       "cwd": {
         "type": "string",
         "minLength": 1
-      },
-      "projectId": {
-        "type": "string",
-        "minLength": 1
       }
     },
     "required": [
@@ -55693,10 +55365,6 @@
         "minLength": 1
       },
       "path": {
-        "type": "string",
-        "minLength": 1
-      },
-      "projectId": {
         "type": "string",
         "minLength": 1
       }
@@ -55783,10 +55451,6 @@
         "type": "string",
         "minLength": 1,
         "maxLength": 4096
-      },
-      "projectId": {
-        "type": "string",
-        "minLength": 1
       }
     },
     "required": [
@@ -55865,10 +55529,6 @@
         "type": "string",
         "minLength": 1,
         "maxLength": 120
-      },
-      "projectId": {
-        "type": "string",
-        "minLength": 1
       }
     },
     "required": [
@@ -55988,10 +55648,6 @@
       "cwd": {
         "type": "string",
         "minLength": 1
-      },
-      "projectId": {
-        "type": "string",
-        "minLength": 1
       }
     },
     "required": [
@@ -56049,10 +55705,6 @@
         "type": "string",
         "minLength": 1,
         "maxLength": 4096
-      },
-      "projectId": {
-        "type": "string",
-        "minLength": 1
       }
     },
     "required": [
@@ -56104,10 +55756,6 @@
           "merge-base",
           "tips"
         ]
-      },
-      "projectId": {
-        "type": "string",
-        "minLength": 1
       }
     },
     "required": [
@@ -56520,10 +56168,6 @@
         "type": "integer",
         "minimum": 1,
         "maximum": 100
-      },
-      "projectId": {
-        "type": "string",
-        "minLength": 1
       }
     },
     "required": [
@@ -56623,10 +56267,6 @@
       "path": {
         "type": "string",
         "minLength": 1
-      },
-      "projectId": {
-        "type": "string",
-        "minLength": 1
       }
     },
     "required": [
@@ -56694,10 +56334,6 @@
     "type": "object",
     "properties": {
       "cwd": {
-        "type": "string",
-        "minLength": 1
-      },
-      "projectId": {
         "type": "string",
         "minLength": 1
       }
@@ -56801,10 +56437,6 @@
       },
       "omitNewText": {
         "type": "boolean"
-      },
-      "projectId": {
-        "type": "string",
-        "minLength": 1
       }
     },
     "required": [
@@ -56994,10 +56626,6 @@
           "type": "string",
           "minLength": 1
         }
-      },
-      "projectId": {
-        "type": "string",
-        "minLength": 1
       }
     },
     "required": [
@@ -57124,10 +56752,6 @@
           "type": "string",
           "pattern": "^[0-9a-f]{7,64}$"
         }
-      },
-      "projectId": {
-        "type": "string",
-        "minLength": 1
       }
     },
     "required": [
@@ -57181,10 +56805,6 @@
           "type": "string",
           "minLength": 1
         }
-      },
-      "projectId": {
-        "type": "string",
-        "minLength": 1
       }
     },
     "required": [
@@ -57266,10 +56886,6 @@
       "cwd": {
         "type": "string",
         "minLength": 1
-      },
-      "projectId": {
-        "type": "string",
-        "minLength": 1
       }
     },
     "required": [
@@ -57342,10 +56958,6 @@
       },
       "withBody": {
         "type": "boolean"
-      },
-      "projectId": {
-        "type": "string",
-        "minLength": 1
       }
     },
     "required": [
@@ -57710,10 +57322,6 @@
           "continue",
           "abort"
         ]
-      },
-      "projectId": {
-        "type": "string",
-        "minLength": 1
       }
     },
     "required": [
@@ -57774,10 +57382,6 @@
       "ref": {
         "type": "string",
         "minLength": 1
-      },
-      "projectId": {
-        "type": "string",
-        "minLength": 1
       }
     },
     "required": [
@@ -57806,10 +57410,6 @@
     "type": "object",
     "properties": {
       "cwd": {
-        "type": "string",
-        "minLength": 1
-      },
-      "projectId": {
         "type": "string",
         "minLength": 1
       }
@@ -57908,10 +57508,6 @@
       },
       "fresh": {
         "type": "boolean"
-      },
-      "projectId": {
-        "type": "string",
-        "minLength": 1
       }
     },
     "required": [
@@ -57989,10 +57585,6 @@
       },
       "hash": {
         "type": "string"
-      },
-      "projectId": {
-        "type": "string",
-        "minLength": 1
       }
     },
     "required": [
@@ -58040,10 +57632,6 @@
           "codex",
           "copilot"
         ]
-      },
-      "projectId": {
-        "type": "string",
-        "minLength": 1
       }
     },
     "required": [
@@ -58109,10 +57697,6 @@
       },
       "staged": {
         "type": "boolean"
-      },
-      "projectId": {
-        "type": "string",
-        "minLength": 1
       }
     },
     "required": [
@@ -58131,10 +57715,6 @@
     "type": "object",
     "properties": {
       "cwd": {
-        "type": "string",
-        "minLength": 1
-      },
-      "projectId": {
         "type": "string",
         "minLength": 1
       }
@@ -58297,10 +57877,6 @@
           "codex",
           "copilot"
         ]
-      },
-      "projectId": {
-        "type": "string",
-        "minLength": 1
       }
     },
     "required": [
@@ -58331,10 +57907,6 @@
       "cwd": {
         "type": "string",
         "minLength": 1
-      },
-      "projectId": {
-        "type": "string",
-        "minLength": 1
       }
     },
     "required": [
@@ -58351,10 +57923,6 @@
     "type": "object",
     "properties": {
       "cwd": {
-        "type": "string",
-        "minLength": 1
-      },
-      "projectId": {
         "type": "string",
         "minLength": 1
       },
@@ -58514,10 +58082,6 @@
           "type": "string",
           "minLength": 1
         }
-      },
-      "projectId": {
-        "type": "string",
-        "minLength": 1
       }
     },
     "required": [
@@ -58556,10 +58120,6 @@
     "type": "object",
     "properties": {
       "cwd": {
-        "type": "string",
-        "minLength": 1
-      },
-      "projectId": {
         "type": "string",
         "minLength": 1
       }
@@ -58830,10 +58390,6 @@
         "items": {
           "type": "string"
         }
-      },
-      "projectId": {
-        "type": "string",
-        "minLength": 1
       }
     },
     "required": [
@@ -59068,10 +58624,6 @@
       "into": {
         "type": "string",
         "minLength": 1
-      },
-      "projectId": {
-        "type": "string",
-        "minLength": 1
       }
     },
     "required": [
@@ -59157,10 +58709,6 @@
       },
       "stopAgent": {
         "type": "boolean"
-      },
-      "projectId": {
-        "type": "string",
-        "minLength": 1
       }
     },
     "required": [
@@ -59441,10 +58989,6 @@
       },
       "stopAgent": {
         "type": "boolean"
-      },
-      "projectId": {
-        "type": "string",
-        "minLength": 1
       }
     },
     "required": [
@@ -59462,10 +59006,6 @@
     "type": "object",
     "properties": {
       "folder": {
-        "type": "string",
-        "minLength": 1
-      },
-      "projectId": {
         "type": "string",
         "minLength": 1
       }
@@ -67940,37 +67480,6 @@
             },
             "scratch": {
               "type": "boolean"
-            },
-            "location": {
-              "type": "object",
-              "properties": {
-                "environment": {
-                  "type": "string",
-                  "minLength": 1,
-                  "maxLength": 256
-                },
-                "instance": {
-                  "type": "string",
-                  "minLength": 1,
-                  "maxLength": 512
-                },
-                "title": {
-                  "type": "string",
-                  "maxLength": 256
-                },
-                "worktreeRoots": {
-                  "type": "array",
-                  "items": {
-                    "type": "string",
-                    "minLength": 1
-                  }
-                }
-              },
-              "required": [
-                "environment",
-                "instance",
-                "title"
-              ]
             }
           },
           "required": [
@@ -68495,37 +68004,6 @@
           },
           "scratch": {
             "type": "boolean"
-          },
-          "location": {
-            "type": "object",
-            "properties": {
-              "environment": {
-                "type": "string",
-                "minLength": 1,
-                "maxLength": 256
-              },
-              "instance": {
-                "type": "string",
-                "minLength": 1,
-                "maxLength": 512
-              },
-              "title": {
-                "type": "string",
-                "maxLength": 256
-              },
-              "worktreeRoots": {
-                "type": "array",
-                "items": {
-                  "type": "string",
-                  "minLength": 1
-                }
-              }
-            },
-            "required": [
-              "environment",
-              "instance",
-              "title"
-            ]
           }
         },
         "required": [
@@ -68609,29 +68087,6 @@
     "$schema": "https://json-schema.org/draft/2020-12/schema",
     "type": "object",
     "properties": {
-      "location": {
-        "type": "object",
-        "properties": {
-          "environment": {
-            "type": "string",
-            "minLength": 1,
-            "maxLength": 256
-          },
-          "instance": {
-            "type": "string",
-            "minLength": 1,
-            "maxLength": 512
-          },
-          "title": {
-            "type": "string",
-            "maxLength": 256
-          }
-        },
-        "required": [
-          "environment",
-          "instance"
-        ]
-      },
       "projectId": {
         "type": "string",
         "minLength": 1
@@ -69139,37 +68594,6 @@
           },
           "scratch": {
             "type": "boolean"
-          },
-          "location": {
-            "type": "object",
-            "properties": {
-              "environment": {
-                "type": "string",
-                "minLength": 1,
-                "maxLength": 256
-              },
-              "instance": {
-                "type": "string",
-                "minLength": 1,
-                "maxLength": 512
-              },
-              "title": {
-                "type": "string",
-                "maxLength": 256
-              },
-              "worktreeRoots": {
-                "type": "array",
-                "items": {
-                  "type": "string",
-                  "minLength": 1
-                }
-              }
-            },
-            "required": [
-              "environment",
-              "instance",
-              "title"
-            ]
           }
         },
         "required": [
@@ -76925,37 +76349,6 @@
                 },
                 "scratch": {
                   "type": "boolean"
-                },
-                "location": {
-                  "type": "object",
-                  "properties": {
-                    "environment": {
-                      "type": "string",
-                      "minLength": 1,
-                      "maxLength": 256
-                    },
-                    "instance": {
-                      "type": "string",
-                      "minLength": 1,
-                      "maxLength": 512
-                    },
-                    "title": {
-                      "type": "string",
-                      "maxLength": 256
-                    },
-                    "worktreeRoots": {
-                      "type": "array",
-                      "items": {
-                        "type": "string",
-                        "minLength": 1
-                      }
-                    }
-                  },
-                  "required": [
-                    "environment",
-                    "instance",
-                    "title"
-                  ]
                 }
               },
               "required": [
@@ -77016,580 +76409,6 @@
     },
     "required": [
       "projects"
-    ]
-  },
-  "request.project.register.payload": {
-    "$schema": "https://json-schema.org/draft/2020-12/schema",
-    "type": "object",
-    "properties": {
-      "location": {
-        "type": "object",
-        "properties": {
-          "environment": {
-            "type": "string",
-            "minLength": 1,
-            "maxLength": 256
-          },
-          "instance": {
-            "type": "string",
-            "minLength": 1,
-            "maxLength": 512
-          },
-          "title": {
-            "type": "string",
-            "maxLength": 256
-          }
-        },
-        "required": [
-          "environment",
-          "instance"
-        ]
-      },
-      "folder": {
-        "type": "string",
-        "minLength": 1,
-        "maxLength": 4096
-      },
-      "name": {
-        "type": "string",
-        "maxLength": 256
-      }
-    },
-    "required": [
-      "location",
-      "folder"
-    ]
-  },
-  "request.project.register.result": {
-    "$schema": "https://json-schema.org/draft/2020-12/schema",
-    "type": "object",
-    "properties": {
-      "summary": {
-        "type": "object",
-        "properties": {
-          "projectId": {
-            "type": "string",
-            "minLength": 1
-          },
-          "name": {
-            "type": "string"
-          },
-          "color": {
-            "type": "string"
-          },
-          "folder": {
-            "type": "string",
-            "minLength": 1
-          },
-          "lastOpenedAt": {
-            "type": "number"
-          },
-          "closedAt": {
-            "type": [
-              "number",
-              "null"
-            ]
-          },
-          "available": {
-            "type": "boolean"
-          },
-          "icon": {
-            "oneOf": [
-              {
-                "type": "object",
-                "properties": {
-                  "kind": {
-                    "type": "string",
-                    "const": "lucide"
-                  },
-                  "value": {
-                    "type": "string",
-                    "minLength": 1,
-                    "maxLength": 64,
-                    "x-open-enum": [
-                      "box",
-                      "boxes",
-                      "package",
-                      "layers",
-                      "code",
-                      "terminal",
-                      "cpu",
-                      "circuit-board",
-                      "memory-stick",
-                      "pc-case",
-                      "laptop",
-                      "monitor",
-                      "smartphone",
-                      "tablet",
-                      "webcam",
-                      "printer",
-                      "hard-drive",
-                      "usb",
-                      "database",
-                      "server",
-                      "container",
-                      "network",
-                      "router",
-                      "ethernet-port",
-                      "cable",
-                      "plug",
-                      "wifi",
-                      "radio-tower",
-                      "satellite-dish",
-                      "cloud",
-                      "globe",
-                      "rocket",
-                      "zap",
-                      "flame",
-                      "sparkles",
-                      "star",
-                      "heart",
-                      "flag",
-                      "bookmark",
-                      "folder",
-                      "file-text",
-                      "book",
-                      "puzzle",
-                      "palette",
-                      "brush",
-                      "camera",
-                      "music",
-                      "video",
-                      "gamepad-2",
-                      "bot",
-                      "brain",
-                      "beaker",
-                      "wrench",
-                      "hammer",
-                      "shield",
-                      "key",
-                      "compass",
-                      "map",
-                      "leaf",
-                      "coffee",
-                      "pin",
-                      "target",
-                      "lightbulb",
-                      "archive",
-                      "inbox",
-                      "house",
-                      "briefcase",
-                      "code-xml",
-                      "braces",
-                      "square-terminal",
-                      "file-code",
-                      "binary",
-                      "regex",
-                      "variable",
-                      "blocks",
-                      "component",
-                      "git-branch",
-                      "git-merge",
-                      "git-pull-request",
-                      "git-fork",
-                      "bug",
-                      "test-tube-diagonal",
-                      "flask-conical",
-                      "workflow",
-                      "webhook",
-                      "bot-message-square",
-                      "brain-circuit",
-                      "wand-sparkles",
-                      "messages-square",
-                      "scan-eye",
-                      "audio-waveform",
-                      "app-window",
-                      "layout-dashboard",
-                      "layout-template",
-                      "panels-top-left",
-                      "mouse-pointer-click",
-                      "shopping-cart",
-                      "store",
-                      "mail",
-                      "server-cog",
-                      "cloud-cog",
-                      "gauge",
-                      "activity",
-                      "scroll-text",
-                      "bell",
-                      "lock",
-                      "fingerprint-pattern",
-                      "chart-line",
-                      "chart-column",
-                      "chart-pie",
-                      "table",
-                      "sheet",
-                      "calculator",
-                      "sigma",
-                      "atom",
-                      "dna",
-                      "telescope",
-                      "orbit",
-                      "microchip",
-                      "keyboard",
-                      "mouse",
-                      "headphones",
-                      "watch",
-                      "battery",
-                      "bluetooth",
-                      "thermometer",
-                      "pen-tool",
-                      "pencil-ruler",
-                      "shapes",
-                      "frame",
-                      "swatch-book",
-                      "type",
-                      "image",
-                      "film",
-                      "clapperboard",
-                      "mic",
-                      "notebook",
-                      "notebook-pen",
-                      "library-big",
-                      "newspaper",
-                      "graduation-cap",
-                      "languages",
-                      "quote",
-                      "presentation",
-                      "megaphone",
-                      "list-todo",
-                      "square-kanban",
-                      "clipboard-list",
-                      "calendar",
-                      "milestone",
-                      "trophy",
-                      "hourglass",
-                      "timer",
-                      "users",
-                      "handshake",
-                      "wallet",
-                      "sprout",
-                      "trees",
-                      "mountain",
-                      "sun",
-                      "moon",
-                      "plane",
-                      "ship",
-                      "anchor",
-                      "life-buoy",
-                      "pizza",
-                      "gift",
-                      "dumbbell",
-                      "bike",
-                      "paw-print",
-                      "tag",
-                      "link",
-                      "eye",
-                      "search",
-                      "hash",
-                      "crown",
-                      "gem",
-                      "award",
-                      "face-slightly-smiling",
-                      "thumbs-up",
-                      "clock",
-                      "clover",
-                      "command",
-                      "parentheses",
-                      "asterisk",
-                      "file-braces",
-                      "file-diff",
-                      "folder-git-2",
-                      "git-commit-horizontal",
-                      "git-compare",
-                      "combine",
-                      "refresh-cw",
-                      "toggle-right",
-                      "construction",
-                      "message-circle",
-                      "speech",
-                      "brain-cog",
-                      "waypoints",
-                      "route",
-                      "split",
-                      "scan-text",
-                      "drama",
-                      "shopping-bag",
-                      "credit-card",
-                      "qr-code",
-                      "rss",
-                      "at-sign",
-                      "send",
-                      "share-2",
-                      "text-cursor-input",
-                      "monitor-smartphone",
-                      "user-round",
-                      "person-wheelchair-mobility",
-                      "cookie",
-                      "database-backup",
-                      "server-crash",
-                      "cloud-upload",
-                      "logs",
-                      "radar",
-                      "siren",
-                      "triangle-exclamation-point",
-                      "shield-check",
-                      "key-round",
-                      "globe-lock",
-                      "vault",
-                      "power",
-                      "chart-area",
-                      "chart-scatter",
-                      "chart-network",
-                      "chart-candlestick",
-                      "trending-up",
-                      "percent",
-                      "funnel",
-                      "pi",
-                      "infinity",
-                      "microscope",
-                      "magnet",
-                      "binoculars",
-                      "tv",
-                      "speaker",
-                      "joystick",
-                      "nfc",
-                      "cctv",
-                      "drone",
-                      "fan",
-                      "solar-panel",
-                      "plug-zap",
-                      "battery-charging",
-                      "pipette",
-                      "contrast",
-                      "blend",
-                      "spline",
-                      "vector-square",
-                      "ruler",
-                      "crop",
-                      "paint-roller",
-                      "stamp",
-                      "images",
-                      "aperture",
-                      "projector",
-                      "mic-signal",
-                      "radio",
-                      "volume-2",
-                      "disc-3",
-                      "piano",
-                      "guitar",
-                      "drum",
-                      "cassette-tape",
-                      "pen",
-                      "feather",
-                      "highlighter",
-                      "sticky-note",
-                      "book-open",
-                      "scroll",
-                      "text-initial",
-                      "signature",
-                      "school",
-                      "lectern",
-                      "list-checks",
-                      "clipboard-check",
-                      "calendar-check",
-                      "alarm-clock",
-                      "map-pin",
-                      "repeat",
-                      "goal",
-                      "vote",
-                      "contact",
-                      "banknote",
-                      "coins",
-                      "receipt",
-                      "piggy-bank",
-                      "hand-coins",
-                      "landmark",
-                      "building-complex",
-                      "factory",
-                      "warehouse",
-                      "truck",
-                      "scale",
-                      "gavel",
-                      "id-card",
-                      "hard-hat",
-                      "dices",
-                      "swords",
-                      "chess-knight",
-                      "spade",
-                      "ghost",
-                      "skull",
-                      "castle",
-                      "toy-brick",
-                      "volleyball",
-                      "ferris-wheel",
-                      "party-popper",
-                      "ticket",
-                      "sofa",
-                      "lamp",
-                      "bed-double",
-                      "bath",
-                      "door-open",
-                      "refrigerator",
-                      "washing-machine",
-                      "heater",
-                      "toolbox",
-                      "shovel",
-                      "heart-pulse",
-                      "stethoscope",
-                      "pill",
-                      "syringe",
-                      "hospital",
-                      "baby",
-                      "person-arms-spread",
-                      "footprints",
-                      "utensils",
-                      "chef-hat",
-                      "cooking-pot",
-                      "soup",
-                      "salad",
-                      "sandwich",
-                      "croissant",
-                      "cake-slice",
-                      "ice-cream-cone",
-                      "apple",
-                      "cherry",
-                      "carrot",
-                      "wheat",
-                      "egg",
-                      "beer",
-                      "wine",
-                      "car",
-                      "bus",
-                      "train-front",
-                      "motorbike",
-                      "sailboat",
-                      "caravan",
-                      "helicopter",
-                      "tent",
-                      "luggage",
-                      "backpack",
-                      "hotel",
-                      "fuel",
-                      "earth",
-                      "flower-2",
-                      "tree-pine",
-                      "tree-palm",
-                      "waves-horizontal",
-                      "volcano",
-                      "snowflake",
-                      "cloud-sun",
-                      "cloud-lightning",
-                      "wind",
-                      "droplets",
-                      "umbrella",
-                      "rainbow",
-                      "cat",
-                      "dog",
-                      "bird",
-                      "fish",
-                      "rabbit",
-                      "turtle",
-                      "squirrel",
-                      "snail"
-                    ]
-                  }
-                },
-                "required": [
-                  "kind",
-                  "value"
-                ]
-              },
-              {
-                "type": "object",
-                "properties": {
-                  "kind": {
-                    "type": "string",
-                    "const": "image"
-                  },
-                  "value": {
-                    "type": "string"
-                  },
-                  "version": {
-                    "type": "string"
-                  }
-                },
-                "required": [
-                  "kind",
-                  "value",
-                  "version"
-                ]
-              },
-              {
-                "type": "object",
-                "properties": {
-                  "kind": {
-                    "type": "string",
-                    "const": "initial"
-                  },
-                  "value": {
-                    "type": "string"
-                  }
-                },
-                "required": [
-                  "kind",
-                  "value"
-                ]
-              }
-            ]
-          },
-          "nameSource": {
-            "type": "string",
-            "enum": [
-              "chosen",
-              "folder"
-            ],
-            "x-open-values": true
-          },
-          "scratch": {
-            "type": "boolean"
-          },
-          "location": {
-            "type": "object",
-            "properties": {
-              "environment": {
-                "type": "string",
-                "minLength": 1,
-                "maxLength": 256
-              },
-              "instance": {
-                "type": "string",
-                "minLength": 1,
-                "maxLength": 512
-              },
-              "title": {
-                "type": "string",
-                "maxLength": 256
-              },
-              "worktreeRoots": {
-                "type": "array",
-                "items": {
-                  "type": "string",
-                  "minLength": 1
-                }
-              }
-            },
-            "required": [
-              "environment",
-              "instance",
-              "title"
-            ]
-          }
-        },
-        "required": [
-          "projectId",
-          "name",
-          "color",
-          "folder",
-          "lastOpenedAt",
-          "available",
-          "icon",
-          "nameSource"
-        ]
-      }
-    },
-    "required": [
-      "summary"
     ]
   },
   "request.project.release.payload": {
@@ -85930,37 +84749,6 @@
           },
           "scratch": {
             "type": "boolean"
-          },
-          "location": {
-            "type": "object",
-            "properties": {
-              "environment": {
-                "type": "string",
-                "minLength": 1,
-                "maxLength": 256
-              },
-              "instance": {
-                "type": "string",
-                "minLength": 1,
-                "maxLength": 512
-              },
-              "title": {
-                "type": "string",
-                "maxLength": 256
-              },
-              "worktreeRoots": {
-                "type": "array",
-                "items": {
-                  "type": "string",
-                  "minLength": 1
-                }
-              }
-            },
-            "required": [
-              "environment",
-              "instance",
-              "title"
-            ]
           }
         },
         "required": [
@@ -86890,37 +85678,6 @@
           },
           "scratch": {
             "type": "boolean"
-          },
-          "location": {
-            "type": "object",
-            "properties": {
-              "environment": {
-                "type": "string",
-                "minLength": 1,
-                "maxLength": 256
-              },
-              "instance": {
-                "type": "string",
-                "minLength": 1,
-                "maxLength": 512
-              },
-              "title": {
-                "type": "string",
-                "maxLength": 256
-              },
-              "worktreeRoots": {
-                "type": "array",
-                "items": {
-                  "type": "string",
-                  "minLength": 1
-                }
-              }
-            },
-            "required": [
-              "environment",
-              "instance",
-              "title"
-            ]
           }
         },
         "required": [
@@ -88970,37 +87727,6 @@
                 },
                 "scratch": {
                   "type": "boolean"
-                },
-                "location": {
-                  "type": "object",
-                  "properties": {
-                    "environment": {
-                      "type": "string",
-                      "minLength": 1,
-                      "maxLength": 256
-                    },
-                    "instance": {
-                      "type": "string",
-                      "minLength": 1,
-                      "maxLength": 512
-                    },
-                    "title": {
-                      "type": "string",
-                      "maxLength": 256
-                    },
-                    "worktreeRoots": {
-                      "type": "array",
-                      "items": {
-                        "type": "string",
-                        "minLength": 1
-                      }
-                    }
-                  },
-                  "required": [
-                    "environment",
-                    "instance",
-                    "title"
-                  ]
                 }
               },
               "required": [
@@ -114711,25 +113437,6 @@
           "state"
         ]
       },
-      "location": {
-        "type": "object",
-        "properties": {
-          "environment": {
-            "type": "string",
-            "minLength": 1,
-            "maxLength": 256
-          },
-          "instance": {
-            "type": "string",
-            "minLength": 1,
-            "maxLength": 512
-          }
-        },
-        "required": [
-          "environment",
-          "instance"
-        ]
-      },
       "accountsCopied": {
         "type": "boolean"
       }
@@ -114820,10 +113527,6 @@
         "items": {
           "type": "string"
         }
-      },
-      "projectId": {
-        "type": "string",
-        "minLength": 1
       }
     },
     "required": [
@@ -114836,9 +113539,6 @@
     "type": "object",
     "properties": {
       "cwd": {
-        "type": "string"
-      },
-      "projectId": {
         "type": "string"
       },
       "changedPaths": {
@@ -115108,9 +113808,6 @@
       "cwd": {
         "type": "string"
       },
-      "projectId": {
-        "type": "string"
-      },
       "status": {
         "type": "object",
         "properties": {
@@ -115253,9 +113950,6 @@
     "type": "object",
     "properties": {
       "repo": {
-        "type": "string"
-      },
-      "projectId": {
         "type": "string"
       }
     },
@@ -124586,37 +123280,6 @@
           },
           "scratch": {
             "type": "boolean"
-          },
-          "location": {
-            "type": "object",
-            "properties": {
-              "environment": {
-                "type": "string",
-                "minLength": 1,
-                "maxLength": 256
-              },
-              "instance": {
-                "type": "string",
-                "minLength": 1,
-                "maxLength": 512
-              },
-              "title": {
-                "type": "string",
-                "maxLength": 256
-              },
-              "worktreeRoots": {
-                "type": "array",
-                "items": {
-                  "type": "string",
-                  "minLength": 1
-                }
-              }
-            },
-            "required": [
-              "environment",
-              "instance",
-              "title"
-            ]
           }
         },
         "required": [

@@ -49,9 +49,8 @@ export class DiagramStore extends ProjectViewFileStore<DiagramDocument, DiagramC
             if (problem) {
                 throw new DiagramError('diagram-invalid', problem);
             }
-            const place = await this.viewPlace(placeOf, projectId, viewId);
-            const path = this.pathIn(place, viewId);
-            const outcome = await readDiagram(path, { fs: place.fs });
+            const path = this.pathIn(await this.viewPlace(placeOf, projectId, viewId), viewId);
+            const outcome = await readDiagram(path);
             if (outcome.kind === 'invalid') {
                 throw new DiagramError('diagram-invalid', `The file of ${viewId} is not a diagram Ruimte will write over: ${outcome.message}`);
             }
@@ -59,7 +58,7 @@ export class DiagramStore extends ProjectViewFileStore<DiagramDocument, DiagramC
                 throw new DiagramError('diagram-invalid', tooNewMessage('diagram'));
             }
             const document = DIAGRAM_FILES.documentOf(content, (outcome.kind === 'ok' ? outcome.document.rev : 0) + 1);
-            const text = await writeDiagram(path, document, place.fs);
+            const text = await writeDiagram(path, document);
             this.noteWritten(projectId, viewId, document.rev, text);
             this.emit(DIAGRAM_FILES.changed(projectId, viewId, document));
             return document.rev;

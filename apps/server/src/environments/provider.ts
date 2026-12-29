@@ -12,12 +12,8 @@ export interface EnvironmentShare {
 
 /* The project an environment is asked about. */
 export interface EnvironmentTarget {
-    // Empty when the machine asks about an instance no project lives in yet.
     projectId: string;
-    // The project folder on the machine, or its path inside for a project that lives in `instance`.
     folder: string;
-    // The instance (`instances`) a project lives in; absent for a folder on the machine.
-    instance?: string;
     // The config folders of the CLIs' accounts on this machine, which a provider makes available at `inside`, by a copy
     // or a mount, so a CLI there signs in as Ruimte's account does here. Only folders that exist.
     shares: readonly EnvironmentShare[];
@@ -62,16 +58,6 @@ export interface EnvironmentProvider {
     control(target: EnvironmentTarget, action: EnvironmentAction): Promise<void>;
     exec(target: EnvironmentTarget, options: { tty: boolean }): Promise<string[]>;
     mounts(target: EnvironmentTarget): Promise<Mount[]>;
-    // The instances a project can live in (running containers, ssh hosts); null for a provider that lists none, which
-    // supports only folders on the machine it mounts.
-    readonly instances: (() => Promise<EnvironmentInstance[]>) | null;
-}
-
-/* One instance as its provider lists it. */
-export interface EnvironmentInstance {
-    id: string;
-    title: string;
-    detail?: string;
 }
 
 /* Where the providers come from: the extension host, which adds and drops them as extensions start and stop. */

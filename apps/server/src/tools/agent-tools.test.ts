@@ -429,7 +429,7 @@ describe('agent.start from Voice', () => {
         const place: IndexedPlace = { projectId: fx.projectId, folder: fx.folder, standing: 'outside', canvasId };
         const withUntrusted: AgentHost = {
             ...fx.host(),
-            untrusted: { node: () => false, inFolder: (path) => untrusted && path === fx.folder, follow: async () => {}, fromPeer: () => false }
+            untrusted: { node: () => false, inFolder: (path) => untrusted && path === fx.folder, fromPeer: () => false }
         };
         return voiceActionCall(withUntrusted, place, voiceCaller({ projectId: fx.projectId }));
     }

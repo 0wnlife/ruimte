@@ -64,20 +64,20 @@ function untrusted(): OneShotPlace {
 describe.skipIf(process.platform === 'win32')('outside a checkout that came from another machine', () => {
     test('a commit message is written', async () => {
         await stage();
-        await onMachine(() => suggestMessage(repo, registry, { cwdFor: (folder) => untrusted().cwdFor(folder, null) }));
+        await onMachine(() => suggestMessage(repo, registry, { cwdFor: (folder) => untrusted().cwdFor(folder) }));
         expect(await ranIn()).toBe(join(home, 'oneshot'));
     });
 
     test('help with a conflict runs', async () => {
         await conflict();
         await onMachine(() =>
-            resolveWithAgent(repo, 'file.txt', { ours: 'main', theirs: 'side' }, registry, { cwdFor: (folder) => untrusted().cwdFor(folder, null) })
+            resolveWithAgent(repo, 'file.txt', { ours: 'main', theirs: 'side' }, registry, { cwdFor: (folder) => untrusted().cwdFor(folder) })
         );
         expect(await ranIn()).toBe(join(home, 'oneshot'));
     });
 
     test('a chat title is asked', async () => {
-        const cwd = await untrusted().cwdFor(repo, null);
+        const cwd = await untrusted().cwdFor(repo);
         expect(await suggestChatTitle(registry as unknown as AgentsProviderRegistry, 'codex', { prompt: 'hello', answer: 'hi', cwd })).toBe('A thing');
         expect(await ranIn()).toBe(join(home, 'oneshot'));
     });

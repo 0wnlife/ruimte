@@ -54,7 +54,7 @@ export function projectSearch(
             output: artifactSource({ artifacts: artifacts.artifacts, titleOf: (chatId) => index.titleFor(chatId) }),
             commits: new CommitSource({
                 reposOf: async (projectId) => {
-                    const project = projects.store.machineFolderOf(projectId);
+                    const project = index.folderOf(projectId);
 
                     return project === null ? [] : (await cachedRepos(project)).repos;
                 },

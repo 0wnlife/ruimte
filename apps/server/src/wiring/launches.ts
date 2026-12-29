@@ -10,7 +10,7 @@ import { LaunchApprovalRequests } from '../launches/approval-requests.ts';
 import { BeforeStartLaunches } from '../launches/before-start.ts';
 import { LaunchRunner, realClock } from '../launches/runner.ts';
 import { managerSessions } from '../launches/sessions.ts';
-import { LaunchError, LaunchStore } from '../launches/store.ts';
+import { LaunchStore } from '../launches/store.ts';
 import { foregroundGroup } from '../processes/foreground.ts';
 import type { ProjectStore } from '../projects/project-store.ts';
 import { SecretStore } from '../secrets/secret-store.ts';
@@ -51,19 +51,8 @@ interface LaunchesInput {
 export function wireLaunches({ home, stores, agents, work, projects, later }: LaunchesInput): LaunchesBundle {
     const { sessions, chats } = agents;
     const secretStore = new SecretStore(home);
-    /*
-     * The folder of a project on the machine. Launches read their files and run here, so a project that lives inside an
-     * environment has none yet: its path there must never be read as a folder of the machine.
-     */
-    const folderOf = (projectId: string): string | null => {
-        const location = projects.locationOf(projectId);
-        if (location !== null) {
-            throw new LaunchError('project-not-found', `This project lives in ${location.title}, where launches do not run yet`);
-        }
-        return projects.index.folderOf(projectId);
-    };
     const store = new LaunchStore({
-        projects: { folderOf, worktreePaths: (folder) => later.git().checkouts.paths(folder) },
+        projects: { folderOf: (projectId) => projects.index.folderOf(projectId), worktreePaths: (folder) => later.git().checkouts.paths(folder) },
         approvals: stores.commandApprovals,
         secrets: secretStore,
         afterSettle: work.afterSettleStore,
@@ -138,7 +127,7 @@ export function wireLaunches({ home, stores, agents, work, projects, later }: La
         runner,
         projectOf: (chatId) => projects.index.locate(chatId)?.projectId ?? null,
         isPeerChat: (chatId) => agents.untrusted.node(chatId),
-        folderOf: (projectId) => projects.machineFolderOf(projectId),
+        folderOf: (projectId) => projects.index.folderOf(projectId),
         worktreesOf: async (folder) => (await worktreesOf(folder)).map((worktree) => worktree.path),
         pathInRepo,
         ofKind: (kind) => stores.outbox.ofKind(kind),
@@ -162,7 +151,7 @@ export function wireLaunches({ home, stores, agents, work, projects, later }: La
         },
         projectOf: (chatId) => projects.index.locate(chatId)?.projectId ?? null,
         isPeerChat: (chatId) => agents.untrusted.node(chatId),
-        folderOf: (projectId) => projects.machineFolderOf(projectId),
+        folderOf: (projectId) => projects.index.folderOf(projectId),
         worktreesOf,
         pathInRepo,
         sendFirstPrompt: (chatId) => agents.chatManager.sendFirstPrompt(chatId),

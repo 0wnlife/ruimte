@@ -11,7 +11,6 @@ import { useProject } from '@/state/project';
 import { nodesOfView, useViewNodes } from '@/state/view-nodes';
 import { orNull, type Transport } from '@/transport-api/transport';
 import { machineAnswers } from '@/transport/features';
-import { isOwnGitEvent } from '@/transport/project-scope';
 import { useOptionalConnection } from '@/workspace/context';
 import { worktreeOfPath } from '@/worktree-rules/worktree-rows';
 
@@ -66,7 +65,7 @@ export class WorktreeLists {
 
     hold(transport: Transport, endpointId: string, folder: string, inspect: boolean): () => void {
         const key = endpointKey(endpointId, folder);
-        const current = this.held.get(key) ?? this.open(transport, endpointId, folder);
+        const current = this.held.get(key) ?? this.open(transport, key, folder);
         current.count += 1;
         if (inspect) {
             current.inspecting += 1;
@@ -92,8 +91,7 @@ export class WorktreeLists {
         };
     }
 
-    private open(transport: Transport, endpointId: string, folder: string): Held {
-        const key = endpointKey(endpointId, folder);
+    private open(transport: Transport, key: string, folder: string): Held {
         let generation = 0;
         const entry: Held = {
             count: 0,
@@ -133,11 +131,7 @@ export class WorktreeLists {
             stop: () => undefined
         };
         // The event names the repository, not the folder a project sits in, so every list of the machine asks again.
-        const offChanged = transport.on('git.worktrees', (payload) => {
-            if (isOwnGitEvent(endpointId, payload)) {
-                entry.reload();
-            }
-        });
+        const offChanged = transport.on('git.worktrees', () => entry.reload());
         const offStatus = transport.subscribeStatus((status) => {
             if (status === 'open') {
                 entry.reload();

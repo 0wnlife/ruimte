@@ -146,7 +146,7 @@ export function daemonAreas(input: AreaInput, later: AreaLater): Area[] {
         skillArea({ skills: () => agents.skills.list() }),
         activityArea({ activity: work.activity }),
         gitArea(gitDeps(input)),
-        hostArea({ changes: input.git.shownChanges, machineHome: machine.machineHome, folderOf: (projectId) => store.machineFolderOf(projectId) }),
+        hostArea({ changes: input.git.shownChanges, machineHome: machine.machineHome, folderOf: (projectId) => store.index.folderOf(projectId) }),
         mergeProposalsArea({ proposals: input.git.mergeProposals }),
         agentWorkLifecycle(work, stores.outbox),
         agentsLifecycle(agents),
@@ -172,12 +172,7 @@ export function daemonAreas(input: AreaInput, later: AreaLater): Area[] {
         devicesLifecycle(devices),
         deviceArea({ devices: devices.devices, control: devices.deviceControl, watch: devices.deviceWatch, streamingAllowed, home: runtime.config.home }),
         projectArea(projectDeps(input)),
-        projectFoldersArea({
-            folders: input.git.addedFolders,
-            folderOf: (projectId) => store.index.folderOf(projectId),
-            isInside: (projectId) => input.environments.environments.locationOf(projectId) !== null,
-            changed: () => forgetRepos()
-        }),
+        projectFoldersArea({ folders: input.git.addedFolders, folderOf: (projectId) => store.index.folderOf(projectId), changed: () => forgetRepos() }),
         drawingArea({ store: projects.drawings }),
         diagramArea({ store: projects.diagrams }),
         launchesArea({ store: launches.store, runner: launches.runner, approvals: launches.approvals, beforeStart: launches.beforeStart }),

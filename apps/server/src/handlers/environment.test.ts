@@ -10,7 +10,6 @@ function setup(bound: string | null) {
     const environments = {
         onChange: () => () => undefined,
         bindingOf: () => bound,
-        locationOf: () => null,
         serves: () => true,
         offers: () => true,
         isControlling: () => false,

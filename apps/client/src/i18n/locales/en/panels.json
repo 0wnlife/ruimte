@@ -143,6 +143,7 @@
         "reading": "Reading {{name}}…",
         "revealIn": "Reveal in {{app}}",
         "revealCopyIn": "Reveal a copy in {{app}}",
+        "openInBrowserFailed": "Could not open this page",
         "tab": {
             "close": "Close tab",
             "closeAll": "Close all tabs",
@@ -250,7 +251,6 @@
             "keepEditing": "Keep editing"
         },
         "revealFailed": "Could not show this in the file manager",
-        "openInBrowserFailed": "Could not open this page",
         "breadcrumb": "Cursor location",
         "agent": {
             "editing": "{{name}} is editing",

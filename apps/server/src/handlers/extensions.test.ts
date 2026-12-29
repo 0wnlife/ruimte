@@ -45,7 +45,6 @@ function contextRead(reads: string[] = []): (of: { nodeIds?: string[]; viewId?: 
     const deps = {
         viewsOf: () => [canvas('plan', 'a1', 'a2'), canvas('notes', 'b1'), agentsCanvas()],
         folderOf: () => '/work',
-        machineFolderOf: () => '/work',
         readSource: async (source: { id: string; text?: string }) => {
             reads.push(source.id);
 
@@ -117,7 +116,7 @@ describe('extension.agentStream', () => {
         const provider = { kind: 'claude', name: 'Probe', command: ['ruimte-no-such-cli'], oneShotArgs: (prompt: string) => [prompt] };
         const deps = {
             providers: { oneShotProvider: () => looked },
-            machineFolderOf: () => null,
+            folderOf: () => null,
             cwdFor: async (folder: string) => folder
         } as unknown as ExtensionHandlerDeps;
 

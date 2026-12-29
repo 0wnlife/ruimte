@@ -45,7 +45,6 @@ function handlersFor(
     const deps = {
         providers: { oneShotProvider: async () => provider } as unknown as ProviderRegistry,
         folderOf: () => null,
-        machineFolderOf: () => null,
         cwdFor: async (folder: string) => folder
     } as unknown as ExtensionHandlerDeps;
 

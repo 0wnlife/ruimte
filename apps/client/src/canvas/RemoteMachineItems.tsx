@@ -12,7 +12,6 @@ import { useOtherMachines } from '@/machines/use-other-machines';
 import { useLinkedMachines } from '@/output/linked-machines';
 import { useCanvas } from '@/state/canvas';
 import { useDocument } from '@/state/document';
-import { useInsideProject } from '@/state/project';
 import { useProjectList } from '@/state/project-list';
 import { machineAnswers } from '@/transport/features';
 import { useEndpointConnection } from '@/transport/status';
@@ -29,9 +28,7 @@ export function RemoteMachineItems({ at }: { at: () => Point }) {
     const shared = useDocument((s) => viewId !== null && s.shared.includes(viewId));
     const machines = useOtherMachines();
     const links = useLinkedMachines();
-    // Another machine gets this project by cloning its checkout from here, which a project inside an environment has none of.
-    const inside = useInsideProject();
-    if (machines.length === 0 || viewId === null || inside) {
+    if (machines.length === 0 || viewId === null) {
         return null;
     }
     return (

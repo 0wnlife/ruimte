@@ -1,12 +1,5 @@
 import { messageOf } from '@adecore/ui';
-import type {
-    EnvironmentBrowseResult,
-    EnvironmentInfo,
-    EnvironmentInstance,
-    EnvironmentManageAction,
-    EnvironmentStatus,
-    ProjectSummary
-} from '@ruimte/contracts';
+import type { EnvironmentInfo, EnvironmentManageAction, EnvironmentStatus } from '@ruimte/contracts';
 import i18next from 'i18next';
 import { environmentStatusOf, useEnvironments, type EnvironmentControlAction } from '@/environments/state';
 import { defaultProjectStore, isScratchProject } from '@/state/project';
@@ -199,92 +192,4 @@ export async function controlEnvironment(action: EnvironmentControlAction): Prom
     } catch (e) {
         useToasts.getState().show({ kind: 'error', title: i18next.t(`shell:environment.controlFailed.${action}`), description: messageOf(e) });
     }
-}
-
-/* An instance of an environment a project lives in, or is about to. */
-export interface InstanceRef {
-    environment: string;
-    instance: string;
-}
-
-/* Whether the machine opens projects that live inside an environment; one from before that offers only folders on it. */
-export function machineOpensInside(endpointId: string): boolean {
-    return machineAnswers(pool.statusOf(endpointId), 'environment.browse');
-}
-
-function insideLink(endpointId: string): Transport {
-    const link = machineOpensInside(endpointId) ? transportFor(endpointId) : null;
-    if (link === null) {
-        throw new Error(i18next.t('shell:environment.unsupported'));
-    }
-    return link;
-}
-
-/* The environments a project can live inside: those whose provider lists instances. */
-export async function insideEnvironments(endpointId: string): Promise<EnvironmentInfo[]> {
-    const { environments } = await insideLink(endpointId).request('environment.list', {});
-    return environments.filter((environment) => environment.instances !== false);
-}
-
-export async function listInstances(endpointId: string, environment: string): Promise<EnvironmentInstance[]> {
-    return (await insideLink(endpointId).request('environment.instances', { environment })).instances;
-}
-
-/* Whether the machine can name a project inside a stopped instance (`project.register`), which a start needs first. */
-export function machineRegistersInside(endpointId: string): boolean {
-    return machineAnswers(pool.statusOf(endpointId), 'project.register');
-}
-
-/*
- * The project at a path inside an instance, known to the machine without reading inside, so its instance can be started
- * for it by its id; the project already there when there is one.
- */
-export async function registerInside(endpointId: string, location: InstanceRef & { title: string }, folder: string): Promise<ProjectSummary> {
-    const link = machineRegistersInside(endpointId) ? transportFor(endpointId) : null;
-    if (link === null) {
-        throw new Error(i18next.t('shell:environment.unsupported'));
-    }
-    return (await link.request('project.register', { location, folder })).summary;
-}
-
-/* The folders inside a ready instance, one level at a time; an empty path is its home folder. */
-export function browseInstance(endpointId: string, location: InstanceRef, path: string): Promise<EnvironmentBrowseResult> {
-    return insideLink(endpointId).request('environment.browse', { ...location, path });
-}
-
-// How often a start the client waits on is asked about: news of an instance goes only to clients holding a project in it.
-export const READY_POLL_MS = 2_000;
-// A start may build an image first; past this the client stops waiting and says so.
-const READY_WAIT_MS = 10 * 60_000;
-
-/*
- * Waits until an environment a person started is ready, asking the machine every `READY_POLL_MS`. A state that is
- * neither starting nor running ends the wait with its reason, so a failed start never reads as one still coming.
- */
-export async function untilReady(ask: () => Promise<EnvironmentStatus>, wait: (ms: number) => Promise<void> = sleep): Promise<EnvironmentStatus> {
-    const giveUp = Date.now() + READY_WAIT_MS;
-    for (;;) {
-        const status = await ask();
-        if (status.ready) {
-            return status;
-        }
-        if (status.state !== 'starting' && status.state !== 'running') {
-            throw new Error(status.detail ?? i18next.t('shell:environment.notReady'));
-        }
-        if (Date.now() > giveUp) {
-            throw new Error(i18next.t('shell:environment.notReady'));
-        }
-        await wait(READY_POLL_MS);
-    }
-}
-
-function sleep(ms: number): Promise<void> {
-    return new Promise((resolve) => setTimeout(resolve, ms));
-}
-
-/* Starts the environment of a project that lives inside one and resolves once it is ready, so the project can open. */
-export async function startProjectInside(endpointId: string, projectId: string): Promise<void> {
-    const link = insideLink(endpointId);
-    await link.request('environment.control', { projectId, action: 'start' });
-    await untilReady(() => link.request('environment.status', { projectId }));
 }

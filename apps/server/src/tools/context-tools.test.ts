@@ -262,7 +262,7 @@ describe('the other chats of its own project', () => {
     });
 
     test('stay closed to an agent another machine started and to one in Chats', async () => {
-        const fromPeer = reader({ untrusted: { node: () => true, inFolder: () => false, follow: async () => {}, fromPeer: (id) => id === 'term-1' } });
+        const fromPeer = reader({ untrusted: { node: () => true, inFolder: () => false, fromPeer: (id) => id === 'term-1' } });
         const inChats = reader();
         inChats.reach = { ...inChats.reach!, open: async () => [], recent: async () => [] };
 

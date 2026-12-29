@@ -1,9 +1,7 @@
+import { join } from 'node:path';
 import { settled, type Settled, type WatchSeams } from '@adecore/agents';
 import { PRIVATE_DIR, PROJECT_DIR } from '@ruimte/contracts';
-import { pathsOf } from '../disk/paths.ts';
-import type { ProjectFs } from '../disk/project-fs.ts';
-import { watchSeamsOf } from './project-disk.ts';
-import { projectDirsOf, PROJECT_FILE, WATCH_SETTLE_MS, watchFolderChain, type FolderChain } from './project-files.ts';
+import { PROJECT_FILE, WATCH_SETTLE_MS, watchFolderChain, type FolderChain } from './project-files.ts';
 import { ICON_INPUT_FOLDERS, isIconInput } from './project-identity.ts';
 
 /* What changed: the shared or the private file, or a file the project's icon is derived from. */
@@ -18,8 +16,6 @@ interface IconWatch {
 
 interface Watched {
     folder: string;
-    // The file guest of the environment a project lives in, whose watch it goes through; null for a folder on the machine.
-    inside: ProjectFs | null;
     chain: FolderChain;
     settle: Settled;
     icons: IconWatch;
@@ -48,7 +44,7 @@ function watchIconFolder(seams: WatchSeams, icons: IconWatch, top: string): void
         top,
         watchFolderChain(
             seams,
-            paths.map((path) => pathsOf(icons.folder).join(icons.folder, path)),
+            paths.map((path) => join(icons.folder, path)),
             (depth, filename) => {
                 if (filename === null || isIconInput(`${paths[depth]}/${filename}`)) {
                     icons.settle.nudge();
@@ -73,33 +69,19 @@ export class ProjectFolderWatch {
         this.changed = changed;
     }
 
-    /*
-     * Watches exactly these projects, by folder: new ones start, the ones no longer given stop. A project that lives in an
-     * environment comes with the file system of its ready instance and is watched through it, for its files only: its
-     * icon is never derived from its folder. A new file guest is a new watch, since the old one's watches ended with it.
-     */
-    sync(folders: ReadonlyMap<string, string | { folder: string; fs: ProjectFs }>): void {
-        const given = (projectId: string) => {
-            const value = folders.get(projectId);
-            return typeof value === 'string' ? { folder: value, fs: null } : value === undefined ? null : value;
-        };
+    /* Watches exactly these projects, by folder: new ones start, the ones no longer given stop. */
+    sync(folders: ReadonlyMap<string, string>): void {
         for (const [projectId, watch] of this.watched) {
-            const wanted = given(projectId);
-            if (wanted?.folder !== watch.folder || wanted.fs !== watch.inside) {
+            if (folders.get(projectId) !== watch.folder) {
                 this.forget(projectId);
             }
         }
 
-        for (const projectId of folders.keys()) {
-            const { folder, fs } = given(projectId)!;
+        for (const [projectId, folder] of folders) {
             const watched = this.watched.get(projectId);
             if (watched === undefined) {
-                if (fs === null) {
-                    this.watch(projectId, folder);
-                } else {
-                    this.watchInside(projectId, folder, fs);
-                }
-            } else if (watched.inside === null && watched.chain.retry()) {
+                this.watch(projectId, folder);
+            } else if (watched.chain.retry()) {
                 this.returned(watched.icons, watched.settle);
             }
         }
@@ -128,7 +110,7 @@ export class ProjectFolderWatch {
 
         const chain = watchFolderChain(
             this.seams,
-            [folder, ...projectDirsOf(folder)],
+            [folder, join(folder, PROJECT_DIR), join(folder, PROJECT_DIR, PRIVATE_DIR)],
             (depth, filename) => {
                 if (filename === null || filename === below[depth] || (depth > 0 && filename === PROJECT_FILE)) {
                     settle.nudge();
@@ -158,22 +140,7 @@ export class ProjectFolderWatch {
             watchIconFolder(this.seams, icons, top);
         }
 
-        this.watched.set(projectId, { folder, inside: null, chain, settle, icons });
-    }
-
-    /* The two files of a project inside an environment, through its file guest, which reaches only the project's own folders. */
-    private watchInside(projectId: string, folder: string, fs: ProjectFs): void {
-        const seams = watchSeamsOf(fs, this.seams);
-        const settle = settled(seams, WATCH_SETTLE_MS, () => this.changed(projectId, 'files'));
-        const icons: IconWatch = { folder, chains: new Map(), settle: settled(seams, WATCH_SETTLE_MS, () => undefined) };
-        const below = [PROJECT_DIR, PRIVATE_DIR];
-        const chain = watchFolderChain(seams, [folder, ...projectDirsOf(folder)], (depth, filename) => {
-            if (filename === null || filename === below[depth] || (depth > 0 && filename === PROJECT_FILE)) {
-                settle.nudge();
-            }
-        });
-
-        this.watched.set(projectId, { folder, inside: fs, chain, settle, icons });
+        this.watched.set(projectId, { folder, chain, settle, icons });
     }
 
     private forget(projectId: string): void {

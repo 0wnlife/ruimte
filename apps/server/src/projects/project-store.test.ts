@@ -641,18 +641,18 @@ describe('ProjectStore', () => {
         expect(summaries.at(-1)).toMatchObject({ event: 'project.summary', payload: { summary: { projectId, closedAt: null } } });
     });
 
-    test('a client holds a project it has on screen, and the scratch project only for a caller that does not write into it', async () => {
+    test('a client holds the folder of a project it has on screen, and the scratch folder only for a caller that does not write into it', async () => {
         const { summary } = await store.openProject({ folder });
         const scratch = await store.ensureProject(store.scratchFolder, { name: 'Chats', icon: { kind: 'lucide', value: 'messages-square' } });
         store.hold('c1', summary.projectId);
         store.hold('c1', scratch.projectId);
 
-        expect(store.holdsProject('c1', summary.projectId)).toBe(true);
-        expect(store.holdsProject('c2', summary.projectId)).toBe(false);
-        expect(store.holdsProject('c1', 'elsewhere')).toBe(false);
-        expect(store.holdsProject('c1', scratch.projectId)).toBe(true);
-        expect(store.holdsProject('c1', scratch.projectId, { refuseScratch: true })).toBe(false);
-        expect(store.holdsProject('c1', summary.projectId, { refuseScratch: true })).toBe(true);
+        expect(await store.holdsFolder('c1', folder)).toBe(true);
+        expect(await store.holdsFolder('c2', folder)).toBe(false);
+        expect(await store.holdsFolder('c1', join(folder, 'elsewhere'))).toBe(false);
+        expect(await store.holdsFolder('c1', store.scratchFolder)).toBe(true);
+        expect(await store.holdsFolder('c1', store.scratchFolder, { refuseScratch: true })).toBe(false);
+        expect(await store.holdsFolder('c1', folder, { refuseScratch: true })).toBe(true);
     });
 
     test('a project another client still holds keeps its place, its watcher and its sessions', async () => {

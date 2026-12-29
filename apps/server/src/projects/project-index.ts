@@ -23,7 +23,6 @@ import {
     type ViewSessionNode,
     viewChats
 } from '@ruimte/contracts';
-import { pathsOf } from '../disk/paths.ts';
 import type { HiddenAgentStore } from './hidden-agents.ts';
 import type { ViewSides } from './project-files.ts';
 import { resolveReference, type Reference } from './references.ts';
@@ -80,8 +79,6 @@ export function titleIn(views: readonly ProjectView[], id: string): string | nul
 
 interface IndexedProject {
     folder: string;
-    // Whether the folder is a path inside an environment, POSIX on every machine and never a folder here.
-    inside: boolean;
     content: Pick<ProjectContent, 'views' | 'flags' | 'sql' | 'accounts'> & { shared?: readonly string[] };
     sources: Map<string, ContextSource[]>;
     places: Map<string, string | null>;
@@ -153,10 +150,9 @@ export class ProjectIndex {
     }
 
     /* The content in its daemon-side form: cwds absolute, file paths still as stored. */
-    /* `inside` is true for a project that lives inside an environment, whose folder is its path there. */
-    set(projectId: string, folder: string, content: IndexedProject['content'], inside = false): void {
+    set(projectId: string, folder: string, content: IndexedProject['content']): void {
         const sources = flaggedSources(deriveProjectContextSources(content.views, folder), content.flags);
-        this.projects.set(projectId, { folder, inside, content, sources, places: placesOf(content.views) });
+        this.projects.set(projectId, { folder, content, sources, places: placesOf(content.views) });
         this.changedPlaces(projectId);
     }
 
@@ -173,12 +169,11 @@ export class ProjectIndex {
         return this.projects.get(projectId)?.folder ?? null;
     }
 
-    /* The project whose folder on the machine this is; a project inside an environment never, since its path names a folder there. */
     projectOfFolder(folder: string): string | null {
         const wanted = resolve(folder);
 
         for (const [projectId, project] of this.projects) {
-            if (!project.inside && resolve(project.folder) === wanted) {
+            if (resolve(project.folder) === wanted) {
                 return projectId;
             }
         }
@@ -190,9 +185,8 @@ export class ProjectIndex {
         return [...this.projects.keys()];
     }
 
-    /* The folders of the projects on the machine, without the paths of projects inside an environment. */
     folders(): string[] {
-        return [...this.projects.values()].filter((project) => !project.inside).map((project) => project.folder);
+        return [...this.projects.values()].map((project) => project.folder);
     }
 
     viewsOf(projectId: string): readonly ProjectView[] | null {
@@ -361,10 +355,7 @@ export class ProjectIndex {
             const found = designOfChat(project.content.views, id);
             if (found !== null) {
                 return {
-                    folder: pathsOf(project.folder).resolve(
-                        project.folder,
-                        designFolderOf(found.design, isSharedDesign(found.design, project.content.shared ?? []))
-                    ),
+                    folder: resolve(project.folder, designFolderOf(found.design, isSharedDesign(found.design, project.content.shared ?? []))),
                     onCanvas: found.design.canvasId !== null
                 };
             }
@@ -378,10 +369,7 @@ export class ProjectIndex {
         const hidden = this.hiddenAgents.get(id);
         const project = hidden === undefined ? undefined : this.projects.get(hidden.projectId);
 
-        return (
-            this.designOf(id)?.folder ??
-            (project === undefined || hidden?.design === undefined ? null : pathsOf(project.folder).resolve(project.folder, hidden.design))
-        );
+        return this.designOf(id)?.folder ?? (project === undefined || hidden?.design === undefined ? null : resolve(project.folder, hidden.design));
     }
 
     locate(id: string): IndexedPlace | null {

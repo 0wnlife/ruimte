@@ -6,7 +6,6 @@ import { useTranslation } from 'react-i18next';
 import { folderAbove, separatorFor } from '@/paths/machine-path';
 import { serverInfoOf, useServers } from '@/state/server';
 import { transportFor, type Transport } from '@/transport';
-import { onMachineDisk } from '@/transport/project-scope';
 
 /* The folder browsing starts in, in full, since only `fs.browse` reads a tilde. The one a person set may be gone since, and home always exists. */
 async function startFolderOf(transport: Transport, configured: string): Promise<string> {
@@ -63,7 +62,7 @@ export function MachineFilePicker({
         const list = async (): Promise<FsListResult> => {
             const path = folder ?? (await startFolderOf(transport, serverInfoOf(endpointId).startFolder));
 
-            return transport.request('fs.list', onMachineDisk({ path }));
+            return transport.request('fs.list', { path });
         };
 
         void list().then(

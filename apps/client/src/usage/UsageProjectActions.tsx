@@ -24,9 +24,6 @@ export function UsageProjectActions({ endpointId, project }: { endpointId: strin
     const chats = useProjectList((s) =>
         s.projects.some((row) => row.endpointId === endpointId && row.summary.projectId === projectId && row.summary.scratch === true)
     );
-    const inside = useProjectList((s) =>
-        s.projects.some((row) => row.endpointId === endpointId && row.summary.projectId === projectId && row.summary.location !== undefined)
-    );
     const opens = projectId !== null && currentProjectKey() !== endpointKey(endpointId, projectId);
 
     return (
@@ -47,16 +44,7 @@ export function UsageProjectActions({ endpointId, project }: { endpointId: strin
                     <Icon icon={AppWindow} size={14} /> {t('shell:projectMenu.openInNewWindow')}
                 </Menu.Item>
             )}
-            {!chats && (
-                <ProjectFolderActions
-                    endpointId={endpointId}
-                    folder={folder}
-                    platform={platform}
-                    connected={connected}
-                    inside={inside}
-                    current={projectId !== null && !opens}
-                />
-            )}
+            {!chats && <ProjectFolderActions endpointId={endpointId} folder={folder} platform={platform} connected={connected} />}
         </>
     );
 }

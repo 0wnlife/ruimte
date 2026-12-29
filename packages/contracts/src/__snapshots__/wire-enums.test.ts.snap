@@ -765,7 +765,6 @@ exports[`every reply and event field keeps its vocabulary 1`] = `
   "reply project.open #/properties/local/properties/panels/properties/tabs/items/properties/view/properties/scope = ["base", "commit", "worktree"]",
   "reply project.open #/properties/summary/properties/nameSource = ["chosen", "folder"]",
   "reply project.referables #/properties/projects/items/properties/project/properties/nameSource = ["chosen", "folder"]",
-  "reply project.register #/properties/summary/properties/nameSource = ["chosen", "folder"]",
   "reply project.setIcon #/properties/summary/properties/nameSource = ["chosen", "folder"]",
   "reply project.setIdentity #/properties/summary/properties/nameSource = ["chosen", "folder"]",
   "reply project.sidebar #/properties/projects/items/properties/drawn/items/properties/kind = ["browser", "canvas", "chat", "database", "device", "diagram", "drawing", "file", "separator", "subheader", "terminal", "unknown"]",

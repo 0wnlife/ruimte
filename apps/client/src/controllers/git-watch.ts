@@ -7,7 +7,6 @@ import { endpointKey } from '@/state/keys';
 import type { Transport } from '@/transport-api/transport';
 import { fireAndForget } from '@/transport-api/transport';
 import { machineTransport, transportFor } from '@/transport/index';
-import { isOwnGitEvent } from '@/transport/project-scope';
 
 /* The checkouts this client is watching, counted, so the files panel letting go of what the git panel still looks at leaves neither blind. */
 export class GitWatches extends HeldWatches<GitWatchResult> {
@@ -68,7 +67,7 @@ export function useGitStatus(cwd: string | null): GitStatus | null {
 
     useEffect(() => {
         return transportFor(endpointId)?.on('git.status', (payload) => {
-            if (payload.cwd === cwd && isOwnGitEvent(endpointId, payload)) {
+            if (payload.cwd === cwd) {
                 setHeld({ key, status: payload.status });
             }
         });
@@ -107,7 +106,7 @@ export function useGitSignal(cwd: string | null, path?: string): number {
 
     useEffect(() => {
         return transportFor(endpointId)?.on('git.changed', (payload) => {
-            if (payload.cwd === cwd && isOwnGitEvent(endpointId, payload) && (path === undefined || pathAffected(path, payload.changedPaths))) {
+            if (payload.cwd === cwd && (path === undefined || pathAffected(path, payload.changedPaths))) {
                 setHeld(bumped(key));
             }
         });

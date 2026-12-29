@@ -12,11 +12,9 @@ import {
 } from '@ruimte/contracts';
 import type { Area } from '../area.ts';
 import { bestEffort } from '../best-effort.ts';
-import { storedPlace } from '../disk/fs-place.ts';
 import type { MachineHome } from '../disk/machine-home.ts';
 import { readyFs, type FsLookup } from '../disk/project-fs.ts';
 import { type Dispatcher, type UsageCount } from '../dispatcher.ts';
-import { judgeChange, type InsidePlaces } from '../fs/inside-place.ts';
 import { GitActions } from '../git/actions.ts';
 import { authorPictures } from '../git/author-pictures.ts';
 import { blameFile } from '../git/blame.ts';
@@ -27,7 +25,7 @@ import { cloneRepository } from '../git/clone.ts';
 import { compareBranches, compareCommits, readSnapshot } from '../git/compare.ts';
 import { abortOperation, readConflict, readConflicts, resolveConflict, runOperation } from '../git/conflict.ts';
 import { diffCheckout, diffCommit, diffFile } from '../git/diff.ts';
-import { currentGit, gitExecutorOn, gitInside, gitPaths, onGit } from '../git/executor.ts';
+import { gitExecutorOn, gitInside, gitPaths, onGit } from '../git/executor.ts';
 import { findCommits } from '../git/find-commits.ts';
 import { IdentityReader } from '../git/identity.ts';
 import type { IgnoredCopies } from '../git/ignored-copies.ts';
@@ -80,8 +78,6 @@ export interface GitDeps {
     oneShotPlace: Pick<OneShotPlace, 'cwdFor'>;
     /* The machine's text model, which writes commit messages and conflict proposals when it has a pick. */
     textModels: Pick<ShortTextModels, 'choice' | 'prepare'>;
-    /* The projects that live inside an environment, whose folders there a clone may land in. */
-    inside: InsidePlaces;
 }
 
 // Without `cwdFor` the CLI runs in the checkout itself, also in one made from another machine's work.
@@ -284,7 +280,7 @@ function registerRequests(dispatcher: Pick<Dispatcher, 'register'>, deps: GitDep
 
     dispatcher.register('git.watch', async (payload, client) => {
         const watching = async () => {
-            await statuses.watch(client.id, payload.cwd, refuse(payload.cwd), payload.projectId);
+            await statuses.watch(client.id, payload.cwd, refuse(payload.cwd));
             if (client.closed) {
                 statuses.detachAll(client.id);
                 return {};
@@ -419,6 +415,7 @@ function registerRequests(dispatcher: Pick<Dispatcher, 'register'>, deps: GitDep
     });
 
     dispatcher.register('git.authors', async (payload) => {
+        onTheMachineOnly('Reading author pictures');
         await refuse(payload.cwd);
         return { authors: await authorPictures.authorsOf(payload.cwd) };
     });
@@ -456,15 +453,8 @@ function registerRequests(dispatcher: Pick<Dispatcher, 'register'>, deps: GitDep
      * path, before git makes it. Not on a peer's list, and no agent reaches it.
      */
     dispatcher.register('git.clone', async (payload, client) => {
-        // Inside an environment the clone lands in the project's own folders there, judged like a file request that makes one.
-        const place = await deps.inside.heldPlaceOf(client.id, payload.projectId);
-        if (place !== null) {
-            await judgeChange(place, payload.path, 'clone into');
-        } else if (gitInside()) {
-            throw new GitError('git-failed', 'Cloning into an environment needs the project it lives in.');
-        } else {
-            await Promise.all([machineHome.refuse(payload.path), machineHome.refuse(dirname(payload.path))]);
-        }
+        onTheMachineOnly('Cloning');
+        await Promise.all([machineHome.refuse(payload.path), machineHome.refuse(dirname(payload.path))]);
         const slot = actions.claim(payload.actionId);
         let canceled = false;
         try {
@@ -553,12 +543,8 @@ function registerRequests(dispatcher: Pick<Dispatcher, 'register'>, deps: GitDep
 
     /* An agent CLI behind a cancellable action: `git.cancel` with its id kills what it spawned. */
     const runAgent = async <T>(actionId: string, provider: AgentKind | undefined, run: (options: AgentRunOptions) => Promise<T>): Promise<T> => {
-        /*
-         * The agent CLI runs on the machine and gets everything it needs in its prompt, read with git where the checkout
-         * is. For a checkout inside an environment it starts in an empty folder of the daemon's own: the same path here is
-         * another folder, whose settings and hooks are nobody's choice.
-         */
-        const place = storedPlace(currentGit().fs.place);
+        // The agent CLI runs on the machine, in the checkout's folder, which inside an environment it cannot reach.
+        onTheMachineOnly('An agent CLI');
         const job = actions.claim(actionId);
         try {
             // The machine's pick answers when it has one; a hint that disagrees is refused there.
@@ -567,7 +553,7 @@ function registerRequests(dispatcher: Pick<Dispatcher, 'register'>, deps: GitDep
             return await run({
                 ...(provider ? { provider } : {}),
                 ...(writer ? { writer } : {}),
-                cwdFor: (folder: string) => oneShotPlace.cwdFor(folder, place),
+                cwdFor: (folder: string) => oneShotPlace.cwdFor(folder),
                 onSpawn: (kill) => job.hold(kill)
             });
         } finally {

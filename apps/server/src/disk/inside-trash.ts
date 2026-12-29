@@ -1,25 +1,26 @@
-import { posix } from 'node:path';
 import { PRIVATE_DIR, PROJECT_DIR } from '@ruimte/contracts';
+import { bestEffort } from '../best-effort.ts';
 import { orAbsent, ProjectFsError } from './fs-error.ts';
 import { moveInside } from './move-inside.ts';
 import type { ProjectFs } from './project-fs.ts';
 
 /*
- * What a person deleted from a project inside an environment, kept there. A project's folder and its worktree roots may
- * each lie on a file system of their own, which a rename does not cross, so each root keeps a trash under itself. An entry
- * goes into a folder of its own, named by when it was deleted, so a name is never taken.
+ * What a person deleted where only an environment has it, kept there. Two worktree roots may lie on file systems of their
+ * own, which a rename does not cross, so each root keeps a trash under itself. An entry goes into a folder of its own,
+ * named by when it was deleted, so a name is never taken. What lies there past the retention goes with the next delete,
+ * never on a clock.
  */
 
 /* The name of a trash in the private folder it lies in. */
-export const INSIDE_TRASH = 'trash';
+const INSIDE_TRASH = 'trash';
 const TRASH = [PROJECT_DIR, PRIVATE_DIR, INSIDE_TRASH] as const;
 
 export const INSIDE_TRASH_RETENTION_MS = 30 * 24 * 60 * 60 * 1000;
 
 const HOLDER = /^(\d{4}-\d{2}-\d{2})T(\d{2})-(\d{2})-(\d{2}\.\d{3}Z)-[0-9a-f]{8}$/;
 
-export function insideTrashOf(root: string): string {
-    return posix.join(root, ...TRASH);
+export function insideTrashOf(fs: ProjectFs, root: string): string {
+    return fs.path.join(root, ...TRASH);
 }
 
 function holderName(now: number): string {
@@ -38,7 +39,7 @@ async function plainTrash(fs: ProjectFs, root: string, make: boolean): Promise<s
     let current = root;
 
     for (const name of TRASH) {
-        current = posix.join(current, name);
+        current = fs.path.join(current, name);
         if (make) {
             await fs.mkdir(current, { recursive: false }).catch((e: unknown) => {
                 if (!(e instanceof ProjectFsError && e.code === 'exists')) {
@@ -57,22 +58,23 @@ async function plainTrash(fs: ProjectFs, root: string, make: boolean): Promise<s
     return current;
 }
 
-/* Moves an entry of `root` into that root's trash. */
+/* Moves an entry of `root` into that root's trash, and lets go of what lay there long enough. */
 export async function moveToInsideTrash(fs: ProjectFs, root: string, path: string, now = Date.now()): Promise<void> {
     const trash = await plainTrash(fs, root, true);
 
     if (trash === null) {
-        throw new ProjectFsError('not-a-directory', `${insideTrashOf(root)} is not a plain folder, so nothing is moved into it`);
+        throw new ProjectFsError('not-a-directory', `${insideTrashOf(fs, root)} is not a plain folder, so nothing is moved into it`);
     }
 
-    const holder = posix.join(trash, holderName(now));
+    const holder = fs.path.join(trash, holderName(now));
 
     await fs.mkdir(holder, { recursive: false });
-    await moveInside(fs, path, posix.join(holder, posix.basename(path)));
+    await moveInside(fs, path, fs.path.join(holder, fs.path.basename(path)));
+    await bestEffort('old trash inside an environment', sweepInsideTrash(fs, root, now));
 }
 
 /* Removes what was deleted from a root longer ago than the retention. */
-export async function sweepInsideTrash(fs: ProjectFs, root: string, now: number): Promise<void> {
+async function sweepInsideTrash(fs: ProjectFs, root: string, now: number): Promise<void> {
     const trash = await plainTrash(fs, root, false);
 
     if (trash === null) {
@@ -82,7 +84,7 @@ export async function sweepInsideTrash(fs: ProjectFs, root: string, now: number)
         const at = deletedAt(name);
 
         if (at !== null && kind === 'directory' && at <= now - INSIDE_TRASH_RETENTION_MS) {
-            await fs.deleteTree(posix.join(trash, name));
+            await fs.deleteTree(fs.path.join(trash, name));
         }
     }
 }

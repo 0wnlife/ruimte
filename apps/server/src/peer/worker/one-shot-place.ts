@@ -10,20 +10,16 @@ import { ifInside, refuseStartInside } from '../../disk/machine-start.ts';
  */
 export class OneShotPlace {
     private readonly empty: string;
-    private readonly untrusted: (folder: string, place: string | null) => boolean;
+    private readonly untrusted: (folder: string) => boolean;
 
-    constructor(home: string, untrusted: (folder: string, place: string | null) => boolean) {
+    constructor(home: string, untrusted: (folder: string) => boolean) {
         this.empty = join(home, 'oneshot');
         this.untrusted = untrusted;
     }
 
-    /*
-     * The folder that was judged, which is where the CLI starts, or the empty one. `place` is where the folder lies
-     * (`PlacedFolder.place`). A one-shot CLI runs on the machine, and a folder inside an environment is no folder here: the
-     * same path on the machine is another one, whose hooks are nobody's choice.
-     */
-    async cwdFor(folder: string, place: string | null): Promise<string> {
-        const judged = place !== null || this.untrusted(folder, place) ? null : await refuseStartInside(folder, 'An agent').catch(ifInside(null));
+    /* The folder that was judged, which is where the CLI starts, or the empty one. */
+    async cwdFor(folder: string): Promise<string> {
+        const judged = this.untrusted(folder) ? null : await refuseStartInside(folder, 'An agent').catch(ifInside(null));
 
         if (judged !== null) {
             return judged;

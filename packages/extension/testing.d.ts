@@ -404,8 +404,6 @@ export interface TestEnvironmentTarget {
     folder: string;
     /** The account folders the machine asks to share, and where inside; none when absent. */
     shares?: { host: string; inside: string }[];
-    /** The instance a project lives in, with `folder` its path inside. */
-    instance?: string;
 }
 
 export interface TestServer<Api> {
@@ -442,8 +440,6 @@ export interface TestServer<Api> {
         rebuild(target: TestEnvironmentTarget): Promise<void>;
         /** Rejects for a definition without `remove`, which the machine never asks. */
         remove(target: TestEnvironmentTarget): Promise<void>;
-        /** Rejects for a definition without `instances`, which the machine never asks. */
-        instances(): Promise<{ id: string; title: string; detail?: string }[]>;
         exec(target: TestEnvironmentTarget, options: { tty: boolean }): Promise<string[]>;
         mounts(target: TestEnvironmentTarget): Promise<{ host: string; inside: string; as?: 'copy' | 'read-only' }[]>;
         /** `network` as the machine reads it for this project, the function form answered. */

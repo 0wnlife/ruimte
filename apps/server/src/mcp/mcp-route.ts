@@ -2,13 +2,11 @@ import { ToolRefusal } from '@adecore/agents/context';
 import { Server, WebStandardStreamableHTTPServerTransport, type CallToolResult } from '@modelcontextprotocol/server';
 import type { ServerActions } from '../actions/server-actions.ts';
 import { locatedPlace, type AgentHost } from '../agent-calls/host.ts';
-import { callerFilesOf } from '../agent-calls/project-place.ts';
 import { callerKind } from '../agent-calls/tasks.ts';
 import { AgentFiles } from '../agent-files/files.ts';
 import type { ArtifactUploads } from '../agent-files/uploads.ts';
 import { ifInside } from '../disk/machine-start.ts';
 import { errorText } from '../error-text.ts';
-import { onMachine } from '../git/executor.ts';
 import { ProjectError } from '../projects/project-error.ts';
 import { MCP_MAX_IMAGE_BYTES } from '../ruimte-mcp.ts';
 import { VERSION } from '../version.ts';
@@ -102,14 +100,9 @@ function toolContext(caller: string, deps: McpDeps): ToolContext {
     const folders = async (): Promise<AgentFiles> => {
         const place = locatedPlace(deps.host.projects, caller);
 
-        // A caller whose project lives inside an environment names paths there, which mean other files on the machine.
-        if (callerFilesOf(deps.host.projects, caller, place).fs.place.kind !== 'machine') {
-            return AgentFiles.machineOnly(deps.callerFolders?.(caller) ?? [], deps.shotFolders);
-        }
-
         return AgentFiles.of(
             place.folder,
-            await onMachine(() => deps.host.checkouts.paths(place.folder)).catch(ifInside([])),
+            await deps.host.checkouts.paths(place.folder).catch(ifInside([])),
             deps.callerFolders?.(caller) ?? [],
             deps.shotFolders
         );

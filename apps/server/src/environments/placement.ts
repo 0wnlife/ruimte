@@ -1,4 +1,4 @@
-import type { Mount } from './boot.ts';
+import type { PathMap } from './path-map.ts';
 
 /* How a program gets into an environment. */
 export interface InsideExec {
@@ -11,8 +11,7 @@ export interface InsideExec {
 export interface Placement extends InsideExec {
     readonly environment: string;
     readonly tty: readonly string[];
-    // Every folder both as the provider named it and as its real path, since a lookup compares real paths.
-    readonly mounts: readonly Mount[];
+    readonly paths: PathMap;
     // The PATH of a login shell inside, which a program Ruimte starts there without a shell gets too.
     readonly path: string;
     // The executables of the CLIs that PATH finds.
@@ -26,19 +25,5 @@ export interface Placement extends InsideExec {
     holdRelay(): () => void;
 }
 
-/* A start of a project that lives inside, whose paths there are its own: no mount maps them, there or back. */
-export interface LivesInside {
-    // Where the exec client runs on the machine, since the cwd means nothing here.
-    readonly hostCwd: string;
-    // The project's folder and the roots of its worktrees inside, whose paths go in as they are.
-    readonly folders: readonly string[];
-}
-
-/*
- * Where a start runs: on the machine, inside a ready environment, or nowhere, with the reason. `lives` is null for a
- * folder of the machine an environment shows inside.
- */
-export type PlaceLookup =
-    | { kind: 'machine' }
-    | { kind: 'inside'; placement: Placement; cwd: string; lives: LivesInside | null }
-    | { kind: 'blocked'; reason: string };
+/* Where a start runs: on the machine, inside a ready environment, or nowhere, with the reason. */
+export type PlaceLookup = { kind: 'machine' } | { kind: 'inside'; placement: Placement; cwd: string } | { kind: 'blocked'; reason: string };

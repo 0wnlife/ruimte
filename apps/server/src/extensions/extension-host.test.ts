@@ -296,43 +296,6 @@ describe('ExtensionHost', () => {
         await removal;
     });
 
-    test('an environment that lists instances is asked for them without a target, and one inside carries its instance', async () => {
-        const hosted = hostWith({ permissions: { 'environments.provide': 'Runs projects in a box' } });
-        const child = await runningChild(hosted, (ready) => {
-            ready.say({ type: 'environment', name: 'box', title: 'Box', description: '', network: 'isolated', joinsArguments: false, instances: true });
-            ready.say({ type: 'environment', name: 'plain', title: 'Plain', description: '', network: 'isolated', joinsArguments: false });
-        });
-
-        await until(() => hosted.host.environments().length === 2);
-
-        const [box, plain] = hosted.host.environments();
-
-        expect(plain!.instances).toBeNull();
-
-        const listing = box!.instances!();
-
-        await until(() => child.told.some((message) => message.type === 'environment'));
-
-        const listed = child.told.find((message) => message.type === 'environment') as unknown as { id: number; method: string; args: unknown[] };
-
-        expect(listed).toMatchObject({ method: 'instances', args: [] });
-        child.say({ type: 'result', id: listed.id, result: [{ id: 'web-1', title: 'web-1', detail: 'node:22', extra: true }] });
-        expect(await listing).toEqual([{ id: 'web-1', title: 'web-1', detail: 'node:22' }]);
-
-        const exec = box!.exec({ projectId: 'p1', folder: '/workspaces/app', instance: 'web-1', shares: [] }, { tty: false });
-
-        await until(() => child.told.filter((message) => message.type === 'environment').length === 2);
-
-        const asked = child.told.filter((message) => message.type === 'environment')[1] as unknown as { id: number; method: string; args: unknown[] };
-
-        expect(asked).toMatchObject({
-            method: 'exec',
-            args: [{ project: { id: 'p1' }, folder: '/workspaces/app', instance: 'web-1', shares: [] }, { tty: false }]
-        });
-        child.say({ type: 'result', id: asked.id, result: ['docker', 'exec', '-i', 'web-1'] });
-        expect(await exec).toEqual(['docker', 'exec', '-i', 'web-1']);
-    });
-
     test('a mount says how it is there in a word this machine knows, and any other word says nothing', async () => {
         const hosted = hostWith({ permissions: { 'environments.provide': 'Runs projects in a box' } });
         const child = await runningChild(hosted, (ready) => {

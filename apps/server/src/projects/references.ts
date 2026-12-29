@@ -8,6 +8,7 @@ import {
     isUnlistedView,
     nodeChats,
     resolveStoredPath,
+    shownPath,
     viewChats,
     type Artifact,
     type ArtifactVersion,
@@ -75,7 +76,7 @@ function viewSource(view: ProjectView, folder: string | null): ContextSource | n
         case 'diagram':
             return { id: view.id, kind: view.kind, title: view.name };
         case 'file':
-            return { id: view.id, kind: 'file', title: view.name, text: resolveStoredPath(folder, view.path) ?? view.path };
+            return { id: view.id, kind: 'file', title: view.name, text: shownPath(resolveStoredPath(folder, view.path) ?? view.path) };
         default:
             return null;
     }

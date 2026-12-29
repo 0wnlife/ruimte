@@ -67,7 +67,6 @@ beforeEach(async () => {
     });
 
     provenance = new ProvenanceService({
-        fsOf: () => null,
         home,
         locate: () => ({ projectId: 'p1', folder: repo }),
         folderOf: () => repo,

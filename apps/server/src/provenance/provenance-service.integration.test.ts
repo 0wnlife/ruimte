@@ -82,7 +82,6 @@ async function setup(options: { project?: boolean; git?: boolean; open?: (repo: 
         promptOf: (turnId) => prompts.get(turnId) ?? null
     };
     const service = new ProvenanceService({
-        fsOf: () => null,
         home,
         locate: () => (options.project === false ? null : { projectId: 'p1', folder: repo }),
         folderOf: (projectId) => (projectId === 'p1' ? repo : null),

@@ -1,4 +1,3 @@
-import type { BytesReadPayload, RequestType } from '@ruimte/contracts';
 import type { Endpoint } from '@/state/endpoints';
 import type { ConnectionState, Transport, TransportStatus } from '../transport-api/transport';
 import { HandlerTable } from './handler-table';
@@ -20,46 +19,6 @@ interface TransportPoolOptions {
     /* Opens a socket for an endpoint. The pool builds no addresses, which is what lets a test hand it fakes. */
     open(endpoint: Endpoint): PooledTransport;
     idleMs?: number;
-    /* What a request's payload becomes on its way to the machine (`project-scope.ts`); it may also refuse one by throwing. */
-    scope?(endpointId: string, connection: ConnectionState | undefined, type: RequestType, payload: unknown): unknown;
-}
-
-type Scope = NonNullable<TransportPoolOptions['scope']>;
-
-/*
- * The socket with every request passed through `scope` first. The rest is the socket's own, its getters and the
- * methods it may lack (`readBytes`, `onLiveFrame`) included, so a caller still finds out what the link can do.
- */
-function scoped(transport: PooledTransport, endpointId: string, scope: Scope): PooledTransport {
-    const request = (type: RequestType, payload: unknown): Promise<unknown> => {
-        try {
-            return transport.request(type, scope(endpointId, transport.connection, type, payload) as never);
-        } catch (e) {
-            return Promise.reject(e);
-        }
-    };
-    const readBytes =
-        transport.readBytes === undefined
-            ? undefined
-            : (payload: BytesReadPayload) => {
-                  try {
-                      return transport.readBytes!(scope(endpointId, transport.connection, 'bytes.read', payload) as BytesReadPayload);
-                  } catch (e) {
-                      return Promise.reject(e);
-                  }
-              };
-    return new Proxy(transport, {
-        get(target, property) {
-            if (property === 'request') {
-                return request;
-            }
-            if (property === 'readBytes') {
-                return readBytes;
-            }
-            const value: unknown = Reflect.get(target, property, target);
-            return typeof value === 'function' ? (value as (...args: unknown[]) => unknown).bind(target) : value;
-        }
-    });
 }
 
 interface Entry {
@@ -78,7 +37,6 @@ interface Entry {
 export class TransportPool {
     private readonly open: (endpoint: Endpoint) => PooledTransport;
     private readonly idleMs: number;
-    private readonly scope: Scope | undefined;
     private readonly byId = new Map<string, Entry>();
     private readonly listeners = new Set<() => void>();
     private readonly statusListeners = new HandlerTable<TransportStatus>();
@@ -87,7 +45,6 @@ export class TransportPool {
     constructor(options: TransportPoolOptions) {
         this.open = options.open;
         this.idleMs = options.idleMs ?? IDLE_CLOSE_MS;
-        this.scope = options.scope;
     }
 
     /* The socket if there is one; null when nothing holds this endpoint and its grace period ran out. Never opens one. */
@@ -157,8 +114,7 @@ export class TransportPool {
         if (existing) {
             return existing;
         }
-        const opened = this.open(endpoint);
-        const transport = this.scope === undefined ? opened : scoped(opened, endpoint.id, this.scope);
+        const transport = this.open(endpoint);
         const offStatus = transport.subscribeStatus(() => this.emit(endpoint.id));
         const entry: Entry = { endpointId: endpoint.id, transport, holds: 0, idleTimer: null, offStatus };
         this.byId.set(endpoint.id, entry);

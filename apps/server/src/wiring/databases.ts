@@ -2,7 +2,7 @@ import { join } from 'node:path';
 import { DatabaseAccessStore } from '../database/agent-access.ts';
 import { AgentDatabases } from '../database/agent-databases.ts';
 import { DatabasePasswords } from '../database/agent-passwords.ts';
-import { DatabaseConnectionError, DatabaseConnectionStore } from '../database/connection-store.ts';
+import { DatabaseConnectionStore } from '../database/connection-store.ts';
 import { DatabaseChanges } from '../database/database-changes.ts';
 import { DatabaseService } from '../database/database-service.ts';
 import { SchemaSnapshots } from '../database/schema-snapshots.ts';
@@ -31,18 +31,8 @@ export async function wireDatabases(
     later: Later<Pick<DaemonBundles, 'language'>>
 ): Promise<DatabasesBundle> {
     const service = new DatabaseService({ machineHome });
-    /* The connections are a file of the project the store reads here, so a project inside an environment has none yet, with the reason. */
-    const folderOf = (projectId: string): string | null => {
-        const location = projects.locationOf(projectId);
-
-        if (location !== null) {
-            throw new DatabaseConnectionError('project-not-found', `This project lives in ${location.title}, where Ruimte keeps no database connections yet`);
-        }
-
-        return projects.index.folderOf(projectId);
-    };
     const connections = new DatabaseConnectionStore({
-        projects: { folderOf, holdersOf: (projectId) => projects.holdersOf(projectId) },
+        projects: { folderOf: (projectId) => projects.index.folderOf(projectId), holdersOf: (projectId) => projects.holdersOf(projectId) },
         onChanged: (projectId, changed) => {
             void agents
                 .connectionsChanged(projectId, changed)
@@ -72,7 +62,7 @@ export async function wireDatabases(
     });
     const sqlAnalysis = new SqlAnalysis({
         projects: {
-            folderOf: (projectId) => projects.machineFolderOf(projectId),
+            folderOf: (projectId) => projects.index.folderOf(projectId),
             holdersOf: (projectId) => projects.holdersOf(projectId),
             read: (projectId) => projects.read(projectId),
             mutate: (projectId, apply) => projects.mutate(projectId, apply)

@@ -29,7 +29,7 @@ export interface HostFsSeams {
 
 type Stats = Awaited<ReturnType<typeof lstat>>;
 
-export function kindOfStats(stats: { isFile(): boolean; isDirectory(): boolean; isSymbolicLink(): boolean }): FsKind {
+function kindOf(stats: { isFile(): boolean; isDirectory(): boolean; isSymbolicLink(): boolean }): FsKind {
     if (stats.isFile()) {
         return 'file';
     }
@@ -42,7 +42,7 @@ export function kindOfStats(stats: { isFile(): boolean; isDirectory(): boolean; 
 
 function statOf(stats: Stats): FsStat {
     return {
-        kind: kindOfStats(stats),
+        kind: kindOf(stats),
         size: Number(stats.size),
         mtimeMs: Math.floor(Number(stats.mtimeMs)),
         mode: Number(stats.mode) & 0o7777,
@@ -229,11 +229,13 @@ export function createHostFs(seams: HostFsSeams): ProjectFs {
     return {
         place: MACHINE_PLACE,
         path: paths,
+        toProgram: (path) => path,
+        fromProgram: (path) => path,
         stat: (path) => guarded(async () => statOf(await stat(path))),
         lstat: (path) => guarded(async () => statOf(await lstat(path))),
         realpath: (path) => guarded(() => realpath(path)),
         read: (path, options = {}) => guarded(() => readPart(path, options)),
-        names: (dir) => guarded(async () => (await readdir(dir, { withFileTypes: true })).map((entry) => ({ name: entry.name, kind: kindOfStats(entry) }))),
+        names: (dir) => guarded(async () => (await readdir(dir, { withFileTypes: true })).map((entry) => ({ name: entry.name, kind: kindOf(entry) }))),
         list: (dir, options = {}) => guarded(() => listFolder(paths, dir, options)),
         write: (path, bytes, options) => guarded(() => writeWhole(paths, path, bytes, options)),
         mkdir: (path, options) => guarded(async () => void (await mkdir(path, options))),

@@ -4,6 +4,7 @@ import type { Area } from '../area.ts';
 import { ReplyTurns } from '../backpressure.ts';
 import { bestEffort } from '../best-effort.ts';
 import { pieceReply } from '../bytes/piece-reply.ts';
+import { readInsideOnly } from '../disk/inside-path.ts';
 import type { MachineHome } from '../disk/machine-home.ts';
 import type { Dispatcher } from '../dispatcher.ts';
 import { browseDirectories, browseInside, browseTarget } from '../fs/browse.ts';
@@ -14,14 +15,14 @@ import { findInFile } from '../fs/find-in-file.ts';
 import { grepFiles } from '../fs/grep.ts';
 import type { InsideCopies } from '../fs/inside-copies.ts';
 import {
-    createInside,
-    deleteInside,
     indexLinesInside,
     listInside,
     locateInside,
+    planCreateInside,
+    planDeleteInside,
+    planRenameInside,
     readBytesInside,
     readInside,
-    renameInside,
     writeInside
 } from '../fs/inside-files.ts';
 import { judgeRead, type InsidePlaces } from '../fs/inside-place.ts';
@@ -29,7 +30,7 @@ import { grepInside, listInsideFiles, searchInside } from '../fs/inside-search.t
 import type { InsideWatcher } from '../fs/inside-watch.ts';
 import { indexLines } from '../fs/line-index.ts';
 import { listDirectory } from '../fs/list.ts';
-import { locateFile } from '../fs/locate.ts';
+import { locateFile, type LocateDeps } from '../fs/locate.ts';
 import { readBytesWithin } from '../fs/read-bytes-within.ts';
 import { readFile } from '../fs/read.ts';
 import { planRename } from '../fs/rename.ts';
@@ -46,7 +47,7 @@ import type { ClientConnection } from '../wire.ts';
 
 class UploadClosedError extends CodedError<'closed'> {}
 
-/* What the machine does for its own files only, refused for a project inside instead of done to the same path here. */
+/* What the machine does for its own files only. */
 class NotInsideError extends CodedError<'not-inside'> {}
 
 /* How the host writes and makes the files a server's edit touches, inside the boundary of the client that asked. */
@@ -70,38 +71,36 @@ function editsOf(boundary: WriteBoundary): Omit<FileMove, 'move'> {
     };
 }
 
-export interface FsDeps {
-    watcher: FolderWatcher;
-    /*
-     * A request that names a project living inside an environment goes there through its file guest, under the guest's
-     * jail and the project's own folder and worktrees; every other keeps the machine's rules below.
-     */
-    inside: InsidePlaces;
-    insideWatcher: InsideWatcher;
+/* What answers for the paths that exist only inside an environment; every other path keeps to the machine's rules. */
+export interface InsideFiles {
+    places: InsidePlaces;
+    watcher: InsideWatcher;
     /* The machine's copies of files inside, for its file manager and what else reads only its disk. */
     copies: InsideCopies;
+}
+
+export interface FsDeps {
+    watcher: FolderWatcher;
+    inside: InsideFiles;
     boundaryOf(clientId: string): Promise<WriteBoundary>;
     machineHome: Pick<MachineHome, 'refuse' | 'policy'>;
     language: Pick<LanguageHost, 'renameFiles' | 'createFiles' | 'deleteFiles' | 'saved'>;
     timers: Timers;
 }
 
-/*
- * Where the pieces of an upload go: over a text file read at `expectedMtime`, or as bytes under `fs.writeBytesStart`. A
- * text upload keeps the project inside an environment it was started for, so its commit is written there.
- */
-type UploadTarget = { kind: 'text'; path: string; expectedMtime: number; projectId?: string } | { kind: 'bytes'; write: ByteWrite };
+/* Where the pieces of an upload go: over a text file read at `expectedMtime`, or as bytes under `fs.writeBytesStart`. */
+type UploadTarget = { kind: 'text'; path: string; expectedMtime: number } | { kind: 'bytes'; write: ByteWrite };
 
 export function fsArea(deps: FsDeps): Area {
-    const { watcher, insideWatcher } = deps;
+    const { watcher, inside } = deps;
     const reads = new ReplyTurns(deps.timers);
     // Text from the editor and bytes from an extension each have a budget of their own, so neither pushes out the other.
     const uploads = new Uploads<UploadTarget>(deps.timers, (target) => target.kind);
 
     return {
         name: 'fs',
-        sources: [watcher, insideWatcher],
-        holders: [watcher, insideWatcher],
+        sources: [watcher, inside.watcher],
+        holders: [watcher, inside.watcher],
         handlers: (dispatcher) => registerRequests(dispatcher, deps, reads, uploads),
         closed: (clientId) => {
             reads.drop(clientId);
@@ -119,54 +118,54 @@ function refuseClosed(client: ClientConnection): void {
 
 function registerRequests(
     dispatcher: Dispatcher,
-    { watcher, insideWatcher, inside, copies, boundaryOf, machineHome, language }: FsDeps,
+    { watcher, inside, boundaryOf, machineHome, language }: FsDeps,
     reads: ReplyTurns,
     uploads: Uploads<UploadTarget>
 ): void {
     dispatcher.register('fs.browse', async (payload, client) => {
-        const place = await inside.heldPlaceOf(client.id, payload.projectId);
+        const target = browseTarget(payload.partialPath, payload.cwd);
+        const place = await inside.places.heldPlaceOf(client.id, target.parentPath);
+
         if (place !== null) {
-            return browseInside(place, payload.partialPath, payload.cwd, { hidden: payload.hidden });
+            return await browseInside(place, target, { hidden: payload.hidden });
         }
         if (payload.cwd) {
             await machineHome.refuse(payload.cwd);
         }
 
-        await machineHome.refuse(browseTarget(payload.partialPath, payload.cwd).parentPath);
+        await machineHome.refuse(target.parentPath);
 
         return browseDirectories(payload.partialPath, payload.cwd, { hidden: payload.hidden });
     });
 
     dispatcher.register('fs.search', async (payload, client) => {
-        const place = await inside.heldPlaceOf(client.id, payload.projectId);
+        const place = await inside.places.heldPlaceOf(client.id, payload.cwd);
+
         if (place !== null) {
-            return searchInside(place, payload.cwd, payload.query, payload.limit);
+            return await searchInside(place, payload.cwd, payload.query, payload.limit);
         }
+
         await machineHome.refuse(payload.cwd);
         return searchFiles(payload.cwd, payload.query, payload.limit, await machineHome.policy());
     });
 
     dispatcher.register('fs.grep', async (payload, client) => {
-        const options = { regex: payload.regex, caseSensitive: payload.caseSensitive, wholeWord: payload.wholeWord, limit: payload.limit };
-        const place = await inside.heldPlaceOf(client.id, payload.projectId);
+        const { cwd, query, regex, caseSensitive, wholeWord, limit } = payload;
+        const place = await inside.places.heldPlaceOf(client.id, cwd);
+
         if (place !== null) {
-            return grepInside(place, payload.cwd, payload.query, options);
+            return await grepInside(place, cwd, query, { regex, caseSensitive, wholeWord, limit });
         }
-        await machineHome.refuse(payload.cwd);
-        return grepFiles(payload.cwd, payload.query, {
-            regex: payload.regex,
-            caseSensitive: payload.caseSensitive,
-            wholeWord: payload.wholeWord,
-            limit: payload.limit,
-            policy: await machineHome.policy()
-        });
+
+        await machineHome.refuse(cwd);
+        return grepFiles(cwd, query, { regex, caseSensitive, wholeWord, limit, policy: await machineHome.policy() });
     });
 
     dispatcher.register('fs.lineIndex', async (payload, client) => {
-        const place = await inside.heldPlaceOf(client.id, payload.projectId);
+        const place = await inside.places.heldPlaceOf(client.id, payload.path);
 
         if (place !== null) {
-            return indexLinesInside(place, payload);
+            return await indexLinesInside(place, payload);
         }
 
         await machineHome.refuse(payload.path);
@@ -174,9 +173,9 @@ function registerRequests(
         return indexLines(payload);
     });
 
-    dispatcher.register('fs.findInFile', async (payload, client) => {
+    dispatcher.register('fs.findInFile', async (payload) => {
         // The search runs in a worker that opens the file itself, on the machine.
-        if ((await inside.heldPlaceOf(client.id, payload.projectId)) !== null) {
+        if (readInsideOnly(payload.path) !== null) {
             throw new NotInsideError('not-inside', 'Searching in a file this large does not work inside an environment yet');
         }
 
@@ -186,23 +185,39 @@ function registerRequests(
     });
 
     dispatcher.register('fs.locate', async (payload, client) => {
-        const place = await inside.heldPlaceOf(client.id, payload.projectId);
+        const place = await inside.places.heldPlaceOf(client.id, payload.cwd);
+
         if (place !== null) {
-            return locateInside(place, payload, async (folder) => (await listInsideFiles(place.fs, folder)).files);
+            return await locateInside(place, payload, async (folder) => (await listInsideFiles(place.fs, folder)).files);
         }
+
         await machineHome.refuse(payload.cwd);
-        return locateFile(payload, {
+
+        const deps: LocateDeps = {
             repos: (folder) => cachedRepos(folder),
             policy: await machineHome.policy(),
             list: async (folder) => (await listSearchableFiles(folder)).files
-        });
+        };
+        const found = await locateFile(payload, deps);
+        // An agent inside names a file by its path there, which this machine has under another name or not at all.
+        const named = found.matches.length > 0 ? null : inside.places.nameOf(payload.folder ?? payload.cwd, payload.path);
+
+        if (named === null) {
+            return found;
+        }
+
+        const other = await inside.places.heldPlaceOf(client.id, named);
+
+        return other === null ? await locateFile({ ...payload, path: named }, deps) : await locateInside(other, { ...payload, path: named }, async () => []);
     });
 
     dispatcher.register('fs.list', async (payload, client) => {
-        const place = await inside.heldPlaceOf(client.id, payload.projectId, payload.within);
+        const place = await inside.places.heldPlaceOf(client.id, payload.path, payload.within);
+
         if (place !== null) {
-            return listInside(place, payload.path, { depth: payload.depth, hidden: payload.hidden });
+            return await listInside(place, payload.path, { depth: payload.depth, hidden: payload.hidden });
         }
+
         await machineHome.refuse(payload.path);
         await refuseOutside(payload.path, payload.within);
 
@@ -212,24 +227,17 @@ function registerRequests(
     dispatcher.register(
         'fs.read',
         async (payload, client) => {
-            const place = await inside.heldPlaceOf(client.id, payload.projectId, payload.within);
-            if (place !== null) {
-                await reads.take(client);
+            const place = await inside.places.heldPlaceOf(client.id, payload.path, payload.within);
 
-                try {
-                    return await readInside(place, payload.path);
-                } catch (e) {
-                    reads.done(client.id);
-                    throw e;
-                }
+            if (place === null) {
+                await machineHome.refuse(payload.path);
+                await refuseOutside(payload.path, payload.within);
             }
-            await machineHome.refuse(payload.path);
-            await refuseOutside(payload.path, payload.within);
             await reads.take(client);
 
             // A read that throws ends its turn here; one that answers ends it in `replied`, once its reply is on the channel.
             try {
-                return await readFile(payload.path, { known: payload.knownVersion, now: Date.now() });
+                return place === null ? await readFile(payload.path, { known: payload.knownVersion, now: Date.now() }) : await readInside(place, payload.path);
             } catch (e) {
                 reads.done(client.id);
                 throw e;
@@ -241,11 +249,12 @@ function registerRequests(
     dispatcher.register(
         'fs.write',
         async (payload, client) => {
-            const place = await inside.heldPlaceOf(client.id, payload.projectId, payload.within);
-            // Inside an environment no language server runs, so none hears of the save.
+            const place = await inside.places.heldPlaceOf(client.id, payload.path, payload.within);
+
             if (place !== null) {
-                return writeInside(place, payload.path, payload.text, payload.expectedMtime);
+                return await writeInside(place, payload.path, payload.text, payload.expectedMtime);
             }
+
             await machineHome.refuse(payload.path);
             const boundary = await narrowTo(await boundaryOf(client.id), payload.within);
             const written = await writeTextFile(payload.path, payload.text, payload.expectedMtime, boundary);
@@ -258,12 +267,12 @@ function registerRequests(
     );
 
     dispatcher.register('fs.readBytes', async (payload, client) => {
-        const place = await inside.heldPlaceOf(client.id, payload.projectId, payload.within);
+        const place = await inside.places.heldPlaceOf(client.id, payload.path, payload.within);
 
         if (place !== null) {
-            const { bytes, ...header } = await readBytesInside(place, payload);
+            const { bytes: piece, ...found } = await readBytesInside(place, payload);
 
-            return pieceReply(payload, client, header, bytes);
+            return pieceReply(payload, client, found, piece);
         }
 
         await machineHome.refuse(payload.path);
@@ -274,26 +283,18 @@ function registerRequests(
     });
 
     dispatcher.register('fs.writeStart', async (payload, client) => {
-        const place = await inside.heldPlaceOf(client.id, payload.projectId);
-        if (place === null) {
+        if ((await inside.places.heldPlaceOf(client.id, payload.path)) === null) {
             await machineHome.refuse(payload.path);
         }
         refuseClosed(client);
 
-        const target: UploadTarget = {
-            kind: 'text',
-            path: payload.path,
-            expectedMtime: payload.expectedMtime,
-            ...(place === null ? {} : { projectId: place.projectId })
-        };
-
-        return { uploadId: uploads.start(client.id, payload.size, target) };
+        return { uploadId: uploads.start(client.id, payload.size, { kind: 'text', path: payload.path, expectedMtime: payload.expectedMtime }) };
     });
 
     dispatcher.register('fs.writeBytesStart', async (payload, client) => {
         // Publishing the bytes takes a file handle and a link beside the target, which the file guest does not have.
-        if ((await inside.heldPlaceOf(client.id, payload.projectId)) !== null) {
-            throw new NotInsideError('not-inside', 'An extension cannot write bytes into a project inside an environment yet');
+        if (readInsideOnly(payload.path) !== null) {
+            throw new NotInsideError('not-inside', 'An extension cannot write bytes where only an environment has the folder yet');
         }
 
         await machineHome.refuse(payload.path);
@@ -324,14 +325,10 @@ function registerRequests(
             }
 
             const text = uploadedText(bytes);
-            const place = await inside.heldPlaceOf(client.id, target.projectId);
+            const place = await inside.places.heldPlaceOf(client.id, target.path);
 
             if (place !== null) {
-                return writeInside(place, target.path, text, target.expectedMtime, FS_WRITE_MAX_BYTES);
-            }
-
-            if (target.projectId !== undefined) {
-                throw new UploadClosedError('closed', 'The project of that upload is no longer open here');
+                return await writeInside(place, target.path, text, target.expectedMtime, FS_WRITE_MAX_BYTES);
             }
 
             await machineHome.refuse(target.path);
@@ -352,10 +349,13 @@ function registerRequests(
     });
 
     dispatcher.register('fs.create', async (payload, client) => {
-        const place = await inside.heldPlaceOf(client.id, payload.projectId, payload.within);
+        const place = await inside.places.heldPlaceOf(client.id, payload.path, payload.within);
+
+        // No language server runs for a folder there, so none is asked about the change; the same goes for the two below.
         if (place !== null) {
-            return createInside(place, payload);
+            return await (await planCreateInside(place, payload)).run();
         }
+
         await machineHome.refuse(payload.path);
         const boundary = await narrowTo(await boundaryOf(client.id), payload.within);
         const plan = await planCreate(payload, boundary);
@@ -373,11 +373,13 @@ function registerRequests(
     });
 
     dispatcher.register('fs.delete', async (payload, client) => {
-        const place = await inside.heldPlaceOf(client.id, payload.projectId);
+        const place = await inside.places.heldPlaceOf(client.id, payload.path);
+
         if (place !== null) {
-            await deleteInside(place, payload.path);
+            await (await planDeleteInside(place, payload.path)).run();
             return {};
         }
+
         await machineHome.refuse(payload.path);
         const boundary = await boundaryOf(client.id);
         const plan = await planDelete(payload.path, boundary);
@@ -393,11 +395,17 @@ function registerRequests(
     });
 
     dispatcher.register('fs.rename', async (payload, client) => {
-        const place = await inside.heldPlaceOf(client.id, payload.projectId);
+        if (readInsideOnly(payload.path)?.owner !== readInsideOnly(payload.to)?.owner) {
+            throw new NotInsideError('not-inside', 'A file does not move between this machine and a folder only an environment has');
+        }
+
+        const place = await inside.places.heldPlaceOf(client.id, payload.path);
+
         if (place !== null) {
-            await renameInside(place, payload.path, payload.to, { overwrite: payload.overwrite });
+            await (await planRenameInside(place, payload.path, payload.to, { overwrite: payload.overwrite })).run();
             return {};
         }
+
         await Promise.all([machineHome.refuse(payload.path), machineHome.refuse(payload.to)]);
         const boundary = await boundaryOf(client.id);
         const plan = await planRename(payload.path, payload.to, boundary, { overwrite: payload.overwrite });
@@ -413,15 +421,18 @@ function registerRequests(
     });
 
     dispatcher.register('fs.watch', async (payload, client) => {
-        const place = await inside.heldPlaceOf(client.id, payload.projectId);
+        const place = await inside.places.heldPlaceOf(client.id, payload.path);
+
         if (place !== null) {
-            await judgeRead(place, payload.path);
-            insideWatcher.watch(client.id, place, payload.path);
+            inside.watcher.watch(client.id, place, await judgeRead(place, payload.path));
+
             if (client.closed) {
-                insideWatcher.detachAll(client.id);
+                inside.watcher.detachAll(client.id);
             }
+
             return {};
         }
+
         await machineHome.refuse(payload.path);
         await watcher.watch(client.id, payload.path, await machineHome.policy());
 
@@ -433,24 +444,23 @@ function registerRequests(
         return {};
     });
 
-    dispatcher.register('fs.unwatch', async ({ projectId, path }, client) => {
-        // A watch inside is the project's; the same path on the machine is another folder and keeps its watch.
-        if (projectId !== undefined && insideWatcher.unwatch(client.id, projectId, path)) {
-            return {};
-        }
-        if (projectId === undefined || (await inside.onMachine(projectId))) {
-            watcher.unwatch(client.id, path);
-        }
+    dispatcher.register('fs.unwatch', (payload, client) => {
+        (readInsideOnly(payload.path) === null ? watcher : inside.watcher).unwatch(client.id, payload.path);
         return {};
     });
 
     dispatcher.register('fs.reveal', async (payload, client) => {
-        const place = await inside.heldPlaceOf(client.id, payload.projectId);
+        const place = await inside.places.heldPlaceOf(client.id, payload.path);
+
         if (place !== null) {
-            return revealInside(place, payload.path, payload.copyOnly === true, copies);
+            return await revealInside(place, payload.path, payload.copyOnly === true, inside.copies);
         }
+
         await machineHome.refuse(payload.path);
-        await revealInFileManager(payload.path);
+        // What the machine has itself needs no copy.
+        if (payload.copyOnly !== true) {
+            await revealInFileManager(payload.path);
+        }
         return {};
     });
 }

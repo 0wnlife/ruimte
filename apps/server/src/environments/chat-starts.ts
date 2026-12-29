@@ -1,5 +1,5 @@
 import type { BackendLaunch, ChatSpawnOptions, SpawnChatProcess } from '@adecore/agents/chat';
-import { insidePath, isHeldInside } from './boot.ts';
+import { shownPath } from '@ruimte/contracts';
 import type { InsideStarts } from './inside-starts.ts';
 import type { PlacedStart } from './place-resolver.ts';
 import type { PlaceLookup } from './placement.ts';
@@ -52,23 +52,22 @@ export class ChatStarts {
 
     /*
      * A chat whose CLI hears its folder over its protocol, which nothing maps: it can only run where that folder has the
-     * same path inside. A folder beside it that has another path there is left out, since the agent would not find it.
+     * same path inside, or exists only there, which it is then told by its path inside. A folder beside it that has another path there is left out, since the agent would not find it.
      */
     ofProtocol(given: BackendLaunch): BackendLaunch {
         const { launch, owner } = this.chatStart(given);
         const base = launch.spawn ?? this.spawn;
-        const lookup = this.places.placeNow({ owner, cwd: launch.cwd });
-        const folders =
-            lookup.kind === 'inside'
-                ? launch.folders?.filter(
-                      (folder) => isHeldInside(folder, lookup.lives?.folders ?? []) || insidePath(folder, lookup.placement.mounts) === folder
-                  )
-                : launch.folders;
-        const spawn: SpawnChatProcess = (options) => {
+        const { cwd } = launch;
+        const told = shownPath(cwd);
+        const lookup = this.places.placeNow({ owner, cwd });
+        const folders = lookup.kind === 'inside' ? launch.folders?.filter((folder) => lookup.placement.paths.toInside(folder) === folder) : launch.folders;
+        const spawn: SpawnChatProcess = (given) => {
+            // The launch carries the folder as the agent is told it, and a start is placed by how it goes by here.
+            const options = given.cwd === told ? { ...given, cwd } : given;
             const now = this.places.placeNow({ owner, cwd: options.cwd });
 
             if (now.kind === 'inside') {
-                if (now.cwd !== options.cwd) {
+                if (now.cwd !== shownPath(options.cwd)) {
                     throw new Error(
                         `This agent is told its folder by its path on the machine, and ${now.placement.title} has it at ${now.cwd}. Mount it at ${options.cwd} there too, or use Claude Code in this project.`
                     );
@@ -81,7 +80,7 @@ export class ChatStarts {
             return this.spawnChat(owner, base, options);
         };
 
-        return { ...launch, ...(folders === undefined ? {} : { folders }), spawn };
+        return { ...launch, cwd: told, ...(folders === undefined ? {} : { folders }), spawn };
     }
 
     /* Whether the last CLI a launch of `ofProtocol` started runs inside, so a file it names is none of this machine's. */

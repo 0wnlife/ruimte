@@ -112,6 +112,14 @@ export class FakeProjectFs implements ProjectFs {
         this.tell(paths.map((path) => ({ path: posix.resolve(path), kind: 'changed' })));
     }
 
+    toProgram(path: string): string {
+        return path;
+    }
+
+    fromProgram(path: string): string {
+        return path;
+    }
+
     async stat(path: string): Promise<FsStat> {
         return this.statOf(this.node(path));
     }

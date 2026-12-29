@@ -45,7 +45,6 @@ function environments(): TerminalEnvironments {
                     args: [],
                     // The id only lets a test find the terminal; what went inside late comes along to be looked at.
                     env: { ...CLIENT_ENV, RUIMTE_SESSION_ID: start.sessionId, WENT_INSIDE: late.RUIMTE_START_LINE ?? '' },
-                    hostCwd: null,
                     pidFile: '/tmp/pid',
                     hostPath: (path) => hostPath(path, mounts()),
                     hostFile: (path) => hostFile(path, mounts()),

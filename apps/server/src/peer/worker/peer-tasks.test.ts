@@ -52,7 +52,6 @@ function deps(): PeerTasksDeps {
             untrustFolder: (cwd) => peerLinks.untrustFolder(cwd)
         },
         projects: {
-            locationOf: () => null,
             mutate: async (_projectId: string, apply: (current: ProjectContent) => unknown) => {
                 const mutation = (await apply(structuredClone(content))) as { content: ProjectContent | null; result: unknown };
                 if (mutation.content !== null) {
@@ -370,15 +369,6 @@ describe('starting a task for another machine', () => {
             await new PeerTasks(deps()).start(MACHINE, 'client-1', start());
             expect(tasks.all()).toHaveLength(1);
         });
-    });
-
-    test('a project that lives inside an environment takes no task, since its path here is another folder', async () => {
-        const inside = deps();
-        inside.projects.locationOf = () => ({ environment: 'dev/containers', instance: 'box', title: 'box' }) as never;
-
-        await expect(new PeerTasks(inside).start(MACHINE, 'client-1', start())).rejects.toMatchObject({ code: 'peer-project-inside' });
-        expect(tasks.all()).toEqual([]);
-        expect(enqueued).toEqual([]);
     });
 
     test('a CLI that cannot be kept from loading the configuration of the folder, and a terminal, are refused before anything is made', async () => {

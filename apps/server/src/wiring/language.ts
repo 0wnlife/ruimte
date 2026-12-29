@@ -38,7 +38,7 @@ interface LanguageInput {
     lineage: Pick<AgentLineageStore, 'madeBy'>;
     seams: Pick<DaemonSeams, 'clock' | 'language' | 'git'>;
     git: Pick<GitBundle, 'worktrees' | 'checkouts' | 'merges'>;
-    environments: Pick<Environments, 'onInsideGrew' | 'projectsChanged'>;
+    environments: Pick<Environments, 'onInsideGrew'>;
 }
 
 export async function wireLanguage({
@@ -60,8 +60,7 @@ export async function wireLanguage({
         run: seams.language.run,
         findProgram: seams.language.findProgram,
         watch: { seams: watches },
-        // The servers run on the machine, so a project inside an environment has none yet; its path there is no folder here.
-        folderOf: (projectId) => projects.machineFolderOf(projectId),
+        folderOf: (projectId) => projects.index.folderOf(projectId),
         holders: (projectId) => projects.holdersOf(projectId),
         machineHome,
         // A compiled daemon ignores local sources and installs the pinned native releases.
@@ -71,8 +70,6 @@ export async function wireLanguage({
         agentWorktrees: (folder) => git.worktrees.agentWorktrees(folder)
     });
     await host.load();
-    // Here, where the projects are wired, since the environments are built before them and ask them for their folders.
-    projects.onProjectsChanged(() => environments.projectsChanged());
     environments.onInsideGrew(() => void bestEffort('Stopping the language servers of a folder an environment shows', host.stopRefused()));
     const editorAssist = new EditorAssistModel({ home, registry: providers.providers, accounts: providers.accounts });
     const provenance = new ProvenanceService({
@@ -80,7 +77,6 @@ export async function wireLanguage({
         repositoryOf: seams.git.repositoryOf,
         locate: (chatId) => projects.index.locate(chatId),
         folderOf: (projectId) => projects.index.folderOf(projectId),
-        fsOf: (projectId) => (projects.locationOf(projectId) === null ? null : projects.fsOf(projectId)),
         projectIds: () => projects.index.projectIds(),
         holders: (projectId) => projects.holdersOf(projectId),
         chat: (chatId) => provenanceChat(agents.chats, chatId)

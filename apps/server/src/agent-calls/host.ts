@@ -47,7 +47,7 @@ export interface AgentHost {
     endSession(kind: 'terminal' | 'chat', nodeId: string): Promise<void>;
     messages: MessageHost;
     /* What came from another machine and so never runs on the configuration of its files. */
-    untrusted: Pick<UntrustedFolders, 'node' | 'inFolder' | 'follow' | 'fromPeer'>;
+    untrusted: Pick<UntrustedFolders, 'node' | 'inFolder' | 'fromPeer'>;
     /* When a person's snooze on a node ends, in epoch milliseconds; absent on a host without snoozes. */
     snoozes?: { until(nodeId: string): number | null };
     /* The machines this machine can give tasks to; absent on a host that links to none. */
@@ -61,15 +61,13 @@ export interface AgentHost {
  * moved past `expectedRev`. A tool changes the content only; what a move of a view between projects reads
  * besides is the store's own.
  */
-export type ProjectHost = Pick<ProjectStore, 'locate' | 'read' | 'revision' | 'showView' | 'machineOfNode'> &
-    /* The file system a project lives on, the machine's or an environment's; absent on a host whose projects are all on the machine. */
-    Partial<Pick<ProjectStore, 'fsOf'>> & {
-        mutate<T>(
-            projectId: string,
-            apply: (content: ProjectContent, context: { readonly shared: readonly string[] }) => ProjectMutation<T> | Promise<ProjectMutation<T>>,
-            expectedRev?: number
-        ): Promise<T>;
-    };
+export type ProjectHost = Pick<ProjectStore, 'locate' | 'read' | 'revision' | 'showView' | 'machineOfNode'> & {
+    mutate<T>(
+        projectId: string,
+        apply: (content: ProjectContent, context: { readonly shared: readonly string[] }) => ProjectMutation<T> | Promise<ProjectMutation<T>>,
+        expectedRev?: number
+    ): Promise<T>;
+};
 
 /* Who made a node and how deep it sits, kept under `$RUIMTE_HOME` and across a restart, never in the project an agent can rewrite. */
 type LineageHost = Pick<AgentLineageStore, 'depthOf' | 'madeBy' | 'put'>;

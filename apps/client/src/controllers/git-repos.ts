@@ -10,7 +10,6 @@ import { useEndpointId } from '@/state/current-endpoint';
 import { endpointKey } from '@/state/keys';
 import { isConnectionError, TransportError, type Transport } from '@/transport-api/transport';
 import { transportFor } from '@/transport/index';
-import { isOwnGitEvent } from '@/transport/project-scope';
 import { useTransport } from '@/workspace/context';
 
 /* A checkout the panel can draw: a repository of the project folder, or the worktree a selection on
@@ -351,11 +350,9 @@ export function useGitCheckouts(refs: readonly GitCheckoutRef[]): GitCheckouts {
     useEffect(() => {
         // A status of a checkout this panel does not follow has no pace and is dropped here.
         return transport.on('git.status', (payload) => {
-            if (isOwnGitEvent(endpointId, payload)) {
-                pacesRef.current.get(payload.cwd)?.offer(payload.status);
-            }
+            pacesRef.current.get(payload.cwd)?.offer(payload.status);
         });
-    }, [transport, endpointId]);
+    }, [transport]);
 
     // The same path on the machine that left says nothing about the same path here.
     const entries = held.endpointId === endpointId ? held.entries : NOTHING;

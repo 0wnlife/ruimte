@@ -7,8 +7,7 @@ import type { GitRepo, GitReposResult, UncopiedFile, Worktree, WorktreeWork } fr
 import { homeFolder } from '@ruimte/service/home';
 import { ClientSinks } from '../client-sinks.ts';
 import { isHidden, orAbsent } from '../disk/fs-error.ts';
-import { storedKey, storedPlace } from '../disk/fs-place.ts';
-import type { PlaceKey } from '../disk/place-key.ts';
+import { storedKey } from '../disk/fs-place.ts';
 import { errorText } from '../error-text.ts';
 import type { SessionSink } from '../wire.ts';
 import { trustGitFolder } from './bare-repository.ts';
@@ -206,10 +205,6 @@ export class Worktrees {
     private readonly checkoutRoot: () => string | null;
     private readonly agents: WorktreeAgents;
     private readonly foreign: ForeignWork | undefined;
-    // Per environment (`storedPlace`) and repository, where its worktrees go: as decided once for that folder.
-    private besideRoot: (environment: PlaceKey, main: string) => string | null = () => null;
-    // The projects that live in an environment (`storedPlace`), which every one of them is told of its worktrees by.
-    private projectsIn: (environment: PlaceKey) => readonly string[] = () => [];
     private readonly now: () => number;
     private readonly listRepos: (folder: string) => Promise<GitReposResult>;
     readonly sets: WorktreeSetRegister;
@@ -243,30 +238,19 @@ export class Worktrees {
         this.now = now;
     }
 
-    /* Where the worktrees of a repository inside an environment go (`InsideWorktreeRoots`). */
-    rootsBeside(rootOf: (environment: PlaceKey, main: string) => string | null): void {
-        this.besideRoot = rootOf;
-    }
-
-    provideProjects(projectsIn: (environment: PlaceKey) => readonly string[]): void {
-        this.projectsIn = projectsIn;
-    }
-
     /*
      * The folder the worktrees made here lie under: the machine's worktree folder, or inside an environment the
      * one for this repository. `main` is needed only inside, where every repository has its own.
      */
     checkoutFolder(main?: string): string {
-        const environment = storedPlace(currentGit().fs.place);
-
-        if (environment === null) {
+        if (!gitInside()) {
             return this.checkoutRoot() ?? this.root;
         }
         if (main === undefined) {
             throw new GitError('git-failed', 'Inside an environment every repository has a worktree folder of its own.');
         }
 
-        return this.besideRoot(environment, main) ?? insideWorktreeFolder(main);
+        return insideWorktreeFolder(main);
     }
 
     subscribe(clientId: string, sink: SessionSink): () => void {
@@ -1045,14 +1029,8 @@ export class Worktrees {
         return this.locks.run(gitCacheKey(main), work);
     }
 
-    /* Tells every client. Inside an environment once per project that lives there, since the path alone is one of the machine. */
     announce(main: string): void {
-        const environment = storedPlace(currentGit().fs.place);
-        const named = environment === null ? [{}] : this.projectsIn(environment).map((projectId) => ({ projectId }));
-
-        for (const project of named) {
-            this.sinks.emit({ event: 'git.worktrees', payload: { repo: main, ...project } });
-        }
+        this.sinks.emit({ event: 'git.worktrees', payload: { repo: main } });
     }
 }
 

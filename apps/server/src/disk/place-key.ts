@@ -12,8 +12,3 @@ export type PlaceKey = string & { readonly [placeKey]: true };
 export function projectKey(projectId: string): PlaceKey {
     return `project:${projectId}` as PlaceKey;
 }
-
-/* The place of an instance of an environment, which every project that lives in it shares. */
-export function instanceKey(environment: string, instance: string): PlaceKey {
-    return `inside:${environment}/${instance}` as PlaceKey;
-}

@@ -1,13 +1,10 @@
 import { createHash } from 'node:crypto';
-import { lutimes } from 'node:fs/promises';
-import { isNotFound } from '@adecore/utils/errors';
+import { lstat, lutimes, mkdir, readdir, realpath, rm } from 'node:fs/promises';
+import { dirname, join, relative, sep } from 'node:path';
+import { hasErrorCode, isNotFound } from '@adecore/utils/errors';
+import { writeAtomic } from '@adecore/utils/fs';
 import { ICON_MAX_BYTES, UNKNOWN_KIND, ViewImageSchema, viewImageOf, type ProjectView, type ViewImage, type ViewImageVariant } from '@ruimte/contracts';
 import { bestEffort } from '../best-effort.ts';
-import { ProjectFsError, type FsErrorCode } from '../disk/fs-error.ts';
-import { hostFs } from '../disk/host-fs.ts';
-import { pathsOf } from '../disk/paths.ts';
-import type { ProjectFs } from '../disk/project-fs.ts';
-import { namesIn, onMachine, removeFile, writeWhole } from './project-disk.ts';
 import { ProjectError } from './project-error.ts';
 import { ICON_EXTENSION_BY_MIME, privateDirOf, type ViewSides } from './project-files.ts';
 import { readImage, sniffIconMime } from './project-identity.ts';
@@ -16,8 +13,7 @@ import { readImage, sniffIconMime } from './project-identity.ts';
  * A view's image is a file named by its own digest, under `.ruimte/view-icons/` for a shared view and under
  * `.ruimte/private/view-icons/` for a private one, so a private logo never sits in git and two views with the
  * same bytes share one file. The document names the file, never the other way round: a file a person drops in
- * the folder by hand is not picked up, since no view names its digest. A project inside an environment keeps its files
- * there, reached through its `ProjectFs`.
+ * the folder by hand is not picked up, since no view names its digest.
  */
 const VIEW_ICONS_DIR = 'view-icons';
 
@@ -37,8 +33,7 @@ function knownFile(name: string): ViewImageVariant | null {
 }
 
 export function viewIconsDirOf(documentPath: string, side: ViewIconSide): string {
-    const paths = pathsOf(documentPath);
-    return paths.join(side === 'shared' ? paths.dirname(documentPath) : privateDirOf(documentPath), VIEW_ICONS_DIR);
+    return join(side === 'shared' ? dirname(documentPath) : privateDirOf(documentPath), VIEW_ICONS_DIR);
 }
 
 export function viewIconFileOf(variant: ViewImageVariant): string {
@@ -139,41 +134,35 @@ export function decodeViewIcon(base64: string): DecodedViewIcon {
  * project folder's real path says it is. Null otherwise, and then nothing is read, written, stamped or removed there.
  * With `create` a missing folder of the chain is made, one at a time, and held to the same rule.
  */
-async function managedDir(documentPath: string, side: ViewIconSide, create: boolean, fs: ProjectFs): Promise<string | null> {
-    const paths = fs.path;
-    const folder = paths.dirname(paths.dirname(documentPath));
+async function managedDir(documentPath: string, side: ViewIconSide, create: boolean): Promise<string | null> {
+    const folder = dirname(dirname(documentPath));
     let current: string;
     try {
-        current = await fs.realpath(folder);
+        current = await realpath(folder);
     } catch {
         return null;
     }
-    for (const part of paths.relative(folder, viewIconsDirOf(documentPath, side)).split(paths.sep)) {
-        const next = paths.join(current, part);
-        let info = await fs.lstat(next).catch((e: unknown) => (failedWith(e, 'not-found') ? null : Promise.reject(e)));
+    for (const part of relative(folder, viewIconsDirOf(documentPath, side)).split(sep)) {
+        const next = join(current, part);
+        let info = await lstat(next).catch((e: unknown) => (isNotFound(e) ? null : Promise.reject(e)));
         if (info === null) {
             if (!create) {
                 return null;
             }
-            await fs.mkdir(next, { recursive: false }).catch((e: unknown) => (failedWith(e, 'exists') ? undefined : Promise.reject(e)));
-            info = await fs.lstat(next);
+            await mkdir(next).catch((e: unknown) => (hasErrorCode(e, 'EEXIST') ? undefined : Promise.reject(e)));
+            info = await lstat(next);
         }
-        // `lstat`, so a symlink is one here and never the folder it leads to.
-        if (info.kind !== 'directory') {
+        if (info.isSymbolicLink() || !info.isDirectory()) {
             return null;
         }
         current = next;
     }
-    return (await fs.realpath(current)) === current ? current : null;
-}
-
-function failedWith(error: unknown, code: FsErrorCode): boolean {
-    return error instanceof ProjectFsError && error.code === code;
+    return (await realpath(current)) === current ? current : null;
 }
 
 /* The managed folder of a side as `managedDir` holds it, or a refusal for a write that cannot go there. */
-async function writableDir(documentPath: string, side: ViewIconSide, fs: ProjectFs): Promise<string> {
-    const dir = await managedDir(documentPath, side, true, fs);
+async function writableDir(documentPath: string, side: ViewIconSide): Promise<string> {
+    const dir = await managedDir(documentPath, side, true);
     if (dir === null) {
         throw new ProjectError(
             'project-invalid',
@@ -188,17 +177,12 @@ async function writableDir(documentPath: string, side: ViewIconSide, fs: Project
  * that side, within the cap, of a format this machine writes under the extension it gives that format, and hashing
  * to the digest. A file replaced outside Ruimte, or a folder or file that leads elsewhere, is no image at all.
  */
-export async function readViewIcon(
-    documentPath: string,
-    side: ViewIconSide,
-    variant: ViewImageVariant,
-    fs: ProjectFs = hostFs
-): Promise<{ bytes: Uint8Array; mime: string } | null> {
+export async function readViewIcon(documentPath: string, side: ViewIconSide, variant: ViewImageVariant): Promise<{ bytes: Uint8Array; mime: string } | null> {
     if (!KNOWN_EXTENSIONS.has(variant.ext)) {
         return null;
     }
-    const dir = await managedDir(documentPath, side, false, fs);
-    const read = dir === null ? null : await readImage(dir, viewIconFileOf(variant), fs);
+    const dir = await managedDir(documentPath, side, false);
+    const read = dir === null ? null : await readImage(dir, viewIconFileOf(variant));
     if (read === null || ICON_EXTENSION_BY_MIME[read.mime] !== variant.ext || digestOf(read.bytes) !== variant.digest) {
         return null;
     }
@@ -209,39 +193,31 @@ export async function readViewIcon(
  * Writes the file of an upload whole before any document names it, and says whether it made one. A file under that
  * name is kept only when its bytes really are these.
  */
-export async function writeViewIcon(documentPath: string, side: ViewIconSide, decoded: DecodedViewIcon, fs: ProjectFs = hostFs): Promise<boolean> {
-    if ((await readViewIcon(documentPath, side, decoded.variant, fs)) !== null) {
+export async function writeViewIcon(documentPath: string, side: ViewIconSide, decoded: DecodedViewIcon): Promise<boolean> {
+    if ((await readViewIcon(documentPath, side, decoded.variant)) !== null) {
         return false;
     }
-    const dir = await writableDir(documentPath, side, fs);
-    await writeWhole(fs, fs.path.join(dir, viewIconFileOf(decoded.variant)), decoded.bytes, 0o644, true);
+    const dir = await writableDir(documentPath, side);
+    await writeAtomic(join(dir, viewIconFileOf(decoded.variant)), decoded.bytes, 0o644, { durable: true });
     return true;
 }
 
 /* Removes the file of a variant from the managed folder of a side; one that leads elsewhere is left alone. */
-export async function removeViewIcon(documentPath: string, side: ViewIconSide, variant: ViewImageVariant, fs: ProjectFs = hostFs): Promise<void> {
-    const dir = await managedDir(documentPath, side, false, fs);
+export async function removeViewIcon(documentPath: string, side: ViewIconSide, variant: ViewImageVariant): Promise<void> {
+    const dir = await managedDir(documentPath, side, false);
     if (dir !== null && knownFile(viewIconFileOf(variant)) !== null) {
-        await removeFile(fs, fs.path.join(dir, viewIconFileOf(variant)));
+        await rm(join(dir, viewIconFileOf(variant)), { force: true });
     }
 }
 
-async function stampNow(documentPath: string, side: ViewIconSide, variant: ViewImageVariant, now: number, fs: ProjectFs): Promise<void> {
-    if (!onMachine(fs)) {
-        // A file guest stamps no file, so the same bytes written again give it a fresh time.
-        const kept = await readViewIcon(documentPath, side, variant, fs);
-        if (kept !== null) {
-            await writeWhole(fs, fs.path.join(await writableDir(documentPath, side, fs), viewIconFileOf(variant)), kept.bytes, 0o644);
-        }
-        return;
-    }
-    const dir = await managedDir(documentPath, side, false, fs);
+async function stampNow(documentPath: string, side: ViewIconSide, variant: ViewImageVariant, now: number): Promise<void> {
+    const dir = await managedDir(documentPath, side, false);
     if (dir === null) {
         return;
     }
     try {
         // `lutimes`, so a symlink put there stamps itself and never the file it points at.
-        await lutimes(fs.path.join(dir, viewIconFileOf(variant)), new Date(now), new Date(now));
+        await lutimes(join(dir, viewIconFileOf(variant)), new Date(now), new Date(now));
     } catch (e) {
         if (!isNotFound(e)) {
             throw e;
@@ -255,14 +231,13 @@ export async function servedViewIcon(
     image: ViewImage,
     side: ViewIconSide,
     theme: 'light' | 'dark',
-    version: string,
-    fs: ProjectFs = hostFs
+    version: string
 ): Promise<{ bytes: Uint8Array; mime: string } | null> {
     const variant = theme === 'dark' && image.dark !== undefined ? image.dark : image.light;
     if (variant.digest !== version) {
         return null;
     }
-    return readViewIcon(documentPath, side, variant, fs);
+    return readViewIcon(documentPath, side, variant);
 }
 
 export interface PlacedViewIcon {
@@ -277,13 +252,7 @@ export interface PlacedViewIcon {
  * another image copies nothing out of the private folder. Never runs for an open or an outside edit. Answers the files
  * it made, so a write that fails takes them away again.
  */
-export async function placeViewIcons(
-    documentPath: string,
-    before: ViewSides,
-    after: ViewSides,
-    toShared: ReadonlySet<string>,
-    fs: ProjectFs = hostFs
-): Promise<PlacedViewIcon[]> {
+export async function placeViewIcons(documentPath: string, before: ViewSides, after: ViewSides, toShared: ReadonlySet<string>): Promise<PlacedViewIcon[]> {
     const had = viewIconUses(before);
     const placed: PlacedViewIcon[] = [];
 
@@ -291,7 +260,7 @@ export async function placeViewIcons(
         for (const [key, viewIds] of viewIconUses(after)) {
             const parsed = had.has(key) ? null : parseKey(key);
 
-            if (parsed === null || (await readViewIcon(documentPath, parsed.side, parsed.variant, fs)) !== null) {
+            if (parsed === null || (await readViewIcon(documentPath, parsed.side, parsed.variant)) !== null) {
                 continue;
             }
 
@@ -299,15 +268,15 @@ export async function placeViewIcons(
                 continue;
             }
 
-            const source = await readViewIcon(documentPath, otherSide(parsed.side), parsed.variant, fs);
+            const source = await readViewIcon(documentPath, otherSide(parsed.side), parsed.variant);
 
-            if (source !== null && (await writeViewIcon(documentPath, parsed.side, { ...source, variant: parsed.variant }, fs))) {
+            if (source !== null && (await writeViewIcon(documentPath, parsed.side, { ...source, variant: parsed.variant }))) {
                 placed.push({ side: parsed.side, variant: parsed.variant });
             }
         }
     } catch (error) {
         // A later variant can fail before the caller gets the list to roll back.
-        await bestEffort('unplaceViewIcons', unplaceViewIcons(documentPath, placed, fs));
+        await bestEffort('unplaceViewIcons', unplaceViewIcons(documentPath, placed));
 
         throw error;
     }
@@ -316,9 +285,9 @@ export async function placeViewIcons(
 }
 
 /* A write that did not land takes the files it placed away again, so a failed share leaves no private logo in git. */
-export async function unplaceViewIcons(documentPath: string, placed: readonly PlacedViewIcon[], fs: ProjectFs = hostFs): Promise<void> {
+export async function unplaceViewIcons(documentPath: string, placed: readonly PlacedViewIcon[]): Promise<void> {
     for (const file of placed) {
-        await removeViewIcon(documentPath, file.side, file.variant, fs);
+        await removeViewIcon(documentPath, file.side, file.variant);
     }
 }
 
@@ -328,7 +297,7 @@ export async function unplaceViewIcons(documentPath: string, placed: readonly Pl
  * already. A private file goes at once only when the last view that wore it there moved to the shared side with it;
  * any other is stamped now, so the sweep keeps it for an undo for the retention.
  */
-export async function letGoViewIcons(documentPath: string, before: ViewSides, after: ViewSides, now: number, fs: ProjectFs = hostFs): Promise<void> {
+export async function letGoViewIcons(documentPath: string, before: ViewSides, after: ViewSides, now: number): Promise<void> {
     const had = viewIconUses(before);
 
     if (had.size === 0) {
@@ -344,15 +313,15 @@ export async function letGoViewIcons(documentPath: string, before: ViewSides, af
         }
         const other = keyOf(otherSide(parsed.side), parsed.variant);
         if (parsed.side === 'shared') {
-            if ((await readViewIcon(documentPath, 'private', parsed.variant, fs)) === null) {
-                const bytes = await readViewIcon(documentPath, 'shared', parsed.variant, fs);
+            if ((await readViewIcon(documentPath, 'private', parsed.variant)) === null) {
+                const bytes = await readViewIcon(documentPath, 'shared', parsed.variant);
                 if (bytes !== null) {
-                    await writeViewIcon(documentPath, 'private', { ...bytes, variant: parsed.variant }, fs);
+                    await writeViewIcon(documentPath, 'private', { ...bytes, variant: parsed.variant });
                 }
             }
-            await removeViewIcon(documentPath, 'shared', parsed.variant, fs);
+            await removeViewIcon(documentPath, 'shared', parsed.variant);
             if (!has.has(other)) {
-                await stampNow(documentPath, 'private', parsed.variant, now, fs);
+                await stampNow(documentPath, 'private', parsed.variant, now);
             }
             continue;
         }
@@ -360,10 +329,10 @@ export async function letGoViewIcons(documentPath: string, before: ViewSides, af
         const shared = new Set(has.get(other));
         const followed = viewIds.some((id) => shared.has(id));
 
-        if (followed && (await readViewIcon(documentPath, 'shared', parsed.variant, fs)) !== null) {
-            await removeViewIcon(documentPath, 'private', parsed.variant, fs);
+        if (followed && (await readViewIcon(documentPath, 'shared', parsed.variant)) !== null) {
+            await removeViewIcon(documentPath, 'private', parsed.variant);
         } else {
-            await stampNow(documentPath, 'private', parsed.variant, now, fs);
+            await stampNow(documentPath, 'private', parsed.variant, now);
         }
     }
 }
@@ -373,26 +342,20 @@ export async function letGoViewIcons(documentPath: string, before: ViewSides, af
  * client keeps in its trash included since it is still in the document, once they are older than the retention.
  * Only files under a digest name with an extension this machine writes, and only in a managed folder.
  */
-export async function sweepViewIcons(
-    documentPath: string,
-    views: readonly ProjectView[],
-    shared: readonly string[],
-    now: number,
-    fs: ProjectFs = hostFs
-): Promise<void> {
+export async function sweepViewIcons(documentPath: string, views: readonly ProjectView[], shared: readonly string[], now: number): Promise<void> {
     const keys = viewIconKeys(views, shared);
     for (const side of ['shared', 'private'] as const) {
-        const dir = await managedDir(documentPath, side, false, fs);
+        const dir = await managedDir(documentPath, side, false);
         if (dir === null) {
             continue;
         }
-        for (const name of await namesIn(fs, dir)) {
+        for (const name of await readdir(dir)) {
             if (knownFile(name) === null || keys.has(`${side}:${name}`)) {
                 continue;
             }
-            const info = await fs.lstat(fs.path.join(dir, name)).catch(() => null);
-            if (info !== null && info.kind !== 'directory' && info.mtimeMs <= now - VIEW_ICON_RETENTION_MS) {
-                await removeFile(fs, fs.path.join(dir, name));
+            const info = await lstat(join(dir, name)).catch(() => null);
+            if (info !== null && !info.isDirectory() && info.mtimeMs <= now - VIEW_ICON_RETENTION_MS) {
+                await rm(join(dir, name), { force: true });
             }
         }
     }

@@ -10,7 +10,7 @@ import { DiagramStore } from '../projects/diagram-store.ts';
 import { DrawingStore } from '../projects/drawing-store.ts';
 import { projectOverlays } from '../projects/overlays.ts';
 import type { ProjectLinks, ProjectStore } from '../projects/project-store.ts';
-import { approvalPlace, commandsSet } from '../sessions/command-approvals.ts';
+import { commandsSet } from '../sessions/command-approvals.ts';
 import { SessionError } from '../sessions/manager.ts';
 import { modesSet } from '../sessions/mode-approvals.ts';
 import { failTasksOfClosedProject } from '../tasks/closed-project.ts';
@@ -47,7 +47,7 @@ interface ProjectsInput {
     stores: AgentStores;
     agents: AgentsBundle;
     seams: Pick<DaemonSeams, 'projectStore' | 'clock'>;
-    later: Later<Pick<DaemonBundles, 'environments' | 'launches' | 'work' | 'databases' | 'language' | 'templates'>>;
+    later: Later<Pick<DaemonBundles, 'launches' | 'work' | 'databases' | 'language' | 'templates'>>;
 }
 
 export async function wireProjects({ home, machineId, machineHome, stores, agents, seams, later }: ProjectsInput): Promise<ProjectsBundle> {
@@ -86,13 +86,12 @@ export async function wireProjects({ home, machineId, machineHome, stores, agent
     const links: ProjectLinks = {
         tracked: isTrackedPath,
         endSession,
-        personSaved: async (folder, before, after, projectId) => {
-            const place = approvalPlace(folder, store.locationOf(projectId));
+        personSaved: async (folder, before, after) => {
             for (const { nodeId, command, cwd: nodeCwd } of commandsSet(before, after)) {
                 // A terminal without a cwd of its own starts in the project folder, as the client creates it.
                 const cwd = nodeCwd ?? folder;
                 try {
-                    await stores.commandApprovals.approve(place, nodeId, command, cwd);
+                    await stores.commandApprovals.approve(folder, nodeId, command, cwd);
                 } catch (e) {
                     // Not approved is only asked again; the save itself already landed.
                     console.error(`Approving the command of ${nodeId} failed:`, errorText(e));
@@ -103,17 +102,12 @@ export async function wireProjects({ home, machineId, machineHome, stores, agent
             for (const { nodeId, mode } of modesSet(before, after)) {
                 // Not written down narrows the node to the mode its person picks for new terminals, which is safe to retry.
                 await stores.modeApprovals
-                    .approve(place, nodeId, mode)
+                    .approve(folder, nodeId, mode)
                     .catch((e: unknown) => console.error(`Approving the mode of ${nodeId} failed:`, errorText(e)));
             }
         },
         launches: {
-            // A project inside an environment has no launches yet, so opening it autostarts none.
-            opened: (projectId) => {
-                if (store.locationOf(projectId) === null) {
-                    void later.launches().runner.opened(projectId);
-                }
-            },
+            opened: (projectId) => void later.launches().runner.opened(projectId),
             running: (projectId) => later.launches().runner.running(projectId),
             end: (projectId) => later.launches().runner.end(projectId)
         },
@@ -146,8 +140,6 @@ export async function wireProjects({ home, machineId, machineHome, stores, agent
         now: () => seams.clock.now()
     };
     const store = seams.projectStore({ home, links, overlays });
-    // Built before the projects, so a project that lives in an environment reaches its files through it from the first read.
-    store.useFiles(later.environments().environments.files);
     await store.hiddenAgents.load();
     await store.remote.load();
     await store.peers.load();
