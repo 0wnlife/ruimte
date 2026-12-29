@@ -239,10 +239,10 @@ function projectsOnScreen(endpointId: string, own: string): Set<string> {
 
 /*
  * Whether showing a project starts nothing a person did not ask for: one in use on its machine. The project that holds what
- * stands on the main canvas itself is no project a person opens or closes there, so it always is.
+ * stands on a main canvas itself is no project a person opens or closes there, so it always is.
  */
 function isInUse(endpointId: string, projectId: string): boolean {
-    if (mainCanvasOnScreen(endpointId)?.ground?.projectId === projectId) {
+    if (mainCanvasesOf(useMainCanvases.getState(), endpointId).some(({ ground }) => ground?.projectId === projectId)) {
         return true;
     }
 

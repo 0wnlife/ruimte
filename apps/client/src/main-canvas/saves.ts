@@ -1,5 +1,6 @@
 import type { MainCanvas, MainCanvasChange } from '@ruimte/contracts';
 import i18next from 'i18next';
+import { confirmEnding } from '@/main-canvas/ending';
 import { MainCanvasHistory, type HistoryMove, type MadeStep, type StepChoice } from '@/main-canvas/history';
 import { stepOf } from '@/main-canvas/rules';
 import { mainCanvasesOf, makeGround, saveMainCanvases, useMainCanvases } from '@/state/main-canvases';
@@ -41,7 +42,7 @@ export class MainCanvasSaves {
             const mainCanvases = this.list();
             const changes = work(mainCanvases);
 
-            if (changes === null) {
+            if (changes === null || !(await this.mayEnd(changes))) {
                 return null;
             }
 
@@ -70,7 +71,7 @@ export class MainCanvasSaves {
                 useToasts.getState().show({ kind: 'error', title: failed, description: i18next.t('canvas:mainCanvas.overtaken') });
             }
 
-            if (taken.kind !== 'changes') {
+            if (taken.kind !== 'changes' || !(await this.mayEnd(taken.changes))) {
                 return null;
             }
 
@@ -105,6 +106,17 @@ export class MainCanvasSaves {
 
             return true;
         });
+    }
+
+    /* Asks the person about the nodes of the main canvases these changes end. An undo or a redo may end one too. */
+    private mayEnd(changes: readonly MainCanvasChange[]): Promise<boolean> {
+        const ended = changes.filter(({ content }) => content === null).map(({ id }) => id);
+
+        return confirmEnding(
+            this.endpointId,
+            this.transport,
+            this.list().filter(({ id }) => ended.includes(id))
+        );
     }
 
     private inTurn<Result>(run: () => Promise<Result>): Promise<Result> {

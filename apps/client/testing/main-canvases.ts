@@ -1,4 +1,4 @@
-import type { MainCanvas, MainCanvasMember } from '@ruimte/contracts';
+import type { MainCanvas, MainCanvasGround, MainCanvasMember } from '@ruimte/contracts';
 import { TransportError } from '@/transport-api/transport';
 import type { FakeMachine } from './fake-machine';
 
@@ -10,11 +10,16 @@ export interface KeptMainCanvases {
     dropCanvas(viewId: string): void;
 }
 
+function noGround(id: string): MainCanvasGround {
+    throw new Error(`This test gives ${id} no canvas for nodes of its own`);
+}
+
 /*
  * A machine that keeps main canvases as the daemon's store does: it refuses a change made on an older revision and a canvas
  * no project has, answers a save with the list as it became, and tells every client.
+ * `groundFor` says where what a person puts on a main canvas itself goes.
  */
-export function keepMainCanvases(machine: FakeMachine, start: MainCanvas[] = []): KeptMainCanvases {
+export function keepMainCanvases(machine: FakeMachine, start: MainCanvas[] = [], groundFor: (id: string) => MainCanvasGround = noGround): KeptMainCanvases {
     let mainCanvases: readonly MainCanvas[] = start;
     const dropped = new Set<string>();
     const tell = (): void => machine.emit('canvas.mainCanvasesChanged', { mainCanvases: [...mainCanvases] });
@@ -26,14 +31,18 @@ export function keepMainCanvases(machine: FakeMachine, start: MainCanvas[] = [])
         let next = mainCanvases;
 
         for (const { id, baseRev, content } of changes) {
-            const rev = next.find((candidate) => candidate.id === id)?.rev ?? null;
+            const current = next.find((candidate) => candidate.id === id);
+            const rev = current?.rev ?? null;
 
             if (rev !== baseRev) {
                 throw new TransportError('rev-conflict', `The main canvas ${id} is at another revision`);
             }
 
             const others = next.filter((candidate) => candidate.id !== id);
-            next = content === null ? others : [...others, { ...content, id, rev: (rev ?? 0) + 1 }];
+            next =
+                content === null
+                    ? others
+                    : [...others, { ...content, id, rev: (rev ?? 0) + 1, ...(current?.ground === undefined ? {} : { ground: current.ground }) }];
         }
 
         if (next.flatMap(({ members }) => members).some((member) => !known.has(keyOf(member)) && dropped.has(member.viewId))) {
@@ -41,6 +50,14 @@ export function keepMainCanvases(machine: FakeMachine, start: MainCanvas[] = [])
         }
 
         mainCanvases = next;
+        tell();
+
+        return { mainCanvases: [...mainCanvases] };
+    });
+
+    machine.answer('canvas.makeGround', ({ id }) => {
+        const ground = groundFor(id);
+        mainCanvases = mainCanvases.map((mainCanvas) => (mainCanvas.id === id ? { ...mainCanvas, rev: mainCanvas.rev + 1, ground } : mainCanvas));
         tell();
 
         return { mainCanvases: [...mainCanvases] };
