@@ -18,10 +18,10 @@ import {
 import { useEffect } from 'react';
 import { deleteNodesAction, deleteViewAction } from '@/action-port/person-actions';
 import { canvasOfNode, DEFAULT_TITLES, useCanvas } from '@/state/canvas';
-import { currentEndpointId } from '@/state/current-endpoint';
 import { useDocument } from '@/state/document';
-import { placesOnPage } from '@/state/places';
-import { nodesOfView, nodesOfViewIn, useViewNodes } from '@/state/view-nodes';
+import { placeOfNode, useCellPlace } from '@/state/places';
+import { nodesOfViewIn, useViewNodes } from '@/state/view-nodes';
+import type { WorkspaceStores } from '@/state/workspace-stores';
 
 /*
  * What a body needs to run, wherever it is drawn. A node on a canvas and a view of its own are the
@@ -109,13 +109,17 @@ function ownsChat(node: ProjectNode, id: string): boolean {
     return designNodeChats(node).some((chat) => chat.id === id);
 }
 
-export function readNodeHost(id: string): NodeHost | null {
-    const node = canvasOfNode(id)?.getState().nodes[id];
+/*
+ * These read and write in the project `place` is of, which whoever is drawn in a cell or began in a project gives, since
+ * two projects may hold the same id. Without one it is the project that has the node, the one in front first.
+ */
+export function readNodeHost(id: string, place: WorkspaceStores = placeOfNode(id)): NodeHost | null {
+    const node = canvasOfNode(id, place)?.getState().nodes[id];
     if (node) {
         return hostOfNode(node);
     }
-    const owner = designNodeOwning(id);
-    return owner === undefined ? hostOfViewId(useDocument.getState().views, id) : hostOfDesignChat(owner, id);
+    const owner = designNodeOwning(id, place);
+    return owner === undefined ? hostOfViewId(place.document.getState().views, id) : hostOfDesignChat(owner, id);
 }
 
 /* Whether a view stands for this id: itself, or a design view holding it as a later chat. Reads the raw list, since every change of the document asks again. */
@@ -144,15 +148,15 @@ export function useNodeHost(id: string): NodeHost | null {
 }
 
 /* The title of a node is the name of its view when it has no frame to carry one. */
-export function renameHost(id: string, title: string, source: NodeTitleSource | null = 'user'): void {
-    const canvas = canvasOfNode(id);
+export function renameHost(id: string, title: string, source: NodeTitleSource | null = 'user', place: WorkspaceStores = placeOfNode(id)): void {
+    const canvas = canvasOfNode(id, place);
     if (canvas !== null) {
         canvas.getState().renameNode(id, title, source);
         return;
     }
     // A later chat of a design node has no node of its own, so its name goes in its node's list of chats.
-    const owner = designNodeOwning(id);
-    const ownerCanvas = owner === undefined ? null : canvasOfNode(owner.id);
+    const owner = designNodeOwning(id, place);
+    const ownerCanvas = owner === undefined ? null : canvasOfNode(owner.id, place);
     if (owner !== undefined && ownerCanvas !== null) {
         const chats = withRenamedDesignChat(owner.chats ?? [], id, title, source);
         if (chats !== null) {
@@ -161,12 +165,13 @@ export function renameHost(id: string, title: string, source: NodeTitleSource | 
 
         return;
     }
-    useDocument.getState().renameView(id, title, source);
+    place.document.getState().renameView(id, title, source);
 }
 
-function designNodeOwning(id: string): ProjectNode | undefined {
-    return placesOnPage()
-        .flatMap((stores) => stores.document.getState().views.flatMap(nodesOfViewIn(stores)))
+function designNodeOwning(id: string, place: WorkspaceStores): ProjectNode | undefined {
+    return place.document
+        .getState()
+        .views.flatMap(nodesOfViewIn(place))
         .find((candidate) => ownsChat(candidate, id));
 }
 
@@ -175,6 +180,7 @@ function designNodeOwning(id: string): ProjectNode | undefined {
  * The same suggestion arriving again finds the title it already set and writes nothing.
  */
 export function useSuggestedTitle(id: string, suggestion: string | undefined): void {
+    const place = useCellPlace();
     const host = useNodeHost(id);
     const title = host?.title;
     const source = host?.titleSource;
@@ -184,20 +190,20 @@ export function useSuggestedTitle(id: string, suggestion: string | undefined): v
         }
         const next = suggestedTitleFor({ title, titleSource: source }, suggestion);
         if (next !== null) {
-            renameHost(id, next, 'auto');
+            renameHost(id, next, 'auto', place);
         }
-    }, [id, title, source, suggestion]);
+    }, [id, title, source, suggestion, place]);
 }
 
-export function updateHost(id: string, patch: Partial<Pick<NodeHost, 'url' | 'resume' | 'provider'>>): void {
-    const canvas = canvasOfNode(id);
+export function updateHost(id: string, patch: Partial<Pick<NodeHost, 'url' | 'resume' | 'provider'>>, place: WorkspaceStores = placeOfNode(id)): void {
+    const canvas = canvasOfNode(id, place);
     if (canvas !== null) {
         canvas.getState().updateNode(id, patch);
         return;
     }
     // A later chat of a design node keeps what it carries in its node's list of chats.
-    const owner = designNodeOwning(id);
-    const ownerCanvas = owner === undefined ? null : canvasOfNode(owner.id);
+    const owner = designNodeOwning(id, place);
+    const ownerCanvas = owner === undefined ? null : canvasOfNode(owner.id, place);
     if (owner !== undefined && ownerCanvas !== null) {
         const { url: _url, ...chatPatch } = patch;
         ownerCanvas.getState().updateNode(owner.id, {
@@ -205,13 +211,15 @@ export function updateHost(id: string, patch: Partial<Pick<NodeHost, 'url' | 're
         });
         return;
     }
-    useDocument.getState().updateStandalone(id, patch);
+    place.document.getState().updateStandalone(id, patch);
 }
 
 /* The name a node carries before anything names it: the CLI's own name for an agent, the name of
    its kind for anything else. */
-function automaticTitleOf(host: NodeHost): string {
-    const provider = host.provider ? providersOf(currentEndpointId()).providers.find((each) => each.kind === host.provider) : undefined;
+function automaticTitleOf(host: NodeHost, place: WorkspaceStores): string {
+    const provider = host.provider
+        ? providersOf(place.project.getState().currentEndpointId ?? '').providers.find((each) => each.kind === host.provider)
+        : undefined;
     // A newer Ruimte's node has no name of its kind here, so it keeps the one it came with.
     return provider?.name ?? (host.kind === 'unknown' ? host.title : DEFAULT_TITLES[host.kind]);
 }
@@ -220,36 +228,37 @@ function automaticTitleOf(host: NodeHost): string {
  * Clearing a title hands the node back to its kind's name with no source, so its own source names it
  * again: the page's title for a browser, the next prompt for a chat.
  */
-export function resetTitle(id: string, viewId?: string): void {
+export function resetTitle(id: string, viewId?: string, place: WorkspaceStores = placeOfNode(id)): void {
+    const { document } = place;
     // A design runs its chat under its own id, and a prompt to that chat must not name the design after itself.
     const design =
-        canvasOfNode(id)?.getState().nodes[id]?.kind === 'design' || useDocument.getState().views.some((each) => each.id === id && each.kind === 'design');
+        canvasOfNode(id, place)?.getState().nodes[id]?.kind === 'design' || document.getState().views.some((each) => each.id === id && each.kind === 'design');
     if (design) {
-        renameHost(id, DEFAULT_TITLES.design, 'user');
+        renameHost(id, DEFAULT_TITLES.design, 'user', place);
         return;
     }
-    const host = readNodeHost(id);
+    const host = readNodeHost(id, place);
     if (host) {
-        renameHost(id, automaticTitleOf(host), null);
+        renameHost(id, automaticTitleOf(host, place), null, place);
         return;
     }
     // A node on a canvas in no cell lives only in its stored view, which the sidebar still lists.
-    const view = viewId === undefined ? undefined : useDocument.getState().views.find((each) => each.id === viewId);
-    const stored = view ? nodesOfView(view).find((node) => node.id === id) : undefined;
+    const view = viewId === undefined ? undefined : document.getState().views.find((each) => each.id === viewId);
+    const stored = view ? nodesOfViewIn(place)(view).find((node) => node.id === id) : undefined;
     if (view && stored) {
         if (stored.kind === 'design') {
-            useDocument.getState().renameNodeOnView(view.id, id, DEFAULT_TITLES.design, 'user');
+            document.getState().renameNodeOnView(view.id, id, DEFAULT_TITLES.design, 'user');
             return;
         }
-        useDocument.getState().renameNodeOnView(view.id, id, automaticTitleOf(hostOfNode(stored)), null);
+        document.getState().renameNodeOnView(view.id, id, automaticTitleOf(hostOfNode(stored), place), null);
     }
 }
 
-export function closeHost(id: string): void {
-    const canvas = canvasOfNode(id);
+export function closeHost(id: string, place: WorkspaceStores = placeOfNode(id)): void {
+    const canvas = canvasOfNode(id, place);
     if (canvas !== null) {
         deleteNodesAction(canvas, [id]);
         return;
     }
-    deleteViewAction(id);
+    deleteViewAction(id, place);
 }

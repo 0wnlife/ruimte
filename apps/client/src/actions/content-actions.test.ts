@@ -6,6 +6,7 @@ import { DIAGRAM_HISTORY_LIMIT, defaultDiagrams } from '@/state/diagram';
 import { useDocument } from '@/state/document';
 import { defaultDrawings } from '@/state/drawing';
 import { useProject } from '@/state/project';
+import { defaultWorkspaceStores } from '@/state/workspace';
 import { completed, confirmed } from './action-support';
 import { createClientActionRegistry } from './client-actions';
 import type { ContentMachine } from './content-actions';
@@ -41,7 +42,7 @@ function fakes() {
         diagramPng: async () => new Blob(['png']),
         diagramSvg: async () => '<svg>diagram</svg>'
     };
-    return { log, registry: createClientActionRegistry(useDocument, { content: machine }) };
+    return { log, registry: createClientActionRegistry(defaultWorkspaceStores, { content: machine }) };
 }
 
 function canvas() {

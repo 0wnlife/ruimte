@@ -6,6 +6,7 @@ import { confirmLeavingConflict } from '@/project/leave-conflict';
 import { closeProject, isOpenHere, openProject } from '@/project/open';
 import { detachWindowTab, dropWindowTab, isOnlyTab, restoreWindowTabs, tabAfterClosing, useWindowTabs } from '@/project/window-tabs';
 import { endpointKey, splitKey } from '@/state/keys';
+import { placeOf } from '@/state/places';
 import { windowProjectKey } from '@/state/project';
 import { useSettings } from '@/state/settings';
 import { transportFor } from '@/transport';
@@ -64,14 +65,15 @@ export async function closeProjectOn(endpointId: string, summary: ProjectSummary
 
     // The project of a canvas on the main canvas closes beside the window's own, and the main canvas stays.
     if (guestProjects().has(endpointId, summary.projectId)) {
-        if (!(await confirmLeavingConflict())) {
+        const place = placeOf(summary.projectId, endpointId);
+
+        if (!(await confirmLeavingConflict(place === null ? [] : [place]))) {
             return false;
         }
 
         await letGo();
-        await guestProjects().close(summary.projectId);
 
-        return true;
+        return guestProjects().close(summary.projectId);
     }
 
     if (next !== null) {

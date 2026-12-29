@@ -7,10 +7,11 @@ import type { Point } from '@/canvas-model/math';
 import type { MovePick, MoveTarget } from '@/canvas/move-pick';
 import { showInPlace } from '@/project/views';
 import { createDialogState } from '@/registry/dialog-state';
-import { canvasSettled, defaultCanvases } from '@/state/canvas';
+import { canvasSettled } from '@/state/canvas';
 import { canStandInCell, useDocument } from '@/state/document';
 import { isCrossMoveRefusal, weighItemsMove } from '@/state/moved-items';
 import { useToasts } from '@/state/toasts';
+import type { WorkspaceStores } from '@/state/workspace-stores';
 import { keyOf } from '@/surface/shortcut-overrides';
 
 /* The name a new canvas starts with: the group's when the pick is one group, else a canvas's own. */
@@ -38,7 +39,7 @@ export function moveConsequencesOf(pick: MovePick, target: MoveSelectionTarget):
         return [];
     }
 
-    const state = useDocument.getState();
+    const state = pick.place.document.getState();
 
     const weighed = weighItemsMove(
         state.exportViews(),
@@ -97,7 +98,7 @@ export async function moveToCanvas(pick: MovePick, target: MoveTarget, at: Point
     }
 
     const to = { viewId: target.id };
-    const outcome = await moveSelectionToViewAction(pick.store, pick.ids, to, { at });
+    const outcome = await moveSelectionToViewAction(pick, to, { at });
     settle({ pick, target: to, targetName: target.name, at }, outcome, true);
 }
 
@@ -120,7 +121,7 @@ export async function runConfirmedMove(question: MoveQuestion, target: MoveSelec
     const outcome =
         question.pending !== null
             ? await question.pending.confirm()
-            : await moveSelectionToViewAction(question.pick.store, question.pick.ids, target, { confirmed: true, at: question.at });
+            : await moveSelectionToViewAction(question.pick, target, { confirmed: true, at: question.at });
 
     settle({ pick: question.pick, target, targetName, at: question.at }, outcome, false);
 }
@@ -129,7 +130,7 @@ type Asked = Pick<MoveQuestion, 'pick' | 'targetName' | 'at'> & { target: MoveSe
 
 function settle(asked: Asked, outcome: MoveSelectionOutcome, toastRefusal: boolean): void {
     if (outcome.status === 'moved') {
-        offerMoveUndo(outcome.output.targetViewId, outcome.output.target, outcome.output.movedIds, outcome.undo);
+        offerMoveUndo(asked.pick.place, outcome.output.targetViewId, outcome.output.target, outcome.output.movedIds, outcome.undo);
 
         return;
     }
@@ -151,11 +152,12 @@ function settle(asked: Asked, outcome: MoveSelectionOutcome, toastRefusal: boole
  * Shows the target with what moved selected, once its editor holds it, and in view once it has a size.
  * The person stays where they were until they ask.
  */
-function openCanvas(viewId: string, ids: readonly string[]): void {
-    showInPlace(viewId);
+function openCanvas(place: WorkspaceStores, viewId: string, ids: readonly string[]): void {
+    const { document, canvases } = place;
+    showInPlace(viewId, place);
 
     // Another window has this canvas and came to the front with it. Its editor is not in this one, so nothing here selects or waits.
-    if (!canStandInCell(useDocument.getState(), viewId)) {
+    if (!canStandInCell(document.getState(), viewId)) {
         return;
     }
 
@@ -168,7 +170,7 @@ function openCanvas(viewId: string, ids: readonly string[]): void {
     };
 
     const check = (): void => {
-        const store = defaultCanvases.peek(viewId);
+        const store = canvases.peek(viewId);
         const canvas = store?.getState();
 
         if (canvas === undefined || canvas.loading) {
@@ -185,20 +187,20 @@ function openCanvas(viewId: string, ids: readonly string[]): void {
 
         canvas.select(present);
 
-        void canvasSettled(viewId).then((settled) => {
+        void canvasSettled(viewId, canvases).then((settled) => {
             if (settled) {
-                defaultCanvases.peek(viewId)?.getState().zoomToSelection();
+                canvases.peek(viewId)?.getState().zoomToSelection();
             }
         });
     };
 
     offs.push(
-        defaultCanvases.subscribe((changed) => {
+        canvases.subscribe((changed) => {
             if (changed === viewId) {
                 check();
             }
         }),
-        defaultCanvases.subscribeShape(check)
+        canvases.subscribeShape(check)
     );
 
     check();
@@ -208,11 +210,11 @@ function openCanvas(viewId: string, ids: readonly string[]): void {
  * Says where the items went, with the way there and the way back. Undo here is the step the undo key
  * takes on either canvas, so the toast goes once the key took the move back and nothing is undone twice.
  */
-function offerMoveUndo(viewId: string, name: string, movedIds: readonly string[], undo: () => Promise<void>): void {
+function offerMoveUndo(place: WorkspaceStores, viewId: string, name: string, movedIds: readonly string[], undo: () => Promise<void>): void {
     // The move this toast speaks of, as the document remembers it: the newest one to that canvas.
-    const moveId = useDocument.getState().crossMoves.findLast((move) => !move.undone && move.moved.targetViewId === viewId)?.id;
+    const moveId = place.document.getState().crossMoves.findLast((move) => !move.undone && move.moved.targetViewId === viewId)?.id;
 
-    const off = useDocument.subscribe((state, before) => {
+    const off = place.document.subscribe((state, before) => {
         if (state.crossMoves !== before.crossMoves && !state.crossMoves.some((move) => move.id === moveId && !move.undone)) {
             useToasts.getState().dismiss(id);
         }
@@ -227,7 +229,7 @@ function offerMoveUndo(viewId: string, name: string, movedIds: readonly string[]
                 label: i18next.t('canvas:move.openCanvas'),
                 run: () => {
                     useToasts.getState().dismiss(id);
-                    openCanvas(viewId, movedIds);
+                    openCanvas(place, viewId, movedIds);
                 }
             },
             {

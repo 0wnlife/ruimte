@@ -10,12 +10,12 @@ import { showFileOnCanvas } from '@/project/on-canvas';
 import { showInPlace } from '@/project/views';
 import { canvasOfNode } from '@/state/canvas';
 import { canvasInReach } from '@/state/canvas-target';
-import { useDocument } from '@/state/document';
 import { noteDraftChange } from '@/state/draft-sync';
 import { chatWrittenTo, hiddenAgents } from '@/state/hidden-agents';
 import { defaultNodeSize } from '@/state/node-size';
-import { useProject } from '@/state/project';
+import { placeInFront, placeOfNode } from '@/state/places';
 import { useToasts } from '@/state/toasts';
+import type { WorkspaceStores } from '@/state/workspace-stores';
 
 /* Where the text came from, which decides what a new chat gets a line from. A folder is no node, so a new chat works in it instead. */
 type SelectionSource = { readonly nodeId: string } | { readonly path: string } | { readonly folder: string };
@@ -60,8 +60,8 @@ export function selectionBlock(heading: string, text: string, language: string |
  * The chat whose draft gets text for `chatId`: itself, or for a hidden agent that takes no more work the chat that
  * opened it, with a line that says which agent it is about.
  */
-function addressed(chatId: string, text: string): { target: string; text: string } {
-    const hidden = hiddenAgents();
+function addressed(chatId: string, text: string, place: WorkspaceStores): { target: string; text: string } {
+    const hidden = hiddenAgents(place);
     const target = chatWrittenTo(chatId, hidden);
     const agent = hidden.find((candidate) => candidate.id === chatId);
 
@@ -69,8 +69,8 @@ function addressed(chatId: string, text: string): { target: string; text: string
 }
 
 /* Puts text in the draft of a chat and answers the chat that got it. */
-export function offerToChat(chatId: string, text: string): string {
-    const { target, text: words } = addressed(chatId, text);
+export function offerToChat(chatId: string, text: string, place: WorkspaceStores = placeInFront()): string {
+    const { target, text: words } = addressed(chatId, text, place);
 
     offerDraft(target, words);
 
@@ -81,13 +81,13 @@ export function offerToChat(chatId: string, text: string): string {
  * Puts a block in a chat's prompt, below what was typed, and brings that chat into view. It is never
  * sent: the person reads it and presses Enter. The blank line after the block is where they type.
  */
-export function sendToChat(chatId: string, block: string): void {
-    focusChat(offerToChat(chatId, `${block}\n\n`));
+export function sendToChat(chatId: string, block: string, place: WorkspaceStores = placeInFront()): void {
+    focusChat(offerToChat(chatId, `${block}\n\n`, place), place);
 }
 
 /* `offerDraft` takes text alone, so a block with a `#` in it goes in with the whole draft, below what was typed. */
 function sendReference(chatId: string, block: string, { id, name }: NonNullable<SelectionOffer['reference']>): void {
-    const { target, text } = addressed(chatId, `${block} `);
+    const { target, text } = addressed(chatId, `${block} `, placeInFront());
 
     setDraft(target, joinDrafts(readDraft(target), { ...EMPTY_DRAFT, text, references: [id], referenceNames: { [id]: name } }).draft);
     noteDraftChange(target);
@@ -109,19 +109,24 @@ export function linkedChatsOfNode(nodeId: string): string[] {
 }
 
 async function startChatIn(folder: string, offer: SelectionOffer, provider: AgentKind | null): Promise<string | null> {
-    const viewId = canvasInReach(useDocument.getState())?.id;
+    const place = placeInFront();
+    const viewId = canvasInReach(place.document.getState())?.id;
 
     if (viewId === undefined) {
         return null;
     }
 
-    showInPlace(viewId);
+    showInPlace(viewId, place);
 
-    const chatId = await createNodeAction('chat', {
-        viewId,
-        ...(folder === useProject.getState().current?.folder ? {} : { cwd: folder }),
-        ...(provider === null ? {} : { provider })
-    });
+    const chatId = await createNodeAction(
+        'chat',
+        {
+            viewId,
+            ...(folder === place.project.getState().current?.folder ? {} : { cwd: folder }),
+            ...(provider === null ? {} : { provider })
+        },
+        place
+    );
 
     if (chatId !== null) {
         sendOffer(chatId, offer);
@@ -139,18 +144,19 @@ export async function startLinkedChat(offer: SelectionOffer, provider: AgentKind
         return startChatIn(offer.source.folder, offer, provider);
     }
 
-    const nodeId = 'nodeId' in offer.source ? offer.source.nodeId : await showFileOnCanvas(offer.source.path);
-    const canvas = nodeId === null ? undefined : canvasOfNode(nodeId)?.getState();
+    const place = 'nodeId' in offer.source ? placeOfNode(offer.source.nodeId) : placeInFront();
+    const nodeId = 'nodeId' in offer.source ? offer.source.nodeId : await showFileOnCanvas(offer.source.path, undefined, undefined, place);
+    const canvas = nodeId === null ? undefined : canvasOfNode(nodeId, place)?.getState();
     const box = nodeId === null ? undefined : canvas?.nodes[nodeId];
     if (nodeId === null || canvas === undefined || canvas.viewId === null || box === undefined) {
         return null;
     }
     const at = { x: box.x + box.w + 40 + defaultNodeSize('chat').w / 2, y: box.y + box.h / 2 };
-    const chatId = await createNodeAction('chat', { viewId: canvas.viewId, at, ...(provider === null ? {} : { provider }) });
+    const chatId = await createNodeAction('chat', { viewId: canvas.viewId, at, ...(provider === null ? {} : { provider }) }, place);
     if (chatId === null) {
         return null;
     }
-    await linkNodesAction(canvas.viewId, nodeId, chatId);
+    await linkNodesAction(canvas.viewId, nodeId, chatId, place);
     sendOffer(chatId, offer);
     return chatId;
 }

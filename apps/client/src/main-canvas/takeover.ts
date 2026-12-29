@@ -1,53 +1,43 @@
 import { ignoreRefusal, perform } from '@/action-port/perform';
+import { desktop } from '@/desktop/bridge';
 import { shownMainCanvas } from '@/main-canvas/shown';
-import { showView } from '@/project/views';
-import { useFiles, type Tab } from '@/state/files';
+import { endpointKey } from '@/state/keys';
 import { defaultProjectStore } from '@/state/project';
-import { useSettings } from '@/state/settings';
 import type { WorkspaceStores } from '@/state/workspace-stores';
 
-function showTabAgain(tab: Tab): void {
-    const files = useFiles.getState();
-    files.show({ tabs: [...files.tabs.filter(({ key }) => key !== tab.key), tab], active: tab.key }, useSettings.getState().filesTabLimit);
-}
-
 /*
- * Opens the project of a canvas on the main canvas as the project of the window, on what the person asked to see of it: a
- * new view, a file, another canvas. The grid is always of the window's own project, so there is no other place for it.
- * False when the window stays where it was.
+ * Opens the project of a canvas on the main canvas as the project of the window, and runs `show` there for what the person
+ * asked to see of it: a new view, a file, another canvas. The grid is always of the window's own project, so there is no
+ * other place for it. False when the window stays where it was. A project another window has stays there, and that window
+ * gets the view with `viewId`.
  */
-export async function openInWindow({ document, project }: WorkspaceStores): Promise<boolean> {
-    const { activeViewId } = document.getState();
-    const { currentEndpointId: endpointId } = project.getState();
-    const projectId = project.getState().current?.projectId;
+export async function openInWindow({ project }: Pick<WorkspaceStores, 'project'>, show: () => void, viewId: string | null = null): Promise<boolean> {
+    const { currentEndpointId: endpointId, current } = project.getState();
 
-    if (endpointId === null || projectId === undefined) {
+    if (endpointId === null || current === null) {
         return false;
     }
 
-    // Taken along, since the files a person has open go with the project they opened them in.
-    const tab = useFiles.getState().tabs.find(({ key }) => key === activeViewId);
+    const { projectId } = current;
     const stored = shownMainCanvas(endpointId, projectId);
     const before = stored.read();
     stored.remove();
+    const answer = await perform('project.switch', { endpointId, projectId }).catch(ignoreRefusal);
+    const shown = defaultProjectStore.getState();
 
-    if ((await perform('project.switch', { endpointId, projectId }).catch(ignoreRefusal)) === null) {
-        if (before !== null) {
-            stored.write(before);
-        }
+    if (shown.current?.projectId === projectId && shown.currentEndpointId === endpointId) {
+        show();
 
-        return false;
+        return true;
     }
 
-    if (defaultProjectStore.getState().current?.projectId !== projectId) {
-        return false;
+    if (before !== null) {
+        stored.write(before);
     }
 
-    if (tab !== undefined) {
-        showTabAgain(tab);
-    } else if (activeViewId !== null) {
-        showView(activeViewId);
+    if (answer !== null && viewId !== null) {
+        desktop()?.openWindow?.(endpointKey(endpointId, projectId), viewId);
     }
 
-    return true;
+    return false;
 }

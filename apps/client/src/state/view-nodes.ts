@@ -58,6 +58,11 @@ export function nodesOfViewIn({ canvases }: Pick<WorkspaceStores, 'canvases'>): 
     return (view) => nodesIn(view, canvases);
 }
 
+/* The nodes of a view as `exportViews` wrote it, which already holds what its editor has, whichever project is in front. */
+export function exportedNodesOf(view: ProjectView): readonly CanvasNode[] {
+    return isCanvasView(view) ? view.nodes : NO_NODES;
+}
+
 /* A node as the whole project sees it: enough to have a status and a name, never a place. */
 export interface ProjectNodeRef extends StatusOf {
     title: string;

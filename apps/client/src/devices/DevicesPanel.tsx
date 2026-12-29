@@ -86,7 +86,7 @@ function openDeviceView(device: DeviceInfo): void {
 }
 
 async function addDeviceToCanvas(device: DeviceInfo): Promise<void> {
-    await createOnCanvas(() => createViewAction('device', { device: deviceReferenceOf(device) }));
+    await createOnCanvas((place) => createViewAction('device', { device: deviceReferenceOf(device) }, place));
 }
 
 /*

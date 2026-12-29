@@ -62,6 +62,7 @@ export const defineMenu = call('defineMenu');
 export const defineWidget = call('defineWidget');
 export const useServer = call('useServer');
 export const getServer = call('getServer');
+export const forProject = call('forProject');
 export const useServerEvent = call('useServerEvent');
 export const useUsageLimits = call('useUsageLimits');
 export const useNodeData = call('useNodeData');

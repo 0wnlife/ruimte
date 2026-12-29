@@ -7,13 +7,14 @@ import { databaseConnections, ensureDatabaseConnections } from '@/database/conne
 import { databaseStorageKey } from '@/database/environment';
 import { basenameOf } from '@/paths/file-path';
 import { currentEndpointId } from '@/state/current-endpoint';
-import { useDocument } from '@/state/document';
 import { moveFile } from '@/state/file-moves';
 import { fileTabOf, isDatabaseTab, isFileTab, useFiles, type ConsoleBinding, type TabState } from '@/state/files';
-import { useProject } from '@/state/project';
+import { placeInFront } from '@/state/places';
+import { defaultProjectStore } from '@/state/project';
 import { useSettings } from '@/state/settings';
 import { storedText } from '@/state/stored-json';
 import { useToasts } from '@/state/toasts';
+import type { WorkspaceStores } from '@/state/workspace-stores';
 import { extensionOf } from '@/surface/panels/file-kind';
 import { TransportError, type Transport } from '@/transport-api/transport';
 import { windowWorkspace } from '@/workspace/window';
@@ -125,7 +126,7 @@ export async function createConsoleFile(
 }
 
 function schemaStorageKey(path: string): string | null {
-    const projectId = useProject.getState().current?.projectId;
+    const projectId = defaultProjectStore.getState().current?.projectId;
     return projectId === undefined ? null : databaseStorageKey(currentEndpointId(), projectId, `console-schema:${path}`);
 }
 
@@ -154,14 +155,18 @@ function rememberedConsoleSchema(path: string): string | undefined {
  */
 export function openConsoleFile(path: string, connectionId: string, preview: boolean): void {
     const files = useFiles.getState();
-    files.open(path, useSettings.getState().filesTabLimit, undefined, undefined, { focus: false });
-    if (fileTabOf(useFiles.getState(), path)?.console === undefined) {
-        const schema = rememberedConsoleSchema(path);
-        files.setConsole(path, { connectionId, ...(schema === undefined ? {} : { schema }) });
-    }
-    if (!preview) {
-        files.setPinned(path, true);
-    }
+    files.open(path, useSettings.getState().filesTabLimit, undefined, undefined, {
+        focus: false,
+        opened: () => {
+            if (fileTabOf(useFiles.getState(), path)?.console === undefined) {
+                const schema = rememberedConsoleSchema(path);
+                files.setConsole(path, { connectionId, ...(schema === undefined ? {} : { schema }) });
+            }
+            if (!preview) {
+                files.setPinned(path, true);
+            }
+        }
+    });
 }
 
 /* The schema a person picked in a console, on its tab and for the next time it opens. */
@@ -172,10 +177,10 @@ export function setConsoleSchema(path: string, binding: ConsoleBinding, schema: 
 
 /*
  * Runs a `.sql` tab on another connection. A console moves into the folder of that connection with its name,
- * since its folder is what binds it; any other `.sql` file is bound on its tab alone.
+ * since its folder is what binds it; any other `.sql` file is bound on its tab alone. Tabs are of the window's own project, so its folder is the one meant whatever is in front.
  */
 export async function switchConsoleConnection(path: string, connectionId: string): Promise<void> {
-    const folder = useProject.getState().current?.folder ?? null;
+    const folder = defaultProjectStore.getState().current?.folder ?? null;
     const transport = windowWorkspace()?.connection.transport ?? null;
     const current = folder === null ? null : consoleConnectionOf(folder, path);
     if (folder === null || transport === null || current === null || current === connectionId) {
@@ -184,7 +189,7 @@ export async function switchConsoleConnection(path: string, connectionId: string
     }
     const target = `${consoleFolderOf(folder, connectionId)}/${basenameOf(path)}`;
     try {
-        await moveFile(transport, currentEndpointId(), useProject.getState().current?.projectId ?? null, path, target, { edits: false });
+        await moveFile(transport, currentEndpointId(), defaultProjectStore.getState().current?.projectId ?? null, path, target, { edits: false });
         rememberConsoleSchema(path, undefined);
         useFiles.getState().setConsole(target, { connectionId });
     } catch (error: unknown) {
@@ -193,8 +198,8 @@ export async function switchConsoleConnection(path: string, connectionId: string
 }
 
 /* A console is a `.sql` file that opens in a tab of its own, bound to its connection, with the caret in it. */
-async function openConsole(connection: DatabaseConnection, binding: ConsoleBinding, sql = ''): Promise<void> {
-    const folder = useProject.getState().current?.folder ?? null;
+async function openConsole({ project }: WorkspaceStores, connection: DatabaseConnection, binding: ConsoleBinding, sql = ''): Promise<void> {
+    const folder = project.getState().current?.folder ?? null;
     const transport = windowWorkspace()?.connection.transport ?? null;
     if (folder === null || transport === null) {
         return;
@@ -202,10 +207,13 @@ async function openConsole(connection: DatabaseConnection, binding: ConsoleBindi
     try {
         const path = await createConsoleFile(transport, folder, connection.id, consoleBaseName(connection.name), sql);
         const files = useFiles.getState();
-        files.open(path, useSettings.getState().filesTabLimit);
-        files.setConsole(path, binding);
-        rememberConsoleSchema(path, binding.schema);
-        files.requestCaret(path);
+        files.open(path, useSettings.getState().filesTabLimit, undefined, undefined, {
+            opened: () => {
+                files.setConsole(path, binding);
+                rememberConsoleSchema(path, binding.schema);
+                files.requestCaret(path);
+            }
+        });
     } catch (error: unknown) {
         useToasts.getState().show({ kind: 'error', title: i18next.t('databases:console.failed'), description: messageOf(error) });
     }
@@ -213,6 +221,7 @@ async function openConsole(connection: DatabaseConnection, binding: ConsoleBindi
 
 /* A console on the connection a person is looking at; a project without connections gets the dialog to add one. */
 export async function openNewConsole(asked?: ConsoleBinding, sql?: string): Promise<void> {
+    const place = placeInFront();
     ensureDatabaseConnections();
     const connections = await databaseConnections.ready();
     if (connections === null) {
@@ -222,11 +231,11 @@ export async function openNewConsole(asked?: ConsoleBinding, sql?: string): Prom
     const binding =
         asked !== undefined && ids.includes(asked.connectionId)
             ? asked
-            : consoleContext({ tabs: useFiles.getState().tabs, active: useDocument.getState().activeViewId }, useDatabasePanel.getState().selection, ids);
+            : consoleContext({ tabs: useFiles.getState().tabs, active: place.document.getState().activeViewId }, useDatabasePanel.getState().selection, ids);
     const connection = connections.find((candidate) => candidate.id === binding?.connectionId);
     if (binding === null || connection === undefined) {
         useDatabasePanel.getState().openConnections(null);
         return;
     }
-    await openConsole(connection, binding, sql);
+    await openConsole(place, connection, binding, sql);
 }

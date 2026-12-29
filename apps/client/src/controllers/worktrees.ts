@@ -8,7 +8,8 @@ import { useDocument } from '@/state/document';
 import { hiddenAgents, useHiddenAgents, type HiddenAgent } from '@/state/hidden-agents';
 import { endpointKey } from '@/state/keys';
 import { useProject } from '@/state/project';
-import { nodesOfView, useViewNodes } from '@/state/view-nodes';
+import { nodesOfViewIn, useViewNodes } from '@/state/view-nodes';
+import type { WorkspaceStores } from '@/state/workspace-stores';
 import { orNull, type Transport } from '@/transport-api/transport';
 import { machineAnswers } from '@/transport/features';
 import { useOptionalConnection } from '@/workspace/context';
@@ -249,10 +250,10 @@ export function useProjectNodes(): readonly WorktreeNode[] {
 }
 
 /* `useProjectNodes` outside a render, as they stand now. */
-export function projectNodesNow(): readonly WorktreeNode[] {
-    const { views } = useDocument.getState();
+export function projectNodesNow(place: WorkspaceStores): readonly WorktreeNode[] {
+    const { views } = place.document.getState();
 
-    return [...views.flatMap(nodesOfView), ...offCanvasNodes(views, hiddenAgents())];
+    return [...views.flatMap(nodesOfViewIn(place)), ...offCanvasNodes(views, hiddenAgents(place))];
 }
 
 const NO_TEXTS = {};

@@ -57,6 +57,10 @@ export function chatView(id: string, name = 'Agent'): ProjectView {
     return { kind: 'chat', id, name, node: { provider: 'claude' } };
 }
 
+export function noteNode(id: string, x = 0, y = 0): ProjectNode {
+    return { kind: 'note', id, x, y, w: 200, h: 120, title: id, body: '' };
+}
+
 export function terminalNode(id: string, x = 0, y = 0): ProjectNode {
     return { id, kind: 'terminal', title: id, x, y, w: 100, h: 80 };
 }

@@ -3,7 +3,7 @@ import type { WindowPoint } from '@/desktop/bridge';
 import { locateView } from '@/layout/split';
 import { defaultDocumentStore } from '@/state/document';
 import { windowProjectKey } from '@/state/project';
-import { isElsewhere } from '@/state/view-homes';
+import { isOwnElsewhere } from '@/state/view-homes';
 import { auxWindowId } from '@/state/window-target';
 import type { TabDragKind } from '@/surface/tab-drags';
 import { dragging } from '@/surface/view-drag';
@@ -33,7 +33,7 @@ let outgoing: { ids: string[]; items: WindowItem[] } | null = null;
 function isOurs(viewId: string): boolean {
     const { layout } = defaultDocumentStore.getState();
 
-    return (layout !== null && locateView(layout, viewId) !== null) || !isElsewhere(viewId);
+    return (layout !== null && locateView(layout, viewId) !== null) || !isOwnElsewhere(viewId);
 }
 
 /* Runs at the start of every drag of a view (`provideWindowCarry`). */

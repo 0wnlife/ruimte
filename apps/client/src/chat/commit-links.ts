@@ -5,8 +5,9 @@ import { useEffect } from 'react';
 import { create } from 'zustand';
 import { openUiLink } from '@/chat/ui-links';
 import { useEndpointId } from '@/state/current-endpoint';
+import { placeInFront, projectIdIn, stillHolds } from '@/state/places';
 import { placesOnPage } from '@/state/places';
-import { currentProjectKey, useProject } from '@/state/project';
+import { useProject } from '@/state/project';
 import { useToasts } from '@/state/toasts';
 import { machineTransport } from '@/transport';
 import { orNull } from '@/transport-api/transport';
@@ -104,11 +105,12 @@ function lookFor(endpointId: string, cwd: string, hash: string): void {
  */
 async function openCommit(endpointId: string, cwd: string, known: GitFoundCommit): Promise<void> {
     const key = keyOf(endpointId, cwd, known.hash);
-    const project = currentProjectKey();
+    const place = placeInFront();
+    const projectId = projectIdIn(place);
     // By its full name, since a short one may fit another commit by now.
     const answer = await findOn(endpointId, cwd, [known.sha]);
 
-    if (currentProjectKey() !== project) {
+    if (!stillHolds(place, projectId)) {
         return;
     }
 

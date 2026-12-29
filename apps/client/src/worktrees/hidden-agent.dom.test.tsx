@@ -10,6 +10,7 @@ import { useGit } from '@/state/git';
 import { endpointKey } from '@/state/keys';
 import { useTasks } from '@/state/tasks';
 import { useUi } from '@/state/ui';
+import { defaultWorkspaceStores } from '@/state/workspace';
 import { TransportError } from '@/transport-api/transport';
 import { worktreeMergeDialog } from '@/worktrees/dialogs';
 import { mergeWithToasts } from '@/worktrees/merge-toasts';
@@ -60,7 +61,13 @@ function dialog(): HTMLElement | null {
 
 async function merge(): Promise<void> {
     await act(async () =>
-        mergeWithToasts(machine, FOLDER, [{ worktree: TREE, payload: { repo: FOLDER, path: TREE.path, strategy: 'squash' } }], () => undefined)
+        mergeWithToasts(
+            defaultWorkspaceStores,
+            machine,
+            FOLDER,
+            [{ worktree: TREE, payload: { repo: FOLDER, path: TREE.path, strategy: 'squash' } }],
+            () => undefined
+        )
     );
 }
 

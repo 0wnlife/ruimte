@@ -6,6 +6,7 @@ import type { ChatForkResult, ChatInfo, ChatItem, ChatRequestSummary, Plan, Plan
 import { PERSON_ACTION_CALL, VOICE_ACTION_CALL } from '@/action-port/perform';
 import { useDocument } from '@/state/document';
 import type { SessionState } from '@/state/sessions';
+import { defaultWorkspaceStores } from '@/state/workspace';
 import { TransportError } from '@/transport-api/transport';
 import { answeringTransport, type Answers } from '../../testing/answering-transport';
 import { chatInfoOf } from '../../testing/chat-info';
@@ -217,7 +218,7 @@ function fake(answers: Answers = {}, machine: Partial<SessionMachine> = {}): Fak
     });
     let current = plan();
     const registry = new ActionRegistry<void>(
-        sessionActions(useDocument, {
+        sessionActions(defaultWorkspaceStores, {
             transport: () => transport,
             chat: (chatId) => (chatId === 'chat' ? rowOf(info()) : null),
             isOpen: () => true,
@@ -282,8 +283,8 @@ test('the chat of a design is found under the design, and never as a terminal', 
         { activeViewId: 'onboarding', views: {} }
     );
 
-    expect(sessionTitle(useDocument, 'onboarding', 'chat')).toBe('Onboarding');
-    expect(sessionTitle(useDocument, 'onboarding', 'terminal')).toBeNull();
+    expect(sessionTitle(defaultWorkspaceStores, 'onboarding', 'chat')).toBe('Onboarding');
+    expect(sessionTitle(defaultWorkspaceStores, 'onboarding', 'terminal')).toBeNull();
 });
 
 describe('stopping', () => {
@@ -722,7 +723,7 @@ describe('plans', () => {
 describe('the composer', () => {
     test('sends what was typed with its mentions and attachments, which only a person gives', async () => {
         const sent: unknown[] = [];
-        const registry = createClientActionRegistry(useDocument, {
+        const registry = createClientActionRegistry(defaultWorkspaceStores, {
             sendChat: async (chatId, text, extras) => {
                 sent.push({ chatId, text, extras });
                 return { queued: false, turnId: 't' };
@@ -741,7 +742,7 @@ describe('the composer', () => {
 
     test('a clear from the composer does not stop a turn unasked, and a busy chat says so under its code', async () => {
         const forced: boolean[] = [];
-        const registry = createClientActionRegistry(useDocument, {
+        const registry = createClientActionRegistry(defaultWorkspaceStores, {
             clearChat: async (_chatId, force) => {
                 forced.push(force);
                 if (!force) {

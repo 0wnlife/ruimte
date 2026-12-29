@@ -1,7 +1,7 @@
 import { ActionRefusal, type ActionHandlers } from '@ruimte/actions';
 import { connectedTo, refusing, type Requester } from '@/actions/refusal';
 import { currentEndpointId } from '@/state/current-endpoint';
-import { useProject } from '@/state/project';
+import type { WorkspaceStores } from '@/state/workspace-stores';
 import { machineFor } from '@/workspace/connections';
 
 /* What the chat search reaches outside the document; a test hands in a fake. */
@@ -10,13 +10,15 @@ export interface ChatSearchMachine {
     projectId(): string | null;
 }
 
-const LIVE_MACHINE: ChatSearchMachine = {
-    transport: () => machineFor(currentEndpointId())?.transport ?? null,
-    projectId: () => useProject.getState().current?.projectId ?? null
-};
+function liveMachine({ project }: WorkspaceStores): ChatSearchMachine {
+    return {
+        transport: () => machineFor(currentEndpointId())?.transport ?? null,
+        projectId: () => project.getState().current?.projectId ?? null
+    };
+}
 
-export function chatSearchActions(overrides: Partial<ChatSearchMachine> = {}): ActionHandlers<void> {
-    const machine: ChatSearchMachine = { ...LIVE_MACHINE, ...overrides };
+export function chatSearchActions(stores: WorkspaceStores, overrides: Partial<ChatSearchMachine> = {}): ActionHandlers<void> {
+    const machine: ChatSearchMachine = { ...liveMachine(stores), ...overrides };
 
     const reach = (): { transport: Requester; projectId: string } => {
         const transport = connectedTo(machine.transport());

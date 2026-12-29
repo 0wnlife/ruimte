@@ -15,7 +15,6 @@ import {
     nodeChats
 } from '@ruimte/contracts';
 import i18next from 'i18next';
-import type { StoreApi } from 'zustand';
 import {
     agentFor,
     canvasNow,
@@ -41,14 +40,12 @@ import { LOCK_KEYS } from '@/canvas/locks';
 import { liesWithin, nearestFreeNodeRect } from '@/canvas/place-node';
 import { basenameOf } from '@/paths/file-path';
 import { nodeDeletionFacts, saveNodeFiles, type ViewDeletionMachine } from '@/project/view-deletion';
-import { liveCanvas, type AddNodeOptions, type CanvasState, type Locks, type NodeKind } from '@/state/canvas';
+import { type AddNodeOptions, type CanvasState, type Locks, type NodeKind } from '@/state/canvas';
 import { goingWithDelete } from '@/state/canvas-model';
 import { useDesignChat } from '@/state/design-chat';
-import { liveDiagram } from '@/state/diagram';
-import type { DocumentState } from '@/state/document';
-import { liveDrawing } from '@/state/drawing';
 import { defaultNodeSize } from '@/state/node-size';
-import { nodesOfView } from '@/state/view-nodes';
+import { nodesOfViewIn } from '@/state/view-nodes';
+import type { WorkspaceStores } from '@/state/workspace-stores';
 
 /* What the canvas actions reach outside the document; a test hands in a fake of each. */
 interface CanvasReach {
@@ -60,12 +57,12 @@ interface CanvasReach {
 }
 
 /* A name needs no editor, so a rename also reaches a canvas on no cell, through the view the document keeps. */
-function nodeToName(document: StoreApi<DocumentState>, viewId: string, nodeId: string): ProjectNode | undefined {
-    const view = document.getState().views.find((candidate) => candidate.id === viewId);
+function nodeToName(stores: WorkspaceStores, viewId: string, nodeId: string): ProjectNode | undefined {
+    const view = stores.document.getState().views.find((candidate) => candidate.id === viewId);
     if (!view || !isCanvasView(view)) {
         throw unknownCanvas(viewId);
     }
-    return nodesOfView(view).find((node) => node.id === nodeId);
+    return nodesOfViewIn(stores)(view).find((node) => node.id === nodeId);
 }
 
 function addNodeInFreeSpace(canvas: CanvasState, kind: NodeKind, options: AddNodeOptions): string | null {
@@ -80,18 +77,19 @@ function addNodeInFreeSpace(canvas: CanvasState, kind: NodeKind, options: AddNod
 }
 
 /* The editor of a view on screen: a canvas, a drawing and a diagram each keep their own history and camera. */
-function editorOnScreen(document: StoreApi<DocumentState>, viewId: string, doing: string) {
+function editorOnScreen({ document, canvases, drawings, diagrams }: WorkspaceStores, viewId: string, doing: string) {
     const state = document.getState();
     const view = state.views.find((candidate) => candidate.id === viewId);
     const refusal = () => new ActionRefusal('inactive-view', `Open the target canvas, drawing or diagram before ${doing}.`);
     if (!view || !(isCanvasView(view) || isDrawingView(view) || isDiagramView(view))) {
         throw refusal();
     }
-    const live = isCanvasView(view) ? liveCanvas : isDrawingView(view) ? liveDrawing : liveDiagram;
-    if (!isOnScreen(state, viewId) || live(viewId) === null) {
+    const editors = isCanvasView(view) ? canvases : isDrawingView(view) ? drawings : diagrams;
+    const live = () => editors.peek(viewId)?.getState() ?? null;
+    if (!isOnScreen(state, viewId) || live() === null) {
         throw refusal();
     }
-    return { view, editor: () => live(viewId)! };
+    return { view, editor: () => live()! };
 }
 
 function linesOf(canvas: CanvasState, nodeId: string): number {
@@ -107,16 +105,17 @@ function goingWith(canvas: CanvasState, nodeIds: readonly string[]): ProjectNode
     return goingWithDelete(nodeIds, canvas.nodes, canvas.texts, canvas.lines).flatMap((id) => canvas.nodes[id] ?? []);
 }
 
-export function canvasActions(document: StoreApi<DocumentState>, reach: CanvasReach): ActionHandlers<void> {
+export function canvasActions(stores: WorkspaceStores, reach: CanvasReach): ActionHandlers<void> {
+    const { document } = stores;
     const { providers, viewDeletion, saving } = reach;
-    const moves = crossMoveSteps(document, saving);
+    const moves = crossMoveSteps(stores, saving);
     const moveItems = itemsMover(document, moves);
     return {
         ...moveItemsActions(moveItems),
         'node.focus': ({ viewId, nodeId }) => {
             // A later chat of a design is no node: the design that holds it goes in front, on that chat.
-            const holderId = lineEndOf(Object.values(canvasOnScreen(document, viewId).canvas.nodes), nodeId);
-            const { view, canvas, node } = nodeOnScreen(document, viewId, holderId);
+            const holderId = lineEndOf(Object.values(canvasOnScreen(stores, viewId).canvas.nodes), nodeId);
+            const { view, canvas, node } = nodeOnScreen(stores, viewId, holderId);
             if (holderId !== nodeId) {
                 useDesignChat.getState().pick(holderId, nodeId);
             }
@@ -132,14 +131,14 @@ export function canvasActions(document: StoreApi<DocumentState>, reach: CanvasRe
             };
         },
         'node.rename': ({ viewId, nodeId, name }) => {
-            const node = nodeToName(document, viewId, nodeId);
+            const node = nodeToName(stores, viewId, nodeId);
             if (!node || isUnknownNode(node)) {
                 throw new ActionRefusal('unknown-node', `No renameable node with id “${nodeId}” exists on this canvas.`);
             }
             const previousName = node.title;
             const previousSource = node.titleSource ?? null;
             document.getState().renameNodeOnView(viewId, nodeId, name);
-            const changed = nodeToName(document, viewId, nodeId)?.title === name && (previousName !== name || previousSource !== 'user');
+            const changed = nodeToName(stores, viewId, nodeId)?.title === name && (previousName !== name || previousSource !== 'user');
             return {
                 output: {
                     viewId,
@@ -152,7 +151,7 @@ export function canvasActions(document: StoreApi<DocumentState>, reach: CanvasRe
                 ...(changed
                     ? {
                           undo: () => {
-                              const current = nodeToName(document, viewId, nodeId);
+                              const current = nodeToName(stores, viewId, nodeId);
                               if (!current || current.title !== name || current.titleSource !== 'user') {
                                   throw new ActionRefusal('stale-undo', `“${name}” is no longer the current name of this node.`);
                               }
@@ -163,7 +162,7 @@ export function canvasActions(document: StoreApi<DocumentState>, reach: CanvasRe
             };
         },
         'node.setColor': ({ viewId, nodeId, color }) => {
-            const { canvas } = canvasOnScreen(document, viewId);
+            const { canvas } = canvasOnScreen(stores, viewId);
             const node = canvas.nodes[nodeId];
             if (!node || isUnknownNode(node)) {
                 throw new ActionRefusal('unknown-node', `No node with id “${nodeId}” exists on this canvas to color.`);
@@ -179,7 +178,7 @@ export function canvasActions(document: StoreApi<DocumentState>, reach: CanvasRe
             canvas.setNodeColor(nodeId, color);
             return {
                 output,
-                undo: historyUndo(viewId, (current) => {
+                undo: historyUndo(stores, viewId, (current) => {
                     const now = current.nodes[nodeId];
                     return now !== undefined && now.accent === patch.accent && now.color === colorAfter;
                 })
@@ -204,7 +203,7 @@ export function canvasActions(document: StoreApi<DocumentState>, reach: CanvasRe
             routine
         }) => {
             refuseUnreachableBrowser(kind, url, browserOwner);
-            const { view, canvas } = canvasOnScreen(document, viewId);
+            const { view, canvas } = canvasOnScreen(stores, viewId);
             refuseResumeWithout(resume, provider);
             const agent = agentFor(providers(), kind, provider, command, account ?? null);
             if (kind === 'file' && path === null) {
@@ -229,7 +228,7 @@ export function canvasActions(document: StoreApi<DocumentState>, reach: CanvasRe
                         : {}),
                 ...(kind === 'browser' ? { ...(url ? { url } : {}), ...(browserOwner ? { browserOwner } : {}) } : {}),
                 ...(command && kind === 'terminal' ? { command } : {}),
-                ...(path && kind === 'file' ? { path: storedFilePath(path) } : {}),
+                ...(path && kind === 'file' ? { path: storedFilePath(stores, path) } : {}),
                 ...(kind === 'artifact' && artifact != null
                     ? { artifact: { id: artifact, ...(artifactVersion == null ? {} : { version: artifactVersion }) } }
                     : {}),
@@ -240,9 +239,9 @@ export function canvasActions(document: StoreApi<DocumentState>, reach: CanvasRe
                 throw new ActionRefusal('node-create-failed', `Ruimte could not create the ${kind} node.`);
             }
             if (kind === 'note' && content !== null) {
-                canvasNow(document, viewId).updateNode(nodeId, { body: content });
+                canvasNow(stores, viewId).updateNode(nodeId, { body: content });
             }
-            const node = canvasNow(document, viewId).nodes[nodeId]!;
+            const node = canvasNow(stores, viewId).nodes[nodeId]!;
             return {
                 output: {
                     viewId,
@@ -251,18 +250,18 @@ export function canvasActions(document: StoreApi<DocumentState>, reach: CanvasRe
                     node: node.title,
                     kind
                 },
-                undo: historyUndo(viewId, hasNode(nodeId))
+                undo: historyUndo(stores, viewId, hasNode(nodeId))
             };
         },
         'node.duplicate': ({ viewId, nodeId }) => {
-            const { view, canvas } = canvasOnScreen(document, viewId);
+            const { view, canvas } = canvasOnScreen(stores, viewId);
             const source = canvas.nodes[nodeId];
             if (!source || isUnknownNode(source) || source.kind === 'design') {
                 throw new ActionRefusal('unknown-node', `No duplicable node with id “${nodeId}” exists on this canvas.`);
             }
             canvas.duplicateNode(nodeId);
-            const copyId = canvasNow(document, viewId).selection[0];
-            const copy = copyId ? canvasNow(document, viewId).nodes[copyId] : undefined;
+            const copyId = canvasNow(stores, viewId).selection[0];
+            const copy = copyId ? canvasNow(stores, viewId).nodes[copyId] : undefined;
             if (!copy) {
                 throw new ActionRefusal('node-duplicate-failed', `Ruimte could not duplicate “${source.title}”.`);
             }
@@ -275,11 +274,11 @@ export function canvasActions(document: StoreApi<DocumentState>, reach: CanvasRe
                     node: copy.title,
                     kind: copy.kind
                 },
-                undo: historyUndo(viewId, hasNode(copy.id))
+                undo: historyUndo(stores, viewId, hasNode(copy.id))
             };
         },
         'canvas.select': ({ viewId, nodeIds }) => {
-            const { view, canvas } = canvasOnScreen(document, viewId);
+            const { view, canvas } = canvasOnScreen(stores, viewId);
             const names = nodeIds.map((id) => canvas.nodes[id]?.title ?? canvas.texts[id]?.text ?? (canvas.lines[id] ? 'Line' : undefined));
             const missing = nodeIds.find((_id, index) => names[index] === undefined);
             if (missing) {
@@ -289,7 +288,7 @@ export function canvasActions(document: StoreApi<DocumentState>, reach: CanvasRe
             return { output: { viewId, view: view.name, nodeIds, nodes: names.map((name) => name!) } };
         },
         'node.delete': async ({ viewId, nodeIds }, { confirmed }) => {
-            const { view, canvas } = canvasOnScreen(document, viewId);
+            const { view, canvas } = canvasOnScreen(stores, viewId);
             const nodes = nodeIds.map((nodeId) => canvas.nodes[nodeId]);
             const missing = nodeIds.find((_nodeId, index) => nodes[index] === undefined);
             if (missing) {
@@ -319,7 +318,7 @@ export function canvasActions(document: StoreApi<DocumentState>, reach: CanvasRe
                 );
             }
             // Saving waits on the machine, and the canvas may have moved on in the meantime.
-            const current = canvasNow(document, viewId);
+            const current = canvasNow(stores, viewId);
             if (nodeIds.some((nodeId) => current.nodes[nodeId] === undefined)) {
                 throw new ActionRefusal('unknown-node', `${nodeIds.length === 1 ? what : 'A node to delete'} is no longer on “${view.name}”.`);
             }
@@ -327,11 +326,11 @@ export function canvasActions(document: StoreApi<DocumentState>, reach: CanvasRe
             current.deleteSelected();
             return {
                 output: { viewId, view: view.name, nodeIds, nodes: titles },
-                undo: historyUndo(viewId)
+                undo: historyUndo(stores, viewId)
             };
         },
         'group.create': ({ viewId, nodeIds }) => {
-            const { view, canvas } = canvasOnScreen(document, viewId);
+            const { view, canvas } = canvasOnScreen(stores, viewId);
             const missing = nodeIds.find((id) => !canvas.nodes[id]);
             if (missing) {
                 throw new ActionRefusal('unknown-node', `No node with id “${missing}” exists on this canvas.`);
@@ -343,11 +342,11 @@ export function canvasActions(document: StoreApi<DocumentState>, reach: CanvasRe
             }
             return {
                 output: { viewId, view: view.name, groupId, members: nodeIds.filter((id) => canvas.nodes[id]?.kind !== 'group') },
-                undo: historyUndo(viewId, hasNode(groupId))
+                undo: historyUndo(stores, viewId, hasNode(groupId))
             };
         },
         'group.arrange': ({ viewId, groupId }) => {
-            const { view, canvas } = canvasOnScreen(document, viewId);
+            const { view, canvas } = canvasOnScreen(stores, viewId);
             if (canvas.nodes[groupId]?.kind !== 'group') {
                 throw new ActionRefusal('unknown-node', `No group with id “${groupId}” exists on this canvas.`);
             }
@@ -361,17 +360,17 @@ export function canvasActions(document: StoreApi<DocumentState>, reach: CanvasRe
                 };
                 throw new ActionRefusal('arrange-refused', reasons[result.refused]);
             }
-            const changed = lastStep(canvasNow(document, viewId)) !== lastStep(canvas);
+            const changed = lastStep(canvasNow(stores, viewId)) !== lastStep(canvas);
             return {
                 output: { viewId, view: view.name, groupId, nodeIds: result.moved, changed },
-                ...(changed ? { undo: historyUndo(viewId) } : {})
+                ...(changed ? { undo: historyUndo(stores, viewId) } : {})
             };
         },
         'link.create': ({ viewId, from, to }) => {
             if (from === null) {
                 throw new ActionRefusal('missing-from', 'Name the node the line starts from.');
             }
-            const { canvas } = canvasOnScreen(document, viewId);
+            const { canvas } = canvasOnScreen(stores, viewId);
             const targets = [...new Set(to)];
             const missing = [from, ...targets].find((id) => !canvas.nodes[id]);
             if (missing) {
@@ -384,12 +383,12 @@ export function canvasActions(document: StoreApi<DocumentState>, reach: CanvasRe
             let steps = 0;
 
             for (const target of targets) {
-                if (canvasNow(document, viewId).addEdge(from, target) !== null) {
+                if (canvasNow(stores, viewId).addEdge(from, target) !== null) {
                     steps += 1;
                 }
             }
 
-            const after = canvasNow(document, viewId);
+            const after = canvasNow(stores, viewId);
             const lineOf = (tail: string, head: string) => after.edges.find((edge) => edge.from === tail && edge.to === head);
             const edges = targets.flatMap((target) => {
                 const out = lineOf(from, target)!;
@@ -403,17 +402,17 @@ export function canvasActions(document: StoreApi<DocumentState>, reach: CanvasRe
             });
             return {
                 output: { viewId, edges },
-                ...(steps === 0 ? {} : { undo: historyUndo(viewId, undefined, steps) })
+                ...(steps === 0 ? {} : { undo: historyUndo(stores, viewId, undefined, steps) })
             };
         },
         'canvas.fit': ({ viewId }) => {
-            const { view, editor } = editorOnScreen(document, viewId, 'fitting it in view');
+            const { view, editor } = editorOnScreen(stores, viewId, 'fitting it in view');
             editor().fitAll();
             return { output: { viewId, view: view.name } };
         },
         // A move between canvases is one step on both of them: its own way back or again runs in place of the canvas's.
         'history.undo': async ({ viewId }) => {
-            const { view, editor } = editorOnScreen(document, viewId, 'undoing or redoing a change in it');
+            const { view, editor } = editorOnScreen(stores, viewId, 'undoing or redoing a change in it');
             if (isCanvasView(view) && (await moves.undoOn(viewId))) {
                 return { output: { viewId, view: view.name, changed: true } };
             }
@@ -422,7 +421,7 @@ export function canvasActions(document: StoreApi<DocumentState>, reach: CanvasRe
             return { output: { viewId, view: view.name, changed: editor().past.length !== before } };
         },
         'history.redo': async ({ viewId }) => {
-            const { view, editor } = editorOnScreen(document, viewId, 'undoing or redoing a change in it');
+            const { view, editor } = editorOnScreen(stores, viewId, 'undoing or redoing a change in it');
             if (isCanvasView(view) && (await moves.redoOn(viewId))) {
                 return { output: { viewId, view: view.name, changed: true } };
             }
@@ -431,20 +430,20 @@ export function canvasActions(document: StoreApi<DocumentState>, reach: CanvasRe
             return { output: { viewId, view: view.name, changed: editor().future.length !== before } };
         },
         'canvasText.create': ({ viewId, text, at }) => {
-            const { view, canvas } = canvasOnScreen(document, viewId);
+            const { view, canvas } = canvasOnScreen(stores, viewId);
             const textId = canvas.addText(at ?? centerWorld(canvas));
             if (text !== null) {
-                const written = canvasNow(document, viewId);
+                const written = canvasNow(stores, viewId);
                 written.updateText(textId, text);
                 written.setEditingText(null);
             }
             return {
                 output: { viewId, view: view.name, textId },
-                undo: historyUndo(viewId, (current) => current.texts[textId] !== undefined)
+                undo: historyUndo(stores, viewId, (current) => current.texts[textId] !== undefined)
             };
         },
         'node.promoteToView': ({ viewId, nodeId }, { confirmed }) => {
-            const { canvas, node } = nodeOnScreen(document, viewId, nodeId);
+            const { canvas, node } = nodeOnScreen(stores, viewId, nodeId);
             if (node.kind !== 'chat' && node.kind !== 'terminal' && node.kind !== 'browser' && node.kind !== 'device' && node.kind !== 'design') {
                 throw new ActionRefusal(
                     'node-not-promotable',
@@ -472,7 +471,7 @@ export function canvasActions(document: StoreApi<DocumentState>, reach: CanvasRe
         },
         // The move every surface makes (`itemsMover`), so it asks and refuses as the menu does; only the place differs: the middle of the target as it was last seen.
         'node.moveToView': async ({ viewId, nodeId, targetViewId }, { confirmed }) => {
-            const { view, node } = nodeOnScreen(document, viewId, nodeId);
+            const { view, node } = nodeOnScreen(stores, viewId, nodeId);
             if (node.kind === 'group') {
                 throw new ActionRefusal('node-not-movable', `The group “${node.title}” stays on its canvas; move the nodes in it one by one.`);
             }
@@ -495,7 +494,7 @@ export function canvasActions(document: StoreApi<DocumentState>, reach: CanvasRe
             return { output: { viewId, nodeId, node: node.title, targetViewId, target: target.name }, undo: made.undo };
         },
         'layout.save': ({ viewId, name }, { confirmed }) => {
-            const { view, canvas } = canvasOnScreen(document, viewId);
+            const { view, canvas } = canvasOnScreen(stores, viewId);
             const previous = canvas.layouts.find((layout) => layout.name === name) ?? null;
             if (previous !== null && !confirmed) {
                 return {
@@ -506,11 +505,11 @@ export function canvasActions(document: StoreApi<DocumentState>, reach: CanvasRe
                 };
             }
             canvas.saveLayout(name);
-            const saved = canvasNow(document, viewId).layouts.find((layout) => layout.name === name);
+            const saved = canvasNow(stores, viewId).layouts.find((layout) => layout.name === name);
             return {
                 output: { viewId, view: view.name, name, replaced: previous !== null },
                 undo: () => {
-                    const current = canvasNow(document, viewId);
+                    const current = canvasNow(stores, viewId);
                     if (current.layouts.find((layout) => layout.name === name) !== saved) {
                         throw new ActionRefusal('stale-undo', `The layout “${name}” changed after this action.`);
                     }
@@ -523,15 +522,15 @@ export function canvasActions(document: StoreApi<DocumentState>, reach: CanvasRe
             };
         },
         'layout.apply': ({ viewId, name }) => {
-            const { view, canvas } = canvasOnScreen(document, viewId);
+            const { view, canvas } = canvasOnScreen(stores, viewId);
             if (!canvas.layouts.some((layout) => layout.name === name)) {
                 throw new ActionRefusal('unknown-layout', `“${view.name}” has no layout saved as “${name}”.`);
             }
             canvas.applyLayout(name);
-            return { output: { viewId, view: view.name, name }, undo: historyUndo(viewId) };
+            return { output: { viewId, view: view.name, name }, undo: historyUndo(stores, viewId) };
         },
         'layout.delete': ({ viewId, name }, { confirmed }) => {
-            const { view, canvas } = canvasOnScreen(document, viewId);
+            const { view, canvas } = canvasOnScreen(stores, viewId);
             const layout = canvas.layouts.find((candidate) => candidate.name === name);
             if (!layout) {
                 throw new ActionRefusal('unknown-layout', `“${view.name}” has no layout saved as “${name}”.`);
@@ -545,7 +544,7 @@ export function canvasActions(document: StoreApi<DocumentState>, reach: CanvasRe
             return {
                 output: { viewId, view: view.name, name },
                 undo: () => {
-                    const current = canvasNow(document, viewId);
+                    const current = canvasNow(stores, viewId);
                     if (current.layouts.some((candidate) => candidate.name === name)) {
                         throw new ActionRefusal('stale-undo', `A layout called “${name}” was saved again after this action.`);
                     }
@@ -554,14 +553,14 @@ export function canvasActions(document: StoreApi<DocumentState>, reach: CanvasRe
             };
         },
         'canvas.setLocks': ({ viewId, locked, gestures }) => {
-            const { view } = canvasOnScreen(document, viewId);
+            const { view } = canvasOnScreen(stores, viewId);
             for (const key of gestures ?? LOCK_KEYS) {
-                const current = canvasNow(document, viewId);
+                const current = canvasNow(stores, viewId);
                 if (current.locks[key] !== locked) {
                     current.toggleLock(key);
                 }
             }
-            const locks: Locks = canvasNow(document, viewId).locks;
+            const locks: Locks = canvasNow(stores, viewId).locks;
             return { output: { viewId, view: view.name, locks: { ...locks } } };
         }
     };

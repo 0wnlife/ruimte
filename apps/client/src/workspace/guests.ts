@@ -2,6 +2,7 @@ import { messageOf } from '@adecore/ui';
 import { isRecentProject } from '@ruimte/contracts';
 import i18next from 'i18next';
 import { create, useStore } from 'zustand';
+import { openGuestId } from '@/clients/project/guest-ids';
 import { defaultDocumentStore } from '@/state/document';
 import { mainCanvasesOf, useMainCanvases } from '@/state/main-canvases';
 import { defaultProjectStore } from '@/state/project';
@@ -36,6 +37,27 @@ function setGuest(projectId: string, state: GuestState | null): void {
     useGuests.setState({ byProject: state === null ? others : { ...others, [projectId]: state } });
 }
 
+/* The id counts as open for as long as the guest does, so no window clears away what is kept under it. */
+async function openAsGuest(endpointId: string, projectId: string): Promise<Guest> {
+    const { id, close } = openGuestId();
+
+    try {
+        const guest = await openGuest(endpointId, projectId, id);
+
+        return {
+            stores: guest.stores,
+            leave: () => guest.leave().finally(close),
+            close: async () => {
+                await guest.close();
+                close();
+            }
+        };
+    } catch (e) {
+        close();
+        throw e;
+    }
+}
+
 /*
  * Opens a project beside the window's own, also one that was closed, which then does what opening it from the list does.
  * One that did not open is tried again.
@@ -55,7 +77,7 @@ export function openMemberProject(endpointId: string, projectId: string): void {
         }
 
         try {
-            const guest = await openGuest(endpointId, projectId);
+            const guest = await openAsGuest(endpointId, projectId);
 
             if (isHere()) {
                 setGuest(projectId, { kind: 'open', stores: guest.stores });
@@ -81,6 +103,22 @@ const held = new Map<string, number>();
 
 /* Looks again at which projects belong beside the window's own; `startGuests` fills it. */
 let lookAgain = (): void => undefined;
+
+/* How many ask that nothing opens for now, since the window is on its way to another project. */
+let paused = 0;
+
+function pause(): () => void {
+    paused += 1;
+    let over = false;
+
+    return () => {
+        if (!over) {
+            over = true;
+            paused -= 1;
+            lookAgain();
+        }
+    };
+}
 
 /*
  * Opens a project beside the window's own before a canvas of it joins a main canvas, and keeps it until the answer is called.
@@ -108,18 +146,24 @@ export async function holdMemberProject(endpointId: string, projectId: string): 
     };
 }
 
-/* Ends a stay by `how`, once an open still on its way is done. */
-function endStay(projectId: string, how: (guest: Guest) => Promise<void>): Promise<void> {
+/* The projects that are closing, so nothing lets go of one or opens it again before that is through. */
+const closing = new Map<string, Promise<boolean>>();
+
+/* Lets go of a project, once an open still on its way is done. */
+async function leaveProject(projectId: string): Promise<void> {
+    await closing.get(projectId);
     const stay = stays.get(projectId);
 
     if (stay === undefined) {
-        return leaving.get(projectId) ?? Promise.resolve();
+        await leaving.get(projectId);
+
+        return;
     }
 
     stays.delete(projectId);
     setGuest(projectId, null);
     const left = stay.opened
-        .then((guest) => (guest === null ? undefined : how(guest)))
+        .then((guest) => guest?.leave())
         .catch((e: unknown) => toastFailure(i18next.t('project:error.projectNotSaved'), e))
         .finally(() => {
             if (leaving.get(projectId) === left) {
@@ -127,12 +171,7 @@ function endStay(projectId: string, how: (guest: Guest) => Promise<void>): Promi
             }
         });
     leaving.set(projectId, left);
-
-    return left;
-}
-
-function leaveProject(projectId: string): Promise<void> {
-    return endStay(projectId, (guest) => guest.leave());
+    await left;
 }
 
 /* Whether a project is open here beside the window's own. */
@@ -140,9 +179,42 @@ function isMemberProject(endpointId: string, projectId: string): boolean {
     return stays.get(projectId)?.endpointId === endpointId;
 }
 
-/* Closes the project of a canvas on the main canvas, which stays and shows how to open it again. */
-export function closeMemberProject(projectId: string): Promise<void> {
-    return endStay(projectId, (guest) => guest.close());
+/*
+ * Closes the project of a canvas on the main canvas, which stays and shows how to open it again. False when what it holds
+ * could not be saved: it then stays open with those edits on screen.
+ */
+export function closeMemberProject(projectId: string): Promise<boolean> {
+    const ran = closing.get(projectId) ?? closeStay(projectId).finally(() => closing.delete(projectId));
+    closing.set(projectId, ran);
+
+    return ran;
+}
+
+async function closeStay(projectId: string): Promise<boolean> {
+    const stay = stays.get(projectId);
+
+    if (stay === undefined) {
+        await leaving.get(projectId);
+
+        return true;
+    }
+
+    const guest = await stay.opened;
+
+    try {
+        await guest?.close();
+    } catch (e) {
+        toastFailure(i18next.t('project:error.projectNotSaved'), e);
+
+        return false;
+    }
+
+    if (stays.get(projectId) === stay) {
+        stays.delete(projectId);
+        setGuest(projectId, null);
+    }
+
+    return true;
 }
 
 async function leaveAll(): Promise<void> {
@@ -209,7 +281,7 @@ export function startGuests(): () => void {
         queued = false;
         const { current, currentEndpointId, switching } = defaultProjectStore.getState();
 
-        if (stopped || switching) {
+        if (stopped || switching || paused > 0) {
             return;
         }
 
@@ -245,7 +317,7 @@ export function startGuests(): () => void {
         }
     };
 
-    provideGuestProjects({ leaveAll, has: isMemberProject, close: closeMemberProject });
+    provideGuestProjects({ leaveAll, pause, has: isMemberProject, close: closeMemberProject });
     lookAgain = followSoon;
     followSoon();
 

@@ -66,10 +66,10 @@ import { FileActionItems } from '@/files/FileActionItems';
 import { FlagSubmenu } from '@/project/FlagSubmenu';
 import { askOpenAsView, showInPlace } from '@/project/views';
 import { setRunsHidden, useRunsHidden } from '@/routines/runs-hidden';
-import { canvasOfNode, maximizedNodeOf, useCanvas, useCanvasStore, type CanvasNode } from '@/state/canvas';
+import { maximizedNodeOf, useCanvas, useCanvasStore, type CanvasNode } from '@/state/canvas';
 import { useEndpointId } from '@/state/current-endpoint';
 import { useFiles } from '@/state/files';
-import { cellIdOf } from '@/state/places';
+import { cellIdOf, settledPlace } from '@/state/places';
 import { isScratchProject, useProject } from '@/state/project';
 import { fileManagerName, useServer } from '@/state/server';
 import { useSessionRow } from '@/state/sessions';
@@ -77,6 +77,7 @@ import { useSettings } from '@/state/settings';
 import { useToasts } from '@/state/toasts';
 import { useUi } from '@/state/ui';
 import { useViewNodes } from '@/state/view-nodes';
+import { useProjectStores } from '@/state/workspace';
 import { WORKSPACE_SHORTCUTS } from '@/surface/canvas/shortcuts';
 import { revealFile } from '@/surface/reveal-file';
 import { RowKbd } from '@/surface/RowKbd';
@@ -132,6 +133,7 @@ const NO_WORKFLOWS: readonly WorkflowCandidate[] = [];
 function NodeMenuContent({ id, viewId: targetViewId, node, onRename, snooze, createAt, movable }: NodeMenuProps & { node: CanvasNode | undefined }) {
     const { t } = useTranslation('canvas');
     const canvasStore = useCanvasStore();
+    const stores = useProjectStores();
     const endpointId = useEndpointId();
     // A design's conversation is the one of the chat it shows.
     const chatId = useShownChatOfNode(node) ?? id;
@@ -176,9 +178,10 @@ function NodeMenuContent({ id, viewId: targetViewId, node, onRename, snooze, cre
 
     const canvas = () => {
         if (viewId !== null) {
-            showInPlace(viewId);
+            showInPlace(viewId, settledPlace(stores));
         }
-        return canvasOfNode(id) ?? canvasStore;
+        // By its canvas and not by its id, which a node of another project on the main canvas may have too.
+        return (viewId === null ? null : stores.canvases.peek(viewId)) ?? canvasStore;
     };
     const zoomTo = (): void => canvas().getState().goToNode(id, { fit: true });
     const remove = (): void => {
@@ -468,7 +471,7 @@ function NodeMenuContent({ id, viewId: targetViewId, node, onRename, snooze, cre
                 <ContextMenu.Item
                     onClick={() => {
                         canvas();
-                        askOpenAsView(id);
+                        askOpenAsView(id, settledPlace(stores));
                     }}
                 >
                     <Icon icon={Frame} size={14} /> {t('menu.openAsView')}

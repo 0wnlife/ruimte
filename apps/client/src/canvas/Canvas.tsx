@@ -54,7 +54,8 @@ import { cameraLocksOf, isNodeActive, maximizedNodeOf, useCanvas, useCanvasCamer
 import { useEndpointId } from '@/state/current-endpoint';
 import { canLink } from '@/state/edge-lines';
 import { defaultNodeSize } from '@/state/node-size';
-import { cellIdOf } from '@/state/places';
+import { cellIdOf, settledPlace } from '@/state/places';
+import { useProjectStores } from '@/state/workspace';
 import { carriesFiles, carriesPaths, dropEffectFor, dropPoints, droppedPaths } from '@/surface/canvas/drop';
 import { finderPaths } from '@/surface/canvas/finder-drop';
 import { derivedCardOf, derivedOwnerOf } from '@/surface/canvas/node-body';
@@ -227,6 +228,7 @@ export function Canvas({ frame }: { frame?: ReactNode }) {
     /* The editor of this cell. Everything below a render (an effect, a gesture, a menu) goes through
        it, because the cell this canvas is drawn in is not always the cell that has the focus. */
     const canvasStore = useCanvasStore();
+    const stores = useProjectStores();
     const rootRef = useRef<HTMLDivElement>(null);
     const worldRef = useRef<HTMLDivElement>(null);
     const lineLayerRef = useRef<HTMLDivElement>(null);
@@ -956,7 +958,7 @@ export function Canvas({ frame }: { frame?: ReactNode }) {
         const { camera, viewId: onto } = canvasStore.getState();
         const points = dropPoints(toWorld(camera, screenPoint(e)), paths.length, dropStep());
         for (const [index, path] of paths.entries()) {
-            void showFileOnCanvas(path, points[index]!, onto ?? undefined);
+            void showFileOnCanvas(path, points[index]!, onto ?? undefined, settledPlace(stores));
         }
     };
 

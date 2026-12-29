@@ -357,7 +357,25 @@ function iteratorOf(pieces: string[] | AsyncIterable<string>): AsyncIterator<str
     return Symbol.asyncIterator in pieces ? pieces[Symbol.asyncIterator]() : pieces[Symbol.iterator]();
 }
 
-export function clientApi(host: TestHost) {
+/* The host for a project that is not open in it: the permission is asked first, and then every call is refused and does nothing. */
+function elsewhere(host: TestHost): TestHost {
+    const ignore = (): void => undefined;
+
+    return Object.assign(Object.create(host) as TestHost, {
+        permitCall(what: string): void {
+            host.permitCall(what);
+
+            throw new TestRefusal('unavailable', 'That project is not open in this window');
+        },
+        openView: ignore,
+        select: ignore,
+        opened: [],
+        focused: [],
+        revealed: []
+    });
+}
+
+export function clientApi(host: TestHost): typeof PublicClient {
     const fullId = (id: string): string => `${host.id}/${id}`;
     // A call that reads under a folder of the project, which the client host checks before it asks the machine.
     const inFolder = <Value>(what: string, path: string, args: unknown[]): Promise<Result<Value>> =>
@@ -384,7 +402,7 @@ export function clientApi(host: TestHost) {
         }
     });
 
-    return {
+    const api = {
         definePanel<Params>(panel: { id: string; title: string } & Lazy): PublicClient.PanelHandle<Params> {
             assertLazy(panel, `definePanel ${panel.id}`);
             host.record('panel', panel);
@@ -1454,7 +1472,9 @@ export function clientApi(host: TestHost) {
                 host.revealed.push(target.id);
             }
         }
-    } satisfies typeof PublicClient;
+    } satisfies Omit<typeof PublicClient, 'forProject'>;
+
+    return { ...api, forProject: (project: { id: string }) => (project.id === host.project?.id ? api : clientApi(elsewhere(host))) };
 }
 
 export type ClientApi = ReturnType<typeof clientApi>;

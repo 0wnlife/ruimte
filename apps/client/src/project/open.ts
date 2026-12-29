@@ -22,7 +22,7 @@ import { auxWindowId, pageWindowTarget, type WindowTarget } from '@/state/window
 import { defaultWorkspaceStores } from '@/state/workspace';
 import { transportFor } from '@/transport';
 import { fireAndForget, orNull } from '@/transport-api/transport';
-import { enterWorkspace, leaveWorkspace, machineFor, showStart, workspaceIsLive, type OpenRequest } from '@/workspace/connections';
+import { guestProjects, enterWorkspace, leaveWorkspace, machineFor, showStart, workspaceIsLive, type OpenRequest } from '@/workspace/connections';
 import { ensureMachine } from '@/workspace/reach';
 import { useWindow, windowWorkspace } from '@/workspace/window';
 
@@ -270,6 +270,8 @@ export async function deleteProject(endpointId: string, projectId: string, remov
     // Deleting takes the unsaved edits of an open conflict with it, which the person already agreed to.
     if (isOpenHere(endpointId, projectId)) {
         await closeProject();
+    } else if (guestProjects().has(endpointId, projectId) && !(await guestProjects().close(projectId))) {
+        throw new Error(i18next.t('project:error.projectNotSaved'));
     }
     const machine = machineFor(endpointId);
     if (!machine) {

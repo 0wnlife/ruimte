@@ -12,9 +12,11 @@ import { useDocument } from '@/state/document';
 import { useContributions, type SlotEntry, type SlotName } from '@/state/extension-registry';
 import { memoByIdentity } from '@/state/identity-memo';
 import { endpointKey, endpointOfNode } from '@/state/keys';
+import { placeInFront } from '@/state/places';
 import { useProject } from '@/state/project';
 import { useSessions } from '@/state/sessions';
 import { useSnoozes } from '@/state/snooze';
+import type { WorkspaceStores } from '@/state/workspace-stores';
 import type { BaseContext } from '../../../../packages/extension/client';
 
 export interface NodeInfo {
@@ -260,10 +262,10 @@ function followPageTheme(listener: () => void): () => void {
 }
 
 /* For code outside a render, such as a shortcut or a command. */
-export function baseContext(): BaseContext {
-    const { views, activeViewId } = useDocument.getState();
+export function baseContext(place: WorkspaceStores = placeInFront()): BaseContext {
+    const { views, activeViewId } = place.document.getState();
 
-    return contextOf(useProject.getState().current, views, activeViewId, currentEndpointId(), pageTheme());
+    return contextOf(place.project.getState().current, views, activeViewId, currentEndpointId(), pageTheme());
 }
 
 function followNothing(): () => void {

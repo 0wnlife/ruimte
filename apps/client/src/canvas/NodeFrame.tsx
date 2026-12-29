@@ -50,6 +50,7 @@ import { useCellHasFocus } from '@/state/document';
 import { useEndpointIdOfMachine } from '@/state/endpoints';
 import { useEndpointOfNode } from '@/state/keys';
 import { useNodeInViewport } from '@/state/node-in-view';
+import { useCellPlace } from '@/state/places';
 import { useProject } from '@/state/project';
 import { selectedIds } from '@/state/selection';
 import { useChildTask } from '@/state/tasks';
@@ -188,6 +189,7 @@ function Title({ id, title, editing, muted, onDone }: { id: string; title: strin
 
 function TitleField({ id, title, onDone }: { id: string; title: string; onDone: () => void }) {
     const canvasStore = useCanvasStore();
+    const place = useCellPlace();
 
     return (
         <RenameInput
@@ -199,7 +201,7 @@ function TitleField({ id, title, onDone }: { id: string; title: string; onDone: 
                     renameNodeAction(canvasStore.getState().viewId, id, next);
                 } else if (next === null) {
                     // An empty field is not a name: it hands the node back to whatever named it before.
-                    resetTitle(id);
+                    resetTitle(id, undefined, place);
                 }
                 onDone();
             }}

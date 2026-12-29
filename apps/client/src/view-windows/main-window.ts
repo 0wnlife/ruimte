@@ -1,5 +1,6 @@
 import { auxWindowKey, splitAuxWindowKey } from '@ruimte/desktop-bridge';
 import { dropAuxLocals } from '@/clients/project/client-local';
+import { openGuestIds } from '@/clients/project/guest-ids';
 import { runMenuCommand } from '@/commands/run';
 import { desktop } from '@/desktop/bridge';
 import { locateView } from '@/layout/split';
@@ -65,11 +66,18 @@ function recompute(): void {
 }
 
 /* Never while the app quits: an auxiliary window that closes then is not in `alive`, and still comes back at the next start. */
-function prune(project: string, alive: readonly string[]): void {
+async function prune(project: string, alive: readonly string[]): Promise<void> {
     const { endpointId, id } = splitKey(project);
-    dropAuxLocals(browserStorage(), endpointId, id, alive);
     pruneAuxViews(project, alive);
-    windowWorkspace()?.connection.projects.finishAuxDeletions(alive);
+    // The project may also stand on the main canvas of another window, which can still undo what was deleted there.
+    const kept = [...alive, ...(await openGuestIds())];
+
+    if (state.project !== project) {
+        return;
+    }
+
+    dropAuxLocals(browserStorage(), endpointId, id, kept);
+    windowWorkspace()?.connection.projects.finishAuxDeletions(kept);
 }
 
 async function refresh(opened: boolean): Promise<void> {
@@ -91,7 +99,11 @@ async function refresh(opened: boolean): Promise<void> {
     state.alive = alive;
 
     if (opened) {
-        prune(project, alive);
+        await prune(project, alive);
+
+        if (state.project !== project) {
+            return;
+        }
 
         for (const aux of alive) {
             tellWindow(auxWindowKey(project, aux), { type: 'ready' });
@@ -183,7 +195,7 @@ function forget(key: string): void {
     }
 
     state.alive = state.alive.filter((other) => other !== aux.id);
-    prune(aux.project, state.alive);
+    void fireAndForget('prune', prune(aux.project, state.alive));
     recompute();
 }
 

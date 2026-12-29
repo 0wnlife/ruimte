@@ -3,6 +3,7 @@ import { ActionRegistry } from '@ruimte/actions';
 import { textCheck, type GitFile, type GitStatus, type ProjectCanvasView, type RequestType, type Worktree } from '@ruimte/contracts';
 import { PERSON_ACTION_CALL, VOICE_ACTION_CALL } from '@/action-port/perform';
 import { useDocument } from '@/state/document';
+import { defaultWorkspaceStores } from '@/state/workspace';
 import { TransportError } from '@/transport-api/transport';
 import { answeringTransport, type Answers, type AskedRequest } from '../../testing/answering-transport';
 import { gitStatus } from '../../testing/project-fixtures';
@@ -50,7 +51,7 @@ function fake(answers: Answers, options: { hidden?: string[] } = {}): Fake {
     });
     let runs = 0;
     const registry = new ActionRegistry<void>(
-        developerActions(useDocument, {
+        developerActions(defaultWorkspaceStores, {
             transport: () => transport,
             folder: () => FOLDER,
             projectId: () => 'atlas',

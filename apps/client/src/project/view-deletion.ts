@@ -5,10 +5,10 @@ import { callerName } from '@/project/show-view';
 import { nodeWorking } from '@/state/agent-work';
 import { currentEndpointId } from '@/state/current-endpoint';
 import { endpointOfNodeId } from '@/state/node-endpoint';
-import { useProject } from '@/state/project';
 import { useSessions, type StatusOf } from '@/state/sessions';
 import { textDrafts } from '@/state/text-drafts';
-import { nodeRefsOf, nodeRefsOfView, nodesOfView } from '@/state/view-nodes';
+import { exportedNodesOf, nodeRefsOf, nodeRefsOfView } from '@/state/view-nodes';
+import type { WorkspaceStores } from '@/state/workspace-stores';
 import { transportFor } from '@/transport';
 
 function resolved(stored: readonly string[], folder: string | null): string[] {
@@ -22,8 +22,9 @@ function filesOfNodes(nodes: readonly ProjectNode[], folder: string | null): str
     );
 }
 
+/* `view` is the exported copy, so a canvas on screen counts with what its editor holds now. */
 export function filesOfView(view: ProjectView, folder: string | null): string[] {
-    return isFileView(view) ? resolved([view.path], folder) : filesOfNodes(nodesOfView(view), folder);
+    return isFileView(view) ? resolved([view.path], folder) : filesOfNodes(exportedNodesOf(view), folder);
 }
 
 export interface ViewDeletionMachine {
@@ -34,13 +35,15 @@ export interface ViewDeletionMachine {
     endedBy(nodeIds: readonly string[]): Promise<string[]>;
 }
 
-export const liveViewDeletion: ViewDeletionMachine = {
-    folder: () => useProject.getState().current?.folder ?? null,
-    isUnsaved: (path) => textDrafts.isUnsaved(currentEndpointId(), path),
-    save: (path) => textDrafts.save(currentEndpointId(), path),
-    working: (node) => nodeWorking(node, useSessions.getState().byKey, useChats.getState().byKey, currentEndpointId()),
-    endedBy: (nodeIds) => agentsEndedBy((nodeId) => transportFor(endpointOfNodeId(nodeId)), nodeIds)
-};
+export function liveViewDeletion({ project }: Pick<WorkspaceStores, 'project'>): ViewDeletionMachine {
+    return {
+        folder: () => project.getState().current?.folder ?? null,
+        isUnsaved: (path) => textDrafts.isUnsaved(currentEndpointId(), path),
+        save: (path) => textDrafts.save(currentEndpointId(), path),
+        working: (node) => nodeWorking(node, useSessions.getState().byKey, useChats.getState().byKey, currentEndpointId()),
+        endedBy: (nodeIds) => agentsEndedBy((nodeId) => transportFor(endpointOfNodeId(nodeId)), nodeIds)
+    };
+}
 
 export interface ViewDeletionFacts {
     /* Absolute on the machine, the way a draft is keyed. */
@@ -65,14 +68,14 @@ async function deletionFacts(
     return {
         unsaved: unsavedOf(files, machine),
         working: nodes.filter((node) => machine.working(node)).map((node) => node.title),
-        ending: ending.map((nodeId) => callerName(views, nodeId))
+        ending: ending.map((nodeId) => callerName(views, nodeId, exportedNodesOf))
     };
 }
 
 /* `view` is the exported copy, so a canvas on screen is counted with what its editor holds now. */
 export function viewDeletionFacts(view: ProjectView, views: readonly ProjectView[], machine: ViewDeletionMachine): Promise<ViewDeletionFacts> {
     return deletionFacts(
-        nodeRefsOfView(view),
+        nodeRefsOfView(view, exportedNodesOf),
         sessionNodesOfView(view).map((node) => node.id),
         filesOfView(view, machine.folder()),
         views,

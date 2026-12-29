@@ -3,6 +3,7 @@ import { ActionRegistry } from '@ruimte/actions';
 import type { ProjectClosingResult, ProjectSummary } from '@ruimte/contracts';
 import { PERSON_ACTION_CALL, VOICE_ACTION_CALL } from '@/action-port/perform';
 import { useDocument } from '@/state/document';
+import { defaultWorkspaceStores } from '@/state/workspace';
 import { TransportError } from '@/transport-api/transport';
 import { projectSummary } from '../../testing/project-fixtures';
 import { confirmed, questionOf } from './action-support';
@@ -68,7 +69,7 @@ function fake(projects: ListedProject[], overrides: Partial<ProjectMachine> = {}
         },
         ...overrides
     };
-    return { registry: new ActionRegistry<void>(projectActions(useDocument, machine)), calls };
+    return { registry: new ActionRegistry<void>(projectActions(defaultWorkspaceStores, machine)), calls };
 }
 
 afterEach(() => {

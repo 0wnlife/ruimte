@@ -26,17 +26,16 @@ import type { RemoteCandidate } from '@/project/remote-candidates';
 import { createRemoteNode } from '@/project/remote-node';
 import { strandedBy } from '@/project/remote-relink';
 import { availableAgents, startingAgent } from '@/state/agent-availability';
-import { defaultCanvases } from '@/state/canvas';
-import { useDocument } from '@/state/document';
 import { endpointById, endpointIdOfMachine, useEndpointIdOfMachine, useEndpoints } from '@/state/endpoints';
+import { placeOf } from '@/state/places';
 import { useProject } from '@/state/project';
-import { nodesOfView } from '@/state/view-nodes';
+import { nodesOfViewIn } from '@/state/view-nodes';
 import { describeLastSeen } from '@/surface/connection-info';
 import { fireAndForget, orNull, type Transport } from '@/transport-api/transport';
 import { machineAnswers, useMachineAnswers } from '@/transport/features';
 import { transportFor } from '@/transport/index';
 import { useLastSeenAt } from '@/transport/status';
-import { remoteMirror, useWorkspace } from '@/workspace/connections';
+import { clientsOf, remoteMirrorOf, useWorkspace } from '@/workspace/connections';
 import { NodeMachineScope } from '@/workspace/node-machine';
 import { useWorktreeStart } from '@/worktrees/use-worktree-start';
 import { WorktreeStartFields } from '@/worktrees/WorktreeStartFields';
@@ -203,6 +202,11 @@ function RemoteNodeForm({
         if (!ready || candidate === null || checkouts.state !== 'ready' || project === null || folder === null || workspace === null) {
             return;
         }
+        // The project the dialog shows, and not the one in front by the time the other machine answered.
+        const place = placeOf(project.projectId, workspace.connection.endpointId);
+        if (place === null) {
+            return;
+        }
         const there = transportFor(machineEndpointId)!;
         const self = endpointById(workspace.connection.endpointId);
         const selfId = self === null ? workspace.connection.endpointId : machineIdOf(self);
@@ -217,8 +221,8 @@ function RemoteNodeForm({
         setFailure(null);
         try {
             if (request.relink) {
-                const cwds = (remoteMirrorsOf(useDocument.getState().views, nodesOfView, selfId).get(request.machineId)?.nodes ?? []).flatMap((node) =>
-                    node.cwd === undefined ? [] : [node.cwd]
+                const cwds = (remoteMirrorsOf(place.document.getState().views, nodesOfViewIn(place), selfId).get(request.machineId)?.nodes ?? []).flatMap(
+                    (node) => (node.cwd === undefined ? [] : [node.cwd])
                 );
                 const stranded = strandedBy(candidate.folder, checkouts.linkedFolder, cwds);
                 if (stranded !== null) {
@@ -228,11 +232,11 @@ function RemoteNodeForm({
                 await there.request('peer.bind', { machineId: selfId, label: self?.label ?? selfId, projectId: candidate.projectId });
                 await workspace.connection.transport.request('remote.link', link);
                 linksChanged();
-                await remoteMirror()?.relink(request.machineId, candidate.projectId);
+                await remoteMirrorOf(place)?.relink(request.machineId, candidate.projectId);
                 onDone();
                 return;
             }
-            const canvas = request.viewId === null ? null : defaultCanvases.peek(request.viewId);
+            const canvas = request.viewId === null ? null : place.canvases.peek(request.viewId);
             let handoffText: string | null = null;
             const placeCheckout = async (): Promise<string | null> => {
                 const branch = checkout?.branch ?? null;
@@ -357,8 +361,8 @@ function RemoteNodeForm({
                         deleteNodesAction(canvas, [nodeId]);
                     }
                 },
-                save: () => workspace.connection.projects.flush(),
-                holdMirror: () => remoteMirror()?.hold() ?? ((): void => undefined)
+                save: () => clientsOf(place).projects.flush(),
+                holdMirror: () => remoteMirrorOf(place)?.hold() ?? ((): void => undefined)
             });
             onDone();
             // Once the node exists the dialog is done. The node works without the link between the machines, which only lets agents give tasks there, so it goes on after the dialog and marks the machine when the account cannot vouch for it.

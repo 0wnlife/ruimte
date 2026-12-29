@@ -4,8 +4,10 @@ import { create } from 'zustand';
 import { ignoreRefusal, perform } from '@/action-port/perform';
 import { basenameOf } from '@/paths/file-path';
 import { currentEndpointId } from '@/state/current-endpoint';
+import { placeInFront } from '@/state/places';
 import { useProject } from '@/state/project';
 import { useToasts } from '@/state/toasts';
+import type { WorkspaceStores } from '@/state/workspace-stores';
 import { machineAnswers } from '@/transport/features';
 import { machineTransport } from '@/transport/index';
 
@@ -391,6 +393,8 @@ interface FileChoice {
     matches: string[];
     ref: FileRef;
     endpointId: string;
+    /* The project the reference was followed in, which may not be in front any more once a person chose. */
+    place: WorkspaceStores;
 }
 
 export const useFileChoice = create<{ choice: FileChoice | null }>(() => ({ choice: null }));
@@ -420,12 +424,12 @@ async function located(cwd: string | null, ref: FileRef, path: string, endpointI
 }
 
 /* A file opens as a tab in the preview, a folder is brought into view in the files panel, which is the only one of the two that can draw a directory. */
-export async function openLocatedFile(path: string, ref: FileRef, endpointId: string): Promise<void> {
+export async function openLocatedFile(path: string, ref: FileRef, endpointId: string, place: WorkspaceStores): Promise<void> {
     if (ref.directory) {
-        await perform('file.reveal', { path }).catch(ignoreRefusal);
+        await perform('file.reveal', { path }, { place }).catch(ignoreRefusal);
         return;
     }
-    await perform('file.preview', { path, line: ref.line, column: ref.column, endLine: ref.endLine, endpointId }).catch(ignoreRefusal);
+    await perform('file.preview', { path, line: ref.line, column: ref.column, endLine: ref.endLine, endpointId }, { place }).catch(ignoreRefusal);
 }
 
 /*
@@ -433,7 +437,12 @@ export async function openLocatedFile(path: string, ref: FileRef, endpointId: st
  * every path of every message would cost a request and a message of yesterday may name a file gone
  * since. One place opens, more ask a person, none says so.
  */
-export async function openFileLink(cwd: string | null, ref: FileRef, endpointId = ref.endpointId ?? currentEndpointId()): Promise<void> {
+export async function openFileLink(
+    cwd: string | null,
+    ref: FileRef,
+    endpointId = ref.endpointId ?? currentEndpointId(),
+    place: WorkspaceStores = placeInFront()
+): Promise<void> {
     if (endpointId !== currentEndpointId()) {
         useToasts.getState().show({ kind: 'error', title: i18next.t('panels:file.wrongMachine') });
         return;
@@ -444,12 +453,12 @@ export async function openFileLink(cwd: string | null, ref: FileRef, endpointId 
     }
     const matches = await located(cwd, ref, path, endpointId);
     if (matches === null) {
-        await openLocatedFile(path, ref, endpointId);
+        await openLocatedFile(path, ref, endpointId, place);
     } else if (matches.length === 0) {
         useToasts.getState().show({ kind: 'error', title: i18next.t('panels:file.notFound', { path: ref.path }) });
     } else if (matches.length === 1) {
-        await openLocatedFile(matches[0]!, ref, endpointId);
+        await openLocatedFile(matches[0]!, ref, endpointId, place);
     } else {
-        useFileChoice.setState({ choice: { matches, ref, endpointId } });
+        useFileChoice.setState({ choice: { matches, ref, endpointId, place } });
     }
 }

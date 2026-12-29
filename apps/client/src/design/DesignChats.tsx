@@ -14,6 +14,7 @@ import { useDesignOfChat } from '@/state/design-places';
 import { nodeStop } from '@/state/node-stop';
 import { nodeStatus, type StatusOf } from '@/state/sessions';
 import { useTasks } from '@/state/tasks';
+import { useProjectStores } from '@/state/workspace';
 import { StatusDot } from '@/surface/StatusDot';
 
 // The first one is what the mark beside the picker shows, so what asks for a person goes ahead of what only informs.
@@ -91,6 +92,7 @@ export function DesignComposerHeader({ chatId, disabled, focused }: ComposerHead
 
 function DesignChats({ design, active, disabled, focused }: { design: DesignPlace; active: string; disabled: boolean; focused: boolean }) {
     const { t } = useTranslation('shell');
+    const stores = useProjectStores();
     const pick = useDesignChat((state) => state.pick);
     const chats = design.chats;
     const shown = chats.find((chat) => chat.id === active) ?? chats.at(-1)!;
@@ -123,7 +125,7 @@ function DesignChats({ design, active, disabled, focused }: { design: DesignPlac
                     icon={Plus}
                     tabIndex={tabIndex}
                     onPick={(provider, account) => {
-                        const chatId = addDesignChat(design, provider, chats.length, account === undefined ? {} : { account });
+                        const chatId = addDesignChat(stores, design, provider, chats.length, account === undefined ? {} : { account });
                         if (chatId !== null) {
                             pick(design.id, chatId);
                         }

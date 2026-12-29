@@ -22,7 +22,7 @@ import type { CanvasNode, CanvasState } from '@/state/canvas';
 import { useNodeStatus } from '@/state/chats';
 import { useEndpointId } from '@/state/current-endpoint';
 import { useEndpointOfNode } from '@/state/keys';
-import { placeOf, useCanvasesOf, useViewsByProject, workInProject, type PlacedView } from '@/state/places';
+import { placeOf, placeOfNode, useCanvasesOf, useViewsByProject, workInProject, type PlacedView } from '@/state/places';
 import { snoozeOf, useSnoozes } from '@/state/snooze';
 import {
     bringPromptToFront,
@@ -375,20 +375,21 @@ export function PromptStack({ stackId, views, dockShown }: { stackId: string; vi
             return;
         }
 
-        const nodeId = designChatInFront(chatOrNodeId);
-        const place = views.find(({ stores, viewId }) => stores.canvases.peek(viewId)?.getState().nodes[nodeId] !== undefined);
+        const owner = placeOfNode(chatOrNodeId);
+        const nodeId = designChatInFront(chatOrNodeId, owner);
+        const place = views.find(({ stores, viewId }) => stores === owner && stores.canvases.peek(viewId)?.getState().nodes[nodeId] !== undefined);
 
         if (place !== undefined) {
             // On a main canvas this brings the project of the canvas to the front, which the action after it means.
             place.stores.document.getState().focusMember(place.viewId);
-            focusNodeAction(place.viewId, nodeId);
+            focusNodeAction(place.viewId, nodeId, owner);
         }
     };
     const reveal = (): void => {
         goTo();
 
         if (!isNodeless(active)) {
-            const nodeId = designChatInFront(chatOrNodeId);
+            const nodeId = designChatInFront(chatOrNodeId, placeOfNode(chatOrNodeId));
             canvasWith(canvases, nodeId)?.getState().activateNode(nodeId);
         }
     };

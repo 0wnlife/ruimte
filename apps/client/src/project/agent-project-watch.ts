@@ -5,7 +5,7 @@ import { agentCloseAsk, agentFolderAsk } from '@/project/agent-asks';
 import { closingProject, isOpenHere, openProject } from '@/project/open';
 import type { SwitchOutcome } from '@/project/project-switch';
 import { callerName } from '@/project/show-view';
-import { useDocument } from '@/state/document';
+import { placeOf } from '@/state/places';
 import { useProjectList } from '@/state/project-list';
 import { useSettings } from '@/state/settings';
 import { showMoveToast } from '@/state/show-toast';
@@ -29,8 +29,11 @@ const LIVE: AgentProjectDeps = {
     closing: (endpointId, summary) => closingProject(endpointId, summary, null)
 };
 
-function agentOf(payload: Pick<ProjectAgentAskEvent, 'by'>): string {
-    return callerName(useDocument.getState().views, payload.by) ?? i18next.t('project:showView.someone');
+/* The agent is a node of the project it asked from, which may be another than the one in front. */
+function agentOf(endpointId: string, payload: Pick<ProjectAgentAskEvent, 'by' | 'fromProjectId'>): string {
+    const place = placeOf(payload.fromProjectId, endpointId);
+
+    return callerName(place?.document.getState().views ?? [], payload.by) ?? i18next.t('project:showView.someone');
 }
 
 /*
@@ -43,7 +46,7 @@ export async function activateProject(endpointId: string, payload: ProjectAgentA
     if (!deps.showing(endpointId, payload.fromProjectId) || summary === null) {
         return;
     }
-    const agent = agentOf(payload);
+    const agent = agentOf(endpointId, payload);
     if (!deps.follow()) {
         showMoveToast(i18next.t('project:showProject.go', { agent, project: summary.name }), {
             label: 'goThere',
@@ -66,7 +69,7 @@ export async function askToClose(endpointId: string, payload: ProjectAgentAskEve
     if (!deps.showing(endpointId, payload.fromProjectId) || summary === null || isRecentProject(summary)) {
         return;
     }
-    const agent = agentOf(payload);
+    const agent = agentOf(endpointId, payload);
     const answer = await deps.closing(endpointId, summary);
     if (answer === null) {
         return;
@@ -80,7 +83,7 @@ function askToOpenFolder(endpointId: string, payload: ProjectAgentFolderEvent, d
         return;
     }
 
-    agentFolderAsk.set({ endpointId, folder: payload.folder, agent: agentOf(payload) });
+    agentFolderAsk.set({ endpointId, folder: payload.folder, agent: agentOf(endpointId, payload) });
 }
 
 /* The daemon tells only the clients with the agent's project open; this side still checks it is the one on screen. */

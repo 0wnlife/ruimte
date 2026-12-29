@@ -9,6 +9,7 @@ import { ICON_ACCEPT, iconUploadOf } from '@/project/icon-upload';
 import { useProjectIconGroups } from '@/project/use-project-icon-groups';
 import { ViewGlyph } from '@/project/ViewGlyph';
 import { useEndpointId } from '@/state/current-endpoint';
+import { placeInFront } from '@/state/places';
 import { viewGlyphOf } from '@/surface/cell-view';
 import { resetTitle } from '@/surface/nodes/node-host';
 import { PROJECT_ICON_KEYWORDS } from '@/surface/project-icons';
@@ -23,6 +24,8 @@ import { pickViewSymbol, setViewImageAction } from '@/views/view-image';
  */
 export function ViewSettingsDialog({ view, onClose }: { view: ProjectView; onClose(): void }) {
     const { t } = useTranslation(['shell', 'common']);
+    // The view is of the project in front as the dialog opened, and another may come to the front under it.
+    const [place] = useState(placeInFront);
     const glyph = viewGlyphOf(view);
     const chosen = glyph.icon;
     const given = view.name ?? '';
@@ -33,7 +36,7 @@ export function ViewSettingsDialog({ view, onClose }: { view: ProjectView; onClo
     const images = useMachineAnswers(useEndpointId(), 'project.setViewImage');
     const { busy, failure, run, fail } = useAsyncAction(t('viewImage.failed'));
 
-    const pick = (icon: ProjectIconChoice | null): void => void pickViewSymbol(view.id, icon);
+    const pick = (icon: ProjectIconChoice | null): void => void pickViewSymbol(view.id, icon, place);
 
     const pickFile = async (file: File | undefined): Promise<void> => {
         if (!file) {
@@ -45,7 +48,7 @@ export function ViewSettingsDialog({ view, onClose }: { view: ProjectView; onClo
                 fail(t('viewImage.tooLarge'));
                 return;
             }
-            await setViewImageAction(view.id, upload);
+            await setViewImageAction(view.id, upload, place);
         });
     };
 
@@ -54,9 +57,9 @@ export function ViewSettingsDialog({ view, onClose }: { view: ProjectView; onClo
         if (typed !== given) {
             // An empty field is not a name: the view goes back to the one its own source gives it.
             if (typed === '') {
-                resetTitle(view.id);
+                resetTitle(view.id, undefined, place);
             } else {
-                renameViewAction(view.id, typed);
+                renameViewAction(view.id, typed, place);
             }
         }
         onClose();
@@ -96,7 +99,7 @@ export function ViewSettingsDialog({ view, onClose }: { view: ProjectView; onClo
                         <Icon icon={ImageUp} size={12} /> {t('viewImage.choose')}
                     </Button>
                     {glyph.image && (
-                        <Button size="sm" disabled={busy} onClick={() => void run(() => setViewImageAction(view.id, null))}>
+                        <Button size="sm" disabled={busy} onClick={() => void run(() => setViewImageAction(view.id, null, place))}>
                             <Icon icon={ImageMinus} size={12} /> {t('viewImage.remove')}
                         </Button>
                     )}

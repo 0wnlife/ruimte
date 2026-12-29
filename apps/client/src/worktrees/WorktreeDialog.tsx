@@ -37,8 +37,10 @@ export function WorktreeDialog() {
         if (!groupId || !project || !folder) {
             return;
         }
+        // The group is on the canvas in use as the person confirms, and another may be by the time the worktree is there.
+        const canvas = focusedCanvas();
         const result = await makeWorktree({ scope: scope.scope ?? 'repository', branch }, { transport, folder, projectId: project.projectId });
-        focusedCanvas().getState().setGroupWorktree(groupId, result.worktree);
+        canvas.getState().setGroupWorktree(groupId, result.worktree);
         toastUncopied(result.uncopied);
         toastSkipped(result.skipped);
         close();

@@ -5,17 +5,17 @@ import { watchSidebarMachine } from '@/project/sidebar-projects';
 import { revealNode } from '@/project/views';
 import { subscribeChatStatuses } from '@/state/chats';
 import { currentEndpointId } from '@/state/current-endpoint';
-import { useDocument, viewOfNode } from '@/state/document';
+import { viewOfNode } from '@/state/document';
 import { endpointById } from '@/state/endpoints';
 import { seenNodeIds } from '@/state/in-sight';
 import { endpointKey } from '@/state/keys';
-import { useProject } from '@/state/project';
+import { placeOf, placeOfNode, placesHolding } from '@/state/places';
 import { clientQuietState } from '@/state/quiet-hours';
 import { useSessions } from '@/state/sessions';
 import { useSettings } from '@/state/settings';
 import { useSnoozes } from '@/state/snooze';
 import { soundFor, type SoundChoice, type SoundEvent } from '@/state/sounds';
-import { nodesOfView, projectNodes } from '@/state/view-nodes';
+import { nodesOfViewIn } from '@/state/view-nodes';
 import { waitAskLine } from '@/state/wait-ask';
 import { auxWindowId } from '@/state/window-target';
 import { bringPromptToFront } from '@/surface/canvas/prompt-stack';
@@ -36,20 +36,22 @@ function notify(title: string, body: string, reveal: () => void): Notification {
 
 function notifyOfNode(node: AnnouncedNode, body: string): Notification {
     const { id, project } = node;
-    const viewId = node.viewId ?? viewOfNode(useDocument.getState().views, nodesOfView, id)?.id;
+    const place = placeOfNode(id);
+    const viewId = node.viewId ?? viewOfNode(place.document.getState().views, nodesOfViewIn(place), id)?.id;
 
     return notify(node.title, body, () => {
-        const { current, currentEndpointId: endpointId } = useProject.getState();
+        // Asked at the click, by when the project may have opened here, on the main canvas too, or have gone.
+        const here = project === null ? place : placeOf(project.projectId, project.endpointId);
 
-        if (project === null || viewId === undefined || (endpointId === project.endpointId && current?.projectId === project.projectId)) {
-            revealNode(id);
+        if (project === null || viewId === undefined || here !== null) {
+            revealNode(id, here ?? place);
             bringPromptToFront(id);
 
             return;
         }
 
         void openSidebarTarget({ ...project, viewId, nodeId: id }).then(() => {
-            if (projectNodes().some((shown) => shown.id === id)) {
+            if (placesHolding([id]).length > 0) {
                 bringPromptToFront(id);
             }
         });

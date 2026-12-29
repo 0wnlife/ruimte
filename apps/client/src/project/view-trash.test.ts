@@ -7,8 +7,11 @@ import { createClientActionRegistry } from '@/actions/client-actions';
 import { watchNodes } from '@/clients/terminal/lifecycle-watch';
 import { undoLatestDeletion } from '@/project/view-trash';
 import { focusedCanvas } from '@/state/canvas';
-import { useDocument } from '@/state/document';
+import { defaultDocumentStore, useDocument } from '@/state/document';
+import { addGuest, bringToFront, removeGuest } from '@/state/front';
 import { useToasts } from '@/state/toasts';
+import { createWorkspaceStores, defaultWorkspaceStores } from '@/state/workspace';
+import type { WorkspaceStores } from '@/state/workspace-stores';
 
 const board: ProjectCanvasView = {
     kind: 'canvas',
@@ -27,15 +30,19 @@ const other: ProjectCanvasView = { kind: 'canvas', id: 'other', name: 'Other', n
 
 const document: ProjectDocument = { version: 3, rev: 1, name: 'p', color: '#000', views: [other, board] };
 
-const registry = createClientActionRegistry(useDocument, {
-    viewDeletion: {
-        folder: () => '/repo',
-        isUnsaved: () => false,
-        save: async () => true,
-        working: () => false,
-        endedBy: async () => []
-    }
-});
+function registryOf(place: WorkspaceStores) {
+    return createClientActionRegistry(place, {
+        viewDeletion: {
+            folder: () => '/repo',
+            isUnsaved: () => false,
+            save: async () => true,
+            working: () => false,
+            endedBy: async () => []
+        }
+    });
+}
+
+const registry = registryOf(defaultWorkspaceStores);
 
 let ended: string[] = [];
 let stop: (() => void) | null = null;
@@ -147,6 +154,56 @@ describe('a view a person deletes', () => {
         expect(await registry.undo(done.undoToken, PERSON_ACTION_CALL)).toMatchObject({ status: 'completed' });
         expect(viewIds()).toEqual(['other', 'board']);
         expect(useToasts.getState().toasts).toEqual([]);
+    });
+});
+
+describe('a view of another project on the main canvas', () => {
+    const guest = createWorkspaceStores();
+    const idsOf = (place: WorkspaceStores): string[] => place.document.getState().views.map((view) => view.id);
+
+    beforeEach(() => {
+        guest.document.getState().load(document, { activeViewId: 'board', views: {} });
+        addGuest(guest);
+        bringToFront(guest);
+    });
+
+    afterEach(() => {
+        guest.document.getState().purgeTrash();
+        removeGuest(guest);
+    });
+
+    /* The person goes on in the window's own project while the question is up. */
+    async function deleteInGuest(): Promise<void> {
+        const actions = registryOf(guest);
+        const asked = await actions.execute('view.delete', { viewId: 'board' }, PERSON_ACTION_CALL);
+        if (asked.status !== 'needs_confirmation') {
+            throw new Error('Expected confirmation');
+        }
+        bringToFront(null);
+        await actions.confirm(asked.confirmationToken, true, PERSON_ACTION_CALL);
+    }
+
+    test('goes from its own project, though another one is in front by the answer', async () => {
+        await deleteInGuest();
+
+        expect(idsOf(guest)).toEqual(['other']);
+        expect(defaultDocumentStore.getState().views.map((view) => view.id)).toEqual(['other', 'board']);
+    });
+
+    test('comes back in its own project from its own toast, beside that of a view with the same id', async () => {
+        await deleteInGuest();
+        await deleteBoard();
+        const [first, second] = useToasts.getState().toasts;
+        expect(second).toBeDefined();
+
+        const ofGuest = first!.id;
+        useToasts.getState().toasts[0]!.action!.run();
+        expect(idsOf(guest)).toEqual(['other', 'board']);
+        expect(idsOf(defaultWorkspaceStores)).toEqual(['other']);
+        expect(useToasts.getState().toasts.map(({ id }) => id)).not.toContain(ofGuest);
+
+        useToasts.getState().toasts[0]!.action!.run();
+        expect(idsOf(defaultWorkspaceStores)).toEqual(['other', 'board']);
     });
 });
 

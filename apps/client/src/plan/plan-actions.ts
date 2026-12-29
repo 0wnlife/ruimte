@@ -8,11 +8,12 @@ import { perform } from '@/action-port/perform';
 import { focusNodeAction } from '@/action-port/person-actions';
 import { foldableIds, resultsText, revealOptions, type PlanFilter } from '@/plan/plan-view';
 import { revealNode, showInPlace, showView } from '@/project/views';
-import { liveCanvas } from '@/state/canvas';
-import { openViewIds, useDocument } from '@/state/document';
+import { openViewIds } from '@/state/document';
 import { hiddenAgents } from '@/state/hidden-agents';
 import { endpointKey } from '@/state/keys';
+import { placeOfNode } from '@/state/places';
 import { useToasts } from '@/state/toasts';
+import type { WorkspaceStores } from '@/state/workspace-stores';
 import { agentChatDialog } from '@/surface/agent-chat-dialog';
 
 interface PlanViewPrefs {
@@ -97,33 +98,33 @@ export function collapsedOf(collapsed: PlanViewPrefs['collapsed'], planKey: stri
 }
 
 /* Brings a chat into view. A hidden agent opens over the window, and one in a terminal has nothing to open, so that brings the chat that opened it. */
-export function focusChat(chatId: string): void {
-    const agent = hiddenAgents().find((candidate) => candidate.id === chatId);
+export function focusChat(chatId: string, place: WorkspaceStores = placeOfNode(chatId)): void {
+    const agent = hiddenAgents(place).find((candidate) => candidate.id === chatId);
 
     if (agent !== undefined) {
         if (agent.kind === 'chat') {
             agentChatDialog.set(agent.id);
         } else {
-            revealNode(agent.openedBy);
+            revealNode(agent.openedBy, place);
         }
 
         return;
     }
 
-    const document = useDocument.getState();
+    const document = place.document.getState();
     const { views } = document;
     if (views.some((view) => isChatHostView(view) && view.id === chatId)) {
-        showView(chatId);
+        showView(chatId, {}, place);
         return;
     }
     const open = new Set(openViewIds(document));
-    const holding = views.find((view) => isCanvasView(view) && open.has(view.id) && liveCanvas(view.id)?.nodes[chatId] !== undefined);
+    const holding = views.find((view) => isCanvasView(view) && open.has(view.id) && place.canvases.peek(view.id)?.getState().nodes[chatId] !== undefined);
     if (holding) {
-        showInPlace(holding.id);
-        focusNodeAction(holding.id, chatId);
+        showInPlace(holding.id, place);
+        focusNodeAction(holding.id, chatId, place);
         return;
     }
-    revealNode(chatId);
+    revealNode(chatId, place);
 }
 
 export function copyPlanMarkdown(plan: Plan): void {

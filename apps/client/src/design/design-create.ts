@@ -8,8 +8,8 @@ import { designFoldersOnDisk } from '@/design/design-read';
 import type { AgentSession } from '@/state/agent-availability';
 import type { CanvasState } from '@/state/canvas';
 import { currentEndpointId, useEndpointId } from '@/state/current-endpoint';
-import { useDocument } from '@/state/document';
 import { freeName } from '@/state/free-name';
+import { placeInFront } from '@/state/places';
 import { shownFolderOf, useProject } from '@/state/project';
 import { useToasts } from '@/state/toasts';
 import { useMachineAnswers } from '@/transport/features';
@@ -29,14 +29,15 @@ export function useDesignOffered(): boolean {
  */
 export async function addDesignNode(canvas: StoreApi<CanvasState>, provider: ProviderInfo, at: Point, session: AgentSession = {}): Promise<string | null> {
     // Read before the document, since the list may change while the disk answers.
+    const { document, project } = placeInFront();
     let onDisk: string[];
     try {
-        onDisk = await designFoldersOnDisk(currentEndpointId(), shownFolderOf(useProject.getState().current));
+        onDisk = await designFoldersOnDisk(currentEndpointId(), shownFolderOf(project.getState().current));
     } catch (error) {
         useToasts.getState().show({ kind: 'error', title: i18next.t('shell:design.addFailed'), description: messageOf(error) });
         return null;
     }
-    const views = useDocument.getState().exportViews();
+    const views = document.getState().exportViews();
     const title = freeName('Design', new Set(designPlaces(views).map((design) => design.name)));
     const id = canvas.getState().addNode('design', at, { ...agentNodeOptions('chat', provider, session), title, path: freeDesignFolder(views, title, onDisk) });
     if (id !== null) {

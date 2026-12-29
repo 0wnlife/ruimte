@@ -1,6 +1,6 @@
 import type { SplitLayout } from '@ruimte/contracts';
 import { cellAt, cellViewIds, locateView, type CellAt } from '@/layout/split';
-import { useDocument } from '@/state/document';
+import { defaultDocumentStore } from '@/state/document';
 import { useFiles } from '@/state/files';
 
 /*
@@ -21,12 +21,12 @@ function looseKeysIn(ids: readonly string[]): string[] {
 
 /* The cell a view stands in now, since closing the tabs before it may have moved or removed cells. */
 function cellOfView(viewId: string): CellAt | null {
-    const { layout } = useDocument.getState();
+    const { layout } = defaultDocumentStore.getState();
     return layout === null ? null : locateView(layout, viewId);
 }
 
 export async function closeCellGuarded(at: CellAt): Promise<boolean> {
-    const { layout } = useDocument.getState();
+    const { layout } = defaultDocumentStore.getState();
     const cell = layout === null ? null : cellAt(layout, at);
     if (cell === null) {
         return false;
@@ -40,14 +40,14 @@ export async function closeCellGuarded(at: CellAt): Promise<boolean> {
     const anchor = ids.find((id) => !loose.includes(id));
     const now = anchor === undefined ? null : cellOfView(anchor);
     if (now !== null) {
-        useDocument.getState().closeCellAt(now);
+        defaultDocumentStore.getState().closeCellAt(now);
     }
     return true;
 }
 
 /* Closes the loose tabs `closing` picks around the cell at `at`, then runs `close` on where that cell stands now. */
 async function closeAroundGuarded(at: CellAt, closing: (layout: SplitLayout, keptIds: string[]) => string[], close: (now: CellAt) => void): Promise<boolean> {
-    const { layout } = useDocument.getState();
+    const { layout } = defaultDocumentStore.getState();
     const kept = layout === null ? null : cellAt(layout, at);
     if (layout === null || kept === null) {
         return false;
@@ -66,7 +66,7 @@ export function closeOtherCellsGuarded(at: CellAt): Promise<boolean> {
     return closeAroundGuarded(
         at,
         (layout, keptIds) => layout.columns.flatMap((column) => column.cells.flatMap(cellViewIds)).filter((id) => !keptIds.includes(id)),
-        (now) => useDocument.getState().closeOtherCells(now)
+        (now) => defaultDocumentStore.getState().closeOtherCells(now)
     );
 }
 
@@ -74,6 +74,6 @@ export function closeCellsRightOfGuarded(at: CellAt): Promise<boolean> {
     return closeAroundGuarded(
         at,
         (layout) => layout.columns.slice(at.column + 1).flatMap((column) => column.cells.flatMap(cellViewIds)),
-        (now) => useDocument.getState().closeCellsRightOf(now)
+        (now) => defaultDocumentStore.getState().closeCellsRightOf(now)
     );
 }

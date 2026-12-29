@@ -21,7 +21,7 @@ export const defaultWorkspaceStores: WorkspaceStores = {
 };
 
 /* The project in front, whichever it is, for a reader that takes a set of stores. */
-const storesInFront: WorkspaceStores = {
+export const storesInFront: WorkspaceStores = {
     canvases: defaultCanvases,
     document: useDocument,
     drawings: defaultDrawings,

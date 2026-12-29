@@ -1,16 +1,14 @@
 import { ActionRefusal, type ActionHandlers, type ActionOutput } from '@ruimte/actions';
 import { isCanvasView, isOpenableView, type ProjectNode } from '@ruimte/contracts';
-import type { StoreApi } from 'zustand';
 import { unknownView } from '@/actions/action-reach';
 import { projectPathOf } from '@/actions/files-actions';
 import { canDropAsTab, canSplit, cellAt, cellViewIds, focusedViewId, freeViewFor, isSameCell, locateView } from '@/layout/split';
 import { sightOf, visibleNodes } from '@/state/attention';
-import { focusedCanvas } from '@/state/canvas';
 import { closeCellGuarded } from '@/state/cell-close';
 import { activeViewOf, cellViewOf, type DocumentState } from '@/state/document';
 import { openTab, useFiles } from '@/state/files';
-import { useProject } from '@/state/project';
 import { useSettings } from '@/state/settings';
+import { focusedEditor, type WorkspaceStores } from '@/state/workspace-stores';
 import { looseTabLabel } from '@/surface/panels/tab-label';
 
 /* What stands in a cell: a view of the project, or a loose view of this client, which the document does not have. */
@@ -35,17 +33,17 @@ function cellsOf(state: DocumentState): ActionOutput<'workspace.inspect'>['cells
     );
 }
 
-export function layoutActions(document: StoreApi<DocumentState>): ActionHandlers<void> {
+export function layoutActions({ document, project, canvases }: WorkspaceStores): ActionHandlers<void> {
     return {
         'workspace.inspect': () => {
             const state = document.getState();
             const active = activeViewOf(state);
-            const current = active && isCanvasView(active) ? focusedCanvas().getState() : null;
+            const current = active && isCanvasView(active) ? focusedEditor(canvases).getState() : null;
             const inSight = current === null ? new Set<string>() : new Set(visibleNodes(sightOf(current), { readable: false }));
             return {
                 output: {
-                    project: useProject.getState().current?.name ?? 'Untitled project',
-                    revision: useProject.getState().rev,
+                    project: project.getState().current?.name ?? 'Untitled project',
+                    revision: project.getState().rev,
                     activeView: active
                         ? {
                               id: active.id,
@@ -157,7 +155,7 @@ export function layoutActions(document: StoreApi<DocumentState>): ActionHandlers
                     throw unknownView(viewId);
                 }
             }
-            const folder = useProject.getState().current?.folder ?? null;
+            const folder = project.getState().current?.folder ?? null;
             // Validate every path before changing the grid. A loose view names its file the way the daemon does.
             const absolute = (paths ?? []).map((path) => projectPathOf(folder, path, call.actor.kind));
             const asTab = zone === 'center' && tabGap !== undefined;

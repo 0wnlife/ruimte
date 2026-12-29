@@ -56,6 +56,7 @@ import { fileTabOf, useFiles } from '@/state/files';
 import { useGit, type GitListMode } from '@/state/git';
 import { boundGroupsOf, gitPlace, gitTarget, gitTargets, type BoundGroup, type GitPick, type GitTarget } from '@/state/git-target';
 import { endpointKey } from '@/state/keys';
+import { placeInFront } from '@/state/places';
 import { useProject } from '@/state/project';
 import { useServers } from '@/state/server';
 import { useSettings } from '@/state/settings';
@@ -420,10 +421,11 @@ export function GitPanel() {
 
     /* A file that was added to the index is taken out of it first, or the index would keep a file that is gone. */
     const deleteIn = (path: string, files: GitFile[]): Promise<void> => {
+        const place = placeInFront();
         const staged = files.filter((file) => file.state === 'staged').map((file) => file.path);
         const unstaged = staged.length > 0 ? perform('git.unstage', { repository: path, paths: staged }) : Promise.resolve();
         return unstaged
-            .then(() => perform('file.delete', { paths: files.map((file) => absoluteOf(path, file.path)) }))
+            .then(() => perform('file.delete', { paths: files.map((file) => absoluteOf(path, file.path)) }, { place }))
             .then(() => {
                 useToasts.getState().show({ title: t('git.panel.deleteDone', { path: nameOf(files) }), kind: 'success' });
             })

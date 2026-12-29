@@ -4,6 +4,7 @@ import type { StoreApi } from 'zustand';
 import { ignoreRefusal, perform } from '@/action-port/perform';
 import { readDrawingElements } from '@/drawing/export';
 import type { DrawingState, DrawingStyle } from '@/state/drawing';
+import { placeInFront } from '@/state/places';
 
 /* The store is the cell's own, never the focused one, so a split acts where it was asked. */
 
@@ -95,9 +96,10 @@ export async function cutSelection(store: DrawingStore): Promise<void> {
 
 export async function pasteInto(store: DrawingStore): Promise<void> {
     const viewId = viewOf(store);
+    const place = placeInFront();
     const copies = readDrawingElements(await readClipboardText());
     if (viewId !== null && copies !== null && copies.length > 0) {
-        await perform('drawing.addElements', { viewId, elements: null, copies }).catch(ignoreRefusal);
+        await perform('drawing.addElements', { viewId, elements: null, copies }, { place }).catch(ignoreRefusal);
     }
 }
 

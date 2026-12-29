@@ -29,7 +29,6 @@ import {
     type RequestType
 } from '@ruimte/contracts';
 import i18next from 'i18next';
-import type { StoreApi } from 'zustand';
 import { asksFirst } from '@/actions/developer-actions';
 import { projectAgents } from '@/actions/inspection-actions';
 import { chatClientOfNode, sessionClientOfNode } from '@/actions/node-machine';
@@ -43,10 +42,10 @@ import { usePlans } from '@/plan/plans';
 import { revealForkWhenItLands, showViewWhenItLands } from '@/project/views';
 import { chatSinkFor } from '@/state/chats';
 import { currentEndpointId } from '@/state/current-endpoint';
-import type { DocumentState } from '@/state/document';
 import { endpointKey } from '@/state/keys';
 import { endpointOfNodeId } from '@/state/node-endpoint';
 import { useSessions, type SessionState } from '@/state/sessions';
+import type { WorkspaceStores } from '@/state/workspace-stores';
 import { readNodeHost, updateHost, type NodeHost } from '@/surface/nodes/node-host';
 import { knownWord } from '@/transport-api/known-word';
 import { fireAndForget } from '@/transport-api/transport';
@@ -90,50 +89,52 @@ function endpointTransport(nodeId?: string): Requester | null {
 
 const livePlans = new PlanClient((endpointId) => machineFor(endpointId)?.transport ?? null);
 
-const LIVE_MACHINE: SessionMachine = {
-    transport: endpointTransport,
-    chat: (chatId) => useChats.getState().byKey[endpointKey(endpointOfNodeId(chatId), chatId)] ?? null,
-    isOpen: (chatId) => chatClientFor(endpointOfNodeId(chatId))?.isMounted(chatId) ?? false,
-    applyInfo: (chatId, info) => chatSinkFor(endpointOfNodeId(chatId)).apply(chatId, { type: 'info', info }),
-    terminal: (terminalId) => useSessions.getState().byKey[endpointKey(endpointOfNodeId(terminalId), terminalId)] ?? null,
-    screen: (terminalId) => screenOf(endpointOfNodeId(terminalId), terminalId),
-    providers: () => providersOf(currentEndpointId()).providers,
-    providersLoaded: () => providersOf(currentEndpointId()).loaded,
-    providerFixed: (chatId) => readNodeHost(chatId)?.providerFixed === true,
-    retarget: async (chatId, provider, selection) => {
-        const chats = chatClientOfNode(chatId);
-        if (!chats.isMounted(chatId)) {
-            return false;
+function liveMachine(stores: WorkspaceStores): SessionMachine {
+    return {
+        transport: endpointTransport,
+        chat: (chatId) => useChats.getState().byKey[endpointKey(endpointOfNodeId(chatId), chatId)] ?? null,
+        isOpen: (chatId) => chatClientFor(endpointOfNodeId(chatId))?.isMounted(chatId) ?? false,
+        applyInfo: (chatId, info) => chatSinkFor(endpointOfNodeId(chatId)).apply(chatId, { type: 'info', info }),
+        terminal: (terminalId) => useSessions.getState().byKey[endpointKey(endpointOfNodeId(terminalId), terminalId)] ?? null,
+        screen: (terminalId) => screenOf(endpointOfNodeId(terminalId), terminalId),
+        providers: () => providersOf(currentEndpointId()).providers,
+        providersLoaded: () => providersOf(currentEndpointId()).loaded,
+        providerFixed: (chatId) => readNodeHost(chatId, stores)?.providerFixed === true,
+        retarget: async (chatId, provider, selection) => {
+            const chats = chatClientOfNode(chatId);
+            if (!chats.isMounted(chatId)) {
+                return false;
+            }
+            // The chat remembers the new CLI, so a reload opens it on the same one.
+            updateHost(chatId, { provider }, stores);
+            await chats.retarget(chatId, provider, selection);
+            return true;
+        },
+        plans: (chatId) => usePlans.getState().byChat[endpointKey(endpointOfNodeId(chatId), chatId)] ?? [],
+        applyPlan: (chatId, planId, ops) => livePlans.apply(endpointOfNodeId(chatId), chatId, planId, ops),
+        revealFork: (result) => {
+            if (result.viewId === result.nodeId) {
+                showViewWhenItLands(result.viewId, stores);
+            } else {
+                revealForkWhenItLands(result.viewId, result.nodeId, stores);
+            }
+        },
+        terminalHost: (terminalId) => readNodeHost(terminalId, stores),
+        restartTerminal: async (terminalId, resume) => {
+            const sessions = sessionClientOfNode(terminalId);
+            // On the node, so it survives a reload; the daemon turns it into the CLI's own resume line.
+            if (resume !== null) {
+                updateHost(terminalId, { resume }, stores);
+            }
+            // A session already gone on the machine does not matter; the fresh one does.
+            await fireAndForget('session.kill', sessions.kill(terminalId));
+            useSessions.getState().restart(endpointKey(endpointOfNodeId(terminalId), terminalId));
         }
-        // The chat remembers the new CLI, so a reload opens it on the same one.
-        updateHost(chatId, { provider });
-        await chats.retarget(chatId, provider, selection);
-        return true;
-    },
-    plans: (chatId) => usePlans.getState().byChat[endpointKey(endpointOfNodeId(chatId), chatId)] ?? [],
-    applyPlan: (chatId, planId, ops) => livePlans.apply(endpointOfNodeId(chatId), chatId, planId, ops),
-    revealFork: (result) => {
-        if (result.viewId === result.nodeId) {
-            showViewWhenItLands(result.viewId);
-        } else {
-            revealForkWhenItLands(result.viewId, result.nodeId);
-        }
-    },
-    terminalHost: (terminalId) => readNodeHost(terminalId),
-    restartTerminal: async (terminalId, resume) => {
-        const sessions = sessionClientOfNode(terminalId);
-        // On the node, so it survives a reload; the daemon turns it into the CLI's own resume line.
-        if (resume !== null) {
-            updateHost(terminalId, { resume });
-        }
-        // A session already gone on the machine does not matter; the fresh one does.
-        await fireAndForget('session.kill', sessions.kill(terminalId));
-        useSessions.getState().restart(endpointKey(endpointOfNodeId(terminalId), terminalId));
-    }
-};
+    };
+}
 
-export function sessionTitle(document: StoreApi<DocumentState>, id: string, kind: 'chat' | 'terminal'): string | null {
-    return projectAgents(document).find((agent) => agent.id === id && agent.kind === kind)?.name ?? null;
+export function sessionTitle(stores: WorkspaceStores, id: string, kind: 'chat' | 'terminal'): string | null {
+    return projectAgents(stores).find((agent) => agent.id === id && agent.kind === kind)?.name ?? null;
 }
 
 const DEFAULT_TERMINAL_LINES = 40;
@@ -205,8 +206,8 @@ function quotedList(items: readonly string[]): string {
  * always sent. A person's own dialogs are the confirmation, so a person runs straight through; Voice
  * is asked first for what stops work or answers for the person.
  */
-export function sessionActions(document: StoreApi<DocumentState>, overrides: Partial<SessionMachine> = {}): ActionHandlers<void> {
-    const machine: SessionMachine = { ...LIVE_MACHINE, ...overrides };
+export function sessionActions(stores: WorkspaceStores, overrides: Partial<SessionMachine> = {}): ActionHandlers<void> {
+    const machine: SessionMachine = { ...liveMachine(stores), ...overrides };
 
     const connected = (nodeId?: string): Requester => connectedTo(machine.transport(nodeId));
 
@@ -218,7 +219,7 @@ export function sessionActions(document: StoreApi<DocumentState>, overrides: Par
      * project from there. Anyone else names a chat or terminal of this project.
      */
     const named = (id: string, kind: 'chat' | 'terminal', call: Call): string => {
-        const title = sessionTitle(document, id, kind);
+        const title = sessionTitle(stores, id, kind);
         if (title !== null) {
             return title;
         }
@@ -548,7 +549,7 @@ export function sessionActions(document: StoreApi<DocumentState>, overrides: Par
             if (!info.forkOf) {
                 throw new ActionRefusal('not-a-fork', `“${chat}” is not a fork, so it has no original to write to.`);
             }
-            const original = sessionTitle(document, info.forkOf.chatId, 'chat');
+            const original = sessionTitle(stores, info.forkOf.chatId, 'chat');
             if (call.actor.kind !== 'person') {
                 const refusal = summaryRefusal({ busy: info.activeTurnId !== null, originalPresent: original !== null });
                 if (refusal !== null) {

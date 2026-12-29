@@ -304,6 +304,19 @@ export function clientContract(open: OpenClientWorld): void {
             expect(world.failures()).toEqual([{ text: 'Breaks', detail: 'On purpose' }]);
         });
 
+        test('works in the project forProject names, and in none that is not open here', async () => {
+            const { api } = await open({ 'canvas.write': 'Writes notes', 'views.write': 'Makes canvases' });
+            const here = api.forProject({ id: SEED.project.id });
+            const gone = api.forProject({ id: 'another-project' });
+
+            expect(here.canvas.createNote({ text: 'Hi' }).ok).toBe(true);
+            expect(gone.canvas.createNote({ text: 'Hi' })).toStrictEqual({
+                ok: false,
+                error: { code: 'unavailable', message: 'That project is not open in this window' }
+            });
+            expect(await gone.files.readText('notes.md')).toMatchObject({ ok: false, error: { code: 'permission-denied' } });
+        });
+
         test('writes a note beside a node and links the two, with value undefined for a link', async () => {
             const world = await open(ALL);
             const note = world.api.canvas.createNote({ title: 'Summary', text: 'Short', near: [{ id: 'note-1' }] });

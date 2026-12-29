@@ -6,6 +6,7 @@ import { defaultCanvases } from '@/state/canvas';
 import { useDocument } from '@/state/document';
 import { useEndpoints } from '@/state/endpoints';
 import { endpointKey } from '@/state/keys';
+import { defaultWorkspaceStores } from '@/state/workspace';
 import { readNodeHost } from '@/surface/nodes/node-host';
 import { installWebviewDocument, keepGlobals, setGlobal, type FakeWebview } from '../../../testing/fake-webview';
 import { openLinkBeside } from '../../browser/open-beside';
@@ -111,7 +112,7 @@ test('the shell hears that the person drives a page before the page moves, and n
 
     const view = { kind: 'browser' as const, id: 'browser', name: 'Page', url: 'https://example.org/' };
     useDocument.getState().load({ version: 3, rev: 1, name: 'Pages', color: '#000', views: [view] }, null);
-    await createClientActionRegistry(useDocument).execute('browser.reload', { nodeId: 'browser', hard: false }, PERSON_ACTION_CALL);
+    await createClientActionRegistry(defaultWorkspaceStores).execute('browser.reload', { nodeId: 'browser', hard: false }, PERSON_ACTION_CALL);
     expect(seen).toEqual(['reload', 'driven 100', 'reload']);
 });
 
@@ -195,7 +196,7 @@ test('persisted nodes and views retain the owner across promotion, demotion and 
     useDocument.getState().load({ version: 3, rev: 1, name: 'Ports', color: '#000', views: [canvas] }, { activeViewId: 'canvas', views: {} });
     defaultCanvases.of('canvas').getState().loadView(canvas, null);
     defaultCanvases.focus('canvas');
-    const actions = createClientActionRegistry(useDocument);
+    const actions = createClientActionRegistry(defaultWorkspaceStores);
     const created = await actions.execute(
         'node.create',
         {
@@ -255,7 +256,7 @@ test('persisted nodes and views retain the owner across promotion, demotion and 
 
 test('standalone creation persists the owner and refuses an owner without a local route', async () => {
     useDocument.getState().load({ version: 3, rev: 1, name: 'Ports', color: '#000', views: [] }, null);
-    const actions = createClientActionRegistry(useDocument);
+    const actions = createClientActionRegistry(defaultWorkspaceStores);
     expect(
         await actions.execute(
             'view.create',

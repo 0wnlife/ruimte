@@ -25,12 +25,14 @@ import {
 import type { Point } from '@/canvas-model/math';
 import type { SplitDirection, SplitZone } from '@/layout/split';
 import type { AgentSession } from '@/state/agent-availability';
-import { defaultCanvases, focusedCanvas, type CanvasState, type Locks } from '@/state/canvas';
+import { focusedCanvas, type CanvasState, type Locks } from '@/state/canvas';
 import { activeViewId, activeViewOf, useDocument, viewOfNode } from '@/state/document';
 import { lastFlagColor, rememberFlagColor } from '@/state/flag-color';
+import { placeInFront, placeOfCanvas } from '@/state/places';
 import { backOffer, showMoveToast } from '@/state/show-toast';
 import { useToasts } from '@/state/toasts';
-import { nodesOfView } from '@/state/view-nodes';
+import { nodesOfViewIn } from '@/state/view-nodes';
+import type { WorkspaceStores } from '@/state/workspace-stores';
 
 /* The prompt cards answer as the person whose click it was, through the actions Voice asks for too. */
 export const PERSON_PROMPT_CLIENTS: ChatPromptClients = {
@@ -54,16 +56,16 @@ export async function answerComputerAsPerson(requestId: string, choice: Computer
     return (await perform('computer.answerApproval', { requestId, choice })).accepted;
 }
 
-export function focusViewAction(viewId: string): void {
-    void perform('view.focus', { viewId }).catch(ignoreRefusal);
+export function focusViewAction(viewId: string, place: WorkspaceStores = placeInFront()): void {
+    void perform('view.focus', { viewId }, { place }).catch(ignoreRefusal);
 }
 
 /*
  * A view of the project opened beside the one in the focused cell, as a tab. Not an action of the catalog: only a
  * person at a grid asks for this. A toast says so and offers the way back, as for any show.
  */
-export function openInNewTabAction(viewId: string): void {
-    const state = useDocument.getState();
+export function openInNewTabAction(viewId: string, place: WorkspaceStores = placeInFront()): void {
+    const state = place.document.getState();
     const view = state.views.find((candidate) => candidate.id === viewId);
     const shown = view === undefined || !isOpenableView(view) ? null : state.showView(viewId, { newTab: true });
     if (view !== undefined && shown?.tab !== undefined) {
@@ -71,8 +73,8 @@ export function openInNewTabAction(viewId: string): void {
     }
 }
 
-export function renameViewAction(viewId: string, name: string): void {
-    void perform('view.rename', { viewId, name }).catch(ignoreRefusal);
+export function renameViewAction(viewId: string, name: string, place: WorkspaceStores = placeInFront()): void {
+    void perform('view.rename', { viewId, name }, { place }).catch(ignoreRefusal);
 }
 
 /* A name carried over from something that already has one may predate the limit; it is cut, never refused. */
@@ -89,20 +91,28 @@ interface CreateViewOptions extends AgentSession {
     device?: DeviceReference;
 }
 
-export async function createViewAction(kind: CreatableViewKind, options: CreateViewOptions = {}): Promise<string | null> {
-    const created = await perform('view.create', {
-        kind,
-        name: carriedName(options.name),
-        url: options.url ?? null,
-        browserOwner: options.browserOwner ?? null,
-        command: null,
-        path: options.path ?? null,
-        provider: options.provider ?? null,
-        account: options.account ?? null,
-        device: options.device ?? null,
-        resume: options.resume ?? null,
-        cwd: options.cwd ?? null
-    }).catch((error: unknown) => {
+export async function createViewAction(
+    kind: CreatableViewKind,
+    options: CreateViewOptions = {},
+    place: WorkspaceStores = placeInFront()
+): Promise<string | null> {
+    const created = await perform(
+        'view.create',
+        {
+            kind,
+            name: carriedName(options.name),
+            url: options.url ?? null,
+            browserOwner: options.browserOwner ?? null,
+            command: null,
+            path: options.path ?? null,
+            provider: options.provider ?? null,
+            account: options.account ?? null,
+            device: options.device ?? null,
+            resume: options.resume ?? null,
+            cwd: options.cwd ?? null
+        },
+        { place }
+    ).catch((error: unknown) => {
         // A design waits for its folders on the machine, so nothing on screen says that it failed.
         if (kind === 'design') {
             useToasts.getState().show({ kind: 'error', title: i18next.t('shell:design.addFailed'), description: messageOf(error) });
@@ -113,29 +123,34 @@ export async function createViewAction(kind: CreatableViewKind, options: CreateV
 }
 
 /* Null puts the view at the top of the list. */
-export async function moveViewAction(viewId: string, afterViewId: string | null): Promise<void> {
-    await perform('view.move', { viewId, afterViewId }).catch(ignoreRefusal);
+export async function moveViewAction(viewId: string, afterViewId: string | null, place: WorkspaceStores = placeInFront()): Promise<void> {
+    await perform('view.move', { viewId, afterViewId }, { place }).catch(ignoreRefusal);
 }
 
-export function deleteViewAction(viewId: string): void {
-    void perform('view.delete', { viewId }, { confirmed: true }).catch(ignoreRefusal);
+export function deleteViewAction(viewId: string, place: WorkspaceStores = placeInFront()): void {
+    void perform('view.delete', { viewId }, { confirmed: true, place }).catch(ignoreRefusal);
 }
 
 export function duplicateViewAction(viewId: string): void {
     void perform('view.duplicate', { viewId }).catch(ignoreRefusal);
 }
 
-export function placeViewOnCanvasAction(viewId: string, canvasViewId: string | null = null): void {
-    void perform('view.placeOnCanvas', { viewId, canvasViewId }).catch(ignoreRefusal);
+export function placeViewOnCanvasAction(viewId: string, canvasViewId: string | null = null, place: WorkspaceStores = placeInFront()): void {
+    void perform('view.placeOnCanvas', { viewId, canvasViewId }, { place }).catch(ignoreRefusal);
 }
 
-export async function showViewOnCanvasAction(viewId: string): Promise<string | null> {
-    return (await perform('view.showOnCanvas', { viewId }).catch(ignoreRefusal))?.nodeId ?? null;
+export async function showViewOnCanvasAction(viewId: string, place: WorkspaceStores = placeInFront()): Promise<string | null> {
+    return (await perform('view.showOnCanvas', { viewId }, { place }).catch(ignoreRefusal))?.nodeId ?? null;
 }
 
 /* Resolves how to take it back, or null when nothing happened. */
-export async function shareViewAction(viewId: string, shared: boolean): Promise<{ view: string; undo: () => void } | null> {
-    const result = await (await clientRegistry()).execute('view.share', { viewId, shared }, PERSON_ACTION_CALL);
+export async function shareViewAction(
+    viewId: string,
+    shared: boolean,
+    place: WorkspaceStores = placeInFront()
+): Promise<{ view: string; undo: () => void } | null> {
+    const actions = await clientRegistry(place);
+    const result = await actions.execute('view.share', { viewId, shared }, PERSON_ACTION_CALL);
     if (result.status !== 'completed') {
         return null;
     }
@@ -144,15 +159,15 @@ export async function shareViewAction(viewId: string, shared: boolean): Promise<
         view: result.output.view,
         undo: () => {
             if (undoToken) {
-                void clientRegistry().then((actions) => actions.undo(undoToken, PERSON_ACTION_CALL));
+                void actions.undo(undoToken, PERSON_ACTION_CALL);
             }
         }
     };
 }
 
-export function focusNodeAction(viewId: string | null, nodeId: string): void {
+export function focusNodeAction(viewId: string | null, nodeId: string, place: WorkspaceStores = placeInFront()): void {
     if (viewId !== null) {
-        void perform('node.focus', { viewId, nodeId }).catch(ignoreRefusal);
+        void perform('node.focus', { viewId, nodeId }, { place }).catch(ignoreRefusal);
     }
 }
 
@@ -175,10 +190,11 @@ export function colorNodeAction(viewId: string | null, nodeId: string, color: No
 }
 
 /* The lines a node leaves behind were asked about by the promote dialog, when it had any. */
-export function promoteNodeAction(nodeId: string): void {
-    const viewId = viewOfNode(useDocument.getState().views, nodesOfView, nodeId)?.id ?? activeViewId();
+export function promoteNodeAction(nodeId: string, place: WorkspaceStores = placeInFront()): void {
+    const { views, activeViewId: active } = place.document.getState();
+    const viewId = viewOfNode(views, nodesOfViewIn(place), nodeId)?.id ?? active;
     if (viewId !== null) {
-        void perform('node.promoteToView', { viewId, nodeId }, { confirmed: true }).catch(ignoreRefusal);
+        void perform('node.promoteToView', { viewId, nodeId }, { confirmed: true, place }).catch(ignoreRefusal);
     }
 }
 
@@ -251,16 +267,15 @@ async function moveOutcomeOf(actions: ActionRegistry<void>, input: MoveInput, re
  * corner of the pick lands; without it the pick goes to the right of what the target has.
  */
 export async function moveSelectionToViewAction(
-    store: StoreApi<CanvasState>,
-    ids: readonly string[],
+    { store, ids, place }: { store: StoreApi<CanvasState>; ids: readonly string[]; place: WorkspaceStores },
     target: MoveSelectionTarget,
     options: { at?: Point | null; confirmed?: boolean } = {}
 ): Promise<MoveSelectionOutcome> {
-    const viewId = store.getState().viewId;
+    const { viewId } = store.getState();
     if (viewId === null) {
         return { status: 'refused', code: 'unknown-view', message: 'This canvas is no longer open.' };
     }
-    const actions = await clientRegistry();
+    const actions = await clientRegistry(place);
     const input = {
         viewId,
         ids: [...ids],
@@ -281,8 +296,9 @@ export async function moveSelectionToViewAction(
  */
 export function deleteNodesAction(store: StoreApi<CanvasState>, ids: readonly string[]): void {
     const canvas = store.getState();
-    if (canvas.viewId !== null && defaultCanvases.peek(canvas.viewId) === store && ids.length > 0 && ids.every((id) => canvas.nodes[id] !== undefined)) {
-        void perform('node.delete', { viewId: canvas.viewId, nodeIds: [...ids] }, { confirmed: true }).catch(ignoreRefusal);
+    const place = placeOfCanvas(store);
+    if (canvas.viewId !== null && place !== null && ids.length > 0 && ids.every((id) => canvas.nodes[id] !== undefined)) {
+        void perform('node.delete', { viewId: canvas.viewId, nodeIds: [...ids] }, { confirmed: true, place }).catch(ignoreRefusal);
         return;
     }
     canvas.select([...ids]);
@@ -320,34 +336,42 @@ interface CreateNodeOptions extends AgentSession {
 }
 
 /* On the canvas on screen, at `at` or in free space near the middle of what it shows. Resolves the new node's id. */
-export async function createNodeAction(kind: CreatableNodeKind, options: CreateNodeOptions = {}): Promise<string | null> {
-    const viewId = options.viewId ?? activeViewId();
+export async function createNodeAction(
+    kind: CreatableNodeKind,
+    options: CreateNodeOptions = {},
+    place: WorkspaceStores = placeInFront()
+): Promise<string | null> {
+    const viewId = options.viewId ?? place.document.getState().activeViewId;
     if (viewId === null) {
         return null;
     }
-    const created = await perform('node.create', {
-        viewId,
-        kind,
-        title: carriedName(options.title),
-        content: options.content ?? null,
-        url: options.url ?? null,
-        browserOwner: options.browserOwner ?? null,
-        command: options.command ?? null,
-        path: options.path ?? null,
-        provider: options.provider ?? null,
-        account: options.account ?? null,
-        at: options.at ?? null,
-        resume: options.resume ?? null,
-        cwd: options.cwd ?? null,
-        artifact: options.artifact ?? null,
-        artifactVersion: options.artifactVersion ?? null,
-        routine: options.routine ?? null
-    }).catch(ignoreRefusal);
+    const created = await perform(
+        'node.create',
+        {
+            viewId,
+            kind,
+            title: carriedName(options.title),
+            content: options.content ?? null,
+            url: options.url ?? null,
+            browserOwner: options.browserOwner ?? null,
+            command: options.command ?? null,
+            path: options.path ?? null,
+            provider: options.provider ?? null,
+            account: options.account ?? null,
+            at: options.at ?? null,
+            resume: options.resume ?? null,
+            cwd: options.cwd ?? null,
+            artifact: options.artifact ?? null,
+            artifactVersion: options.artifactVersion ?? null,
+            routine: options.routine ?? null
+        },
+        { place }
+    ).catch(ignoreRefusal);
     return created?.nodeId ?? null;
 }
 
-export async function linkNodesAction(viewId: string, from: string, to: string): Promise<void> {
-    await perform('link.create', { viewId, from, to: [to] }).catch(ignoreRefusal);
+export async function linkNodesAction(viewId: string, from: string, to: string, place: WorkspaceStores = placeInFront()): Promise<void> {
+    await perform('link.create', { viewId, from, to: [to] }, { place }).catch(ignoreRefusal);
 }
 
 /* Empty and open for typing, the way a double-click on the canvas starts one. */
@@ -452,8 +476,9 @@ export function placeFilesAction(paths: readonly string[], cellViewId: string, z
 export function selectAllAction(store: StoreApi<CanvasState>): void {
     const canvas = store.getState();
     const ids = [...canvas.order, ...Object.keys(canvas.texts), ...Object.keys(canvas.lines)];
-    if (canvas.viewId !== null && defaultCanvases.peek(canvas.viewId) === store && ids.length > 0) {
-        void perform('canvas.select', { viewId: canvas.viewId, nodeIds: ids }).catch(ignoreRefusal);
+    const place = placeOfCanvas(store);
+    if (canvas.viewId !== null && place !== null && ids.length > 0) {
+        void perform('canvas.select', { viewId: canvas.viewId, nodeIds: ids }, { place }).catch(ignoreRefusal);
         return;
     }
     canvas.select(ids);

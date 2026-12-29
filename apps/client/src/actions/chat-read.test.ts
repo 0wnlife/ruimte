@@ -7,6 +7,7 @@ import { createClientActionRegistry } from '@/actions/client-actions';
 import { currentEndpointId } from '@/state/current-endpoint';
 import { useDocument } from '@/state/document';
 import { endpointKey } from '@/state/keys';
+import { defaultWorkspaceStores } from '@/state/workspace';
 import { chatInfoOf } from '../../testing/chat-info';
 
 const document: ProjectDocument = {
@@ -31,7 +32,7 @@ describe('chat.read', () => {
     test('reads a chat nobody opened in this window through an inspection', async () => {
         useDocument.getState().load(document, { activeViewId: 'research', views: {} });
         const inspected: string[] = [];
-        const registry = createClientActionRegistry(useDocument, {
+        const registry = createClientActionRegistry(defaultWorkspaceStores, {
             inspectChat: async (chatId) => {
                 inspected.push(chatId);
                 return { items: thread };
@@ -56,7 +57,7 @@ describe('chat.read', () => {
     test('reads through an inspection while this window knows only the status of the chat', async () => {
         useDocument.getState().load(document, { activeViewId: 'research', views: {} });
         useChats.getState().status(endpointKey(currentEndpointId(), 'research'), chatInfoOf('research'));
-        const registry = createClientActionRegistry(useDocument, { inspectChat: async () => ({ items: thread }) });
+        const registry = createClientActionRegistry(defaultWorkspaceStores, { inspectChat: async () => ({ items: thread }) });
 
         const result = await registry.execute('chat.read', { chatId: 'research', limit: 1 }, VOICE_ACTION_CALL);
 
@@ -68,7 +69,7 @@ describe('chat.read', () => {
 
     test('an inspection that fails is a refusal, not a crash', async () => {
         useDocument.getState().load(document, { activeViewId: 'research', views: {} });
-        const registry = createClientActionRegistry(useDocument, {
+        const registry = createClientActionRegistry(defaultWorkspaceStores, {
             inspectChat: async () => {
                 throw new ActionRefusal('offline', 'The machine is disconnected.');
             }

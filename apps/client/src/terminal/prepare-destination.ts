@@ -1,12 +1,11 @@
 import { isCanvasView, type ProjectNode, type ProjectView, type SessionInfo } from '@ruimte/contracts';
 import { focusNodeAction, focusViewAction } from '@/action-port/person-actions';
-import { liveCanvas } from '@/state/canvas';
-import { useDocument } from '@/state/document';
 import { endpointById, useEndpoints } from '@/state/endpoints';
 import { endpointKey } from '@/state/keys';
-import { useProject } from '@/state/project';
+import { placeInFront, stillHolds } from '@/state/places';
 import { useSessions } from '@/state/sessions';
-import { nodesOfView, type NodesOfView } from '@/state/view-nodes';
+import { nodesOfViewIn } from '@/state/view-nodes';
+import { type NodesOfView } from '@/state/view-nodes';
 import { useWindow, windowWorkspace } from '@/workspace/window';
 import { focusTerminal } from '../clients/terminal/registry';
 
@@ -33,13 +32,15 @@ export type PrepareDestination = NonNullable<ReturnType<typeof prepareDestinatio
 /* A dialog owns these follows; switching workspace invalidates the whole operation permanently. */
 export function prepareDestination(endpointId: string, machineId: string) {
     const workspace = windowWorkspace();
-    const project = useProject.getState().current;
+    const place = placeInFront();
+    const { document, project: projectStore } = place;
+    const project = projectStore.getState().current;
     if (!workspace || !project || workspace.connection.endpointId !== endpointId || endpointById(endpointId)?.daemonId !== machineId) {
         return null;
     }
     const projectId = project.projectId;
     const { transport, sessions } = workspace.connection;
-    const targets = destinations(useDocument.getState().views, nodesOfView);
+    const targets = destinations(document.getState().views, nodesOfViewIn(place));
     const restarts = useSessions.getState().restarts;
     const releases: Array<() => void> = [];
     const subscriptions: Array<() => void> = [];
@@ -51,9 +52,9 @@ export function prepareDestination(endpointId: string, machineId: string) {
     const sameWorkspace = (): boolean => {
         return (
             windowWorkspace() === workspace &&
-            useProject.getState().current?.projectId === projectId &&
-            !useProject.getState().switching &&
-            useProject.getState().currentEndpointId === endpointId &&
+            stillHolds(place, projectId) &&
+            !projectStore.getState().switching &&
+            projectStore.getState().currentEndpointId === endpointId &&
             endpointById(endpointId)?.daemonId === machineId &&
             transport.status === 'open'
         );
@@ -72,7 +73,7 @@ export function prepareDestination(endpointId: string, machineId: string) {
             dispose();
             return;
         }
-        const now = destinations(useDocument.getState().views, nodesOfView);
+        const now = destinations(document.getState().views, nodesOfViewIn(place));
         for (const [id, target] of targets) {
             const key = endpointKey(endpointId, id);
             if (
@@ -86,9 +87,9 @@ export function prepareDestination(endpointId: string, machineId: string) {
     };
     subscriptions.push(
         useWindow.subscribe(validate),
-        useProject.subscribe(validate),
+        projectStore.subscribe(validate),
         useEndpoints.subscribe(validate),
-        useDocument.subscribe(validate),
+        document.subscribe(validate),
         useSessions.subscribe(validate),
         transport.subscribeStatus(validate)
     );
@@ -135,12 +136,12 @@ export function prepareDestination(endpointId: string, machineId: string) {
             if (!current() || invalid.has(id) || !target) {
                 return;
             }
-            focusViewAction(target.viewId);
+            focusViewAction(target.viewId, place);
             if (target.canvas) {
-                focusNodeAction(target.viewId, id);
-                liveCanvas(target.viewId)?.setBodyFocus(id);
+                focusNodeAction(target.viewId, id, place);
+                place.canvases.peek(target.viewId)?.getState().setBodyFocus(id);
             }
-            useDocument.getState().setBodyFocused(true);
+            document.getState().setBodyFocused(true);
             // Already-mounted editors need an explicit focus; new mounts use TerminalBody's focused effect.
             focusTerminal(endpointId, id);
         }

@@ -212,6 +212,7 @@
         "nameHint": "Iedereen in het project ziet deze naam. Laat leeg voor de eigen naam van de weergave."
     },
     "projectBanner": {
+        "inProject": "{{project}}: {{message}}",
         "goThere": "Ga erheen",
         "back": "Terug",
         "takeTheirs": "Het bestand nemen",

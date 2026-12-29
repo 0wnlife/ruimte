@@ -8,7 +8,6 @@ import {
     type ProjectIconName,
     type ProjectSummary
 } from '@ruimte/contracts';
-import type { StoreApi } from 'zustand';
 import { asksFirst } from '@/actions/developer-actions';
 import { asRefusal, refusing } from '@/actions/refusal';
 import { plural } from '@/actions/words';
@@ -18,13 +17,14 @@ import { closingProject, deleteProject, openFolderOn, openProject, projectSwitch
 import type { SwitchOutcome } from '@/project/project-switch';
 import { closeProjectOn } from '@/project/windows';
 import { currentEndpointId } from '@/state/current-endpoint';
-import type { DocumentState } from '@/state/document';
 import { useEndpoints } from '@/state/endpoints';
 import { endpointKey } from '@/state/keys';
-import { useProject } from '@/state/project';
+import { placeOf } from '@/state/places';
+import { defaultProjectStore } from '@/state/project';
 import { useProjectList } from '@/state/project-list';
+import type { WorkspaceStores } from '@/state/workspace-stores';
 import { closeAuxWindowsOf } from '@/view-windows/main-window';
-import { windowWorkspace } from '@/workspace/window';
+import { connectionOf } from '@/workspace/connections';
 
 export interface ListedProject {
     endpointId: string;
@@ -59,8 +59,9 @@ export interface ProjectMachine {
     moveChat(endpointId: string, payload: ChatMovePayload): Promise<ChatMoveResult>;
 }
 
-export function listedProjects(): ListedProject[] {
-    const current = useProject.getState();
+/* `active` is the project the caller works in, which on a main canvas may be another than the window's own. */
+export function listedProjects(project: WorkspaceStores['project']): ListedProject[] {
+    const current = project.getState();
     const endpoints = useEndpoints.getState().endpoints;
     return useProjectList.getState().projects.map(({ endpointId, summary }) => ({
         endpointId,
@@ -77,18 +78,18 @@ export function listedProjects(): ListedProject[] {
 
 type Elsewhere = (settings: typeof import('@/project/settings'), endpointId: string, projectId: string) => Promise<unknown>;
 
-/* The project on screen writes its own file; any other is changed on its machine without opening it. */
+/* A project on this page writes its own file, the window's own and a guest on the main canvas alike; any other is changed on its machine without opening it. */
 async function changeProject(project: ListedProject, here: (projects: ProjectClient) => Promise<void>, elsewhere: Elsewhere): Promise<void> {
-    const workspace = project.active ? windowWorkspace() : null;
-    if (workspace !== null) {
-        await here(workspace.connection.projects);
+    const place = placeOf(project.projectId, project.endpointId);
+    const connection = place === null ? null : connectionOf(place);
+    if (connection !== null) {
+        await here(connection.projects);
         return;
     }
     await elsewhere(await import('@/project/settings'), project.endpointId, project.projectId);
 }
 
-const LIVE_MACHINE: ProjectMachine = {
-    projects: listedProjects,
+const LIVE_MACHINE: Omit<ProjectMachine, 'projects'> = {
     switching: async () => projectSwitch.busy,
     open: openProject,
     openFolder: openFolderOn,
@@ -153,8 +154,8 @@ function closeConsequences(answer: ClosingAnswer | null): string[] {
  * one and closing it are this window's; the machine keeps a project and its sessions for as long as
  * another client has it open, and only the last one out ends them.
  */
-export function projectActions(document: StoreApi<DocumentState>, overrides: Partial<ProjectMachine> = {}): ActionHandlers<void> {
-    const machine: ProjectMachine = { ...LIVE_MACHINE, ...overrides };
+export function projectActions({ project: projectInUse }: Pick<WorkspaceStores, 'project'>, overrides: Partial<ProjectMachine> = {}): ActionHandlers<void> {
+    const machine: ProjectMachine = { projects: () => listedProjects(projectInUse), ...LIVE_MACHINE, ...overrides };
 
     const listed = (endpointId: string, projectId: string): ListedProject => {
         const project = machine.projects().find((row) => row.endpointId === endpointId && row.projectId === projectId);
@@ -190,8 +191,9 @@ export function projectActions(document: StoreApi<DocumentState>, overrides: Par
             if (project.recent) {
                 throw new ActionRefusal('already-closed', `“${project.name}” is already under Recent.`);
             }
-            // Only the project on screen has a document here to count; every other one is its machine's to answer.
-            const local = project.active && windowWorkspace() !== null ? sessionNodesOf(document.getState().exportViews()).length : null;
+            // Only a project on this page has a document here to count; every other one is its machine's to answer.
+            const place = placeOf(projectId, endpointId);
+            const local = place !== null && connectionOf(place) !== null ? sessionNodesOf(place.document.getState().exportViews()).length : null;
             const answer = await machine.closing(endpointId, project.summary, local);
             if (asksFirst(call)) {
                 return { confirmation: { title: `Close “${project.name}”?`, consequences: closeConsequences(answer) } };
@@ -207,7 +209,7 @@ export function projectActions(document: StoreApi<DocumentState>, overrides: Par
         },
         'project.create': async ({ endpointId, folder, createFolder }) => {
             switched(await machine.openFolder(endpointId, folder, createFolder === true), folder);
-            return { output: { project: useProject.getState().current?.name ?? folder, endpointId: currentEndpointId(), folder } };
+            return { output: { project: defaultProjectStore.getState().current?.name ?? folder, endpointId: currentEndpointId(), folder } };
         },
         'chat.move': async ({ endpointId, chatId, to, ownFiles }) => {
             const result = await refusing(machine.moveChat(endpointId, { chatId, to, ownFiles }));

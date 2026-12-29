@@ -1,5 +1,4 @@
 import { createListeners } from '@/listeners';
-import { frontStores } from '@/state/front';
 
 /*
  * A view of a project stands in one window at a time. The grid asks here before it puts a view in a
@@ -30,12 +29,10 @@ export function provideViewHomes(next: ViewHomes | null): void {
     homes = next ?? ALL_HERE;
 }
 
-/* Whether a view of the project in front is in another window. The windows know only the views of the project this one has open. */
-export function isElsewhere(viewId: string): boolean {
-    return frontStores() === null && homes.elsewhere(viewId);
-}
-
-/* The same about a view of the window's own project, whichever is in front. */
+/*
+ * Whether a view of the window's own project is in another window. The windows know no other project, so whoever may hold
+ * a view of another one asks its document (`DocumentState.isElsewhere`).
+ */
 export function isOwnElsewhere(viewId: string): boolean {
     return homes.elsewhere(viewId);
 }
@@ -44,6 +41,7 @@ export function reachElsewhere(viewId: string): void {
     homes.reach(viewId);
 }
 
+/* Only for a view of the window's own project. */
 export function handDeletionElsewhere(viewId: string): boolean {
-    return frontStores() === null && (homes.handDeletion?.(viewId) ?? false);
+    return homes.handDeletion?.(viewId) ?? false;
 }
