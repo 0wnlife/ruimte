@@ -33,9 +33,11 @@ import { moveInside } from '../disk/move-inside.ts';
 import { isInside } from '../disk/paths.ts';
 import { toPosix } from '../disk/posix-path.ts';
 import { readAll, type FsStat, type ProjectFs } from '../disk/project-fs.ts';
+import { replaceInside } from '../disk/replace-inside.ts';
 import { looksLikeSvg, sniffMime } from '../disk/sniff.ts';
 import { gitExecutorOn, onGit } from '../git/executor.ts';
 import { ignoredPaths } from '../git/ignore.ts';
+import { holdsWorktree } from './inside-checkouts.ts';
 import {
     insideFailure,
     insidePath,
@@ -485,6 +487,9 @@ export async function planDeleteInside(place: InsidePlace, path: string): Promis
     if ((await realRootsOf(place)).includes(real)) {
         throw new InsideFileError('project-root', 'A project folder is removed by closing the project, not from here');
     }
+    if (await guarded(() => holdsWorktree(place.fs, root, real))) {
+        throw new InsideFileError('project-root', `${shownPath(path)} is or holds a worktree, which is removed from the list of worktrees, not from here`);
+    }
 
     return { run: () => guarded(() => moveToInsideTrash(place.fs, root, real)) };
 }
@@ -499,6 +504,9 @@ export async function planRenameInside(place: InsidePlace, path: string, to: str
     }
     if ((await realRootsOf(place)).includes(source.real)) {
         throw new InsideFileError('project-root', 'A project folder is moved outside Ruimte, not from here');
+    }
+    if (await guarded(() => holdsWorktree(place.fs, source.root, source.real))) {
+        throw new InsideFileError('project-root', `${shownPath(path)} is or holds a worktree, which git finds at the place it has`);
     }
     if (source.real !== target.real && isInside(place.fs.path, source.real, target.real)) {
         throw new InsideFileError('into-itself', `${shownPath(path)} cannot be moved into itself`);
@@ -528,10 +536,7 @@ export async function planRenameInside(place: InsidePlace, path: string, to: str
                 const taken = await takenTarget();
 
                 await fs.mkdir(fs.path.dirname(target.real), { recursive: true });
-                if (taken !== null) {
-                    await moveToInsideTrash(fs, target.root, target.real);
-                }
-                await moveInside(fs, source.real, target.real);
+                await (taken === null ? moveInside(fs, source.real, target.real) : replaceInside(fs, target.root, source.real, target.real));
             })
     };
 }

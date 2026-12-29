@@ -426,6 +426,42 @@ describe('a folder that exists only inside an environment', () => {
         expect(await guest.names(`${INSIDE}/docs`)).toEqual([]);
     });
 
+    test('never deletes or moves a whole worktree, nor a folder that holds one', async () => {
+        const trees = dirname(INSIDE);
+        const refused = { ok: false, error: { code: 'project-root' } };
+
+        guest.seed({
+            [`${INSIDE}/.git`]: 'gitdir: /workspaces/app/.git/worktrees/fix',
+            [`${INSIDE}/vendor/lib/.git/HEAD`]: 'a repository of its own',
+            [`${trees}/feature/x/.git`]: 'gitdir: /workspaces/app/.git/worktrees/x',
+            [`${trees}/notes/a.md`]: 'beside the worktrees'
+        });
+        for (const path of [FOLDER, join(dirname(FOLDER), 'feature'), join(dirname(FOLDER), 'feature', 'x')]) {
+            expect(await ask('fs.delete', { path })).toMatchObject(refused);
+            expect(await ask('fs.rename', { path, to: join(dirname(FOLDER), 'moved') })).toMatchObject(refused);
+        }
+        expect(guest.exists(`${INSIDE}/README.md`)).toBe(true);
+        expect(await ask('fs.delete', { path: at('vendor/lib') })).toMatchObject({ ok: true });
+        expect(await ask('fs.delete', { path: join(dirname(FOLDER), 'notes') })).toMatchObject({ ok: true });
+    });
+
+    test('puts a file back that a failed move was to replace', async () => {
+        const renaming = guest.rename.bind(guest);
+
+        guest.rename = async (from, to, options) => {
+            if (from === `${INSIDE}/src/main.ts`) {
+                throw new ProjectFsError('denied', 'not allowed');
+            }
+            await renaming(from, to, options);
+        };
+        expect(await ask('fs.rename', { path: at('src/main.ts'), to: at('README.md'), overwrite: true })).toMatchObject({
+            ok: false,
+            error: { code: 'denied' }
+        });
+        expect(guest.text(`${INSIDE}/README.md`)).toBe('# App\nhello inside\n');
+        expect((await guest.names(INSIDE)).filter(({ name }) => name.startsWith('.ruimte-'))).toEqual([]);
+    });
+
     test('never deletes the folder all worktrees are in', async () => {
         expect(await ask('fs.delete', { path: dirname(FOLDER) })).toMatchObject({ ok: false, error: { code: 'project-root' } });
     });
