@@ -50985,6 +50985,11 @@
         "minLength": 1,
         "maxLength": 256
       },
+      "environment": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 256
+      },
       "kind": {
         "type": "string",
         "minLength": 1,
@@ -50993,6 +50998,7 @@
     },
     "required": [
       "projectId",
+      "environment",
       "kind"
     ]
   },
@@ -51178,6 +51184,11 @@
         "minLength": 1,
         "maxLength": 256
       },
+      "environment": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 256
+      },
       "action": {
         "type": "string",
         "enum": [
@@ -51188,6 +51199,7 @@
     },
     "required": [
       "projectId",
+      "environment",
       "action"
     ]
   },

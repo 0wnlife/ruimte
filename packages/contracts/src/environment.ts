@@ -69,8 +69,9 @@ export const EnvironmentListResultSchema = z.object({
 
 export const EnvironmentBindPayloadSchema = z.object({ projectId: ProjectIdSchema, environment: EnvironmentIdSchema.nullable() });
 export const EnvironmentControlPayloadSchema = z.object({ projectId: ProjectIdSchema, action: z.enum(['start', 'stop', 'restart']) });
-export const EnvironmentManagePayloadSchema = z.object({ projectId: ProjectIdSchema, action: EnvironmentManageActionSchema });
-export const EnvironmentInstallPayloadSchema = z.object({ projectId: ProjectIdSchema, kind: CliKindSchema });
+// `environment` is the one the person was asked about, so an answer given late never reaches another one bound since.
+export const EnvironmentManagePayloadSchema = z.object({ projectId: ProjectIdSchema, environment: EnvironmentIdSchema, action: EnvironmentManageActionSchema });
+export const EnvironmentInstallPayloadSchema = z.object({ projectId: ProjectIdSchema, environment: EnvironmentIdSchema, kind: CliKindSchema });
 
 export const ENVIRONMENT_REQUEST_SCHEMAS = {
     'environment.list': { payload: ProjectPayloadSchema, result: EnvironmentListResultSchema },
@@ -80,9 +81,9 @@ export const ENVIRONMENT_REQUEST_SCHEMAS = {
     // Answers at once with `starting` or `stopping`; how it ends comes as `environment.changed`, since a start may build an image first.
     'environment.control': { payload: EnvironmentControlPayloadSchema, result: EnvironmentStatusSchema },
     // Rebuilds the environment from its configuration, or removes what its start created, only where its provider lists
-    // the action. Answers at once with `starting` or `stopping`, as `environment.control` does; the end comes as `environment.changed`.
+    // the action, and refuses with `environment-changed` once the project is bound to another. Answers at once with `starting` or `stopping`, as `environment.control` does; the end comes as `environment.changed`.
     'environment.manage': { payload: EnvironmentManagePayloadSchema, result: EnvironmentStatusSchema },
-    // Installs an agent CLI inside a ready environment with the CLI's own installer. Answers at once with `install`
+    // Installs an agent CLI inside a ready environment with the CLI's own installer, refusing as `environment.manage` does. Answers at once with `install`
     // set; how it ends comes as `environment.changed`.
     'environment.install': { payload: EnvironmentInstallPayloadSchema, result: EnvironmentStatusSchema }
 } as const;

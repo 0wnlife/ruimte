@@ -34,7 +34,13 @@ export function environmentStatusOf(endpointId: string, projectId: string): Envi
     return useEnvironments.getState().statuses[endpointKey(endpointId, projectId)] ?? null;
 }
 
-export type EnvironmentAction = 'start' | 'stop' | 'restart' | EnvironmentManageAction;
+/* The name a person reads: the title its provider gave, or its id where the machine did not list it. */
+export function environmentTitle(endpointId: string, environment: string): string {
+    return useEnvironments.getState().listed[endpointId]?.find((each) => each.id === environment)?.title ?? environment;
+}
+
+export type EnvironmentControlAction = 'start' | 'stop' | 'restart';
+export type EnvironmentAction = EnvironmentControlAction | EnvironmentManageAction;
 
 /* What the provider of an environment the machine listed can do beyond start and stop; nothing for one it did not list. */
 export function providedActions(endpointId: string, environment: string | null): ReadonlySet<EnvironmentManageAction> {

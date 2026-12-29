@@ -55,15 +55,27 @@ export function environmentArea({ environments, folderOf, holdersOf }: Environme
                 },
                 { owner: true }
             );
-            dispatcher.register('environment.control', controlOf, { owner: true });
+            dispatcher.register('environment.control', ({ projectId, action }) => controlOf(boundOf(projectId), projectId, action), { owner: true });
             // Only the owner, as a control: a rebuild or a removal discards what is inside.
-            dispatcher.register('environment.manage', controlOf, { owner: true });
+            dispatcher.register(
+                'environment.manage',
+                ({ projectId, environment, action }) => {
+                    const bound = boundOf(projectId);
+
+                    assertSame(bound, environment);
+
+                    return controlOf(bound, projectId, action);
+                },
+                { owner: true }
+            );
             // Only the owner: it runs an installer from the network inside, as the user programs run as there.
             dispatcher.register(
                 'environment.install',
-                ({ projectId, kind }) => {
+                ({ projectId, environment, kind }) => {
+                    assertSame(boundOf(projectId), environment);
+
                     try {
-                        return environments.install(targetOf(projectId).projectId, kind);
+                        return environments.install(projectId, kind);
                     } catch (e) {
                         throw e instanceof CodedError ? e : new CodedError('environment-not-ready', errorText(e));
                     }
@@ -74,12 +86,24 @@ export function environmentArea({ environments, folderOf, holdersOf }: Environme
         stop: [{ phase: 'halt', label: 'Ending the relays into environments', run: () => environments.dispose() }]
     };
 
-    function controlOf({ projectId, action }: { projectId: string; action: EnvironmentAction }): EnvironmentStatus {
+    function boundOf(projectId: string): string {
         const environment = environments.bindingOf(targetOf(projectId).projectId);
 
         if (environment === null) {
-            throw new CodedError('environment-not-bound', 'This project runs on the machine, with no environment to start or stop');
+            throw new CodedError('environment-not-bound', 'This project runs on the machine, in no environment');
         }
+
+        return environment;
+    }
+
+    // Another client may have bound the project elsewhere while the person read the question.
+    function assertSame(bound: string, asked: string): void {
+        if (bound !== asked) {
+            throw new CodedError('environment-changed', `This project runs in ${bound} now, no longer in ${asked}`);
+        }
+    }
+
+    function controlOf(environment: string, projectId: string, action: EnvironmentAction): EnvironmentStatus {
         // Answered here, since the request answers before the control runs and could not take a refusal back.
         if (!environments.serves(projectId)) {
             throw new CodedError('environment-not-running', 'The extension of this environment is not running');

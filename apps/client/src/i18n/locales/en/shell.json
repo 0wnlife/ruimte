@@ -1008,7 +1008,7 @@
             "environmentStart": "Environment: Start",
             "environmentStop": "Environment: Stop",
             "environmentRestart": "Environment: Restart",
-            "environmentRebuild": "Environment: Rebuild",
+            "environmentRebuild": "Environment: Rebuild…",
             "environmentRemove": "Environment: Remove…",
             "captureRecord": "Take a screenshot or recording of Ruimte",
             "captureScreenshot": "Take a screenshot of Ruimte",
@@ -1419,7 +1419,7 @@
         "environmentStart": "Start Environment",
         "environmentStop": "Stop Environment",
         "environmentRestart": "Restart Environment",
-        "environmentRebuild": "Rebuild Environment",
+        "environmentRebuild": "Rebuild Environment…",
         "environmentRemove": "Remove Environment…",
         "captureRecord": "Screenshot or Recording…",
         "captureScreenshot": "Take Screenshot…",
@@ -1619,6 +1619,10 @@
             "body_one": "{{extension}} asks to remove it.",
             "body_other": "{{extension}} asks to remove them."
         },
+        "manageEnvironment": {
+            "rebuild": "{{extension}} asks to rebuild it. {{lost}}",
+            "remove": "{{extension}} asks to remove it. {{lost}}"
+        },
         "stopRun": "Stop {{title}}"
     },
     "environment": {
@@ -1637,13 +1641,17 @@
         "controlFailed": {
             "start": "The environment could not start",
             "stop": "The environment could not stop",
-            "restart": "The environment could not restart",
-            "rebuild": "The environment could not be rebuilt",
-            "remove": "The environment could not be removed"
+            "restart": "The environment could not restart"
+        },
+        "rebuild": {
+            "title": "Rebuild {{environment}}?",
+            "description": "The terminals and agents running inside end, and everything inside the environment goes, such as installed tools and files outside the project folder. The environment is then built again from its configuration. The project folder stays.",
+            "confirm": "Rebuild",
+            "failed": "The environment could not be rebuilt."
         },
         "remove": {
             "title": "Remove {{environment}}?",
-            "description": "The container and everything inside it go, such as installed tools and files outside the project folder. The project folder and the environment's configuration stay, so a start creates it again.",
+            "description": "The terminals and agents running inside end, and everything inside the environment goes, such as installed tools and files outside the project folder. The project folder and the environment's configuration stay, so a start creates it again.",
             "confirm": "Remove",
             "failed": "The environment could not be removed."
         },
