@@ -40,8 +40,6 @@ export function wireEnvironments(
         // Asked at every lookup, so a moved project is found where it is now, never by the folder it had when it was bound.
         folderOf: (projectId) => later.projects().store.index.folderOf(projectId),
         projectsHolding: (nodeId) => later.projects().store.index.projectsPlacing(nodeId),
-        // Every project of this machine is a folder on it.
-        hasProjectsInside: () => false,
         spawn: seams.chatSpawn,
         connect: (port) => connect(port, '127.0.0.1'),
         machineEnv: seams.env,

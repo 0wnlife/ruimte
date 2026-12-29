@@ -37,7 +37,6 @@ function bound(mounts: Mount[] = [{ host: project, inside: '/app' }], known: Par
         prepared: (projectId) => (projectId === 'p1' ? ({ paths: new PathMap(projectKey('p1'), mounts) } as unknown as Placement) : undefined),
         failure: () => undefined,
         title: () => 'Docker',
-        projectsInside: () => false,
         ...known
     });
 }
@@ -106,8 +105,7 @@ test('a start of no project runs on the machine, and one whose project is not kn
     const nothingBound = new PlaceResolver(new EnvironmentBindings(undefined), {
         prepared: () => undefined,
         failure: () => undefined,
-        title: () => '',
-        projectsInside: () => false
+        title: () => ''
     });
 
     expect(bound().placeNow({ owner: { kind: 'none' }, cwd: project })).toEqual({ kind: 'machine' });
@@ -115,22 +113,11 @@ test('a start of no project runs on the machine, and one whose project is not kn
     expect(bound().placeNow({ owner: { kind: 'unknown' }, cwd: root }).kind).toBe('blocked');
 });
 
-test('one whose project is not known is blocked too while a project lives inside an environment', () => {
-    const places = new PlaceResolver(new EnvironmentBindings(undefined), {
-        prepared: () => undefined,
-        failure: () => undefined,
-        title: () => '',
-        projectsInside: () => true
-    });
-
-    expect(places.placeNow({ owner: { kind: 'unknown' }, cwd: project }).kind).toBe('blocked');
-});
-
 test('a bindings file that will not read blocks every project, and is never written over', async () => {
     const path = join(root, 'environments.json');
     await writeFile(path, '{ "p1": ');
     const bindings = new EnvironmentBindings(path);
-    const places = new PlaceResolver(bindings, { prepared: () => undefined, failure: () => undefined, title: () => '', projectsInside: () => false });
+    const places = new PlaceResolver(bindings, { prepared: () => undefined, failure: () => undefined, title: () => '' });
 
     for (const owner of [P1, { kind: 'project', projectId: 'p2' }, { kind: 'unknown' }] satisfies StartOwner[]) {
         expect(places.placeNow({ owner, cwd: project })).toMatchObject({ kind: 'blocked', reason: expect.stringContaining(path) });

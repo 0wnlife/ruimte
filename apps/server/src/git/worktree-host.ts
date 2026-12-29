@@ -4,7 +4,7 @@ import type { GitDiffResult, GitRepo, UncopiedFile, Worktree, WorktreeMergePaylo
 import { orUnseen } from '../disk/fs-error.ts';
 import { readInsideOnly } from '../disk/inside-path.ts';
 import { diffCheckout } from './diff.ts';
-import { currentGit, gitInside, gitOnMachine, gitPaths, gitReaches, gitSharesDisk, gitWithin, realOfGit } from './executor.ts';
+import { currentGit, gitOnMachine, gitPaths, gitReaches, gitSharesDisk, gitWithin } from './executor.ts';
 import type { MergeProposalAnswer, MergeProposalAsk, MergeProposals } from './merge-proposals.ts';
 import { GitError, whenGitFails } from './run.ts';
 import { mergeBaseWith } from './status.ts';
@@ -192,12 +192,6 @@ async function everyWorktree(worktrees: Worktrees, folder: string): Promise<Repo
     return found;
 }
 
-async function insideWorktreeRoot(worktrees: Worktrees, folder: string): Promise<string | null> {
-    const main = await nullOutsideRepository(worktrees.mainOf(folder));
-
-    return main === null ? null : await realOfGit(worktrees.checkoutFolder(main));
-}
-
 /*
  * Where a worktree really is, or null in a folder the environment does not show, which is no reason to hide the others.
  * A folder of the machine shown inside is read there and here, and a program inside may have put a link in its place that
@@ -233,11 +227,7 @@ async function isPlainHere(path: string): Promise<boolean> {
  * leads nowhere here, and a person may have made worktrees anywhere there.
  */
 async function madeWorktreePaths(worktrees: Worktrees, folder: string): Promise<string[]> {
-    const [{ listed, made: registered }, root] = await Promise.all([
-        worktrees.listedAndMade(folder),
-        // Inside an environment the worktrees of a repository have a folder of their own there.
-        gitInside() ? insideWorktreeRoot(worktrees, folder) : seenAt(worktrees.root)
-    ]);
+    const [{ listed, made: registered }, root] = await Promise.all([worktrees.listedAndMade(folder), seenAt(worktrees.root)]);
     const made = new Set(await Promise.all(registered.map(seenAt)));
     const kept = await Promise.all(
         listed.map(async (path) => {
