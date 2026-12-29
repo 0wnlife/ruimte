@@ -70,6 +70,7 @@ import type { SessionEvent, SessionSink } from '../wire.ts';
 import { CustomLanguageServers, customProfile, runsFor, UnsavedRemoval } from './custom.ts';
 import { ProjectFileWatcher, type FileChange } from './file-watch.ts';
 import { pinnedItem, tagHierarchy } from './hierarchy.ts';
+import { MatchBurst } from './inside-glob.ts';
 import { InsideServers } from './inside-server-place.ts';
 import { NO_ENVIRONMENTS, type LanguageInside } from './inside.ts';
 import { LanguageInstaller, type CheckoutRevision } from './installer.ts';
@@ -932,10 +933,12 @@ export class LanguageHost {
 
     /* Files outside the project folder that the servers of every project may watch changed, such as a schema snapshot the daemon wrote. */
     async outsideFilesChanged(changes: readonly FileChange[]): Promise<void> {
+        const burst = new MatchBurst();
+
         await Promise.all(
             [...this.projects.values()]
                 .filter((project) => project.place.readsOutside)
-                .flatMap((project) => [...project.servers.values()].map((server) => server.filesChanged(changes)))
+                .flatMap((project) => [...project.servers.values()].map((server) => server.filesChanged(changes, burst)))
         );
     }
 
@@ -1443,10 +1446,10 @@ export class LanguageHost {
         const watcher = new ProjectFileWatcher({
             folder: project.folder,
             ...project.place.files.watching(),
-            wants: (path) => [...project.servers.values()].some((server) => server.watches(path)),
-            onChanges: (changes) => {
+            wants: (path, burst) => [...project.servers.values()].some((server) => server.watches(path, burst)),
+            onChanges: (changes, burst) => {
                 for (const server of project.servers.values()) {
-                    void server.filesChanged(changes);
+                    void server.filesChanged(changes, burst);
                 }
             }
         });

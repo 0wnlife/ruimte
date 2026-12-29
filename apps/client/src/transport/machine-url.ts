@@ -94,16 +94,19 @@ function wireResourceOf(resource: MachineResource): ByteResource {
 /* A file's bytes whole, for something that reads them rather than draws them, over the same way `useMachineUrl` picks. */
 export async function readMachineFile(
     endpointId: string,
-    file: { path: string; mtime: number; size: number; entry?: string },
+    file: { path: string; mtime: number; size: number; entry?: string; editOf?: string },
     maxBytes: number,
     signal?: AbortSignal
 ): Promise<ArrayBuffer> {
-    if (endpointById(endpointId)?.direct === true || file.entry !== undefined) {
+    const { path, entry, editOf } = file;
+
+    // The route of a file takes neither: a read that belongs to an edit of a server is held to its project.
+    if (endpointById(endpointId)?.direct === true || entry !== undefined || editOf !== undefined) {
         const transport = transportFor(endpointId);
         if (!transport) {
             throw new Error(i18next.t('machines:connection.unknownMachine'));
         }
-        const resource: ByteResource = file.entry === undefined ? { kind: 'file', path: file.path } : { kind: 'file', path: file.path, entry: file.entry };
+        const resource: ByteResource = { kind: 'file', path, ...(entry === undefined ? {} : { entry }), ...(editOf === undefined ? {} : { editOf }) };
         return readResourceBuffer((piece) => readPiece(transport, piece), resource, { maxBytes, signal });
     }
     return (await fetchBounded(httpUrlFor(endpointId, { kind: 'file', ...file }), maxBytes, signal)).body;

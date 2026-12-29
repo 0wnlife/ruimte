@@ -4,6 +4,7 @@ import { CodedError } from '@adecore/agents';
 import { FS_LIST_MAX_ENTRIES, type FsEntry, type FsEntryKind, type FsListResult } from '@ruimte/contracts';
 import { isMachineStatePath, NO_MACHINE_HOME, type MachineHomePolicy } from '../disk/machine-home.ts';
 import { ifInside } from '../disk/machine-start.ts';
+import { mtimeOf } from '../disk/mtime.ts';
 import { ignoredPaths } from '../git/machine.ts';
 import { firstInOrder } from './ordered.ts';
 import { classifyEntry, isBuildOutput } from './visibility.ts';
@@ -93,7 +94,7 @@ async function readEntries(dir: string, includeHidden: boolean, inRepository: bo
                 path,
                 kind: entry.kind,
                 size: entry.kind === 'file' ? (stats?.size ?? 0) : null,
-                mtime: Math.round(stats?.mtimeMs ?? 0),
+                mtime: stats ? mtimeOf(stats) : 0,
                 hidden: entry.hidden,
                 ignored: false
             };

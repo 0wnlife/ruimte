@@ -1,6 +1,6 @@
-import { describe, expect, it } from 'bun:test';
+import { describe, expect, it, spyOn } from 'bun:test';
 import { watchesFile, type FileSystemWatcher } from '@adecore/lsp';
-import { InsideGlob, insideTakes, insideWatches } from './inside-glob.ts';
+import { InsideGlob, insideTakes, insideWatches, MatchBudget } from './inside-glob.ts';
 
 /* What the library says of a path and a pattern, which it matches only as part of a watcher. */
 function libraryMatches(path: string, pattern: string): boolean {
@@ -80,12 +80,13 @@ describe('a pattern of a server inside', () => {
         ['groups in groups', `${'{*,'.repeat(200)}b${'}'.repeat(200)}c`],
         ['five wildcards', '*a*a*a*a*b']
     ])('costs no more than its length times that of the path with %s', (_name, pattern) => {
-        const budget = { steps: Number.MAX_SAFE_INTEGER };
+        const budget = new MatchBudget(Number.MAX_SAFE_INTEGER);
+        const take = spyOn(budget, 'take');
         const path = 'a'.repeat(255);
 
         expect(new InsideGlob(pattern).matches(path, budget)).toBe(false);
         // A character of a pattern is at most four steps.
-        expect(Number.MAX_SAFE_INTEGER - budget.steps).toBeLessThan(8 * pattern.length * (path.length + 1));
+        expect(take.mock.calls.length).toBeLessThan(8 * pattern.length * (path.length + 1));
     });
 
     it('counts as asked for once all the patterns together cost too much', () => {

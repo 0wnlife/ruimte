@@ -1,14 +1,15 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
-import { mkdir, mkdtemp, readdir, readFile, rm, stat, symlink, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readdir, readFile, realpath, rm, stat, symlink, utimes, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join, sep } from 'node:path';
 import { FakeWatch } from '@adecore/agents/testing';
 import type { ServerFrame } from '@ruimte/contracts';
 import { ProjectFsError } from '../disk/fs-error.ts';
+import { hostFs } from '../disk/host-fs.ts';
 import { insideOnlyFrom, insideOwnerOf, readInsideOnly } from '../disk/inside-path.ts';
 import { MachineHome } from '../disk/machine-home.ts';
 import { projectKey } from '../disk/place-key.ts';
-import type { SpawnResult } from '../disk/project-fs.ts';
+import type { ProjectFs, SpawnResult } from '../disk/project-fs.ts';
 import { Dispatcher } from '../dispatcher.ts';
 import type { Mount } from '../environments/boot.ts';
 import { MountedFs } from '../environments/mounted-fs.ts';
@@ -84,6 +85,9 @@ function makeGuest(ripgrep: boolean, roots?: readonly string[]): FakeProjectFs {
     return made;
 }
 
+/* The file system inside when it is the real one of this machine, which tells real times. */
+let disk: ProjectFs | null = null;
+
 /* What the environment shows of the machine, when it is not the folder of the project alone. */
 let mounts: { host: string; inside: string }[] | null = null;
 
@@ -92,7 +96,7 @@ function setUpMount(shown: { host: string; inside: string }[]): void {
 }
 
 function mounted(projectId: string): MountedFs {
-    return new MountedFs(projectId === 'app' ? guest : twin, {
+    return new MountedFs(disk ?? (projectId === 'app' ? guest : twin), {
         life: 1,
         paths: new PathMap(
             projectKey(projectId),
@@ -126,6 +130,7 @@ function setUp(
     events = [];
     refusal = null;
     mounts = null;
+    disk = null;
 
     const machineHome = new MachineHome(join(sharedFolder ?? machineFolder, 'home'));
 
@@ -1085,11 +1090,12 @@ describe('a folder that exists only inside an environment', () => {
         test('never reaches another project through a link, also one that comes between the start of an upload and its end', async () => {
             const path = here('led/a.ts');
             const expectedMtime = await mtimeOf(path);
-            const edit = { projectId: 'app', edits: false };
+            const edit = { projectId: 'app', edits: false, editOf: 'app' };
             const refused = [
                 await ask('fs.read', { path, editOf: 'app' }),
                 await ask('fs.write', { path, text: 'mine', expectedMtime, editOf: 'app' }),
                 await save(path, 'mine', { editOf: 'app' }),
+                await ask('bytes.read', { resource: { kind: 'file', path, editOf: 'app' }, offset: 0, length: 4 }),
                 await ask('fs.create', { path: here('led/new.ts'), kind: 'file', text: 'mine', ...edit }),
                 await ask('fs.create', { path, kind: 'file', text: 'mine', overwrite: true, ...edit }),
                 await ask('fs.rename', { path: here('src/a.ts'), to: here('led/b.ts'), ...edit }),
@@ -1118,8 +1124,14 @@ describe('a folder that exists only inside an environment', () => {
 
             expect(read.result.text).toBe('ours');
             expect(await ask('fs.write', { path, text: 'mine', expectedMtime: read.result.mtime, editOf: 'app' })).toMatchObject({ ok: true });
-            expect(await ask('fs.create', { path: here('src/new.ts'), kind: 'file', text: 'n', projectId: 'app', edits: false })).toMatchObject({ ok: true });
-            expect(await ask('fs.rename', { path: here('src/b.ts'), to: here('src/c.ts'), projectId: 'app', edits: false })).toMatchObject({ ok: true });
+            const edit = { projectId: 'app', edits: false, editOf: 'app' };
+
+            expect(await ask('bytes.read', { resource: { kind: 'file', path, editOf: 'app' }, offset: 0, length: 4 })).toMatchObject({
+                ok: true,
+                result: { data: Buffer.from('mine').toString('base64') }
+            });
+            expect(await ask('fs.create', { path: here('src/new.ts'), kind: 'file', text: 'n', ...edit })).toMatchObject({ ok: true });
+            expect(await ask('fs.rename', { path: here('src/b.ts'), to: here('src/c.ts'), ...edit })).toMatchObject({ ok: true });
             expect([guest.text(`${shown}/src/a.ts`), guest.text(`${shown}/src/new.ts`), guest.text(`${shown}/src/c.ts`)]).toEqual(['mine', 'n', 'b']);
 
             refusal = 'the box is stopped';
@@ -1128,11 +1140,44 @@ describe('a folder that exists only inside an environment', () => {
 
             expect(await ask('fs.write', { path, text: 'again', expectedMtime, editOf: 'app' })).toMatchObject(stopped);
             expect(await save(path, 'again', { editOf: 'app' })).toMatchObject(stopped);
-            expect(await ask('fs.delete', { path, projectId: 'app', edits: false })).toMatchObject(stopped);
+            expect(await ask('fs.delete', { path, ...edit })).toMatchObject(stopped);
+            expect(await ask('fs.rename', { path, to: here('src/moved.ts'), ...edit })).toMatchObject(stopped);
+            // A person's own move that brings no edits, as a console that goes to another connection.
+            expect(await ask('fs.rename', { path, to: here('src/moved.ts'), projectId: 'app', edits: false })).toMatchObject({ ok: true });
+            expect(await ask('fs.rename', { path: here('src/moved.ts'), to: path, projectId: 'app', edits: false })).toMatchObject({ ok: true });
             expect(await ask('fs.write', { path, text: 'typed', expectedMtime })).toMatchObject({ ok: true });
             expect(await save(path, 'typed in pieces', {})).toMatchObject({ ok: true });
             expect(await readFile(path, 'utf8')).toBe('typed in pieces');
         });
+
+        test.skipIf(process.platform === 'win32').each([0.3, 0.7])(
+            'saves a file at the time the other side read it at, also %s ms into a millisecond',
+            async (fraction) => {
+                const folder = await realpath(machineFolder);
+                const path = join(folder, 'timed.ts');
+                const age = async (): Promise<void> => await utimes(path, 1_000, (1_000_000 + fraction) / 1_000);
+                const readAt = async (edit: { editOf?: string }): Promise<number> =>
+                    ((await ask('fs.read', { path, ...edit })) as { result: { mtime: number } }).result.mtime;
+
+                setUp(true, NO_LANGUAGE_SERVERS, [folder]);
+                setUpMount([{ host: folder, inside: folder }]);
+                disk = Object.create(hostFs, { place: { value: { kind: 'environment', id: 'box', life: 1 } } }) as ProjectFs;
+                await writeFile(path, 'read here');
+                await age();
+                expect((await stat(path)).mtimeMs % 1).toBeCloseTo(fraction, 3);
+
+                const here = await readAt({});
+
+                expect(await ask('fs.write', { path, text: 'an edit', expectedMtime: here, editOf: 'app' })).toMatchObject({ ok: true });
+                await age();
+
+                const there = await readAt({ editOf: 'app' });
+
+                expect(there).toBe(here);
+                expect(await ask('fs.write', { path, text: 'typed', expectedMtime: there })).toMatchObject({ ok: true });
+                expect(await readFile(path, 'utf8')).toBe('typed');
+            }
+        );
 
         test('needs the project of the edit to be open in the client', async () => {
             holders = [];
@@ -1142,7 +1187,7 @@ describe('a folder that exists only inside an environment', () => {
 
         test("reaches the project's worktrees on this machine that the environment shows, and no other folder beside them", async () => {
             const tree = here('trees/mine');
-            const edit = { projectId: 'app', edits: false };
+            const edit = { projectId: 'app', edits: false, editOf: 'app' };
 
             guest = makeGuest(true).seed({
                 [`${shown}/trees/mine/a.ts`]: 'a',

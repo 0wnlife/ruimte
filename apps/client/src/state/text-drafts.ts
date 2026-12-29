@@ -1,4 +1,4 @@
-import type { FsReadResult, FsWriteResult } from '@ruimte/contracts';
+import { isPathBelow, type FsReadResult, type FsWriteResult } from '@ruimte/contracts';
 import i18next from 'i18next';
 import { create } from 'zustand';
 import { collapseBlankLines } from '@/state/blank-lines';
@@ -103,6 +103,8 @@ export class TextDrafts {
     private readonly pending = new Map<string, Pending>();
     private readonly preparers = new Map<string, Set<() => void>>();
     private readonly participants = new Map<string, Set<SaveParticipant>>();
+    /* The edits of language servers that run now, with every file they change. */
+    private readonly serverEdits = new Set<{ endpointId: string; projectId: string; paths: readonly string[] }>();
     private readonly writeListeners = new Set<(endpointId: string, path: string, disk: DiskText) => void>();
 
     constructor(linkFor: (endpointId: string) => DraftLink | null = () => null) {
@@ -175,6 +177,12 @@ export class TextDrafts {
         if (draft === undefined || draft.text === text) {
             return;
         }
+        const projectId = this.runningEditOf(key);
+
+        // Before the text, so a save that is out sees that the text after its own holds the edit.
+        if (projectId !== null) {
+            this.mark(key, projectId);
+        }
         this.patch(key, { text });
         this.clearTimer(key);
         this.pendingOf(key).staged = false;
@@ -195,34 +203,45 @@ export class TextDrafts {
     }
 
     /*
-     * Runs an edit of a language server over the editors of these files. A draft whose text it changed holds that edit from
-     * then on. Marked before it runs too, since a save that was already out writes what came in right after it.
+     * Runs an edit of a language server over the editors of these files, under a folder it moves included. Every text that
+     * comes into one of them meanwhile holds that edit, also in an editor that opens while it runs, and no save that lands
+     * before it is done ends that.
      */
     async asEditOf<Result>(endpointId: string, paths: readonly string[], projectId: string, run: () => Promise<Result>): Promise<Result> {
-        const before = paths
-            .map((path) => ({ key: endpointKey(endpointId, path), text: this.draft(endpointId, path)?.text }))
-            .filter(({ text }) => text !== undefined)
-            .map(({ key, text }) => ({ key, text, editOf: this.pendingOf(key).editOf }));
+        const edit = { endpointId, projectId, paths };
 
-        before.forEach(({ key }) => this.mark(key, projectId));
+        this.serverEdits.add(edit);
 
         try {
             return await run();
         } finally {
-            for (const { key, text, editOf } of before) {
-                const draft = useTextDrafts.getState().rows[key];
-                const pending = this.pending.get(key);
+            this.serverEdits.delete(edit);
 
-                if (draft !== undefined && pending !== undefined) {
-                    if (!isUnsavedDraft(draft) && pending.saving === null) {
-                        pending.editOf = null;
-                    } else if (draft.text === text) {
-                        pending.editOf = editOf;
-                    } else {
-                        this.mark(key, projectId);
-                    }
+            for (const [key, pending] of this.pending) {
+                if (pending.saving === null && !isUnsavedDraft(useTextDrafts.getState().rows[key])) {
+                    this.unmark(key);
                 }
             }
+        }
+    }
+
+    /* The project whose server's edit runs over this file now. */
+    private runningEditOf(key: string): string | null {
+        for (const { endpointId, projectId, paths } of this.serverEdits) {
+            if (isOfEndpoint(key, endpointId) && paths.some((path) => path === splitKey(key).id || isPathBelow(path, splitKey(key).id))) {
+                return projectId;
+            }
+        }
+
+        return null;
+    }
+
+    /* Everything the draft holds is on disk, so what comes next is the person's own, unless an edit still runs over it. */
+    private unmark(key: string): void {
+        const pending = this.pending.get(key);
+
+        if (pending !== undefined && this.runningEditOf(key) === null) {
+            pending.editOf = null;
         }
     }
 
@@ -545,7 +564,7 @@ export class TextDrafts {
         const pending = this.pendingOf(key);
         pending.saving = null;
         if (saved && !pending.editedMeanwhile) {
-            pending.editOf = null;
+            this.unmark(key);
         }
         if (pending.staged && problem?.kind === 'error') {
             // A failed save is tried again by itself, which would write the staged text along with it.
@@ -667,7 +686,7 @@ export class TextDrafts {
             return;
         }
         if (pending.saving === null) {
-            pending.editOf = null;
+            this.unmark(key);
         }
         if (pending.kept !== null) {
             dropKeptDraft(key, pending.kept);
