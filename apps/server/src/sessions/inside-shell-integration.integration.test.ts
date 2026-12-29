@@ -4,6 +4,8 @@ import { Socket } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { insideOnlyFrom } from '../disk/inside-path.ts';
+import { projectKey } from '../disk/place-key.ts';
 import { Environments } from '../environments/environments.ts';
 import type { EnvironmentProvider } from '../environments/provider.ts';
 import { BunPtyAdapter } from '../pty/bun-pty.ts';
@@ -26,6 +28,8 @@ const PATH = process.env.PATH ?? '/usr/bin:/bin';
 // A folder of the machine bound to an environment that shows it at another path, as a container mounts `/workspaces/<name>`.
 const hostFolder = join(base, 'machine', 'app');
 const mountedFolder = join(base, 'mounted', 'app');
+// Beside it, where the environment keeps a worktree the machine does not see.
+const worktreeInside = join(base, 'mounted', 'app.worktrees', 'fix');
 
 function provider(id: string, mounts: { host: string; inside: string }[]): EnvironmentProvider {
     return {
@@ -108,6 +112,7 @@ describe.skipIf(process.platform === 'win32' || Bun.which('node') === null)('the
     beforeAll(async () => {
         await mkdir(join(hostFolder, 'sub'), { recursive: true });
         await mkdir(join(mountedFolder, 'sub'), { recursive: true });
+        await mkdir(worktreeInside, { recursive: true });
         await mkdir(insideHome, { recursive: true });
         // A home without startup files would have zsh ask its first-run questions.
         await writeFile(join(insideHome, '.zshrc'), 'PS1="inside> "\n');
@@ -177,10 +182,11 @@ describe.skipIf(process.platform === 'win32' || Bun.which('node') === null)('the
         // The shell really is in the folder inside; only the cwd it reports is mapped.
         manager.write('node-bound', 'printf "[%s]\\n" "$PWD"\r', 'person');
         await waitFor(() => output().includes(`[${join(mountedFolder, 'sub')}]`), 'the shell working in the folder inside');
-        // A folder no mount shows leaves the cwd unknown.
-        manager.write('node-bound', 'cd /\r', 'person');
-        await waitFor(() => output().includes('\x1b]7;unknown\x07'), 'the shell reporting a folder no mount shows as unknown');
-        expect(output()).not.toContain(`\x1b]7;file://localhost${mountedFolder}`);
+        // A folder no mount shows goes by the path that names it as one inside this project's environment.
+        manager.write('node-bound', 'cd ../../app.worktrees/fix\r', 'person');
+        const named = insideOnlyFrom(projectKey('b1'), worktreeInside.split('/').filter(Boolean));
+        await waitFor(() => output().includes(hostMarker(named)), 'the shell reporting a folder that exists only inside');
+        expect(output()).not.toContain('\x1b]7;file://localhost');
     });
 
     test('a shell the integration has no rules for starts without it inside, as on the machine', async () => {
