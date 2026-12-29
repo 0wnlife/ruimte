@@ -1,8 +1,15 @@
-import { MAX_ENVIRONMENT_DETAIL } from '@ruimte/contracts';
+import { MAX_ENVIRONMENT_DETAIL, MAX_ENVIRONMENT_NOTICE } from '@ruimte/contracts';
 
 /* The end of a reason, where a failed build or command says why, within what the wire carries. */
 export function shortDetail(detail: string): string {
     return detail.length <= MAX_ENVIRONMENT_DETAIL ? detail : `...${detail.slice(3 - MAX_ENVIRONMENT_DETAIL)}`;
+}
+
+/* The start of a notice, whose first lines say what it is about; null for one that says nothing. */
+export function shortNotice(notice: string | undefined): string | null {
+    const said = notice?.trim() ?? '';
+
+    return said === '' ? null : said.length <= MAX_ENVIRONMENT_NOTICE ? said : `${said.slice(0, MAX_ENVIRONMENT_NOTICE - 3)}...`;
 }
 
 /* The whole of a stream as text; throws once it passes `limit` bytes, since what a program inside writes is not the machine's to trust. */

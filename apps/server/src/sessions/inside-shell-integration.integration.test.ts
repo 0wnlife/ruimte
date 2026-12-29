@@ -34,6 +34,7 @@ function provider(id: string, mounts: { host: string; inside: string }[]): Envir
         title: 'Box',
         description: '',
         joinsArguments: false,
+        copiesHome: false,
         actions: [],
         network: () => Promise.resolve('host'),
         detect: () => Promise.resolve(false),
@@ -56,6 +57,7 @@ async function boundWith(shell: string): Promise<Environments> {
         folderOf: (projectId) => (projectId === 'b1' ? hostFolder : null),
         projectsHolding: () => [],
         hasProjectsInside: () => false,
+        shared: { sharesAccount: () => true, homeOf: () => Promise.resolve([]) },
         machineEnv: { PATH, HOME: insideHome, SHELL: shell },
         log: () => undefined
     });

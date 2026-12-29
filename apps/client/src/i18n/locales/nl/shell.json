@@ -1662,7 +1662,13 @@
         "install": "Installeren",
         "installing": "Installeren…",
         "installInImage": "Niet geïnstalleerd. Voeg hem toe aan de image.",
-        "installFailed": "{{cli}} kon niet geïnstalleerd worden"
+        "installFailed": "{{cli}} kon niet geïnstalleerd worden",
+        "copies": {
+            "open": "Wat er gekopieerd wordt…",
+            "title": "Gekopieerd naar de omgeving van dit project",
+            "description": "Volgt de lijst van deze computer. Wat je hier wijzigt, geldt alleen voor dit project, vanaf de volgende start.",
+            "accountsOnly": "{{environment}} kopieert alleen de agentaccounts. Werk de extensie bij voor de rest."
+        }
     },
     "capture": {
         "rail": {

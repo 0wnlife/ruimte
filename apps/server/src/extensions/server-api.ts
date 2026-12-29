@@ -28,6 +28,7 @@ export type ServerMessage =
           description: string;
           network: 'isolated' | 'host' | 'ask';
           joinsArguments: boolean;
+          copiesHome: boolean;
           actions: ('rebuild' | 'remove')[];
       }
     | { type: 'subscribe'; name: string }
@@ -232,6 +233,7 @@ export function createServerApi(options: ServerApiOptions): ServerCore {
                 description: environment.description ?? '',
                 network: typeof environment.network === 'function' ? 'ask' : (environment.network ?? 'isolated'),
                 joinsArguments: environment.joinsArguments === true,
+                copiesHome: environment.copiesHome === true,
                 // Only what it defines, so the machine never offers a person an action that would answer `not-found`.
                 actions: [...(environment.rebuild === undefined ? [] : ['rebuild' as const]), ...(environment.remove === undefined ? [] : ['remove' as const])]
             });

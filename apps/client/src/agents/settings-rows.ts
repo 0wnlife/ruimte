@@ -40,6 +40,12 @@ export const AGENT_SETTINGS_ROWS: readonly SettingsSearchRow[] = [
         label: 'settings:agents.keepAwake.lid.label',
         description: 'settings:agents.keepAwake.lid.search',
         available: closedLidOffered
+    },
+    {
+        id: 'agents.copies',
+        label: 'settings:agents.copies.title',
+        description: 'settings:agents.copies.search',
+        available: hasLocalMachine
     }
 ];
 

@@ -20,6 +20,8 @@ export interface Prepared {
     relay: RelayLease | null;
     // The provider's `instance` it was made with.
     instance: number;
+    // What the provider last wanted the person to know while it runs.
+    notice: string | null;
 }
 
 // How often a settings file that changes meanwhile is read again.
@@ -99,6 +101,7 @@ export class EnvironmentPreparer {
         const relay = network === 'isolated' ? await this.openRelay(exec, target, printed.network, onRelayEnd) : null;
         const placement: Placement = {
             ...exec,
+            projectId: target.projectId,
             environment: provider.id,
             tty,
             mounts: shared,
@@ -108,7 +111,7 @@ export class EnvironmentPreparer {
             holdRelay: () => relay?.join() ?? (() => undefined)
         };
 
-        return { placement, relay, instance: provider.instance };
+        return { placement, relay, instance: provider.instance, notice: null };
     }
 
     /* Ends every relay, also those a process inside still holds: the machine they lead to is going away. */

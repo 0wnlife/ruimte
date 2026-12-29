@@ -1,16 +1,20 @@
 import { existsSync } from 'node:fs';
 import { isAbsolute, resolve } from 'node:path';
-import { insideVariables, shareInside, signInEnv, type StartVariables } from './boot.ts';
+import { isWithin } from '@adecore/utils/path';
+import { insideVariables, shareInside, signInEnv, type CliHome, type Mount, type StartVariables } from './boot.ts';
 import type { Placement } from './placement.ts';
 import type { EnvironmentAgents, AgentCli, EnvironmentShare } from './provider.ts';
+import type { SharedSet } from './shared-set.ts';
 
 /* The agent CLIs and their accounts as an environment gets them: the folders it is asked to show, what it lacks and the variables a CLI signs in with. */
 export class AgentsInside {
     private readonly machineEnv: Readonly<Record<string, string | undefined>>;
+    private readonly shared: Pick<SharedSet, 'sharesAccount'>;
     private agents: EnvironmentAgents | null = null;
 
-    constructor(machineEnv: Readonly<Record<string, string | undefined>>) {
+    constructor(machineEnv: Readonly<Record<string, string | undefined>>, shared: Pick<SharedSet, 'sharesAccount'>) {
         this.machineEnv = machineEnv;
+        this.shared = shared;
     }
 
     use(agents: EnvironmentAgents): void {
@@ -21,7 +25,7 @@ export class AgentsInside {
      * The account folders that exist, each at a POSIX path inside the machine chose, never its own path: a Windows path
      * means nothing inside a Linux container. A bind of a folder that is not there fails a container's start.
      */
-    shares(): EnvironmentShare[] {
+    private accountFolders(): EnvironmentShare[] {
         const shares = new Map<string, EnvironmentShare>();
 
         for (const { kind, folder } of this.agents?.accountFolders() ?? []) {
@@ -37,6 +41,18 @@ export class AgentsInside {
         }
 
         return [...shares.values()].sort((left, right) => (left.host < right.host ? -1 : left.host > right.host ? 1 : 0));
+    }
+
+    /* The account folders that are on for a project. */
+    shares(projectId: string): EnvironmentShare[] {
+        return this.accountFolders().filter(({ host }) => this.shared.sharesAccount(projectId, host));
+    }
+
+    /* Whether an environment has any account folder as a copy, also one that was turned off since: that copy is still there. */
+    accountsCopied(mounts: readonly Mount[]): boolean {
+        const folders = this.accountFolders();
+
+        return mounts.some((mount) => mount.as === 'copy' && folders.some(({ host }) => isWithin(mount.host, host)));
     }
 
     clis(): readonly AgentCli[] {
@@ -74,14 +90,24 @@ export class AgentsInside {
 
     /*
      * The variables of a process inside: what the start added or a person chose for it, and what signs in `started`, the CLI
-     * it is; null for a plain shell or a program Ruimte does not know.
+     * it is; null for a plain shell or a program Ruimte does not know. An account that is off keeps those variables here as
+     * well as its folder, also where the start changed them: they are the same sign-in.
      */
     insideEnv(variables: StartVariables, started: AgentCli | null, placement: Placement): Record<string, string> {
         const homes = this.clis().flatMap((cli) => (cli.home === null ? [] : [cli.home]));
+        const base = this.withoutOff(variables.base, homes, placement.projectId);
 
         return {
-            ...signInEnv(variables.base, homes, started?.home ?? null, placement.mounts),
-            ...insideVariables(variables, this.machineEnv, placement.mounts)
+            ...signInEnv(base, homes, started?.home ?? null, placement.mounts),
+            ...insideVariables({ ...variables, base }, this.machineEnv, placement.mounts)
         };
+    }
+
+    /* The variables without those that sign in to an account that is off for the project. */
+    private withoutOff(base: StartVariables['base'], homes: readonly CliHome[], projectId: string): StartVariables['base'] {
+        const off = homes.filter((home) => !this.shared.sharesAccount(projectId, base[home.env] ?? home.folder));
+        const names = new Set(off.flatMap(({ loginEnv }) => loginEnv));
+
+        return Object.fromEntries(Object.entries(base).filter(([name]) => !names.has(name)));
     }
 }

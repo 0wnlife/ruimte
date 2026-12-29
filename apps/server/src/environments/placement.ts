@@ -9,6 +9,8 @@ export interface InsideExec {
 
 /* What a process started inside needs, settled once the environment is ready. */
 export interface Placement extends InsideExec {
+    // The project it was made ready for, whose choices say which accounts sign in there.
+    readonly projectId: string;
     readonly environment: string;
     readonly tty: readonly string[];
     // Every folder both as the provider named it and as its real path, since a lookup compares real paths.

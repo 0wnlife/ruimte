@@ -4,9 +4,11 @@ import { Container, Monitor } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { bindEnvironment, installEnvironmentCli, listEnvironments, machineInstallsClis, type EnvironmentOwner } from '@/environments/actions';
-import { environmentDialog } from '@/environments/dialogs';
+import { useCopiesOffered } from '@/environments/copies';
+import { copiesDialog, environmentDialog } from '@/environments/dialogs';
 import { orderedEnvironments, useEnvironments } from '@/environments/state';
 import { endpointKey } from '@/state/keys';
+import { isThisMachine } from '@/state/local-machine';
 import { isScratchProject, useProject } from '@/state/project';
 
 /* The choice that runs the project on the machine; an environment id is always `<extension>/<id>`, so it never meets one. */
@@ -100,6 +102,7 @@ export function EnvironmentDialog() {
     const projectId = endpointId === null ? null : (current?.projectId ?? null);
     const owner = endpointId === null || projectId === null ? null : { endpointId, projectId };
     const status = useEnvironments((s) => (endpointId === null || projectId === null ? null : (s.statuses[endpointKey(endpointId, projectId)] ?? null)));
+    const copiesOffered = useCopiesOffered() && endpointId !== null && isThisMachine(endpointId);
     const listed = useEnvironmentList(open, endpointId, projectId);
     const bound = status?.environment ?? ON_MACHINE;
     const [picked, setPicked] = useState<{ token: string; value: string } | null>(null);
@@ -153,7 +156,24 @@ export function EnvironmentDialog() {
                         onValueChange={(next) => setPicked({ token, value: next })}
                     />
                 )}
+                {status !== null && status.ready && status.notice !== undefined && value === bound && (
+                    <p role="status" className="mt-3 text-sm break-words whitespace-pre-line text-text-muted">
+                        {status.notice}
+                    </p>
+                )}
                 {owner !== null && status !== null && status.ready && value === bound && <EnvironmentClis owner={owner} status={status} />}
+                {owner !== null && copiesOffered && value !== ON_MACHINE && (
+                    <Button
+                        variant="secondary"
+                        className="mt-4"
+                        onClick={() => {
+                            environmentDialog.set(false);
+                            copiesDialog.set(owner);
+                        }}
+                    >
+                        {t('environment.copies.open')}
+                    </Button>
+                )}
                 {bound !== ON_MACHINE && value === ON_MACHINE && (
                     <p role="status" className="mt-3 text-sm text-text-muted">
                         {t('environment.leaving')}

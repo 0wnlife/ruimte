@@ -60,6 +60,7 @@ const ProtocolMessageSchema = z.discriminatedUnion('type', [
         description: z.string().max(2000),
         network: z.enum(['isolated', 'host', 'ask']),
         joinsArguments: z.boolean(),
+        copiesHome: z.boolean().optional(),
         // Which of `rebuild` and `remove` the definition has.
         actions: z
             .array(z.enum(['rebuild', 'remove']))
@@ -85,7 +86,8 @@ const MountsSchema = z.array(
 
 const EnvironmentStatusSchema = z.object({
     state: EnvironmentStateSchema,
-    detail: z.string().optional()
+    detail: z.string().optional(),
+    notice: z.string().optional()
 });
 
 function protocolMessage(line: string): ProtocolMessage | null {
@@ -215,6 +217,7 @@ interface EnvironmentDefinition {
     // `ask`: the extension decides it per project, through a call of its own.
     network: 'isolated' | 'host' | 'ask';
     joinsArguments: boolean;
+    copiesHome: boolean;
     actions: readonly EnvironmentManageAction[];
 }
 
@@ -664,7 +667,12 @@ export class ExtensionHost implements EnvironmentProviders {
         const call = async (method: string, target: EnvironmentTarget, args: unknown[] = [], timeoutMs = ANSWER_TIMEOUT_MS): Promise<unknown> => {
             const slash = key.indexOf('/');
             const running = await this.runningFor(key.slice(0, slash));
-            const asked = { project: { id: target.projectId }, folder: target.folder, shares: target.shares.map(({ host, inside }) => ({ host, inside })) };
+            const asked = {
+                project: { id: target.projectId },
+                folder: target.folder,
+                shares: target.shares.map(({ host, inside }) => ({ host, inside })),
+                ...(target.home === undefined ? {} : { home: target.home })
+            };
 
             return await this.send(running, { type: 'environment', name: key.slice(slash + 1), method, args: [asked, ...args] }, `${key} ${method}`, timeoutMs);
         };
@@ -963,6 +971,7 @@ export class ExtensionHost implements EnvironmentProviders {
                     description: message.description,
                     network: message.network,
                     joinsArguments: message.joinsArguments,
+                    copiesHome: message.copiesHome === true,
                     actions: [...new Set(message.actions ?? [])]
                 });
                 this.environmentsChanged();

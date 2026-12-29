@@ -296,6 +296,38 @@ describe('ExtensionHost', () => {
         await removal;
     });
 
+    test('an environment that copies the home folder says so and is asked with what to copy', async () => {
+        const hosted = hostWith({ permissions: { 'environments.provide': 'Runs projects in a box' } });
+        const child = await runningChild(hosted, (ready) => {
+            ready.say({ type: 'environment', name: 'box', title: 'Box', description: '', network: 'isolated', joinsArguments: false, copiesHome: true });
+            ready.say({ type: 'environment', name: 'old', title: 'Old', description: '', network: 'isolated', joinsArguments: false });
+        });
+
+        await until(() => hosted.host.environments().length === 2);
+
+        const [box, old] = hosted.host.environments();
+        const home = [{ item: 'ssh', host: '/home/me/.ssh', at: '.ssh', skip: ['agent'] }];
+
+        expect([box!.copiesHome, old!.copiesHome]).toEqual([true, false]);
+
+        const starting = box!.control({ projectId: 'p1', folder: '/work/app', shares: [], home }, 'start');
+
+        await until(() => child.told.some((message) => message.type === 'environment'));
+
+        const asked = child.told.find((message) => message.type === 'environment') as unknown as { id: number; args: unknown[] };
+
+        expect(asked.args).toEqual([{ project: { id: 'p1' }, folder: '/work/app', shares: [], home }]);
+        child.say({ type: 'result', id: asked.id });
+        await starting;
+
+        const answering = box!.status({ projectId: 'p1', folder: '/work/app', shares: [] });
+
+        await until(() => child.told.filter((message) => message.type === 'environment').length === 2);
+        const { id } = child.told.findLast((message) => message.type === 'environment') as unknown as { id: number };
+        child.say({ type: 'result', id, result: { state: 'running', notice: 'Not copied: .ssh' } });
+        expect(await answering).toEqual({ state: 'running', notice: 'Not copied: .ssh' });
+    });
+
     test('a mount says how it is there in a word this machine knows, and any other word says nothing', async () => {
         const hosted = hostWith({ permissions: { 'environments.provide': 'Runs projects in a box' } });
         const child = await runningChild(hosted, (ready) => {

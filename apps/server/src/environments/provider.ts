@@ -10,6 +10,17 @@ export interface EnvironmentShare {
     inside: string;
 }
 
+/* A file or folder of the person's home folder that a start copies to the same place in the home folder inside. */
+export interface EnvironmentHomeCopy {
+    // The item of the list it belongs to, whose size counts as one.
+    item: string;
+    host: string;
+    // Relative to the home folder inside, with `/`.
+    at: string;
+    // What stays out, relative to `host`, with `/`, at any depth: also an item below it that is off.
+    skip: string[];
+}
+
 /* The project an environment is asked about. */
 export interface EnvironmentTarget {
     projectId: string;
@@ -17,6 +28,8 @@ export interface EnvironmentTarget {
     // The config folders of the CLIs' accounts on this machine, which a provider makes available at `inside`, by a copy
     // or a mount, so a CLI there signs in as Ruimte's account does here. Only folders that exist.
     shares: readonly EnvironmentShare[];
+    // Only for a control that starts it, and only for a provider that copies them (`copiesHome`).
+    home?: readonly EnvironmentHomeCopy[];
 }
 
 /* One agent CLI Ruimte drives, as its provider describes it. */
@@ -49,12 +62,15 @@ export interface EnvironmentProvider {
     readonly description: string;
     // The exec prefix hands the rest to a shell as one string (`ssh host`), so the command inside goes quoted into one argument.
     readonly joinsArguments: boolean;
+    // Copies `home` of the target at a start.
+    readonly copiesHome: boolean;
     // What it can do beyond start, stop and restart; `control` is only asked for one of these when it is listed.
     readonly actions: readonly EnvironmentManageAction[];
     // `host`: its loopback is the machine's (a container on the host network), so nothing is relayed.
     network(target: EnvironmentTarget): Promise<'isolated' | 'host'>;
     detect(target: EnvironmentTarget): Promise<boolean>;
-    status(target: EnvironmentTarget): Promise<{ state: EnvironmentState; detail?: string }>;
+    // `detail` is why it is not running; `notice` is for the person while it runs fine, such as what it could not copy.
+    status(target: EnvironmentTarget): Promise<{ state: EnvironmentState; detail?: string; notice?: string }>;
     control(target: EnvironmentTarget, action: EnvironmentAction): Promise<void>;
     exec(target: EnvironmentTarget, options: { tty: boolean }): Promise<string[]>;
     mounts(target: EnvironmentTarget): Promise<Mount[]>;

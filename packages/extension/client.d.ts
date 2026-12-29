@@ -807,6 +807,8 @@ export interface EnvironmentView {
     /** Whether a terminal or agent started now runs inside: running, with Ruimte's way in and hooks in place. */
     ready: boolean;
     detail?: string;
+    /** Only while ready: the `notice` of the environment's own `status`. Absent on another device than the machine itself. */
+    notice?: string;
     /** Only while ready: the agent CLIs inside. */
     clis?: { kind: string; title: string; installed: boolean; installable: boolean }[];
     /** An install of a CLI under way, or one that failed. */

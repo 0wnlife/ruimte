@@ -16,6 +16,9 @@ export const manageEnvironmentDialog = createDialogState<{
     accountsCopied: boolean;
 }>();
 
+/* What the project it is asked for has copied into its environment. */
+export const copiesDialog = createDialogState<EnvironmentOwner>();
+
 const EnvironmentDialog = lazyDialog(
     () => import('@/environments/EnvironmentDialog'),
     'EnvironmentDialog',
@@ -30,7 +33,15 @@ const ManageEnvironmentDialog = lazyDialog(
     (state) => state.request !== null
 );
 
+const CopiesDialog = lazyDialog(
+    () => import('@/environments/CopiesDialog'),
+    'CopiesDialog',
+    copiesDialog.store,
+    (state) => state.request !== null
+);
+
 export const ENVIRONMENT_DIALOGS: readonly DialogContribution[] = [
     { id: 'environment-choose', surface: 'dialog', component: EnvironmentDialog },
-    { id: 'environment-manage', surface: 'dialog', component: ManageEnvironmentDialog }
+    { id: 'environment-manage', surface: 'dialog', component: ManageEnvironmentDialog },
+    { id: 'environment-copies', surface: 'dialog', component: CopiesDialog }
 ];

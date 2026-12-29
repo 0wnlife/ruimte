@@ -404,6 +404,8 @@ export interface TestEnvironmentTarget {
     folder: string;
     /** The account folders the machine asks to share, and where inside; none when absent. */
     shares?: { host: string; inside: string }[];
+    /** What the machine asks an environment with `copiesHome` to copy at a start. */
+    home?: { item: string; host: string; at: string; skip: string[] }[];
 }
 
 export interface TestServer<Api> {
@@ -432,7 +434,7 @@ export interface TestServer<Api> {
      */
     environment(id: string): {
         detect(target: TestEnvironmentTarget): Promise<boolean>;
-        status(target: TestEnvironmentTarget): Promise<{ state: string; detail?: string }>;
+        status(target: TestEnvironmentTarget): Promise<{ state: string; detail?: string; notice?: string }>;
         start(target: TestEnvironmentTarget): Promise<void>;
         stop(target: TestEnvironmentTarget): Promise<void>;
         restart(target: TestEnvironmentTarget): Promise<void>;
