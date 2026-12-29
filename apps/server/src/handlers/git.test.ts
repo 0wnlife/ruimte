@@ -159,7 +159,8 @@ test('git.worktreeSetAdd makes a set for the person, after the folder and the po
                     if (port === 4310) {
                         throw new CodedError('port-taken', 'Port 4310 is in use.');
                     }
-                }
+                },
+                describeAll: (listed: object[]) => listed.map((one) => ({ ...one, port: 4311 }))
             } as never,
             machineHome: {
                 ...HOME_WITHOUT_STATE,
@@ -182,7 +183,7 @@ test('git.worktreeSetAdd makes a set for the person, after the folder and the po
     expect(replies).toMatchObject([
         { ok: false, error: { code: 'machine-state' } },
         { ok: false, error: { code: 'port-taken' } },
-        { ok: true, result: { created: true, set: { path: '/wt/try/app' } } }
+        { ok: true, result: { created: true, set: { path: '/wt/try/app', port: 4311 } } }
     ]);
     expect(added).toEqual([{ folder: '/app', want: { branch: 'try', port: 4311 }, origin: { madeBy: 'client', projectId: 'app' } }]);
 });

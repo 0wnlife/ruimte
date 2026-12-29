@@ -1,6 +1,8 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import { REQUEST_SCHEMAS, type GitRepo, type ProjectCanvasView, type ProjectNode, type RequestType, type WorktreeSet } from '@ruimte/contracts';
 import { act } from 'react';
+import { useFiles } from '@/state/files';
+import { useUi } from '@/state/ui';
 import { windowWorkspace } from '@/workspace/window';
 import { newWorktreeChatDialog, worktreeBindDialog, worktreeSetMergeDialog, worktreeSetRemovalDialog } from '@/worktrees/dialogs';
 import { frameOf, menuItem, openCanvasPage, openContextMenu, savedNodes, type CanvasPage } from '../../testing/canvas-page';
@@ -264,5 +266,19 @@ describe('a group', () => {
         await clickOn(removals[0]!);
 
         expect(worktreeSetRemovalDialog.get()).toEqual({ folder: FOLDER, path: SET_PATH });
+    });
+
+    test('holds a chat in a set, whose menu opens the Git panel on it and no diff of one repository', async () => {
+        sets = [setOn('both')];
+        const chat = { id: 'in-set', kind: 'chat', title: 'in-set', x: 40, y: 80, w: 300, h: 200, cwd: SET_PATH } as ProjectNode;
+        const page = await open([ROOT, API], GROUP, [chat]);
+
+        await openContextMenu(frameOf(page, chat.id));
+        await until(() => menuItem('Worktree') !== null);
+        await openSubmenu('Worktree');
+        await clickOn(menuItem('View worktree'));
+
+        expect(useUi.getState().panel).toMatchObject({ open: true, kind: 'git' });
+        expect(useFiles.getState().tabs).toEqual([]);
     });
 });

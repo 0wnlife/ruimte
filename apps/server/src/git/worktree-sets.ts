@@ -265,12 +265,15 @@ export class WorktreeSets {
         return uncopied;
     }
 
-    /* Every local branch of every member and every set of the folder, so a fresh name is free in all of them. */
+    /*
+     * Every local branch of every member and every set of the folder, so a fresh name is free in all of them. Asked of the
+     * checkout in the project folder, since the main path of a bare repository has no working tree to ask in.
+     */
     private async takenBranches(folder: string, joining: readonly Joining[]): Promise<Set<string>> {
         const taken = new Set<string>();
 
         for (const member of joining) {
-            (await this.worktrees.branches(member.main).catch(() => [])).forEach((name) => taken.add(name));
+            (await this.worktrees.branches(member.repo.path).catch(() => [])).forEach((name) => taken.add(name));
         }
 
         for (const record of (await this.worktrees.sets.read(folder)).values()) {
@@ -296,7 +299,7 @@ export class WorktreeSets {
         const having: string[] = [];
 
         for (const member of joining) {
-            if ((await this.worktrees.branches(member.main)).includes(branch)) {
+            if ((await this.worktrees.branches(member.repo.path)).includes(branch)) {
                 having.push(member.repo.label);
             }
         }

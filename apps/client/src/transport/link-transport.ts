@@ -77,6 +77,8 @@ const UNBOUNDED_REQUESTS: ReadonlySet<RequestType> = new Set<RequestType>([
     'git.worktree-add',
     'git.worktree-merge',
     'git.worktreeSetAdd',
+    // It waits while a set of the same folder is being made.
+    'git.worktreeSetRemove',
     'language.install',
     'language.rollback',
     'language.workspaceProblems',

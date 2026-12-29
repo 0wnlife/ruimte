@@ -273,6 +273,8 @@ function NodeMenuContent({ id, viewId: targetViewId, node, onRename, snooze, cre
     // The groups of a canvas that is not open are known by the worktree they are bound to alone.
     const worktreeSets = groupSets.length > 0 || worktreeSet === null ? groupSets : [worktreeSet];
     const plainWorktrees = withoutSetMembers(nodeWorktree === null ? groupWorktrees : [nodeWorktree], worktreeSets);
+    // A group works in no worktree of its own; its nodes do.
+    const worktree = node.kind === 'group' ? null : (worktreeSet ?? nodeWorktree);
     const severalWorktrees = worktreeSets.length + (plainWorktrees.length > 0 ? 1 : 0) > 1;
     const place = canOpenAsView(node.kind) || workingFolder !== null || filePath !== null;
     // A chat that has not run a turn yet has nothing to put under Conversation.
@@ -381,18 +383,22 @@ function NodeMenuContent({ id, viewId: targetViewId, node, onRename, snooze, cre
                         <Icon icon={GitBranch} size={14} /> {t('menu.worktree')}
                     </ContextMenu.SubmenuTrigger>
                     <ContextMenu.Popup>
-                        {worktreeSet === null && nodeWorktree !== null && (
+                        {worktree !== null && (
                             <ContextMenu.Item
                                 onClick={() => {
                                     // Selecting the node is what points the git panel at the worktree it works in.
                                     canvas().getState().select([id]);
                                     useUi.getState().setPanel({ open: true, kind: 'git' });
-                                    const tab = worktreeDiffTab(nodeWorktree);
-                                    useFiles.getState().open(tab.path, useSettings.getState().filesTabLimit, tab.view);
+
+                                    // The diff tab shows one repository, and the panel every one of a set.
+                                    if (worktreeSet === null && nodeWorktree !== null) {
+                                        const tab = worktreeDiffTab(nodeWorktree);
+                                        useFiles.getState().open(tab.path, useSettings.getState().filesTabLimit, tab.view);
+                                    }
                                 }}
                             >
                                 <Icon icon={GitBranch} size={14} /> {t('menu.viewWorktree')}
-                                <ContextMenu.Hint className="font-mono">{nodeWorktree.branch}</ContextMenu.Hint>
+                                <ContextMenu.Hint className="font-mono">{worktree.branch}</ContextMenu.Hint>
                             </ContextMenu.Item>
                         )}
                         {worktreeSets.map((set) => (

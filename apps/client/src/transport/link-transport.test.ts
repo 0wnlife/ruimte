@@ -602,6 +602,7 @@ describe('LinkTransport', () => {
                 transport.request('editor.generate', { id: 'g1', purpose: 'explain', prompt: 'What does this do?' }),
                 transport.request('git.bundle', {} as never),
                 transport.request('git.fetchBundle', {} as never),
+                transport.request('git.worktreeSetRemove', { folder: '/app', path: '/wt/try/app' }),
                 transport.request('provider.installAgent', { id: 'agent' }),
                 transport.request('provider.update', { provider: 'claude' }),
                 transport.request('usage.refreshLimits', {})
