@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join, sep } from 'node:path';
 import { FakeWatch } from '@adecore/agents/testing';
@@ -70,6 +70,8 @@ let dispatcher: Dispatcher;
 let events: SessionEvent[];
 let holders: string[];
 let machineFolder: string;
+// A folder of the machine shown deeper in the worktree, which then holds the home of the machine; null for none.
+let sharedFolder: string | null;
 
 function makeGuest(ripgrep: boolean): FakeProjectFs {
     const made: FakeProjectFs = new FakeProjectFs({ spawn: tools(() => made, ripgrep) });
@@ -80,7 +82,10 @@ function makeGuest(ripgrep: boolean): FakeProjectFs {
 function mounted(projectId: string): MountedFs {
     return new MountedFs(projectId === 'app' ? guest : twin, {
         life: 1,
-        paths: new PathMap(projectKey(projectId), [{ host: machineFolder, inside: '/workspaces/app' }]),
+        paths: new PathMap(projectKey(projectId), [
+            { host: machineFolder, inside: '/workspaces/app' },
+            ...(sharedFolder === null ? [] : [{ host: sharedFolder, inside: `${INSIDE}/pkg/shared` }])
+        ]),
         title: 'Box'
     });
 }
@@ -99,7 +104,7 @@ function setUp(ripgrep = true, language: FsDeps['language'] = NO_LANGUAGE_SERVER
     events = [];
     refusal = null;
 
-    const machineHome = new MachineHome(join(machineFolder, 'home'));
+    const machineHome = new MachineHome(join(sharedFolder ?? machineFolder, 'home'));
 
     inside = insidePlaces({
         work: {
@@ -149,6 +154,7 @@ function get(path: string, headers: Record<string, string> = {}): Promise<Respon
 
 beforeEach(async () => {
     machineFolder = await mkdtemp(join(tmpdir(), 'ruimte-fs-inside-'));
+    sharedFolder = null;
     setUp();
 });
 
@@ -202,10 +208,69 @@ describe('a folder of the machine that an environment shows', () => {
         expect(await ask('fs.grep', { cwd: link, query: 'the' })).toMatchObject({ ok: true, result: { matches: [{ path: 'notes.md' }] } });
     });
 
+    test('is never copied out when it holds that state: a link to it answers where it is on the machine', async () => {
+        const before = (await readdir(machineFolder)).sort();
+
+        expect(await ask('fs.reveal', { path: at('link'), copyOnly: true })).toMatchObject({ ok: true, result: { copy: machineFolder } });
+        expect(await ask('fs.reveal', { path: join(at('link'), 'notes.md'), copyOnly: true })).toMatchObject({
+            ok: true,
+            result: { copy: join(machineFolder, 'notes.md') }
+        });
+        expect((await readdir(machineFolder)).sort()).toEqual(before);
+    });
+
+    test('stays where it is when a link to it is moved or deleted', async () => {
+        expect(await ask('fs.rename', { path: at('link'), to: at('moved') })).toMatchObject({ ok: true });
+        expect(await ask('fs.delete', { path: at('moved') })).toMatchObject({ ok: true });
+        expect(guest.text('/workspaces/app/home/local.key')).toBe('the secret of the machine\n');
+        expect(guest.text('/workspaces/app/notes.md')).toBe('of the project itself');
+    });
+
     test('goes by its path on the machine, whichever way it is named', async () => {
         expect(await ask('fs.list', { path: inApp('.') })).toMatchObject({ ok: true, result: { path: machineFolder } });
         expect(await ask('fs.read', { path: inApp('notes.md') })).toMatchObject({ ok: true, result: { kind: 'text', text: 'of the project itself' } });
         expect(await ask('fs.watch', { path: inApp('.') })).toMatchObject({ ok: false, error: { code: 'bad-path' } });
+    });
+});
+
+describe('a folder inside that holds a folder of the machine with its state', () => {
+    const KEY = `${INSIDE}/pkg/shared/home/local.key`;
+
+    beforeEach(async () => {
+        sharedFolder = await mkdtemp(join(tmpdir(), 'ruimte-fs-shared-'));
+        setUp();
+        guest.seed({ [KEY]: 'the secret of the machine\n', [`${INSIDE}/pkg/main.ts`]: 'the package' }).link(`${INSIDE}/link`, `${INSIDE}/pkg/shared`);
+    });
+
+    afterEach(async () => {
+        await rm(sharedFolder!, { recursive: true, force: true });
+    });
+
+    test('is listed and searched without that state', async () => {
+        const listed = (await ask('fs.list', { path: at('pkg'), depth: 3 })) as { result: { entries: { name: string }[] } };
+
+        expect(listed.result.entries.map((entry) => entry.name).sort()).toEqual(['main.ts', 'shared']);
+        expect(await ask('fs.search', { cwd: at('pkg'), query: '' })).toMatchObject({ ok: true, result: { files: ['main.ts'] } });
+        expect(await ask('fs.grep', { cwd: at('pkg'), query: 'the' })).toMatchObject({ ok: true, result: { matches: [{ path: 'main.ts' }] } });
+    });
+
+    test('is not copied out, moved or deleted with it', async () => {
+        const before = (await readdir(machineFolder)).sort();
+
+        expect(await ask('fs.reveal', { path: at('pkg'), copyOnly: true })).toMatchObject({ ok: false, error: { code: 'copy-refused' } });
+        expect(await ask('fs.rename', { path: at('pkg'), to: at('moved') })).toMatchObject({ ok: false, error: { code: 'machine-state' } });
+        expect(await ask('fs.delete', { path: at('pkg') })).toMatchObject({ ok: false, error: { code: 'machine-state' } });
+        expect((await readdir(machineFolder)).sort()).toEqual(before);
+        expect(guest.text(KEY)).toBe('the secret of the machine\n');
+    });
+
+    test('is not reached through a link to that folder either', async () => {
+        const refused = { ok: false, error: { code: 'outside-project' } };
+
+        expect(await ask('fs.reveal', { path: at('link'), copyOnly: true })).toMatchObject(refused);
+        expect(await ask('fs.list', { path: at('link') })).toMatchObject(refused);
+        expect(await ask('fs.search', { cwd: at('link'), query: '' })).toMatchObject(refused);
+        expect(await ask('fs.read', { path: join(at('link'), 'home', 'local.key') })).toMatchObject(refused);
     });
 });
 
@@ -562,6 +627,26 @@ describe('a folder that exists only inside an environment', () => {
             expect(await located(join(machineFolder, 'notes.md'))).toMatchObject({ ok: true, result: { matches: [join(machineFolder, 'notes.md')] } });
         } finally {
             await rm(elsewhere, { recursive: true, force: true });
+        }
+    });
+
+    test('takes a relative path that leaves the folder it is written from as one of the environment', async () => {
+        const name = `${basename(machineFolder)}.md`;
+        const beside = `../${name}`;
+
+        await writeFile(join(machineFolder, '..', name), 'of the machine');
+
+        try {
+            expect(await ask('fs.locate', { cwd: machineFolder, folder: machineFolder, path: beside })).toMatchObject({
+                ok: true,
+                result: { matches: [] }
+            });
+            expect(await ask('fs.locate', { cwd: machineFolder, folder: machineFolder, path: '../app.worktrees/fix/src/main.ts' })).toMatchObject({
+                ok: true,
+                result: { matches: [at('src/main.ts')] }
+            });
+        } finally {
+            await rm(join(machineFolder, '..', name), { force: true });
         }
     });
 

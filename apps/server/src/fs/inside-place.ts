@@ -1,11 +1,13 @@
-import { join, posix } from 'node:path';
+import { isAbsolute, join, posix, resolve } from 'node:path';
 import { CodedError } from '@adecore/agents';
+import { isWithin } from '@adecore/utils/path';
 import { PROJECT_DIR, shownPath } from '@ruimte/contracts';
 import { orAbsent, orUnseen, ProjectFsError } from '../disk/fs-error.ts';
 import { readInsideOnly } from '../disk/inside-path.ts';
-import { isMachineStatePath, MachineHomeError, type MachineHome } from '../disk/machine-home.ts';
+import { isMachineStatePath, MachineHomeError, type MachineHome, type MachineHomePolicy } from '../disk/machine-home.ts';
 import { isInside } from '../disk/paths.ts';
-import type { ProjectFs } from '../disk/project-fs.ts';
+import { toPosix } from '../disk/posix-path.ts';
+import type { FsLookup, ProjectFs } from '../disk/project-fs.ts';
 import { realOrSelf as realOnMachine } from '../disk/real-path.ts';
 import type { WorkPlaces } from '../environments/work-places.ts';
 import { errorText } from '../error-text.ts';
@@ -26,7 +28,7 @@ export interface InsidePlace {
     /* The one folder a request keeps to besides, with its links resolved; null for a request that names none. */
     within: string | null;
     /* What the machine keeps for itself, which a folder it shows inside may hold (`landIn`). */
-    home: Pick<MachineHome, 'refuse' | 'policy'>;
+    home: Pick<MachineHome, 'refuse' | 'refuseHolding' | 'policy'>;
 }
 
 type InsideErrorCode = 'outside-project' | 'project-not-found' | 'environment-not-ready' | 'not-held' | 'bad-path' | 'git-state' | 'ruimte-state';
@@ -284,16 +286,53 @@ export async function mayRead(place: InsidePlace, roots: readonly string[], path
     }
 }
 
+/* Whether a folder that exists only inside holds the home of the machine, in a folder of the machine shown deeper in it. */
+function showsHome(fs: ProjectFs, folder: string, { homes }: MachineHomePolicy): boolean {
+    const top = fs.toProgram(folder);
+
+    return homes.some((home) => {
+        try {
+            return isInside(posix, top, fs.toProgram(home));
+        } catch (e) {
+            // Nothing inside shows it.
+            if (e instanceof ProjectFsError) {
+                return false;
+            }
+
+            throw e;
+        }
+    });
+}
+
+/* Refuses a change of everything under a path that takes the home of the machine along. */
+async function refuseHoldingHome({ fs, home }: InsidePlace, real: string): Promise<void> {
+    if (readInsideOnly(real) === null) {
+        await home.refuseHolding(real);
+    } else if (showsHome(fs, real, await home.policy())) {
+        throw new MachineHomeError('machine-state', `${shownPath(real)} holds this machine's own state, so it is not changed from here`);
+    }
+}
+
 /*
  * Which of the names below a judged folder a list or a search tells of: every one, but for the machine's own state in a
  * folder of the machine, which its own lists leave out as well. `real` is the real path of that folder.
  */
 export async function namesOpenBelow(place: InsidePlace, real: string): Promise<(relative: string) => boolean> {
+    const policy = await place.home.policy();
+
     if (readInsideOnly(real) !== null) {
-        return () => true;
+        if (!showsHome(place.fs, real, policy)) {
+            return () => true;
+        }
+
+        return (relative) => {
+            const own = ownSpelling(place.fs, place.fs.path.join(real, relative));
+
+            return own === null || !isMachineStatePath(policy, own);
+        };
     }
 
-    const [policy, top] = await Promise.all([place.home.policy(), realOnMachine(real)]);
+    const top = await realOnMachine(real);
 
     return (relative) => !isMachineStatePath(policy, join(top, relative));
 }
@@ -337,6 +376,9 @@ export async function judgeChange(place: InsidePlace, path: string, verb: string
     const asked = insidePath(place, path);
     const { real, exists } = await realInside(place.fs, asked, keepLink);
     const root = await landIn(place, await realRootsOf(place), real, asked);
+
+    await refuseHoldingHome(place, real);
+
     const segments = place.fs.path.relative(root, real).split(place.fs.path.sep);
     // A root holds worktrees, each with a folder of Ruimte of its own, so that folder is looked for at any depth.
     const state = segments.slice(Math.max(segments.indexOf(PROJECT_DIR), 0));
