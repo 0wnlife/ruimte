@@ -2,16 +2,19 @@ import { describe, expect, test } from 'bun:test';
 import { win32 } from 'node:path';
 import { FakeWatch } from '@adecore/agents/testing';
 import type { LaunchConfigEntry } from '@ruimte/contracts';
+import { ProjectFsError } from '../disk/fs-error.ts';
 import { approvalPlace } from '../sessions/command-approvals.ts';
+import { placeInside } from '../testing/fake-instance.ts';
 import { FakeProjectFs } from '../testing/fake-project-fs.ts';
-import { detectDiskOf, detectLaunches, detectPathsOf, type DetectDisk } from './detect.ts';
-import { probeInside } from './inside-probe.ts';
+import { detectDiskOf, detectLaunches, type DetectDisk } from './detect.ts';
+import { probeFrom } from './probe.ts';
 import { LaunchRunner, type LaunchSessions } from './runner.ts';
 import { LaunchError, LaunchStore } from './store.ts';
 import { choicesIn } from './test-helpers.ts';
 
 const FOLDER = '/workspaces/app';
 const LOCATION = { environment: 'ext/containers', instance: 'box' };
+const BOX = placeInside(LOCATION);
 const PLACE = approvalPlace(FOLDER, LOCATION);
 
 const server: LaunchConfigEntry = {
@@ -76,7 +79,7 @@ function notingSessions(): LaunchSessions & { created: Array<{ sessionId: string
 
 describe('the launches of a project inside an environment', () => {
     test('are read and written through its file system, with the path inside as their folder', async () => {
-        const fs = new FakeProjectFs({ key: 'ext/containers/box' }).seed({ [`${FOLDER}/web/package.json`]: '{}' });
+        const fs = new FakeProjectFs({ place: BOX }).seed({ [`${FOLDER}/web/package.json`]: '{}' });
         const { store } = locatedStore(fs);
 
         const rev = await store.save('p1', 0, [server]);
@@ -89,7 +92,7 @@ describe('the launches of a project inside an environment', () => {
     });
 
     test('are approved under the instance and the path inside, never the bare path', async () => {
-        const fs = new FakeProjectFs({ key: 'ext/containers/box' });
+        const fs = new FakeProjectFs({ place: BOX });
         const { store, approvals } = locatedStore(fs);
 
         await store.save('p1', 0, [server]);
@@ -101,7 +104,7 @@ describe('the launches of a project inside an environment', () => {
     });
 
     test('are approved for its worktrees under the instance too', async () => {
-        const fs = new FakeProjectFs({ key: 'ext/containers/box' });
+        const fs = new FakeProjectFs({ place: BOX });
         const { store, approvals } = locatedStore(fs);
         await store.save('p1', 0, [server]);
 
@@ -115,7 +118,7 @@ describe('the launches of a project inside an environment', () => {
     test('take an interrupted save from its own files, never from the machine', async () => {
         const own = `${FOLDER}/.ruimte/private/launches.json`;
         const after = JSON.stringify({ version: 1, rev: 4, order: [], launches: [], overlays: {} });
-        const fs = new FakeProjectFs({ key: 'ext/containers/box' }).seed({
+        const fs = new FakeProjectFs({ place: BOX }).seed({
             [`${FOLDER}/.ruimte/private/pending-launches.json`]: JSON.stringify({ version: 1, files: [{ path: own, before: null, after }] })
         });
         const { store } = locatedStore(fs);
@@ -126,7 +129,7 @@ describe('the launches of a project inside an environment', () => {
     });
 
     test('refuse a folder outside the project in the flavor of the path inside', async () => {
-        const fs = new FakeProjectFs({ key: 'ext/containers/box' });
+        const fs = new FakeProjectFs({ place: BOX });
         const { store } = locatedStore(fs);
 
         await expect(store.save('p1', 0, [{ ...server, cwd: '../elsewhere' }])).rejects.toMatchObject({ code: 'launches-invalid' });
@@ -134,14 +137,14 @@ describe('the launches of a project inside an environment', () => {
     });
 
     test('are refused with the reason while the instance is not ready', async () => {
-        const fs = new FakeProjectFs({ key: 'ext/containers/box' });
+        const fs = new FakeProjectFs({ place: BOX });
         const { store } = locatedStore(fs, { ready: false });
 
         await expect(store.read('p1')).rejects.toMatchObject({ code: 'environment-not-ready' });
     });
 
     test('autostart once the instance is ready, never before, and are placed by their project', async () => {
-        const fs = new FakeProjectFs({ key: 'ext/containers/box' });
+        const fs = new FakeProjectFs({ place: BOX });
         const state = { ready: true };
         const { store } = locatedStore(fs, state);
         await store.save('p1', 0, [server]);
@@ -167,13 +170,12 @@ describe('the launches of a project inside an environment', () => {
 
         expect(sessions.created.map((created) => created.cwd)).toEqual([`${FOLDER}/web`]);
         expect(checked).toEqual([`p1 ${FOLDER}/web`]);
-        expect(runner.projectOfSession(sessions.created[0]!.sessionId)).toBe('p1');
         runner.close();
         store.closeAll();
     });
 
     test('a project closed while its instance was not ready autostarts nothing once it is', async () => {
-        const fs = new FakeProjectFs({ key: 'ext/containers/box' });
+        const fs = new FakeProjectFs({ place: BOX });
         const state = { ready: true };
         const { store } = locatedStore(fs, state);
         await store.save('p1', 0, [server]);
@@ -192,18 +194,18 @@ describe('the launches of a project inside an environment', () => {
     });
 
     test('are detected from the files inside', async () => {
-        const fs = new FakeProjectFs({ key: 'ext/containers/box' }).seed({
+        const fs = new FakeProjectFs({ place: BOX }).seed({
             [`${FOLDER}/package.json`]: JSON.stringify({ scripts: { dev: 'vite' } }),
             [`${FOLDER}/bun.lock`]: ''
         });
 
-        const suggestions = await detectLaunches(FOLDER, [], { disk: detectDiskOf(fs) });
+        const suggestions = await detectLaunches(FOLDER, [], { disk: detectDiskOf(fs, null) });
 
         expect(suggestions.map((suggestion) => [suggestion.launch.command, suggestion.launch.url])).toEqual([['bun run dev', 'http://localhost:5173']]);
     });
 
     test('are detected in every checkout the folder holds there, found with git inside', async () => {
-        const fs = new FakeProjectFs({ key: 'ext/containers/box', spawn: () => ({ code: 128, stdout: new Uint8Array(), stderr: 'not a repository' }) }).seed({
+        const fs = new FakeProjectFs({ place: BOX, spawn: () => ({ code: 128, stdout: new Uint8Array(), stderr: 'not a repository' }) }).seed({
             [`${FOLDER}/api/.git`]: 'gitdir: /elsewhere',
             [`${FOLDER}/api/package.json`]: JSON.stringify({ scripts: { dev: 'vite' } }),
             [`${FOLDER}/api/bun.lock`]: ''
@@ -213,8 +215,8 @@ describe('the launches of a project inside an environment', () => {
         const suggestions = await store.detect('p1');
 
         expect(suggestions.map((suggestion) => [suggestion.launch.cwd, suggestion.launch.command])).toEqual([['api', 'bun run dev']]);
-        expect(fs.spawned.every(({ options }) => options.cwd.startsWith(FOLDER))).toBe(true);
-        expect(fs.spawned.length).toBeGreaterThan(0);
+        expect(fs.ran.every(({ options }) => options.cwd.startsWith(FOLDER))).toBe(true);
+        expect(fs.ran.length).toBeGreaterThan(0);
     });
 
     test('take paths apart in the flavor of their disk, never the machine', async () => {
@@ -225,7 +227,7 @@ describe('the launches of a project inside an environment', () => {
     <scripts><script value="dev" /></scripts>
   </configuration>
 </component>`;
-        const inside = new FakeProjectFs({ key: 'ext/containers/box' }).seed({
+        const inside = new FakeProjectFs({ place: BOX }).seed({
             [`${FOLDER}/.run/web.run.xml`]: runFile,
             [`${FOLDER}/web/package.json`]: JSON.stringify({ scripts: { dev: 'vite' } })
         });
@@ -235,7 +237,8 @@ describe('the launches of a project inside an environment', () => {
             ['C:\\work\\app\\web\\package.json', JSON.stringify({ scripts: { dev: 'vite' } })]
         ]);
         const windows: DetectDisk = {
-            paths: detectPathsOf(win32),
+            paths: win32,
+            home: 'C:\\Users\\dev',
             text: async (path) => files.get(path) ?? null,
             exists: async (path) => files.has(path) || [...files.keys()].some((file) => file.startsWith(`${path}\\`)),
             entries: async (directory) => {
@@ -248,29 +251,74 @@ describe('the launches of a project inside an environment', () => {
         const seen = (suggestions: Awaited<ReturnType<typeof detectLaunches>>) =>
             suggestions.map((suggestion) => [suggestion.source, suggestion.path, suggestion.launch.cwd ?? '', suggestion.private]);
 
-        expect(seen(await detectLaunches(FOLDER, [], { disk: detectDiskOf(inside) }))).toEqual([['run-xml', '.run/web.run.xml', 'web', false]]);
+        expect(seen(await detectLaunches(FOLDER, [], { disk: detectDiskOf(inside, null) }))).toEqual([['run-xml', '.run/web.run.xml', 'web', false]]);
         expect(seen(await detectLaunches('C:\\work\\app', [], { disk: windows }))).toEqual([['run-xml', '.run/web.run.xml', 'web', false]]);
     });
 });
 
-describe('a service inside', () => {
-    test('is asked for on the loopback inside, through the guest', async () => {
-        const asked: string[] = [];
-        const fs = new FakeProjectFs({
-            key: 'ext/containers/box',
-            spawn: (argv) => {
-                asked.push(`${argv.at(-2)}:${argv.at(-1)}`);
-                return { code: argv.at(-2) === '::1' ? 0 : 1, stdout: new Uint8Array(), stderr: '' };
-            }
-        }).seed({ [`${FOLDER}/README.md`]: '' });
+describe('a run configuration that names the home folder', () => {
+    const runFile = `<component name="ProjectRunConfigurationManager">
+  <configuration default="false" name="Serve" type="PhpBuiltInWebServerConfigurationType" factoryName="PHP Built-in Web Server" document_root="$USER_HOME$/public" port="8000" host="localhost" />
+</component>`;
+    const inside = () => new FakeProjectFs({ place: BOX }).seed({ [`${FOLDER}/.run/serve.run.xml`]: runFile });
 
-        expect(await probeInside(fs, FOLDER, 'localhost', 5173)).toBe(true);
-        expect(asked).toEqual(['127.0.0.1:5173', '::1:5173']);
+    test("means the one inside, never the machine's", async () => {
+        const [suggestion] = await detectLaunches(FOLDER, [], { disk: detectDiskOf(inside(), '/home/dev') });
+
+        expect(suggestion?.launch.command).toContain('/home/dev/public');
+    });
+
+    test('is not imported while that folder is unknown', async () => {
+        const suggestions = await detectLaunches(FOLDER, [], { disk: detectDiskOf(inside(), null) });
+
+        expect(suggestions.filter((suggestion) => suggestion.unsupported === undefined)).toEqual([]);
+        expect(JSON.stringify(suggestions)).toContain('$USER_HOME$');
+    });
+});
+
+test('the launches of a project are read again once its instance is ready, and the clients hear it', async () => {
+    const fs = new FakeProjectFs({ place: BOX });
+    const { store } = locatedStore(fs);
+    await store.save('p1', 0, [server]);
+    const heard: unknown[] = [];
+    store.subscribe('c1', (event) => heard.push(event));
+    const path = `${FOLDER}/.ruimte/private/launches.json`;
+    const file = JSON.parse(fs.text(path)!);
+    fs.seed({ [path]: JSON.stringify({ ...file, rev: 7, launches: [{ ...file.launches[0], name: 'Renamed' }] }) });
+
+    await store.reload('p1');
+
+    expect(heard).toMatchObject([{ event: 'launches.changed', payload: { projectId: 'p1', document: { rev: 7, launches: [{ name: 'Renamed' }] } } }]);
+    store.closeAll();
+});
+
+describe('a service inside', () => {
+    test('is asked for on both loopbacks inside when it may listen on either', async () => {
+        const asked: string[] = [];
+        const answering = (host: string) => ({
+            connect: async (address: string, port: number) => {
+                asked.push(`${address} ${port}`);
+
+                return address === host;
+            }
+        });
+
+        expect(await probeFrom(answering('::1'), 'localhost', 5173)).toBe(true);
+        expect(await probeFrom(answering('127.0.0.1'), '::', 5173)).toBe(true);
+        expect(await probeFrom(answering('app.test'), 'app.test', 80)).toBe(true);
+        expect(asked).toEqual(['127.0.0.1 5173', '::1 5173', '127.0.0.1 5173', '::1 5173', 'app.test 80']);
     });
 
     test('that nothing answers is not running', async () => {
-        const fs = new FakeProjectFs({ key: 'ext/containers/box' }).seed({ [`${FOLDER}/README.md`]: '' });
+        const fs = new FakeProjectFs({ place: BOX });
+        fs.listening.add(5173);
 
-        expect(await probeInside(fs, FOLDER, '127.0.0.1', 5173)).toBe(false);
+        expect(await probeFrom(fs, 'localhost', 5174)).toBe(false);
+    });
+
+    test('of an environment that is gone is not running', async () => {
+        const gone = { connect: () => Promise.reject(new ProjectFsError('ended', 'The container stopped')) };
+
+        expect(await probeFrom(gone, 'localhost', 5173)).toBe(false);
     });
 });

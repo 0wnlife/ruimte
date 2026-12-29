@@ -1,4 +1,5 @@
 import { describe, expect, test } from 'bun:test';
+import type { BackendLaunch } from '@adecore/agents/chat';
 import { hasHooks } from '../agents/hooks.ts';
 import { ProviderRegistry } from './registry.ts';
 import { tableKinds } from './table.ts';
@@ -29,5 +30,31 @@ describe('ProviderRegistry', () => {
             links: ['CLAUDE.md', 'rules', 'skills', 'agents', 'commands', 'output-styles'],
             seed: { file: 'settings.json', keys: ['permissions', 'hooks', 'model', 'statusLine', 'outputStyle'] }
         });
+    });
+
+    test('places a chat by how its agent gets to its folder: only a Claude Code CLI works wherever its process starts', () => {
+        const launch = { cwd: '/work', command: [], env: {} } as unknown as BackendLaunch;
+        const registry = new ProviderRegistry({
+            places: {
+                ofProcess: (given) => ({ ...given, env: { placed: 'process' } }),
+                ofProtocol: (given) => ({ ...given, env: { placed: 'protocol' } }),
+                inDaemon: () => {
+                    throw new Error('asked in the daemon');
+                }
+            }
+        });
+        const placed = Object.fromEntries(tableKinds().map((kind) => [kind, registry.get(kind).launch?.(launch).env.placed]));
+
+        expect(placed).toEqual({
+            claude: 'process',
+            'anthropic-claude-api': 'process',
+            codex: 'protocol',
+            antigravity: 'protocol',
+            copilot: 'protocol',
+            grok: 'protocol',
+            // Asks for itself, as its backend is made and while it runs.
+            nanogpt: undefined
+        });
+        expect(() => registry.get('nanogpt').createBackend(launch, { onEvent: () => undefined })).toThrow('asked in the daemon');
     });
 });

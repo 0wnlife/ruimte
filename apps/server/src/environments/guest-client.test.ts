@@ -1,9 +1,23 @@
 import { expect, test } from 'bun:test';
 import type { ChatSpawnOptions, SpawnChatProcess } from '@adecore/agents/chat';
-import { ProjectFsError } from '../disk/project-fs.ts';
-import { GUEST_MAX_IN_FLIGHT, GUEST_OP_TIMEOUT_MS, GUEST_READY_TIMEOUT_MS, GuestFs, startGuestFs } from './guest-client.ts';
+import { ProjectFsError } from '../disk/fs-error.ts';
+import { projectKey } from '../disk/place-key.ts';
+import type { FsBurst } from '../disk/project-fs.ts';
+import { GuestFs, startGuestFs } from './guest-client.ts';
+import { GUEST_MAX_IN_FLIGHT, GUEST_OP_TIMEOUT_MS, GUEST_READY_TIMEOUT_MS } from './guest-link.ts';
+import { GUEST_CHUNK, GUEST_MAX_UNBOUNDED_RUNS } from './guest-runs.ts';
 
 type ChatProcess = ReturnType<SpawnChatProcess>;
+
+const BOX = { kind: 'environment', id: projectKey('box'), life: 1 } as const;
+const FILE = { kind: 'file', size: 3, mtimeMs: 5, mode: 0o644, identity: '1:2:3' };
+
+async function codeOf(work: Promise<unknown>): Promise<unknown> {
+    return await work.then(
+        () => null,
+        (error: unknown) => (error instanceof ProjectFsError ? error.code : error)
+    );
+}
 
 /* Timers a test runs by hand: `advance` runs what is due, in order. */
 function manualClock() {
@@ -59,7 +73,7 @@ function guestWith(options: { stderr?: string } = {}) {
             kill: () => undefined
         };
     };
-    const guest = new GuestFs({ key: 'env/box', command: ['exec', 'box'], cwd: '/', env: {}, spawn, schedule: clock.schedule });
+    const guest = new GuestFs({ place: BOX, command: ['exec', 'box'], cwd: '/', env: {}, spawn, schedule: clock.schedule });
     const say = (frame: unknown) => toMachine.enqueue(new TextEncoder().encode(`${typeof frame === 'string' ? frame : JSON.stringify(frame)}\n`));
     const settle = () => new Promise((done) => setImmediate(done));
 
@@ -85,9 +99,9 @@ test('answers a call with its reply, skipping lines that are no frames, and choo
     await settle();
     expect(sent).toEqual([{ q: 1, op: 'stat', args: { p: '/work/app/a.ts' } }]);
     say('motd line');
-    say({ a: 1, ok: true, r: { kind: 'file', size: 3, mtimeMs: 5, mode: 0o644 } });
+    say({ a: 1, ok: true, r: FILE });
 
-    expect(await stat).toEqual({ kind: 'file', size: 3, mtimeMs: 5, mode: 0o644 });
+    expect(await stat).toEqual({ ...FILE, kind: 'file' });
     expect(guest.path.sep).toBe('/');
 });
 
@@ -108,27 +122,93 @@ test('carries bytes in base64 both ways', async () => {
     await write;
 });
 
-test('writes a large file in pieces into a temporary file and one rename', async () => {
+test('writes a large file in pieces, which the guest puts in place at the end', async () => {
     const { guest, say, settle, sent } = await readyGuest();
-    const bytes = new Uint8Array(2.5 * 1024 * 1024).fill(7);
-    const write = guest.write('/work/big.bin', bytes, { atomic: true, mode: 0o600 });
+    const bytes = new Uint8Array(2.5 * GUEST_CHUNK).fill(7);
+    const write = guest.write('/work/big.bin', bytes, { atomic: false, mode: 0o600 });
 
     // Each piece waits for the one before it.
-    for (let i = 0; i < 4; i++) {
+    for (let i = 0; i < 5; i++) {
         await settle();
-        say({ a: sent.at(-1)!.q, ok: true, r: null });
+        say({ a: sent.at(-1)!.q, ok: true, r: i === 0 ? '/work/.big.tmp' : null });
     }
     await write;
 
-    expect(sent.map((frame) => frame.op)).toEqual(['write', 'append', 'append', 'rename']);
-    const temp = sent[0]!.args.p as string;
-
-    expect(temp).toMatch(/^\/work\/\.big\.bin\.ruimte-.+\.tmp$/);
-    expect(sent[0]!.args.mode).toBe(0o600);
-    expect(sent[3]!.args).toEqual({ a: temp, b: '/work/big.bin' });
-    const total = sent.slice(0, 3).reduce((sum, frame) => sum + Buffer.from(frame.args.d as string, 'base64').length, 0);
+    expect(sent.map((frame) => frame.op)).toEqual(['stage', 'append', 'append', 'append', 'commit']);
+    expect(sent[0]!.args).toEqual({ p: '/work/big.bin' });
+    expect(sent[4]!.args).toEqual({ t: '/work/.big.tmp', mode: 0o600 });
+    const total = sent.slice(1, 4).reduce((sum, frame) => sum + Buffer.from(frame.args.d as string, 'base64').length, 0);
 
     expect(total).toBe(bytes.length);
+});
+
+test('a large write that fails takes its temporary file back and reports its own failure', async () => {
+    const { guest, say, settle, sent } = await readyGuest();
+    const code = codeOf(guest.write('/work/big.bin', new Uint8Array(2 * GUEST_CHUNK), { atomic: true }));
+
+    await settle();
+    say({ a: 1, ok: true, r: '/work/.big.tmp' });
+    await settle();
+    say({ a: 2, ok: false, e: { code: 'failed', message: 'the disk is full' } });
+    await settle();
+    expect(sent.at(-1)).toMatchObject({ op: 'abandon', args: { t: '/work/.big.tmp' } });
+    say({ a: 3, ok: true, r: null });
+    expect(await code).toBe('failed');
+});
+
+test('an answer that is not what was asked fails the call instead of reaching its caller', async () => {
+    const { guest, say, settle } = await readyGuest();
+    const listed = (path: string, name: string) => ({ entries: [{ ...FILE, path, name }], truncated: false });
+    const cases: Array<[Promise<unknown>, unknown]> = [
+        [guest.stat('/work'), null],
+        [guest.stat('/work'), { ...FILE, size: '3' }],
+        [guest.realpath('/work'), 'work'],
+        [guest.read('/work/a', { length: 2 }), Buffer.from('abc').toString('base64')],
+        [guest.read('/work/a'), 'not base64!'],
+        [guest.list('/work'), []],
+        [guest.list('/work'), listed('/work/../etc/passwd', '../etc/passwd')],
+        [guest.list('/work'), listed('/etc/passwd', 'passwd')],
+        [guest.list('/work'), listed('/work/a', 'b')],
+        [guest.names('/work'), { names: [{ name: 'a/b', kind: 'file' }], more: false }],
+        [guest.names('/work'), { names: [], more: true }]
+    ];
+
+    await settle();
+    const codes = Promise.all(cases.map(([call]) => codeOf(call)));
+
+    cases.forEach(([, answer], i) => say({ a: i + 1, ok: true, r: answer }));
+
+    expect(await codes).toEqual(cases.map(() => 'failed'));
+});
+
+test('reads every page of a folder, and stops at a guest that repeats itself', async () => {
+    const { guest, say, settle, sent } = await readyGuest();
+    const names = guest.names('/work');
+
+    await settle();
+    say({
+        a: 1,
+        ok: true,
+        r: {
+            names: [
+                { name: 'a', kind: 'file' },
+                { name: 'b', kind: 'directory' }
+            ],
+            more: true
+        }
+    });
+    await settle();
+    expect(sent[1]!.args).toEqual({ p: '/work', after: 'b' });
+    say({ a: 2, ok: true, r: { names: [{ name: 'c', kind: 'symlink' }], more: false } });
+    expect((await names).map(({ name }) => name)).toEqual(['a', 'b', 'c']);
+
+    const looped = codeOf(guest.names('/work'));
+
+    await settle();
+    say({ a: 3, ok: true, r: { names: [{ name: 'a', kind: 'file' }], more: true } });
+    await settle();
+    say({ a: 4, ok: true, r: { names: [{ name: 'a', kind: 'file' }], more: true } });
+    expect(await looped).toBe('failed');
 });
 
 test('relays the guest refusal with its code', async () => {
@@ -156,44 +236,103 @@ test('a call the guest does not answer in time fails with timeout, and its late 
     await settle();
 });
 
-test('a spawn waits for its own timeout plus a margin', async () => {
+const output = (run: number, text: string, stream = 'stdout') => ({ o: run, s: stream, d: Buffer.from(text).toString('base64') });
+
+test('a program waits for its own timeout plus a margin, and its output is joined in order', async () => {
     const { guest, say, settle, sent, clock } = await readyGuest();
     const run = guest.spawn(['git', '--version'], { cwd: '/work', timeoutMs: 60_000 });
 
     await settle();
-    expect(sent[0]!.args).toMatchObject({ argv: ['git', '--version'], cwd: '/work', timeoutMs: 60_000 });
-    clock.advance(GUEST_OP_TIMEOUT_MS);
-    say({ a: 1, ok: true, r: { code: 0, stdout: Buffer.from('git version 2').toString('base64'), stderr: '' } });
+    expect(sent[0]!.args).toMatchObject({ argv: ['git', '--version'], cwd: '/work', timeoutMs: 60_000, stdin: 'none' });
+    clock.advance(60_000);
+    say(output(1, 'git '));
+    say(output(1, 'careful', 'stderr'));
+    say(output(1, 'version 2'));
+    say(output(9, 'of no run'));
+    say({ a: 1, ok: true, r: { code: 0, truncated: false } });
 
     const result = await run;
 
     expect(result.code).toBe(0);
     expect(new TextDecoder().decode(result.stdout)).toBe('git version 2');
+    expect(result.stderr).toBe('careful');
 });
 
-test('a run streams its output, waits on no clock and holds no place among the calls in flight', async () => {
+test('a program without a deadline is never given up on, and takes no place from other calls', async () => {
     const { guest, say, settle, sent, clock } = await readyGuest();
-    const chunks: string[] = [];
-    const run = guest.run(['sh', '-lc', 'make report'], { cwd: '/work', onOutput: (chunk) => chunks.push(new TextDecoder().decode(chunk)) });
+    const runs = Array.from({ length: GUEST_MAX_UNBOUNDED_RUNS }, () => guest.spawn(['git', 'push'], { cwd: '/work', timeoutMs: null }));
+    const stat = guest.stat('/work');
 
     await settle();
-    expect(sent[0]).toEqual({ q: 1, op: 'run', args: { argv: ['sh', '-lc', 'make report'], cwd: '/work' } });
-    say({ o: 1, d: Buffer.from('one ').toString('base64') });
-    clock.advance(24 * 60 * 60 * 1000);
-    say({ o: 1, d: Buffer.from('two').toString('base64') });
+    expect(sent).toHaveLength(GUEST_MAX_UNBOUNDED_RUNS + 1);
+    expect(await codeOf(guest.spawn(['git', 'push'], { cwd: '/work', timeoutMs: null }))).toBe('busy');
+    say({ a: GUEST_MAX_UNBOUNDED_RUNS + 1, ok: true, r: FILE });
+    await stat;
+    clock.advance(24 * 60 * 60_000);
+    runs.forEach((_, i) => say({ a: i + 1, ok: true, r: { code: 0, truncated: false } }));
+    expect((await Promise.all(runs)).every(({ code }) => code === 0)).toBe(true);
 
-    // A full set of calls still goes out beside it.
-    const calls = Array.from({ length: GUEST_MAX_IN_FLIGHT }, (_, i) => guest.stat(`/work/${i}`));
+    const next = guest.spawn(['git', 'push'], { cwd: '/work', timeoutMs: null });
 
     await settle();
-    expect(sent).toHaveLength(GUEST_MAX_IN_FLIGHT + 1);
-    say({ a: 1, ok: true, r: { code: 4 } });
-    expect(await run).toBe(4);
-    expect(chunks).toEqual(['one ', 'two']);
-    for (const [i] of calls.entries()) {
-        say({ a: i + 2, ok: true, r: null });
-    }
-    await Promise.all(calls);
+    say({ a: sent.at(-1)!.q, ok: true, r: { code: 0, truncated: false } });
+    expect((await next).code).toBe(0);
+});
+
+test('refuses a timeout no timer can hold instead of ending the program at once', async () => {
+    const { guest, sent } = await readyGuest();
+
+    expect(await codeOf(guest.spawn(['git', 'log'], { cwd: '/work', timeoutMs: 2 ** 31 }))).toBe('failed');
+    expect(await codeOf(guest.spawn([], { cwd: '/work', timeoutMs: null }))).toBe('not-started');
+    expect(sent).toHaveLength(0);
+});
+
+test('a cancel goes past calls that wait, and the run ends with what became of the program', async () => {
+    const { guest, say, settle, sent } = await readyGuest();
+    const controller = new AbortController();
+    const run = guest.spawn(['git', 'push'], { cwd: '/work', timeoutMs: null, signal: controller.signal });
+    const waiting = Array.from({ length: GUEST_MAX_IN_FLIGHT + 1 }, () => codeOf(guest.stat('/work')));
+
+    await settle();
+    controller.abort();
+    expect(sent.at(-1)).toMatchObject({ op: 'kill', args: { run: 1 } });
+    say({ a: sent.at(-1)!.q, ok: true, r: null });
+    say({ a: 1, ok: true, r: { code: 143, truncated: false } });
+    expect((await run).code).toBe(143);
+
+    // One canceled in the queue is never started.
+    const queued = new AbortController();
+    const canceled = codeOf(guest.spawn(['git', 'log'], { cwd: '/work', timeoutMs: 1000, signal: queued.signal }));
+
+    queued.abort();
+    say({ a: 2, ok: true, r: FILE });
+    say({ a: 3, ok: true, r: FILE });
+    expect(await canceled).toBe('canceled');
+    expect(sent.filter(({ op }) => op === 'run')).toHaveLength(1);
+    guest.end();
+    await Promise.all(waiting);
+});
+
+test('feeds a program its input piece by piece', async () => {
+    const { guest, say, settle, sent } = await readyGuest();
+    const run = guest.spawn(['git', 'apply'], { cwd: '/work', timeoutMs: null, stdin: new Uint8Array(1.5 * GUEST_CHUNK) });
+
+    await settle();
+    expect(sent.map(({ op }) => op)).toEqual(['run', 'feed']);
+    say({ a: 2, ok: true, r: null });
+    await settle();
+    say({ a: 3, ok: true, r: null });
+    say({ a: 1, ok: true, r: { code: 0, truncated: false } });
+    await run;
+
+    const pieces = sent
+        .filter(({ op }) => op === 'feed')
+        .map(({ args }) => ({ run: args.run, last: args.last, bytes: Buffer.from(args.d as string, 'base64').length }));
+
+    expect(pieces).toEqual([
+        { run: 1, last: false, bytes: GUEST_CHUNK },
+        { run: 1, last: true, bytes: GUEST_CHUNK / 2 }
+    ]);
 });
 
 test('holds calls past the cap until an answer makes room', async () => {
@@ -202,7 +341,7 @@ test('holds calls past the cap until an answer makes room', async () => {
 
     await settle();
     expect(sent).toHaveLength(GUEST_MAX_IN_FLIGHT);
-    say({ a: 1, ok: true, r: null });
+    say({ a: 1, ok: true, r: FILE });
     await calls[0];
     expect(sent).toHaveLength(GUEST_MAX_IN_FLIGHT + 1);
 });
@@ -216,28 +355,59 @@ test('a call made before the guest answers waits for it', async () => {
     say({ ready: true, platform: 'linux' });
     await settle();
     expect(sent).toHaveLength(1);
-    say({ a: 1, ok: true, r: { kind: 'directory', size: 0, mtimeMs: 0, mode: 0o755 } });
+    say({ a: 1, ok: true, r: { ...FILE, kind: 'directory' } });
     expect((await stat).kind).toBe('directory');
 });
 
-test('tells a watch its coalesced paths, and stops it in the guest when it is disposed', async () => {
+test('tells a watch what changed, and stops it in the guest when it is disposed', async () => {
     const { guest, say, settle, sent } = await readyGuest();
-    const seen: string[][] = [];
-    const unwatch = guest.watch('/work', { recursive: true }, (paths) => seen.push(paths));
+    const seen: FsBurst[] = [];
+    const ends: string[] = [];
+    const unwatch = guest.watch('/work', { recursive: true }, { onChange: (burst) => seen.push(burst), onEnd: (error) => ends.push(error.code) });
+    const changes = [
+        { path: '/work/a.ts', kind: 'changed' as const },
+        { path: '/work/b.ts', kind: 'removed' as const }
+    ];
 
     await settle();
     expect(sent[0]).toEqual({ q: 1, op: 'watch', args: { id: 1, root: '/work', recursive: true } });
-    say({ a: 1, ok: true, r: { polling: false } });
-    say({ w: 1, paths: ['/work/a.ts', '/work/b.ts'] });
+    say({ a: 1, ok: true, r: null });
+    say({ w: 1, changes });
+    say({ w: 1, overflow: true });
+    say({ w: 1, changes: [{ path: '/etc/passwd', kind: 'changed' }] });
     await settle();
-    expect(seen).toEqual([['/work/a.ts', '/work/b.ts']]);
+    expect(seen).toEqual([{ kind: 'paths', changes }, { kind: 'overflow' }, { kind: 'overflow' }]);
 
     unwatch();
+    unwatch();
     await settle();
-    expect(sent[1]).toEqual({ q: 2, op: 'unwatch', args: { id: 1 } });
-    say({ w: 1, paths: ['/work/c.ts'] });
+    expect(sent.slice(1)).toEqual([{ q: 2, op: 'unwatch', args: { id: 1 } }]);
+    say({ w: 1, changes });
+    guest.end();
     await settle();
-    expect(seen).toHaveLength(1);
+    expect(seen).toHaveLength(3);
+    expect(ends).toEqual([]);
+});
+
+test('a watch that is refused, breaks or loses its guest ends once for its owner', async () => {
+    const { guest, say, settle } = await readyGuest();
+    const ends: string[] = [];
+    const watch = (root: string) => guest.watch(root, { recursive: true }, { onChange: () => undefined, onEnd: (error) => ends.push(`${root} ${error.code}`) });
+
+    watch('/gone');
+    watch('/breaks');
+    watch('/kept');
+    watch('/starting');
+    await settle();
+    say({ a: 1, ok: false, e: { code: 'not-found', message: '/gone is not there' } });
+    say({ a: 2, ok: true, r: null });
+    say({ a: 3, ok: true, r: null });
+    say({ w: 2, end: { code: 'failed', message: 'no more watches' } });
+    await settle();
+    expect(ends).toEqual(['/gone not-found', '/breaks failed']);
+    guest.end();
+    await settle();
+    expect(ends.slice(2)).toEqual(['/kept ended', '/starting ended']);
 });
 
 test('once the guest ends, every pending and later call fails with its reason, and it is not started again', async () => {
@@ -297,7 +467,7 @@ test('starts the guest through the exec prefix, quoted into one argument for a j
             kill: () => undefined
         };
     };
-    const guest = await startGuestFs({ key: 'env/box', prefix: ['ssh', 'host'], joinsArguments: true, roots: ['/work/app'], spawn, env: {}, cwd: '/' });
+    const guest = await startGuestFs({ place: BOX, prefix: ['ssh', 'host'], joinsArguments: true, roots: ['/work/app'], spawn, env: {}, cwd: '/' });
 
     expect(command.slice(0, 2)).toEqual(['ssh', 'host']);
     expect(command).toHaveLength(3);

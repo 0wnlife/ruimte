@@ -1,4 +1,5 @@
 import { DeviceUnavailableSchema, type DeviceInfo, type DevicePlatform, type DeviceUnavailable } from '@ruimte/contracts';
+import type { PlaceKey } from '../disk/place-key.ts';
 import { realTimers, type Timers } from '../timers.ts';
 import { DeviceError, deviceErrorOf } from './device-error.ts';
 import { backendsInside, insideTag, type ScrcpyServerBytes } from './inside-backend.ts';
@@ -80,7 +81,7 @@ export class InsideDevices implements InsideBackends {
     private readonly scrcpyServer: ScrcpyServerBytes;
     private readonly timers: Timers;
     private readonly now: () => number;
-    private readonly found = new Map<string, Found>();
+    private readonly found = new Map<PlaceKey, Found>();
     private readonly goneListeners = new Set<(backendIds: ReadonlySet<string>) => void>();
 
     constructor(options: InsideDevicesOptions) {
@@ -106,7 +107,7 @@ export class InsideDevices implements InsideBackends {
         };
     }
 
-    async at(key: string): Promise<readonly DeviceBackend[]> {
+    async at(key: PlaceKey): Promise<readonly DeviceBackend[]> {
         const place = this.places().find((candidate) => candidate.key === key);
         if (place === undefined) {
             this.forget(key);
@@ -135,7 +136,7 @@ export class InsideDevices implements InsideBackends {
     }
 
     /* The instance's readiness changed: what was made for it ends, and its tooling is looked for again at the next use. */
-    forget(key: string): void {
+    forget(key: PlaceKey): void {
         const found = this.found.get(key);
         if (found === undefined) {
             return;

@@ -1,5 +1,7 @@
 import { describe, expect, test } from 'bun:test';
+import { instanceKey } from '../disk/place-key.ts';
 import { insideWorktreeRoot } from '../environments/location.ts';
+import { placeInside } from '../testing/fake-instance.ts';
 import { FakeProjectFs } from '../testing/fake-project-fs.ts';
 import { insidePlaces } from './inside-place.ts';
 
@@ -12,7 +14,7 @@ function placesIn(fs: FakeProjectFs, folder: string, worktreeRootOf = (_place: s
 describe('the place of a project inside', () => {
     test('reaches its path and its worktree root', async () => {
         const fs = new FakeProjectFs({
-            key: 'ext/containers/box',
+            place: placeInside({ environment: 'ext/containers', instance: 'box' }),
             spawn: () => ({ code: 0, stdout: new TextEncoder().encode('/workspaces/app\n'), stderr: '' })
         }).seed({ '/workspaces/app/a.ts': '' });
 
@@ -21,7 +23,7 @@ describe('the place of a project inside', () => {
 
     test('reaches the worktree root of its repository too for a project in a subfolder of one, never the repository', async () => {
         const fs = new FakeProjectFs({
-            key: 'ext/containers/box',
+            place: placeInside({ environment: 'ext/containers', instance: 'box' }),
             spawn: () => ({ code: 0, stdout: new TextEncoder().encode('/workspaces/repo\n'), stderr: '' })
         }).seed({ '/workspaces/repo/web/a.ts': '' });
 
@@ -33,9 +35,9 @@ describe('the place of a project inside', () => {
     });
 
     test('reaches the worktree root the instance decided, under the home inside, and not the one beside', async () => {
-        const fs = new FakeProjectFs({ key: 'ext/containers/box' }).seed({ '/workspaces/app/a.ts': '' });
+        const fs = new FakeProjectFs({ place: placeInside({ environment: 'ext/containers', instance: 'box' }) }).seed({ '/workspaces/app/a.ts': '' });
         const decided = (place: string, path: string) =>
-            place === 'ext/containers/box' ? `/home/node/worktree/${path.split('/').pop()}` : insideWorktreeRoot(path);
+            place === instanceKey('ext/containers', 'box') ? `/home/node/worktree/${path.split('/').pop()}` : insideWorktreeRoot(path);
 
         expect((await placesIn(fs, '/workspaces/app', decided).placeOf('p1'))?.roots).toEqual(['/workspaces/app', '/home/node/worktree/app']);
     });

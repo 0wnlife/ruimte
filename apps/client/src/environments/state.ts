@@ -34,7 +34,13 @@ export function environmentStatusOf(endpointId: string, projectId: string): Envi
     return useEnvironments.getState().statuses[endpointKey(endpointId, projectId)] ?? null;
 }
 
-export type EnvironmentAction = 'start' | 'stop' | 'restart' | EnvironmentManageAction;
+/* The name a person reads: the title its provider gave, or its id where the machine did not list it. */
+export function environmentTitle(endpointId: string, environment: string): string {
+    return useEnvironments.getState().listed[endpointId]?.find((each) => each.id === environment)?.title ?? environment;
+}
+
+export type EnvironmentControlAction = 'start' | 'stop' | 'restart';
+export type EnvironmentAction = EnvironmentControlAction | EnvironmentManageAction;
 
 /* What the provider of an environment the machine listed can do beyond start and stop; nothing for one it did not list. */
 export function providedActions(endpointId: string, environment: string | null): ReadonlySet<EnvironmentManageAction> {
@@ -44,11 +50,14 @@ export function providedActions(endpointId: string, environment: string | null):
 
 /*
  * What a person may ask of the environment now. Nothing while the project runs on the machine, and nothing
- * while it starts or stops, apart from stopping a start, since a second ask would race the first. An unknown state
- * offers every way out. A rebuild or removal only where its provider has one (`provided`).
+ * while it stops or a start of Ruimte's own runs, since the machine takes one ask at a time. An unknown state offers every
+ * way out. A rebuild or removal only where its provider has one (`provided`).
  */
 export function offeredActions(status: EnvironmentStatus | null, provided: ReadonlySet<EnvironmentManageAction> = new Set()): ReadonlySet<EnvironmentAction> {
     if (status === null || status.environment === null) {
+        return new Set();
+    }
+    if (status.busy === true) {
         return new Set();
     }
     const settled = (actions: EnvironmentAction[]): ReadonlySet<EnvironmentAction> => new Set([...actions, ...provided]);

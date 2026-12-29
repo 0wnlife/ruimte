@@ -1,3 +1,5 @@
+import type { LanguageServerId } from '@ruimte/contracts';
+import type { PlaceKey } from '../disk/place-key.ts';
 import type { ProjectFs } from '../disk/project-fs.ts';
 import type { InsidePhpPaths } from './inside-stubs.ts';
 import { KIND_PROFILES, type CatalogKind, type ComponentProfile, type KindProfile, type LaunchContext, type ProjectSqlSettings } from './profiles.ts';
@@ -61,13 +63,11 @@ const INSIDE_PROGRAMS: Record<CatalogKind, InsideProgram | null> = {
     zig: { program: 'zls', args: [], hint: 'Install the zls that matches its Zig version' }
 };
 
-export function insideProgramOf(kind: CatalogKind): string | null {
-    return INSIDE_PROGRAMS[kind]?.program ?? null;
-}
-
-/* What a program found inside must print for `--version` to count as the server a kind runs; null for any it names alone. */
-export function insideIdentityOf(program: string): RegExp | null {
-    return Object.values(INSIDE_PROGRAMS).find((entry) => entry?.program === program)?.identity ?? null;
+/* A server a look inside asks for: its executable, and what that must print for `--version` when another program carries the name too. */
+export interface WantedProgram {
+    server: LanguageServerId;
+    program: string;
+    identity?: RegExp;
 }
 
 /*
@@ -91,9 +91,21 @@ export function insideSql(settings: ProjectSqlSettings): ProjectSqlSettings {
     return { sql: strip(settings.sql), unbound: settings.unbound };
 }
 
-/* Every executable a kind may run inside, which one look inside finds at once. */
-export function insidePrograms(): string[] {
-    return Object.values(INSIDE_PROGRAMS).flatMap((entry) => (entry === null ? [] : [entry.program]));
+/* What every kind that runs inside wants there, which one look finds at once. */
+export function catalogPrograms(): WantedProgram[] {
+    return (Object.keys(INSIDE_PROGRAMS) as CatalogKind[]).flatMap((server) => {
+        const entry = INSIDE_PROGRAMS[server];
+
+        return entry === null ? [] : [{ server, program: entry.program, ...(entry.identity === undefined ? {} : { identity: entry.identity }) }];
+    });
+}
+
+/* A look finds a server a person installed meanwhile, and starts it when a document waits for it. */
+const LOOKS_AGAIN = 'Ruimte looks for it again each time the language servers of the project are shown';
+
+/* What the status of a server of a person's own says while the environment lacks its command. */
+export function missingOwnInside(command: string, title: string): string {
+    return `${command} is not on the PATH of a login shell in ${title}. Install it there. ${LOOKS_AGAIN}`;
 }
 
 /* What the status of a kind says while the environment lacks its server. */
@@ -102,7 +114,7 @@ export function missingInside(kind: CatalogKind, title: string): string {
 
     return entry === null
         ? `This server runs only on the machine, not inside ${title}: it pairs with the TypeScript SDK of the install there. TypeScript serves its scripts inside`
-        : `${entry.program} is not installed in ${title}. ${entry.hint}, then restart it here`;
+        : `${entry.program} is not installed in ${title}. ${entry.hint}. ${LOOKS_AGAIN}`;
 }
 
 /*
@@ -155,20 +167,41 @@ function insideContext(context: LaunchContext): LaunchContext {
 export interface InsideExec {
     /* The environment's title, for what a person reads. */
     title: string;
-    /* Which of the executables the login PATH inside finds now. */
-    find(programs: readonly string[]): Promise<Set<string>>;
+    /* Which of the servers the login PATH inside has now. */
+    find(wanted: readonly WantedProgram[]): Promise<Set<LanguageServerId>>;
     /* Starts a process inside with its cwd the folder inside, speaking over the stdio of one exec. */
     spawn(spec: LanguageProcessSpec): LanguageChild;
 }
 
+/* The instance a project lives in, by its key and the title a person reads. */
+export interface InsideHome {
+    key: PlaceKey;
+    title: string;
+}
+
 /* What the language host needs of the environments: which projects live inside, their files and how to run there. */
 export interface LanguageInside {
-    /* The instance a project lives in, by its key and title; null for a project on the machine. */
-    locationOf(projectId: string): { key: string; title: string } | null;
+    /* The instance a project lives in; null for a project on the machine. */
+    locationOf(projectId: string): InsideHome | null;
     /* The project's file system there, which throws the reason while the instance is not ready. */
     fsOf(projectId: string): ProjectFs;
     /* The main checkout and the worktrees of agents of the repository a folder inside is in, through git there. */
     agentWorktrees(projectId: string, folder: string): Promise<{ main: string; paths: string[] } | null>;
     /* Makes the instance ready if it runs, and says how to run a program there; throws the reason when it cannot. */
     exec(projectId: string, folder: string): Promise<InsideExec>;
+    /* Hears the key of an instance that became ready or stopped being so; answers how to stop hearing. */
+    onReadyChange(listener: (key: PlaceKey) => void): () => void;
 }
+
+/* A machine without environments, where every project is on the machine. */
+export const NO_ENVIRONMENTS: LanguageInside = {
+    locationOf: () => null,
+    fsOf: () => {
+        throw new Error('This machine has no environments');
+    },
+    agentWorktrees: async () => null,
+    exec: async () => {
+        throw new Error('This machine has no environments');
+    },
+    onReadyChange: () => () => undefined
+};

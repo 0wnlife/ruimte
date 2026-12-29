@@ -2,7 +2,11 @@ import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import { join } from 'node:path';
 import type { WorktreeMergePayload, WorktreeSet } from '@ruimte/contracts';
 import type { AgentHost } from '../agent-calls/host.ts';
+import type { FsPlace } from '../disk/fs-place.ts';
+import { currentGit } from '../git/executor.ts';
 import type { AgentMerge, RepoWorktree } from '../git/worktree-host.ts';
+import { placeInside } from '../testing/fake-instance.ts';
+import { FakeProjectFs } from '../testing/fake-project-fs.ts';
 import { agentHostFixture, type CanvasFixture } from './agent-host-fixture-test-helpers.ts';
 
 let fx: CanvasFixture;
@@ -73,6 +77,45 @@ describe('worktree tools over several repositories', () => {
 
         expect(ambiguous.lines).toEqual([expect.stringMatching(/^refused\tambiguous-worktree\t/), 'repo\tapi', 'repo\tweb']);
         expect(diffed).toEqual([join(fx.worktree, 'web', 'parser'), join(fx.worktree, 'api', 'lexer')]);
+    });
+
+    test('a project inside an environment has its worktrees listed and its confirmed merge run where it lives then', async () => {
+        const places: FsPlace[] = [];
+        const lexer = worktreeOf('api', 'lexer', 'chat-kid');
+        const host = hostWith([lexer]);
+        let life = 1;
+        let confirm: () => Promise<unknown> = async () => undefined;
+
+        host.projects = Object.assign(Object.create(host.projects) as AgentHost['projects'], {
+            fsOf: () => new FakeProjectFs({ place: placeInside({ environment: 'dev/box', instance: 'one' }, life) })
+        });
+        host.worktrees = {
+            ...host.worktrees!,
+            list: async () => {
+                places.push(currentGit().fs.place);
+                return [lexer];
+            },
+            hooks: async (payload) => ({
+                hooks: [{ name: 'post-merge', events: ['post-merge'] }],
+                digest: 'one',
+                branch: 'lexer',
+                into: 'main',
+                target: payload.repo
+            }),
+            propose: async (_chatId, _payload, _hooks, inPlace) => {
+                confirm = () => inPlace(async () => places.push(currentGit().fs.place));
+                return { proposalId: 'p1', outcome: 'waiting' };
+            }
+        };
+        fx.knobs.modes = { 'chat-1': 'supervised' };
+        await fx.lineage.put({ projectId: fx.projectId, nodeId: 'chat-kid', openedBy: 'chat-1', depth: 1, agent: true });
+        const answer = await fx.invoke('worktree_merge', { branch: 'lexer' }, 'chat', host);
+
+        expect(answer.lines.join('\n')).not.toContain('refused');
+        // The person answers after the instance restarted.
+        life = 2;
+        await confirm();
+        expect(places).toEqual([1, 2].map((each) => placeInside({ environment: 'dev/box', instance: 'one' }, each)));
     });
 
     test('a merge found without repo runs in the main checkout of its own repository', async () => {

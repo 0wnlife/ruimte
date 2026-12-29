@@ -1,3 +1,4 @@
+import type { PlaceKey } from '../disk/place-key.ts';
 import type { ProjectFs } from '../disk/project-fs.ts';
 import { DeviceError } from './device-error.ts';
 
@@ -6,8 +7,8 @@ import { DeviceError } from './device-error.ts';
  * while projects open and close there, so the folders are asked at every use and never copied.
  */
 export interface InsideDevicePlace {
-    /* `locationKey` of the instance, the `key` of its file system. */
-    key: string;
+    /* `locationKey` of the instance. */
+    key: PlaceKey;
     environment: string;
     instance: string;
     title: string;

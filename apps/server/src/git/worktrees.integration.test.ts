@@ -1,10 +1,11 @@
-import { afterAll, beforeAll, beforeEach, describe, expect, spyOn, test } from 'bun:test';
+import { describe, expect, spyOn } from 'bun:test';
 import { chmod, mkdir, readFile, realpath, rm, stat, writeFile } from 'node:fs/promises';
 import { availableParallelism } from 'node:os';
 import { join } from 'node:path';
 import { fileExists } from '@adecore/utils/fs';
 import type { Worktree } from '@ruimte/contracts';
 import { MachineHome } from '../disk/machine-home.ts';
+import { afterAll, beforeAll, beforeEach, test } from '../testing/machine-test.ts';
 import type { SessionEvent } from '../wire.ts';
 import { checkpointIndexFile, Checkpoints } from './checkpoints.ts';
 import * as runner from './run.ts';
@@ -83,7 +84,7 @@ describe('Worktrees', () => {
 
             return 4310;
         });
-        worktrees.onRemoved((path) => heard.push(path));
+        worktrees.onRemoved(({ path }) => heard.push(path));
         worktrees.subscribe('c1', () => heard.push('announced'));
 
         const { worktree } = await worktrees.add(repo, 'ports', { madeBy: 'client', projectId: 'p1' }, { port: 4310 });

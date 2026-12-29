@@ -2,13 +2,15 @@ import { describe, expect, test } from 'bun:test';
 import { DeviceInfoSchema, type DeviceInfo, type DeviceReference } from '@ruimte/contracts';
 import { ManualTimers } from '../computer/computer-test-helpers.ts';
 import type { SpawnOptions, SpawnResult } from '../disk/project-fs.ts';
+import { locationKey } from '../environments/location.ts';
+import { placeInside } from '../testing/fake-instance.ts';
 import { FakeProjectFs } from '../testing/fake-project-fs.ts';
 import { nextTurn, RecordingBackend, SIMULATOR } from './device-test-helpers.ts';
 import { InsideDevices, LOOK_AGAIN_MS, SURVEY_LIMIT_MS, type InsideDevicesOptions } from './inside-devices.ts';
 import { emulatorInside, parseAvds } from './inside-emulator.ts';
 import { refuseOutsideRoots } from './inside-path-rule.ts';
 import type { InsideDevicePlace } from './inside-place.ts';
-import { INSIDE_FOLDER as FOLDER, insidePlaceOn } from './inside-test-helpers.ts';
+import { INSIDE_FOLDER as FOLDER, INSIDE_KEY, INSIDE_LOCATION, insidePlaceOn } from './inside-test-helpers.ts';
 import { DEVICE_TOOLS_SCRIPT, parseDeviceTools } from './inside-tools.ts';
 import { DeviceManager, NOTHING_INSIDE } from './manager.ts';
 
@@ -43,7 +45,7 @@ function result(stdout: string, code = 0): SpawnResult {
 function sdkInside(found: string, avds: string = AVDS): { fs: FakeProjectFs; adb: string[][] } {
     const adb: string[][] = [];
     const fs = new FakeProjectFs({
-        key: 'dev/box',
+        place: placeInside(INSIDE_LOCATION),
         spawn: (argv: readonly string[], _options: SpawnOptions) => {
             const script = argv[2] ?? '';
             if (script === DEVICE_TOOLS_SCRIPT) {
@@ -94,7 +96,7 @@ const PIXEL_HERE: DeviceReference = { platform: 'android', kind: 'simulator', na
 const PIXEL_INSIDE: DeviceReference = { ...PIXEL_HERE, inside: { environment: 'dev', instance: 'box' } };
 
 function looks(fs: FakeProjectFs): number {
-    return fs.spawned.filter((call) => call.argv[2] === DEVICE_TOOLS_SCRIPT).length;
+    return fs.ran.filter((call) => call.argv[2] === DEVICE_TOOLS_SCRIPT).length;
 }
 
 function install(manager: DeviceManager, device: DeviceInfo, path: string): Promise<unknown> {
@@ -182,7 +184,7 @@ describe('the device tooling inside an environment', () => {
 
         expect(adb).toContainEqual(['-s', 'emulator-5554', 'install', '-r', `${FOLDER}/build/app-debug.apk`]);
         // Every adb ran on the login PATH inside, in the project's folder there.
-        expect(fs.spawned.filter((call) => call.argv[5] === ADB).every((call) => call.options.cwd === FOLDER && call.argv[4] === LOGIN_PATH)).toBe(true);
+        expect(fs.ran.filter((call) => call.argv[5] === ADB).every((call) => call.options.cwd === FOLDER && call.argv[4] === LOGIN_PATH)).toBe(true);
         expect(reads).toEqual([]);
     });
 
@@ -218,7 +220,7 @@ describe('the device tooling inside an environment', () => {
         expect(await inside.survey()).toEqual({ devices: [], unavailable: [], answered: false });
         places = [placeOn(fs)];
         await inside.survey();
-        inside.forget('dev/box');
+        inside.forget(INSIDE_KEY);
         await inside.survey();
         expect(looks(fs)).toBe(3);
     });
@@ -237,7 +239,7 @@ describe('the device tooling inside an environment', () => {
         open = ['/workspaces/borealis'];
         expect(await install(manager, device!, `${FOLDER}/build/app-debug.apk`)).toBe('device-path-refused');
         expect(await install(manager, device!, '/workspaces/borealis/app.apk')).toBe('installed');
-        expect(fs.spawned.at(-1)!.options.cwd).toBe('/workspaces/borealis');
+        expect(fs.ran.at(-1)!.options.cwd).toBe('/workspaces/borealis');
         expect(looks(fs)).toBe(1);
     });
 
@@ -246,13 +248,27 @@ describe('the device tooling inside an environment', () => {
         fs.seed({ [`${FOLDER}/App.app/Info.plist`]: '', [`${FOLDER}/App.app/Frameworks/link`]: '' });
         let leadsTo = '/etc/secret.apk';
         const link = `${FOLDER}/App.app/Frameworks/link`;
-        const [realpath, list] = [fs.realpath.bind(fs), fs.list.bind(fs)];
+        const [realpath, names] = [fs.realpath.bind(fs), fs.names.bind(fs)];
         fs.realpath = async (path) => (path === link ? leadsTo : await realpath(path));
-        fs.list = async (dir, options) => (await list(dir, options)).map((entry) => (entry.path === link ? { ...entry, kind: 'symlink' as const } : entry));
+        fs.names = async (dir) => (await names(dir)).map((entry) => (`${dir}/${entry.name}` === link ? { ...entry, kind: 'symlink' as const } : entry));
 
         await expect(refuseOutsideRoots(placeOn(fs), `${FOLDER}/App.app`)).rejects.toThrow('lies outside the project folders');
         leadsTo = `${FOLDER}/App.app/Info.plist`;
         await refuseOutsideRoots(placeOn(fs), `${FOLDER}/App.app`);
+    });
+
+    test('a guest that ended is told as itself, never as a path that is not there or lies outside', async () => {
+        const { fs } = sdkInside(TOOLS_FOUND);
+        const missing = refuseOutsideRoots(placeOn(fs), `${FOLDER}/gone.apk`);
+        await expect(missing).rejects.toThrow('does not exist inside Dev box');
+
+        fs.refuse(`${FOLDER}/build/app-debug.apk`, 'denied');
+        await expect(refuseOutsideRoots(placeOn(fs), `${FOLDER}/build/app-debug.apk`)).rejects.toThrow('lies outside the project folders');
+
+        fs.refuse(`${FOLDER}/build/app-debug.apk`, 'ended');
+        await expect(refuseOutsideRoots(placeOn(fs), `${FOLDER}/build/app-debug.apk`)).rejects.toMatchObject({ code: 'ended' });
+        fs.refuse(FOLDER, 'ended');
+        await expect(refuseOutsideRoots(placeOn(fs), `${FOLDER}/other.apk`)).rejects.toMatchObject({ code: 'ended' });
     });
 
     test('a name too long for the wire is cut, and a device it cannot carry is left out', async () => {
@@ -331,11 +347,11 @@ describe('which device a reference points at', () => {
             [new RecordingBackend(PIXEL)]
         );
 
-        expect((await manager.find(PIXEL_HERE, 'dev/box'))?.inside).toBeUndefined();
+        expect((await manager.find(PIXEL_HERE, INSIDE_KEY))?.inside).toBeUndefined();
         // A lookup on the machine asks no instance at all.
         expect(looks(fs)).toBe(0);
-        expect((await manager.find(PIXEL_INSIDE, 'dev/box'))?.inside?.instance).toBe('box');
-        expect(await manager.find(PIXEL_INSIDE, 'dev/other')).toBeNull();
+        expect((await manager.find(PIXEL_INSIDE, INSIDE_KEY))?.inside?.instance).toBe('box');
+        expect(await manager.find(PIXEL_INSIDE, locationKey({ environment: 'dev', instance: 'other' }))).toBeNull();
         expect(await manager.find(PIXEL_INSIDE, null)).toBeNull();
     });
 
@@ -345,13 +361,13 @@ describe('which device a reference points at', () => {
             [new RecordingBackend(PIXEL)]
         );
 
-        await expect(manager.find(PIXEL_INSIDE, 'dev/box')).rejects.toMatchObject({ code: 'device-environment-unavailable' });
+        await expect(manager.find(PIXEL_INSIDE, INSIDE_KEY)).rejects.toMatchObject({ code: 'device-environment-unavailable' });
     });
 
     test('a manager without environments finds nothing inside', async () => {
         const manager = new DeviceManager([new RecordingBackend(PIXEL)], undefined, undefined, NOTHING_INSIDE);
 
-        expect(await manager.find(PIXEL_INSIDE, 'dev/box')).toBeNull();
+        expect(await manager.find(PIXEL_INSIDE, INSIDE_KEY)).toBeNull();
     });
 });
 
@@ -370,15 +386,15 @@ describe('an instance that got ready anew', () => {
         await press();
 
         fs = anew;
-        inside.forget('dev/box');
-        const asked = old.spawned.length;
+        inside.forget(INSIDE_KEY);
+        const asked = old.ran.length;
         await expect(manager.input(device!.backendId, device!.deviceId, 'agent', { kind: 'button', button: 'back' })).rejects.toMatchObject({
             code: 'device-not-open'
         });
         await press();
 
-        expect(old.spawned).toHaveLength(asked);
-        expect(anew.spawned.at(-1)!.argv.at(-1)).toBe('input keyevent 4');
+        expect(old.ran).toHaveLength(asked);
+        expect(anew.ran.at(-1)!.argv.at(-1)).toBe('input keyevent 4');
     });
 });
 

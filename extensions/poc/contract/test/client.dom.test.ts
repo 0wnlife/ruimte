@@ -231,3 +231,23 @@ describe('a test host', () => {
         await screen.until(() => screen.text() === 'count 5');
     });
 });
+
+test('a person who keeps their environment ends a rebuild and a removal before the machine is asked', async () => {
+    const asked: string[] = [];
+    const host = await createTestHost({
+        manifest: { permissions: { 'environments.provide': 'Runs projects in a box' } },
+        answers: {
+            confirm: false,
+            'environments.status': { environment: 'poc.contract/box', state: 'running', ready: true },
+            'environments.control': (action) => {
+                asked.push(action);
+            }
+        }
+    });
+
+    expect(await client.environments.control('rebuild')).toMatchObject({ ok: false, error: { code: 'refused' } });
+    expect(await client.environments.control('remove')).toMatchObject({ ok: false, error: { code: 'refused' } });
+    expect(await client.environments.control('stop')).toMatchObject({ ok: true });
+    expect(asked).toEqual(['stop']);
+    expect(host.dialogs.map((dialog) => dialog.title)).toEqual(['Rebuild poc.contract/box?', 'Remove poc.contract/box?']);
+});

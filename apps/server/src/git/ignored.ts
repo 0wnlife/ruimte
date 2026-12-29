@@ -1,5 +1,7 @@
 import type { GitIgnoredFilesResult } from '@ruimte/contracts';
-import { currentGit, GitError, gitNative, gitPaths, runGit } from './run.ts';
+import { orUnseen } from '../disk/fs-error.ts';
+import { currentGit, gitNative, gitPaths } from './executor.ts';
+import { GitError, runGit } from './run.ts';
 
 // More than a checkout keeps beside its code; a list past it is cut and says so.
 const MAX_IGNORED_FILES = 2_000;
@@ -34,9 +36,7 @@ async function filesUnder(root: string, folder: string, room: number): Promise<s
     while (level.length > 0 && found.length < room) {
         const next: string[] = [];
         for (const current of level) {
-            for (const entry of await currentGit()
-                .fs.list(gitPaths().join(root, current), { depth: 1 })
-                .catch(() => [])) {
+            for (const entry of (await orUnseen(currentGit().fs.names(gitPaths().join(root, current)))) ?? []) {
                 const path = `${current}${entry.name}`;
                 if (entry.kind === 'directory') {
                     next.push(`${path}/`);
@@ -86,9 +86,7 @@ export async function listIgnoredFiles(cwd: string): Promise<GitIgnoredFilesResu
     const kept = [...paths].sort().slice(0, MAX_IGNORED_FILES);
     const files = await Promise.all(
         kept.map(async (path) => {
-            const found = await currentGit()
-                .fs.lstat(gitPaths().join(root, path))
-                .catch(() => null);
+            const found = await orUnseen(currentGit().fs.lstat(gitPaths().join(root, path)));
             if (found === null) {
                 return null;
             }

@@ -1,5 +1,5 @@
+import { gitPaths, gitWithin } from './executor.ts';
 import { realOfNearestGit } from './repo-files.ts';
-import { gitPaths, gitWithin } from './run.ts';
 import type { CheckoutHost } from './worktree-host.ts';
 
 /* A worktree, or the folder of a worktree set, beside the project folder it was made of. */

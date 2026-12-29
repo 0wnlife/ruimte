@@ -1,9 +1,9 @@
-import { matchLines, type GrepWorkerMessage, type GrepWorkerRequest } from './grep-lines.ts';
+import { matchLines, type GrepSource, type GrepWorkerMessage, type GrepWorkerRequest } from './grep-lines.ts';
 import { readSearchable } from './searchable.ts';
 
 /*
  * The search without ripgrep, on a thread of its own: a pattern that backtracks without end holds
- * this thread and never the daemon's, and `grep.ts` ends it by terminating the worker.
+ * this thread and never the daemon's, and `grep-thread.ts` ends it by terminating the worker.
  */
 declare const self: Worker;
 
@@ -11,16 +11,25 @@ function post(message: GrepWorkerMessage): void {
     self.postMessage(message);
 }
 
+async function* filesOf(source: GrepSource): AsyncGenerator<{ path: string; content: string }> {
+    if (source.kind === 'text') {
+        yield source;
+        return;
+    }
+    for (const path of source.paths) {
+        const content = await readSearchable(source.root, path);
+        if (content !== null) {
+            yield { path, content };
+        }
+    }
+}
+
 async function search(request: GrepWorkerRequest): Promise<boolean> {
-    const pattern = new RegExp(request.source, request.flags);
+    const pattern = new RegExp(request.pattern, request.flags);
     let found = 0;
-    for (const path of request.paths) {
+    for await (const { path, content } of filesOf(request.source)) {
         if (found >= request.limit) {
             return true;
-        }
-        const content = await readSearchable(request.root, path);
-        if (content === null) {
-            continue;
         }
         const matches = matchLines(path, content, pattern, request.limit - found);
         if (matches.length > 0) {

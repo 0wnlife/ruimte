@@ -9,6 +9,8 @@ import { refuseOtherMachine } from '../canvas/remote-node.ts';
 import type { DeviceActionBody } from '../devices/agent-driver.ts';
 import type { DeviceDriveHost } from '../devices/agent-host.ts';
 import { copyOutForDevice, type CopiedOut } from '../devices/inside-files.ts';
+import { storedPlace } from '../disk/fs-place.ts';
+import type { PlaceKey } from '../disk/place-key.ts';
 import { locationKey } from '../environments/location.ts';
 import type { ServerActionContext } from './context.ts';
 
@@ -36,7 +38,7 @@ export function machineDeviceLine({
 }
 
 /* The key of the instance of an environment a device lives in; null for one of the machine. */
-function placeOfDevice(device: DeviceInfo): string | null {
+function placeOfDevice(device: DeviceInfo): PlaceKey | null {
     return device.inside === undefined ? null : locationKey(device.inside);
 }
 
@@ -44,21 +46,20 @@ function placeOfDevice(device: DeviceInfo): string | null {
  * The instance the caller's effective project lives in (`callerFilesOf`); null on the machine. One that is not ready
  * fails with its reason, since taking the caller for one on the machine would hand it the machine's devices.
  */
-function callerPlace({ host, place }: ServerActionContext, caller: string): string | null {
-    const { key } = callerFilesOf(host.projects, caller, place).fs;
-    return key === 'machine' ? null : key;
+function callerPlace({ host, place }: ServerActionContext, caller: string): PlaceKey | null {
+    return storedPlace(callerFilesOf(host.projects, caller, place).fs.place);
 }
 
 /*
  * The devices an agent reaches: the machine's, and those inside the instance its project lives in, which come first.
  * A device inside another instance is not one of its devices.
  */
-function devicesFor(devices: readonly DeviceInfo[], place: string | null): DeviceInfo[] {
+function devicesFor(devices: readonly DeviceInfo[], place: PlaceKey | null): DeviceInfo[] {
     const visible = devices.filter((device) => device.inside === undefined || placeOfDevice(device) === place);
     return [...visible.filter((device) => device.inside !== undefined), ...visible.filter((device) => device.inside === undefined)];
 }
 
-async function listedDevice(driver: DeviceDriveHost, deviceId: string, place: string | null): Promise<DeviceInfo> {
+async function listedDevice(driver: DeviceDriveHost, deviceId: string, place: PlaceKey | null): Promise<DeviceInfo> {
     const devices = devicesFor(await driver.list(), place);
     const device = devices.find((candidate) => candidate.deviceId === deviceId);
 
@@ -181,22 +182,22 @@ async function withDevicePaths<T>(
     act: (checked: string[]) => Promise<T>
 ): Promise<T> {
     const files = callerFilesOf(host.projects, caller, place);
-    const worktreePaths = (folder: string): Promise<string[]> => host.checkouts.paths(folder);
-    const inside = placeOfDevice(device);
-    if (inside !== null) {
-        if (files.fs.key !== inside) {
-            throw new ToolRefusal('device-elsewhere', `${device.name} lives inside ${device.inside!.title}, and takes files only from a project there`);
-        }
-        return await act(await Promise.all(paths.map((path) => onProjectFs(files.fs, () => checkDevicePath(files.folder, path, worktreePaths, [], files.fs)))));
+    const home = storedPlace(files.fs.place);
+    const lives = placeOfDevice(device);
+    // Only the machine reads the caller's own folders and the temporary ones, which are its folders.
+    const also = home === null ? driverOf(host).pathFolders(caller) : [];
+    const judge = (path: string): Promise<string> =>
+        onProjectFs(files.fs, () => checkDevicePath(files.folder, path, (folder) => host.checkouts.paths(folder), also, files.fs));
+    if (lives !== null && lives !== home) {
+        throw new ToolRefusal('device-elsewhere', `${device.name} lives inside ${device.inside!.title}, and takes files only from a project there`);
     }
-    if (files.fs.key === 'machine') {
-        return await act(await Promise.all(paths.map((path) => checkDevicePath(files.folder, path, worktreePaths, driverOf(host).pathFolders(caller)))));
+    if (lives === home) {
+        return await act(await Promise.all(paths.map(judge)));
     }
     const copies: CopiedOut[] = [];
     try {
         for (const path of paths) {
-            const real = await onProjectFs(files.fs, () => checkDevicePath(files.folder, path, worktreePaths, [], files.fs));
-            copies.push(await copyOutForDevice(files.fs, real));
+            copies.push(await copyOutForDevice(files.fs, await judge(path)));
         }
         return await act(copies.map((copy) => copy.path));
     } finally {

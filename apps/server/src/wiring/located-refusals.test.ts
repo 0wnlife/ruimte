@@ -3,8 +3,13 @@ import { rm } from 'node:fs/promises';
 import { ManualClock } from '@adecore/agents/testing';
 import { emptyCanvasView } from '@ruimte/contracts';
 import { resolveMachine } from '../agent-calls/remote-agent.ts';
+import { MachineHome } from '../disk/machine-home.ts';
+import { Checkpoints } from '../git/checkpoints.ts';
+import { Worktrees } from '../git/worktrees.ts';
+import { placeInside } from '../testing/fake-instance.ts';
 import { FakeProjectFs } from '../testing/fake-project-fs.ts';
-import { bootTestDaemon, releasedProject, type TestDaemon } from '../testing/test-daemon.ts';
+import { gitArgs, scriptedGit } from '../testing/scripted-git.ts';
+import { bootTestDaemon, invokeTool, releasedProject, type TestDaemon } from '../testing/test-daemon.ts';
 
 /*
  * What does not reach a project inside an environment yet, each refused with the reason: its path would otherwise be
@@ -13,6 +18,9 @@ import { bootTestDaemon, releasedProject, type TestDaemon } from '../testing/tes
 let daemon: TestDaemon;
 let root: string;
 let projectId: string;
+let folder: string;
+/* What is inside: the project's folder, with a git that knows no repository there. */
+let guest: FakeProjectFs;
 
 beforeAll(async () => {
     const canvas = emptyCanvasView('main', 'Main');
@@ -20,10 +28,21 @@ beforeAll(async () => {
     const released = await releasedProject('ruimte-located-refusals-', { name: 'repo', color: '#123456', views: [canvas] });
     root = released.root;
     projectId = released.projectId;
+    folder = released.folder;
     // As the registry says of a project inside; the folder of the same path stays on the machine.
     spyOn(released.store, 'locationOf').mockImplementation(() => ({ environment: 'dev/box', instance: 'one', title: 'Dev box' }));
-    spyOn(released.store, 'fsOf').mockImplementation(() => new FakeProjectFs({ key: 'dev/box/one' }));
-    daemon = await bootTestDaemon({ home: released.home, store: released.store, clock: new ManualClock() });
+    guest = new FakeProjectFs({ place: placeInside({ environment: 'dev/box', instance: 'one' }), spawn: scriptedGit({}) }).seed({
+        [`${released.folder}/README.md`]: 'inside',
+        [`${released.folder}/only-inside.txt`]: 'one\ntwo'
+    });
+    spyOn(released.store, 'fsOf').mockImplementation(() => guest);
+    daemon = await bootTestDaemon({
+        home: released.home,
+        store: released.store,
+        clock: new ManualClock(),
+        worktrees: new Worktrees(released.home, { in: () => [], stop: async () => undefined }),
+        checkpoints: new Checkpoints(released.home, new MachineHome(released.home))
+    });
 });
 
 afterAll(async () => {
@@ -32,7 +51,56 @@ afterAll(async () => {
 });
 
 describe('a project inside an environment', () => {
+    test('has no database connections yet', async () => {
+        expect(await daemon.request('database.connections', { projectId })).toMatchObject({
+            ok: false,
+            error: { code: 'project-not-found', message: 'This project lives in Dev box, where Ruimte keeps no database connections yet' }
+        });
+    });
+
+    test('has no code hosts yet', async () => {
+        expect((await invokeTool(daemon, 'asker', 'issue_list', {}))[0]).toBe(
+            'refused\tno-host\tThis project lives inside an environment, where Ruimte reads no code hosts yet'
+        );
+    });
+
+    test('has who wrote a file read off the file there', async () => {
+        expect(await daemon.request('provenance.read', { projectId, path: `${folder}/only-inside.txt` })).toMatchObject({
+            ok: true,
+            result: { lines: 2, runs: [] }
+        });
+    });
+
     test('gives no task to another machine', () => {
         expect(() => resolveMachine(daemon.host, projectId, 'MacBook Pro')).toThrow('This project lives inside an environment');
+    });
+});
+
+describe('git of a project inside an environment', () => {
+    /* The git verbs asked inside while `work` ran. */
+    const ranInside = async (work: () => Promise<unknown>): Promise<string[]> => {
+        const before = guest.ran.length;
+        await work();
+
+        return guest.ran.slice(before).flatMap(({ argv }) => gitArgs(argv)[0] ?? []);
+    };
+
+    test('runs there for the worktree tools', async () => {
+        expect(await ranInside(() => invokeTool(daemon, 'asker', 'worktree_list', {}))).toContain('worktree');
+        expect(await ranInside(() => invokeTool(daemon, 'asker', 'worktree_diff', { branch: 'lexer' }))).toContain('worktree');
+    });
+
+    test('runs there for the ignored files', async () => {
+        expect(await ranInside(() => invokeTool(daemon, 'asker', 'project_ignored', {}))).toContain('rev-parse');
+    });
+
+    test('runs there for the worktree an inline edit is about', async () => {
+        const ran = await ranInside(async () => {
+            const answer = await daemon.request('project.newInlineChat', { projectId, path: '/elsewhere/lexer/a.ts', provider: 'claude' });
+
+            expect(answer).toMatchObject({ ok: false, error: { code: 'inline-path-outside' } });
+        });
+
+        expect(ran).toContain('worktree');
     });
 });

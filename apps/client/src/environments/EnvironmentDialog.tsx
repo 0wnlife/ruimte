@@ -51,7 +51,9 @@ function EnvironmentClis({ owner, status }: { owner: EnvironmentOwner; status: E
     const installing = status.install?.state === 'installing' ? status.install.kind : null;
     const canInstall = machineInstallsClis(owner.endpointId);
 
-    if (status.clis === undefined || status.clis.length === 0) {
+    const { environment } = status;
+
+    if (environment === null || status.clis === undefined || status.clis.length === 0) {
         return null;
     }
 
@@ -65,7 +67,11 @@ function EnvironmentClis({ owner, status }: { owner: EnvironmentOwner; status: E
                         {cli.installed ? (
                             <span className="text-sm text-text-muted">{t('environment.installed')}</span>
                         ) : cli.installable && canInstall ? (
-                            <Button variant="secondary" disabled={installing !== null} onClick={() => void installEnvironmentCli(owner, cli.kind, cli.title)}>
+                            <Button
+                                variant="secondary"
+                                disabled={installing !== null}
+                                onClick={() => void installEnvironmentCli(owner, environment, cli.kind, cli.title)}
+                            >
                                 {installing === cli.kind ? t('environment.installing') : t('environment.install')}
                             </Button>
                         ) : (

@@ -27,6 +27,9 @@ export const EnvironmentInfoSchema = z.object({
 });
 export type EnvironmentInfo = z.infer<typeof EnvironmentInfoSchema>;
 
+// How long the reason of a state may be; a machine keeps the end of a longer one, where a failed command says why.
+export const MAX_ENVIRONMENT_DETAIL = 4000;
+
 const CliKindSchema = z.string().min(1).max(64);
 
 // An agent CLI as a ready environment has it inside.
@@ -43,7 +46,7 @@ export type EnvironmentCli = z.infer<typeof EnvironmentCliSchema>;
 export const EnvironmentInstallSchema = z.object({
     kind: CliKindSchema,
     state: z.enum(['installing', 'failed']),
-    detail: z.string().max(4000).optional()
+    detail: z.string().max(MAX_ENVIRONMENT_DETAIL).optional()
 });
 export type EnvironmentInstall = z.infer<typeof EnvironmentInstallSchema>;
 
@@ -68,7 +71,9 @@ export const EnvironmentStatusSchema = z.object({
     state: EnvironmentStateSchema,
     // Whether a terminal or agent started now runs inside: running, with Ruimte's way in and hooks in place.
     ready: z.boolean(),
-    detail: z.string().max(4000).optional(),
+    // A start or stop Ruimte runs is under way, which refuses another one until it ended.
+    busy: z.boolean().optional(),
+    detail: z.string().max(MAX_ENVIRONMENT_DETAIL).optional(),
     // Only while ready: which CLIs are inside.
     clis: z.array(EnvironmentCliSchema).max(64).optional(),
     install: EnvironmentInstallSchema.optional(),
@@ -89,7 +94,9 @@ export const EnvironmentListResultSchema = z.object({
 export const EnvironmentBindPayloadSchema = z.object({ projectId: ProjectIdSchema, environment: EnvironmentIdSchema.nullable() });
 const ProjectPayloadSchema = z.object({ projectId: ProjectIdSchema });
 export const EnvironmentControlPayloadSchema = z.object({ projectId: ProjectIdSchema, action: z.enum(['start', 'stop', 'restart']) });
-export const EnvironmentManagePayloadSchema = z.object({ projectId: ProjectIdSchema, action: EnvironmentManageActionSchema });
+// `environment` is the one the person was asked about, so an answer given late never reaches another one bound since.
+export const EnvironmentManagePayloadSchema = z.object({ projectId: ProjectIdSchema, environment: EnvironmentIdSchema, action: EnvironmentManageActionSchema });
+export const EnvironmentInstallPayloadSchema = z.object({ projectId: ProjectIdSchema, environment: EnvironmentIdSchema, kind: CliKindSchema });
 
 export const EnvironmentInstancesPayloadSchema = z.object({ environment: EnvironmentIdSchema });
 export const EnvironmentInstancesResultSchema = z.object({
@@ -113,7 +120,6 @@ export const EnvironmentBrowseResultSchema = z.object({
     truncated: z.boolean()
 });
 export type EnvironmentBrowseResult = z.infer<typeof EnvironmentBrowseResultSchema>;
-export const EnvironmentInstallPayloadSchema = z.object({ projectId: ProjectIdSchema, kind: CliKindSchema });
 
 export const ENVIRONMENT_REQUEST_SCHEMAS = {
     'environment.list': { payload: EnvironmentListPayloadSchema, result: EnvironmentListResultSchema },
@@ -123,9 +129,9 @@ export const ENVIRONMENT_REQUEST_SCHEMAS = {
     // Answers at once with `starting` or `stopping`; how it ends comes as `environment.changed`, since a start may build an image first.
     'environment.control': { payload: EnvironmentControlPayloadSchema, result: EnvironmentStatusSchema },
     // Rebuilds the environment from its configuration, or removes what its start created, only where its provider lists
-    // the action. Answers at once with `starting` or `stopping`, as `environment.control` does; the end comes as `environment.changed`.
+    // the action, and refuses with `environment-changed` once the project is bound to another. Answers at once with `starting` or `stopping`, as `environment.control` does; the end comes as `environment.changed`.
     'environment.manage': { payload: EnvironmentManagePayloadSchema, result: EnvironmentStatusSchema },
-    // Installs an agent CLI inside a ready environment with the CLI's own installer. Answers at once with `install`
+    // Installs an agent CLI inside a ready environment with the CLI's own installer, refusing as `environment.manage` does. Answers at once with `install`
     // set; how it ends comes as `environment.changed`.
     'environment.install': { payload: EnvironmentInstallPayloadSchema, result: EnvironmentStatusSchema },
     // Owner only: the instances of an environment whose provider lists them, for a project to live in. Empty for one that does not.
@@ -135,6 +141,6 @@ export const ENVIRONMENT_REQUEST_SCHEMAS = {
 } as const;
 
 export const ENVIRONMENT_EVENT_SCHEMAS = {
-    // To every client, whenever a project's environment changes state.
+    // To the clients that hold the project, whenever its environment changes state.
     'environment.changed': EnvironmentStatusSchema
 } as const;

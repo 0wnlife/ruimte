@@ -1,8 +1,10 @@
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } from 'bun:test';
+import { describe, expect } from 'bun:test';
 import { rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { MachineHome } from '../disk/machine-home.ts';
+import { afterAll, afterEach, beforeAll, beforeEach, test } from '../testing/machine-test.ts';
 import { Checkpoints } from './checkpoints.ts';
+import type { PlacedWorktree } from './placed-worktree.ts';
 import { forgetBase } from './status.ts';
 import { gitIn, initRepo, NO_WORKTREE_AGENTS, repoTemplate, type RepoTemplate } from './test-repo.ts';
 import { gitWorktreeFiles, WorktreeTestStore, type TestLaunch } from './worktree-tests.ts';
@@ -34,17 +36,22 @@ beforeEach(async () => {
         files: gitWorktreeFiles(new Checkpoints(join(root, 'home'), { stateWithin: async () => [] } as unknown as MachineHome)),
         owed: () => false,
         unapproved: async () => false,
+        onPlace: (_place, work) => work(),
         now: () => 2
     });
-    worktrees.onRemoved((path) => store.forget(path));
+    worktrees.onRemoved((worktree) => store.forget(worktree));
 });
 
 afterEach(async () => {
     await rm(root, { recursive: true, force: true });
 });
 
+function placed(path: string): PlacedWorktree {
+    return { place: null, path };
+}
+
 async function testsNow() {
-    const [listed] = (await store.describeAll(await worktrees.list(repo, { inspect: true }))).filter((worktree) => worktree.branch === 'lexer');
+    const [listed] = (await store.describeAll(await worktrees.list(repo, { inspect: true }), null)).filter((worktree) => worktree.branch === 'lexer');
 
     return listed!;
 }
@@ -54,8 +61,8 @@ describe('what a run tested against the worktree as git has it now', () => {
         const { worktree } = await worktrees.add(repo, 'lexer');
         await writeFile(join(worktree.path, 'lexer.txt'), 'one\ntwo\n');
         const tested = await store.filesOf(worktree.path);
-        store.running(worktree.path, LAUNCH);
-        store.ended(worktree.path, LAUNCH, tested, { exitCode: 0, stopped: false });
+        store.running(placed(worktree.path), LAUNCH);
+        store.ended(placed(worktree.path), LAUNCH, tested, { exitCode: 0, stopped: false });
 
         expect(await testsNow()).toMatchObject({ size: { files: 1, added: 2, deleted: 0 }, tests: { result: { changed: false, commit: tested!.commit } } });
 
@@ -77,8 +84,8 @@ describe('what a run tested against the worktree as git has it now', () => {
     test('removing the worktree takes its result along', async () => {
         const { worktree } = await worktrees.add(repo, 'lexer');
         const tested = await store.filesOf(worktree.path);
-        store.running(worktree.path, LAUNCH);
-        store.ended(worktree.path, LAUNCH, tested, { exitCode: 0, stopped: false });
+        store.running(placed(worktree.path), LAUNCH);
+        store.ended(placed(worktree.path), LAUNCH, tested, { exitCode: 0, stopped: false });
         await worktrees.remove(repo, worktree.path);
         await worktrees.add(repo, 'lexer');
 

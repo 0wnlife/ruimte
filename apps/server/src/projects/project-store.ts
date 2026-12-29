@@ -4,7 +4,6 @@ import { basename, dirname, join, posix } from 'node:path';
 import { SYSTEM_WATCH, type DirectoryWatcher, type WatchSeams } from '@adecore/agents';
 import { KeyedSerializer, Serializer } from '@adecore/utils/async';
 import { writeAtomic } from '@adecore/utils/fs';
-import { isWithin } from '@adecore/utils/path';
 import { revisionConflictMessage } from '@ruimte/actions';
 import {
     DEFAULT_PROJECT_COLOR,
@@ -49,9 +48,19 @@ import {
 } from '@ruimte/contracts';
 import { bestEffort } from '../best-effort.ts';
 import { ClientSinks } from '../client-sinks.ts';
+import { hostFs } from '../disk/host-fs.ts';
+import { INSIDE_TRASH, sweepInsideTrash } from '../disk/inside-trash.ts';
 import type { MachineHome } from '../disk/machine-home.ts';
-import { hostFs, type ProjectFs } from '../disk/project-fs.ts';
-import { insideWorktreeRoot, LocationNotReady, locationKey, type InsideLocation, type ProjectFsSource } from '../environments/location.ts';
+import { pathsOf } from '../disk/paths.ts';
+import type { ProjectFs } from '../disk/project-fs.ts';
+import {
+    insideWorktreeRoot,
+    insideWorktreeRootsOf,
+    LocationNotReady,
+    locationKey,
+    type InsideLocation,
+    type ProjectFsSource
+} from '../environments/location.ts';
 import { errorText } from '../error-text.ts';
 import type { SessionEvent, SessionSink } from '../wire.ts';
 import { moveDesignFolders, settleDesignFolders, takenDesignFolders, type DesignAtWork } from './design-folders.ts';
@@ -60,7 +69,6 @@ import type { HiddenAgentStore } from './hidden-agents.ts';
 import { splitLegacy, type LoadedFiles, type TrackedProbe } from './legacy-split.ts';
 import type { ProjectOverlays } from './overlays.ts';
 import { withHiddenCanvases, type PeerLinks } from './peer-links.ts';
-import { placementsOf, withPlacements, withoutPlacements, type PlacedStore } from './placed-store.ts';
 import { existsIn, isFolderIn, makeFolder, onMachine, removeFile, removeTree, textIn, watchSeamsOf } from './project-disk.ts';
 import { ProjectError } from './project-error.ts';
 import {
@@ -225,8 +233,6 @@ interface ProjectBindings {
     machineId: string;
     /* A live session or chat, a chat record or a lineage record of this node on this machine. */
     started(nodeId: string): Promise<boolean>;
-    /* The folder the live session or chat of a node works in; null with none. A node a person makes in another project starts there before its first save lands. */
-    startedIn?(nodeId: string): string | null;
 }
 
 export interface ProjectMutation<T> {
@@ -242,11 +248,6 @@ export interface ProjectMutation<T> {
      * on a canvas that is shared. Bound before the write, like a person's save, so no client starts the node here.
      */
     bindMachines?: ReadonlyMap<string, string>;
-    /*
-     * Nodes this change adds that run in another project of this machine, by node id to that project's id:
-     * how a child of a node that runs elsewhere inherits where it runs, since a tool's content never carries `runsIn`.
-     */
-    bindProjects?: ReadonlyMap<string, string>;
     /* Runs once the document is on disk and before `project.changed` goes out, so what a new node
        needs beside the file exists before a client mounts it, and never for a change that was refused. */
     landed?: () => Promise<void>;
@@ -270,8 +271,6 @@ interface OpenProject {
     overlayFields: string[];
     // The views that live in the shared file, which is what a save has to be told to change.
     shared: string[];
-    // The file system it was opened on, which stays its own until it is let go of.
-    fs: ProjectFs;
     watcher: DirectoryWatcher | null;
     cancelSettle: (() => void) | null;
     // The burst that is settling touched an icon file, so the folder has to be read again.
@@ -354,8 +353,6 @@ export class ProjectStore {
     readonly hiddenAgents: HiddenAgentStore;
     /* Which node runs on another machine. It rides on the wire as `machine` and is never written to a project file. */
     readonly remote: RemoteStore;
-    /* Which node runs in another project of this machine. It rides on the wire as `runsIn` and is never written to a project file. */
-    readonly placed: PlacedStore;
     /* Which other machines work in which project here, and so which canvases are theirs. */
     readonly peers: PeerLinks;
     private readonly sinks = new ClientSinks((clientId) => this.dropClient(clientId));
@@ -387,7 +384,6 @@ export class ProjectStore {
         this.home = home;
         this.hiddenAgents = overlays.hiddenAgents;
         this.remote = overlays.remote;
-        this.placed = overlays.placed;
         this.peers = overlays.peers;
         this.index = new ProjectIndex(this.hiddenAgents);
         this.scratchFolder = scratchFolderOf(home);
@@ -410,11 +406,36 @@ export class ProjectStore {
         this.summaries.useFiles(files);
         files.onReadyChange((key) => {
             for (const entry of this.registry.cached()) {
-                if (entry.location != null && locationKey(entry.location) === key) {
-                    this.publish(entry);
+                if (entry.location == null || locationKey(entry.location) !== key) {
+                    continue;
+                }
+                this.publish(entry);
+                if (files.readyAt(entry.location)) {
+                    void bestEffort(`Reading project ${entry.projectId} again`, this.readAgain(entry));
                 }
             }
             void this.watchFolders();
+        });
+    }
+
+    /*
+     * An instance that turned ready has a new file guest, and the watchers of the one before it are deaf. So a project
+     * open here is watched anew and what changed meanwhile taken in, and one that is not is indexed, as `warmIndex`
+     * could not while nothing reached inside.
+     */
+    private async readAgain(entry: RegistryEntry): Promise<void> {
+        await this.locked(entry.projectId, async () => {
+            const state = this.open.get(entry.projectId);
+            if (state === undefined) {
+                await this.warm(entry);
+                return;
+            }
+            const path = this.documentPath(state.entry);
+            this.stopWatching(state);
+            this.startWatching(state, path);
+            state.iconTouched = true;
+            await this.reload(state, path);
+            await Promise.all(this.links.viewFiles().map((files) => files.watchAgain(entry.projectId)));
         });
     }
 
@@ -451,6 +472,14 @@ export class ProjectStore {
     locationOf(projectId: string): (InsideLocation & { title: string }) | null {
         const location = this.registry.cached().find((entry) => entry.projectId === projectId)?.location;
         return location == null ? null : { environment: location.environment, instance: location.instance, title: location.title };
+    }
+
+    /*
+     * The folder of a project on the machine, for what reads or runs only here; null for one that lives in an
+     * environment, whose path names a folder there and may be another one here.
+     */
+    machineFolderOf(projectId: string): string | null {
+        return this.locationOf(projectId) === null ? this.index.folderOf(projectId) : null;
     }
 
     /* Every project that lives in an environment, from the registry as last read. */
@@ -658,17 +687,14 @@ export class ProjectStore {
     }
 
     /*
-     * Whether this client has the project at `folder` on screen, inside an environment or not. The scratch project holds
-     * the folders of the chats that belong to no project, so a caller that writes into a project's files turns
-     * `refuseScratch` on.
+     * Whether this client has the project on screen, by its id: a folder on the machine and one inside an environment, or
+     * in two instances, may have the same path. The scratch project holds the folders of the chats that belong to no
+     * project, so a caller that writes into a project's files turns `refuseScratch` on.
      */
-    async holdsFolder(clientId: string, folder: string, options: { refuseScratch?: boolean } = {}): Promise<boolean> {
-        if (options.refuseScratch === true && folder === this.scratchFolder) {
-            return false;
-        }
+    holdsProject(clientId: string, projectId: string, options: { refuseScratch?: boolean } = {}): boolean {
+        const entry = this.registry.cached().find((candidate) => candidate.projectId === projectId);
 
-        const held = new Set(this.holds.projectsOf(clientId));
-        return (await this.registry.load()).some((entry) => held.has(entry.projectId) && entry.folder === folder);
+        return entry !== undefined && this.holds.has(clientId, projectId) && !(options.refuseScratch === true && entry.folder === this.scratchFolder);
     }
 
     /* What closing would do, for the confirmation that asks before it. */
@@ -918,7 +944,6 @@ export class ProjectStore {
         // A file that is not there says nothing about the nodes it had, so only a document that was read prunes.
         if (!missing) {
             await this.remote.prune(entry.projectId, idsOf(content));
-            await this.placed.prune(entry.projectId, idsOf(content));
         }
         const holder = this.holderOfIds(entry.projectId, content.views, await this.registry.load());
         if (holder) {
@@ -939,6 +964,8 @@ export class ProjectStore {
         if (!missing && loaded.privateText !== null) {
             await this.sweepViewIcons(fs, entry.projectId, path, document.views, loaded.shared);
         }
+        // Not awaited: it asks git inside for the worktree roots, which an open does not wait for.
+        void this.sweepTrash(fs, entry.projectId, entry.folder);
 
         // Opening is what takes a project back out of Recent, wherever the open came from.
         const opened: RegistryEntry = {
@@ -974,7 +1001,6 @@ export class ProjectStore {
             lastText: text,
             overlayFields: loaded.overlayFields,
             shared: loaded.shared,
-            fs,
             watcher: null,
             cancelSettle: null,
             iconTouched: false,
@@ -1068,7 +1094,6 @@ export class ProjectStore {
         const previouslyShared = new Set(sharedBefore);
         this.refuseBoundViews(projectId, content);
         await this.refuseBadBindings(projectId, content);
-        await this.refuseBadPlacements(projectId, content);
         this.refuseSharedRemoteNodes(projectId, content, sharedAfter);
         // The views that changed sides, so their drawing or diagram file can follow them over.
         const toShared = new Set(ids.filter((id) => !previouslyShared.has(id)));
@@ -1086,37 +1111,34 @@ export class ProjectStore {
         const document: ProjectDocument = { version: PROJECT_VERSION, rev: state.rev + 1, ...portable, shared: ids };
         const sidesBefore: ViewSides = { views: before, shared: sharedBefore };
         const sidesAfter: ViewSides = { views: document.views, shared: ids };
-        await this.refuseTakenDesignFolders(state.fs, state.entry.folder, sidesBefore, sidesAfter);
+        const fs = this.fsOfEntry(state.entry);
+        await this.refuseTakenDesignFolders(fs, state.entry.folder, sidesBefore, sidesAfter);
         const path = this.documentPath(state.entry);
         // A person's save is the one place a view changes sides, so its image follows it before the files say it moved.
-        const placed = await placeViewIcons(path, sidesBefore, sidesAfter, toShared, state.fs);
+        const placed = await placeViewIcons(path, sidesBefore, sidesAfter, toShared, fs);
         const boundBefore = { ...this.remote.nodesOf(projectId) };
-        const placedBefore = { ...this.placed.nodesOf(projectId) };
         const alive = idsOf(content);
         let written: string;
 
         try {
             // A document that names a node before its binding exists would let a client start it here.
             await this.remote.bind(projectId, machinesOf(content), alive);
-            await this.placed.bind(projectId, placementsOf(content), alive);
-            written = await this.writeFiles(state.fs, path, portable, ids, document.rev, moved, state.overlayFields);
+            written = await this.writeFiles(fs, path, portable, ids, document.rev, moved, state.overlayFields);
         } catch (error) {
-            await this.unplaceAfterFailedWrite(state.fs, projectId, path, placed);
+            await this.unplaceAfterFailedWrite(fs, projectId, path, placed);
 
-            // An interrupted write may still land, and its document names the nodes this save bound.
-            if (!(await existsIn(state.fs, pendingWritePathOf(path)))) {
+            // An interrupted write names the nodes this save bound.
+            if (!(await this.mayStillLand(fs, path))) {
                 await this.remote.restore(projectId, boundBefore);
-                await this.placed.restore(projectId, placedBefore);
             }
 
             throw error;
         }
 
         remember(state, written, document.rev, ids, document.views);
-        await this.letGoViewIcons(state.fs, projectId, path, sidesBefore, sidesAfter);
-        await this.followDesigns(state.fs, projectId, state.entry.folder, sidesBefore, sidesAfter);
+        await this.letGoViewIcons(fs, projectId, path, sidesBefore, sidesAfter);
+        await this.followDesigns(fs, projectId, state.entry.folder, sidesBefore, sidesAfter);
         await this.remote.prune(projectId, alive);
-        await this.placed.prune(projectId, alive);
         /* Not the sender: its screen is already ahead of this document, and taking it in would undo a
            drag that went on while the save was out. */
         await this.afterWrite(
@@ -1203,21 +1225,6 @@ export class ProjectStore {
         return null;
     }
 
-    /*
-     * The project a node runs in when that is not the project of its canvas, for whoever starts it: its folder
-     * and worktrees take the place of the canvas project's. `folder` is null for a project this machine no
-     * longer knows, which starts nothing in the canvas project's folder instead.
-     */
-    placementOf(nodeId: string): { projectId: string; folder: string | null } | null {
-        for (const projectId of this.index.projectsPlacing(nodeId)) {
-            const placedIn = this.placed.projectOf(projectId, nodeId);
-            if (placedIn !== null) {
-                return { projectId: placedIn, folder: this.registry.cached().find((entry) => entry.projectId === placedIn)?.folder ?? null };
-            }
-        }
-        return null;
-    }
-
     /* The document as it stands, open or not, in its daemon-side form; a copy, so a caller may change it. */
     read(projectId: string): Promise<ProjectContent> {
         return this.locked(projectId, async () => structuredClone((await this.currentOf(projectId)).content));
@@ -1272,10 +1279,7 @@ export class ProjectStore {
             // A write that fails leaves a binding for an id no document places; the next write prunes it.
             await this.remote.bind(projectId, binding, idsOf(mutation.content));
         }
-        if (mutation.bindProjects !== undefined && mutation.bindProjects.size > 0) {
-            await this.placed.bind(projectId, mutation.bindProjects, idsOf(mutation.content));
-        }
-        mutation.content = withoutPlacements(withBoundMachines(mutation.content, nowBound));
+        mutation.content = withBoundMachines(mutation.content, nowBound);
         const overlayFields = mutation.overlayFields === undefined ? held : [...mutation.overlayFields];
         const portable = toPortable(mutation.content, entry.folder);
         const parsed = ProjectDocumentSchema.safeParse({ version: PROJECT_VERSION, rev: rev + 1, ...portable, shared });
@@ -1300,7 +1304,6 @@ export class ProjectStore {
         await this.letGoViewIcons(fs, projectId, path, sidesBefore, sidesAfter);
         await this.followDesigns(fs, projectId, entry.folder, sidesBefore, sidesAfter);
         await this.remote.prune(projectId, idsOf(mutation.content));
-        await this.placed.prune(projectId, idsOf(mutation.content));
         const renamed = identityChanged(entry, mutation.content);
         const nextEntry = renamed ? { ...entry, name: mutation.content.name, color: mutation.content.color, icon: mutation.content.icon ?? null } : entry;
         if (renamed) {
@@ -1574,7 +1577,7 @@ export class ProjectStore {
             toShared
         ).catch(async (error: unknown) => {
             // An upload that did not land takes its new file away, unless an interrupted write may still name it.
-            if (made !== null && !(await existsIn(fs, pendingWritePathOf(path)))) {
+            if (made !== null && !(await this.mayStillLand(fs, path))) {
                 await removeViewIcon(path, made.side, made.variant, fs);
             }
             throw error;
@@ -1614,8 +1617,13 @@ export class ProjectStore {
     }
 
     /* A write that failed takes the image files it placed away, unless an interrupted write may still land and name them. */
+    /* Whether an interrupted write is still there to recover; a file system that cannot say counts as one that holds it. */
+    private mayStillLand(fs: ProjectFs, path: string): Promise<boolean> {
+        return existsIn(fs, pendingWritePathOf(path)).catch(() => true);
+    }
+
     private async unplaceAfterFailedWrite(fs: ProjectFs, projectId: string, path: string, placed: readonly PlacedViewIcon[]): Promise<void> {
-        if (placed.length === 0 || (await existsIn(fs, pendingWritePathOf(path)))) {
+        if (placed.length === 0 || (await this.mayStillLand(fs, path))) {
             return;
         }
         await unplaceViewIcons(path, placed, fs).catch((e: unknown) =>
@@ -1628,6 +1636,21 @@ export class ProjectStore {
         await letGoViewIcons(path, before, after, this.links.now(), fs).catch((e: unknown) =>
             console.warn(`Letting go of the view images of project ${projectId} failed:`, errorText(e))
         );
+    }
+
+    /* What a person deleted from a project inside an environment, in its folder and its worktree roots; the machine has a trash of its own. */
+    private async sweepTrash(fs: ProjectFs, projectId: string, folder: string): Promise<void> {
+        if (onMachine(fs)) {
+            return;
+        }
+        try {
+            const roots = [folder, ...(await insideWorktreeRootsOf(fs, folder, this.files.worktreeRootOf))];
+            for (const root of roots) {
+                await sweepInsideTrash(fs, root, this.links.now());
+            }
+        } catch (e) {
+            console.warn(`Sweeping the trash of project ${projectId} failed:`, errorText(e));
+        }
     }
 
     private async sweepViewIcons(fs: ProjectFs, projectId: string, path: string, views: readonly ProjectView[], shared: readonly string[]): Promise<void> {
@@ -1674,9 +1697,15 @@ export class ProjectStore {
         }
         this.links.databases.closeProject(projectId);
         this.links.templates.closeProject(projectId);
-        state.watcher?.close();
-        state.cancelSettle?.();
+        this.stopWatching(state);
         this.open.delete(projectId);
+    }
+
+    private stopWatching(state: OpenProject): void {
+        state.watcher?.close();
+        state.watcher = null;
+        state.cancelSettle?.();
+        state.cancelSettle = null;
     }
 
     /*
@@ -1783,6 +1812,7 @@ export class ProjectStore {
             const sides = await this.readCurrent(projectId, true).catch(() => null);
             if (sides !== null) {
                 await this.sweepViewIcons(sides.fs, projectId, sides.path, sides.content.views, sides.shared);
+                await this.sweepTrash(sides.fs, projectId, sides.entry.folder);
             }
             this.release(projectId);
             const closed = { ...(await this.registry.entry(projectId)), closedAt: Date.now() };
@@ -1820,6 +1850,25 @@ export class ProjectStore {
         return forgotten;
     }
 
+    /* Removes a private folder but the trash a project inside an environment keeps in it; answers whether one stayed. */
+    private async removePrivate(fs: ProjectFs, dir: string): Promise<boolean> {
+        if (onMachine(fs)) {
+            await removeTree(fs, dir);
+            return false;
+        }
+        const kept = (await existsIn(fs, dir)) ? await fs.names(dir) : [];
+        for (const { name } of kept) {
+            if (name !== INSIDE_TRASH) {
+                await removeTree(fs, fs.path.join(dir, name));
+            }
+        }
+        if (kept.some(({ name }) => name === INSIDE_TRASH)) {
+            return true;
+        }
+        await removeFile(fs, dir);
+        return false;
+    }
+
     private async deleteUnlocked(projectId: string, removeFiles: boolean): Promise<void> {
         const entry = await this.registry.entry(projectId);
         // Before anything goes: a project whose environment is not ready keeps its entry rather than lose its files' way back.
@@ -1830,7 +1879,6 @@ export class ProjectStore {
         this.index.remove(projectId);
         await rm(this.localPath(projectId), { force: true });
         await this.remote.forget(projectId);
-        await this.placed.forget(projectId);
         await this.peers.forgetProject(projectId);
         // Who wrote which lines of a project that is gone is of no use to anyone, and it lives in the daemon's own folder.
         await this.links.provenance
@@ -1842,15 +1890,18 @@ export class ProjectStore {
         if (fs === null) {
             return;
         }
-        // Only Ruimte's own files go; the rest of the folder is the person's project.
+        // Only Ruimte's own files go; the rest of the folder is the person's project, and so is what they deleted from it.
         const path = this.documentPath(entry);
-        for (const dir of [drawingsDirOf(path), diagramsDirOf(path), viewIconsDirOf(path, 'shared'), privateDirOf(path)]) {
+        for (const dir of [drawingsDirOf(path), diagramsDirOf(path), viewIconsDirOf(path, 'shared')]) {
             await removeTree(fs, dir);
         }
-        await removeFile(fs, gitignorePathOf(path));
+        const keptTrash = await this.removePrivate(fs, privateDirOf(path));
+        if (!keptTrash) {
+            await removeFile(fs, gitignorePathOf(path));
+        }
         await removeFile(fs, path);
         // An icon or a file a person put in `.ruimte` keeps it, and the removal of a folder that is not empty says so by failing.
-        await bestEffort('rmdir', onMachine(fs) ? rmdir(dirname(path)) : fs.delete(dirname(path)));
+        await bestEffort('rmdir', onMachine(fs) ? rmdir(dirname(path)) : fs.delete(fs.path.dirname(path)));
     }
 
     /*
@@ -1862,28 +1913,28 @@ export class ProjectStore {
     async warmIndex(): Promise<void> {
         await this.hiddenAgents.load();
         const entries = await this.registry.load();
-        await Promise.all(
-            entries.map(async (entry) => {
-                // A project in an environment that is not ready is indexed once it opens.
-                const fs = this.fsOrNull(entry);
-                const text = fs === null ? null : await textIn(fs, this.documentPath(entry)).catch(() => null);
-                if (text === null) {
-                    return;
-                }
-                const parsed = parseSharedFile(text);
+        await Promise.all(entries.map((entry) => this.warm(entry)));
+    }
 
-                if (parsed.kind !== 'ok' || this.index.has(entry.projectId)) {
-                    return;
-                }
+    private async warm(entry: RegistryEntry): Promise<void> {
+        // A project in an environment that is not ready is indexed once it is (`readAgain`).
+        const fs = this.fsOrNull(entry);
+        const text = fs === null ? null : await textIn(fs, this.documentPath(entry)).catch(() => null);
+        if (text === null) {
+            return;
+        }
+        const parsed = parseSharedFile(text);
 
-                try {
-                    const loaded = await this.loadFiles(this.documentPath(entry), entry, parsed.document, true);
-                    await this.indexRead(entry, documentOf(loaded.content, loaded.rev, loaded.shared));
-                } catch (e) {
-                    console.warn(`Project ${entry.projectId} was skipped at start:`, errorText(e));
-                }
-            })
-        );
+        if (parsed.kind !== 'ok' || this.index.has(entry.projectId)) {
+            return;
+        }
+
+        try {
+            const loaded = await this.loadFiles(this.documentPath(entry), entry, parsed.document, true);
+            await this.indexRead(entry, documentOf(loaded.content, loaded.rev, loaded.shared));
+        } catch (e) {
+            console.warn(`Project ${entry.projectId} was skipped at start:`, errorText(e));
+        }
     }
 
     /* The daemon is going down: it lets go of every project without closing any of them. */
@@ -1968,9 +2019,9 @@ export class ProjectStore {
 
     private startWatching(state: OpenProject, path: string): void {
         try {
-            const seams = watchSeamsOf(state.fs, this.seams);
+            const seams = watchSeamsOf(this.fsOfEntry(state.entry), this.seams);
             // The directory, not the file: an atomic rename replaces the inode a file watcher would hold.
-            state.watcher = seams.watch(dirname(path), { recursive: false }, (_event, filename) => {
+            state.watcher = seams.watch(pathsOf(path).dirname(path), { recursive: false }, (_event, filename) => {
                 if (filename && filename !== PROJECT_FILE && !isIconFile(filename)) {
                     return;
                 }
@@ -2002,7 +2053,7 @@ export class ProjectStore {
             this.publish(state.entry);
         }
         // A checkout can take the file away for a moment; the event that follows its return reads it.
-        const text = await textIn(state.fs, path);
+        const text = await textIn(this.fsOfEntry(state.entry), path);
         if (text === null || text === state.lastText) {
             return;
         }
@@ -2028,7 +2079,7 @@ export class ProjectStore {
         if (await this.recover(state.entry)) {
             throw new ProjectError('rev-conflict', `The interrupted save was recovered; the canvas is now at rev ${state.rev}`);
         }
-        const text = await textIn(state.fs, path);
+        const text = await textIn(this.fsOfEntry(state.entry), path);
         // A file that is gone has nothing in it to lose, and the save puts it back.
         if (text === null) {
             return;
@@ -2049,10 +2100,11 @@ export class ProjectStore {
      * rev from disk and would otherwise hand a different document out under the same number.
      */
     private async takeOutsideEdit(state: OpenProject, path: string, text: string, read: SharedFileRead): Promise<void> {
+        const fs = this.fsOfEntry(state.entry);
         const loaded = await this.loadFiles(path, state.entry, read);
         const rev = state.rev + 1;
-        const privateFile = splitContent(loaded.content, loaded.shared, rev, loaded.overlayFields, await keptOverlayOf(path, state.fs)).private;
-        await writePrivateFile(privatePathOf(path), privateFile, state.fs);
+        const privateFile = splitContent(loaded.content, loaded.shared, rev, loaded.overlayFields, await keptOverlayOf(path, fs)).private;
+        await writePrivateFile(privatePathOf(path), privateFile, fs);
         const document = documentOf(loaded.content, rev, loaded.shared);
         remember(state, text, rev, loaded.shared, document.views, loaded.overlayFields);
         state.entry = { ...state.entry, name: document.name, color: document.color, icon: document.icon ?? null };
@@ -2094,7 +2146,6 @@ export class ProjectStore {
         const daemonSide = this.fromDisk(entry.projectId, document, entry.folder);
         this.index.set(entry.projectId, entry.folder, daemonSide, entry.location != null);
         await this.remote.prune(entry.projectId, idsOf(document));
-        await this.placed.prune(entry.projectId, idsOf(document));
         return daemonSide;
     }
 
@@ -2202,65 +2253,12 @@ export class ProjectStore {
         }
     }
 
-    /*
-     * Another project is named for a node only where it can hold: a terminal or a chat of this machine that has
-     * started nothing yet, in a project of this machine other than its own and the Chats project. Moving or
-     * taking back the project of a node that started would leave its work in the folder it no longer shows.
-     */
-    private async refuseBadPlacements(projectId: string, content: ProjectContent): Promise<void> {
-        const placed = this.placed.nodesOf(projectId);
-        const machines = this.remote.nodesOf(projectId);
-        for (const view of content.views) {
-            if (!isCanvasView(view)) {
-                continue;
-            }
-            for (const node of view.nodes) {
-                if (node.runsIn === undefined) {
-                    continue;
-                }
-                const asked = node.runsIn === null ? null : node.runsIn.projectId;
-                const held = Object.hasOwn(placed, node.id) ? placed[node.id]! : null;
-                if (asked === held) {
-                    continue;
-                }
-                if (asked !== null) {
-                    if (node.kind !== 'terminal' && node.kind !== 'chat') {
-                        throw new ProjectError('placed-node-invalid', `A ${node.kind} node runs in the project of its canvas only`);
-                    }
-                    if (node.machine !== undefined || Object.hasOwn(machines, node.id)) {
-                        throw new ProjectError('placed-node-invalid', `${node.id} runs on another machine, so it cannot run in another project of this one`);
-                    }
-                    if (asked === projectId) {
-                        throw new ProjectError('placed-node-invalid', `${node.id} already runs in the project of its canvas`);
-                    }
-                    const entry = this.registry.cached().find((candidate) => candidate.projectId === asked);
-                    if (entry === undefined || entry.folder === this.scratchFolder) {
-                        throw new ProjectError('placed-node-invalid', `${asked} is no project of this machine a node can run in`);
-                    }
-                }
-                // A node made to run in the other project may already have started there, in that project's folder.
-                const target = this.registry.cached().find((candidate) => candidate.projectId === (asked ?? projectId))?.folder ?? null;
-                const workingIn = this.links.bindings.startedIn?.(node.id) ?? null;
-                const startedThere = target !== null && workingIn !== null && isWithin(target, workingIn);
-                if (!startedThere && (await this.links.bindings.started(node.id))) {
-                    throw new ProjectError('placed-node-invalid', `${node.id} has started work where it runs now, which would stay behind`);
-                }
-            }
-        }
-    }
-
     /* A view of its own has no frame to carry a machine, so a node that runs elsewhere cannot become one; the node would start here. */
     private refuseBoundViews(projectId: string, content: ProjectContent): void {
         const bound = this.remote.nodesOf(projectId);
         const view = content.views.find((candidate) => Object.hasOwn(bound, candidate.id));
         if (view !== undefined) {
             throw new ProjectError('remote-node-view', `${view.id} runs on another machine and stays a node on a canvas`);
-        }
-        // The frame is what shows the project a node runs in, so such a node stays one.
-        const placed = this.placed.nodesOf(projectId);
-        const elsewhere = content.views.find((candidate) => Object.hasOwn(placed, candidate.id));
-        if (elsewhere !== undefined) {
-            throw new ProjectError('placed-node-invalid', `${elsewhere.id} runs in another project and stays a node on a canvas`);
         }
     }
 
@@ -2269,15 +2267,12 @@ export class ProjectStore {
      * other machines hidden, which no file says.
      */
     private fromDisk<T extends ProjectContent>(projectId: string, content: T, folder: string): T {
-        return withoutPlacements(withHiddenCanvases(fromPortable(content, folder), this.peers.canvasIdsOf(projectId)));
+        return withHiddenCanvases(fromPortable(content, folder), this.peers.canvasIdsOf(projectId));
     }
 
-    /* A client reads the machine and the project a node runs in off the document; the daemon keeps both apart from what it indexes. */
+    /* A client reads the machine of a node off the document; the daemon keeps it apart from what it indexes. */
     private onTheWire<T extends ProjectContent>(projectId: string, content: T): T {
-        return withPlacements(withMachines(content, this.remote.nodesOf(projectId)), this.placed.nodesOf(projectId), (placedIn) => {
-            const entry = this.registry.cached().find((candidate) => candidate.projectId === placedIn);
-            return entry === undefined ? { projectId: placedIn } : { projectId: placedIn, name: entry.name, folder: entry.folder };
-        });
+        return withMachines(content, this.remote.nodesOf(projectId));
     }
 
     private require(projectId: string): OpenProject {

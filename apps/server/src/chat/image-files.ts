@@ -16,20 +16,19 @@ import {
     sniffImageMime
 } from '@ruimte/contracts';
 import { bestEffort } from '../best-effort.ts';
-import { ProjectFsError, type FsStat, type ProjectFs } from '../disk/project-fs.ts';
+import { ProjectFsError } from '../disk/fs-error.ts';
+import { cacheKey } from '../disk/fs-place.ts';
+import type { FsStat, ProjectFs } from '../disk/project-fs.ts';
 import { realOrNull } from '../disk/real-path.ts';
 import { unlessMissing } from '../disk/unless-missing.ts';
 
 class ImageFileError extends CodedError {}
 
-interface ImageProject {
-    folder: string;
-    name: string;
-    /* `inside` for a project that lives inside an environment, whose folder is a path there and not on this disk. */
-    inside?: boolean;
-    /* The file system of such a project (its instance's file guest), through which its image is written there. */
-    fs?: ProjectFs;
-}
+/*
+ * The project an image is saved into. The folder of one inside an environment is a path there, which may equal one on this
+ * disk, so it never comes without the file system it is on.
+ */
+export type ImageProject = { folder: string; name: string } & ({ kind: 'machine' } | { kind: 'environment'; fs: ProjectFs });
 
 interface ImageFileSources {
     project(chatId: string, clientId: string): Promise<ImageProject | null>;
@@ -160,10 +159,6 @@ export class ChatImageFiles {
         if (project === null) {
             throw new ImageFileError('outside-project', 'Open the project of this chat before saving its image');
         }
-        // The same path on this disk is another folder, which nothing of such a project reads or writes.
-        if (project.inside === true && project.fs === undefined) {
-            throw new ImageFileError('environment-located', 'The environment of this project handed over no file system');
-        }
         const attachment = await this.sources.attachment(payload.chatId, payload.attachmentId);
         if (attachment === null || !Object.hasOwn(CHAT_IMAGE_EXTENSIONS, attachment.mime)) {
             throw new ImageFileError('not-found', 'This chat keeps no image under that attachment id');
@@ -173,7 +168,7 @@ export class ChatImageFiles {
 
     async target(payload: ChatImageTargetPayload, clientId: string): Promise<ChatImageTargetResult> {
         const { project, attachment } = await this.source(payload, clientId);
-        if (project.fs !== undefined) {
+        if (project.kind === 'environment') {
             const { fs } = project;
             const inside = payload.path === undefined ? null : await existingIn(fs, await destinationIn(fs, project.folder, payload.path));
             return {
@@ -196,7 +191,7 @@ export class ChatImageFiles {
 
     async save(payload: ChatImageSavePayload, clientId: string): Promise<ChatImageSaveResult> {
         const { project, attachment } = await this.source(payload, clientId);
-        if (project.fs !== undefined) {
+        if (project.kind === 'environment') {
             return this.saveIn(project.fs, project.folder, attachment, payload);
         }
         const path = await this.destination(project.folder, payload.path);
@@ -257,7 +252,7 @@ export class ChatImageFiles {
      */
     private async saveIn(fs: ProjectFs, folder: string, attachment: ChatAttachment, payload: ChatImageSavePayload): Promise<ChatImageSaveResult> {
         const path = await destinationIn(fs, folder, payload.path);
-        const key = `${fs.key}\0${path}`;
+        const key = cacheKey(fs.place, path);
         if (this.writes.has(key)) {
             throw new ImageFileError('busy', 'This image destination is already being written');
         }

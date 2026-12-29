@@ -26,10 +26,10 @@ describe('the screen server inside', () => {
         const first = await server.path();
         expect(await server.path()).toBe(first);
 
-        expect(fs.spawned).toHaveLength(1);
-        expect(fs.spawned[0]!.argv[2]).toBe(SERVER_COPY_SCRIPT);
-        expect(fs.spawned[0]!.argv[4]).toStartWith(`scrcpy-server-v${SCRCPY_PROTOCOL_VERSION}-`);
-        expect(fs.spawned[0]!.options.stdin).toEqual(new Uint8Array([1, 2, 3]));
+        expect(fs.ran).toHaveLength(1);
+        expect(fs.ran[0]!.argv[2]).toBe(SERVER_COPY_SCRIPT);
+        expect(fs.ran[0]!.argv[4]).toStartWith(`scrcpy-server-v${SCRCPY_PROTOCOL_VERSION}-`);
+        expect(fs.ran[0]!.options.stdin).toEqual(new Uint8Array([1, 2, 3]));
     });
 
     test('a copy that failed says why and is tried again at the next use', async () => {

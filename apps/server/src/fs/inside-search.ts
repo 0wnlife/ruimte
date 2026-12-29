@@ -1,9 +1,14 @@
 import { posix } from 'node:path';
 import { FS_GREP_MAX_RESULTS, FS_SEARCH_MAX_RESULTS, type FsGrepMatch, type FsGrepResult, type FsSearchResult } from '@ruimte/contracts';
-import { readAll, type ProjectFs } from '../disk/project-fs.ts';
-import { matchLines, MAX_FILE_BYTES } from './grep-lines.ts';
-import { GrepError, toRegExp, type GrepOptions } from './grep.ts';
-import { judgeRead, type InsidePlace } from './inside-place.ts';
+import { ProjectFsError } from '../disk/fs-error.ts';
+import { cacheKey, type FsPlace } from '../disk/fs-place.ts';
+import { readAll, type FsName, type ProjectFs } from '../disk/project-fs.ts';
+import { gitExecutorOn, onGit } from '../git/executor.ts';
+import { repositoryRoot } from '../git/run.ts';
+import { MAX_FILE_BYTES } from './grep-lines.ts';
+import { GrepThread } from './grep-thread.ts';
+import { grepResult, ripgrepFlags, toRegExp, type GrepOptions } from './grep.ts';
+import { insideFailure, judgeRead, type InsidePlace } from './inside-place.ts';
 import { looksBinary, SNIFF_BYTES } from './read.ts';
 import { rankFiles } from './search.ts';
 import { classifyEntry } from './visibility.ts';
@@ -11,7 +16,8 @@ import { classifyEntry } from './visibility.ts';
 /*
  * `fs.search` and `fs.grep` for a project that lives inside an environment. Git lists the files and ripgrep finds
  * the ones that hold a hit, both run inside through the file guest; without them a walk through the port stands in.
- * Every line that goes out is read and matched here, from a file the guest handed over, as on the machine.
+ * Every line that goes out is of a file the guest handed over and matched on a thread of the machine (`grep-thread.ts`),
+ * never on the daemon's own: that a file holds a hit says nothing of how long its other lines take a person's pattern.
  */
 
 // As on the machine: a walk outside a repository stops here.
@@ -23,13 +29,16 @@ const LISTINGS_MAX = 32;
 // Without ripgrep inside every file is read through the port, which a big tree makes slow; past this many the answer is cut short.
 const READ_MAX_FILES = 5000;
 
+// Git or ripgrep inside that takes longer than this gives way to the walk.
+const SEARCH_TIMEOUT_MS = 30_000;
+
 type Listing = { files: string[]; truncated: boolean };
 
 const listings = new Map<string, { listing: Promise<Listing>; at: number }>();
 
 async function gitListing(fs: ProjectFs, cwd: string): Promise<string[] | null> {
     try {
-        const run = await fs.spawn(['git', 'ls-files', '--cached', '--others', '--exclude-standard', '-z'], { cwd });
+        const run = await fs.spawn(['git', 'ls-files', '--cached', '--others', '--exclude-standard', '-z'], { cwd, timeoutMs: SEARCH_TIMEOUT_MS });
 
         return run.code === 0
             ? new TextDecoder()
@@ -42,28 +51,51 @@ async function gitListing(fs: ProjectFs, cwd: string): Promise<string[] | null> 
     }
 }
 
+/* A folder or file that went away or cannot be read has nothing to find; a guest that no longer answers fails the search. */
+function refuseSilentGuest(e: unknown): void {
+    if (e instanceof ProjectFsError && (e.code === 'ended' || e.code === 'timeout')) {
+        throw insideFailure(e);
+    }
+}
+
+/* Folder by folder, so what is never shown (`node_modules`) is never listed either and spends none of a list's room. */
 async function walkListing(fs: ProjectFs, cwd: string): Promise<Listing> {
-    const entries = await fs.list(cwd, { depth: WALK_MAX_DEPTH, limit: WALK_MAX_FILES * 2 }).catch(() => []);
     const files: string[] = [];
+    let folders = [cwd];
 
-    for (const entry of entries) {
-        const relative = posix.relative(cwd, entry.path);
+    for (let level = 0; level < WALK_MAX_DEPTH && folders.length > 0; level++) {
+        const below: string[] = [];
 
-        if (entry.kind !== 'file' || relative.split('/').some((segment) => classifyEntry(segment) !== 'always')) {
-            continue;
+        for (const folder of folders) {
+            const entries = await fs.names(folder).catch((e: unknown): FsName[] => {
+                refuseSilentGuest(e);
+
+                return [];
+            });
+
+            for (const { name, kind } of entries) {
+                if (classifyEntry(name) !== 'always') {
+                    continue;
+                }
+                if (kind === 'directory') {
+                    below.push(posix.join(folder, name));
+                } else if (kind === 'file') {
+                    files.push(posix.relative(cwd, posix.join(folder, name)));
+                    if (files.length >= WALK_MAX_FILES) {
+                        return { files, truncated: true };
+                    }
+                }
+            }
         }
-        files.push(relative);
-        if (files.length >= WALK_MAX_FILES) {
-            return { files, truncated: true };
-        }
+        folders = below;
     }
 
-    return { files, truncated: entries.length >= WALK_MAX_FILES * 2 };
+    return { files, truncated: false };
 }
 
 /* The files a search of a folder inside walks, relative to it: what git keeps, or the walk that stands in for it. */
 export function listInsideFiles(fs: ProjectFs, cwd: string, now: () => number = Date.now): Promise<Listing> {
-    const key = `${fs.key}\0${cwd}`;
+    const key = cacheKey(fs.place, cwd);
     const cached = listings.get(key);
 
     listings.delete(key);
@@ -92,9 +124,11 @@ export function listInsideFiles(fs: ProjectFs, cwd: string, now: () => number = 
 }
 
 /* Drops every listing of an environment's folders, as a burst there may have changed what they hold. */
-export function forgetInsideListings(fsKey: string): void {
+export function forgetInsideListings(place: FsPlace): void {
+    const folders = cacheKey(place, '');
+
     for (const key of [...listings.keys()]) {
-        if (key.startsWith(`${fsKey}\0`)) {
+        if (key.startsWith(folders)) {
             listings.delete(key);
         }
     }
@@ -125,22 +159,10 @@ export async function searchInside(place: InsidePlace, cwd: string, query: strin
 
 /* The files ripgrep says hold a hit, relative to `cwd`, or null when ripgrep is not there or could not search. */
 async function filesWithHits(fs: ProjectFs, cwd: string, query: string, options: GrepOptions): Promise<string[] | null> {
-    const args = [
-        'rg',
-        '--files-with-matches',
-        '--null',
-        ...(options.regex ? ['--engine=auto'] : ['--fixed-strings']),
-        options.caseSensitive ? '--case-sensitive' : '--ignore-case',
-        ...(options.wholeWord ? ['--word-regexp'] : []),
-        `--max-filesize=${MAX_FILE_BYTES}`,
-        '--no-messages',
-        '--',
-        query,
-        '.'
-    ];
-
     try {
-        const run = await fs.spawn(args, { cwd });
+        const inRepository = (await onGit(gitExecutorOn(fs), () => repositoryRoot(cwd))) !== null;
+        const args = ['rg', '--files-with-matches', '--null', ...ripgrepFlags(options, inRepository), '--', query, '.'];
+        const run = await fs.spawn(args, { cwd, timeoutMs: SEARCH_TIMEOUT_MS });
 
         // 1 is no hit at all; anything above is ripgrep missing or refusing, which the walk answers instead.
         if (run.code > 1) {
@@ -167,21 +189,20 @@ async function readText(fs: ProjectFs, path: string): Promise<string | null> {
         }
 
         return new TextDecoder('utf-8', { fatal: true }).decode(bytes);
-    } catch {
+    } catch (e) {
+        refuseSilentGuest(e);
+
         return null;
     }
 }
 
-/*
- * `fs.grep` inside. A regular expression is matched only where ripgrep picked the files: matched here over a whole tree,
- * one that backtracks without end would hold the machine, and the machine has no worker that reads through the guest.
- */
+/* `fs.grep` inside, answered with what it found so far once the time of a search without ripgrep on the machine is up. */
 export async function grepInside(place: InsidePlace, cwd: string, query: string, options: GrepOptions = {}): Promise<FsGrepResult> {
     const trimmed = query.trim();
     const limit = Math.min(options.limit ?? FS_GREP_MAX_RESULTS, FS_GREP_MAX_RESULTS);
 
     if (trimmed === '') {
-        return { matches: [], files: 0, truncated: false };
+        return grepResult([], false);
     }
 
     const pattern = toRegExp(trimmed, options);
@@ -193,10 +214,6 @@ export async function grepInside(place: InsidePlace, cwd: string, query: string,
     if (hits !== null) {
         candidates = hits.filter(isOpenName);
     } else {
-        if (options.regex === true) {
-            throw new GrepError('invalid-query', 'A regular expression inside this environment needs ripgrep there. Search for the text instead.');
-        }
-
         const listed = await listInsideFiles(place.fs, root);
 
         candidates = listed.files.filter(isOpenName);
@@ -206,18 +223,26 @@ export async function grepInside(place: InsidePlace, cwd: string, query: string,
 
     const matches: FsGrepMatch[] = [];
 
-    for (const path of candidates) {
-        if (matches.length >= limit) {
-            truncated = true;
-            break;
-        }
+    const thread = new GrepThread(pattern, options.budget);
 
-        const content = await readText(place.fs, posix.join(root, path));
+    try {
+        for (const path of candidates) {
+            const content = await readText(place.fs, posix.join(root, path));
 
-        if (content !== null) {
-            matches.push(...matchLines(path, content, pattern, limit - matches.length));
+            if (content === null && !thread.stopped) {
+                continue;
+            }
+            if (
+                content === null ||
+                (await thread.search({ kind: 'text', path, content }, limit - matches.length, (found) => matches.push(...found))) !== 'searched'
+            ) {
+                truncated = true;
+                break;
+            }
         }
+    } finally {
+        thread.end();
     }
 
-    return { matches, files: new Set(matches.map((match) => match.path)).size, truncated };
+    return grepResult(matches, truncated);
 }

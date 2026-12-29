@@ -229,6 +229,7 @@ export class CliVersions {
     private readonly npmLatest: NpmLatest;
     private readonly now: () => number;
     private readonly checked = new Map<AgentKind, { at: number; key: string; latest: Latest; error?: string }>();
+    private readonly npmPackages = new Map<AgentKind, string>();
     private readonly updating = new Map<AgentKind, Promise<CliVersion>>();
     // The version is the one the failed update left behind.
     private readonly failures = new Map<AgentKind, { error: string; version: string | null }>();
@@ -292,6 +293,7 @@ export class CliVersions {
             error = errorText(e);
         }
         this.checked.delete(kind);
+        this.npmPackages.delete(kind);
         this.options.providers.invalidate(kind);
         const after = await this.one(kind, true);
         // The registry may take a version back, so an install of Ruimte's own is also done at the lower version it was offered.
@@ -447,6 +449,28 @@ export class CliVersions {
         } catch {
             return false;
         }
+    }
+
+    /*
+     * The npm package a CLI of this machine is brought out as, whether npm, pnpm, bun or its maker's own script installed
+     * it. A found one is kept until an update through Ruimte, since an environment's status asks at every look.
+     */
+    npmPackageOf(kind: AgentKind): string | null {
+        const known = this.npmPackages.get(kind);
+
+        if (known !== undefined) {
+            return known;
+        }
+
+        const install = this.locate(kind);
+        const byNpm = install !== null && (install.script !== undefined || ['npm', 'pnpm', 'bun'].includes(install.method));
+
+        if (!byNpm || install.package === null) {
+            return null;
+        }
+        this.npmPackages.set(kind, install.package);
+
+        return install.package;
     }
 
     private revisionOf(kind: AgentKind): number {

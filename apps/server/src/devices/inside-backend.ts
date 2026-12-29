@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import { DeviceInfoSchema, DeviceInsideSchema, deviceTools, type DeviceAction, type DeviceInfo, type DeviceInside, type DeviceTool } from '@ruimte/contracts';
+import type { PlaceKey } from '../disk/place-key.ts';
 import { AdbShellSource } from './adb-shell-source.ts';
 import { AndroidBackend } from './android.ts';
 import { DeviceError } from './device-error.ts';
@@ -36,12 +37,12 @@ const SIMULATOR_INSIDE: ReadonlySet<DeviceTool> = new Set([
 ]);
 
 /* A short tag of an instance, so its backend and device ids never equal the machine's or another instance's. */
-export function insideTag(key: string): string {
+export function insideTag(key: PlaceKey): string {
     return createHash('sha256').update(key).digest('hex').slice(0, 12);
 }
 
 /* The backend id a backend of an instance has: the inner one's, marked with the instance. */
-export function insideBackendId(innerId: string, key: string): string {
+export function insideBackendId(innerId: string, key: PlaceKey): string {
     return `${innerId}-inside-${insideTag(key)}`;
 }
 

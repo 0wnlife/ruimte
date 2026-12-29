@@ -17,7 +17,10 @@ export interface WorktreeAgent {
 }
 
 export interface WorktreeAgents {
-    /* The agents working in a folder: chats and terminals whose cwd is in it, and the node the worktree was made for. */
+    /*
+     * The agents working in a folder of the place git runs in: chats and terminals whose cwd is in it, and the node the
+     * worktree was made for. Throws when it cannot be told of an agent that runs, since a merge or a removal goes by this.
+     */
     in(path: string, nodeId: string | undefined): WorktreeAgent[];
     /* Stops a node the way stopping it by hand does, and resolves once its CLI or shell was told to end. */
     stop(nodeId: string): Promise<void>;
@@ -263,8 +266,7 @@ export class WorktreeMerge {
             const notice = setTimeout(() => sink(phase, STILL_WAITING), this.waitNotice);
             const result = await streamGit([...settings, ...args], cwd, {
                 onLine: (line) => sink(phase, line),
-                onSpawn: (kill) => job.hold(kill),
-                group: true
+                onSpawn: (kill) => job.hold(kill)
             }).finally(() => clearTimeout(notice));
             if (job.canceled) {
                 const waiting = await operationOf(cwd);

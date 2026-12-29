@@ -22,6 +22,7 @@ import { adbScrcpyHost, ScrcpySource } from '../devices/scrcpy-source.ts';
 import { realCameraHost, SimulatorCamera, simctlWithEnv } from '../devices/simulator-camera.ts';
 import { createTreeLauncher, SimulatorTreeReader } from '../devices/simulator-tree.ts';
 import type { MachineHome } from '../disk/machine-home.ts';
+import type { PlaceKey } from '../disk/place-key.ts';
 import type { Environments } from '../environments/environments.ts';
 import { insideWorktreeRootsOf, locationKey, type InsideLocation } from '../environments/location.ts';
 import type { NodeLifecycle } from '../node-lifecycle.ts';
@@ -93,7 +94,7 @@ export interface DevicesBundle {
 type LocatedProjects = Pick<ProjectStore, 'locatedProjects' | 'openProjectIds'>;
 
 /* The folders of the projects that are open here and live in this instance, as the registry has them now. */
-function openFoldersIn(projects: LocatedProjects, key: string): string[] {
+function openFoldersIn(projects: LocatedProjects, key: PlaceKey): string[] {
     const open = new Set(projects.openProjectIds());
     return projects.locatedProjects().flatMap(({ projectId, location, folder }) => (open.has(projectId) && locationKey(location) === key ? [folder] : []));
 }
@@ -105,7 +106,7 @@ function insidePlaceOf(
     loginPath: string
 ): InsideDevicePlace {
     const key = locationKey(location);
-    const fs = environments.fsAt(location);
+    const fs = environments.files.fsAt(location);
     const folders = (): string[] => openFoldersIn(projects, key);
     return {
         key,
@@ -117,7 +118,7 @@ function insidePlaceOf(
         folders,
         roots: async () => {
             const open = folders();
-            const worktrees = await Promise.all(open.map((folder) => insideWorktreeRootsOf(fs, folder, environments.worktreeRootOf)));
+            const worktrees = await Promise.all(open.map((folder) => insideWorktreeRootsOf(fs, folder, environments.files.worktreeRootOf)));
             return [...new Set([...open, ...worktrees.flat()])];
         }
     };
@@ -129,13 +130,13 @@ function insidePlaceOf(
  */
 export function readyInsidePlaces(environments: Environments, projects: LocatedProjects): InsideDevicePlace[] {
     const open = new Set(projects.openProjectIds());
-    const places = new Map<string, InsideDevicePlace>();
+    const places = new Map<PlaceKey, InsideDevicePlace>();
     for (const { projectId, location, folder } of projects.locatedProjects()) {
         const key = locationKey(location);
-        if (places.has(key) || !open.has(projectId) || !environments.readyAt(location)) {
+        if (places.has(key) || !open.has(projectId) || !environments.files.readyAt(location)) {
             continue;
         }
-        const lookup = environments.placeNow({ projectId, cwd: folder });
+        const lookup = environments.placeNow({ owner: { kind: 'project', projectId }, cwd: folder });
         if (lookup.kind === 'inside') {
             places.set(key, insidePlaceOf(environments, projects, location, lookup.placement.path));
         }
@@ -171,7 +172,7 @@ export function wireDevices(
         scrcpyServer: scrcpyServer.available ? async () => await Bun.file(await scrcpyServer.path()).bytes() : null
     });
     // Looked for again once an instance got ready anew, so a guest that came back is asked with its new self.
-    places.environments.onReadyChange((key) => insideDevices.forget(key));
+    places.environments.ready.onReadyChange((key) => insideDevices.forget(key));
     const devices = new DeviceManager(
         process.platform === 'darwin'
             ? [

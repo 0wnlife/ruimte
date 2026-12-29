@@ -9,9 +9,10 @@ import { DeviceDriver } from '../devices/agent-driver.ts';
 import { CLAIM_IDLE_MS } from '../devices/device-claims.ts';
 import { nextTurn, OPEN_GATE, pngOf, ReadingBackend, RecordingBackend, SIMULATOR } from '../devices/device-test-helpers.ts';
 import { insideBackend } from '../devices/inside-backend.ts';
-import { insideOf, insidePlaceOn } from '../devices/inside-test-helpers.ts';
+import { INSIDE_KEY, INSIDE_LOCATION, insideOf, insidePlaceOn } from '../devices/inside-test-helpers.ts';
 import { DEVICE_READY_WAIT_MS, DeviceManager } from '../devices/manager.ts';
-import { LocationNotReady } from '../environments/location.ts';
+import { LocationNotReady, type InsideLocation } from '../environments/location.ts';
+import { placeInside } from '../testing/fake-instance.ts';
 import { FakeProjectFs } from '../testing/fake-project-fs.ts';
 import { deviceToolkit } from './device-tools.ts';
 import { toolAnswer, toolCall } from './tool-test-helpers.ts';
@@ -607,13 +608,13 @@ describe('the devices of an agent whose project lives inside an environment', ()
     let machine: RecordingBackend;
     let ready = true;
 
-    function located(fsKey: string): AgentHost {
+    function located(location: InsideLocation): AgentHost {
         ready = true;
-        fs = new FakeProjectFs({ key: fsKey }).seed({ [`${INSIDE_FOLDER}/build/app-debug.apk`]: 'APK' });
+        fs = new FakeProjectFs({ place: placeInside(location) }).seed({ [`${INSIDE_FOLDER}/build/app-debug.apk`]: 'APK' });
         insideBackendOf = new RecordingBackend(EMULATOR_INFO);
         machine = new RecordingBackend({ ...EMULATOR_INFO, deviceId: 'Pixel_7', name: 'Pixel 7' });
         const inside = insideBackend(insideBackendOf, insidePlaceOn(fs), { input: true, keeps: () => true });
-        const manager = new DeviceManager([machine], undefined, undefined, insideOf('dev/box', [inside]));
+        const manager = new DeviceManager([machine], undefined, undefined, insideOf(INSIDE_KEY, [inside]));
         return {
             projects: {
                 locate: (id: string) => (id.startsWith('chat-') ? { projectId: 'p1', folder: INSIDE_FOLDER, canvasId: 'main' } : null),
@@ -633,7 +634,7 @@ describe('the devices of an agent whose project lives inside an environment', ()
     }
 
     test('lists the devices inside its instance first, marked with it, then the machine', async () => {
-        host = located('dev/box');
+        host = located(INSIDE_LOCATION);
         const lines = await run('device_list', {});
         expect(lines).toHaveLength(2);
         expect(lines[0]).toMatch(/^device\tinside-[0-9a-f]{12}:Pixel_8\tPixel 8\tandroid\tsimulator\tAPI 35\tbooted\tinside Dev box$/);
@@ -641,12 +642,12 @@ describe('the devices of an agent whose project lives inside an environment', ()
     });
 
     test('never lists a device inside an instance its project does not live in', async () => {
-        host = located('dev/other');
+        host = located({ environment: 'dev', instance: 'other' });
         expect((await run('device_list', {})).map((line) => line.split('\t')[1])).toEqual(['Pixel_7']);
     });
 
     test('a node that shows the device of the machine drives that one, also when its instance has one of the same name', async () => {
-        host = located('dev/box');
+        host = located(INSIDE_LOCATION);
         machine.info = EMULATOR_INFO;
         const { platform, kind, name, runtime } = EMULATOR_INFO;
         const device = { platform, kind, name, runtime };
@@ -660,7 +661,7 @@ describe('the devices of an agent whose project lives inside an environment', ()
     });
 
     test('while its instance is not ready it gets no device, never one of the machine', async () => {
-        host = located('dev/box');
+        host = located(INSIDE_LOCATION);
         ready = false;
 
         await expect(run('device_app', { device: 'Pixel_7', action: 'launch', app: 'com.example.app' })).rejects.toThrow('Dev box is not running');
@@ -668,7 +669,7 @@ describe('the devices of an agent whose project lives inside an environment', ()
     });
 
     test('installs on a device inside by the path inside, with no copy out', async () => {
-        host = located('dev/box');
+        host = located(INSIDE_LOCATION);
         const id = (await run('device_list', {}))[0]!.split('\t')[1]!;
         const reads: string[] = [];
         const read = fs.read.bind(fs);
@@ -685,7 +686,7 @@ describe('the devices of an agent whose project lives inside an environment', ()
     });
 
     test('a device of the machine still gets a copy out in the temporary folder of the machine, gone after', async () => {
-        host = located('dev/box');
+        host = located(INSIDE_LOCATION);
 
         await run('device_install', { device: 'Pixel_7', path: 'build/app-debug.apk' });
 

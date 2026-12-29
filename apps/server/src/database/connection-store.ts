@@ -46,7 +46,7 @@ const PENDING_FILE = 'pending-databases.json';
 
 type DatabaseConnectionErrorCode = 'project-not-found' | 'connections-invalid' | 'rev-conflict' | 'path-outside-project';
 
-class DatabaseConnectionError extends CodedError<DatabaseConnectionErrorCode> {}
+export class DatabaseConnectionError extends CodedError<DatabaseConnectionErrorCode> {}
 
 interface DatabaseProjects {
     folderOf(projectId: string): string | null;

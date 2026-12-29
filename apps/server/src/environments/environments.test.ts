@@ -1,139 +1,34 @@
-import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
-import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises';
+import { afterEach, beforeEach, describe, expect, jest, test } from 'bun:test';
+import { mkdir, mkdtemp, rm, stat, symlink } from 'node:fs/promises';
 import { Socket } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { BackendLaunch, ChatSpawnOptions, SpawnChatProcess } from '@adecore/agents/chat';
-import { hostFs } from '../disk/project-fs.ts';
-import { FakeProjectFs } from '../testing/fake-project-fs.ts';
-import { shareInside } from './boot.ts';
-import {
-    Environments,
-    type EnvironmentAgents,
-    type EnvironmentProvider,
-    type EnvironmentState,
-    type EnvironmentStatus,
-    type EnvironmentTarget
-} from './environments.ts';
-import type { StartGuestFsOptions } from './guest-client.ts';
-import { LocationNotReady } from './location.ts';
+import { ANSWER_TIMEOUT_MS, MAX_ENVIRONMENT_DETAIL } from '@ruimte/contracts';
+import { projectKey } from '../disk/place-key.ts';
+import { shareInside, WRITE_HOOKS_SCRIPT } from './boot.ts';
+import { Environments, type TerminalPlace } from './environments.ts';
+import { INSTALL_TIMEOUT_MS } from './installs.ts';
+import type { PlaceLookup } from './placement.ts';
+import type { EnvironmentAgents, EnvironmentProvider, EnvironmentState, EnvironmentStatus } from './provider.ts';
+import { CHAT_ID_VARIABLE } from './start-owner.ts';
+import { fakeSpawn, INSTALL_LINE, insideAnswers, PREFIX, provider, scriptOf, type Answer, type Spawned } from './test-helpers.ts';
+import type { LocatedProject } from './units.ts';
 
 type ChatProcess = ReturnType<SpawnChatProcess>;
 
-interface Spawned {
-    options: ChatSpawnOptions;
-    written: string[];
-    killed: string[];
-}
+// Just within the deadline of getting ready, which leaves a terminal's create less than one program inside may take.
+const READY_AFTER_MS = ANSWER_TIMEOUT_MS - 6_000;
 
-/* What a program inside answers: text that ends it with that exit code, or `relay` for a guest that listens and stays. */
-type Answer = { stdout: string; code?: number; atOnce?: boolean } | 'relay';
-
-/* A spawn that runs nothing: each program inside answers what `reply` says for its argv. */
-function fakeSpawn(reply: (argv: string[]) => Answer) {
-    const spawned: Spawned[] = [];
-    const spawn = (options: ChatSpawnOptions): ChatProcess => {
-        let controller!: ReadableStreamDefaultController<Uint8Array>;
-        const stdout = new ReadableStream<Uint8Array>({
-            start: (start) => {
-                controller = start;
-            }
-        });
-        const entry: Spawned = { options, written: [], killed: [] };
-        const answer = reply(options.command);
-        const encode = (text: string) => new TextEncoder().encode(text);
-
-        spawned.push(entry);
-        if (typeof answer === 'object' && answer.atOnce === true) {
-            queueMicrotask(() => {
-                controller.close();
-                options.onExit(answer.code ?? 0);
-            });
-        } else if (answer === 'relay') {
-            // A banner first, which the relay has to skip, then the guest's ready frame.
-            queueMicrotask(() => controller.enqueue(encode('Welcome to the container\n{"c":-1,"t":"r"}\n')));
-        }
-
-        return {
-            pid: 4000 + spawned.length,
-            stdin: {
-                write: (chunk: string) => entry.written.push(chunk),
-                flush: () => undefined,
-                end: () => {
-                    if (typeof answer === 'object' && answer.atOnce !== true) {
-                        controller.enqueue(encode(answer.stdout));
-                        controller.close();
-                        queueMicrotask(() => options.onExit(answer.code ?? 0));
-                    }
-                }
-            },
-            stdout,
-            kill: (signal) => entry.killed.push(signal)
-        };
-    };
-
-    return { spawn, spawned };
-}
-
-const PREFIX = ['docker', 'exec', '-i'];
-
-function provider(state: { value: EnvironmentState }, overrides: Partial<EnvironmentProvider> = {}): EnvironmentProvider {
-    return {
-        id: 'docker/container',
-        instance: 1,
-        title: 'Docker',
-        description: '',
-        joinsArguments: false,
-        actions: [],
-        instances: null,
-        network: () => Promise.resolve('isolated'),
-        detect: () => Promise.resolve(false),
-        status: () => Promise.resolve({ state: state.value }),
-        control: (_target, action) => {
-            state.value = action === 'stop' || action === 'remove' ? 'stopped' : 'running';
-
-            return Promise.resolve();
-        },
-        exec: (_target, { tty }) => Promise.resolve(tty ? [...PREFIX, '-t', 'box'] : [...PREFIX, 'box']),
-        mounts: (target) => Promise.resolve([{ host: target.folder, inside: '/workspaces/app' }]),
-        ...overrides
-    };
-}
-
-/* The script a program inside runs: the argument after `sh -c`, wherever the prefix ends. */
-function scriptOf(argv: string[]): string {
-    return argv[argv.indexOf('-c') + 1] ?? '';
-}
-
-function insideAnswers(missing = '', inside: { path?: string; found?: string; afterInstall?: string; network?: string } = {}): (argv: string[]) => Answer {
-    let installed = false;
-
-    return (argv) => {
-        // The whole line, so a prefix that joins its arguments into one, as ssh does, answers the same.
-        const script = argv.join(' ');
-
-        if (script.includes('ruimte-relay')) {
-            return 'relay';
-        }
-        if (script.includes('missing=')) {
-            return { stdout: `/home/dev\n${missing}\n${inside.path ?? ''}\n${inside.found ?? ''}\n${inside.network ?? ''}` };
-        }
-        if (script.includes('eval "$2"')) {
-            installed = true;
-            return { stdout: '' };
-        }
-        if (script.includes('login_path=${1:-$PATH}')) {
-            return { stdout: installed ? (inside.afterInstall ?? '') : (inside.found ?? '') };
-        }
-        if (script.includes('ruimte-env.XXXXXX')) {
-            return { stdout: '/tmp/ruimte-env.abc' };
-        }
-        return { stdout: '' };
-    };
-}
+// Some project that lives inside, so a start whose project cannot be told may be one of its.
+const ELSEWHERE_INSIDE: LocatedProject = { projectId: 'in9', location: { environment: 'docker/container', instance: 'other' }, folder: '/workspaces/other' };
 
 let folder: string;
 let folders: Map<string, string>;
+// Which projects hold a node; the chat of `chatLaunch` is p1's.
+let holders: Map<string, string[]>;
+let located: LocatedProject[];
+let logged: string[];
 let environments: Environments;
 let fake: ReturnType<typeof fakeSpawn>;
 const state = { value: 'running' as EnvironmentState };
@@ -148,50 +43,98 @@ function setUp(reply: (argv: string[]) => Answer): void {
         spawn: fake.spawn,
         connect: () => new Socket(),
         folderOf: (projectId) => folders.get(projectId) ?? null,
+        projectsHolding: (nodeId) => holders.get(nodeId) ?? [],
+        located: () => located,
         machineEnv: { PATH: '/usr/bin', HOME: '/home/me' },
-        log: () => undefined
+        log: (message) => logged.push(message)
     });
     withProviders(provider(state));
     environments.serving(4210);
 }
 
-/* Lets the queued programs inside, each a turn of promises after the one before, run. */
-async function settled(): Promise<void> {
-    for (let turn = 0; turn < 20; turn++) {
-        await Promise.resolve();
+/* Lets the programs inside that are queued run until `condition` holds, with no clock involved. */
+async function until(condition: () => boolean): Promise<void> {
+    for (let turn = 0; turn < 500 && !condition(); turn++) {
+        await stat(folder);
     }
+    expect(condition()).toBe(true);
 }
 
-function chatLaunch(cwd: string): BackendLaunch {
-    return { cwd, command: ['claude'], env: {} } as unknown as BackendLaunch;
+/* Which of Ruimte's own programs ran inside since `from`, by the name each passes as `$0`. */
+function stopsSince(from: number): string[][] {
+    return fake.spawned
+        .slice(from)
+        .map(({ options }) => options.command)
+        .filter((command) => command.includes('ruimte-stop'))
+        .map((command) => command.slice(command.indexOf('ruimte-stop') + 1));
+}
+
+function placeOf(cwd = folder, projectId = 'p1'): PlaceLookup {
+    return environments.placeNow({ owner: { kind: 'project', projectId }, cwd });
+}
+
+function chatLaunch(cwd: string, chatId = 'chat-1'): BackendLaunch {
+    return { cwd, command: ['claude'], env: { [CHAT_ID_VARIABLE]: chatId } } as unknown as BackendLaunch;
+}
+
+function startChat(launch: BackendLaunch, options: Partial<ChatSpawnOptions> = {}): ChatProcess {
+    return launch.spawn!({ command: ['claude'], cwd: launch.cwd, env: {}, onExit: () => undefined, ...options });
+}
+
+function placeTerminal(
+    sessionId: string,
+    more: { cwd?: string; projectId?: string; agent?: string; base?: Record<string, string> } = {}
+): Promise<TerminalPlace> {
+    return environments.placeTerminal({
+        owner: { kind: 'project', projectId: more.projectId ?? 'p1' },
+        cwd: more.cwd ?? folder,
+        sessionId,
+        run: { kind: 'shell' },
+        agent: more.agent,
+        variables: { base: more.base ?? {} }
+    });
+}
+
+async function insideTerminal(sessionId: string, base: Record<string, string> = {}): Promise<Extract<TerminalPlace, { kind: 'inside' }>['terminal']> {
+    const place = await placeTerminal(sessionId, { base });
+
+    if (place.kind !== 'inside') {
+        throw new Error('not inside');
+    }
+
+    return place.terminal;
 }
 
 beforeEach(async () => {
     folder = await mkdtemp(join(tmpdir(), 'ruimte-environments-'));
     folders = new Map([['p1', folder]]);
+    holders = new Map([['chat-1', ['p1']]]);
+    located = [];
+    logged = [];
     state.value = 'running';
     setUp(insideAnswers());
 });
 
 afterEach(async () => {
+    jest.useRealTimers();
     environments.dispose();
     await rm(folder, { recursive: true, force: true });
 });
 
 describe('a project with no binding', () => {
     test('runs on the machine, its chats too', () => {
-        expect(environments.placeNow({ cwd: folder })).toEqual({ kind: 'machine' });
-        const spawned = environments.decorate(chatLaunch(folder)).spawn!({ command: ['claude'], cwd: folder, env: {}, onExit: () => undefined });
+        expect(placeOf()).toEqual({ kind: 'machine' });
+        const spawned = startChat(environments.ofProcess(chatLaunch(folder)));
 
         expect(spawned.pid).toBeGreaterThan(0);
         expect(fake.spawned.at(-1)!.options.command).toEqual(['claude']);
     });
 
     test('a launch made before the project was bound still runs inside once it is', async () => {
-        const decorated = environments.decorate(chatLaunch(folder));
+        const decorated = environments.ofProcess(chatLaunch(folder));
         await environments.bind('p1', 'docker/container');
 
-        decorated.spawn!({ command: ['claude'], cwd: folder, env: {}, onExit: () => undefined });
+        startChat(decorated);
 
         expect(fake.spawned.at(-1)!.options.command.slice(0, 4)).toEqual([...PREFIX, 'box']);
     });
@@ -202,9 +145,9 @@ describe('a bound project', () => {
         const status = await environments.bind('p1', 'docker/container');
 
         expect(status).toMatchObject({ environment: 'docker/container', state: 'running', ready: true });
-        const writes = fake.spawned.filter((spawn) => scriptOf(spawn.options.command).includes('cat > "$1"'));
+        const writes = fake.spawned.filter((spawn) => scriptOf(spawn.options.command).includes(WRITE_HOOKS_SCRIPT));
         expect(writes.map((spawn) => spawn.options.command.at(-1))).toEqual(['/home/dev/.claude/settings.json', '/home/dev/.codex/hooks.json']);
-        expect(JSON.parse(writes[0]!.written.join('')).hooks.Stop).toBeDefined();
+        expect(JSON.parse(Buffer.from(writes[0]!.written.join('').split('\n')[1]!, 'base64').toString()).hooks.Stop).toBeDefined();
         expect(fake.spawned.filter((spawn) => spawn.options.command.includes('ruimte-relay') && spawn.options.command.at(-1) === '4210')).toHaveLength(1);
     });
 
@@ -217,7 +160,7 @@ describe('a bound project', () => {
             detail: 'Docker lacks what Ruimte needs inside: base64, node-or-bun'
         });
         // A refused start gives the real reason, not only that it is not ready.
-        expect(environments.placeNow({ cwd: folder })).toMatchObject({ kind: 'blocked', reason: expect.stringContaining('lacks what Ruimte needs inside') });
+        expect(placeOf()).toMatchObject({ kind: 'blocked', reason: expect.stringContaining('lacks what Ruimte needs inside') });
     });
 
     test('is failed with what the guest said when its relay ends before it listens', async () => {
@@ -246,18 +189,19 @@ describe('a bound project', () => {
     });
 
     test('runs a folder inside at its path there', async () => {
+        await mkdir(join(folder, 'src'));
         await environments.bind('p1', 'docker/container');
 
-        expect(environments.placeNow({ cwd: join(folder, 'src') })).toMatchObject({ kind: 'inside', cwd: '/workspaces/app/src' });
+        expect(placeOf(join(folder, 'src'))).toMatchObject({ kind: 'inside', cwd: '/workspaces/app/src' });
     });
 
     test('runs nothing on the machine while it is stopped', async () => {
         state.value = 'stopped';
         await environments.bind('p1', 'docker/container');
 
-        expect(environments.placeNow({ cwd: folder })).toMatchObject({ kind: 'blocked' });
-        const decorated = environments.decorate(chatLaunch(folder));
-        expect(() => decorated.spawn!({ command: ['claude'], cwd: folder, env: {}, onExit: () => undefined })).toThrow('not ready');
+        expect(placeOf()).toMatchObject({ kind: 'blocked' });
+        const decorated = environments.ofProcess(chatLaunch(folder));
+        expect(() => startChat(decorated)).toThrow('not ready');
     });
 
     test('becomes ready when a person starts it', async () => {
@@ -265,7 +209,7 @@ describe('a bound project', () => {
         await environments.bind('p1', 'docker/container');
 
         expect(await environments.control('p1', 'start')).toMatchObject({ state: 'running', ready: true });
-        expect(environments.placeNow({ cwd: folder }).kind).toBe('inside');
+        expect(placeOf().kind).toBe('inside');
     });
 
     test('says why when a start fails, and stays blocked', async () => {
@@ -274,7 +218,7 @@ describe('a bound project', () => {
         await environments.bind('p1', 'docker/container');
 
         expect(await environments.control('p1', 'start')).toMatchObject({ state: 'failed', detail: 'image not found' });
-        expect(environments.placeNow({ cwd: folder }).kind).toBe('blocked');
+        expect(placeOf().kind).toBe('blocked');
     });
 
     test('never turns ready from a refresh that began before a stop', async () => {
@@ -296,12 +240,12 @@ describe('a bound project', () => {
 
         expect(await stopping).toMatchObject({ state: 'stopped', ready: false });
         expect(announced).not.toContain(true);
-        expect(environments.placeNow({ cwd: folder }).kind).toBe('blocked');
+        expect(placeOf().kind).toBe('blocked');
     });
 
     test('starts a chat CLI inside, its variables on stdin and none of the machine variables', async () => {
         await environments.bind('p1', 'docker/container');
-        const decorated = environments.decorate(chatLaunch(folder));
+        const decorated = environments.ofProcess(chatLaunch(folder));
         const before = fake.spawned.length;
 
         decorated.spawn!({
@@ -323,7 +267,7 @@ describe('a bound project', () => {
         await environments.bind('p1', 'docker/container');
         const before = fake.spawned.length;
 
-        environments.decorate(chatLaunch(folder)).spawn!({ command: ['claude', "it's"], cwd: folder, env: {}, onExit: () => undefined });
+        startChat(environments.ofProcess(chatLaunch(folder)), { command: ['claude', "it's"] });
 
         const command = fake.spawned[before]!.options.command;
         expect(command).toHaveLength(3);
@@ -332,57 +276,53 @@ describe('a bound project', () => {
         expect(command[2]).toEndWith(`'claude' 'it'\\''s'`);
     });
 
-    test('stops a chat inside as well as its exec client, and forgets its pid once it ends', async () => {
+    test('stops a chat inside before its exec client, which may be the only way in', async () => {
         await environments.bind('p1', 'docker/container');
         let ended = false;
-        const chat = environments.decorate(chatLaunch(folder)).spawn!({
-            command: ['claude'],
-            cwd: folder,
-            env: {},
+        const chat = startChat(environments.ofProcess(chatLaunch(folder)), {
             onExit: () => {
                 ended = true;
             }
         });
+        const from = fake.spawned.length;
         const exec = fake.spawned.at(-1)!;
 
         chat.kill('SIGTERM');
+        expect(exec.killed).toEqual([]);
+        await until(() => exec.killed.length > 0);
+
         expect(exec.killed).toEqual(['SIGTERM']);
-        await settled();
-        expect(fake.spawned.at(-1)!.options.command).toContain('ruimte-stop');
+        expect(stopsSince(from)).toEqual([[expect.stringMatching(/^\/tmp\/ruimte-chat-[0-9a-f]{8}\.pid$/), 'stop', '2000']]);
 
         exec.options.onExit(0);
         expect(ended).toBe(true);
-        await settled();
-        expect(fake.spawned.at(-1)!.options.command).toContain('ruimte-remove');
     });
 
-    test('removes a pid file only after the stop that reads it', async () => {
+    test('kills a chat inside at once when it is killed here', async () => {
         await environments.bind('p1', 'docker/container');
-        const lookup = environments.placeNow({ cwd: folder });
+        const chat = startChat(environments.ofProcess(chatLaunch(folder)));
+        const from = fake.spawned.length;
 
-        if (lookup.kind !== 'inside') {
-            throw new Error('not inside');
-        }
-        const terminal = await environments.terminal(lookup, 'node-2', {}, { kind: 'shell' });
-        const before = fake.spawned.length;
+        chat.kill('SIGKILL');
+        await until(() => stopsSince(from).length > 0);
 
-        terminal.stop('HUP');
-        terminal.ended();
-        // Nothing runs beside the stop: the removal waits for it to end.
-        await settled();
-        const names = fake.spawned.slice(before).map((spawn) => spawn.options.command.find((arg) => arg === 'ruimte-stop' || arg === 'ruimte-remove'));
+        expect(stopsSince(from)[0]!.slice(1)).toEqual(['stop', '0']);
+    });
 
-        expect(names).toEqual(['ruimte-stop', 'ruimte-remove']);
+    test('looks after a chat inside whose exec client ended by itself, as on a lost connection', async () => {
+        await environments.bind('p1', 'docker/container');
+        startChat(environments.ofProcess(chatLaunch(folder)));
+        const from = fake.spawned.length;
+
+        fake.spawned.at(-1)!.options.onExit(255);
+        await until(() => stopsSince(from).length > 0);
+
+        expect(stopsSince(from)[0]![1]).toBe('ended');
     });
 
     test('starts a terminal on the tty prefix, its variables in a file written first', async () => {
         await environments.bind('p1', 'docker/container');
-        const lookup = environments.placeNow({ cwd: folder });
-
-        if (lookup.kind !== 'inside') {
-            throw new Error('not inside');
-        }
-        const terminal = await environments.terminal(lookup, 'node-1', { RUIMTE_HOOK_TOKEN: 'tok' }, { kind: 'shell' });
+        const terminal = await insideTerminal('node-1', { RUIMTE_HOOK_TOKEN: 'tok' });
 
         expect([terminal.shell, ...terminal.args.slice(0, 4)]).toEqual(['docker', 'exec', '-i', '-t', 'box']);
         expect(terminal.args.slice(-4)).toEqual([
@@ -394,8 +334,39 @@ describe('a bound project', () => {
         const envWrite = fake.spawned.find((spawn) => scriptOf(spawn.options.command).includes('ruimte-env.XXXXXX'))!;
         expect(envWrite.written.join('')).toBe("export RUIMTE_HOOK_TOKEN='tok'\n");
 
+        // One that never starts leaves no file with its token behind.
+        const from = fake.spawned.length;
         terminal.discard();
-        expect(fake.spawned.at(-1)!.options.command.slice(-2)).toEqual(['ruimte-remove', '/tmp/ruimte-env.abc']);
+        await until(() => stopsSince(from).length > 0);
+        expect(stopsSince(from)[0]!.at(-1)).toBe('/tmp/ruimte-env.abc');
+    });
+
+    test('takes the variables of a terminal away that was placed only after its create gave up', async () => {
+        state.value = 'stopped';
+        await environments.bind('p1', 'docker/container');
+        environments.dispose();
+        const wrote = Promise.withResolvers<void>();
+        const answers = insideAnswers();
+        const answered = Promise.withResolvers<{ state: EnvironmentState }>();
+        setUp((argv) => (scriptOf(argv).includes('ruimte-env.XXXXXX') ? { stdout: '/tmp/ruimte-env.late', after: wrote.promise } : answers(argv)));
+        let asked = 0;
+        withProviders(provider(state, { status: () => (++asked === 1 ? Promise.resolve({ state: 'stopped' }) : answered.promise) }));
+        await environments.bind('p1', 'docker/container');
+        jest.useFakeTimers();
+
+        const placing = placeTerminal('node-9');
+        await until(() => asked === 2);
+        // Ready just within its own deadline, which leaves the terminal too little of the one for the whole create.
+        jest.advanceTimersByTime(READY_AFTER_MS);
+        answered.resolve({ state: 'running' });
+        await until(() => fake.spawned.some((spawn) => scriptOf(spawn.options.command).includes('ruimte-env.XXXXXX')));
+        jest.advanceTimersByTime(ANSWER_TIMEOUT_MS - READY_AFTER_MS);
+
+        expect(await placing).toMatchObject({ kind: 'blocked', reason: expect.stringContaining('did not get ready in time') });
+        const from = fake.spawned.length;
+        wrote.resolve();
+        await until(() => stopsSince(from).length > 0);
+        expect(stopsSince(from)[0]!.at(-1)).toBe('/tmp/ruimte-env.late');
     });
 
     test('runs on the machine again once a person unbinds it, with no false failure on the way', async () => {
@@ -404,7 +375,7 @@ describe('a bound project', () => {
         environments.onChange((status) => announced.push(status.state));
         await environments.bind('p1', null);
 
-        expect(environments.placeNow({ cwd: folder })).toEqual({ kind: 'machine' });
+        expect(placeOf()).toEqual({ kind: 'machine' });
         expect(announced).not.toContain('failed');
     });
 
@@ -431,7 +402,7 @@ describe('a bound project', () => {
 
         expect(await environments.control('p1', 'remove')).toMatchObject({ state: 'stopped', ready: false });
         expect(changes[0]).toBe('stopping');
-        expect(environments.placeNow({ cwd: folder }).kind).toBe('blocked');
+        expect(placeOf().kind).toBe('blocked');
         expect(await environments.control('p1', 'rebuild')).toMatchObject({ state: 'running', ready: true });
         expect(changes).toContain('starting');
         expect(asked).toEqual(['remove', 'rebuild']);
@@ -453,7 +424,7 @@ describe('a bound project', () => {
 
         status.resolve({ state: 'running' });
         expect(await binding).toMatchObject({ ready: false });
-        expect(environments.placeNow({ cwd: folder }).kind).toBe('blocked');
+        expect(placeOf().kind).toBe('blocked');
         rebuilt.resolve();
         expect(await rebuilding).toMatchObject({ ready: true });
     });
@@ -473,12 +444,13 @@ describe('a bound project', () => {
         const real = join(folder, 'real');
         const linked = join(folder, 'linked');
         await mkdir(real);
+        await mkdir(join(real, 'src'));
         await symlink(real, linked);
         folders.set('p1', linked);
         withProviders(provider(state, { mounts: () => Promise.resolve([{ host: real, inside: '/workspaces/app' }]) }));
         await environments.bind('p1', 'docker/container');
 
-        expect(environments.placeNow({ cwd: join(linked, 'src') })).toMatchObject({ kind: 'inside', cwd: '/workspaces/app/src' });
+        expect(placeOf(join(linked, 'src'))).toMatchObject({ kind: 'inside', cwd: '/workspaces/app/src' });
     });
 
     test('prepares again once its extension defined it anew', async () => {
@@ -496,7 +468,7 @@ describe('a bound project', () => {
         });
         changed();
 
-        expect(environments.placeNow({ cwd: folder }).kind).toBe('blocked');
+        expect(placeOf().kind).toBe('blocked');
         expect(await environments.status('p1')).toMatchObject({ ready: true });
         expect(relays()).toBe(2);
     });
@@ -505,11 +477,11 @@ describe('a bound project', () => {
         state.value = 'stopped';
         await environments.bind('p1', 'docker/container');
 
-        expect(await environments.placeTerminal(folder, 'node-3', {}, { kind: 'shell' })).toMatchObject({
+        expect(await placeTerminal('node-3')).toMatchObject({
             kind: 'blocked',
             reason: expect.stringContaining('not ready')
         });
-        expect(await environments.placeTerminal(join(folder, '..', 'elsewhere'), 'node-4', {}, { kind: 'shell' })).toEqual({ kind: 'machine' });
+        expect(await placeTerminal('node-4', { projectId: 'p2' })).toEqual({ kind: 'machine' });
     });
 
     test('serves a start or stop only while its extension defines it', async () => {
@@ -525,83 +497,179 @@ describe('a bound project', () => {
         withProviders();
         await environments.refresh('p1');
 
-        expect(environments.placeNow({ cwd: folder }).kind).toBe('blocked');
+        expect(placeOf().kind).toBe('blocked');
     });
 
-    test('follows the project to where it is now, and leaves its old folder alone', async () => {
-        await environments.bind('p1', 'docker/container');
-        const moved = join(folder, 'moved');
-        folders.set('p1', moved);
+    test('reads the settings of a CLI again when they changed meanwhile, and leaves them alone when that goes on', async () => {
+        environments.dispose();
+        const answers = insideAnswers();
+        setUp((argv) => (scriptOf(argv) === WRITE_HOOKS_SCRIPT && argv.at(-1)!.includes('.claude') ? { stdout: 'changed' } : answers(argv)));
 
-        expect(environments.placeNow({ cwd: folder })).toEqual({ kind: 'machine' });
-        expect(environments.placeNow({ cwd: moved }).kind).not.toBe('machine');
+        expect(await environments.bind('p1', 'docker/container')).toMatchObject({ ready: true });
+        const writes = fake.spawned.filter(
+            (spawn) => scriptOf(spawn.options.command) === WRITE_HOOKS_SCRIPT && spawn.options.command.at(-1)!.includes('.claude')
+        );
+        expect(writes).toHaveLength(3);
+        expect(logged.join('\n')).toContain('kept changing');
+    });
+
+    test('is failed when a program inside writes without end, and that program is killed', async () => {
+        environments.dispose();
+        const answers = insideAnswers();
+        setUp((argv) => (argv.join(' ').includes('missing=') ? { stdout: 'x'.repeat(1024 * 1024 + 1) } : answers(argv)));
+
+        expect(await environments.bind('p1', 'docker/container')).toMatchObject({ state: 'failed', detail: expect.stringContaining('wrote more than') });
+        expect(fake.spawned.find((spawn) => spawn.options.command.join(' ').includes('missing='))!.killed).toEqual(['SIGKILL']);
+    });
+
+    test('cuts a long reason to what the wire carries and keeps its end, where the cause is', async () => {
+        await environments.bind('p1', 'docker/container');
+        withProviders(provider(state, { control: () => Promise.reject(new Error(`${'layer '.repeat(2_000)}exit 7`)) }));
+
+        const { detail } = await environments.control('p1', 'restart');
+
+        expect(detail).toHaveLength(MAX_ENVIRONMENT_DETAIL);
+        expect(detail).toStartWith('...');
+        expect(detail).toEndWith('exit 7');
+    });
+
+    test('stays ready when the environment it had before answers late', async () => {
+        const answered = Promise.withResolvers<{ state: EnvironmentState }>();
+        withProviders(provider(state, { status: () => answered.promise }), provider(state, { id: 'other/box', title: 'Other' }));
+        const first = environments.bind('p1', 'docker/container');
+        expect(await environments.bind('p1', 'other/box')).toMatchObject({ ready: true });
+
+        answered.resolve({ state: 'stopped' });
+        await first;
+
+        expect(placeOf().kind).toBe('inside');
+        expect(environments.ready.isReady(projectKey('p1'))).toBe(true);
+    });
+
+    test('goes on when it is bound elsewhere during a start, whose end is no news about it', async () => {
+        const started = Promise.withResolvers<void>();
+        withProviders(provider(state, { control: () => started.promise }), provider(state, { id: 'other/box', title: 'Other' }));
+        await environments.bind('p1', 'docker/container');
+        const announced: EnvironmentStatus[] = [];
+        const starting = environments.control('p1', 'restart');
+
+        expect(await environments.bind('p1', 'other/box')).toMatchObject({ environment: 'other/box', ready: true });
+        expect(environments.isControlling('p1')).toBe(false);
+        environments.onChange((status) => announced.push(status));
+        started.reject(new Error('gone wrong'));
+
+        expect(await starting).toMatchObject({ environment: 'other/box', ready: true });
+        expect(announced.map((status) => status.state)).not.toContain('failed');
+        expect(placeOf().kind).toBe('inside');
+    });
+
+    test('says a start or stop is under way, so a client offers no second one', async () => {
+        const started = Promise.withResolvers<void>();
+        withProviders(provider(state, { control: () => started.promise }));
+        await environments.bind('p1', 'docker/container');
+        const starting = environments.control('p1', 'restart');
+
+        expect(await environments.status('p1')).toMatchObject({ busy: true });
+        started.resolve();
+        expect((await starting).busy).toBeUndefined();
+    });
+
+    test('tells it is ready once all is there, and that it is not before the way back is let go of', async () => {
+        const relay = () => fake.spawned.find((spawn) => spawn.options.command.includes('ruimte-relay'));
+        const heard: [string, boolean, string[] | undefined][] = [];
+        environments.ready.onReadyChange((key, ready) => heard.push([key, ready, relay()?.killed.slice()]));
+
+        await environments.bind('p1', 'docker/container');
+        await environments.bind('p1', null);
+
+        expect(heard).toEqual([
+            [projectKey('p1'), true, []],
+            [projectKey('p1'), false, []]
+        ]);
+        expect(relay()!.killed).toEqual(['SIGTERM']);
     });
 });
 
-describe('a worktree', () => {
-    async function worktreeOf(main: string, name: string): Promise<string> {
-        const worktree = join(folder, 'worktrees', name);
-        await mkdir(worktree, { recursive: true });
-        await writeFile(join(worktree, '.git'), `gitdir: ${main}/.git/worktrees/${name}\n`);
-
-        return worktree;
-    }
-
-    test('belongs to a project in a subfolder of its main checkout at the same place in it', async () => {
-        const repo = join(folder, 'repo');
-        folders.set('p1', join(repo, 'web'));
+describe('who a start belongs to', () => {
+    test('decides where it runs, whatever folder it starts in', async () => {
+        const nested = join(folder, 'nested');
+        await mkdir(nested);
+        folders.set('p2', nested);
         await environments.bind('p1', 'docker/container');
-        const worktree = await worktreeOf(repo, 'a');
 
-        expect(environments.placeNow({ cwd: join(worktree, 'web') }).kind).toBe('blocked');
-        expect(environments.placeNow({ cwd: join(worktree, 'api') })).toEqual({ kind: 'machine' });
+        expect(placeOf(nested, 'p2')).toEqual({ kind: 'machine' });
+        expect(placeOf(nested, 'p1')).toMatchObject({ kind: 'inside', cwd: '/workspaces/app/nested' });
     });
 
-    test('belongs to a project whose folder holds its main checkout', async () => {
-        const outer = join(folder, 'outer');
-        const repo = join(outer, 'repo');
-        folders.set('p1', outer);
-        await environments.bind('p1', 'docker/container');
+    test('is unknown for a chat no project holds, which starts only where no project may run inside', async () => {
+        const stray = environments.ofProcess(chatLaunch(folder, 'stray'));
 
-        expect(environments.placeNow({ cwd: await worktreeOf(repo, 'a') }).kind).toBe('blocked');
+        expect(startChat(stray).pid).toBeGreaterThan(0);
+        located = [ELSEWHERE_INSIDE];
+        expect(() => startChat(stray)).toThrow('cannot tell which project');
+        located = [];
+        await environments.bind('p1', 'docker/container');
+        expect(() => startChat(stray)).toThrow('cannot tell which project');
     });
 
-    test('of a repository with two projects goes to the one at the same place in it', async () => {
-        const repo = join(folder, 'repo');
-        folders.set('p1', repo);
-        folders.set('p2', join(repo, 'web'));
-        withProviders(provider(state), provider(state, { id: 'other/box', title: 'Other' }));
-        await environments.bind('p1', 'docker/container');
-        state.value = 'stopped';
-        await environments.bind('p2', 'other/box');
-        const worktree = await worktreeOf(repo, 'b');
+    test('goes no further than here: the CLI never sees the id of its chat', () => {
+        expect(environments.ofProcess(chatLaunch(folder)).env).toEqual({});
+    });
+});
 
-        // The root of the worktree is the root project's, ready in Docker; its web folder is the web project's, still stopped.
-        expect(environments.placeNow({ cwd: worktree })).toMatchObject({ kind: 'blocked', reason: expect.stringContaining('is not shared with Docker') });
-        expect(environments.placeNow({ cwd: join(worktree, 'web') })).toMatchObject({ kind: 'blocked', reason: expect.stringContaining('Other') });
+describe('a chat whose agent is told its folder', () => {
+    test('is refused where the folder has another path inside, with what to do about it', async () => {
+        await environments.bind('p1', 'docker/container');
+
+        expect(() => startChat(environments.ofProtocol(chatLaunch(folder)))).toThrow(`has it at /workspaces/app. Mount it at ${folder} there too`);
     });
 
-    test('written with a relative gitdir is found against its own folder', async () => {
-        const repo = join(folder, 'repo');
-        folders.set('p1', repo);
+    test('runs where the folder has the same path, without the folders beside it that do not', async () => {
+        withProviders(
+            provider(state, {
+                mounts: () =>
+                    Promise.resolve([
+                        { host: folder, inside: folder },
+                        { host: '/srv/docs', inside: '/docs' }
+                    ])
+            })
+        );
         await environments.bind('p1', 'docker/container');
-        const worktree = join(folder, 'worktrees', 'd');
-        await mkdir(worktree, { recursive: true });
-        await writeFile(join(worktree, '.git'), 'gitdir: ../../repo/.git/worktrees/d\n');
+        const launch = environments.ofProtocol({ ...chatLaunch(folder), folders: [join(folder, 'more'), '/srv/docs', '/srv/other'] });
 
-        expect(environments.placeNow({ cwd: worktree }).kind).toBe('blocked');
+        startChat(launch);
+
+        expect(launch.folders).toEqual([join(folder, 'more')]);
+        expect(fake.spawned.at(-1)!.options.command.slice(0, 4)).toEqual([...PREFIX, 'box']);
     });
 
-    test('made after a first look is still found, since nothing is cached', async () => {
-        const repo = join(folder, 'repo');
-        folders.set('p1', repo);
-        await environments.bind('p1', 'docker/container');
-        const later = join(folder, 'worktrees', 'c');
-        await mkdir(later, { recursive: true });
+    test('is left as it is on the machine', () => {
+        const launch = environments.ofProtocol({ ...chatLaunch(folder), folders: ['/srv/docs'] });
 
-        expect(environments.placeNow({ cwd: later })).toEqual({ kind: 'machine' });
-        await worktreeOf(repo, 'c');
-        expect(environments.placeNow({ cwd: later }).kind).toBe('blocked');
+        startChat(launch);
+
+        expect(launch.folders).toEqual(['/srv/docs']);
+        expect(fake.spawned.at(-1)!.options.command).toEqual(['claude']);
+    });
+});
+
+describe('a chat that runs in the daemon', () => {
+    test('may go on until its project is bound, ready or not', async () => {
+        const { check } = environments.inDaemon(chatLaunch(folder));
+
+        expect(check).not.toThrow();
+        await environments.bind('p1', 'docker/container');
+        expect(check).toThrow('runs its commands on this machine, while this project runs in Docker');
+        await environments.bind('p1', null);
+        expect(check).not.toThrow();
+    });
+
+    test('may not where its project cannot be told and one may run inside', () => {
+        const { check } = environments.inDaemon(chatLaunch(folder, 'stray'));
+
+        expect(check).not.toThrow();
+        located = [ELSEWHERE_INSIDE];
+        expect(check).toThrow('cannot run here');
     });
 });
 
@@ -612,7 +680,7 @@ function agents(accountFolders: string[] = []): EnvironmentAgents {
                 kind: 'claude',
                 title: 'Claude Code',
                 executable: 'claude',
-                install: 'curl -fsSL https://claude.ai/install.sh | bash',
+                install: INSTALL_LINE,
                 home: { env: 'CLAUDE_CONFIG_DIR', folder: accountFolders[0] ?? null, loginEnv: ['ANTHROPIC_API_KEY'] }
             },
             { kind: 'grok', title: 'Grok', executable: 'grok', install: null, home: null }
@@ -629,9 +697,9 @@ describe('the agent CLIs inside', () => {
     test('a chat whose CLI is not inside does not start, and says how to install it', async () => {
         environments.useAgents(agents());
         await environments.bind('p1', 'docker/container');
-        const decorated = environments.decorate(chatLaunch(folder));
+        const decorated = environments.ofProcess(chatLaunch(folder));
 
-        expect(() => decorated.spawn!({ command: ['/usr/local/bin/claude'], cwd: folder, env: {}, onExit: () => undefined })).toThrow(
+        expect(() => startChat(decorated, { command: ['/usr/local/bin/claude'] })).toThrow(
             'Claude Code is not installed in Docker. Install it from Run, Environment.'
         );
         expect(await environments.status('p1')).toMatchObject({
@@ -647,11 +715,11 @@ describe('the agent CLIs inside', () => {
         environments.useAgents(agents());
         await environments.bind('p1', 'docker/container');
 
-        expect(await environments.placeTerminal(folder, 'n1', {}, { kind: 'shell' }, 'claude')).toMatchObject({
+        expect(await placeTerminal('n1', { agent: 'claude' })).toMatchObject({
             kind: 'blocked',
             reason: expect.stringContaining('Claude Code is not installed in Docker')
         });
-        expect((await environments.placeTerminal(folder, 'n2', {}, { kind: 'shell' })).kind).toBe('inside');
+        expect((await placeTerminal('n2')).kind).toBe('inside');
     });
 
     test('a chat runs the CLI inside by its name, on the login PATH, signed in with the account folder the machine shares', async () => {
@@ -675,7 +743,7 @@ describe('the agent CLIs inside', () => {
             await environments.bind('p1', 'docker/container');
             const before = fake.spawned.length;
 
-            environments.decorate(chatLaunch(folder)).spawn!({
+            environments.ofProcess(chatLaunch(folder)).spawn!({
                 command: ['/usr/local/bin/claude', '-p'],
                 cwd: folder,
                 env: { PATH: '/usr/bin', HOME: '/home/me', ANTHROPIC_API_KEY: 'sk-test' },
@@ -708,47 +776,158 @@ describe('the agent CLIs inside', () => {
             await rm(account, { recursive: true, force: true });
         }
     });
+});
 
-    test('installs a CLI with its own install line and is ready with it once it is on the PATH', async () => {
+describe('installing a CLI inside', () => {
+    let changes: EnvironmentStatus[];
+
+    /* A ready environment without the CLI, whose installer answers `installer`. */
+    async function ready(installer: Answer, inside: Parameters<typeof insideAnswers>[1] = { path: '/usr/bin' }): Promise<void> {
+        const answers = insideAnswers('', inside);
         environments.dispose();
-        setUp(insideAnswers('', { path: '/usr/bin', found: '', afterInstall: ' claude' }));
+        setUp((argv) => (argv.at(-1)?.includes(INSTALL_LINE) === true ? installer : answers(argv)));
         environments.useAgents(agents());
         await environments.bind('p1', 'docker/container');
-        const changes: EnvironmentStatus[] = [];
+        changes = [];
+        environments.onChange((status) => changes.push(status));
+    }
+
+    function installers(): Spawned[] {
+        return fake.spawned.filter((spawn) => spawn.options.command.at(-1) === INSTALL_LINE);
+    }
+
+    async function installed(): Promise<EnvironmentStatus> {
+        await until(() => changes.length > 0 && changes.at(-1)?.install?.state !== 'installing');
+
+        return changes.at(-1)!;
+    }
+
+    test('runs its own install line and has the CLI once the login PATH finds it, also in a folder the installer added', async () => {
+        environments.dispose();
+        setUp(insideAnswers('', { path: '/usr/bin', afterInstall: { path: '/usr/bin:/home/dev/.claude/bin', found: ' claude' } }));
+        environments.useAgents(agents());
+        await environments.bind('p1', 'docker/container');
+        changes = [];
         environments.onChange((status) => changes.push(status));
 
         expect(environments.install('p1', 'claude')).toMatchObject({ ready: true, install: { kind: 'claude', state: 'installing' } });
         expect(() => environments.install('p1', 'claude')).toThrow('already being installed');
-        await settled();
+        const last = await installed();
 
-        const install = fake.spawned.find((spawn) => spawn.options.command.join(' ').includes('eval "$2"'))!;
-        expect(install.options.command.slice(-2)).toEqual(['/usr/bin', 'curl -fsSL https://claude.ai/install.sh | bash']);
-        expect(changes.at(-1)).toMatchObject({
+        expect(decodedEnv(installers()[0]!)).toContain("export PATH='/usr/bin'");
+        expect(last).toMatchObject({
             ready: true,
             clis: [
                 { kind: 'claude', installed: true },
                 { kind: 'grok', installed: false }
             ]
         });
-        expect(changes.at(-1)!.install).toBeUndefined();
-        expect(() => environments.decorate(chatLaunch(folder)).spawn!({ command: ['claude'], cwd: folder, env: {}, onExit: () => undefined })).not.toThrow();
+        expect(last.install).toBeUndefined();
+        startChat(environments.ofProcess(chatLaunch(folder)));
+        expect(decodedEnv(fake.spawned.at(-1)!)).toContain("export PATH='/usr/bin:/home/dev/.claude/bin'");
     });
 
-    test('says why an install failed, and keeps the CLI missing', async () => {
-        environments.dispose();
-        setUp((argv) => (argv.join(' ').includes('eval "$2"') ? { stdout: '', code: 1 } : insideAnswers('', { path: '/usr/bin' })(argv)));
-        environments.useAgents(agents());
-        await environments.bind('p1', 'docker/container');
-        const changes: EnvironmentStatus[] = [];
-        environments.onChange((status) => changes.push(status));
+    test('refuses a CLI it cannot install, with why', async () => {
+        await ready({ stdout: '' });
 
-        environments.install('p1', 'claude');
-        await settled();
-
-        expect(changes.at(-1)).toMatchObject({ install: { kind: 'claude', state: 'failed' }, clis: [{ kind: 'claude', installed: false }, expect.anything()] });
-        expect(() => environments.install('p1', 'grok')).toThrow('no way to install Grok');
         expect(() => environments.install('p1', 'grok')).toThrow('gives no install line that runs on Linux');
         expect(() => environments.install('p1', 'nobody')).toThrow('Ruimte drives no CLI nobody');
+        state.value = 'stopped';
+        await environments.status('p1');
+        expect(() => environments.install('p1', 'claude')).toThrow('not ready');
+    });
+
+    test('says why it failed within what the wire carries, without the draws of a progress bar', async () => {
+        const bar = Array.from({ length: 2000 }, (_, i) => `${i} of 2000`).join('\r');
+        await ready({ stdout: '', stderr: `${bar}\n${'x'.repeat(6000)}\nno space left\n`, code: 1 });
+
+        environments.install('p1', 'claude');
+        const { install, clis } = await installed();
+
+        expect(install?.state).toBe('failed');
+        expect(install?.detail).toHaveLength(MAX_ENVIRONMENT_DETAIL);
+        expect(install?.detail).toEndWith('x no space left');
+        expect(clis?.[0]).toMatchObject({ kind: 'claude', installed: false });
+
+        await ready({ stdout: '', stderr: `${bar}\r\nno space left\r\n`, code: 1 });
+        environments.install('p1', 'claude');
+        expect((await installed()).install?.detail).toBe('The installer of Claude Code ended with 1: 1999 of 2000 no space left');
+    });
+
+    test('says what the installer said when it ended well without the CLI, as a pipe does whose curl failed', async () => {
+        await ready({ stdout: '', stderr: 'curl: (6) Could not resolve host: claude.ai\n' });
+
+        environments.install('p1', 'claude');
+
+        expect((await installed()).install).toEqual({
+            kind: 'claude',
+            state: 'failed',
+            detail: 'The installer ended, but claude is not on the PATH inside Docker: curl: (6) Could not resolve host: claude.ai'
+        });
+    });
+
+    test('is stopped inside when it takes too long, before it counts as failed', async () => {
+        await ready({ stdout: '', after: new Promise<void>(() => undefined) });
+        jest.useFakeTimers();
+        const from = fake.spawned.length;
+
+        environments.install('p1', 'claude');
+        jest.advanceTimersByTime(INSTALL_TIMEOUT_MS);
+        const last = await installed();
+
+        expect(stopsSince(from).map(([pidFile, mode]) => [pidFile, mode])).toEqual([[installers()[0]!.options.command.at(-5)!, 'stop']]);
+        expect(installers()[0]!.killed).toEqual(['SIGKILL']);
+        expect(last.install).toMatchObject({ state: 'failed', detail: 'The installer of Claude Code did not end within 10 minutes' });
+    });
+
+    test.each([
+        ['the project is bound again', () => environments.bind('p1', null)],
+        ['a person stops the environment', () => environments.control('p1', 'stop')],
+        ['the daemon ends', () => Promise.resolve(environments.dispose())]
+    ])('is stopped inside when %s', async (_when, act) => {
+        await ready({ stdout: '', after: new Promise<void>(() => undefined) });
+        const from = fake.spawned.length;
+
+        environments.install('p1', 'claude');
+        await act();
+        await until(() => installers()[0]!.killed.length > 0);
+
+        expect(stopsSince(from).map(([, mode]) => mode)).toEqual(['stop']);
+        expect(changes.at(-1)?.install?.state).not.toBe('failed');
+    });
+
+    test('one that ends after a restart leaves the install that runs since alone', async () => {
+        const first = Promise.withResolvers<void>();
+        await ready({ stdout: '', after: first.promise });
+        environments.install('p1', 'claude');
+        await environments.control('p1', 'restart');
+        environments.install('p1', 'claude');
+        const from = fake.spawned.length;
+
+        first.resolve();
+        await installed();
+
+        // Both ended, and only the second one looked for the CLIs and told how it went.
+        expect(installers()).toHaveLength(2);
+        expect(fake.spawned.slice(from).filter((spawn) => scriptOf(spawn.options.command).includes('ruimte-path='))).toHaveLength(1);
+        expect(changes.filter((status) => status.install?.state === 'failed')).toHaveLength(1);
+    });
+
+    test('gives the CLI to an environment that was made ready again while it ran', async () => {
+        const ended = Promise.withResolvers<void>();
+        const inside = { path: '/usr/bin', found: '' };
+        await ready({ stdout: '', after: ended.promise }, inside);
+        environments.install('p1', 'claude');
+        // The extension defines it again, so its placement is another one, made before the installer ended.
+        withProviders(provider(state, { instance: 2 }));
+        expect(await environments.status('p1')).toMatchObject({ install: { state: 'installing' }, clis: [{ installed: false }, expect.anything()] });
+
+        inside.found = ' claude';
+        ended.resolve();
+        const last = await installed();
+
+        expect(last).toMatchObject({ ready: true, clis: [{ kind: 'claude', installed: true }, expect.anything()] });
+        expect(last.install).toBeUndefined();
     });
 });
 
@@ -822,11 +1001,50 @@ describe('the relay of a network inside', () => {
         await environments.bind('p1', null);
 
         expect(relay.killed).toEqual([]);
-        expect(environments.placeNow({ cwd: second })).toMatchObject({ kind: 'inside' });
+        expect(placeOf(second, 'p2')).toMatchObject({ kind: 'inside' });
 
         await environments.bind('p2', null);
 
         expect(relay.killed).toEqual(['SIGTERM']);
+    });
+
+    test('stays for a process inside after its project was bound elsewhere, and ends with that process', async () => {
+        setUpTwo({ 'box-p1': 'boot/net:[1]' });
+        await environments.bind('p1', 'docker/container');
+        startChat(environments.ofProcess(chatLaunch(folder)));
+        const chat = fake.spawned.at(-1)!;
+        const terminal = await insideTerminal('node-1');
+        const relay = relays()[0]!;
+
+        await environments.bind('p1', null);
+        expect(relay.killed).toEqual([]);
+
+        chat.options.onExit(0);
+        await until(() => stopsSince(0).length === 1);
+        expect(relay.killed).toEqual([]);
+
+        await terminal.ended();
+        expect(relay.killed).toEqual(['SIGTERM']);
+    });
+
+    test('is joined again by a project that is bound back while a process of before holds it, also in a network not known', async () => {
+        setUpTwo({});
+        await environments.bind('p1', 'docker/container');
+        startChat(environments.ofProcess(chatLaunch(folder)));
+        await environments.bind('p1', null);
+
+        expect(await environments.bind('p1', 'docker/container')).toMatchObject({ ready: true });
+        expect(relays()).toHaveLength(1);
+    });
+
+    test('ends with the machine, whoever still holds it', async () => {
+        setUpTwo({ 'box-p1': 'boot/net:[1]' });
+        await environments.bind('p1', 'docker/container');
+        startChat(environments.ofProcess(chatLaunch(folder)));
+
+        environments.dispose();
+
+        expect(relays()[0]!.killed).toEqual(['SIGTERM']);
     });
 
     test('is joined again by a placement made anew while the other holds it', async () => {
@@ -852,342 +1070,11 @@ describe('the relay of a network inside', () => {
             { projectId: 'p1', state: 'failed', detail: expect.stringContaining('ended with 1') },
             { projectId: 'p2', state: 'failed', detail: expect.stringContaining('ended with 1') }
         ]);
-        expect(environments.placeNow({ cwd: folder }).kind).toBe('blocked');
-        expect(environments.placeNow({ cwd: second }).kind).toBe('blocked');
+        expect(placeOf().kind).toBe('blocked');
+        expect(placeOf(second, 'p2').kind).toBe('blocked');
 
         expect(await environments.status('p1')).toMatchObject({ ready: true });
         expect(await environments.status('p2')).toMatchObject({ ready: true });
         expect(relays()).toHaveLength(2);
-    });
-});
-
-describe('a project that lives inside an instance', () => {
-    const location = { environment: 'docker/container', instance: 'box' };
-    let located: { projectId: string; location: typeof location; folder: string }[];
-    let guests: { options: StartGuestFsOptions; fs: FakeGuest }[];
-    let targets: EnvironmentTarget[];
-
-    class FakeGuest extends FakeProjectFs {
-        readonly allowed: string[][] = [];
-        private readonly ending = Promise.withResolvers<string>();
-        readonly ended = this.ending.promise;
-        ends = 0;
-
-        end(): void {
-            this.ends += 1;
-            this.ending.resolve('it was ended');
-        }
-
-        endBy(reason: string): void {
-            this.ending.resolve(reason);
-        }
-
-        async allow(roots: readonly string[]): Promise<void> {
-            this.allowed.push([...roots]);
-        }
-    }
-
-    function setUpInside(reply: (argv: string[]) => Answer = insideAnswers()): void {
-        fake = fakeSpawn(reply);
-        environments = new Environments({
-            spawn: fake.spawn,
-            connect: () => new Socket(),
-            folderOf: (projectId) => located.find((project) => project.projectId === projectId)?.folder ?? folders.get(projectId) ?? null,
-            located: () => located,
-            projectOfNode: (nodeId) => (nodeId.startsWith('node-') ? nodeId.slice('node-'.length) : null),
-            hostCwd: '/home/me',
-            startFs: async (options) => {
-                const fs = new FakeGuest({ key: options.key }).seed({ '/workspaces/app/README.md': '', '/workspaces/web/README.md': '' });
-
-                guests.push({ options, fs });
-
-                return fs;
-            },
-            machineEnv: { PATH: '/usr/bin', HOME: '/home/me' },
-            log: () => undefined
-        });
-        withProviders(
-            provider(state, {
-                status: (target) => {
-                    targets.push(target);
-
-                    return Promise.resolve({ state: state.value });
-                },
-                control: (target, action) => {
-                    targets.push(target);
-                    state.value = action === 'stop' ? 'stopped' : 'running';
-
-                    return Promise.resolve();
-                },
-                mounts: () => Promise.resolve([]),
-                // No relay, so nothing here waits for the machine's port.
-                network: () => Promise.resolve('host'),
-                instances: () => Promise.resolve([{ id: 'box', title: 'box' }])
-            })
-        );
-    }
-
-    beforeEach(() => {
-        located = [{ projectId: 'in1', location, folder: '/workspaces/app' }];
-        guests = [];
-        targets = [];
-        environments.dispose();
-        setUpInside();
-    });
-
-    test('runs its processes inside at its own path, its exec client on the machine', async () => {
-        expect(await environments.status('in1')).toMatchObject({ projectId: 'in1', environment: 'docker/container', ready: true, location });
-        expect(targets.at(-1)).toMatchObject({ instance: 'box', folder: '/workspaces/app', projectId: 'in1' });
-        expect(environments.placeNow({ projectId: 'in1', cwd: '/workspaces/app/src' })).toMatchObject({
-            kind: 'inside',
-            cwd: '/workspaces/app/src',
-            hostCwd: '/home/me'
-        });
-
-        // A chat names its project at its admit, and its spawn, given only the cwd, goes by that.
-        await environments.place({ projectId: 'in1', cwd: '/workspaces/app' });
-        environments.decorate(chatLaunch('/workspaces/app')).spawn!({ command: ['claude'], cwd: '/workspaces/app', env: {}, onExit: () => undefined });
-        const chat = fake.spawned.at(-1)!;
-
-        expect(chat.options.cwd).toBe('/home/me');
-        expect(chat.options.command).toContain('/workspaces/app');
-    });
-
-    test('shares one relay with a folder bound to the same instance, reached through another exec', async () => {
-        const answers = insideAnswers('', { network: 'boot/net:[7]' });
-        setUpInside(answers);
-        withProviders(
-            provider(state, {
-                // The folder's placement and the instance's reach the same network through different execs.
-                exec: (target) => Promise.resolve(target.instance === undefined ? ['folder-exec', target.folder] : ['instance-exec', 'box']),
-                mounts: (target) => Promise.resolve(target.instance === undefined ? [{ host: target.folder, inside: '/workspaces/app' }] : []),
-                instances: () => Promise.resolve([{ id: 'box', title: 'box' }])
-            })
-        );
-        environments.serving(4210);
-        const relays = () => fake.spawned.filter((spawn) => spawn.options.command.includes('ruimte-relay'));
-
-        expect(await environments.bind('p1', 'docker/container')).toMatchObject({ ready: true });
-        expect(await environments.status('in1')).toMatchObject({ ready: true });
-        expect(relays()).toHaveLength(1);
-
-        environments.dispose();
-        expect(relays()[0]!.killed).toEqual(['SIGTERM']);
-    });
-
-    test('places a terminal by the project of its node, never by a folder on the machine', async () => {
-        const placed = await environments.placeTerminal('/workspaces/app', 'node-in1', {}, { kind: 'shell' });
-
-        expect(placed.kind).toBe('inside');
-        expect(placed.kind === 'inside' ? placed.terminal.hostCwd : null).toBe('/home/me');
-        // The same path for a node of no project inside runs on the machine.
-        expect(await environments.placeTerminal('/workspaces/app', 'other', {}, { kind: 'shell' })).toEqual({ kind: 'machine' });
-    });
-
-    test('reaches its files through one file guest per instance, jailed to its projects', async () => {
-        located.push({ projectId: 'in2', location, folder: '/workspaces/web' });
-        const statuses: EnvironmentStatus[] = [];
-        environments.onChange((status) => statuses.push(status));
-
-        await environments.status('in1');
-        await environments.status('in2');
-
-        expect(guests).toHaveLength(1);
-        expect(guests[0]!.options.key).toBe('docker/container/box');
-        expect(guests[0]!.options.roots).toEqual(['/workspaces/app', '/workspaces/worktree/app', '/workspaces/web', '/workspaces/worktree/web']);
-        expect(environments.fsFor('in1')).toBe(guests[0]!.fs);
-        expect(environments.fsFor('in2')).toBe(guests[0]!.fs);
-        expect(environments.readyAt(location)).toBe(true);
-        // Both projects hear their instance got ready.
-        expect(statuses.filter((status) => status.ready).map((status) => status.projectId)).toEqual(expect.arrayContaining(['in1', 'in2']));
-
-        await environments.admit(location, '/workspaces/api');
-        expect(guests[0]!.fs.allowed).toEqual([['/workspaces/api', '/workspaces/worktree/api']]);
-    });
-
-    test('puts the worktrees of a folder the user inside cannot write beside under its home, for the jail and every process', async () => {
-        const answers = insideAnswers();
-        setUpInside((argv) => (scriptOf(argv).includes('ls -A') ? { stdout: 'refused\nrefused\n' } : answers(argv)));
-        located.push({ projectId: 'in2', location, folder: '/workspaces/web' });
-
-        await environments.status('in1');
-
-        expect(guests[0]!.options.roots).toEqual(['/workspaces/app', '/home/dev/worktree/app', '/workspaces/web', '/home/dev/worktree/web']);
-        expect(environments.worktreeRootOf('docker/container/box', '/workspaces/app')).toBe('/home/dev/worktree/app');
-        expect(environments.placeNow({ projectId: 'in1', cwd: '/workspaces/app' })).toMatchObject({
-            kind: 'inside',
-            roots: ['/workspaces/app', '/home/dev/worktree/app']
-        });
-
-        await environments.admit(location, '/workspaces/api');
-        expect(guests[0]!.fs.allowed[0]).toEqual(['/workspaces/api', '/home/dev/worktree/api']);
-    });
-
-    test('keeps the worktree root it decided across a restart', async () => {
-        const dir = await mkdtemp(join(tmpdir(), 'ruimte-environments-'));
-        const worktreesPath = join(dir, 'environment-worktrees.json');
-        const probes: string[][] = [];
-        const make = (answer: string) => {
-            const answers = insideAnswers();
-            fake = fakeSpawn((argv) => {
-                if (scriptOf(argv).includes('ls -A')) {
-                    probes.push(argv);
-                    return { stdout: `${answer}\n` };
-                }
-                return answers(argv);
-            });
-            environments = new Environments({
-                worktreesPath,
-                spawn: fake.spawn,
-                connect: () => new Socket(),
-                folderOf: (projectId) => located.find((project) => project.projectId === projectId)?.folder ?? null,
-                located: () => located,
-                hostCwd: '/home/me',
-                startFs: async (options) => {
-                    const fs = new FakeGuest({ key: options.key }).seed({ '/workspaces/app/README.md': '' });
-                    guests.push({ options, fs });
-                    return fs;
-                },
-                machineEnv: { PATH: '/usr/bin', HOME: '/home/me' },
-                log: () => undefined
-            });
-            withProviders(
-                provider(state, {
-                    mounts: () => Promise.resolve([]),
-                    network: () => Promise.resolve('host'),
-                    instances: () => Promise.resolve([{ id: 'box', title: 'box' }])
-                })
-            );
-        };
-
-        try {
-            make('refused');
-            await environments.status('in1');
-            environments.dispose();
-            make('writable');
-            await environments.status('in1');
-
-            expect(probes).toHaveLength(1);
-            expect(guests.at(-1)!.options.roots).toEqual(['/workspaces/app', '/home/dev/worktree/app']);
-        } finally {
-            await rm(dir, { recursive: true, force: true });
-        }
-    });
-
-    test('refuses its files and its starts with the reason while it is not ready, and never starts it', async () => {
-        state.value = 'stopped';
-
-        expect(await environments.status('in1')).toMatchObject({ state: 'stopped', ready: false });
-        expect(environments.readyAt(location)).toBe(false);
-        expect(() => environments.fsFor('in1')).toThrow(LocationNotReady);
-        expect(environments.placeNow({ projectId: 'in1', cwd: '/workspaces/app' })).toMatchObject({
-            kind: 'blocked',
-            reason: expect.stringContaining('lives in Docker')
-        });
-        expect(guests).toHaveLength(0);
-        expect(targets.every((target) => target.instance === 'box')).toBe(true);
-        expect(environments.fsFor('nowhere')).toBe(hostFs);
-    });
-
-    test('makes a running instance ready when a project opens there, before anything asked its status, and never starts a stopped one', async () => {
-        await environments.admit(location, '/workspaces/api');
-
-        expect(environments.readyAt(location)).toBe(true);
-        expect(guests[0]!.fs.allowed[0]).toEqual(['/workspaces/api', '/workspaces/worktree/api']);
-
-        environments.dispose();
-        guests = [];
-        setUpInside();
-        state.value = 'stopped';
-        const refused = await environments.admit(location, '/workspaces/api').catch((e: unknown) => e);
-
-        expect(refused).toBeInstanceOf(LocationNotReady);
-        // Said once: what is not ready and what to do.
-        expect((refused as Error).message).toBe('This project lives in Docker, which is not ready. Start it first.');
-        expect(guests).toHaveLength(0);
-        // Nothing controlled it: a start would have turned it running.
-        expect(state.value).toBe('stopped');
-        state.value = 'running';
-    });
-
-    test('prepares a running instance in the background for the project list, and hears it ready', async () => {
-        const heard: string[] = [];
-        environments.onReadyChange((key) => heard.push(key));
-
-        environments.prepareAt(location);
-        for (let i = 0; i < 50 && !environments.readyAt(location); i++) {
-            await new Promise((done) => setImmediate(done));
-        }
-
-        expect(heard).toContain('docker/container/box');
-    });
-
-    test('a folder that is not inside keeps only its own project from running', async () => {
-        located.push({ projectId: 'gone', location, folder: '/workspaces/gone' });
-
-        expect(await environments.status('gone')).toMatchObject({ ready: false, detail: expect.stringContaining('/workspaces/gone is not inside') });
-        expect(await environments.status('in1')).toMatchObject({ ready: true });
-        expect(environments.placeNow({ projectId: 'gone', cwd: '/workspaces/gone' }).kind).toBe('blocked');
-    });
-
-    test('is bound by where it lives', async () => {
-        expect(environments.bindingOf('in1')).toBe('docker/container');
-        await expect(environments.bind('in1', null)).rejects.toThrow('lives inside');
-    });
-
-    test('a stopped instance starts by a project registered there, and its news names only that project', async () => {
-        state.value = 'stopped';
-        const heard: string[] = [];
-        environments.onChange((status) => heard.push(status.projectId));
-
-        const status = await environments.control('in1', 'start');
-
-        expect(status).toMatchObject({ projectId: 'in1', ready: true, location });
-        expect(targets[0]).toMatchObject({ instance: 'box', projectId: 'in1' });
-        expect(heard.length).toBeGreaterThan(0);
-        expect(heard.every((projectId) => projectId === 'in1')).toBe(true);
-    });
-
-    test('a file guest that ends takes the instance out of ready until a start asks again', async () => {
-        const changed: string[] = [];
-        environments.onReadyChange((key) => changed.push(key));
-        await environments.status('in1');
-        const statuses: EnvironmentStatus[] = [];
-        environments.onChange((status) => statuses.push(status));
-
-        guests[0]!.fs.endBy('the container stopped');
-        await settled();
-
-        expect(environments.readyAt(location)).toBe(false);
-        expect(statuses).toContainEqual(
-            expect.objectContaining({ projectId: 'in1', state: 'failed', detail: expect.stringContaining('the container stopped') })
-        );
-        expect(changed).toEqual(['docker/container/box', 'docker/container/box']);
-        expect((await environments.place({ projectId: 'in1', cwd: '/workspaces/app' })).kind).toBe('inside');
-        expect(guests).toHaveLength(2);
-    });
-
-    test('lists the folders inside for a picker', async () => {
-        environments.dispose();
-        setUpInside((argv) => {
-            if (argv.join(' ').includes('pwd -P')) {
-                return { stdout: '/home/dev\nzeta\0app\0.config\0' };
-            }
-
-            return insideAnswers()(argv);
-        });
-
-        expect(await environments.browse(location, '')).toEqual({
-            path: '/home/dev',
-            parent: '/home',
-            folders: [
-                { name: '.config', path: '/home/dev/.config' },
-                { name: 'app', path: '/home/dev/app' },
-                { name: 'zeta', path: '/home/dev/zeta' }
-            ],
-            truncated: false
-        });
-        await expect(environments.browse(location, 'relative')).rejects.toThrow('not an absolute path');
-        expect(await environments.instances('docker/container')).toEqual([{ id: 'box', title: 'box' }]);
     });
 });

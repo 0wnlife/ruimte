@@ -1,5 +1,6 @@
 import { posix } from 'node:path';
-import { MAX_LIST_ENTRIES } from '../disk/project-fs.ts';
+import { isHidden, orAbsent, orUnseen } from '../disk/fs-error.ts';
+import { isInside } from '../disk/paths.ts';
 import type { InsideDevicePlace } from './inside-place.ts';
 
 // An app bundle has many files, but never this many.
@@ -15,7 +16,7 @@ export async function refuseOutsideRoots(place: InsideDevicePlace, path: string)
         throw new Error(`${path} is not a path inside ${place.title}: name it from the root`);
     }
     const roots = await place.roots();
-    const real = await Promise.all(roots.map((root) => place.fs.realpath(root).catch(() => root)));
+    const real = await Promise.all(roots.map(async (root) => (await orUnseen(place.fs.realpath(root))) ?? root));
     const within = new Set([...roots, ...real]);
     const top = await realWithin(place, path, within);
     if ((await place.fs.stat(top)).kind === 'directory') {
@@ -24,28 +25,26 @@ export async function refuseOutsideRoots(place: InsideDevicePlace, path: string)
 }
 
 async function realWithin(place: InsideDevicePlace, path: string, roots: ReadonlySet<string>): Promise<string> {
-    const real = await place.fs.realpath(path).catch(() => {
-        throw new Error(`${path} does not exist inside ${place.title}`);
+    const outside = (): Error => new Error(`${path} lies outside the project folders inside ${place.title}, and a device there takes files only from them`);
+    const real = await orAbsent(place.fs.realpath(path)).catch((error: unknown) => {
+        throw isHidden(error) ? outside() : error;
     });
-    if (![...roots].some((root) => holds(root, real))) {
-        throw new Error(`${path} lies outside the project folders inside ${place.title}, and a device there takes files only from them`);
+    if (real === null) {
+        throw new Error(`${path} does not exist inside ${place.title}`);
+    }
+    if (![...roots].some((root) => isInside(posix, root, real))) {
+        throw outside();
     }
     return real;
-}
-
-function holds(root: string, path: string): boolean {
-    const relative = posix.relative(root, path);
-    return relative === '' || (relative !== '..' && !relative.startsWith('../'));
 }
 
 async function refuseLinksOut(place: InsideDevicePlace, bundle: string, roots: ReadonlySet<string>): Promise<void> {
     const folders = [bundle];
     let seen = 0;
     for (let folder = folders.pop(); folder !== undefined; folder = folders.pop()) {
-        const entries = await place.fs.list(folder, { depth: 1, hidden: true });
+        const entries = await place.fs.names(folder);
         seen += entries.length;
-        // A list this long may be cut, and what was left out would go unjudged.
-        if (entries.length >= MAX_LIST_ENTRIES || seen > MAX_BUNDLE_ENTRIES) {
+        if (seen > MAX_BUNDLE_ENTRIES) {
             throw new Error(`${bundle} holds too many files to hand to a device`);
         }
         for (const entry of entries) {

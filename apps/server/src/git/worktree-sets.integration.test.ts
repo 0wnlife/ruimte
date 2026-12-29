@@ -1,10 +1,11 @@
-import { afterAll, beforeAll, beforeEach, expect, spyOn, test } from 'bun:test';
+import { expect, spyOn } from 'bun:test';
 import { chmod, mkdir, mkdtemp, readdir, readFile, realpath, rename, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileExists } from '@adecore/utils/fs';
 import { isWithin } from '@adecore/utils/path';
 import { checkCwd } from '../agent-calls/project-paths.ts';
+import { afterAll, beforeAll, beforeEach, test } from '../testing/machine-test.ts';
 import { folderKey } from './checkpoints.ts';
 import { listRepos } from './repos.ts';
 import { gitIn, initRepo, NO_WORKTREE_AGENTS, testWorktrees } from './test-repo.ts';
@@ -49,7 +50,7 @@ test('a folder of two repositories gets one folder with a worktree of each, whic
 
         return 4310;
     });
-    worktrees.onRemoved((path) => removed.push(path));
+    worktrees.onRemoved(({ path }) => removed.push(path));
     const set = await host.addSet(plain, { fresh: 'both' }, 'project-1');
 
     expect(set.path.endsWith(join('both', 'plain'))).toBe(true);

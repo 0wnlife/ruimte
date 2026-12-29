@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { FakeWatch } from '@adecore/agents/testing';
 import { listDirectory } from '../src/fs/list.ts';
 import { diffFile } from '../src/git/diff.ts';
+import { onMachine } from '../src/git/executor.ts';
 import { listRefs } from '../src/git/refs.ts';
 import { runGit } from '../src/git/run.ts';
 import { GitStatusWatcher } from '../src/git/status-watcher.ts';
@@ -33,7 +34,7 @@ async function timed(run: () => Promise<unknown>): Promise<{ ms: number; spawns:
     const started = performance.now();
 
     try {
-        await run();
+        await onMachine(run);
     } finally {
         git.counting = false;
     }

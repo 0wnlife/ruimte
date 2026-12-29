@@ -1,6 +1,7 @@
-import { beforeEach, expect, spyOn, test, type Mock } from 'bun:test';
+import { expect, spyOn, type Mock } from 'bun:test';
 import { mkdir, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { beforeEach, test } from '../testing/machine-test.ts';
 import { diffTrees } from './diff.ts';
 import { gitIn, initRepo, repoPerTest } from './test-repo.ts';
 

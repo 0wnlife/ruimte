@@ -5,6 +5,7 @@ import type { LaunchStatus, Worktree } from '@ruimte/contracts';
 import { makeChatFixture, retire } from '../chat/chat-manager.fixture.test.ts';
 import type { ChatManager } from '../chat/chat-manager.ts';
 import type { ChatRecorder } from '../chat/chat-test-helpers.ts';
+import { instanceKey } from '../disk/place-key.ts';
 import type { OutboxWork, RunBeforeStartEntry } from '../outbox/outbox.ts';
 import { settle as flush } from '../testing/settle.ts';
 import { BeforeStartLaunches, BeforeStartStore, SETUP_LIMIT_MS, type BeforeStartDeps } from './before-start.ts';
@@ -120,6 +121,7 @@ function deps(): BeforeStartDeps {
         outputOf: async () => output,
         projectOf: () => placed,
         isPeerChat: (chatId) => peerChats.has(chatId),
+        placeOf: () => null,
         folderOf: (projectId) => (projectId === 'p1' ? '/repo' : null),
         worktreesOf: async () => worktrees,
         pathInRepo: async () => '',
@@ -684,4 +686,84 @@ test('a restart runs the task again and then sends the prompt that waited with i
     expect(recorder.ofKind('user').map((item) => item.text)).toEqual(['say hello']);
     // The fake echoes what the agent heard.
     expect(recorder.ofKind('assistant')[0]?.text).toContain('End this turn with the result');
+});
+
+describe('a chat of a project whose environment is not ready', () => {
+    const notReady = (): never => {
+        throw new LaunchError('environment-not-ready', 'Start it first.');
+    };
+    let ready: boolean;
+    let asked: number;
+
+    beforeEach(async () => {
+        ready = true;
+        asked = 0;
+        setup = new BeforeStartLaunches({
+            ...deps(),
+            worktreesOf: async () => {
+                asked += 1;
+                moved();
+
+                return ready ? worktrees : notReady();
+            }
+        });
+        await choose();
+        workOn = false;
+        await open();
+        ready = false;
+        asked = 0;
+    });
+
+    test('waits for it, and its worktree is prepared once it is ready', async () => {
+        const work = workOff(entries[0]!);
+        await until(() => asked === 1);
+        await flush();
+
+        expect(runs).toEqual([]);
+        expect(manager.core.get('chat-1')?.isRelocating).toBe(true);
+        expect(store.isPrepared(WORKTREE, MADE_AT)).toBe(false);
+
+        ready = true;
+        setup.readyAgain(new Set(['p1']));
+        await untilRuns(1);
+        runs[0]!.end();
+        await work;
+
+        expect(entries).toEqual([]);
+        expect(manager.core.get('chat-1')?.isRelocating).toBe(false);
+    });
+
+    test('can be closed while it waits', async () => {
+        const work = workOff(entries[0]!);
+        await until(() => asked === 1);
+        await flush();
+        await setup.ended('chat-1');
+        await work;
+
+        expect(runs).toEqual([]);
+        expect(entries).toEqual([]);
+    });
+
+    test('opens with a note that nothing prepared its worktree', async () => {
+        await open('chat-2', OTHER);
+
+        expect(entries.map((entry) => entry.target)).toEqual(['chat-1']);
+        expect(manager.core.get('chat-2')?.isRelocating).toBe(false);
+        // Said before any client attached, so it is read from the thread.
+        expect(manager.core.get('chat-2')?.thread.list()).toMatchObject([
+            { kind: 'note', text: 'If this worktree is new, nothing prepared it before this chat: Start it first.' }
+        ]);
+    });
+});
+
+test('a worktree at the same path in another place is prepared on its own', async () => {
+    await choose();
+    store.markPrepared('p1', WORKTREE, MADE_AT);
+    setup = new BeforeStartLaunches({ ...deps(), placeOf: () => instanceKey('dev/box', 'one') });
+    await open();
+    await untilRuns(1);
+    runs[0]!.end();
+    await Promise.all(working);
+
+    expect(runs).toHaveLength(1);
 });

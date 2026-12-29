@@ -3,7 +3,8 @@ import { ChatError, chatOpener } from '@adecore/agents/chat';
 import { WatchedSinks } from '@adecore/agents/host';
 import { AccountError } from '@adecore/agents/providers';
 import type { AgentRoutine, ChatConfigurePayload, ChatInfo, RoutinePicked, RoutineSkillsPayload, RoutineSkillsResult } from '@ruimte/contracts';
-import { hostFs, type ProjectFs } from '../disk/project-fs.ts';
+import { hostFs } from '../disk/host-fs.ts';
+import type { ProjectFs } from '../disk/project-fs.ts';
 import { locationKey } from '../environments/location.ts';
 import { errorText } from '../error-text.ts';
 import type { LaunchRunner } from '../launches/runner.ts';
@@ -317,10 +318,10 @@ export async function wireRoutines({ home, machineId, stores, agents, projects, 
      * An instance that became ready or stopped being so: the routine files of its projects are read again through its
      * guest of now, and their next times owed again, since a run that found it not ready owed none. Nothing starts it.
      */
-    later.environments().environments.onReadyChange((key) => {
+    later.environments().environments.ready.onReadyChange((key) => {
         for (const located of project.locatedProjects().filter((candidate) => locationKey(candidate.location) === key)) {
             store.forget(located.projectId);
-            if (!later.environments().environments.readyAt(located.location)) {
+            if (!later.environments().environments.files.readyAt(located.location)) {
                 continue;
             }
             void routines

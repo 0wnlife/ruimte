@@ -1,3 +1,5 @@
+import { ProjectFsError } from '../disk/fs-error.ts';
+import type { SpawnResult } from '../disk/project-fs.ts';
 import type { CommandResult } from './command.ts';
 import { DeviceError } from './device-error.ts';
 import { cwdInside, type InsideDevicePlace } from './inside-place.ts';
@@ -5,17 +7,26 @@ import { cwdInside, type InsideDevicePlace } from './inside-place.ts';
 // A detection, a list and a shell are short; an install or a push of an app may take its time.
 const BRIEF_TIMEOUT_MS = 30_000;
 const TRANSFER_TIMEOUT_MS = 10 * 60_000;
-// A shot of a large screen is more than the guest's short call carries, so it streams, cut on the machine past this.
+// A shot of a large screen is more than a short call carries.
 const BYTES_MAX = 64 * 1024 * 1024;
 
 // A program by its name on the login PATH there.
 const ON_PATH = 'PATH=${1:-$PATH}; export PATH; shift; exec "$@"';
-// The same for bytes, which the guest's `run` streams with stderr mixed in; `timeout` ends it where the guest has no clock.
-const BYTES_ON_PATH = `PATH=\${1:-$PATH}; export PATH; shift; if command -v timeout >/dev/null 2>&1; then exec timeout ${BRIEF_TIMEOUT_MS / 1000} "$@" 2>/dev/null; fi; exec "$@" 2>/dev/null`;
 
 interface InsideRunOptions {
     timeoutMs?: number;
     stdin?: Uint8Array | string;
+    /* How much it may print, for a program that prints more than text. */
+    maxBytes?: number;
+}
+
+function runScript(
+    place: InsideDevicePlace,
+    script: string,
+    arguments_: readonly string[],
+    { timeoutMs = BRIEF_TIMEOUT_MS, stdin, maxBytes }: InsideRunOptions
+): Promise<SpawnResult> {
+    return place.fs.spawn(['sh', '-c', script, 'ruimte', ...arguments_], { cwd: cwdInside(place), timeoutMs, stdin, maxBytes });
 }
 
 /* A script of Ruimte's own there, run by `sh` in a project's folder, its output as text. */
@@ -23,13 +34,9 @@ export async function spawnInside(
     place: InsideDevicePlace,
     script: string,
     arguments_: readonly string[],
-    { timeoutMs = BRIEF_TIMEOUT_MS, stdin }: InsideRunOptions = {}
+    options: InsideRunOptions = {}
 ): Promise<CommandResult> {
-    const ran = await place.fs.spawn(['sh', '-c', script, 'ruimte', ...arguments_], {
-        cwd: cwdInside(place),
-        timeoutMs,
-        ...(stdin === undefined ? {} : { stdin })
-    });
+    const ran = await runScript(place, script, arguments_, options);
     return { exitCode: ran.code, stdout: Buffer.from(ran.stdout).toString('utf8'), stderr: ran.stderr };
 }
 
@@ -53,26 +60,21 @@ export function simctlInside(place: InsideDevicePlace): (arguments_: string[], s
         });
 }
 
-/* A command whose output is bytes, such as a png, streamed by the guest and cut here. */
+/* A command whose output is bytes, such as a png. */
 export function bytesInside(
     place: InsideDevicePlace
 ): (command: string, arguments_: string[]) => Promise<{ exitCode: number; stdout: Uint8Array; stderr: string }> {
     return async (command, arguments_) => {
-        const chunks: Uint8Array[] = [];
-        let size = 0;
-        const exitCode = await place.fs.run(['sh', '-c', BYTES_ON_PATH, 'ruimte', place.loginPath, command, ...arguments_], {
-            cwd: cwdInside(place),
-            onOutput: (chunk) => {
-                size += chunk.byteLength;
-                if (size <= BYTES_MAX) {
-                    chunks.push(chunk);
-                }
+        try {
+            const { code, stdout, stderr } = await runScript(place, ON_PATH, [place.loginPath, command, ...arguments_], { maxBytes: BYTES_MAX });
+            return { exitCode: code, stdout, stderr };
+        } catch (error) {
+            // It ran and printed too much, which is a failed command and not one that could not be started.
+            if (error instanceof ProjectFsError && error.code === 'too-large') {
+                return { exitCode: 1, stdout: new Uint8Array(), stderr: error.message };
             }
-        });
-        if (size > BYTES_MAX) {
-            return { exitCode: 1, stdout: new Uint8Array(), stderr: `${command} wrote more than ${BYTES_MAX} bytes` };
+            throw error;
         }
-        return { exitCode, stdout: new Uint8Array(Buffer.concat(chunks)), stderr: '' };
     };
 }
 

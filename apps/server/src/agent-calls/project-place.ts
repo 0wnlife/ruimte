@@ -1,6 +1,6 @@
-import { ToolRefusal } from '@adecore/agents/context';
-import { hostFs, type ProjectFs } from '../disk/project-fs.ts';
-import { gitExecutorOn, onGit } from '../git/run.ts';
+import { hostFs } from '../disk/host-fs.ts';
+import type { ProjectFs } from '../disk/project-fs.ts';
+import { gitExecutorOn, onGit } from '../git/executor.ts';
 import type { IndexedPlace } from '../projects/project-index.ts';
 import type { ProjectHost } from './host.ts';
 
@@ -18,46 +18,24 @@ export function projectFsOf(projects: Pick<ProjectHost, 'fsOf'>, projectId: stri
  * there, under its worktree root inside, never on the machine at the same path.
  */
 export function onProjectFs<T>(fs: ProjectFs, work: () => T): T {
-    return fs.key === 'machine' ? work() : onGit(gitExecutorOn(fs), work);
+    return onGit(gitExecutorOn(fs), work);
 }
 
 /*
- * Where a caller's own files lie, a prompt or a result file it names: the project a person placed it in, else the
- * project of its canvas, on the file system that project lives on.
+ * Where a caller's own files lie, a prompt or a result file it names: its project's folder, on the file system that
+ * project lives on.
  */
 export function callerFilesOf(
-    projects: Pick<ProjectHost, 'fsOf' | 'placementOf'>,
-    callerId: string,
+    projects: Pick<ProjectHost, 'fsOf'>,
+    _callerId: string,
     place: { projectId: string; folder: string }
 ): { projectId: string; folder: string; fs: ProjectFs } {
-    const placement = projects.placementOf?.(callerId) ?? null;
-    if (placement === null) {
-        return { projectId: place.projectId, folder: place.folder, fs: projectFsOf(projects, place.projectId) };
-    }
-    if (placement.folder === null) {
-        throw new ToolRefusal(
-            'placed-project-gone',
-            `You run in project ${placement.projectId}, which this machine no longer knows, so no file of yours is read`
-        );
-    }
-    return { projectId: placement.projectId, folder: placement.folder, fs: projectFsOf(projects, placement.projectId) };
+    return { projectId: place.projectId, folder: place.folder, fs: projectFsOf(projects, place.projectId) };
 }
 
 /* Where the work of what a caller opens lies: its project, folder and canvas, and the file system that project lives on. */
 export type WorkPlace = IndexedPlace & { fs: ProjectFs };
 
-/*
- * Where what the caller opens works: the other project of this machine a person placed the caller in, else
- * the project of its canvas. A node a placed caller opens inherits the placement, so its folder, cwd, worktrees and
- * environment are that project's while it stands on the caller's canvas with its line.
- */
-export function workPlaceOf(projects: Pick<ProjectHost, 'fsOf' | 'placementOf'>, callerId: string, place: IndexedPlace, inherits: boolean): WorkPlace {
-    const placement = inherits ? (projects.placementOf?.(callerId) ?? null) : null;
-    if (placement === null) {
-        return { ...place, fs: projectFsOf(projects, place.projectId) };
-    }
-    if (placement.folder === null) {
-        throw new ToolRefusal('placed-project-gone', `You run in project ${placement.projectId}, which this machine no longer knows, so nothing opens there`);
-    }
-    return { ...place, projectId: placement.projectId, folder: placement.folder, fs: projectFsOf(projects, placement.projectId) };
+export function workPlaceOf(projects: Pick<ProjectHost, 'fsOf'>, place: IndexedPlace): WorkPlace {
+    return { ...place, fs: projectFsOf(projects, place.projectId) };
 }

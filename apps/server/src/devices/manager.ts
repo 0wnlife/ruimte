@@ -19,6 +19,7 @@ import {
     type LiveStreamFrame
 } from '@ruimte/contracts';
 import { LiveSinks, type LiveEvent, type LiveSink } from '../client-sinks.ts';
+import type { PlaceKey } from '../disk/place-key.ts';
 import { locationKey } from '../environments/location.ts';
 import { FrameFanout, streamKeyOf } from '../streams/frame-fanout.ts';
 import { LiveStreamHub, type LiveFrameSource } from '../streams/live-stream.ts';
@@ -123,7 +124,7 @@ export interface InsideSurvey {
 export interface InsideBackends {
     survey(): Promise<InsideSurvey>;
     /* The backends of one instance; rejects with the reason while it cannot be reached. */
-    at(place: string): Promise<readonly DeviceBackend[]>;
+    at(place: PlaceKey): Promise<readonly DeviceBackend[]>;
     /* A backend found before, without looking again. */
     known(backendId: string): DeviceBackend | undefined;
     /* The same, looking in its instance when that was not done yet, such as after a restart. */
@@ -355,7 +356,7 @@ export class DeviceManager {
      * the key of the instance the caller works in, null for the machine: a device inside another instance is not found.
      * A device of the machine never stands in for one inside, not even while its instance cannot be asked.
      */
-    async find(reference: DeviceReference, place: string | null = null): Promise<DeviceInfo | null> {
+    async find(reference: DeviceReference, place: PlaceKey | null = null): Promise<DeviceInfo | null> {
         const home = reference.inside === undefined ? null : locationKey(reference.inside);
         if (home !== null && home !== place) {
             return null;

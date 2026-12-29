@@ -2,6 +2,7 @@ import { dirname, join, parse, relative, resolve, sep } from 'node:path';
 import { isWithin } from '@adecore/utils/path';
 import { isRecord } from '@adecore/utils/record';
 import type { ChatItem } from '@ruimte/contracts';
+import { pathsOf } from '../disk/paths.ts';
 import { toolWrites } from '../provenance/tool-writes.ts';
 
 interface WorkedFolder {
@@ -56,7 +57,7 @@ function touchedPaths(items: readonly ChatItem[], cwd: string, home: string): To
         if (item.kind !== 'tool' || item.state !== 'done') {
             continue;
         }
-        for (const write of toolWrites(item, cwd)) {
+        for (const write of toolWrites(item, cwd, pathsOf(cwd))) {
             found.set(write.path, found.get(write.path) ?? { path: write.path, folder: false });
         }
         for (const read of readPaths(item, cwd, home)) {

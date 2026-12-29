@@ -1,4 +1,5 @@
-import { git, gitPaths, leavingOut, runGit, verifyRev } from './run.ts';
+import { gitPaths } from './executor.ts';
+import { git, leavingOut, runGit, verifyRev } from './run.ts';
 
 /*
  * Repositories inside this checkout that have no commit yet, relative to its top. Git records a nested

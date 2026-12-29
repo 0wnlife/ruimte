@@ -2,7 +2,9 @@ import { beforeEach, describe, expect, test } from 'bun:test';
 import { mkdir, rm, symlink, writeFile } from 'node:fs/promises';
 import { dirname, join, win32 } from 'node:path';
 import { ICON_MAX_BYTES } from '@ruimte/contracts';
+import { MACHINE_PLACE } from '../disk/fs-place.ts';
 import { tempHomes } from '../temp-home-test-helpers.ts';
+import { placeInside } from '../testing/fake-instance.ts';
 import { FakeProjectFs } from '../testing/fake-project-fs.ts';
 import { deriveIdentity, faviconHref, readIdeaName, sniffIconMime, IdentityCache } from './project-identity.ts';
 
@@ -177,8 +179,8 @@ describe('IdentityCache', () => {
     });
 
     test('invalidates a folder inside by its POSIX path, on a Windows machine too', async () => {
-        const inside = new FakeProjectFs({ key: 'test/box/one' }).seed({ '/workspaces/app/README.md': '' });
-        const cache = new IdentityCache(60_000, () => 0, { key: 'machine', path: win32 });
+        const inside = new FakeProjectFs({ place: placeInside({ environment: 'test/box', instance: 'one' }) }).seed({ '/workspaces/app/README.md': '' });
+        const cache = new IdentityCache(60_000, () => 0, { place: MACHINE_PLACE, path: win32 });
 
         expect((await cache.resolve('/workspaces/app', inside)).icon).toBeNull();
         inside.seed({ '/workspaces/app/.ruimte/icon.png': PNG });
@@ -199,7 +201,10 @@ describe('IdentityCache', () => {
 
 describe('readIdeaName inside an environment', () => {
     test('reads the name through its file system, never the folder of the same path on the machine', async () => {
-        const inside = new FakeProjectFs({ key: 'test/box/one' }).seed({ '/workspaces/app/.idea/.name': 'Inside Name\n', '/workspaces/other/.name': 'x' });
+        const inside = new FakeProjectFs({ place: placeInside({ environment: 'test/box', instance: 'one' }) }).seed({
+            '/workspaces/app/.idea/.name': 'Inside Name\n',
+            '/workspaces/other/.name': 'x'
+        });
 
         expect(await readIdeaName('/workspaces/app', inside)).toBe('Inside Name');
         expect(await readIdeaName('/workspaces/other', inside)).toBeNull();

@@ -76,7 +76,7 @@ describe('a folder made from work another machine sent', () => {
         cwds.set('other-chat', join(home, 'elsewhere'));
         expect(untrusted.node('person-chat')).toBe(true);
         expect(untrusted.node('other-chat')).toBe(false);
-        expect(untrusted.inFolder(worktree)).toBe(true);
+        expect(untrusted.inFolder(worktree, null)).toBe(true);
     });
 
     test('a symlink into it does not hide it', async () => {
@@ -85,7 +85,7 @@ describe('a folder made from work another machine sent', () => {
         await symlink(worktree, join(home, 'shortcut'));
         await links.bind('machine-a', 'Studio', 'p');
         await links.recordTask('machine-a', 'given', { projectId: 'p', cwd: worktree, worktree: true });
-        expect(untrusted.inFolder(join(home, 'shortcut'))).toBe(true);
+        expect(untrusted.inFolder(join(home, 'shortcut'), null)).toBe(true);
     });
 
     test('a task in the project folder itself leaves that folder trusted', async () => {
@@ -93,7 +93,7 @@ describe('a folder made from work another machine sent', () => {
         await mkdir(folder, { recursive: true });
         await links.bind('machine-a', 'Studio', 'p');
         await links.recordTask('machine-a', 'given', { projectId: 'p', cwd: folder, worktree: false });
-        expect(untrusted.inFolder(folder)).toBe(false);
+        expect(untrusted.inFolder(folder, null)).toBe(false);
     });
 });
 

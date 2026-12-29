@@ -62,11 +62,8 @@ export interface AgentHost {
  * besides is the store's own.
  */
 export type ProjectHost = Pick<ProjectStore, 'locate' | 'read' | 'revision' | 'showView' | 'machineOfNode'> &
-    /*
-     * The other project of this machine a node runs in, and the file system a project lives on (the machine's, or an
-     * environment's); absent on a host whose nodes all run in the project of their canvas, on the machine.
-     */
-    Partial<Pick<ProjectStore, 'placementOf' | 'fsOf'>> & {
+    /* The file system a project lives on, the machine's or an environment's; absent on a host whose projects are all on the machine. */
+    Partial<Pick<ProjectStore, 'fsOf'>> & {
         mutate<T>(
             projectId: string,
             apply: (content: ProjectContent, context: { readonly shared: readonly string[] }) => ProjectMutation<T> | Promise<ProjectMutation<T>>,

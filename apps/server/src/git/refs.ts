@@ -1,6 +1,8 @@
 import type { GitRef, GitRefCommitResult, GitRefsResult, GitStash } from '@ruimte/contracts';
+import { orUnseen } from '../disk/fs-error.ts';
+import { gitNative, gitPaths } from './executor.ts';
 import { readRepoText, repoKind } from './repo-files.ts';
-import { FIELD, GitError, git, gitNative, gitPaths, toplevel, verifyRev } from './run.ts';
+import { FIELD, GitError, git, toplevel, verifyRev } from './run.ts';
 import { resolveBase } from './status.ts';
 
 // A branch menu nobody scrolls past this. Counted per kind, so many local branches never push every remote one out.
@@ -88,7 +90,7 @@ export async function withOperationBranches(entries: Listed[]): Promise<Listed[]
                 return entry;
             }
 
-            const branch = await operationBranch(entry.path);
+            const branch = await orUnseen(operationBranch(entry.path));
 
             return branch === null ? entry : { ...entry, branch };
         })

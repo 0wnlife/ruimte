@@ -11,6 +11,7 @@ import {
 } from '@ruimte/contracts';
 import { pngSize } from '@ruimte/contracts/extension-client';
 import { chatFolders, tempFolders } from '../disk/agent-folders.ts';
+import type { PlaceKey } from '../disk/place-key.ts';
 import type { NodeLifecycle } from '../node-lifecycle.ts';
 import { captureFile, writeShot } from '../shots.ts';
 import { realTimers, type Timers } from '../timers.ts';
@@ -244,7 +245,7 @@ export class DeviceDriver {
     }
 
     /* `place` is the key of the instance the caller's project lives in, null on the machine. */
-    find(reference: DeviceReference, place: string | null = null): Promise<DeviceInfo | null> {
+    find(reference: DeviceReference, place: PlaceKey | null = null): Promise<DeviceInfo | null> {
         return this.manager.find(reference, place);
     }
 

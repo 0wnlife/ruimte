@@ -5,7 +5,6 @@ import { createNodeAction, createTextAction, fitAction, groupSelectionAction, se
 import { AgentSubmenus } from '@/agents/AgentMenus';
 import type { Point } from '@/canvas-model/math';
 import { MoveToSubmenu } from '@/canvas/MoveToSubmenu';
-import { ProjectRunItems } from '@/canvas/ProjectRunItems';
 import { RemoteMachineItems } from '@/canvas/RemoteMachineItems';
 import { DesignAddItem } from '@/design/DesignAddItem';
 import { ExtensionNodesSubmenu, SlotMenuItems } from '@/extensions/SlotSurfaces';
@@ -76,7 +75,6 @@ export function CanvasCreateItems({ at }: { at: () => Point }) {
                         <Icon icon={NODE_KIND_ICONS.file} size={14} /> {t('canvasMenu.file')}
                     </ContextMenu.Item>
                 )}
-                <ProjectRunItems at={at} />
                 <RemoteMachineItems at={at} />
             </ContextMenu.Group>
             <ContextMenu.Separator />

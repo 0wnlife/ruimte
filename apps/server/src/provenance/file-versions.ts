@@ -1,5 +1,6 @@
 import { splitLines } from '@adecore/merge';
-import { git, gitPaths, realOfGit, runGit } from '../git/run.ts';
+import { gitPaths, realOfGit } from '../git/executor.ts';
+import { git, runGit } from '../git/run.ts';
 
 /* Past this a file gets no provenance: its lines are not read. */
 export const MAX_TEXT_BYTES = 2 * 1024 * 1024;

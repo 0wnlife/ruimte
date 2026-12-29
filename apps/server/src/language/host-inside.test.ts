@@ -4,17 +4,23 @@ import { join, win32 } from 'node:path';
 import { FakeWatch } from '@adecore/agents/testing';
 import { pathToFileUri } from '@adecore/lsp';
 import type { LanguageServerStatus } from '@ruimte/contracts';
+import { MAX_WATCH_PATHS } from '../disk/project-fs.ts';
+import { locationKey, type ProjectFsSource } from '../environments/location.ts';
 import { tempHomes } from '../temp-home-test-helpers.ts';
+import { placeInside } from '../testing/fake-instance.ts';
 import { FakeProjectFs } from '../testing/fake-project-fs.ts';
 import { CustomLanguageServers } from './custom.ts';
 import { LanguageHost } from './host.ts';
 import type { InsideExec, LanguageInside } from './inside.ts';
 import { nativeProgramFile, nativeStubsOf } from './native.ts';
 import type { LanguageProcessSpec } from './runtime.ts';
+import { STABLE_AFTER_MS } from './server.ts';
 import { fakeStubScripts, FULL_CAPABILITIES, fakeSpawner, settle, type FakeSpawner } from './test-fakes.ts';
 import { WorktreeBuildChoices } from './worktree-build.ts';
 
 const FOLDER = '/workspaces/app';
+const BOX = { environment: 'ext/box', instance: 'c1' };
+const BOX_KEY = locationKey(BOX);
 const newHome = tempHomes('ruimte-language-inside-');
 let root = '';
 
@@ -31,6 +37,16 @@ interface InsideRig {
     /* The specs the exec was asked to start, as the server built them. */
     specs: LanguageProcessSpec[];
     machineRefused: string[];
+    /* What the PATH inside finds, which a test changes as an install there would. */
+    programs: Set<string>;
+    /* The statuses the client heard, in order. */
+    heard: LanguageServerStatus[];
+    /* The environment goes before anyone was told. */
+    cut: () => void;
+    /* The time the servers read. */
+    time: { now: number };
+    /* The environment comes back, with the files given, or goes. */
+    turn: (ready: boolean, files?: FakeProjectFs) => Promise<void>;
     /* Settles once the project's server of a kind says it is ready, or fails once it says it crashed. */
     ready: (server?: string) => Promise<void>;
 }
@@ -44,19 +60,26 @@ function insideRig(
         machinePath?: typeof win32;
         /* The home inside, for the short programs that copy PHP's stubs there. */
         home?: string;
-        untrusted?: (path: string, place?: string) => boolean;
+        untrusted?: (path: string, instance: string | null) => boolean;
     } = {}
 ): InsideRig {
     const spawner = fakeSpawner(options.capabilities);
     const fs: FakeProjectFs = new FakeProjectFs({
-        key: 'ext/box/c1',
+        place: placeInside(BOX),
         ...(options.home === undefined ? {} : { spawn: fakeStubScripts(() => fs, options.home) })
     }).seed({ [`${FOLDER}/package.json`]: '{}', [`${FOLDER}/src/a.ts`]: 'let a = 1;\n' });
     const watch = new FakeWatch();
     const specs: LanguageProcessSpec[] = [];
     const machineRefused: string[] = [];
     const programs = new Set(options.programs ?? ['tsgo']);
-    const heard = new Set<(status: LanguageServerStatus) => void>();
+    const listeners = new Set<(status: LanguageServerStatus) => void>();
+    const readyListeners = new Set<Parameters<ProjectFsSource['onReadyChange']>[0]>();
+    let isReady = options.ready !== false;
+    const requireReady = (): void => {
+        if (!isReady) {
+            throw new Error('Box is stopped');
+        }
+    };
     const rig: InsideRig = {
         host: undefined as unknown as LanguageHost,
         spawner,
@@ -65,36 +88,54 @@ function insideRig(
         execs: 0,
         specs,
         machineRefused,
-        ready: (server = 'typescript') => waitReady(rig.host, heard, server)
+        programs,
+        heard: [],
+        time: { now: 1_000 },
+        cut: () => {
+            isReady = false;
+        },
+        turn: async (ready, files = rig.fs) => {
+            isReady = ready;
+            rig.fs = files;
+            for (const listener of readyListeners) {
+                listener(BOX_KEY);
+            }
+            await settle();
+        },
+        ready: (server = 'typescript') => waitReady(rig.host, listeners, server)
     };
     const exec: InsideExec = {
         title: 'Box',
-        find: async (wanted) => new Set(wanted.filter((program) => programs.has(program))),
+        find: async (wanted) => new Set(wanted.filter(({ program }) => programs.has(program)).map(({ server }) => server)),
         spawn: (spec) => {
             specs.push(spec);
             return spawner.spawn(spec);
         }
     };
     const inside: LanguageInside = {
-        locationOf: (projectId) => (projectId === 'p1' ? { key: 'ext/box/c1', title: 'Box' } : null),
+        locationOf: (projectId) => (projectId === 'p1' ? { key: BOX_KEY, title: 'Box' } : null),
         fsOf: () => {
-            if (options.ready === false) {
-                throw new Error('Box is stopped');
-            }
-            return fs;
+            requireReady();
+            return rig.fs;
         },
-        agentWorktrees: async () => options.agentWorktrees ?? null,
+        agentWorktrees: () => {
+            requireReady();
+            return Promise.resolve(options.agentWorktrees ?? null);
+        },
         exec: async () => {
-            if (options.ready === false) {
-                throw new Error('Box is stopped');
-            }
+            requireReady();
             rig.execs++;
             return exec;
+        },
+        onReadyChange: (listener) => {
+            readyListeners.add(listener);
+            return () => readyListeners.delete(listener);
         }
     };
     rig.host = new LanguageHost({
         root,
-        folderOf: (projectId) => (projectId === 'p1' ? FOLDER : null),
+        folderOf: (projectId) => (projectId === 'p1' ? FOLDER : projectId === 'machine' ? root : null),
+        agentWorktrees: async (folder) => ({ main: folder, paths: [] }),
         holders: () => ['client-1'],
         machineHome: {
             refuse: async (path) => {
@@ -111,6 +152,7 @@ function insideRig(
         readText: async () => {
             throw new Error('read the machine');
         },
+        now: () => rig.time.now,
         watch: { seams: watch, platform: 'linux' },
         worktreeBuild: new WorktreeBuildChoices({ path: join(root, 'worktree-build.json') }),
         custom: new CustomLanguageServers({ path: join(root, 'custom.json'), resolve: (command) => `/bin/${command}` }),
@@ -127,7 +169,8 @@ function insideRig(
         if (event.event !== 'language.status' || event.payload.projectId !== 'p1') {
             return;
         }
-        for (const listener of heard) {
+        rig.heard.push(event.payload.status);
+        for (const listener of listeners) {
             listener(event.payload.status);
         }
     });
@@ -311,7 +354,7 @@ describe('a project that lives inside an environment', () => {
         expect(opened.servers).toEqual(['typescript', saved.id]);
         const spec = specs.find((candidate) => candidate.command === 'mine');
         expect(spec).toMatchObject({ args: ['--stdio'], cwd: FOLDER });
-        expect(spec?.env.MINE_LOG).toBe('off');
+        expect(spec?.approvedEnv?.MINE_LOG).toBe('off');
         const options = spawner.processes.map(
             (candidate) => (candidate.server.paramsOf('initialize')[0] as { initializationOptions?: unknown }).initializationOptions
         );
@@ -329,7 +372,9 @@ describe('a project that lives inside an environment', () => {
 
         expect(specs.some((spec) => spec.command === 'mine')).toBe(false);
         expect(own).toMatchObject({ name: 'Mine', state: 'not-installed', unavailable: true });
-        expect(own?.message).toBe('mine is not on the PATH of a login shell in Box. Install it there, then restart it here');
+        expect(own?.message).toBe(
+            'mine is not on the PATH of a login shell in Box. Install it there. Ruimte looks for it again each time the language servers of the project are shown'
+        );
     });
 
     it("starts no held server of a person's own inside either", async () => {
@@ -352,12 +397,12 @@ describe('a project that lives inside an environment', () => {
     });
 
     it("gives work another machine sent inside no server of a person's own, judged under the instance's key", async () => {
-        const asked: Array<[string, string | undefined]> = [];
+        const asked: Array<[string, string | null]> = [];
         const { host } = insideRig({
             programs: ['tsgo', 'mine'],
-            untrusted: (path, place) => {
-                asked.push([path, place]);
-                return place === 'ext/box/c1';
+            untrusted: (path, instance) => {
+                asked.push([path, instance]);
+                return instance === BOX_KEY;
             }
         });
         await host.customSave({ name: 'Mine', command: 'mine', args: [], languages: ['typescript'], patterns: [] });
@@ -365,7 +410,7 @@ describe('a project that lives inside an environment', () => {
         const opened = await host.open('client-1', { projectId: 'p1', path: 'src/a.ts', languageId: 'typescript', text: 'let a = 1;\n' });
 
         expect(opened.servers).toEqual(['typescript']);
-        expect(asked[0]).toEqual([FOLDER, 'ext/box/c1']);
+        expect(asked[0]).toEqual([FOLDER, BOX_KEY]);
     });
 
     it('watches the files inside through the project file system for a server that asked', async () => {
@@ -378,11 +423,29 @@ describe('a project that lives inside an environment', () => {
             registrations: [{ id: 'py', method: 'workspace/didChangeWatchedFiles', registerOptions: { watchers: [{ globPattern: '**/*.py' }] } }]
         });
         await settle();
-        await fs.write(`${FOLDER}/gen.py`, new TextEncoder().encode('x = 1\n'), { atomic: false });
-        await watch.settle();
-        await settle();
+        const told = async (): Promise<unknown> => {
+            await watch.settle();
+            await settle();
+            return python!.server.paramsOf('workspace/didChangeWatchedFiles').at(-1);
+        };
+        const changes = (type: 1 | 2 | 3, ...names: string[]) => ({ changes: names.map((name) => ({ uri: pathToFileUri(`${FOLDER}/${name}`), type })) });
 
-        expect(python!.server.paramsOf('workspace/didChangeWatchedFiles')).toEqual([{ changes: [{ uri: pathToFileUri(`${FOLDER}/gen.py`), type: 2 }] }]);
+        await fs.write(`${FOLDER}/gen.py`, new TextEncoder().encode('x = 1\n'), { atomic: false });
+        expect(await told()).toEqual(changes(1, 'gen.py'));
+        await fs.write(`${FOLDER}/gen.py`, new TextEncoder().encode('x = 2\n'), { atomic: false });
+        expect(await told()).toEqual(changes(2, 'gen.py'));
+        await fs.delete(`${FOLDER}/gen.py`);
+        expect(await told()).toEqual(changes(3, 'gen.py'));
+
+        // A burst too large to name its files, as a checkout there makes.
+        fs.seed({ [`${FOLDER}/a.py`]: '', [`${FOLDER}/lib/b.py`]: '', [`${FOLDER}/lib/b.txt`]: '' });
+        fs.touch(...Array.from({ length: MAX_WATCH_PATHS + 1 }, (_, index) => `${FOLDER}/${index}.txt`));
+        expect(await told()).toEqual(changes(2, 'a.py', 'lib/b.py'));
+
+        // One that cannot be asked about now is not gone.
+        fs.refuse(`${FOLDER}/a.py`, 'timeout');
+        fs.touch(`${FOLDER}/a.py`, `${FOLDER}/lib/b.py`);
+        expect(await told()).toEqual(changes(2, 'lib/b.py'));
     });
 
     it('holds back a kind that builds code in a worktree of an agent inside', async () => {
@@ -396,10 +459,134 @@ describe('a project that lives inside an environment', () => {
         expect(statusOf(await host.status('p1'), 'zig')?.buildHeld).toBe(true);
     });
 
+    it('holds back a kind that builds code while the worktrees inside cannot be read, until the environment is back', async () => {
+        const { host, turn, specs } = insideRig({ programs: ['zls'], ready: false });
+
+        const opened = await host.open('client-1', { projectId: 'p1', path: 'main.zig', languageId: 'zig', text: 'const a = 1;\n' });
+        expect(opened.servers).toEqual([]);
+
+        await turn(true);
+        expect(specs.map((spec) => spec.command)).toEqual(['zls']);
+        expect(statusOf(await host.status('p1'), 'zig')).toMatchObject({ state: 'ready' });
+        expect(statusOf(await host.status('p1'), 'zig')?.buildHeld).toBeUndefined();
+    });
+
+    it('refuses a choice on build code while the environment is not ready, and one elsewhere does not wait on it', async () => {
+        const { host, turn, ready } = insideRig();
+        await host.open('client-1', { projectId: 'p1', path: 'src/a.ts', languageId: 'typescript', text: 'let a = 1;\n' });
+        await ready();
+        await turn(false);
+
+        await expect(host.setWorktreeBuild('p1', true)).rejects.toMatchObject({ code: 'language-unavailable', message: 'Box is stopped' });
+        expect(await host.setWorktreeBuild('machine', true)).not.toBeEmpty();
+    });
+
+    it('says a server is gone with its environment, and starts it again with its documents when that is back, however short it ran', async () => {
+        const { host, spawner, heard, turn, ready, execs } = insideRig();
+        await host.open('client-1', { projectId: 'p1', path: 'src/a.ts', languageId: 'typescript', text: 'let a = 1;\n' });
+        await ready();
+        await spawner.processes[0]!.crash(137);
+        await settle();
+        expect(heard.at(-1)).toMatchObject({ server: 'typescript', state: 'crashed' });
+
+        await turn(false);
+        expect(heard.at(-1)).toMatchObject({ server: 'typescript', state: 'not-installed', message: 'Box is not ready: Box is stopped' });
+        expect(spawner.processes).toHaveLength(1);
+        expect(execs).toBe(0);
+
+        await turn(true);
+        await ready();
+        expect(spawner.processes).toHaveLength(2);
+        expect(spawner.processes[1]!.server.documents.has(pathToFileUri(`${FOLDER}/src/a.ts`))).toBe(true);
+        expect(heard.at(-1)).toMatchObject({ server: 'typescript', state: 'ready' });
+    });
+
+    it('says why a server that ran for a while does not come back, when its environment went before anyone was told', async () => {
+        const { host, spawner, heard, cut, time, ready } = insideRig();
+        await host.open('client-1', { projectId: 'p1', path: 'src/a.ts', languageId: 'typescript', text: 'let a = 1;\n' });
+        await ready();
+        time.now += STABLE_AFTER_MS;
+        cut();
+        await spawner.processes[0]!.crash(137);
+        await settle();
+
+        expect(heard.at(-1)).toMatchObject({ server: 'typescript', state: 'not-installed', message: 'Box is not ready: Box is stopped' });
+    });
+
+    it('starts the servers of a file opened while the environment was not ready once it is, additions of the project included', async () => {
+        const { host, spawner, fs, turn } = insideRig({ programs: ['tsgo', 'vscode-eslint-language-server'], ready: false });
+        fs.seed({ [`${FOLDER}/eslint.config.js`]: '' });
+        await host.open('client-1', { projectId: 'p1', path: 'src/a.ts', languageId: 'typescript', text: 'let a = 1;\n' });
+        await settle();
+        expect(spawner.processes).toHaveLength(0);
+
+        await turn(true);
+        const statuses = await host.status('p1');
+        expect(statusOf(statuses, 'typescript')).toMatchObject({ state: 'ready', documents: 1 });
+        expect(statusOf(statuses, 'eslint')).toMatchObject({ state: 'ready', documents: 1 });
+    });
+
+    it('watches through the files of the environment that is back, for a server that outlived it', async () => {
+        const { host, spawner, watch, turn, ready } = insideRig({ programs: ['pyright-langserver'] });
+        await host.open('client-1', { projectId: 'p1', path: 'main.py', languageId: 'python', text: 'import x\n' });
+        await ready('python');
+        const [python] = spawner.processes;
+        await python!.server.request('client/registerCapability', {
+            registrations: [{ id: 'py', method: 'workspace/didChangeWatchedFiles', registerOptions: { watchers: [{ globPattern: '**/*.py' }] } }]
+        });
+        await settle();
+        const next = new FakeProjectFs({ place: placeInside(BOX, 2) }).seed({ [`${FOLDER}/main.py`]: '' });
+
+        await turn(false);
+        await turn(true, next);
+        next.touch(`${FOLDER}/main.py`);
+        await watch.settle();
+        await settle();
+
+        expect(spawner.processes).toHaveLength(1);
+        expect(python!.server.paramsOf('workspace/didChangeWatchedFiles')).toHaveLength(1);
+    });
+
+    it('starts a server installed inside meanwhile once its statuses are asked for', async () => {
+        const { host, spawner, programs, ready } = insideRig({ programs: [] });
+        await host.open('client-1', { projectId: 'p1', path: 'src/a.ts', languageId: 'typescript', text: 'let a = 1;\n' });
+        await settle();
+        expect(statusOf(await host.status('p1'), 'typescript')?.state).toBe('not-installed');
+
+        programs.add('tsgo');
+        await host.status('p1');
+        await ready();
+        expect(spawner.processes[0]!.server.documents.has(pathToFileUri(`${FOLDER}/src/a.ts`))).toBe(true);
+    });
+
+    it('tells an agent why a server is not inside, which no install on the machine changes', async () => {
+        const { host } = insideRig({ programs: [] });
+        const request = { path: `${FOLDER}/src/a.ts`, languageId: 'typescript', disk: 'let a = 1;\n', owner: 'agent:1' };
+
+        const servers = await host.forAgent('p1', request, async (document) => document.servers);
+
+        expect(servers).toEqual([{ kind: 'typescript', state: 'not-installed', missingInside: expect.stringContaining('tsgo is not installed in Box') }]);
+    });
+
+    it('finds the config files and nested manifests of a project inside on a Windows machine too', async () => {
+        const { host, spawner, fs, ready } = insideRig({ programs: ['rust-analyzer', 'vscode-eslint-language-server', 'tsgo'], machinePath: win32 });
+        fs.seed({ [`${FOLDER}/eslint.config.js`]: '', [`${FOLDER}/apps/bridge/Cargo.toml`]: '', [`${FOLDER}/apps/bridge/member/Cargo.toml`]: '' });
+
+        const script = await host.open('client-1', { projectId: 'p1', path: 'src/a.ts', languageId: 'typescript', text: '' });
+        const rust = await host.open('client-1', { projectId: 'p1', path: 'apps/bridge/main.rs', languageId: 'rust', text: '' });
+        await ready('rust');
+
+        expect(script.servers).toEqual(['typescript', 'eslint']);
+        expect(rust.servers).toEqual(['rust']);
+        const started = spawner.processes.find(({ spec }) => spec.command === 'rust-analyzer')!;
+        expect(JSON.stringify(started.server.paramsOf('initialize')[0])).toContain(`["${FOLDER}/apps/bridge/Cargo.toml"]`);
+    });
+
     it('reads a file for an agent through the project file system', async () => {
         const { host } = insideRig();
 
         expect(await host.readProjectText('p1', `${FOLDER}/src/a.ts`)).toBe('let a = 1;\n');
+        expect(await host.readProjectText('gone', join(root, 'worktree-build.json'))).toBeNull();
     });
 
     // A Windows machine reads `/workspaces/app` as a folder on its current drive; inside, every path stays POSIX.

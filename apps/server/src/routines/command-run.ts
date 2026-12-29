@@ -59,10 +59,12 @@ function keptOutput(capBytes: number): { take(chunk: Uint8Array): void; output()
 /*
  * Runs a routine's command in a login shell inside the environment a project lives in, through its file guest, in the
  * project's path there. As on the machine it is never stopped on a clock and keeps what it printed to the same cap,
- * so a stuck command keeps its routine busy until it ends or a person pauses it.
+ * so a stuck command keeps its routine busy until it or the environment's file guest ends.
  */
 export async function runCommandInside(fs: ProjectFs, cwd: string, command: string, capBytes: number): Promise<CommandResult> {
     const kept = keptOutput(capBytes);
-    const exitCode = await fs.run(['sh', '-lc', command], { cwd, onOutput: kept.take });
-    return { exitCode, output: kept.output() };
+    // One byte past the cap, so the cut is told; the rest is dropped inside and never sent.
+    const limit = { maxBytes: capBytes + 1, past: 'discard' as const };
+    const { code } = await fs.run(['sh', '-lc', command], { cwd, timeoutMs: null, stdout: limit, stderr: limit, onOutput: kept.take });
+    return { exitCode: code, output: kept.output() };
 }

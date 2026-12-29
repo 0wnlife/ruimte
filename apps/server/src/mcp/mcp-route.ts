@@ -7,6 +7,7 @@ import { callerKind } from '../agent-calls/tasks.ts';
 import { AgentFiles } from '../agent-files/files.ts';
 import type { ArtifactUploads } from '../agent-files/uploads.ts';
 import { errorText } from '../error-text.ts';
+import { onMachine } from '../git/executor.ts';
 import { ProjectError } from '../projects/project-error.ts';
 import { MCP_MAX_IMAGE_BYTES } from '../ruimte-mcp.ts';
 import { VERSION } from '../version.ts';
@@ -102,12 +103,17 @@ function toolContext(caller: string, deps: McpDeps): ToolContext {
 
         // A caller whose project lives inside an environment names paths there, read through that environment's file system.
         const own = callerFilesOf(deps.host.projects, caller, place);
-        if (own.fs.key !== 'machine') {
+        if (own.fs.place.kind !== 'machine') {
             const worktrees = await onProjectFs(own.fs, () => deps.host.checkouts.paths(own.folder));
             return AgentFiles.inside(own.fs, own.folder, worktrees, deps.callerFolders?.(caller) ?? [], deps.shotFolders);
         }
 
-        return AgentFiles.of(place.folder, await deps.host.checkouts.paths(place.folder), deps.callerFolders?.(caller) ?? [], deps.shotFolders);
+        return AgentFiles.of(
+            place.folder,
+            await onMachine(() => deps.host.checkouts.paths(place.folder)),
+            deps.callerFolders?.(caller) ?? [],
+            deps.shotFolders
+        );
     };
 
     return {

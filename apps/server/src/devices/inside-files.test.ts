@@ -3,8 +3,10 @@ import { mkdtemp, readdir, readFile, rm, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { checkDevicePath } from '../agent-calls/project-paths.ts';
+import { placeInside } from '../testing/fake-instance.ts';
 import { FakeProjectFs } from '../testing/fake-project-fs.ts';
 import { copyOutForDevice } from './inside-files.ts';
+import { INSIDE_LOCATION } from './inside-test-helpers.ts';
 
 const FOLDER = '/workspaces/atlas';
 const NO_WORKTREES = async (): Promise<string[]> => [];
@@ -21,7 +23,7 @@ afterEach(async () => {
 
 describe('a file an agent hands a device from a project inside an environment', () => {
     test('is judged inside and copied to a temporary folder of the machine under its own name, gone once removed', async () => {
-        const fs = new FakeProjectFs({ key: 'dev/box' }).seed({ [`${FOLDER}/build/app-debug.apk`]: 'APK' });
+        const fs = new FakeProjectFs({ place: placeInside(INSIDE_LOCATION) }).seed({ [`${FOLDER}/build/app-debug.apk`]: 'APK' });
 
         const real = await checkDevicePath(FOLDER, 'build/app-debug.apk', NO_WORKTREES, ['/tmp'], fs);
         const copy = await copyOutForDevice(fs, real, temp);
@@ -36,7 +38,7 @@ describe('a file an agent hands a device from a project inside an environment', 
     });
 
     test('an app bundle comes over as a folder with every file in it', async () => {
-        const fs = new FakeProjectFs({ key: 'dev/box' }).seed({
+        const fs = new FakeProjectFs({ place: placeInside(INSIDE_LOCATION) }).seed({
             [`${FOLDER}/build/Atlas.app/Atlas`]: 'binary',
             [`${FOLDER}/build/Atlas.app/Assets/icon.png`]: 'png'
         });
@@ -50,7 +52,7 @@ describe('a file an agent hands a device from a project inside an environment', 
     });
 
     test('a path outside the project inside is refused, also one in the temporary folder there', async () => {
-        const fs = new FakeProjectFs({ key: 'dev/box' }).seed({ '/tmp/shot.png': 'png', '/etc/passwd': 'x' });
+        const fs = new FakeProjectFs({ place: placeInside(INSIDE_LOCATION) }).seed({ '/tmp/shot.png': 'png', '/etc/passwd': 'x' });
 
         for (const path of ['/tmp/shot.png', '/etc/passwd', '../elsewhere.png']) {
             const refused = await checkDevicePath(FOLDER, path, NO_WORKTREES, ['/tmp'], fs).catch((e: unknown) => e);

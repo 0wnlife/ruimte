@@ -1,7 +1,5 @@
-import machinePaths, { basename, dirname, isAbsolute, join, posix, relative, resolve } from 'node:path';
 import { settled, type DirectoryWatcher, type Settled, type WatchSeams } from '@adecore/agents';
 import type { Serializer } from '@adecore/utils/async';
-import { climbsOut } from '@adecore/utils/path';
 import { isRecord } from '@adecore/utils/record';
 import {
     DIAGRAMS_DIR,
@@ -35,8 +33,9 @@ import {
     type SharedFileRead,
     mapDesignChats
 } from '@ruimte/contracts';
-import { toPosix } from '../disk/posix-path.ts';
-import { hostFs, type ProjectFs } from '../disk/project-fs.ts';
+import { hostFs } from '../disk/host-fs.ts';
+import { isInside, pathsOf } from '../disk/paths.ts';
+import type { ProjectFs } from '../disk/project-fs.ts';
 import { errorText } from '../error-text.ts';
 import { existsIn, makeFolder, moveFile, removeFile, textIn, writeWhole } from './project-disk.ts';
 
@@ -123,7 +122,7 @@ export interface ViewSides {
 
 /* The text that landed is the answer: a caller keeps it to tell its own write from someone else's. */
 export async function writeJsonDocument<T>(path: string, document: T, serialize: (document: T) => string, fs: ProjectFs = hostFs): Promise<string> {
-    await makeFolder(fs, dirname(path));
+    await makeFolder(fs, pathsOf(path).dirname(path));
     const text = serialize(document);
     await writeWhole(fs, path, text, 0o644, true);
     return text;
@@ -134,19 +133,33 @@ export function tooNewMessage(noun: string): string {
 }
 
 export function documentPathInFolder(folder: string): string {
-    return join(folder, PROJECT_DIR, PROJECT_FILE);
+    return pathsOf(folder).join(folder, PROJECT_DIR, PROJECT_FILE);
+}
+
+/* The two folders of a project its files are in, the shared one first. */
+export function projectDirsOf(folder: string): [string, string] {
+    const paths = pathsOf(folder);
+
+    return [paths.join(folder, PROJECT_DIR), paths.join(folder, PROJECT_DIR, PRIVATE_DIR)];
+}
+
+/* A file or folder in the `.ruimte` folder the project file is in. */
+function besideDocument(documentPath: string, ...names: string[]): string {
+    const paths = pathsOf(documentPath);
+
+    return paths.join(paths.dirname(documentPath), ...names);
 }
 
 export function privateDirOf(documentPath: string): string {
-    return join(dirname(documentPath), PRIVATE_DIR);
+    return besideDocument(documentPath, PRIVATE_DIR);
 }
 
 export function privatePathOf(documentPath: string): string {
-    return join(privateDirOf(documentPath), PROJECT_FILE);
+    return besideDocument(documentPath, PRIVATE_DIR, PROJECT_FILE);
 }
 
 export function gitignorePathOf(documentPath: string): string {
-    return join(dirname(documentPath), GITIGNORE_FILE);
+    return besideDocument(documentPath, GITIGNORE_FILE);
 }
 
 /*
@@ -167,7 +180,7 @@ export async function writeGitignoreIfMissing(documentPath: string, fs: ProjectF
     if (await existsIn(fs, path)) {
         return;
     }
-    await makeFolder(fs, dirname(path));
+    await makeFolder(fs, pathsOf(path).dirname(path));
     await writeWhole(fs, path, GITIGNORE_TEXT, 0o644);
 }
 
@@ -224,8 +237,7 @@ export interface TwoSidedFile<Shared, Private> {
 }
 
 export function sidePathsIn(folder: string, file: string): { shared: string; own: string } {
-    // A folder inside an environment is POSIX on every machine, and no folder of a Windows machine starts with a slash.
-    const paths = folder.startsWith('/') ? posix : machinePaths;
+    const paths = pathsOf(folder);
 
     return { shared: paths.join(folder, PROJECT_DIR, file), own: paths.join(folder, PROJECT_DIR, PRIVATE_DIR, file) };
 }
@@ -301,6 +313,7 @@ export function watchFolderChain(
 ): FolderChain {
     const watchers: (DirectoryWatcher | null)[] = folders.map(() => null);
     const root = folders[0]!;
+    const { basename, dirname } = pathsOf(root);
     let anchor: { folder: string; watcher: DirectoryWatcher } | null = null;
     let closed = false;
 
@@ -482,7 +495,7 @@ export function watchOutsideEdits(edits: OutsideEdits): { settle: Settled; watch
                 console.warn(`An outside edit to the ${edits.what} of ${edits.folder} could not be taken in:`, errorText(e));
             })
     );
-    const watchers = watchDirectories(edits.seams, [join(edits.folder, PROJECT_DIR), join(edits.folder, PROJECT_DIR, PRIVATE_DIR)], (filename) => {
+    const watchers = watchDirectories(edits.seams, projectDirsOf(edits.folder), (filename) => {
         if (filename === null || filename.endsWith(edits.file)) {
             settle.nudge();
         }
@@ -694,61 +707,64 @@ function mapViews(views: ProjectView[], map: (cwd: string) => string | undefined
  * resolves them against its own checkout. Anything outside the folder stays absolute.
  */
 export function toPortable(content: ProjectContent, folder: string): ProjectContent {
+    const paths = pathsOf(folder);
+
     return {
         ...content,
         views: mapViews(content.views, (cwd) => {
-            if (!isAbsolute(cwd)) {
+            if (!paths.isAbsolute(cwd)) {
                 return cwd;
             }
-            const rel = relative(folder, cwd);
+            const rel = paths.relative(folder, cwd);
             if (rel === '') {
                 return '.';
             }
-            return climbsOut(rel) ? cwd : `./${toPosix(rel)}`;
+            return isInside(paths, folder, cwd) ? `./${rel.split(paths.sep).join('/')}` : cwd;
         })
     };
 }
 
 /* A relative folder that climbs out of the project is one `toPortable` never writes, so it is somebody else's and goes. */
 export function fromPortable<T extends ProjectContent>(content: T, folder: string): T {
+    const paths = pathsOf(folder);
+
     return {
         ...content,
         views: mapViews(content.views, (cwd) => {
-            if (isAbsolute(cwd)) {
+            if (paths.isAbsolute(cwd)) {
                 return cwd;
             }
-            const resolved = resolve(folder, cwd);
-            const rel = relative(folder, resolved);
-            return climbsOut(rel) ? undefined : resolved;
+            const resolved = paths.resolve(folder, cwd);
+            return isInside(paths, folder, resolved) ? resolved : undefined;
         })
     };
 }
 
 export function drawingsDirOf(documentPath: string): string {
-    return join(dirname(documentPath), DRAWINGS_DIR);
+    return besideDocument(documentPath, DRAWINGS_DIR);
 }
 
 export function diagramsDirOf(documentPath: string): string {
-    return join(dirname(documentPath), DIAGRAMS_DIR);
+    return besideDocument(documentPath, DIAGRAMS_DIR);
 }
 
 /* The same two directories under `private/`, where the files of views nobody shared sit. */
 export function privateDrawingsDirOf(documentPath: string): string {
-    return join(privateDirOf(documentPath), DRAWINGS_DIR);
+    return besideDocument(documentPath, PRIVATE_DIR, DRAWINGS_DIR);
 }
 
 export function privateDiagramsDirOf(documentPath: string): string {
-    return join(privateDirOf(documentPath), DIAGRAMS_DIR);
+    return besideDocument(documentPath, PRIVATE_DIR, DIAGRAMS_DIR);
 }
 
 /* The view id, never its name: a rename must not move a file, and two machines must agree. */
 export function viewFilePathIn(dir: string, viewId: string): string {
-    return join(dir, `${encodeURIComponent(viewId)}.json`);
+    return pathsOf(dir).join(dir, `${encodeURIComponent(viewId)}.json`);
 }
 
 export function viewFilePathOf(documentPath: string, kind: 'drawing' | 'diagram', viewId: string, shared: readonly string[]): string {
-    const dir = shared.includes(viewId) ? dirname(documentPath) : privateDirOf(documentPath);
-    return viewFilePathIn(join(dir, kind === 'drawing' ? DRAWINGS_DIR : DIAGRAMS_DIR), viewId);
+    const side = shared.includes(viewId) ? [] : [PRIVATE_DIR];
+    return viewFilePathIn(besideDocument(documentPath, ...side, kind === 'drawing' ? DRAWINGS_DIR : DIAGRAMS_DIR), viewId);
 }
 
 /* The view a drawing or diagram file belongs to, or null for a name that is not one of ours. */
@@ -854,7 +870,7 @@ export const ICON_EXTENSION_BY_MIME: Record<string, string> = {
 const ICON_EXTENSIONS = Object.values(ICON_EXTENSION_BY_MIME).concat('jpeg');
 
 function iconPathInFolder(folder: string, extension: string, name: 'icon' | 'icon_dark' = 'icon'): string {
-    return join(folder, PROJECT_DIR, `${name}.${extension}`);
+    return pathsOf(folder).join(folder, PROJECT_DIR, `${name}.${extension}`);
 }
 
 /*
@@ -870,7 +886,7 @@ export async function removeIconFiles(folder: string, fs: ProjectFs = hostFs): P
 
 export async function writeIconFile(folder: string, extension: string, bytes: Uint8Array, fs: ProjectFs = hostFs): Promise<void> {
     const path = iconPathInFolder(folder, extension);
-    await makeFolder(fs, dirname(path));
+    await makeFolder(fs, pathsOf(path).dirname(path));
     await removeIconFiles(folder, fs);
     await writeWhole(fs, path, bytes, 0o644);
 }

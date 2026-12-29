@@ -1,9 +1,10 @@
-import { afterAll, beforeAll, describe, expect, spyOn, test } from 'bun:test';
+import { describe, expect, spyOn } from 'bun:test';
 import { constants } from 'node:fs';
 import * as fs from 'node:fs/promises';
 import { mkdir, mkdtemp, rename, rm, symlink, truncate, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { afterAll, beforeAll, test } from '../testing/machine-test.ts';
 import { openFlags, untrackedNumstat as readUntrackedNumstat } from './untracked-lines.ts';
 
 async function untrackedNumstat(root: string, path: string) {

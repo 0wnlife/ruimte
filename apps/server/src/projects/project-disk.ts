@@ -3,7 +3,9 @@ import type { WatchSeams } from '@adecore/agents';
 import { isNotFound } from '@adecore/utils/errors';
 import { fileExists, writeAtomic } from '@adecore/utils/fs';
 import { retryingRename } from '../disk/busy-retry.ts';
-import { hostFs, ProjectFsError, readAll, type ProjectFs } from '../disk/project-fs.ts';
+import { isAbsent, orAbsent } from '../disk/fs-error.ts';
+import { directoryWatcherOf } from '../disk/fs-watcher.ts';
+import { readAll, type ProjectFs } from '../disk/project-fs.ts';
 
 /*
  * The project files' few ways of touching a file system, through a project's `ProjectFs`. The machine's own disk keeps
@@ -15,11 +17,11 @@ import { hostFs, ProjectFsError, readAll, type ProjectFs } from '../disk/project
 const MAX_PROJECT_FILE = 64 * 1024 * 1024;
 
 export function onMachine(fs: ProjectFs): boolean {
-    return fs.key === hostFs.key;
+    return fs.place.kind === 'machine';
 }
 
 function missing(error: unknown): boolean {
-    return error instanceof ProjectFsError ? error.code === 'not-found' : isNotFound(error);
+    return isAbsent(error) || isNotFound(error);
 }
 
 /* The bytes of a file, or null when it is not there. */
@@ -105,10 +107,8 @@ export async function existsIn(fs: ProjectFs, path: string): Promise<boolean> {
         return fileExists(path);
     }
 
-    return fs.lstat(path).then(
-        () => true,
-        () => false
-    );
+    // A file system that could not answer, such as an ended guest, never says that a file is gone.
+    return (await orAbsent(fs.lstat(path))) !== null;
 }
 
 export async function isFolderIn(fs: ProjectFs, path: string): Promise<boolean> {
@@ -124,13 +124,14 @@ export async function namesIn(fs: ProjectFs, dir: string): Promise<string[]> {
         return readdir(dir);
     }
 
-    return (await fs.list(dir, { depth: 1 })).map((entry) => entry.name);
+    return (await fs.names(dir)).map((entry) => entry.name);
 }
 
 /*
  * The watch seams of a project's file system: the machine's own as they are, and for one inside an environment its
  * guest's watch, each burst told as one event per path (no name for the folder itself), so every watcher of the project
- * files works the same on both. A folder the guest cannot watch says so as the watcher's error.
+ * files works the same on both. A burst too large to name says that anything may have changed, and a watch that ended by
+ * itself, as when the environment stops, is the watcher's error.
  */
 export function watchSeamsOf(fs: ProjectFs, seams: WatchSeams): WatchSeams {
     if (onMachine(fs)) {
@@ -139,16 +140,18 @@ export function watchSeamsOf(fs: ProjectFs, seams: WatchSeams): WatchSeams {
 
     return {
         schedule: seams.schedule,
-        watch: (dir, options, listener) => {
-            const unwatch = fs.watch(dir, options, (paths) => {
-                for (const path of paths) {
+        watch: (dir, options, listener) =>
+            directoryWatcherOf(fs, dir, options, (burst) => {
+                if (burst.kind === 'overflow') {
+                    listener('change', null);
+
+                    return;
+                }
+                for (const { path } of burst.changes) {
                     const name = fs.path.relative(dir, path);
 
                     listener('change', name === '' ? null : name);
                 }
-            });
-
-            return { on: () => undefined, close: unwatch };
-        }
+            })
     };
 }

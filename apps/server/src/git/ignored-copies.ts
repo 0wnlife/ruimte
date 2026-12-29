@@ -1,18 +1,16 @@
-import { constants } from 'node:fs';
-import { chmod, copyFile, rm } from 'node:fs/promises';
 import { isAbsolute } from 'node:path';
 import { CodedError } from '@adecore/agents';
-import { hasErrorCode } from '@adecore/utils/errors';
 import type { GitRepo, UncopiedFile, WorktreeFilesResult } from '@ruimte/contracts';
 import { z } from 'zod';
+import { orAbsent, ProjectFsError } from '../disk/fs-error.ts';
 import { isMachineStatePath, type MachineHome } from '../disk/machine-home.ts';
 import { toPosix } from '../disk/posix-path.ts';
-import { ProjectFsError } from '../disk/project-fs.ts';
 import { errorText } from '../error-text.ts';
 import { JsonFileStore } from '../json-file-store.ts';
+import { currentGit, gitInside, gitPaths, gitWithin, realOfGit } from './executor.ts';
 import { ignoredPaths, listIgnoredFiles } from './ignored.ts';
-import { makeRepoFolder, readRepoFile, realOfNearestGit, removeRepoFile } from './repo-files.ts';
-import { currentGit, gitInside, gitPaths, gitWithin, realOfGit } from './run.ts';
+import { makeRepoFolder, realOfNearestGit } from './repo-files.ts';
+import { whenGitFails } from './run.ts';
 
 const ChoiceSchema = z.object({
     // Relative to the project folder, with forward slashes.
@@ -64,51 +62,17 @@ export function uncopiedSentence(files: readonly UncopiedFile[] | undefined): st
         : ` These ignored files of the project could not be copied into it: ${files.map((file) => `${file.path} (${file.message.replace(/\.$/, '')})`).join(', ')}.`;
 }
 
-/* `copyNew` inside an environment: written under a name of its own first, since a rename there refuses a taken one. */
-async function copyNewInside(from: string, to: string, mode: number): Promise<void> {
-    const fs = currentGit().fs;
-    const bytes = await readRepoFile(from);
-
-    if (bytes === null) {
-        throw new Error('It could not be read, or is too large to copy inside the environment.');
-    }
-
-    const half = `${to}.ruimte-${crypto.randomUUID()}`;
+/* Copies a file with its permissions; one that came to be there meanwhile stays. */
+async function copyNew(from: string, to: string): Promise<void> {
+    await makeRepoFolder(gitPaths().dirname(to));
 
     try {
-        await fs.write(half, bytes, { atomic: false, mode });
-        await fs.rename(half, to, { noReplace: true });
+        await currentGit().fs.copy(from, to, { exclusive: true });
     } catch (e) {
-        await removeRepoFile(half).catch(() => undefined);
-
         if (!(e instanceof ProjectFsError && e.code === 'exists')) {
             throw e;
         }
     }
-}
-
-async function copyNew(from: string, to: string, mode: number): Promise<void> {
-    await makeRepoFolder(gitPaths().dirname(to));
-
-    if (gitInside()) {
-        await copyNewInside(from, to, mode);
-
-        return;
-    }
-
-    try {
-        await copyFile(from, to, constants.COPYFILE_EXCL);
-    } catch (e) {
-        if (hasErrorCode(e, 'EEXIST')) {
-            return;
-        }
-
-        // Half a file would read as a whole one, and stand in the way of another try.
-        await rm(to, { force: true });
-        throw e;
-    }
-
-    await chmod(to, mode);
 }
 
 /*
@@ -202,14 +166,12 @@ export class IgnoredCopies {
         }
 
         const uncopied: UncopiedFile[] = [];
-        const ready = new Map<string, number>();
+        const ready: string[] = [];
 
         for (const path of wanted.keys()) {
             try {
-                const mode = await this.modeToCopy(source.root, worktree.path, path);
-
-                if (mode !== null) {
-                    ready.set(path, mode);
+                if (await this.wantsCopy(source.root, worktree.path, path)) {
+                    ready.push(path);
                 }
             } catch (e) {
                 uncopied.push({ path: wanted.get(path)!, message: errorText(e) });
@@ -217,16 +179,16 @@ export class IgnoredCopies {
         }
 
         // Asked at once, and only for paths without a link on the way, which git refuses to judge.
-        const [ignoredHere, ignoredThere] = await Promise.all([ignoredPaths(source.root, [...ready.keys()]), ignoredPaths(worktree.path, [...ready.keys()])]);
+        const [ignoredHere, ignoredThere] = await Promise.all([ignoredPaths(source.root, ready), ignoredPaths(worktree.path, ready)]);
 
-        for (const [path, mode] of ready) {
+        for (const path of ready) {
             try {
                 // An untracked file would ride along in the next commit or merge of the worktree.
                 if (!ignoredHere.has(path) || !ignoredThere.has(path)) {
                     throw new Error('Git does not ignore it.');
                 }
 
-                await copyNew(gitPaths().join(source.root, path), gitPaths().join(worktree.path, path), mode);
+                await copyNew(gitPaths().join(source.root, path), gitPaths().join(worktree.path, path));
             } catch (e) {
                 uncopied.push({ path: wanted.get(path)!, message: errorText(e) });
             }
@@ -236,24 +198,18 @@ export class IgnoredCopies {
     }
 
     /*
-     * The permissions a file goes over with. Null when there is nothing to do: it is gone since the choice, or it is
+     * Whether a file still has to go over, or why it may not. Nothing is left to do when it is gone since the choice, or
      * already in the worktree through its branch, a hook or an earlier try.
      */
-    private async modeToCopy(root: string, target: string, path: string): Promise<number | null> {
+    private async wantsCopy(root: string, target: string, path: string): Promise<boolean> {
         const from = gitPaths().join(root, path);
         const to = gitPaths().join(target, path);
         const { dirname } = gitPaths();
         const fs = currentGit().fs;
-        const found = await fs.lstat(from).catch((e: unknown) => {
-            if (e instanceof ProjectFsError && e.code === 'not-found') {
-                return null;
-            }
+        const found = await orAbsent(fs.lstat(from));
 
-            throw e;
-        });
-
-        if (found === null || (await fs.lstat(to).catch(() => null)) !== null) {
-            return null;
+        if (found === null || (await orAbsent(fs.lstat(to))) !== null) {
+            return false;
         }
 
         if (found.kind !== 'file') {
@@ -269,7 +225,7 @@ export class IgnoredCopies {
             throw new Error('It belongs to Ruimte itself.');
         }
 
-        return found.mode & 0o777;
+        return true;
     }
 
     /* Git answers real paths, so the folder is held against them as one. */
@@ -316,7 +272,7 @@ export class IgnoredCopies {
                 continue;
             }
 
-            const checkout = await this.options.checkoutOf(repo.path).catch(() => null);
+            const checkout = await this.options.checkoutOf(repo.path).catch(whenGitFails(null));
 
             if (checkout === null || (repo.kind === 'nested' && checkout.root !== checkout.main) || sources.some((source) => source.main === checkout.main)) {
                 continue;

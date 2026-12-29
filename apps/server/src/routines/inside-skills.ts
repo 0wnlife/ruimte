@@ -1,5 +1,6 @@
 import { posix } from 'node:path';
 import type { AgentKind, RoutineSkillsResult } from '@ruimte/contracts';
+import { orUnseen } from '../disk/fs-error.ts';
 import type { ProjectFs } from '../disk/project-fs.ts';
 
 /*
@@ -13,7 +14,7 @@ const MAX_LEVELS = 8;
 const CODEX_DEPTH = 5;
 // What one scan lists and reads, so a large tree inside costs a bounded number of guest calls.
 const MAX_FOLDERS = 200;
-const MAX_SKILLS = 1000;
+const MAX_ENTRIES = 1000;
 const HEAD_BYTES = 64 * 1024;
 const MAX_DESCRIPTION = 1024;
 type ChatSkill = RoutineSkillsResult['skills'][number];
@@ -60,14 +61,14 @@ async function projectDirs(fs: ProjectFs, folder: string): Promise<string[]> {
     let current = posix.resolve(folder);
 
     while (dirs.length < MAX_LEVELS) {
-        const here = await fs.stat(current).catch(() => null);
+        const here = await orUnseen(fs.stat(current));
 
         if (here?.kind !== 'directory') {
             break;
         }
         dirs.push(current);
         // Anything above a repository's root belongs to another project.
-        if ((await fs.lstat(posix.join(current, '.git')).catch(() => null)) !== null) {
+        if ((await orUnseen(fs.lstat(posix.join(current, '.git')))) !== null) {
             break;
         }
 
@@ -84,16 +85,15 @@ async function projectDirs(fs: ProjectFs, folder: string): Promise<string[]> {
 
 async function skillHead(fs: ProjectFs, folder: string): Promise<string | null> {
     const file = posix.join(folder, 'SKILL.md');
-    const info = await fs.stat(file).catch(() => null);
+    const info = await orUnseen(fs.stat(file));
 
     if (info?.kind !== 'file') {
         return null;
     }
 
-    return fs.read(file, { length: HEAD_BYTES }).then(
-        (bytes) => new TextDecoder().decode(bytes),
-        () => null
-    );
+    const bytes = await orUnseen(fs.read(file, { length: HEAD_BYTES }));
+
+    return bytes === null ? null : new TextDecoder().decode(bytes);
 }
 
 /* The project skills of `provider` in a folder inside, by name, nearest root first. */
@@ -102,6 +102,7 @@ export async function insideSkills(fs: ProjectFs, provider: AgentKind, folder: s
     const depth = codex ? CODEX_DEPTH : 1;
     const found = new Map<string, ChatSkill>();
     let listed = 0;
+    let examined = 0;
 
     for (const dir of await projectDirs(fs, folder)) {
         let level = [posix.join(dir, codex ? '.agents' : '.claude', 'skills')];
@@ -110,25 +111,30 @@ export async function insideSkills(fs: ProjectFs, provider: AgentKind, folder: s
             const next: string[] = [];
 
             for (const parent of level) {
-                if (listed >= MAX_FOLDERS || found.size >= MAX_SKILLS) {
+                if (listed >= MAX_FOLDERS || examined >= MAX_ENTRIES) {
                     return [...found.values()].sort((a, b) => a.name.localeCompare(b.name));
                 }
                 listed++;
 
-                const entries = await fs.list(parent, { depth: 1, hidden: false }).catch(() => []);
+                const names = (await orUnseen(fs.names(parent))) ?? [];
 
-                for (const entry of entries.filter((candidate) => candidate.kind === 'directory' || candidate.kind === 'symlink')) {
-                    const head = await skillHead(fs, entry.path);
+                for (const { name: own } of names.filter(({ name, kind }) => !name.startsWith('.') && (kind === 'directory' || kind === 'symlink'))) {
+                    if (examined >= MAX_ENTRIES) {
+                        break;
+                    }
+                    examined++;
+
+                    const head = await skillHead(fs, posix.join(parent, own));
 
                     if (head === null) {
-                        if (below < depth && !DEPENDENCY_FOLDERS.has(entry.name)) {
-                            next.push(entry.path);
+                        if (below < depth && !DEPENDENCY_FOLDERS.has(own)) {
+                            next.push(posix.join(parent, own));
                         }
                         continue;
                     }
 
                     const fields = skillFields(head);
-                    const name = fields.name !== undefined && NAME.test(fields.name) ? fields.name : entry.name;
+                    const name = fields.name !== undefined && NAME.test(fields.name) ? fields.name : own;
 
                     if (NAME.test(name) && !found.has(name)) {
                         found.set(name, { name, description: (fields.description ?? '').slice(0, MAX_DESCRIPTION), source: 'project' });

@@ -3,9 +3,11 @@ import { mkdir, mkdtemp, realpath, rm, symlink, writeFile } from 'node:fs/promis
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { spawnChatProcess } from '@adecore/agents/chat';
+import { insideTrashOf } from '../disk/inside-trash.ts';
 import { startGuestFs, type GuestFs } from '../environments/guest-client.ts';
 import { insideWorktreeRoot } from '../environments/location.ts';
-import { createInside, deleteInside, insideTrashOf, listInside, readInside, renameInside, writeInside } from './inside-files.ts';
+import { placeInside } from '../testing/fake-instance.ts';
+import { listInside, planCreateInside, planDeleteInside, planRenameInside, readInside, writeInside } from './inside-files.ts';
 import { insidePlaces, type InsidePlace } from './inside-place.ts';
 import { grepInside, searchInside } from './inside-search.ts';
 import { InsideWatcher } from './inside-watch.ts';
@@ -36,7 +38,7 @@ beforeAll(async () => {
         }
     }
     guest = await startGuestFs({
-        key: 'test/inside',
+        place: placeInside({ environment: 'test', instance: 'inside' }),
         prefix: [],
         joinsArguments: false,
         roots: [folder, join(base, 'worktree', 'app')],
@@ -100,14 +102,14 @@ describe.skipIf(process.platform === 'win32')('the files of a project inside, th
     });
 
     test('creates, renames and deletes into the trash inside', async () => {
-        await createInside(place, { path: join(folder, 'docs', 'new.md'), kind: 'file', text: 'made' });
-        await renameInside(place, join(folder, 'docs', 'new.md'), join(folder, 'docs', 'moved.md'));
+        await (await planCreateInside(place, { path: join(folder, 'docs', 'new.md'), kind: 'file', text: 'made' })).run();
+        await (await planRenameInside(place, join(folder, 'docs', 'new.md'), join(folder, 'docs', 'moved.md'))).run();
         expect(await readInside(place, join(folder, 'docs', 'moved.md'))).toMatchObject({ kind: 'text', text: 'made' });
 
-        await deleteInside(place, join(folder, 'docs', 'moved.md'));
+        await (await planDeleteInside(place, join(folder, 'docs', 'moved.md'))).run();
         await expect(readInside(place, join(folder, 'docs', 'moved.md'))).rejects.toMatchObject({ code: 'not-found' });
 
-        const trashed = await guest.list(insideTrashOf(folder), { depth: 2 });
+        const { entries: trashed } = await guest.list(insideTrashOf(folder), { depth: 2 });
 
         expect(trashed.filter((entry) => entry.kind === 'file').map((entry) => entry.name)).toEqual(['moved.md']);
     });

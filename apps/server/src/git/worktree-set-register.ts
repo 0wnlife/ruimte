@@ -3,10 +3,11 @@ import { join } from 'node:path';
 import { KeyedSerializer } from '@adecore/utils/async';
 import { writeAtomic } from '@adecore/utils/fs';
 import { z } from 'zod';
+import { storedKey, storedPlace } from '../disk/fs-place.ts';
 import { toPosix } from '../disk/posix-path.ts';
 import { folderKey } from './checkpoints.ts';
+import { currentGit, gitPaths, gitWithin } from './executor.ts';
 import { readRecords } from './record-file.ts';
-import { currentGit, gitPaths, gitWithin, placeKey } from './run.ts';
 
 const MemberSchema = z.object({
     // The main checkout of the member's repository, and its label in the git panel.
@@ -17,7 +18,7 @@ const MemberSchema = z.object({
 });
 
 const SetSchema = z.object({
-    // The environment instance the set lies in (`ProjectFs.key`); absent on the machine.
+    // The environment the set lies in (`storedPlace`); absent on the machine.
     place: z.string().optional(),
     // The project folder the set branches, and the branch every member is on.
     folder: z.string().min(1),
@@ -35,7 +36,7 @@ export type WorktreeSetRecord = z.infer<typeof SetSchema>;
 
 /* Whether a set lies where git runs right now: the same path on the machine and inside an environment are two folders. */
 function isHere(record: WorktreeSetRecord): boolean {
-    return (record.place ?? 'machine') === currentGit().fs.key;
+    return (record.place ?? null) === storedPlace(currentGit().fs.place);
 }
 
 /* The set whose folder holds `path`, or one of whose members does. */
@@ -66,7 +67,7 @@ export class WorktreeSetRegister {
     }
 
     private fileOf(folder: string): string {
-        return join(this.dir, `${folderKey(placeKey(folder))}.json`);
+        return join(this.dir, `${folderKey(storedKey(currentGit().fs.place, folder))}.json`);
     }
 
     /* The sets of one project folder; a record a newer or broken write left is skipped. */
@@ -146,8 +147,8 @@ export class WorktreeSetRegister {
 
     async put(path: string, record: WorktreeSetRecord): Promise<void> {
         await this.update(record.folder, (sets) => {
-            const place = currentGit().fs.key;
-            sets.set(path, { ...record, ...(place === 'machine' ? {} : { place }) });
+            const place = storedPlace(currentGit().fs.place);
+            sets.set(path, { ...record, ...(place === null ? {} : { place }) });
         });
     }
 

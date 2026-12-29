@@ -4,6 +4,8 @@ import { ToolRefusal } from '@adecore/agents/context';
 import { isWithin } from '@adecore/utils/path';
 import { outsidePath } from '../agent-calls/project-paths.ts';
 import { tempFolders } from '../disk/agent-folders.ts';
+import { orUnseen } from '../disk/fs-error.ts';
+import { isInside } from '../disk/paths.ts';
 import { READ_CHUNK, type ProjectFs } from '../disk/project-fs.ts';
 import { realOrNull } from '../disk/real-path.ts';
 import type { ImageFiles } from './visual-images.ts';
@@ -92,17 +94,15 @@ async function openedPath(handle: FileHandle, resolved: string): Promise<string 
  * back may also come from the folders the machine keeps its shots in.
  */
 export class AgentFiles {
-    // Null for a caller whose project lives inside an environment, whose relative paths mean nothing on the machine.
-    private readonly folder: string | null;
+    // The project's folder on the machine, or its files inside the environment it lives in, whose paths mean nothing here.
+    private readonly project: string | InsideFiles;
     private readonly roots: readonly string[];
     private readonly pictureRoots: readonly string[];
-    private readonly inside: InsideFiles | null;
 
-    constructor(folder: string | null, roots: readonly string[], pictureRoots: readonly string[] = roots, inside: InsideFiles | null = null) {
-        this.folder = folder;
+    constructor(project: string | InsideFiles, roots: readonly string[], pictureRoots: readonly string[] = roots) {
+        this.project = project;
         this.roots = roots;
         this.pictureRoots = pictureRoots;
-        this.inside = inside;
     }
 
     /*
@@ -123,13 +123,11 @@ export class AgentFiles {
             ...new Set((await Promise.all(paths.map(realOrNull))).filter((root): root is string => root !== null))
         ];
         const insideRoots = [
-            ...new Set(
-                (await Promise.all([folder, ...worktrees].map((path) => fs.realpath(path).catch(() => null)))).filter((root): root is string => root !== null)
-            )
+            ...new Set((await Promise.all([folder, ...worktrees].map((path) => orUnseen(fs.realpath(path))))).filter((root): root is string => root !== null))
         ];
         const roots = await real(callerFolders);
 
-        return new AgentFiles(null, roots, [...new Set([...roots, ...(await real(shotFolders))])], { fs, folder, roots: insideRoots });
+        return new AgentFiles({ fs, folder, roots: insideRoots }, roots, [...new Set([...roots, ...(await real(shotFolders))])]);
     }
 
     static async of(folder: string, worktrees: readonly string[], callerFolders: readonly string[], shotFolders: readonly string[] = []): Promise<AgentFiles> {
@@ -216,17 +214,12 @@ export class AgentFiles {
     }
 
     private async openInside(path: string, roots: readonly string[]): Promise<OpenedFile> {
-        if (this.folder === null && (!isAbsolute(path) || !roots.some((root) => isWithin(root, resolve(path))))) {
-            if (this.inside === null) {
-                throw new ToolRefusal(
-                    'files-inside-environment',
-                    `${path} is a file inside the environment your project lives in, and Ruimte hands no file from there to a tool; give its text instead`
-                );
-            }
+        const { project } = this;
 
-            return this.openThere(this.inside, path);
+        if (typeof project !== 'string' && (!isAbsolute(path) || !roots.some((root) => isWithin(root, resolve(path))))) {
+            return this.openThere(project, path);
         }
-        const resolved = this.folder === null ? resolve(path) : resolve(this.folder, path);
+        const resolved = typeof project === 'string' ? resolve(project, path) : resolve(path);
         const notFile = () => new ToolRefusal('bad-path', `${resolved} is no file; a path is resolved against the project folder unless it is absolute`);
         // Nonblocking, so a fifo planted under the name opens without waiting for a writer, and is then refused.
         const handle = await open(resolved, constants.O_RDONLY | (constants.O_NONBLOCK ?? 0)).catch(() => null);
@@ -258,27 +251,24 @@ export class AgentFiles {
             throw e;
         }
     }
+
     /*
-     * A file of the project inside its environment, judged on where it really lies there. The guest keeps every read to
-     * the project's roots as well, so a link swapped in after the check still reads nothing outside them.
+     * A file of the project inside its environment, judged on where it really lies there. It is judged and read by its
+     * path, not by one open file: the guest holds a read to the folders of every project in the instance and their
+     * repositories, so a link swapped in after the check can still lead to one of those, and to nothing outside them.
      */
     private async openThere(inside: InsideFiles, path: string): Promise<OpenedFile> {
         const { fs } = inside;
         const resolved = fs.path.resolve(inside.folder, path);
         const notFile = () => new ToolRefusal('bad-path', `${resolved} is no file; a path is resolved against the project folder unless it is absolute`);
-        const real = await fs.realpath(resolved).catch(() => null);
-        const info = real === null ? null : await fs.stat(real).catch(() => null);
+        const real = await orUnseen(fs.realpath(resolved));
+        const info = real === null ? null : await orUnseen(fs.stat(real));
 
         if (real === null || info === null || info.kind !== 'file') {
             throw notFile();
         }
 
-        const within = (root: string): boolean => {
-            const rest = fs.path.relative(root, real);
-            return rest !== '..' && !rest.startsWith(`..${fs.path.sep}`) && !fs.path.isAbsolute(rest);
-        };
-
-        if (!inside.roots.some(within)) {
+        if (!inside.roots.some((root) => isInside(fs.path, root, real))) {
             throw new ToolRefusal(
                 'path-outside',
                 `${await outsidePath(resolved, real, fs)} outside the folders a tool reads from: the project folder, its worktrees and your chat folder`,

@@ -1,9 +1,11 @@
 import { readdir, readFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
-import machinePath, { type posix, type win32 } from 'node:path';
+import machinePath from 'node:path';
 import { fileExists } from '@adecore/utils/fs';
 import { isRecord } from '@adecore/utils/record';
 import { freeSlug, type LaunchConfig, type LaunchConfigEnv, type LaunchConfigKind, type LaunchSuggestion } from '@ruimte/contracts';
+import { orUnseen } from '../disk/fs-error.ts';
+import { isInside, type PathFlavor } from '../disk/paths.ts';
 import { readAll, type ProjectFs } from '../disk/project-fs.ts';
 import { shellQuote } from '../shell-quote.ts';
 import { readVscodeLaunch } from './vscode.ts';
@@ -17,44 +19,17 @@ const MAX_DETECT_FILE_BYTES = 1024 * 1024;
  */
 export interface DetectDisk {
     /* The path flavor of that disk: the machine's own, or POSIX inside an environment on every machine. */
-    paths: DetectPaths;
+    paths: PathFlavor;
+    /* The person's home folder there, which a configuration may write paths with; null when it is not known. */
+    home: string | null;
     text(path: string): Promise<string | null>;
     exists(path: string): Promise<boolean>;
     entries(directory: string): Promise<{ name: string; file: boolean; directory: boolean }[]>;
 }
 
-/* The path operations detection makes, in one flavor, so a path inside is never taken apart by the machine's rules. */
-export interface DetectPaths {
-    basename(path: string): string;
-    dirname(path: string): string;
-    join(...paths: string[]): string;
-    relative(from: string, to: string): string;
-    resolve(...paths: string[]): string;
-    isAbsolute(path: string): boolean;
-    sep: string;
-    within(folder: string, path: string): boolean;
-}
-
-export function detectPathsOf(flavor: typeof posix | typeof win32): DetectPaths {
-    return {
-        basename: (path) => flavor.basename(path),
-        dirname: (path) => flavor.dirname(path),
-        join: (...paths) => flavor.join(...paths),
-        relative: (from, to) => flavor.relative(from, to),
-        resolve: (...paths) => flavor.resolve(...paths),
-        isAbsolute: (path) => flavor.isAbsolute(path),
-        sep: flavor.sep,
-        within: (folder, path) => {
-            const rel = flavor.relative(folder, path);
-            return rel !== '..' && !rel.startsWith(`..${flavor.sep}`) && !flavor.isAbsolute(rel);
-        }
-    };
-}
-
-const MACHINE_PATHS = detectPathsOf(machinePath);
-
-const MACHINE_DISK: DetectDisk = {
-    paths: MACHINE_PATHS,
+export const MACHINE_DISK: DetectDisk = {
+    paths: machinePath,
+    home: homedir(),
     text: (path) => readFile(path, 'utf8').catch(() => null),
     exists: fileExists,
     entries: async (directory) =>
@@ -66,24 +41,21 @@ const MACHINE_DISK: DetectDisk = {
 };
 
 /* Detection's reads through a project's file system port; the machine's own disk keeps the calls it always made. */
-export function detectDiskOf(fs: ProjectFs): DetectDisk {
-    if (fs.key === 'machine') {
+export function detectDiskOf(fs: ProjectFs, home: string | null): DetectDisk {
+    if (fs.place.kind === 'machine') {
         return MACHINE_DISK;
     }
     return {
-        paths: detectPathsOf(fs.path),
+        paths: fs.path,
+        home,
         text: (path) =>
             readAll(fs, path, MAX_DETECT_FILE_BYTES).then(
                 (bytes) => new TextDecoder().decode(bytes),
                 () => null
             ),
-        exists: (path) =>
-            fs.lstat(path).then(
-                () => true,
-                () => false
-            ),
+        exists: async (path) => (await orUnseen(fs.lstat(path))) !== null,
         entries: async (directory) =>
-            (await fs.list(directory, { depth: 1 }).catch(() => [])).map((entry) => ({
+            ((await orUnseen(fs.names(directory))) ?? []).map((entry) => ({
                 name: entry.name,
                 file: entry.kind === 'file',
                 directory: entry.kind === 'directory'
@@ -205,6 +177,9 @@ export function kindOfScript(name: string): LaunchConfigKind {
     return SERVICE_NAME.test(name) ? 'service' : 'task';
 }
 
+/* A configuration that needs what an import does not have, named by the message. */
+export class Unsupported extends Error {}
+
 class PathScope {
     /* A path in the launch points outside the project, so it cannot travel with it. */
     outside = false;
@@ -212,25 +187,32 @@ class PathScope {
     private readonly folder: string;
     private readonly projectDir: string;
     private readonly cwd: string;
-    private readonly paths: DetectPaths;
+    private readonly paths: PathFlavor;
+    private readonly home: string | null;
 
-    constructor(folder: string, projectDir: string, cwd: string, paths: DetectPaths) {
+    constructor({ folder, projectDir, paths, home }: RunFileContext, cwd: string = projectDir) {
         this.folder = folder;
         this.projectDir = projectDir;
         this.cwd = cwd;
         this.paths = paths;
+        this.home = home;
     }
 
     /* The macros a run configuration writes paths with, as absolute paths. */
     expand(value: string): string {
-        return value.replaceAll('$PROJECT_DIR$', this.projectDir).replaceAll('$USER_HOME$', homedir());
+        return value.replaceAll('$PROJECT_DIR$', this.projectDir).replaceAll('$USER_HOME$', () => {
+            if (this.home === null) {
+                throw new Unsupported('$USER_HOME$');
+            }
+            return this.home;
+        });
     }
 
     /* A path as the command writes it: relative to where it runs, or absolute once it leaves the project. */
     path(value: string): string {
         const { paths } = this;
         const absolute = paths.resolve(this.cwd, this.expand(value));
-        if (!paths.within(this.folder, absolute)) {
+        if (!isInside(paths, this.folder, absolute)) {
             this.outside = true;
             return absolute;
         }
@@ -259,7 +241,8 @@ class PathScope {
 }
 
 interface RunFileContext {
-    paths: DetectPaths;
+    paths: PathFlavor;
+    home: string | null;
     folder: string;
     projectDir: string;
 }
@@ -279,7 +262,7 @@ function envOf(configuration: XmlElement, scope: PathScope): LaunchConfigEnv | u
 
 function phpServer(configuration: XmlElement, context: RunFileContext): Built {
     const attributes = configuration.attributes;
-    const scope = new PathScope(context.folder, context.projectDir, context.projectDir, context.paths);
+    const scope = new PathScope(context);
     const host = filled(attributes.host) ? attributes.host : 'localhost';
     const port = filled(attributes.port) ? attributes.port : '80';
     const parameters = scope.line(childOf(configuration, 'CommandLine')?.attributes.parameters ?? '');
@@ -308,7 +291,7 @@ function phpServer(configuration: XmlElement, context: RunFileContext): Built {
 
 function pestTests(configuration: XmlElement, context: RunFileContext): Built {
     const runner = childOf(configuration, 'PestRunner')?.attributes ?? {};
-    const scope = new PathScope(context.folder, context.projectDir, context.projectDir, context.paths);
+    const scope = new PathScope(context);
     const parts = ['vendor/bin/pest'];
     if (runner.parallel_testing_enabled === 'true') {
         parts.push('--parallel');
@@ -329,10 +312,10 @@ function pestTests(configuration: XmlElement, context: RunFileContext): Built {
 
 function npmScript(configuration: XmlElement, context: RunFileContext): Built {
     const { paths } = context;
-    const scope = new PathScope(context.folder, context.projectDir, context.projectDir, context.paths);
+    const scope = new PathScope(context);
     const packageJson = childOf(configuration, 'package-json')?.attributes.value;
     const cwd = packageJson === undefined ? context.projectDir : paths.dirname(paths.resolve(context.projectDir, scope.expand(packageJson)));
-    const inCwd = new PathScope(context.folder, context.projectDir, cwd, context.paths);
+    const inCwd = new PathScope(context, cwd);
     const command = childOf(configuration, 'command')?.attributes.value ?? 'run';
     const scripts = descendantsOf(configuration, 'script').flatMap((script) => script.attributes.value ?? []);
     const argumentsLine = inCwd.line(childOf(configuration, 'arguments')?.attributes.value ?? '');
@@ -347,13 +330,13 @@ function npmScript(configuration: XmlElement, context: RunFileContext): Built {
             env: envOf(configuration, inCwd)
         },
         detail: configuration.attributes.factoryName ?? 'npm',
-        outside: !paths.within(context.folder, cwd) || inCwd.outside
+        outside: !isInside(paths, context.folder, cwd) || inCwd.outside
     };
 }
 
 function shellScript(configuration: XmlElement, context: RunFileContext): Built {
     const { paths } = context;
-    const scope = new PathScope(context.folder, context.projectDir, context.projectDir, context.paths);
+    const scope = new PathScope(context);
     const workingDirectory = optionOf(configuration, 'SCRIPT_WORKING_DIRECTORY');
     const scriptPath = optionOf(configuration, 'SCRIPT_PATH') ?? '';
     const cwd =
@@ -362,7 +345,7 @@ function shellScript(configuration: XmlElement, context: RunFileContext): Built 
             : scriptPath === ''
               ? context.projectDir
               : paths.dirname(paths.resolve(context.projectDir, scope.expand(scriptPath)));
-    const inCwd = new PathScope(context.folder, context.projectDir, cwd, context.paths);
+    const inCwd = new PathScope(context, cwd);
     let command: string;
     if (optionOf(configuration, 'EXECUTE_SCRIPT_FILE') === 'false') {
         command = inCwd.text(optionOf(configuration, 'SCRIPT_TEXT') ?? '').trim();
@@ -378,7 +361,7 @@ function shellScript(configuration: XmlElement, context: RunFileContext): Built 
     return {
         launch: { id: '', name: configuration.attributes.name ?? 'Script', kind: 'task', cwd, command, env: envOf(configuration, inCwd) },
         detail: configuration.attributes.factoryName ?? 'Shell Script',
-        outside: !paths.within(context.folder, cwd) || inCwd.outside
+        outside: !isInside(paths, context.folder, cwd) || inCwd.outside
     };
 }
 
@@ -396,10 +379,17 @@ function readRunFile(text: string, context: RunFileContext): Built[] {
         .map((configuration) => {
             const type = configuration.attributes.type!;
             const read = RUN_TYPES[type];
-            if (read !== undefined) {
-                return read(configuration, context);
-            }
             const described = configuration.attributes.factoryName ?? type;
+            if (read !== undefined) {
+                try {
+                    return read(configuration, context);
+                } catch (e) {
+                    if (e instanceof Unsupported) {
+                        return unsupported(configuration.attributes.name ?? described, described, e.message);
+                    }
+                    throw e;
+                }
+            }
             return unsupported(configuration.attributes.name ?? described, described, described);
         });
 }
@@ -427,7 +417,7 @@ async function packageRunner(disk: DetectDisk, folder: string, cwd: string): Pro
         if (await disk.exists(paths.join(at, 'yarn.lock'))) {
             return 'yarn';
         }
-        if (at === folder || !paths.within(folder, at) || paths.dirname(at) === at) {
+        if (at === folder || !isInside(paths, folder, at) || paths.dirname(at) === at) {
             return 'npm run';
         }
     }
@@ -573,7 +563,7 @@ async function runFilesUnder(disk: DetectDisk, root: string, roots: ReadonlySet<
 /* What `$PROJECT_DIR$` stands for: the folder that holds the settings the file belongs to, else its checkout. */
 async function projectDirOf(disk: DetectDisk, file: string, root: string): Promise<string> {
     const { paths } = disk;
-    for (let at = paths.dirname(file); paths.within(root, at); at = paths.dirname(at)) {
+    for (let at = paths.dirname(file); isInside(paths, root, at); at = paths.dirname(at)) {
         if (await disk.exists(paths.join(at, '.idea'))) {
             return at;
         }
@@ -596,7 +586,7 @@ export async function detectLaunches(
 ): Promise<LaunchSuggestion[]> {
     const disk = options.disk ?? MACHINE_DISK;
     const { paths } = disk;
-    const roots = [folder, ...checkouts.filter((path) => path !== folder && paths.within(folder, path))];
+    const roots = [folder, ...checkouts.filter((path) => path !== folder && isInside(paths, folder, path))];
     const rootSet = new Set(roots);
     const budget = { directories: MAX_DIRECTORIES };
     const found: { built: Built; source: LaunchSuggestion['source']; path: string }[] = [];
@@ -606,7 +596,7 @@ export async function detectLaunches(
             if (text === null) {
                 continue;
             }
-            const context = { paths, folder, projectDir: await projectDirOf(disk, file, root) };
+            const context = { paths, home: disk.home, folder, projectDir: await projectDirOf(disk, file, root) };
             for (const built of readRunFile(text, context)) {
                 found.push({ built: { ...built, launch: { cwd: context.projectDir, ...built.launch } }, source: 'run-xml', path: file });
             }
@@ -614,7 +604,7 @@ export async function detectLaunches(
         if (options.sources?.includes('vscode-launch')) {
             const launchFile = paths.join(root, '.vscode', 'launch.json');
             const text = await disk.text(launchFile);
-            for (const built of text === null ? [] : readVscodeLaunch(text, root, folder, paths)) {
+            for (const built of text === null ? [] : readVscodeLaunch(text, root, folder, disk)) {
                 found.push({ built, source: 'vscode-launch', path: launchFile });
             }
         }
@@ -639,7 +629,7 @@ export async function detectLaunches(
         if (cwd === undefined || cwd === '') {
             delete launch.cwd;
         } else {
-            launch.cwd = paths.within(folder, built.launch.cwd!) ? cwd : built.launch.cwd;
+            launch.cwd = isInside(paths, folder, built.launch.cwd!) ? cwd : built.launch.cwd;
         }
         if (launch.env === undefined) {
             delete launch.env;

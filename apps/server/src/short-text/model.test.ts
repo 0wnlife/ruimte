@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import type { TextModelChoice } from '@ruimte/contracts';
-import { GitError, type GitResult, type streamWithTimeout } from '../git/run.ts';
+import { type GitResult } from '../git/executor.ts';
+import { GitError, type streamWithTimeout } from '../git/run.ts';
 import { ProviderRegistry } from '../providers/registry.ts';
 import { ShortTextModels } from './model.ts';
 

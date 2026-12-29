@@ -1,4 +1,3 @@
-import nodePath, { posix } from 'node:path';
 import { CodedError, SYSTEM_WATCH, type DirectoryWatcher, type Settled, type WatchSeams } from '@adecore/agents';
 import { Serializer } from '@adecore/utils/async';
 import {
@@ -15,7 +14,9 @@ import {
     type RoutinesPrivateFile,
     type RoutinesSharedFile
 } from '@ruimte/contracts';
-import { hostFs, type ProjectFs } from '../disk/project-fs.ts';
+import { hostFs } from '../disk/host-fs.ts';
+import { pathsOf } from '../disk/paths.ts';
+import type { ProjectFs } from '../disk/project-fs.ts';
 import { watchSeamsOf } from '../projects/project-disk.ts';
 import {
     PROJECT_FILE,
@@ -94,11 +95,6 @@ interface LoadedRoutines {
 const SHARED_KEYS = ['version', 'routines'];
 
 const PRIVATE_KEYS = ['version', 'rev', 'order', 'routines', 'local'];
-
-/* The path flavor of a folder: one inside an environment is POSIX on every machine, one here is the machine's own. */
-export function routinePathsOf(folder: string): typeof posix {
-    return folder.startsWith('/') ? posix : nodePath;
-}
 
 /* Where a project's routine files are and what their approvals are kept under; a project on the machine without a seam for it. */
 export interface RoutinePlace {
@@ -304,7 +300,7 @@ export class RoutineStore {
             local
         };
         const fs = this.fsOf(state);
-        await writeGitignoreIfMissing(routinePathsOf(state.folder).join(state.folder, PROJECT_DIR, PROJECT_FILE), fs);
+        await writeGitignoreIfMissing(pathsOf(state.folder).join(state.folder, PROJECT_DIR, PROJECT_FILE), fs);
         state.privateText = await writeJsonDocument(sidePathsIn(state.folder, ROUTINES_FILE).own, file, serialize, fs);
         state.rev = file.rev;
         state.own = readRoutineEntries(file.routines);

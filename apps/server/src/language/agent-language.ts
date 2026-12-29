@@ -4,7 +4,7 @@ import { fileUriToPath, lspLanguageId, type Diagnostic, type Range } from '@adec
 import { storedPathOf, type LanguageMethod, type SqlChoice } from '@ruimte/contracts';
 import { languageOf } from '../disk/language-of.ts';
 import { shellQuote } from '../shell-quote.ts';
-import { readTextOrNull, type AgentDocument, type LanguageHost } from './host.ts';
+import type { AgentDocument, LanguageHost } from './host.ts';
 import { KIND_PROFILES } from './profiles.ts';
 import type { SqlFileContext } from './sql-file-context.ts';
 import { BUILD_HELD_MESSAGE } from './worktree-build.ts';
@@ -286,10 +286,8 @@ function kindOfProcess(process: string): string {
 }
 
 interface AgentLanguageOptions {
-    /* `readProjectText` reads a file of a project inside through its file system; without it every file is read on the machine. */
-    host: Pick<LanguageHost, 'forAgent' | 'programOf' | 'cachedWorkspaceProblems'> & Partial<Pick<LanguageHost, 'readProjectText'>>;
+    host: Pick<LanguageHost, 'forAgent' | 'programOf' | 'cachedWorkspaceProblems' | 'readProjectText'>;
     sql: { fileContext(projectId: string, path: string): Promise<SqlFileContext> };
-    readText?: (path: string) => Promise<string | null>;
 }
 
 function isSql(path: string): boolean {
@@ -562,6 +560,13 @@ export class AgentLanguage {
         }
         const missing = document.servers.filter((server) => server.state === 'not-installed').map((server) => server.kind);
         if (missing.length === document.servers.length) {
+            const inside = document.servers.flatMap((server) => server.missingInside ?? []);
+            if (inside.length > 0) {
+                throw new ToolRefusal(
+                    'language-server-not-installed',
+                    `The ${missing.join(' and ')} language server does not run where this project lives. ${[...new Set(inside)].join('. ')}`
+                );
+            }
             throw new ToolRefusal(
                 'language-server-not-installed',
                 `The ${missing.join(' and ')} language server is not installed on this machine; a person installs it in the app, in Settings under Language servers, which an agent cannot do`
@@ -578,11 +583,7 @@ export class AgentLanguage {
     }
 
     private readText(place: AgentLanguagePlace, path: string): Promise<string | null> {
-        const { readText, host } = this.options;
-        if (readText !== undefined) {
-            return readText(path);
-        }
-        return host.readProjectText === undefined ? readTextOrNull(path) : host.readProjectText(place.projectId, path);
+        return this.options.host.readProjectText(place.projectId, path);
     }
 
     /* Reads each file once; the document that is open answers with its own text, which may be newer than the disk. */

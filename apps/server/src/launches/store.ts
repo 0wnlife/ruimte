@@ -2,7 +2,6 @@ import { createHash } from 'node:crypto';
 import nodePath, { posix } from 'node:path';
 import { CodedError, SYSTEM_WATCH, type DirectoryWatcher, type Settled, type WatchSeams } from '@adecore/agents';
 import { Serializer } from '@adecore/utils/async';
-import { climbsOut, isWithin } from '@adecore/utils/path';
 import {
     PRIVATE_DIR,
     PROJECT_DIR,
@@ -27,10 +26,12 @@ import {
     type LaunchesSharedFile
 } from '@ruimte/contracts';
 import { ClientSinks } from '../client-sinks.ts';
-import { hostFs, type ProjectFs } from '../disk/project-fs.ts';
+import { hostFs } from '../disk/host-fs.ts';
+import { isInside, pathsOf } from '../disk/paths.ts';
+import type { ProjectFs } from '../disk/project-fs.ts';
 import { errorText } from '../error-text.ts';
+import { gitExecutorOn, onGit } from '../git/executor.ts';
 import { cachedRepos } from '../git/repo-cache.ts';
-import { gitExecutorOn, onGit } from '../git/run.ts';
 import { counterpartOf, type WorktreePlace } from '../git/worktree-place.ts';
 import type { WorktreePort } from '../git/worktree-ports.ts';
 import { PairedWriteRaced, PairedWriteStuck, recoverPaired, writePaired, type PairedFile } from '../projects/paired-write.ts';
@@ -73,6 +74,11 @@ type LaunchErrorCode =
 
 export class LaunchError extends CodedError<LaunchErrorCode> {}
 
+/* Whether something failed only because the environment of its project is not ready, so it can run once that is. */
+export function waitsForEnvironment(error: unknown): boolean {
+    return error instanceof LaunchError && error.code === 'environment-not-ready';
+}
+
 /* What the store needs of the projects: where a project lives, on this machine or inside an environment. */
 interface LaunchProjects {
     /* The folder of a project this machine knows, open or not; null for one it does not. For a project inside an environment, its path there. */
@@ -80,9 +86,9 @@ interface LaunchProjects {
     /*
      * The file system the project's launch files are on, the machine's or its instance's, which refuses with
      * `environment-not-ready` while that is not ready; and what its approvals are kept under (`approvalPlace`), so a yes
-     * for a folder here never holds for the same path inside. Without one every project is a folder on the machine.
+     * for a folder here never holds for the same path inside; and the home folder there, where it is known. Without one every project is a folder on the machine.
      */
-    placeOf?(projectId: string, folder: string): { fs: ProjectFs; approvals: string };
+    placeOf?(projectId: string, folder: string): { fs: ProjectFs; approvals: string; home?: string };
     /* The worktrees of the repository the folder is in, on its file system, which a launch may run in as an agent's cwd may. */
     worktreePaths(folder: string, fs: ProjectFs): Promise<string[]>;
 }
@@ -172,19 +178,6 @@ interface LoadedLaunches {
     settle: Settled | null;
 }
 
-/* The path flavor of a folder: one inside an environment is POSIX on every machine, one here is the machine's own. */
-export function pathsOf(folder: string): typeof posix {
-    return folder.startsWith('/') ? posix : nodePath;
-}
-
-/* Whether `path` is `root` or below it, in the flavor of `root`. */
-export function within(root: string, path: string): boolean {
-    if (pathsOf(root) === nodePath) {
-        return isWithin(root, path);
-    }
-    return !climbsOut(posix.relative(root, path)) && !posix.isAbsolute(posix.relative(root, path));
-}
-
 function pendingPathIn(folder: string): string {
     return pathsOf(folder).join(folder, PROJECT_DIR, PRIVATE_DIR, PENDING_FILE);
 }
@@ -233,10 +226,10 @@ function worktreesKeyOf(launchId: string): string {
  */
 function worktreesDigestOf(resolved: Pick<ResolvedLaunch, 'folder' | 'command' | 'cwd' | 'env'>): string | null {
     const paths = pathsOf(resolved.folder);
-    const inside = paths.relative(resolved.folder, resolved.cwd);
-    if (climbsOut(inside) || paths.isAbsolute(inside)) {
+    if (!isInside(paths, resolved.folder, resolved.cwd)) {
         return null;
     }
+    const inside = paths.relative(resolved.folder, resolved.cwd);
     return JSON.stringify(['worktrees', resolved.command, inside.split(paths.sep).join('/'), sortedEnv(resolved.env)]);
 }
 
@@ -766,14 +759,14 @@ export class LaunchStore {
         if (folder === null) {
             throw new LaunchError('project-not-found', `No project ${projectId} on this machine`);
         }
-        const { fs } = this.placeOf(projectId, folder);
+        const { fs, home } = this.placeOf(projectId, folder);
         // The checkouts in the folder, as the git panel lists them: inside an environment with git there.
         const scan = (): Promise<{ repos: { path: string }[] }> => cachedRepos(folder).catch(() => ({ repos: [] }));
         const { repos } = await this.whereGitRuns(fs, scan);
         return detectLaunches(
             folder,
             repos.map((repo) => repo.path),
-            { sources, disk: detectDiskOf(fs) }
+            { sources, disk: detectDiskOf(fs, home ?? null) }
         );
     }
 
@@ -784,6 +777,14 @@ export class LaunchStore {
     /* Stops watching a project the last client closed; the next read loads it again. */
     closeProject(projectId: string): void {
         closeLoaded(this.loaded, projectId);
+    }
+
+    /* Reads the launches of a project anew, through the file system it lives on now, and tells the clients what they are. */
+    reload(projectId: string): Promise<void> {
+        return this.writes.run(async () => {
+            this.closeProject(projectId);
+            this.emitChanged(projectId, await this.load(projectId));
+        });
     }
 
     closeAll(): void {
@@ -925,13 +926,13 @@ export class LaunchStore {
         return this.placeOf(state.projectId, state.folder).fs;
     }
 
-    private placeOf(projectId: string, folder: string): { fs: ProjectFs; approvals: string } {
+    private placeOf(projectId: string, folder: string): { fs: ProjectFs; approvals: string; home?: string } {
         return this.projects.placeOf?.(projectId, folder) ?? { fs: hostFs, approvals: folder };
     }
 
     /* Git, and the paths it answers for, on the file system of the project. */
     private whereGitRuns<T>(fs: ProjectFs, work: () => Promise<T>): Promise<T> {
-        return fs.key === 'machine' ? work() : onGit(gitExecutorOn(fs), work);
+        return onGit(gitExecutorOn(fs), work);
     }
 
     private watch(projectId: string, state: LoadedLaunches, fs: ProjectFs): void {
@@ -1037,7 +1038,7 @@ function problemIn(folder: string, worktrees: readonly string[], launches: reado
                 continue;
             }
             const path = launchCwdOf(folder, { cwd });
-            if (!within(folder, path) && !worktrees.some((root) => within(root, path))) {
+            if (![folder, ...worktrees].some((root) => isInside(pathsOf(root), root, path))) {
                 return `The folder of "${launch.name}" is outside the project: ${path}`;
             }
         }

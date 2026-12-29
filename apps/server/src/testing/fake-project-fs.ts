@@ -1,16 +1,26 @@
 import { posix } from 'node:path';
+import { ProjectFsError, type FsErrorCode } from '../disk/fs-error.ts';
+import type { FsPlace } from '../disk/fs-place.ts';
+import { isInside } from '../disk/paths.ts';
+import { projectKey } from '../disk/place-key.ts';
 import {
+    collectRun,
+    MAX_LIST_ENTRIES,
     MAX_WATCH_PATHS,
-    ProjectFsError,
     READ_CHUNK,
+    type FsChange,
     type FsEntry,
+    type FsListing,
+    type FsName,
     type FsStat,
     type ListOptions,
     type ProjectFs,
     type RunOptions,
+    type RunResult,
     type SpawnOptions,
     type SpawnResult,
     type Unwatch,
+    type WatchListener,
     type WriteOptions
 } from '../disk/project-fs.ts';
 
@@ -19,41 +29,45 @@ interface Node {
     bytes: Uint8Array;
     mode: number;
     mtimeMs: number;
+    identity: string;
 }
 
 interface Watch {
     root: string;
     recursive: boolean;
-    onChange(paths: string[]): void;
+    listener: WatchListener;
 }
 
-export type FakeSpawn = (argv: readonly string[], options: SpawnOptions) => SpawnResult | Promise<SpawnResult>;
+export type FakeSpawn = (argv: readonly string[], options: RunOptions) => SpawnResult | Promise<SpawnResult>;
 
 export interface FakeProjectFsOptions {
-    key?: string;
-    /* Answers `spawn`; without one every run fails. */
+    place?: FsPlace;
+    /* Answers a program that runs; without one every run fails. */
     spawn?: FakeSpawn;
 }
 
 /*
  * A `ProjectFs` in memory with POSIX paths, for tests of what reads and writes through the port. A change tells the
  * watches that hold it at once, one path per call, so a test sees every event where it made the change; `touch` tells
- * them without a change, as a file another program wrote would. The clock is a counter, so `mtimeMs` only grows.
+ * them without a change, as a file another program wrote would, and `refuse` makes a path fail as a guest may. The
+ * clock is a counter, so `mtimeMs` only grows.
  */
 export class FakeProjectFs implements ProjectFs {
-    readonly key: string;
+    readonly place: FsPlace;
     readonly path = posix;
-    /* Every spawn asked, in order. */
-    readonly spawned: Array<{ argv: string[]; options: SpawnOptions }> = [];
-    /* Every streamed run asked, in order; the same runner answers it, its stdout and stderr told in turn. */
+    /* Every program asked for, in order. */
     readonly ran: Array<{ argv: string[]; options: RunOptions }> = [];
-    private readonly nodes = new Map<string, Node>([['/', { kind: 'directory', bytes: new Uint8Array(), mode: 0o755, mtimeMs: 0 }]]);
+    /* The ports `connect` finds something on. */
+    readonly listening = new Set<number>();
+    private readonly nodes = new Map<string, Node>();
+    private readonly refused = new Map<string, FsErrorCode>();
     private readonly watches = new Set<Watch>();
     private readonly runner: FakeSpawn | undefined;
     private tick = 0;
 
     constructor(options: FakeProjectFsOptions = {}) {
-        this.key = options.key ?? 'fake';
+        this.place = options.place ?? { kind: 'environment', id: projectKey('fake'), life: 1 };
+        this.nodes.set('/', this.folderNode());
         this.runner = options.spawn;
     }
 
@@ -74,19 +88,30 @@ export class FakeProjectFs implements ProjectFs {
         return node?.kind === 'file' ? new TextDecoder().decode(node.bytes) : null;
     }
 
+    /* From here on every call about this path fails with the code, or answers again without one. */
+    refuse(path: string, code: FsErrorCode | null): void {
+        if (code === null) {
+            this.refused.delete(posix.resolve(path));
+        } else {
+            this.refused.set(posix.resolve(path), code);
+        }
+    }
+
+    /* Ends every watch, as an environment that stops does. */
+    endWatches(error = new ProjectFsError('ended', 'the environment ended')): void {
+        for (const watch of [...this.watches]) {
+            this.watches.delete(watch);
+            watch.listener.onEnd(error);
+        }
+    }
+
     exists(path: string): boolean {
         return this.nodes.has(posix.resolve(path));
     }
 
     /* Tells the watches that hold these paths, as a change made elsewhere would. */
     touch(...paths: string[]): void {
-        for (const watch of [...this.watches]) {
-            const held = paths.map((path) => posix.resolve(path)).filter((path) => this.holds(watch, path));
-
-            if (held.length > 0) {
-                watch.onChange(held.slice(0, MAX_WATCH_PATHS));
-            }
-        }
+        this.tell(paths.map((path) => ({ path: posix.resolve(path), kind: 'changed' })));
     }
 
     async stat(path: string): Promise<FsStat> {
@@ -116,29 +141,34 @@ export class FakeProjectFs implements ProjectFs {
         return node.bytes.slice(offset, offset + length);
     }
 
-    async list(dir: string, options: ListOptions = {}): Promise<FsEntry[]> {
+    async names(dir: string): Promise<FsName[]> {
+        this.folder(dir);
+
+        return this.children(posix.resolve(dir)).map((path) => ({ name: posix.basename(path), kind: this.nodes.get(path)!.kind }));
+    }
+
+    async list(dir: string, options: ListOptions = {}): Promise<FsListing> {
         const root = posix.resolve(dir);
 
-        if (this.node(dir).kind !== 'directory') {
-            throw new ProjectFsError('not-a-directory', `${dir} is not a folder`);
-        }
+        this.folder(dir);
 
         const depth = options.depth ?? 1;
+        const limit = Math.min(options.limit ?? MAX_LIST_ENTRIES, MAX_LIST_ENTRIES);
         const entries: FsEntry[] = [];
 
         for (const [path, node] of [...this.nodes].sort(([a], [b]) => a.localeCompare(b))) {
-            const rel = posix.relative(root, path);
+            const names = posix.relative(root, path).split('/');
 
-            if (rel === '' || rel.startsWith('..') || rel.split('/').length > depth) {
+            if (path === root || !isInside(posix, root, path) || names.length > depth) {
                 continue;
             }
-            if (options.hidden === false && rel.split('/').some((name) => name.startsWith('.'))) {
+            if (options.hidden === false && names.some((name) => name.startsWith('.'))) {
                 continue;
             }
             entries.push({ path, name: posix.basename(path), ...this.statOf(node) });
         }
 
-        return entries.slice(0, options.limit ?? entries.length);
+        return { entries: entries.slice(0, limit), truncated: entries.length > limit };
     }
 
     async write(path: string, bytes: Uint8Array, options: WriteOptions): Promise<void> {
@@ -148,11 +178,43 @@ export class FakeProjectFs implements ProjectFs {
         if (this.nodes.get(full)?.kind === 'directory') {
             throw new ProjectFsError('failed', `${path} is a folder`);
         }
-        this.nodes.set(full, this.fileNode(bytes.slice(), options.mode ?? this.nodes.get(full)?.mode ?? 0o644));
-        this.touch(full);
+
+        const before = this.nodes.get(full);
+        const node = this.fileNode(bytes.slice(), options.mode ?? before?.mode ?? 0o644);
+
+        // Only a file written in place stays the same file.
+        this.nodes.set(full, before === undefined || options.atomic ? node : { ...node, identity: before.identity });
+        this.tell([{ path: full, kind: before === undefined || options.atomic ? 'created' : 'changed' }]);
     }
 
-    async mkdir(path: string, options: { recursive: boolean }): Promise<void> {
+    async copy(from: string, to: string, options: { exclusive: boolean }): Promise<void> {
+        const { kind, bytes, mode } = this.node(from);
+        const target = posix.resolve(to);
+
+        if (kind !== 'file') {
+            throw new ProjectFsError('failed', `${from} is a folder`);
+        }
+        this.folder(posix.dirname(target));
+        if (options.exclusive && this.nodes.has(target)) {
+            throw new ProjectFsError('exists', `${to} is already there`);
+        }
+        this.nodes.set(target, this.fileNode(bytes.slice(), mode));
+        this.tell([{ path: target, kind: 'created' }]);
+    }
+
+    async scratch(): Promise<string> {
+        const folder = `/tmp/ruimte-${++this.tick}`;
+
+        await this.mkdir(folder, { recursive: true, mode: 0o700 });
+
+        return folder;
+    }
+
+    async connect(_host: string, port: number): Promise<boolean> {
+        return this.listening.has(port);
+    }
+
+    async mkdir(path: string, options: { recursive: boolean; mode?: number }): Promise<void> {
         const full = posix.resolve(path);
 
         if (this.nodes.has(full)) {
@@ -166,8 +228,8 @@ export class FakeProjectFs implements ProjectFs {
         } else {
             this.folder(posix.dirname(full));
         }
-        this.nodes.set(full, { kind: 'directory', bytes: new Uint8Array(), mode: 0o755, mtimeMs: ++this.tick });
-        this.touch(full);
+        this.nodes.set(full, this.folderNode(options.mode));
+        this.tell([{ path: full, kind: 'created' }]);
     }
 
     async rename(from: string, to: string, options: { noReplace?: boolean } = {}): Promise<void> {
@@ -185,7 +247,10 @@ export class FakeProjectFs implements ProjectFs {
                 this.nodes.set(target + path.slice(source.length), node);
             }
         }
-        this.touch(source, target);
+        this.tell([
+            { path: source, kind: 'removed' },
+            { path: target, kind: 'created' }
+        ]);
     }
 
     async delete(path: string): Promise<void> {
@@ -195,7 +260,7 @@ export class FakeProjectFs implements ProjectFs {
             throw new ProjectFsError('exists', `${path} is not empty`);
         }
         this.nodes.delete(full);
-        this.touch(full);
+        this.tell([{ path: full, kind: 'removed' }]);
     }
 
     async deleteTree(path: string): Promise<void> {
@@ -207,11 +272,11 @@ export class FakeProjectFs implements ProjectFs {
                 this.nodes.delete(key);
             }
         }
-        this.touch(full);
+        this.tell([{ path: full, kind: 'removed' }]);
     }
 
-    watch(root: string, options: { recursive: boolean }, onChange: (paths: string[]) => void): Unwatch {
-        const watch: Watch = { root: posix.resolve(root), recursive: options.recursive, onChange };
+    watch(root: string, options: { recursive: boolean }, listener: WatchListener): Unwatch {
+        const watch: Watch = { root: posix.resolve(root), recursive: options.recursive, listener };
 
         this.watches.add(watch);
 
@@ -220,43 +285,47 @@ export class FakeProjectFs implements ProjectFs {
         };
     }
 
-    async spawn(argv: readonly string[], options: SpawnOptions): Promise<SpawnResult> {
-        this.spawned.push({ argv: [...argv], options });
-        if (this.node(options.cwd).kind !== 'directory') {
-            throw new ProjectFsError('not-a-directory', `${options.cwd} is not a folder`);
-        }
-        if (this.runner === undefined) {
-            throw new ProjectFsError('failed', `nothing answers ${argv.join(' ')} in this fake`);
-        }
-
-        return await this.runner(argv, options);
-    }
-
-    async run(argv: readonly string[], options: RunOptions): Promise<number> {
+    async run(argv: readonly string[], options: RunOptions): Promise<RunResult> {
         this.ran.push({ argv: [...argv], options });
-        if (this.node(options.cwd).kind !== 'directory') {
-            throw new ProjectFsError('not-a-directory', `${options.cwd} is not a folder`);
-        }
+        this.folder(options.cwd);
         if (this.runner === undefined) {
-            throw new ProjectFsError('failed', `nothing answers ${argv.join(' ')} in this fake`);
+            throw new ProjectFsError('not-started', `nothing answers ${argv.join(' ')} in this fake`);
         }
 
-        const result = await this.runner(argv, { cwd: options.cwd, env: options.env });
+        const { code, stdout, stderr } = await this.runner(argv, options);
+        const told = { stdout, stderr: new TextEncoder().encode(stderr) };
+        let truncated = false;
 
-        options.onOutput(result.stdout);
-        options.onOutput(new TextEncoder().encode(result.stderr));
+        for (const stream of ['stdout', 'stderr'] as const) {
+            const { maxBytes, past } = options[stream];
+            const kept = told[stream].subarray(0, maxBytes ?? undefined);
 
-        return result.code;
+            if (kept.length > 0) {
+                options.onOutput(kept, stream);
+            }
+            if (kept.length < told[stream].length) {
+                if (past === 'stop') {
+                    throw new ProjectFsError('too-large', `${argv[0]} wrote more than ${maxBytes} bytes`);
+                }
+                truncated = true;
+            }
+        }
+
+        return { code, truncated };
     }
 
-    private holds(watch: Watch, path: string): boolean {
-        const rel = posix.relative(watch.root, path);
+    spawn(argv: readonly string[], options: SpawnOptions): Promise<SpawnResult> {
+        return collectRun((command, program) => this.run(command, program), argv, options);
+    }
 
-        if (rel.startsWith('..') || posix.isAbsolute(rel)) {
-            return false;
+    private tell(changes: FsChange[]): void {
+        for (const { root, recursive, listener } of [...this.watches]) {
+            const held = changes.filter(({ path }) => isInside(posix, root, path) && (recursive || !posix.relative(root, path).includes('/')));
+
+            if (held.length > 0) {
+                listener.onChange(held.length > MAX_WATCH_PATHS ? { kind: 'overflow' } : { kind: 'paths', changes: held });
+            }
         }
-
-        return watch.recursive || !rel.includes('/');
     }
 
     private children(folder: string): string[] {
@@ -264,7 +333,14 @@ export class FakeProjectFs implements ProjectFs {
     }
 
     private node(path: string): Node {
-        const node = this.nodes.get(posix.resolve(path));
+        const full = posix.resolve(path);
+        const refusal = this.refused.get(full);
+
+        if (refusal !== undefined) {
+            throw new ProjectFsError(refusal, `${path} is refused`);
+        }
+
+        const node = this.nodes.get(full);
 
         if (node === undefined) {
             throw new ProjectFsError('not-found', `${path} is not there`);
@@ -286,16 +362,22 @@ export class FakeProjectFs implements ProjectFs {
             const folder = `/${parts.slice(0, i).join('/')}`;
 
             if (!this.nodes.has(folder)) {
-                this.nodes.set(folder, { kind: 'directory', bytes: new Uint8Array(), mode: 0o755, mtimeMs: this.tick });
+                this.nodes.set(folder, this.folderNode());
             }
         }
     }
 
     private fileNode(bytes: Uint8Array, mode: number): Node {
-        return { kind: 'file', bytes, mode, mtimeMs: ++this.tick };
+        const mtimeMs = ++this.tick;
+
+        return { kind: 'file', bytes, mode, mtimeMs, identity: String(mtimeMs) };
+    }
+
+    private folderNode(mode = 0o755): Node {
+        return { ...this.fileNode(new Uint8Array(), mode), kind: 'directory' };
     }
 
     private statOf(node: Node): FsStat {
-        return { kind: node.kind, size: node.bytes.byteLength, mtimeMs: node.mtimeMs, mode: node.mode };
+        return { kind: node.kind, size: node.bytes.byteLength, mtimeMs: node.mtimeMs, mode: node.mode, identity: node.identity };
     }
 }

@@ -285,7 +285,7 @@ export function customProfile(server: CustomLanguageServer): KindProfile {
                 command: server.command,
                 args: () => server.args,
                 initializationOptions: () => server.initializationOptions ?? {},
-                env: server.env,
+                approvedEnv: server.env,
                 // A server that offers the pull expects it, since the daemon says it pulls; one that does not is never asked.
                 pullDiagnostics: true
             }

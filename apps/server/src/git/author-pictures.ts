@@ -1,7 +1,9 @@
 import { tmpdir } from 'node:os';
 import type { GitAuthorsResult } from '@ruimte/contracts';
+import { cacheKey } from '../disk/fs-place.ts';
+import { currentGit, gitInside } from './executor.ts';
 import { ghOutput, runGh, type GhRunner } from './github.ts';
-import { git, gitInside, placeKey } from './run.ts';
+import { git } from './run.ts';
 
 // Authors change rarely; a log that reloads on every status should not ask GitHub each time.
 const KEPT_MS = 60 * 60_000;
@@ -81,7 +83,7 @@ export class AuthorPictures {
 
     authorsOf(cwd: string): Promise<Author[]> {
         // The same path inside an environment is another checkout.
-        const key = placeKey(cwd);
+        const key = cacheKey(currentGit().fs.place, cwd);
         const kept = this.known.get(key);
 
         if (kept !== undefined && this.now() - kept.at < KEPT_MS) {

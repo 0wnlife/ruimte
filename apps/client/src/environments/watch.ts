@@ -1,4 +1,5 @@
 import { environmentProject, isFailedToast, machineHasEnvironments, receiveStatus, refreshListed } from '@/environments/actions';
+import { useEnvironments } from '@/environments/state';
 import { endpointKey } from '@/state/keys';
 import { defaultProjectStore } from '@/state/project';
 import { useToasts } from '@/state/toasts';
@@ -23,7 +24,7 @@ function readStatus(endpointId: string, projectId: string): void {
 }
 
 /*
- * The environment of the project on screen. Every client hears each change, so the status is asked once as a
+ * The environment of the project on screen. The clients that hold a project hear each change, so the status is asked once as a
  * link opens or the project changes, since what changed while the socket was closed was pushed to nobody.
  */
 export function startEnvironmentWatch(): () => void {
@@ -34,7 +35,7 @@ export function startEnvironmentWatch(): () => void {
                 readStatus(endpointId, open.projectId);
             }
         },
-        subscriptions: [link.on('environment.changed', (status) => receiveStatus(endpointId, status))]
+        subscriptions: [link.on('environment.changed', (status) => receiveStatus(endpointId, status)), () => useEnvironments.getState().forget(endpointId)]
     }));
     let last: string | null = null;
     const follow = (): void => {

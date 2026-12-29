@@ -30894,9 +30894,12 @@
                 "type": "string",
                 "maxLength": 256
               },
-              "worktreeRoot": {
-                "type": "string",
-                "minLength": 1
+              "worktreeRoots": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "minLength": 1
+                }
               }
             },
             "required": [
@@ -50920,6 +50923,9 @@
       "ready": {
         "type": "boolean"
       },
+      "busy": {
+        "type": "boolean"
+      },
       "detail": {
         "type": "string",
         "maxLength": 4000
@@ -51141,6 +51147,9 @@
       "ready": {
         "type": "boolean"
       },
+      "busy": {
+        "type": "boolean"
+      },
       "detail": {
         "type": "string",
         "maxLength": 4000
@@ -51236,6 +51245,11 @@
         "minLength": 1,
         "maxLength": 256
       },
+      "environment": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 256
+      },
       "kind": {
         "type": "string",
         "minLength": 1,
@@ -51244,6 +51258,7 @@
     },
     "required": [
       "projectId",
+      "environment",
       "kind"
     ]
   },
@@ -51280,6 +51295,9 @@
         ]
       },
       "ready": {
+        "type": "boolean"
+      },
+      "busy": {
         "type": "boolean"
       },
       "detail": {
@@ -51497,6 +51515,11 @@
         "minLength": 1,
         "maxLength": 256
       },
+      "environment": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 256
+      },
       "action": {
         "type": "string",
         "enum": [
@@ -51507,6 +51530,7 @@
     },
     "required": [
       "projectId",
+      "environment",
       "action"
     ]
   },
@@ -51543,6 +51567,9 @@
         ]
       },
       "ready": {
+        "type": "boolean"
+      },
+      "busy": {
         "type": "boolean"
       },
       "detail": {
@@ -51678,6 +51705,9 @@
         ]
       },
       "ready": {
+        "type": "boolean"
+      },
+      "busy": {
         "type": "boolean"
       },
       "detail": {
@@ -68068,9 +68098,12 @@
                   "type": "string",
                   "maxLength": 256
                 },
-                "worktreeRoot": {
-                  "type": "string",
-                  "minLength": 1
+                "worktreeRoots": {
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "minLength": 1
+                  }
                 }
               },
               "required": [
@@ -68620,9 +68653,12 @@
                 "type": "string",
                 "maxLength": 256
               },
-              "worktreeRoot": {
-                "type": "string",
-                "minLength": 1
+              "worktreeRoots": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "minLength": 1
+                }
               }
             },
             "required": [
@@ -69261,9 +69297,12 @@
                 "type": "string",
                 "maxLength": 256
               },
-              "worktreeRoot": {
-                "type": "string",
-                "minLength": 1
+              "worktreeRoots": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "minLength": 1
+                }
               }
             },
             "required": [
@@ -70406,31 +70445,6 @@
                               },
                               "additionalProperties": {}
                             }
-                          },
-                          "runsIn": {
-                            "anyOf": [
-                              {
-                                "type": "object",
-                                "properties": {
-                                  "projectId": {
-                                    "type": "string",
-                                    "minLength": 1
-                                  },
-                                  "name": {
-                                    "type": "string"
-                                  },
-                                  "folder": {
-                                    "type": "string"
-                                  }
-                                },
-                                "required": [
-                                  "projectId"
-                                ]
-                              },
-                              {
-                                "type": "null"
-                              }
-                            ]
                           }
                         },
                         "required": [
@@ -77179,9 +77193,12 @@
                       "type": "string",
                       "maxLength": 256
                     },
-                    "worktreeRoot": {
-                      "type": "string",
-                      "minLength": 1
+                    "worktreeRoots": {
+                      "type": "array",
+                      "items": {
+                        "type": "string",
+                        "minLength": 1
+                      }
                     }
                   },
                   "required": [
@@ -77794,9 +77811,12 @@
                 "type": "string",
                 "maxLength": 256
               },
-              "worktreeRoot": {
-                "type": "string",
-                "minLength": 1
+              "worktreeRoots": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "minLength": 1
+                }
               }
             },
             "required": [
@@ -79029,31 +79049,6 @@
                               },
                               "additionalProperties": {}
                             }
-                          },
-                          "runsIn": {
-                            "anyOf": [
-                              {
-                                "type": "object",
-                                "properties": {
-                                  "projectId": {
-                                    "type": "string",
-                                    "minLength": 1
-                                  },
-                                  "name": {
-                                    "type": "string"
-                                  },
-                                  "folder": {
-                                    "type": "string"
-                                  }
-                                },
-                                "required": [
-                                  "projectId"
-                                ]
-                              },
-                              {
-                                "type": "null"
-                              }
-                            ]
                           }
                         },
                         "required": [
@@ -86313,9 +86308,12 @@
                 "type": "string",
                 "maxLength": 256
               },
-              "worktreeRoot": {
-                "type": "string",
-                "minLength": 1
+              "worktreeRoots": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "minLength": 1
+                }
               }
             },
             "required": [
@@ -87270,9 +87268,12 @@
                 "type": "string",
                 "maxLength": 256
               },
-              "worktreeRoot": {
-                "type": "string",
-                "minLength": 1
+              "worktreeRoots": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "minLength": 1
+                }
               }
             },
             "required": [
@@ -89347,9 +89348,12 @@
                       "type": "string",
                       "maxLength": 256
                     },
-                    "worktreeRoot": {
-                      "type": "string",
-                      "minLength": 1
+                    "worktreeRoots": {
+                      "type": "array",
+                      "items": {
+                        "type": "string",
+                        "minLength": 1
+                      }
                     }
                   },
                   "required": [
@@ -95959,6 +95963,11 @@
       },
       "endsWithClient": {
         "type": "boolean"
+      },
+      "projectId": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 256
       }
     },
     "required": [
@@ -115000,6 +115009,9 @@
       "ready": {
         "type": "boolean"
       },
+      "busy": {
+        "type": "boolean"
+      },
       "detail": {
         "type": "string",
         "maxLength": 4000
@@ -118678,31 +118690,6 @@
                               },
                               "additionalProperties": {}
                             }
-                          },
-                          "runsIn": {
-                            "anyOf": [
-                              {
-                                "type": "object",
-                                "properties": {
-                                  "projectId": {
-                                    "type": "string",
-                                    "minLength": 1
-                                  },
-                                  "name": {
-                                    "type": "string"
-                                  },
-                                  "folder": {
-                                    "type": "string"
-                                  }
-                                },
-                                "required": [
-                                  "projectId"
-                                ]
-                              },
-                              {
-                                "type": "null"
-                              }
-                            ]
                           }
                         },
                         "required": [
@@ -125075,9 +125062,12 @@
                 "type": "string",
                 "maxLength": 256
               },
-              "worktreeRoot": {
-                "type": "string",
-                "minLength": 1
+              "worktreeRoots": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "minLength": 1
+                }
               }
             },
             "required": [

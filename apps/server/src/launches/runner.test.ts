@@ -6,6 +6,7 @@ import { FakeWatch } from '@adecore/agents/testing';
 import type { LaunchConfigEntry, LaunchStartResult, LaunchStatus } from '@ruimte/contracts';
 import { checkCwd } from '../agent-calls/project-paths.ts';
 import { ManualTimers } from '../computer/computer-test-helpers.ts';
+import { instanceKey } from '../disk/place-key.ts';
 import type { WorktreePlace } from '../git/worktree-place.ts';
 import { FakePtyAdapter } from '../pty/fake-pty.ts';
 import { CommandApprovals } from '../sessions/command-approvals.ts';
@@ -422,6 +423,29 @@ describe('LaunchRunner', () => {
         expect(ptyOf('run-tests').signals).toEqual([]);
     });
 
+    test('a service whose environment cannot be asked is asked again until it answers', async () => {
+        await store.save('p1', 0, [server]);
+        let ready = false;
+        runner.close();
+        runner = runnerWith({
+            probe: () => {
+                if (!ready) {
+                    throw new Error('Its environment is not ready');
+                }
+
+                return Promise.resolve(true);
+            }
+        });
+        await runner.start('p1', 'run-server', { actor: 'person' });
+        await flush();
+        expect(runner.list().map(({ state }) => state)).toEqual(['starting']);
+
+        ready = true;
+        timers.advance(60_000);
+        await flush();
+        expect(runner.list().map(({ state }) => state)).toEqual(['running']);
+    });
+
     test('closing the runner while the port check is in flight leaves no retry timer', async () => {
         await store.save('p1', 0, [server]);
         runner.close();
@@ -816,9 +840,50 @@ describe('a launch in worktrees', () => {
         await store.approveWorktrees('p1', 'run-tests');
         await placed.start('p1', 'run-tests', { actor: 'agent', place: fix });
         await placed.start('p1', 'run-tests', { actor: 'agent', place: other });
-        await placed.worktreeRemoved(fix.path);
+        await placed.worktreeRemoved({ place: null, path: fix.path });
 
         expect(placed.list().map(({ worktree }) => worktree)).toEqual([other.path]);
         expect(worktreeStatuses.at(-1)).toMatchObject({ worktree: fix.path, state: 'exited', stopped: true });
+    });
+
+    test('a worktree removed at the same path in another place ends nothing here', async () => {
+        await store.save('p1', 0, [tests]);
+        await store.approveWorktrees('p1', 'run-tests');
+        await placed.start('p1', 'run-tests', { actor: 'agent', place: fix });
+        await placed.worktreeRemoved({ place: instanceKey('dev/box', 'one'), path: fix.path });
+
+        expect(placed.list().map(({ state }) => state)).toEqual(['running']);
+    });
+});
+
+describe('launches of projects in different places on one port', () => {
+    async function startBoth(networks: Record<string, string>): Promise<LaunchStartResult> {
+        const approvals = new CommandApprovals(join(root, 'home'));
+        await approvals.load();
+        const other = join(root, 'other');
+        await mkdir(join(other, 'backend'), { recursive: true });
+        const both = launchStoreFor(folder, approvals, fake, {
+            projects: { folderOf: (projectId) => (projectId === 'p1' ? folder : other), worktreePaths: () => Promise.resolve([]) }
+        });
+        const apart = runnerWith({ store: both, whereOf: (projectId) => ({ place: instanceKey('dev/box', projectId), network: networks[projectId]! }) });
+
+        try {
+            await both.save('p1', 0, [server]);
+            await both.save('p2', 0, [server]);
+            await apart.start('p1', 'run-server', { actor: 'person' });
+
+            return await apart.start('p2', 'run-server', { actor: 'person' });
+        } finally {
+            apart.close();
+            both.closeAll();
+        }
+    }
+
+    test('run side by side in networks of their own', async () => {
+        expect(await startBoth({ p1: 'machine', p2: 'boot/net:[2]' })).toEqual({ outcome: 'started' });
+    });
+
+    test("are in each other's way in one network", async () => {
+        expect(await startBoth({ p1: 'machine', p2: 'machine' })).toMatchObject({ outcome: 'busy', busy: { projectId: 'p1', port: 8000 } });
     });
 });

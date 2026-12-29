@@ -5,7 +5,10 @@ import { isNotFound } from '@adecore/utils/errors';
 import { fileExists } from '@adecore/utils/fs';
 import { isWithin } from '@adecore/utils/path';
 import { onProjectFs } from '../agent-calls/project-place.ts';
-import { hostFs, ProjectFsError, type ProjectFs } from '../disk/project-fs.ts';
+import { isAbsent } from '../disk/fs-error.ts';
+import { hostFs } from '../disk/host-fs.ts';
+import { isInside } from '../disk/paths.ts';
+import type { ProjectFs } from '../disk/project-fs.ts';
 import { realOrNull } from '../disk/real-path.ts';
 import { errorText } from '../error-text.ts';
 
@@ -37,7 +40,7 @@ const MACHINE_DISK: UiDisk = {
 };
 
 export function uiDiskOn(fs: ProjectFs): UiDisk {
-    if (fs.key === 'machine') {
+    if (fs.place.kind === 'machine') {
         return MACHINE_DISK;
     }
     const paths = fs.path;
@@ -52,11 +55,8 @@ export function uiDiskOn(fs: ProjectFs): UiDisk {
                 () => true,
                 () => false
             ),
-        within: (root, path) => {
-            const rest = paths.relative(root, path);
-            return rest !== '..' && !rest.startsWith(`..${paths.sep}`) && !paths.isAbsolute(rest);
-        },
-        notFound: (error) => error instanceof ProjectFsError && error.code === 'not-found'
+        within: (root, path) => isInside(paths, root, path),
+        notFound: isAbsent
     };
 }
 

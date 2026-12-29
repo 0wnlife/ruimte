@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { insideWorktreeRoot, type ProjectFsSource, type WorktreeRootOf } from '../environments/location.ts';
+import { placeInside } from '../testing/fake-instance.ts';
 import { FakeProjectFs } from '../testing/fake-project-fs.ts';
 import type { RegistryEntry } from './project-registry.ts';
 import { ProjectSummaries } from './project-summaries.ts';
@@ -31,7 +32,7 @@ function source(fs: FakeProjectFs, ready: { now: boolean }, worktreeRootOf: Work
 describe('the location of a project inside an environment', () => {
     test('names the worktree root the machine decided for its instance and folder, the home fallback included', async () => {
         const asked: string[] = [];
-        const fs = new FakeProjectFs({ key: 'ext/box/one' });
+        const fs = new FakeProjectFs({ place: placeInside({ environment: 'ext/box', instance: 'one' }) });
         const summaries = new ProjectSummaries('/scratch');
         summaries.useFiles(
             source(fs, { now: false }, (place, path) => {
@@ -44,15 +45,30 @@ describe('the location of a project inside an environment', () => {
             environment: 'ext/box',
             instance: 'one',
             title: 'Box',
-            worktreeRoot: '/home/node/worktree/app'
+            worktreeRoots: ['/home/node/worktree/app']
         });
-        expect(asked).toEqual(['ext/box/one:/workspaces/app']);
+        expect(asked).toEqual(['inside:ext/box/one:/workspaces/app']);
+        expect(fs.ran).toEqual([]);
+    });
+
+    test('names the root of its repository too once the instance is ready, since git makes the worktrees of a subfolder there', async () => {
+        const fs = new FakeProjectFs({
+            place: placeInside({ environment: 'ext/box', instance: 'one' }),
+            spawn: () => ({ code: 0, stdout: new TextEncoder().encode('/workspaces/repo\n'), stderr: '' })
+        }).seed({ '/workspaces/repo/web/a.ts': '' });
+        const summaries = new ProjectSummaries('/scratch');
+        summaries.useFiles(source(fs, { now: true }));
+
+        expect((await summaries.summarize({ ...ENTRY, folder: '/workspaces/repo/web' })).location?.worktreeRoots).toEqual([
+            '/workspaces/repo/worktree/web',
+            '/workspaces/worktree/repo'
+        ]);
     });
 });
 
 describe('the icon of a project inside an environment', () => {
     test('is found and served from its files there, the dark one when asked', async () => {
-        const fs = new FakeProjectFs({ key: 'ext/box/one' }).seed({
+        const fs = new FakeProjectFs({ place: placeInside({ environment: 'ext/box', instance: 'one' }) }).seed({
             '/workspaces/app/.ruimte/project.json': '{}',
             '/workspaces/app/.ruimte/icon.png': PNG,
             '/workspaces/app/.ruimte/icon_dark.svg': SVG
@@ -67,7 +83,7 @@ describe('the icon of a project inside an environment', () => {
     });
 
     test('keeps to the size cap and the magic bytes, and is nothing while the instance is not ready', async () => {
-        const fs = new FakeProjectFs({ key: 'ext/box/one' }).seed({
+        const fs = new FakeProjectFs({ place: placeInside({ environment: 'ext/box', instance: 'one' }) }).seed({
             '/workspaces/app/.ruimte/project.json': '{}',
             '/workspaces/app/.ruimte/icon.png': 'not a picture',
             '/workspaces/app/favicon.png': new Uint8Array(256 * 1024 + 1).fill(0x89)

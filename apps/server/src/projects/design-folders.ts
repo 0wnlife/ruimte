@@ -1,8 +1,9 @@
-import { dirname, extname, join } from 'node:path';
 import { isRecord } from '@adecore/utils/record';
 import { designFolderOf, designPlaces, isSharedDesign, type DesignPlace } from '@ruimte/contracts';
 import { bestEffort } from '../best-effort.ts';
-import { hostFs, type ProjectFs } from '../disk/project-fs.ts';
+import { orAbsent } from '../disk/fs-error.ts';
+import { hostFs } from '../disk/host-fs.ts';
+import type { ProjectFs } from '../disk/project-fs.ts';
 import { bytesIn, existsIn, removeFile, textIn, writeWhole } from './project-disk.ts';
 import type { ViewSides } from './project-files.ts';
 
@@ -11,7 +12,7 @@ import type { ViewSides } from './project-files.ts';
  * folder named here is ever taken from the other side, so a teammate's folder that happens to sit there
  * stays theirs.
  */
-const JOURNAL = join('.ruimte', 'private', 'design-moves.json');
+const JOURNAL = '.ruimte/private/design-moves.json';
 
 /* A design whose folder goes from one side to the other, both relative to the project folder. */
 interface DesignMove {
@@ -38,7 +39,7 @@ function isJournaledMove(value: unknown): value is JournaledMove {
 
 /* An unreadable journal names no move, so nothing is taken from the other side. */
 async function readJournal(fs: ProjectFs, projectFolder: string): Promise<JournaledMove[]> {
-    const text = await textIn(fs, join(projectFolder, JOURNAL)).catch(() => null);
+    const text = await textIn(fs, fs.path.join(projectFolder, JOURNAL)).catch(() => null);
 
     if (text === null) {
         return [];
@@ -54,14 +55,14 @@ async function readJournal(fs: ProjectFs, projectFolder: string): Promise<Journa
 }
 
 async function writeJournal(fs: ProjectFs, projectFolder: string, moves: readonly JournaledMove[]): Promise<void> {
-    const path = join(projectFolder, JOURNAL);
+    const path = fs.path.join(projectFolder, JOURNAL);
 
     if (moves.length === 0) {
         await removeFile(fs, path);
         return;
     }
 
-    await fs.mkdir(dirname(path), { recursive: true });
+    await fs.mkdir(fs.path.dirname(path), { recursive: true });
     await writeWhole(fs, path, `${JSON.stringify({ moves }, null, 2)}\n`, 0o644);
 }
 
@@ -89,7 +90,7 @@ export async function takenDesignFolders(projectFolder: string, before: ViewSide
     const taken: DesignMove[] = [];
 
     for (const move of movesOf(before, after)) {
-        if (await existsIn(fs, join(projectFolder, move.to))) {
+        if (await existsIn(fs, fs.path.join(projectFolder, move.to))) {
             taken.push(move);
         }
     }
@@ -119,8 +120,8 @@ export async function moveDesignFolders(
     let journal = await readJournal(fs, projectFolder);
 
     for (const move of movesOf(before, after)) {
-        const from = join(projectFolder, move.from);
-        const to = join(projectFolder, move.to);
+        const from = fs.path.join(projectFolder, move.from);
+        const to = fs.path.join(projectFolder, move.to);
 
         if (!(await existsIn(fs, from))) {
             continue;
@@ -134,7 +135,7 @@ export async function moveDesignFolders(
         const others = journal.filter((entry) => entry.id !== move.id);
         journal = [...others, { id: move.id, from: move.from, to: move.to }];
         await writeJournal(fs, projectFolder, journal);
-        await fs.mkdir(dirname(to), { recursive: true });
+        await fs.mkdir(fs.path.dirname(to), { recursive: true });
         await fs.rename(from, to);
 
         const design = designs.get(move.id);
@@ -150,11 +151,11 @@ export async function moveDesignFolders(
 
 /* `Onboarding.html` as `Onboarding (left behind).html`, numbered once that is taken too. */
 async function leftBehindName(fs: ProjectFs, folder: string, name: string): Promise<string> {
-    const extension = extname(name);
+    const extension = fs.path.extname(name);
     const stem = name.slice(0, name.length - extension.length);
 
     for (let i = 1; ; i++) {
-        const candidate = join(folder, `${stem} (left behind${i === 1 ? '' : ` ${i}`})${extension}`);
+        const candidate = fs.path.join(folder, `${stem} (left behind${i === 1 ? '' : ` ${i}`})${extension}`);
 
         if (!(await existsIn(fs, candidate))) {
             return candidate;
@@ -181,15 +182,15 @@ async function sameBytes(fs: ProjectFs, left: string, right: string): Promise<bo
  */
 async function mergeFolder(fs: ProjectFs, from: string, to: string): Promise<void> {
     if (!(await existsIn(fs, to))) {
-        await fs.mkdir(dirname(to), { recursive: true });
+        await fs.mkdir(fs.path.dirname(to), { recursive: true });
         await fs.rename(from, to);
         return;
     }
 
-    for (const entry of await fs.list(from, { depth: 1 })) {
-        const source = join(from, entry.name);
-        const target = join(to, entry.name);
-        const present = await fs.lstat(target).catch(() => null);
+    for (const entry of await fs.names(from)) {
+        const source = fs.path.join(from, entry.name);
+        const target = fs.path.join(to, entry.name);
+        const present = await orAbsent(fs.lstat(target));
 
         if (present === null) {
             await fs.rename(source, target);
@@ -241,8 +242,8 @@ export async function settleDesignFolders(projectFolder: string, sides: ViewSide
             continue;
         }
 
-        if (!claimed.has(left) && (await existsIn(fs, join(projectFolder, left)))) {
-            await mergeFolder(fs, join(projectFolder, left), join(projectFolder, expected));
+        if (!claimed.has(left) && (await existsIn(fs, fs.path.join(projectFolder, left)))) {
+            await mergeFolder(fs, fs.path.join(projectFolder, left), fs.path.join(projectFolder, expected));
             settled.push(design.id);
         }
 

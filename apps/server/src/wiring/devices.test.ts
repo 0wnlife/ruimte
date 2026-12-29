@@ -1,11 +1,14 @@
 import { describe, expect, test } from 'bun:test';
 import type { ComputerUse } from '../computer/computer-use.ts';
 import type { InsideDevicePlace } from '../devices/inside-place.ts';
+import { INSIDE_KEY } from '../devices/inside-test-helpers.ts';
 import { MachineHome } from '../disk/machine-home.ts';
+import type { PlaceKey } from '../disk/place-key.ts';
 import type { Environments } from '../environments/environments.ts';
 import { insideWorktreeRoot } from '../environments/location.ts';
 import { NodeLifecycle } from '../node-lifecycle.ts';
 import { tempHomes } from '../temp-home-test-helpers.ts';
+import { placeInside } from '../testing/fake-instance.ts';
 import { FakeProjectFs } from '../testing/fake-project-fs.ts';
 import { readyInsidePlaces, wireDevices } from './devices.ts';
 import type { DaemonRuntime } from './runtime.ts';
@@ -23,7 +26,7 @@ function text(stdout: string, code = 0) {
 /* An instance with adb and a running emulator, whose projects sit in subfolders of one repository. */
 function instance(): FakeProjectFs {
     return new FakeProjectFs({
-        key: 'dev/box',
+        place: placeInside(LOCATION),
         spawn: (argv) => {
             const line = argv.join(' ');
             if (argv[0] === 'git') {
@@ -45,11 +48,13 @@ function instance(): FakeProjectFs {
 
 function placesOf(fs: FakeProjectFs, open: Set<string>) {
     const environments = {
-        readyAt: () => true,
-        fsAt: () => fs,
-        placeNow: () => ({ kind: 'inside', placement: { path: '/usr/bin' } }),
-        worktreeRootOf: (_place: string, path: string) => insideWorktreeRoot(path),
-        onReadyChange: () => () => undefined
+        files: {
+            readyAt: () => true,
+            fsAt: () => fs,
+            worktreeRootOf: (_place: PlaceKey, path: string) => insideWorktreeRoot(path)
+        },
+        ready: { onReadyChange: () => () => undefined },
+        placeNow: () => ({ kind: 'inside', placement: { path: '/usr/bin' } })
     } as unknown as Environments;
     const projects = {
         openProjectIds: () => [...open],
@@ -67,7 +72,7 @@ describe('the instances devices are looked for in', () => {
         const { environments, projects } = placesOf(instance(), open);
 
         const places: InsideDevicePlace[] = readyInsidePlaces(environments, projects);
-        expect(places.map((place) => [place.key, place.folders()])).toEqual([['dev/box', ['/workspaces/repo/web']]]);
+        expect(places.map((place) => [place.key, place.folders()])).toEqual([[INSIDE_KEY, ['/workspaces/repo/web']]]);
 
         open.add('app');
         expect(await places[0]!.roots()).toEqual([
@@ -96,7 +101,7 @@ test('a device inside has the clipboard the screen server beside Ruimte gives it
 
     const device = await devices.find(
         { platform: 'android', kind: 'simulator', name: 'Pixel 8', runtime: 'API 35', inside: { environment: 'dev', instance: 'box' } },
-        'dev/box'
+        INSIDE_KEY
     );
 
     expect(device?.capabilities.tools).toContain('clipboard');
