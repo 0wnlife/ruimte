@@ -5,6 +5,8 @@ import { homeFolder } from '@ruimte/service/home';
 import { provideInsideFolders } from '../disk/machine-start.ts';
 import { Environments } from '../environments/environments.ts';
 import type { EnvironmentAgents, EnvironmentProviders } from '../environments/provider.ts';
+import { provideInsidePlaces } from '../fs/inside-lookup.ts';
+import { insidePlaces, type InsidePlaces } from '../fs/inside-place.ts';
 import { provideFolderPlaces } from '../git/folder-place.ts';
 import type { ChatPlaces } from '../providers/chat-places.ts';
 import { installLineInside } from '../providers/install-line.ts';
@@ -18,6 +20,8 @@ export interface EnvironmentsBundle {
     environments: Environments;
     /* What the daemon adds to every launch of a chat: Ruimte's MCP server, then where its project's environment runs it. */
     places: ChatPlaces;
+    /* How a request and a check reach the files that exist only inside the environment of a project. */
+    inside: InsidePlaces;
 }
 
 /*
@@ -30,25 +34,14 @@ export function wireEnvironments(
     seams: Pick<DaemonSeams, 'chatSpawn' | 'env'>,
     later: Later<Pick<DaemonBundles, 'projects' | 'git'>>
 ): EnvironmentsBundle {
-    const projectsWired = (): boolean => {
-        try {
-            later.projects();
-
-            return true;
-        } catch {
-            return false;
-        }
-    };
     const environments = new Environments({
         path: join(home, 'environments.json'),
         worktreesPath: join(home, 'environment-worktrees.json'),
-        mountsPath: join(home, 'environment-mounts.json'),
         // Asked at every lookup, so a moved project is found where it is now, never by the folder it had when it was bound.
         folderOf: (projectId) => later.projects().store.index.folderOf(projectId),
-        // The registry's, read at every lookup like the folder: the location of a project is its binding. Before the
-        // projects are wired no project lives anywhere yet; the refresh once the machine serves finds them.
-        located: () => (projectsWired() ? later.projects().store.locatedProjects() : []),
         projectsHolding: (nodeId) => later.projects().store.index.projectsPlacing(nodeId),
+        // Every project of this machine is a folder on it.
+        hasProjectsInside: () => false,
         spawn: seams.chatSpawn,
         connect: (port) => connect(port, '127.0.0.1'),
         machineEnv: seams.env,
@@ -60,8 +53,7 @@ export function wireEnvironments(
     environments.onDispose(provideFolderPlaces((folder) => environments.work.at(folder)));
     environments.onDispose(
         provideInsideFolders({
-            // Without the projects nobody knows which of them live in an instance, so nothing is said until they are wired.
-            folders: () => (!environments.mayWriteHere() ? [] : projectsWired() ? environments.insideFolders() : null),
+            folders: () => (environments.hasBound() ? whileWiring(() => environments.insideFolders(), null) : []),
             worktreeFolders: () => {
                 const own = homeFolder(home, 'worktrees');
 
@@ -70,8 +62,18 @@ export function wireEnvironments(
         })
     );
 
+    const inside = insidePlaces({
+        work: environments.work,
+        folderOf: (projectId) => later.projects().store.index.folderOf(projectId),
+        projectOfFolder: (folder) => later.projects().store.index.projectOfFolder(folder),
+        holdersOf: (projectId) => later.projects().store.holdersOf(projectId)
+    });
+
+    environments.onDispose(provideInsidePlaces(inside));
+
     return {
         environments,
+        inside,
         places: {
             ofProcess: (launch) => environments.chats.ofProcess(withRuimteMcp(launch)),
             ofProtocol: (launch) => environments.chats.ofProtocol(withRuimteMcp(launch)),

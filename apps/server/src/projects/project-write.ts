@@ -1,11 +1,8 @@
-import { open, rm } from 'node:fs/promises';
-import { dirname } from 'node:path';
+import { mkdir, open, readFile, rm } from 'node:fs/promises';
+import { dirname, join } from 'node:path';
+import { isNotFound } from '@adecore/utils/errors';
 import { writeAtomic } from '@adecore/utils/fs';
 import { z } from 'zod';
-import { hostFs } from '../disk/host-fs.ts';
-import { pathsOf } from '../disk/paths.ts';
-import type { ProjectFs } from '../disk/project-fs.ts';
-import { bytesIn, makeFolder, onMachine, removeFile, writeWhole } from './project-disk.ts';
 import { privateDirOf, privatePathOf, viewFilePathOf } from './project-files.ts';
 
 const MoveSchema = z.object({ kind: z.enum(['drawing', 'diagram']), viewId: z.string(), shared: z.boolean(), bytes: z.string() });
@@ -20,8 +17,6 @@ type PendingWrite = z.infer<typeof WriteSchema>;
 export interface ProjectWriteIO {
     write: typeof writeAtomic;
     remove(path: string): Promise<void>;
-    /* The file system the files are read on and their folders made in; the machine's own without one. */
-    fs?: ProjectFs;
 }
 
 async function removeDurable(path: string): Promise<void> {
@@ -38,25 +33,8 @@ async function removeDurable(path: string): Promise<void> {
 
 export const PROJECT_WRITE_IO: ProjectWriteIO = { write: writeAtomic, remove: removeDurable };
 
-/* The writes of a project's files on its own file system: the machine's keep `machine`, which a test may have replaced. */
-export function writeIOOn(fs: ProjectFs, machine: ProjectWriteIO = PROJECT_WRITE_IO): ProjectWriteIO {
-    if (onMachine(fs)) {
-        return machine;
-    }
-
-    return {
-        fs,
-        write: (path, data, mode) => writeWhole(fs, path, data, mode ?? 0o644),
-        remove: (path) => removeFile(fs, path)
-    };
-}
-
-function fsOf(io: ProjectWriteIO): ProjectFs {
-    return io.fs ?? hostFs;
-}
-
 export function pendingWritePathOf(path: string): string {
-    return pathsOf(path).join(privateDirOf(path), 'pending-save.json');
+    return join(privateDirOf(path), 'pending-save.json');
 }
 
 /* A file moved under a save before its first write: nothing was written, so nothing waits on recovery. */
@@ -71,18 +49,25 @@ function stuck(path: string, why: string): ProjectWriteStuck {
     );
 }
 
-function bytesAt(path: string, fs: ProjectFs = hostFs): Promise<Buffer | null> {
-    return bytesIn(fs, path);
+async function bytesAt(path: string): Promise<Buffer | null> {
+    try {
+        return await readFile(path);
+    } catch (error) {
+        if (isNotFound(error)) {
+            return null;
+        }
+        throw error;
+    }
 }
 
-export async function textAt(path: string, fs: ProjectFs = hostFs): Promise<string | null> {
-    return (await bytesAt(path, fs))?.toString('utf8') ?? null;
+export async function textAt(path: string): Promise<string | null> {
+    return (await bytesAt(path))?.toString('utf8') ?? null;
 }
 
 export async function writeChangedFiles(files: ReadonlyArray<{ path: string; after: string | null }>, io: ProjectWriteIO): Promise<void> {
     for (const file of files) {
-        if (file.after !== null && (await textAt(file.path, fsOf(io))) !== file.after) {
-            await makeFolder(fsOf(io), fsOf(io).path.dirname(file.path));
+        if (file.after !== null && (await textAt(file.path)) !== file.after) {
+            await mkdir(dirname(file.path), { recursive: true });
             await io.write(file.path, file.after, 0o644, { durable: true });
         }
     }
@@ -95,10 +80,10 @@ function movePaths(path: string, move: PendingWrite['moves'][number]) {
     };
 }
 
-async function checkMove(path: string, move: PendingWrite['moves'][number], fs: ProjectFs) {
+async function checkMove(path: string, move: PendingWrite['moves'][number]) {
     const { from, to } = movePaths(path, move);
-    const source = await bytesAt(from, fs);
-    const target = await bytesAt(to, fs);
+    const source = await bytesAt(from);
+    const target = await bytesAt(to);
     const expected = Buffer.from(move.bytes, 'base64');
     if ((source && !source.equals(expected)) || (target && !target.equals(expected)) || (!source && !target)) {
         throw stuck(path, `the file of ${move.viewId} changed since it started`);
@@ -114,27 +99,27 @@ function filesOf(path: string, pending: PendingWrite) {
 }
 
 /* Recovery never overwrites an edit made after the interrupted save. */
-async function checkUnmoved(path: string, pending: PendingWrite, fs: ProjectFs): Promise<void> {
+async function checkUnmoved(path: string, pending: PendingWrite): Promise<void> {
     for (const file of filesOf(path, pending)) {
-        const current = await textAt(file.path, fs);
+        const current = await textAt(file.path);
         if (current !== file.before && current !== file.after) {
             throw stuck(path, `${file.path} changed since it started`);
         }
     }
     for (const move of pending.moves) {
-        await checkMove(path, move, fs);
+        await checkMove(path, move);
     }
 }
 
 async function apply(path: string, pending: PendingWrite, io: ProjectWriteIO): Promise<void> {
     await writeChangedFiles(filesOf(path, pending), io);
     for (const move of pending.moves) {
-        const { from, to, target, expected } = await checkMove(path, move, fsOf(io));
+        const { from, to, target, expected } = await checkMove(path, move);
         if (!target) {
-            await makeFolder(fsOf(io), fsOf(io).path.dirname(to));
+            await mkdir(dirname(to), { recursive: true });
             await io.write(to, expected, 0o644, { durable: true });
         }
-        const { source } = await checkMove(path, move, fsOf(io));
+        const { source } = await checkMove(path, move);
         if (source) {
             await io.remove(from);
         }
@@ -143,12 +128,12 @@ async function apply(path: string, pending: PendingWrite, io: ProjectWriteIO): P
 }
 
 export async function recoverProjectWrite(path: string, io: ProjectWriteIO): Promise<PendingWrite['after'] | null> {
-    const text = await textAt(pendingWritePathOf(path), fsOf(io));
+    const text = await textAt(pendingWritePathOf(path));
     if (text === null) {
         return null;
     }
     const pending = WriteSchema.parse(JSON.parse(text));
-    await checkUnmoved(path, pending, fsOf(io));
+    await checkUnmoved(path, pending);
     await apply(path, pending, io);
     return pending.after;
 }
@@ -161,18 +146,17 @@ export async function writeProjectFiles(
     io: ProjectWriteIO
 ): Promise<void> {
     await recoverProjectWrite(path, io);
-    const fs = fsOf(io);
-    const before = { text: await textAt(path, fs), private: await textAt(privatePathOf(path), fs) };
+    const before = { text: await textAt(path), private: await textAt(privatePathOf(path)) };
     const moves: PendingWrite['moves'] = [];
     for (const viewId of moved) {
         for (const kind of ['drawing', 'diagram'] as const) {
             const move = { kind, viewId, shared: shared.includes(viewId), bytes: '' };
             const { from, to } = movePaths(path, move);
-            const source = await bytesAt(from, fs);
+            const source = await bytesAt(from);
             if (source === null) {
                 continue;
             }
-            if (await bytesAt(to, fs)) {
+            if (await bytesAt(to)) {
                 throw new Error(`The project already has a file of ${viewId} in the folder it moves to. Keep one of the two, then try again`);
             }
             moves.push({ ...move, bytes: source.toString('base64') });
@@ -181,12 +165,12 @@ export async function writeProjectFiles(
     if (before.text === after.text && before.private === after.private && moves.length === 0) {
         return;
     }
-    await makeFolder(fs, privateDirOf(path));
+    await mkdir(privateDirOf(path), { recursive: true });
     // The intent is durable before the first project file changes, including every view file's bytes.
     const pending: PendingWrite = { version: 1, before, after, moves };
     await io.write(pendingWritePathOf(path), JSON.stringify(pending), 0o600, { durable: true });
     try {
-        await checkUnmoved(path, pending, fs);
+        await checkUnmoved(path, pending);
     } catch (e) {
         if (!(e instanceof ProjectWriteStuck)) {
             throw e;

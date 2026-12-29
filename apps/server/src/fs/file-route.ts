@@ -1,10 +1,11 @@
-import { CodedError } from '@adecore/agents';
 import type { AccessOptions } from '../auth/access.ts';
 import { bytesResponse, guardBytesRequest, parseByteRange, type RangeBody } from '../bytes/byte-route.ts';
+import type { GuestFile } from '../bytes/read-bytes.ts';
+import { readInsideOnly } from '../disk/inside-path.ts';
 import { MachineHomeError, type MachineHome } from '../disk/machine-home.ts';
 import { READ_CHUNK } from '../disk/project-fs.ts';
-import { servedInside, type ServedInside } from './inside-files.ts';
-import type { InsidePlaces } from './inside-place.ts';
+import { servedInside } from './inside-files.ts';
+import { InsideError, type InsidePlaces } from './inside-place.ts';
 import { readServedFile } from './read.ts';
 
 export const FS_FILE_PATH = '/fs/file';
@@ -29,9 +30,8 @@ export async function handleFsFileRequest(
     if (!path) {
         return new Response('No path', { status: 400 });
     }
-    const projectId = url.searchParams.get('projectId');
-    if (projectId !== null) {
-        return serveInside(request, inside, projectId, path);
+    if (readInsideOnly(path) !== null) {
+        return await serveInside(request, inside, path);
     }
     const refusal = await machineHome.refuse(path).catch((e: unknown) => {
         if (e instanceof MachineHomeError) {
@@ -50,19 +50,18 @@ export async function handleFsFileRequest(
     return bytesResponse({ mime: served.mime, size: served.size, body: served.bytes }, { inline: true, range });
 }
 
-/* A stream of a file inside, read a chunk at a time through its file guest as the response is taken. */
-function streamOf(served: ServedInside): RangeBody {
+/* A stream of a file inside, read a chunk at a time as the response is taken. */
+function streamOf(served: GuestFile): RangeBody {
     return (start, end) => {
         let at = start;
+
         return new ReadableStream<Uint8Array>({
             pull: async (controller) => {
-                if (at > end) {
+                const piece = at > end ? null : await served.read(at, Math.min(READ_CHUNK, end - at + 1));
+
+                if (piece === null || piece.length === 0) {
                     controller.close();
-                    return;
-                }
-                const piece = await served.read(at, Math.min(READ_CHUNK, end - at + 1));
-                if (piece.length === 0) {
-                    controller.close();
+
                     return;
                 }
                 at += piece.length;
@@ -73,30 +72,28 @@ function streamOf(served: ServedInside): RangeBody {
 }
 
 /*
- * A file of a project that lives inside an environment, through its file guest: the path is inside, never on the
- * machine, and only within the project's folder and worktrees. The route has no client to ask whether it holds the
- * project, as it has none for a path on the machine; the access the socket is behind is what lets a request in.
+ * A file that exists only inside an environment, held to the folders of its project. The route has no client to ask
+ * whether it holds the project, as it has none for a path of the machine; the access the socket is behind lets a request in.
  */
-async function serveInside(request: Request, inside: Pick<InsidePlaces, 'placeOf'>, projectId: string, path: string): Promise<Response> {
-    let served: ServedInside | null;
+async function serveInside(request: Request, inside: Pick<InsidePlaces, 'placeOf'>, path: string): Promise<Response> {
+    let served: GuestFile | null;
+
     try {
-        const place = await inside.placeOf(projectId);
-        if (place === null) {
-            return new Response('That project does not live inside an environment', { status: 404 });
-        }
-        served = await servedInside(place, path);
+        const place = await inside.placeOf(path);
+
+        served = place === null ? null : await servedInside(place, path);
     } catch (e) {
-        if (e instanceof CodedError && (e.code === 'outside-project' || e.code === 'bad-path')) {
-            return new Response(e.message, { status: 403 });
-        }
-        if (e instanceof CodedError && e.code === 'environment-not-ready') {
-            return new Response(e.message, { status: 503 });
+        if (e instanceof InsideError) {
+            return new Response(e.message, { status: e.code === 'environment-not-ready' ? 503 : 403 });
         }
         served = null;
     }
-    if (!served) {
+
+    if (served === null) {
         return new Response('Not a file this route serves', { status: 404 });
     }
+
     const range = parseByteRange(request.headers.get('range'), served.size);
+
     return bytesResponse({ mime: served.mime, size: served.size, body: streamOf(served) }, { inline: true, range });
 }

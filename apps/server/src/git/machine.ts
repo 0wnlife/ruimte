@@ -16,7 +16,7 @@ import {
     toplevel as toplevelHere,
     verifyRev as verifyRevHere
 } from './run.ts';
-import { counterpartOf as counterpartOfHere, worktreePlaceOf as worktreePlaceOfHere } from './worktree-place.ts';
+import { counterpartOf as counterpartOfHere, worktreePlaceOf as worktreePlaceOfHere, type PlaceCheckouts, type WorktreePlace } from './worktree-place.ts';
 
 /*
  * What the rest of the daemon asks of git for paths that are always the machine's own. The functions of the other
@@ -35,7 +35,7 @@ function askedIn<Asked, Rest extends unknown[], Answer>(
     return (asked, folder, ...rest) => inFolder(folder, () => ask(asked, folder, ...rest));
 }
 
-/* For what only compares paths, and for work with another machine, which `ProjectStore.worksOnMachine` refuses where git runs inside. */
+/* For work with another machine, which is refused for a project whose git runs inside. */
 function machineOnly<Args extends unknown[], Answer>(ask: (...args: Args) => Answer): (...args: Args) => Answer {
     return (...args) => onMachine(() => ask(...args));
 }
@@ -56,8 +56,14 @@ export const isTrackedPath = byFolder(isTrackedPathHere);
 export const listIgnoredFiles = byFolder(listIgnoredFilesHere);
 export const makeBundle = machineOnly(makeBundleHere);
 export const fetchBundle = machineOnly(fetchBundleHere);
-export const worktreePlaceOf = machineOnly(worktreePlaceOfHere);
-export const counterpartOf = machineOnly(counterpartOfHere);
+
+export function worktreePlaceOf(checkouts: PlaceCheckouts, folder: string, cwd: string): Promise<WorktreePlace | null> {
+    return inFolder(cwd, () => worktreePlaceOfHere(checkouts, folder, cwd));
+}
+
+export function counterpartOf(place: WorktreePlace, path: string): Promise<string | null> {
+    return inFolder(place.path, () => counterpartOfHere(place, path));
+}
 
 /* A git service whose every method runs on the machine, for who holds the service without ever naming a place. */
 export function machineService<T extends object>(service: T): T {

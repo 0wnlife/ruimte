@@ -6,7 +6,6 @@ import { isRecord } from '@adecore/utils/record';
 import { z } from 'zod';
 import { AgentKindSchema } from './agent.ts';
 import { DeviceReferenceSchema } from './device.ts';
-import { EnvironmentPlaceSchema } from './environment.ts';
 import { GitDiffScopeSchema } from './git.ts';
 import { NODE_ACCENT_NAMES } from './node-accents.ts';
 
@@ -1695,15 +1694,6 @@ export const ProjectLocalV1Schema = z.object({
     panels: ProjectPanelsSchema.optional()
 });
 
-/* Where a project lives when it is not a folder on the machine: an instance of an environment, as the person picked it. */
-export const ProjectLocationSchema = EnvironmentPlaceSchema.extend({
-    // The instance's title when the project was opened, so a list shows it without asking the provider.
-    title: z.string().max(256),
-    // The POSIX folders inside that hold its worktrees, as the machine decided them: its own and, once its instance is ready, that of the repository it is a subfolder of.
-    worktreeRoots: z.array(z.string().min(1)).optional()
-});
-export type ProjectLocation = z.infer<typeof ProjectLocationSchema>;
-
 export const ProjectSummarySchema = z
     .object({
         projectId: ProjectIdSchema,
@@ -1718,9 +1708,7 @@ export const ProjectSummarySchema = z
         icon: ProjectIconSchema,
         nameSource: ProjectNameSourceSchema,
         // The machine's Chats project (`project.newChat`). Its folder is the daemon's, so no client shows its path.
-        scratch: z.boolean().optional(),
-        // A project that lives inside an environment, its `folder` the POSIX path there; absent for a folder on the machine.
-        location: ProjectLocationSchema.optional()
+        scratch: z.boolean().optional()
     })
     // A name a newer Ruimte picked reads as the initial, the one mark this side can derive without the folder.
     .overwrite((summary) =>
@@ -1754,8 +1742,6 @@ export type ProjectReferablesResult = z.infer<typeof ProjectReferablesResultSche
 // Opening a folder creates its project file when none exists.
 export const ProjectOpenPayloadSchema = z
     .object({
-        // The folder is a POSIX path inside this instance of an environment, never on the machine.
-        location: EnvironmentPlaceSchema.extend({ title: z.string().max(256).optional() }).optional(),
         projectId: ProjectIdSchema.optional(),
         folder: z.string().min(1).optional(),
         name: z.string().optional(),
@@ -1765,19 +1751,6 @@ export const ProjectOpenPayloadSchema = z
     })
     .refine((payload) => Boolean(payload.projectId || payload.folder), { message: 'A project id or folder is required' });
 export type ProjectOpenPayload = z.infer<typeof ProjectOpenPayloadSchema>;
-
-/*
- * A project at a path inside an instance of an environment, known to the machine without reading inside, so a person can
- * start a stopped instance for it (`environment.control`) and then open it by its id. Answers the project already
- * there when one is.
- */
-export const ProjectRegisterPayloadSchema = z.object({
-    location: EnvironmentPlaceSchema.extend({ title: z.string().max(256).optional() }),
-    // A POSIX path inside the instance.
-    folder: z.string().min(1).max(4096),
-    name: z.string().max(256).optional()
-});
-export type ProjectRegisterPayload = z.infer<typeof ProjectRegisterPayloadSchema>;
 
 export const ProjectOpenResultSchema = z.object({
     summary: ProjectSummarySchema,
@@ -2034,8 +2007,6 @@ export const PROJECT_REQUEST_SCHEMAS = {
     'project.unwatch': { payload: EmptySchema, result: EmptySchema },
     'project.referables': { payload: EmptySchema, result: ProjectReferablesResultSchema },
     'project.open': { payload: ProjectOpenPayloadSchema, result: ProjectOpenResultSchema },
-    // Owner only. Its summary is `available: false` while the instance is not ready.
-    'project.register': { payload: ProjectRegisterPayloadSchema, result: ProjectSummaryResultSchema },
     'project.save': { payload: ProjectSavePayloadSchema, result: ProjectSaveResultSchema },
     'project.save-local': { payload: ProjectSaveLocalPayloadSchema, result: EmptySchema },
     'project.close': { payload: ProjectTargetPayloadSchema, result: ProjectCloseResultSchema },

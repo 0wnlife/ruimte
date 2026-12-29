@@ -1,27 +1,24 @@
 import { basename, isAbsolute } from 'node:path';
 import type { ChatSpawnOptions, SpawnChatProcess } from '@adecore/agents/chat';
+import { machineCwdOf } from '../disk/inside-path.ts';
 import { errorText } from '../error-text.ts';
 import type { AgentsInside } from './agents-inside.ts';
 import {
     bootArgs,
     exportScript,
     hostFile,
-    hostPath,
     INSIDE_TEMP,
     insideArg,
     insideCommand,
-    insidePath,
-    isHeldInside,
     integrationArgs,
     stdinLine,
     type BootRun,
-    type Mount,
     type ShellIntegration,
     type StartVariables
 } from './boot.ts';
 import { insideProcess, type InsideProcess } from './inside-process.ts';
 import type { InsideRunner } from './inside-runner.ts';
-import type { LivesInside, PlaceLookup, Placement } from './placement.ts';
+import type { PlaceLookup, Placement } from './placement.ts';
 
 type ChatProcess = ReturnType<SpawnChatProcess>;
 
@@ -31,11 +28,8 @@ export interface InsideTerminal extends InsideProcess {
     readonly args: string[];
     // What that program runs with: the machine's own variables, never those of the process inside, which could send it elsewhere.
     readonly env: Record<string, string>;
-    // Where its exec client runs on the machine; null for the folder the terminal was asked for, which is one here.
-    readonly hostCwd: string | null;
-    // The folder here a path inside stands for (`hostPath` in boot.ts), null for one no mount shows. No function at all for a
-    // project that lives inside, whose paths there are its own.
-    readonly hostPath: ((path: string) => string | null) | null;
+    // How a path inside goes by here (`PathMap`); null for one this machine cannot spell.
+    hostPath(path: string): string | null;
     // The file here a path inside names, its links followed; null for one that is not there or leads out of the mounts.
     hostFile(path: string): string | null;
     // The terminal never started: its variable file, which holds its hook token, goes.
@@ -72,14 +66,14 @@ export class InsideStarts {
     }
 
     /* The program and folder of a terminal inside, its variables going through a file written first. */
-    async terminal(lookup: InsideLookup, start: TerminalStart): Promise<InsideTerminal> {
+    async terminal({ placement, cwd }: InsideLookup, start: TerminalStart): Promise<InsideTerminal> {
         // A terminal whose exec failed before the boot script ran leaves its variable file; it goes with the pid file.
         const leftovers: string[] = [];
         // Before anything is waited for, so the way back to the machine cannot end while the terminal is placed.
-        const process = this.process(start.sessionId, lookup.placement, leftovers);
+        const process = this.process(start.sessionId, placement, leftovers);
 
         try {
-            return await this.terminalOf(lookup, start, process, leftovers);
+            return await this.terminalOf(placement, cwd, start, process, leftovers);
         } catch (e) {
             void process.ended();
             throw e;
@@ -87,19 +81,20 @@ export class InsideStarts {
     }
 
     private async terminalOf(
-        { placement, cwd, lives }: InsideLookup,
+        placement: Placement,
+        cwd: string,
         { run, agent, variables, lateVariables }: TerminalStart,
         process: InsideProcess,
         leftovers: string[]
     ): Promise<InsideTerminal> {
         const cli = agent === undefined ? null : this.agents.cliOf(agent);
-        const env = this.agents.insideEnv(variables, cli, placement, lives);
+        const env = this.agents.insideEnv(variables, cli, placement);
         const file = await this.writeEnvFile(placement, { ...env, ...(await lateVariables?.()) });
         leftovers.push(file);
         const integration = run.kind === 'shell' && run.integration !== undefined ? await this.integrationIn(placement, run.integration) : null;
         const [shell, ...args] = insideCommand(
             placement.tty,
-            bootArgs({ file }, process.pidFile, cwd, insideRun(run, placement.mounts, lives), integration),
+            bootArgs({ file }, process.pidFile, cwd, insideRun(run, placement), integration),
             placement.joinsArguments
         );
 
@@ -108,10 +103,8 @@ export class InsideStarts {
             shell: shell!,
             args,
             env: { ...this.runner.env, TERM: 'xterm-256color', COLORTERM: 'truecolor' },
-            // It reports its cwd as its mount inside, which the session maps back here through the mounts.
-            hostCwd: lives?.hostCwd ?? null,
-            hostPath: lives === null ? (path) => hostPath(path, placement.mounts) : null,
-            hostFile: (path) => hostFile(path, placement.mounts),
+            hostPath: (path) => placement.paths.fromInside(path),
+            hostFile: (path) => hostFile(path, placement.paths.mounts),
             discard: () => {
                 void process.ended();
             }
@@ -119,10 +112,10 @@ export class InsideStarts {
     }
 
     /* A chat's CLI inside, on the exec prefix without a tty, with its variables on the first line of stdin. */
-    chat({ placement, cwd, lives }: InsideLookup, base: SpawnChatProcess, options: ChatSpawnOptions): ChatProcess {
-        const argv = options.command.map((arg) => insideArg(arg, placement.mounts, lives?.folders));
+    chat({ placement, cwd }: InsideLookup, base: SpawnChatProcess, options: ChatSpawnOptions): ChatProcess {
+        const argv = options.command.map((arg) => insideArg(arg, (path) => placement.paths.toInside(path)));
         // The machine may start a CLI by its path here, which is not where the one inside is: that one goes by its name.
-        if (argv[0] !== undefined && isAbsolute(argv[0]) && !isHeldInside(argv[0], lives?.folders ?? []) && insidePath(argv[0], placement.mounts) === null) {
+        if (argv[0] !== undefined && isAbsolute(argv[0]) && placement.paths.toInside(argv[0]) === null) {
             argv[0] = basename(argv[0]);
         }
 
@@ -135,7 +128,7 @@ export class InsideStarts {
 
         // Started without a shell, so it gets the PATH a login shell inside has, where a CLI a person installed there is.
         const variables = stdinLine({
-            ...this.agents.insideEnv({ base: options.env }, cli, placement, lives),
+            ...this.agents.insideEnv({ base: options.env }, cli, placement),
             ...(placement.path === '' ? {} : { PATH: placement.path })
         });
         const process = this.process('chat', placement);
@@ -145,7 +138,7 @@ export class InsideStarts {
         try {
             child = base({
                 ...options,
-                cwd: lives?.hostCwd ?? options.cwd,
+                cwd: machineCwdOf(options.cwd),
                 command: insideCommand(placement.pipe, bootArgs('stdin', process.pidFile, cwd, { kind: 'argv', argv }), placement.joinsArguments),
                 env: this.runner.env,
                 onExit: (code, signal) => {
@@ -235,6 +228,6 @@ export class InsideStarts {
     }
 }
 
-function insideRun(run: BootRun, mounts: readonly Mount[], lives: LivesInside | null): BootRun {
-    return run.kind === 'argv' ? { kind: 'argv', argv: run.argv.map((arg) => insideArg(arg, mounts, lives?.folders)) } : run;
+function insideRun(run: BootRun, { paths }: Placement): BootRun {
+    return run.kind === 'argv' ? { kind: 'argv', argv: run.argv.map((arg) => insideArg(arg, (path) => paths.toInside(path))) } : run;
 }

@@ -3,11 +3,8 @@ import { mkdir, readdir, rm, stat, symlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { AgentEvent } from '@adecore/agents/host';
 import type { GitActionPayload, ProvenanceCommit, ServerFrame, WorktreeMergePayload } from '@ruimte/contracts';
-import type { FsPlace } from '../disk/fs-place.ts';
-import { hostFs } from '../disk/host-fs.ts';
-import { projectKey } from '../disk/place-key.ts';
 import { Dispatcher } from '../dispatcher.ts';
-import { gitExecutorOn, MACHINE_GIT, onGit, type GitExecutor } from '../git/executor.ts';
+import { fakeInsideProject } from '../fs/inside-lookup-test-helpers.ts';
 import { machineService } from '../git/machine.ts';
 import { gitIn, initRepo, NO_WORKTREE_AGENTS, repoSnapshots, testWorktrees, type RepoSnapshots } from '../git/test-repo.ts';
 import { WorktreeMerge } from '../git/worktree-merge.ts';
@@ -25,8 +22,6 @@ const NO_STOP = new AbortController().signal;
 let snapshots: RepoSnapshots;
 let repo: string;
 let home: string;
-/* The worktrees in whatever place git runs, and the same on the machine. */
-let everywhere: Worktrees;
 let worktrees: Worktrees;
 let merges: WorktreeMerge;
 let provenance: ProvenanceService;
@@ -37,15 +32,6 @@ let cwds: Map<string, string>;
 let heard: SessionEvent[];
 let now: number;
 let ids = 0;
-/* Where the git requests and the provenance of the project run. */
-let git: GitExecutor;
-
-/* The disk of this machine under the name of another place: only the place tells the two apart. */
-function placed(kind: 'environment' | 'mounted'): GitExecutor {
-    const place: FsPlace = { kind, id: projectKey('p1'), life: 1 };
-
-    return gitExecutorOn(Object.assign(Object.create(hostFs), { place }));
-}
 
 beforeAll(async () => {
     snapshots = await repoSnapshots('commit-origins');
@@ -63,17 +49,14 @@ beforeEach(async () => {
     home = join(snapshots.root, 'home');
     now = 1000;
     heard = [];
-    git = MACHINE_GIT;
     titles = new Map([
         ['chat-a', 'Ranking'],
         ['chat-b', 'Cleanup'],
         ['chat-lexer', 'Lexer']
     ]);
     cwds = new Map();
-    everywhere = testWorktrees(home);
-    worktrees = machineService(everywhere);
-    const mergesAnywhere = new WorktreeMerge(everywhere, NO_WORKTREE_AGENTS);
-    merges = machineService(mergesAnywhere);
+    worktrees = machineService(testWorktrees(home));
+    merges = machineService(new WorktreeMerge(worktrees, NO_WORKTREE_AGENTS));
 
     const chat = (chatId: string): ProvenanceChat => ({
         provider: 'claude',
@@ -85,7 +68,6 @@ beforeEach(async () => {
     });
 
     provenance = new ProvenanceService({
-        gitOf: () => git,
         home,
         locate: () => ({ projectId: 'p1', folder: repo }),
         folderOf: () => repo,
@@ -97,7 +79,7 @@ beforeEach(async () => {
     origins = new CommitOrigins({
         home,
         now: () => now,
-        checkoutOf: (folder) => everywhere.checkoutOf(folder).catch(() => null),
+        checkoutOf: (folder) => worktrees.checkoutOf(folder).catch(() => null),
         chat,
         writersOf: (root, files) => provenance.writersOf(root, files),
         about: async (chatId) => {
@@ -105,15 +87,13 @@ beforeEach(async () => {
 
             return title === undefined ? null : { title, provider: 'claude', ...(chatId === 'chat-lexer' ? { openedBy: 'Ranking' } : {}) };
         },
-        projectOf: () => 'p1',
+        locate: () => ({ projectId: 'p1', folder: repo }),
         holders: () => ['client']
     });
     origins.subscribe('client', (event) => heard.push(event));
     merges.provideNotes(origins);
     dispatcher = new Dispatcher();
-    gitArea(gitDepsWith({ worktrees: everywhere, merges: mergesAnywhere, origins, placeOf: async () => ({ kind: 'ready', fs: git.fs }) })).handlers?.(
-        dispatcher
-    );
+    gitArea(gitDepsWith({ worktrees, merges, origins })).handlers?.(dispatcher);
 });
 
 function send(chatId: string, item: Record<string, unknown>): void {
@@ -186,7 +166,7 @@ async function ask(type: string, payload: unknown): Promise<void> {
 }
 
 async function chatsOf(hash: string): Promise<ProvenanceCommit['chats']> {
-    return (await onGit(git, () => origins.read(repo, [hash])))[0]?.chats ?? [];
+    return (await origins.read(repo, [hash]))[0]?.chats ?? [];
 }
 
 async function merge(path: string, extra: Partial<WorktreeMergePayload> = {}): Promise<void> {
@@ -257,9 +237,7 @@ describe('the merge of a worktree', () => {
 
         const owner = { chatId: 'chat-lexer', title: 'Lexer', provider: 'claude', openedBy: 'Ranking', certain: true } as const;
 
-        const main = await head();
-
-        expect(await onGit(MACHINE_GIT, () => origins.read(repo, [main, own]))).toEqual([
+        expect(await origins.read(repo, [await head(), own])).toEqual([
             { hash: await head(), mergedFrom: 'lexer', chats: [owner] },
             { hash: own, mergedFrom: 'lexer', chats: [owner] }
         ]);
@@ -316,6 +294,33 @@ describe('a turn in which HEAD moved', () => {
         await settle('chat-a', before);
 
         expect(await chatsOf(await head())).toMatchObject([{ chatId: 'chat-a', turnId: 'turn-chat-a', turn: 3, certain: true }]);
+    });
+
+    test('made one for certain inside an environment, where its agent names the files by their path there', async () => {
+        const before = await head();
+        const inside = fakeInsideProject('p1', repo, {});
+
+        try {
+            await writeFile(join(repo, 'score.ts'), 'ONE\ntwo\n');
+            send('chat-a', {
+                id: 'inside',
+                createdAt: 1,
+                turnId: 'turn-chat-a',
+                kind: 'tool',
+                toolUseId: 'inside',
+                name: 'Write',
+                input: { file_path: '/workspaces/app/score.ts', content: 'ONE\ntwo\n' },
+                output: null,
+                state: 'done',
+                parentToolUseId: null
+            });
+            await commitFiles(repo, 'Rank', 'score.ts');
+            await settle('chat-a', before);
+
+            expect(await chatsOf(await head())).toMatchObject([{ chatId: 'chat-a', certain: true }]);
+        } finally {
+            inside.stop();
+        }
     });
 
     test('made one for certain in a checkout behind a symlink, also when the file it deleted took its folder along', async () => {
@@ -439,58 +444,4 @@ test('the register of a repository that is gone is cleared a month after its las
     await rm(repo, { recursive: true, force: true });
     expect((await sweepCommitChats(home, mtimeMs + 20 * DAY, NO_STOP)).files).toBe(0);
     expect((await sweepCommitChats(home, mtimeMs + 40 * DAY, NO_STOP)).files).toBe(1);
-});
-
-describe('a repository inside an environment', () => {
-    test('has a register of its own, which the same path on the machine never reads, and the other way around', async () => {
-        git = placed('environment');
-        await write('chat-a', 'score.ts', 'ONE\ntwo\n');
-        const inside = await panelCommit({ stageAll: true });
-
-        expect(await chatsOf(inside)).toMatchObject([{ chatId: 'chat-a', certain: true }]);
-        git = MACHINE_GIT;
-        expect(await chatsOf(inside)).toEqual([]);
-
-        await write('chat-b', 'other.ts', 'THREE\n');
-        const here = await panelCommit({ stageAll: true });
-
-        expect(await chatsOf(here)).toMatchObject([{ chatId: 'chat-b' }]);
-        git = placed('environment');
-        expect(await chatsOf(here)).toEqual([]);
-    });
-
-    test('keeps the chat of a merged worktree', async () => {
-        git = placed('environment');
-        const { worktree } = await onGit(git, () => everywhere.add(repo, 'lexer', { madeBy: 'verb', nodeId: 'chat-lexer' }));
-        const path = worktree.path;
-        await writeFile(join(path, 'lexer.ts'), 'lexer\n');
-        const merged = await commitFiles(path, 'Add the lexer', 'lexer.ts');
-
-        await ask('git.worktree-merge', { repo, path, actionId: 'merge', strategy: 'merge' });
-
-        expect(await chatsOf(merged)).toMatchObject([{ chatId: 'chat-lexer', certain: true }]);
-    });
-
-    test('is not taken for gone when the machine has no folder at its path', async () => {
-        git = placed('environment');
-        await write('chat-a', 'score.ts', 'ONE\ntwo\n');
-        await panelCommit({ stageAll: true });
-        await rm(repo, { recursive: true, force: true });
-
-        expect((await sweepCommitChats(home, Number.MAX_SAFE_INTEGER, NO_STOP)).files).toBe(0);
-    });
-});
-
-test('a project bound to an environment keeps the register it had, since its folder is still on this machine', async () => {
-    await write('chat-a', 'score.ts', 'ONE\ntwo\n');
-    const before = await panelCommit({ stageAll: true });
-
-    git = placed('mounted');
-    await write('chat-b', 'other.ts', 'THREE\n');
-    const after = await panelCommit({ stageAll: true });
-
-    expect(await chatsOf(before)).toMatchObject([{ chatId: 'chat-a' }]);
-    expect(await chatsOf(after)).toMatchObject([{ chatId: 'chat-b' }]);
-    git = MACHINE_GIT;
-    expect(await chatsOf(after)).toMatchObject([{ chatId: 'chat-b' }]);
 });

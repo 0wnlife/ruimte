@@ -2,13 +2,12 @@ import { mkdir, readdir, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { KeyedSerializer } from '@adecore/utils/async';
 import { isNotFound } from '@adecore/utils/errors';
-import { fileExists, writeAtomic } from '@adecore/utils/fs';
+import { writeAtomic } from '@adecore/utils/fs';
 import { ProvenanceCommitChatSchema } from '@ruimte/contracts';
 import { z } from 'zod';
 import { FileCache } from '../disk/file-cache.ts';
-import { storedKey, storedPlace } from '../disk/fs-place.ts';
+import { isGone } from '../fs/inside-lookup.ts';
 import { folderKey } from '../git/checkpoints.ts';
-import { currentGit } from '../git/executor.ts';
 import { readRecords } from '../git/record-file.ts';
 import type { Reclaimed } from '../maintenance/maintenance.ts';
 import { sweepFolder } from '../maintenance/sweep-folder.ts';
@@ -42,8 +41,7 @@ function directoryOf(home: string): string {
 
 /*
  * Which chat a commit came from, one JSON file per repository under `$RUIMTE_HOME/commit-chats`, named after its main
- * checkout so every worktree reads the same one, and after the environment it lies in when git runs for one there. It holds
- * hashes, chats and turns, never a line of code.
+ * checkout so every worktree reads the same one. It holds hashes, chats and turns, never a line of code.
  */
 export class CommitRegister {
     private readonly dir: string;
@@ -66,9 +64,7 @@ export class CommitRegister {
     }
 
     async update(main: string, change: (commits: CommitOrigins) => void): Promise<void> {
-        const place = storedPlace(currentGit().fs.place);
-
-        await this.writes.run(this.fileOf(main), async () => {
+        await this.writes.run(main, async () => {
             const commits = await this.read(main);
             const before = JSON.stringify([...commits]);
 
@@ -81,12 +77,12 @@ export class CommitRegister {
             const kept = [...commits].sort(([, left], [, right]) => right.at - left.at).slice(0, MAX_COMMITS);
 
             await mkdir(this.dir, { recursive: true, mode: 0o700 });
-            await writeAtomic(this.fileOf(main), JSON.stringify({ version: 1, main, ...(place === null ? {} : { place }), commits: Object.fromEntries(kept) }));
+            await writeAtomic(this.fileOf(main), JSON.stringify({ version: 1, main, commits: Object.fromEntries(kept) }));
         });
     }
 
     private fileOf(main: string): string {
-        return join(this.dir, `${folderKey(storedKey(currentGit().fs.place, main))}.json`);
+        return join(this.dir, `${folderKey(main)}.json`);
     }
 }
 
@@ -107,14 +103,11 @@ export function withTurn(known: CommitOrigin | undefined, chat: ChatOrigin, at: 
     return { ...known, chats: [...others, chat] };
 }
 
-const MainSchema = z.object({ main: z.string().min(1), place: z.string().optional() });
+const MainSchema = z.object({ main: z.string().min(1) });
 
-/* The main checkout a file is about; null when it cannot be told, or lies inside an environment, where this machine cannot see whether it is gone. */
 async function mainOf(path: string): Promise<string | null> {
     try {
-        const { main, place } = MainSchema.parse(JSON.parse(await readFile(path, 'utf8')));
-
-        return place === undefined ? main : null;
+        return MainSchema.parse(JSON.parse(await readFile(path, 'utf8'))).main;
     } catch (e) {
         if (isNotFound(e) || e instanceof SyntaxError || e instanceof z.ZodError) {
             return null;
@@ -124,7 +117,7 @@ async function mainOf(path: string): Promise<string | null> {
     }
 }
 
-/* Clears the files of repositories of this machine whose folder is gone. */
+/* Clears the files of repositories whose folder is gone. */
 export async function sweepCommitChats(home: string, now: number, signal: AbortSignal): Promise<Reclaimed> {
     const dir = directoryOf(home);
     const gone = new Set<string>();
@@ -132,7 +125,7 @@ export async function sweepCommitChats(home: string, now: number, signal: AbortS
     for (const name of await readdir(dir).catch(() => [])) {
         const main = await mainOf(join(dir, name));
 
-        if (main !== null && !(await fileExists(main))) {
+        if (main !== null && (await isGone(main))) {
             gone.add(name);
         }
     }

@@ -27,8 +27,7 @@ let copies: IgnoredCopies;
 function open(): IgnoredCopies {
     return new IgnoredCopies({
         path: join(home, 'worktree-files.json'),
-        folderOf: (projectId) => ({ app, several, inside: app, other: app })[projectId] ?? null,
-        placeOf: (projectId) => (projectId === 'inside' || projectId === 'other' ? projectKey(projectId) : null),
+        folderOf: (projectId) => ({ app, several })[projectId] ?? null,
         repos: (folder) => worktrees.repos(folder),
         checkoutOf: (folder) => worktrees.checkoutOf(folder),
         machineHome: new MachineHome(home)
@@ -111,44 +110,18 @@ test('every new worktree gets the chosen files with their permissions, also one 
     expect(await fileExists(join(unnamed.worktree.path, '.env'))).toBe(true);
 });
 
-test('a choice counts only in the place its project lives in, also when another one has a folder at the same path', async () => {
-    // The disk of this machine, called an environment: only the place tells the two apart.
-    const inside = gitExecutorOn(Object.assign(Object.create(hostFs), { place: { kind: 'environment', id: projectKey('inside'), life: 1 } }));
-    const hasFile = async (branch: string, origin?: { madeBy: 'client'; projectId: string }): Promise<boolean> => {
-        const { worktree } = await onGit(inside, () => worktrees.add(app, branch, origin));
-
-        return await fileExists(join(worktree.path, '.env'));
-    };
-
-    copies.save('app', { files: ['.env'], peers: false });
-    copies.save('other', { files: ['.env'], peers: false });
-    expect(await hasFile('unnamed-inside')).toBe(false);
-    expect(await hasFile('other-inside', { madeBy: 'client', projectId: 'other' })).toBe(false);
-
-    copies.save('inside', { files: ['.env'], peers: false });
-    expect(await hasFile('chosen-inside')).toBe(true);
-    expect(await hasFile('named-inside', { madeBy: 'client', projectId: 'inside' })).toBe(true);
-
-    copies.save('app', { files: [], peers: false });
-    expect(await fileExists(join((await worktrees.add(app, 'here')).worktree.path, '.env'))).toBe(false);
-});
-
 test('a project bound to an environment gets the files of its folder on this machine, and its worktrees are told as the ones of the machine', async () => {
     const mounted = gitExecutorOn(Object.assign(Object.create(hostFs), { place: { kind: 'mounted', id: projectKey('app'), life: 1 } }));
     const told: unknown[] = [];
 
-    worktrees.provideProjects(() => ['inside']);
     worktrees.subscribe('c1', (event) => told.push(event.payload));
     copies.save('app', { files: ['.env'], peers: false });
-    // It lives inside at the same path, so its choice is about other files.
-    copies.save('inside', { files: ['config/dev.local.json'], peers: false });
 
     for (const origin of [PERSON, undefined]) {
         const { worktree, uncopied } = await onGit(mounted, () => worktrees.add(app, `bound-${origin === undefined ? 'unnamed' : 'named'}`, origin));
 
         expect(uncopied ?? []).toEqual([]);
         expect(await readFile(join(worktree.path, '.env'), 'utf8')).toBe('KEY=1\n');
-        expect(await fileExists(join(worktree.path, 'config', 'dev.local.json'))).toBe(false);
     }
 
     expect(told).toEqual([{ repo: app }, { repo: app }]);

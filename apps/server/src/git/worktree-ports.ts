@@ -1,6 +1,5 @@
 import { CodedError } from '@adecore/agents';
 import { Serializer } from '@adecore/utils/async';
-import { fileExists } from '@adecore/utils/fs';
 import {
     DEFAULT_WORKTREE_PORTS,
     WorktreePortSettingsSchema,
@@ -29,7 +28,8 @@ export interface WorktreePortsOptions {
     launchPorts(projectId: string): Promise<{ port: number; name: string }[]>;
     /* Whether anything on this machine answers on the port. */
     answers(port: number): Promise<boolean>;
-    exists?(path: string): Promise<boolean>;
+    /* Whether a worktree may still be there, also one that exists only inside an environment. */
+    exists(path: string): Promise<boolean>;
 }
 
 /* What a launch that runs in a worktree gets: the port, under the name of the variable it reads. */
@@ -169,10 +169,8 @@ export class WorktreePorts {
 
     /* A worktree a person removed with git itself tells nobody, so its port comes free at the next choice. */
     private async forgetGone(): Promise<void> {
-        const exists = this.options.exists ?? fileExists;
-
         for (const path of Object.keys(this.file.worktrees)) {
-            if (!(await exists(path))) {
+            if (!(await this.options.exists(path))) {
                 this.forget(path);
             }
         }

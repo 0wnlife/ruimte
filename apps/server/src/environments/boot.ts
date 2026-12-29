@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import { realpathSync } from 'node:fs';
 import { isAbsolute, join, posix, relative, sep, win32 } from 'node:path';
 import { isWithin } from '@adecore/utils/path';
-import { isInside, isSegment } from '../disk/paths.ts';
+import { isSegment } from '../disk/paths.ts';
 
 /* A host folder an environment shows inside, and where. */
 export interface Mount {
@@ -269,6 +269,9 @@ export interface CliHome {
     loginEnv: readonly string[];
 }
 
+/* The path inside of one that goes by here (`PathMap`); null for one the environment does not have. */
+type ToInside = (path: string) => string | null;
+
 /*
  * What signs a CLI inside in the way Ruimte's accounts sign it in on the machine: each CLI's config folder, in its
  * variable, as its path inside (the default account's folder too, which the machine leaves to the CLI), and the sign-in
@@ -279,13 +282,13 @@ export function signInEnv(
     env: Readonly<Record<string, string | undefined>>,
     homes: readonly CliHome[],
     started: CliHome | null,
-    mounts: readonly Mount[]
+    toInside: ToInside
 ): Record<string, string> {
     const signIn: Record<string, string> = {};
 
     for (const home of homes) {
         const folder = env[home.env] ?? home.folder;
-        const inside = folder === null || folder === undefined || !isAbsolute(folder) ? null : insidePath(folder, mounts);
+        const inside = folder === null || folder === undefined || !isAbsolute(folder) ? null : toInside(folder);
 
         if (inside !== null) {
             signIn[home.env] = inside;
@@ -399,28 +402,16 @@ export function hostFile(path: string, mounts: readonly Mount[]): string | null 
     }
 }
 
-/*
- * Whether a value is a POSIX path under one of `folders`, those inside of a project that lives in an environment (its
- * path and its worktree roots): such a path is already where it points, while the same text on the machine is another
- * folder, so it goes inside as it is. Checked before any mount, on every machine.
- */
-export function isHeldInside(value: string, folders: readonly string[]): boolean {
-    return value.startsWith('/') && folders.some((folder) => isInside(posix, folder, value));
-}
-
-/*
- * An argument with a host path in it, alone or after `=`, as the environment sees it; anything else as it was. A path
- * under `folders` (those of a project that lives there) is already inside and stays as it is.
- */
-export function insideArg(arg: string, mounts: readonly Mount[], folders: readonly string[] = []): string {
+/* An argument with a host path in it, alone or after `=`, as the environment sees it; anything else as it was. */
+export function insideArg(arg: string, toInside: ToInside): string {
     const equals = arg.indexOf('=');
     const [head, path] = equals > 0 && isAbsolute(arg.slice(equals + 1)) ? [arg.slice(0, equals + 1), arg.slice(equals + 1)] : ['', arg];
 
-    if (!isAbsolute(path) || isHeldInside(path, folders)) {
+    if (!isAbsolute(path)) {
         return arg;
     }
 
-    const mapped = insidePath(path, mounts);
+    const mapped = toInside(path);
 
     return mapped === null ? arg : `${head}${mapped}`;
 }
@@ -457,15 +448,13 @@ export interface StartVariables {
  * What of a start's variables goes inside. Of `base`: what was added or changed on top of the machine's own, and what a
  * terminal needs. A value there that is a host path goes as its path inside, or not at all when no mount shows it: a CLI's
  * config folder under `$RUIMTE_HOME` would otherwise point at a folder that is not there, where the CLI inside has its own.
- * A value under `folders`, those of a project that lives in the environment, is a path there already and goes as it is.
  * What a person chose wins over all of that and changes in nothing, since `/api` may be no path and a path may be one
  * inside. It cannot take the place of what Ruimte itself hands over. A name `sh` cannot set refuses the start.
  */
 export function insideVariables(
     { base, approved = {} }: StartVariables,
     machine: Readonly<Record<string, string | undefined>>,
-    mounts: readonly Mount[],
-    folders: readonly string[] = []
+    toInside: ToInside
 ): Record<string, string> {
     const inside: Record<string, string> = {};
 
@@ -474,7 +463,7 @@ export function insideVariables(
             continue;
         }
 
-        const mapped = isAbsolute(value) && !isHeldInside(value, folders) ? insidePath(value, mounts) : value;
+        const mapped = isAbsolute(value) ? toInside(value) : value;
 
         if (mapped !== null) {
             inside[name] = mapped;

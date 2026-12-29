@@ -110,21 +110,8 @@ for (const name of places) {
         });
 
         test('adds a worktree beside the repository and lists it', async () => {
-            const told: unknown[] = [];
-            const stop = worktrees.subscribe('c1', (event) => told.push(event.payload));
-            worktrees.provideProjects((environment) => (environment === projectKey('guest') ? ['atlas', 'web'] : []));
             const { worktree: made } = await inside(() => worktrees.add(repo, 'feature'));
-            stop();
             worktree = made.path;
-            // Every project of the environment by its name, so none takes it for a repository of the machine.
-            expect(told).toEqual(
-                name === 'host'
-                    ? [{ repo }]
-                    : [
-                          { repo, projectId: 'atlas' },
-                          { repo, projectId: 'web' }
-                      ]
-            );
 
             // The machine's own file system keeps the machine's worktree folder; inside, they go beside the repository.
             expect(worktree).toBe(name === 'host' ? join(worktrees.root, folderKey(repo), 'feature') : join(folder, 'worktree', 'app', 'feature'));

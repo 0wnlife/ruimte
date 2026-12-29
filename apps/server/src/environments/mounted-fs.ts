@@ -1,10 +1,7 @@
-import { createHash } from 'node:crypto';
-import { join, posix, relative, sep, win32 } from 'node:path';
-import { isWithin } from '@adecore/utils/path';
+import { join, posix } from 'node:path';
 import { ProjectFsError } from '../disk/fs-error.ts';
 import type { FsPlace } from '../disk/fs-place.ts';
 import { isSegment, type PathFlavor } from '../disk/paths.ts';
-import type { PlaceKey } from '../disk/place-key.ts';
 import {
     collectRun,
     type FsBurst,
@@ -21,48 +18,37 @@ import {
     type WatchListener,
     type WriteOptions
 } from '../disk/project-fs.ts';
-import { hostPath, insidePath, type Mount } from './boot.ts';
-
-/* The machine's own flavor, since every path this port takes and gives is the machine's. */
-const NATIVE: PathFlavor = sep === '\\' ? win32 : posix;
+import { NATIVE, type PathMap } from './path-map.ts';
 
 export interface MountedFsOptions {
-    /* The place of the project whose folder is shown inside. */
-    id: PlaceKey;
     /* Moves with every guest, as `FsPlace` says. */
     life: number;
-    /* The folders of the machine shown inside, each by the paths they go by here. */
-    mounts: readonly Mount[];
+    paths: PathMap;
     /* The name of the environment, for the reason a folder it does not show is refused with. */
     title: string;
 }
 
 /*
  * The files of a folder of the machine that an environment shows inside, reached from in there. Every path it takes and
- * gives is the machine's own and is mapped here through the mounts, so whoever works with a project's paths (git, its
- * worktrees, the clients) keeps one spelling while every program runs inside.
- *
- * A path inside that no mount shows, such as a temporary folder there, goes by a path below a folder no machine has
- * (`UNSHOWN`), which leads back to it here and to nothing anywhere else.
+ * gives is the machine's own and is mapped here (`PathMap`), so whoever works with a project's paths (git, its worktrees,
+ * the clients) keeps one spelling while every program runs inside.
  */
 export class MountedFs implements ProjectFs {
     readonly place: FsPlace;
     readonly path: PathFlavor = NATIVE;
     private readonly inside: ProjectFs;
-    private readonly mounts: readonly Mount[];
+    private readonly paths: PathMap;
     private readonly title: string;
-    private readonly unshown: string;
 
-    constructor(inside: ProjectFs, { id, life, mounts, title }: MountedFsOptions) {
-        this.place = { kind: 'mounted', id, life };
+    constructor(inside: ProjectFs, { life, paths, title }: MountedFsOptions) {
+        this.place = { kind: 'mounted', id: paths.project, life };
         this.inside = inside;
-        this.mounts = mounts;
+        this.paths = paths;
         this.title = title;
-        this.unshown = NATIVE.resolve(NATIVE.sep, '.ruimte-inside', createHash('sha1').update(id).digest('hex').slice(0, 12));
     }
 
     toProgram(path: string): string {
-        const mapped = isWithin(this.unshown, path) ? posix.join('/', ...relative(this.unshown, path).split(sep)) : insidePath(path, this.mounts);
+        const mapped = this.paths.toInside(path);
 
         if (mapped === null) {
             throw new ProjectFsError('outside-root', `${path} is not shared with ${this.title}`);
@@ -76,19 +62,13 @@ export class MountedFs implements ProjectFs {
             return path;
         }
 
-        const shown = hostPath(path, this.mounts);
+        const named = this.paths.fromInside(path);
 
-        if (shown !== null) {
-            return shown;
-        }
-
-        const names = posix.normalize(path).split('/').filter(Boolean);
-
-        if (!names.every((name) => isSegment(NATIVE, name))) {
+        if (named === null) {
             throw new ProjectFsError('failed', `${path} inside ${this.title} has a name this machine cannot spell`);
         }
 
-        return join(this.unshown, ...names);
+        return named;
     }
 
     async stat(path: string): Promise<FsStat> {

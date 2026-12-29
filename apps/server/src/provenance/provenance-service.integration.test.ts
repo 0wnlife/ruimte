@@ -7,8 +7,8 @@ import type { AgentEvent } from '@adecore/agents/host';
 import type { ChatToolItem, ChatTurnItem, ProvenanceRun } from '@ruimte/contracts';
 import { MachineHome } from '../disk/machine-home.ts';
 import { provideInsideFolders } from '../disk/machine-start.ts';
+import { fakeInsideProject } from '../fs/inside-lookup-test-helpers.ts';
 import { Checkpoints } from '../git/checkpoints.ts';
-import { MACHINE_GIT } from '../git/executor.ts';
 import { machineService } from '../git/machine.ts';
 import { gitIn, repoTemplate, type RepoTemplate } from '../git/test-repo.ts';
 import type { SessionEvent } from '../wire.ts';
@@ -83,7 +83,6 @@ async function setup(options: { project?: boolean; git?: boolean; open?: (repo: 
         promptOf: (turnId) => prompts.get(turnId) ?? null
     };
     const service = new ProvenanceService({
-        gitOf: () => MACHINE_GIT,
         home,
         locate: () => (options.project === false ? null : { projectId: 'p1', folder: repo }),
         folderOf: (projectId) => (projectId === 'p1' ? repo : null),
@@ -169,6 +168,25 @@ describe('the recorder', () => {
             expect(spans((await t.service.read('p1', join(t.repo, 'score.ts'))).runs)).toEqual([[2, 2]]);
         } finally {
             stop();
+        }
+    });
+
+    test('finds the file of an agent inside an environment, which names it by its path there', async () => {
+        const t = await setup();
+        const inside = fakeInsideProject('p1', t.repo, {});
+
+        try {
+            await t.startTurn('turn-1');
+            await t.write('score.ts', SCORE.replace('    return c.hits;', '    return c.hits * 2;'));
+            t.tool('turn-1', 'Edit', {
+                file_path: '/workspaces/app/score.ts',
+                old_string: '    return c.hits;',
+                new_string: '    return c.hits * 2;'
+            });
+            await t.service.idle();
+            expect((await t.service.read('p1', join(t.repo, 'score.ts'))).runs).toMatchObject([{ start: 2, end: 2, via: 'tool' }]);
+        } finally {
+            inside.stop();
         }
     });
 

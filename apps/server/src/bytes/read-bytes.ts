@@ -14,11 +14,6 @@ class BytesError extends CodedError<BytesErrorCode> {}
 export interface ByteSources {
     attachment(chatId: string, attachmentId: string): Promise<ChatAttachment | null>;
     projectIcon(projectId: string, theme: 'light' | 'dark'): Promise<{ path: string; mime: string } | null>;
-    /*
-     * The judged bytes of the icon of a project that lives inside an environment, read there as the icon route reads them;
-     * null for a project on the machine, whose icon is `projectIcon`'s file, or one inside that shows no image.
-     */
-    projectIconInside?(projectId: string, theme: 'light' | 'dark'): Promise<{ mime: string; bytes: Uint8Array } | null>;
     file(path: string): Promise<{ mime: string } | null>;
     /* One entry of an archive whole, with what its own bytes claim to be. */
     archiveEntry(path: string, entry: string): Promise<{ bytes: Uint8Array; mime: string; version: string; language?: string }>;
@@ -77,12 +72,6 @@ export async function readBytes(sources: ByteSources, payload: BytesReadPayload,
     if (resource.kind === 'designPage') {
         return readDesignPagePiece(sources, clientId, resource.pageId, payload);
     }
-    if (resource.kind === 'projectIcon') {
-        const inside = (await sources.projectIconInside?.(resource.projectId, resource.theme)) ?? null;
-        if (inside !== null) {
-            return readImagePiece(inside, payload);
-        }
-    }
     if (resource.kind === 'viewIcon') {
         const served = await sources.viewIcon(resource.projectId, resource.viewId, resource.theme, resource.version);
         if (served === null) {
@@ -116,7 +105,7 @@ export async function readBytes(sources: ByteSources, payload: BytesReadPayload,
     };
 }
 
-/* A file that is not on the machine's disk: one of a project inside an environment, read through its file guest. */
+/* A file that is not on the machine's disk: one that exists only inside an environment, read through its file guest. */
 export interface GuestFile {
     mime: string;
     size: number;
@@ -124,15 +113,17 @@ export interface GuestFile {
     read(offset: number, length: number): Promise<Uint8Array>;
 }
 
-/* A piece of such a file; null is a file it does not serve. */
-export async function readInsidePiece(served: GuestFile | null, payload: BytesReadPayload): Promise<BytesPieceRead> {
+/* A piece of such a file; null is a file this machine does not serve. */
+export async function readGuestPiece(served: GuestFile | null, payload: BytesReadPayload): Promise<BytesPieceRead> {
     if (served === null) {
         throw new BytesError('not-found', 'Not a file this machine serves');
     }
     if (payload.offset > served.size) {
         throw new BytesError('bad-offset', `Offset ${payload.offset} is past the end of a file of ${served.size} bytes`);
     }
+
     const length = Math.min(payload.length, served.size - payload.offset);
+
     return {
         mime: served.mime,
         size: served.size,
@@ -140,11 +131,6 @@ export async function readInsidePiece(served: GuestFile | null, payload: BytesRe
         offset: payload.offset,
         bytes: length > 0 ? await served.read(payload.offset, length) : new Uint8Array()
     };
-}
-
-/* A piece of an image read whole; its hash is its version, so a client notices an icon that changed between pieces. */
-function readImagePiece(image: { mime: string; bytes: Uint8Array }, payload: BytesReadPayload): BytesPieceRead {
-    return pieceOf(image.bytes, image.mime, Bun.hash(image.bytes).toString(16), payload);
 }
 
 /* A piece of a held design page; its id is its version, since a page is never built again under the same id. */
@@ -175,10 +161,7 @@ function pieceOf(bytes: Uint8Array, mime: string, version: string, payload: Byte
 
 /* A piece of an archive entry, cut from the entry the source unpacked whole; the source keeps it for the pieces after. */
 async function readEntryPiece(sources: ByteSources, path: string, entry: string, payload: BytesReadPayload): Promise<BytesPieceRead> {
-    return entryPiece(await sources.archiveEntry(path, entry), payload);
-}
+    const read = await sources.archiveEntry(path, entry);
 
-/* A piece of an entry unpacked whole, wherever its archive was read. */
-export function entryPiece(read: { bytes: Uint8Array; mime: string; version: string; language?: string }, payload: BytesReadPayload): BytesPieceRead {
     return { ...pieceOf(read.bytes, read.mime, read.version, payload), ...(read.language === undefined ? {} : { language: read.language }) };
 }

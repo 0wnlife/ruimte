@@ -8,12 +8,14 @@ declare const placeKey: unique symbol;
  */
 export type PlaceKey = string & { readonly [placeKey]: true };
 
+const PROJECT = 'project:';
+
 /* The place of a project that runs in the environment it is bound to. */
 export function projectKey(projectId: string): PlaceKey {
-    return `project:${projectId}` as PlaceKey;
+    return `${PROJECT}${projectId}` as PlaceKey;
 }
 
-/* The place of an instance of an environment, which every project that lives in it shares. */
-export function instanceKey(environment: string, instance: string): PlaceKey {
-    return `inside:${environment}/${instance}` as PlaceKey;
+/* The project a place is of; null for a place of another kind. */
+export function projectOfKey(key: PlaceKey): string | null {
+    return key.startsWith(PROJECT) ? key.slice(PROJECT.length) : null;
 }

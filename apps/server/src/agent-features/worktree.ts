@@ -1,4 +1,5 @@
 import { worktreeActions } from '../actions/worktree-actions.ts';
+import { folderService } from '../git/folder-place.ts';
 import { worktreeHost, type WorktreeHost } from '../git/worktree-host.ts';
 import { worktreeToolkit } from '../tools/worktree-tools.ts';
 import { defineAgentFeature } from './feature.ts';
@@ -14,5 +15,7 @@ export const worktreeFeature = defineAgentFeature({
     name: 'worktree',
     toolkit: worktreeToolkit,
     actions: worktreeActions,
-    host: ({ git }) => ({ worktrees: worktreeHost(git.placed.worktrees, git.placed.merges, git.mergeProposals, git.placed.sets, git.tests) })
+    host: ({ git }) => ({
+        worktrees: folderService(worktreeHost(git.worktrees, git.merges, git.mergeProposals, git.sets, git.tests), ['list', 'diff', 'setOf'])
+    })
 });

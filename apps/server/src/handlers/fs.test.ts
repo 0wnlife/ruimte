@@ -6,15 +6,12 @@ import { FakeWatch } from '@adecore/agents/testing';
 import { BYTES_READ_MAX_BYTES, FS_WRITE_PIECE_BYTES, type FsListResult, type ServerFrame } from '@ruimte/contracts';
 import { MachineHome } from '../disk/machine-home.ts';
 import { Dispatcher } from '../dispatcher.ts';
-import { InsideCopies } from '../fs/inside-copies.ts';
-import { NO_INSIDE } from '../fs/inside-place.ts';
-import { InsideWatcher } from '../fs/inside-watch.ts';
 import { readServedFile } from '../fs/read.ts';
 import { FolderWatcher } from '../fs/watch.ts';
 import { realTimers } from '../timers.ts';
 import { bytesArea } from './bytes.ts';
 import { fsArea } from './fs.ts';
-import { askOnce, byteSourcesWith, NO_LANGUAGE_SERVERS } from './test-helpers.ts';
+import { askOnce, byteSourcesWith, NO_LANGUAGE_SERVERS, noInsideFiles, NOTHING_INSIDE } from './test-helpers.ts';
 
 const GIF = new TextEncoder().encode('GIF89a and then some');
 
@@ -47,15 +44,13 @@ beforeEach(async () => {
     const machineHome = new MachineHome(home);
     fsArea({
         watcher: folders,
+        inside: noInsideFiles(),
         boundaryOf: async () => ({ folders: [root], worktreesOf: async () => [], worktreesRoot: join(home, 'worktrees') }),
         machineHome,
         language: NO_LANGUAGE_SERVERS,
-        timers: realTimers,
-        inside: NO_INSIDE,
-        insideWatcher: new InsideWatcher(),
-        copies: new InsideCopies()
+        timers: realTimers
     }).handlers?.(dispatcher);
-    bytesArea({ sources: byteSourcesWith({ file: readServedFile }), machineHome, inside: NO_INSIDE }).handlers?.(dispatcher);
+    bytesArea({ sources: byteSourcesWith({ file: readServedFile }), machineHome, inside: NOTHING_INSIDE }).handlers?.(dispatcher);
 });
 
 afterEach(async () => {
@@ -329,13 +324,11 @@ describe('files that go past the language servers', () => {
         dispatcher = new Dispatcher();
         fsArea({
             watcher: new FolderWatcher('linux', new FakeWatch(), 0),
+            inside: noInsideFiles(),
             boundaryOf: async () => ({ folders: [root], worktreesOf: async () => [], worktreesRoot: join(home, 'worktrees') }),
             machineHome: new MachineHome(home),
             language: language as never,
-            timers: realTimers,
-            inside: NO_INSIDE,
-            insideWatcher: new InsideWatcher(),
-            copies: new InsideCopies()
+            timers: realTimers
         }).handlers?.(dispatcher);
         return { calls, edits };
     }
@@ -672,13 +665,11 @@ describe('bytes within a project', () => {
         const own = new Dispatcher();
         const area = fsArea({
             watcher: folders,
+            inside: noInsideFiles(),
             boundaryOf: async () => ({ folders: [root], worktreesOf: async () => [], worktreesRoot: join(home, 'worktrees') }),
             machineHome: new MachineHome(home),
             language: NO_LANGUAGE_SERVERS,
-            timers: realTimers,
-            inside: NO_INSIDE,
-            insideWatcher: new InsideWatcher(),
-            copies: new InsideCopies()
+            timers: realTimers
         });
 
         area.handlers?.(own);

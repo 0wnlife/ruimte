@@ -10,7 +10,6 @@ function setup(bound: string | null) {
     const environments = {
         onChange: () => () => undefined,
         bindingOf: () => bound,
-        locationOf: () => null,
         serves: () => true,
         offers: () => true,
         isControlling: () => false,
@@ -26,7 +25,7 @@ function setup(bound: string | null) {
     } as unknown as Environments;
     const dispatcher = new Dispatcher();
 
-    environmentArea({ environments, folderOf: () => '/work/a', holdersOf: () => [] }).handlers?.(dispatcher);
+    environmentArea({ environments, folderOf: () => '/work/a', holdersOf: () => [], listWorktrees: async () => [] }).handlers?.(dispatcher);
 
     return { dispatcher, reached };
 }
@@ -48,6 +47,46 @@ test('rebuilds, removes and installs only in the environment the person was aske
     expect(await askOnce(dispatcher, CLIENT, 'environment.manage', { ...now, action: 'remove' })).toMatchObject({ ok: true, result: { state: 'stopping' } });
     expect(await askOnce(dispatcher, CLIENT, 'environment.install', { ...now, kind: 'claude' })).toMatchObject({ ok: true });
     expect(reached).toEqual(['remove', 'install claude']);
+});
+
+/* The area over an environment that knew one worktree inside and hears of a second when git lists them. */
+function listing(ready: boolean, list: () => Promise<void> = async () => undefined) {
+    let known = ['/old'];
+    const asked: string[] = [];
+    const status = { projectId: 'p1', environment: 'docker/box', state: ready ? 'running' : 'stopped', ready };
+    const environments = {
+        onChange: () => () => undefined,
+        withLosses: () => ({ ...status, worktreesInside: known }),
+        status: async () => ({ ...status, worktreesInside: known })
+    } as unknown as Environments;
+    const dispatcher = new Dispatcher();
+    const listWorktrees = async (folder: string): Promise<void> => {
+        asked.push(folder);
+        await list();
+        known = ['/old', '/new'];
+    };
+
+    environmentArea({ environments, folderOf: () => '/work/a', holdersOf: () => [], listWorktrees }).handlers?.(dispatcher);
+
+    return { asked, ask: (payload: object) => askOnce(dispatcher, CLIENT, 'environment.status', { projectId: 'p1', ...payload }) };
+}
+
+test('has git list the worktrees inside again only for whoever is about to lose them', async () => {
+    const { asked, ask } = listing(true);
+
+    expect(await ask({})).toMatchObject({ result: { worktreesInside: ['/old'] } });
+    expect(asked).toEqual([]);
+    expect(await ask({ worktrees: true })).toMatchObject({ result: { worktreesInside: ['/old', '/new'] } });
+    expect(asked).toEqual(['/work/a']);
+});
+
+test('answers with the worktrees it knew when git cannot list them', async () => {
+    const stopped = listing(false);
+    const broken = listing(true, () => Promise.reject(new Error('git is gone')));
+
+    expect(await stopped.ask({ worktrees: true })).toMatchObject({ ok: true, result: { worktreesInside: ['/old'] } });
+    expect(stopped.asked).toEqual([]);
+    expect(await broken.ask({ worktrees: true })).toMatchObject({ ok: true, result: { worktreesInside: ['/old'] } });
 });
 
 test('refuses each for a project that runs on the machine by now', async () => {

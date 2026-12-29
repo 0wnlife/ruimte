@@ -82,7 +82,6 @@ import {
     type AreaLater
 } from './area-deps.ts';
 import { devicesLifecycle } from './devices.ts';
-import { gitPlaceOf } from './inside-places.ts';
 import { maintenanceLifecycle } from './maintenance.ts';
 import { networkLifecycle } from './network.ts';
 import { powerLifecycle } from './power.ts';
@@ -141,13 +140,14 @@ export function daemonAreas(input: AreaInput, later: AreaLater): Area[] {
         environmentArea({
             environments: input.environments.environments,
             folderOf: (projectId) => store.index.folderOf(projectId),
-            holdersOf: (projectId) => store.holdersOf(projectId)
+            holdersOf: (projectId) => store.holdersOf(projectId),
+            listWorktrees: (folder) => input.git.checkouts.paths(folder)
         }),
         draftArea({ drafts: work.drafts, deviceOf: deviceNames(input) }),
         skillArea({ skills: () => agents.skills.list() }),
         activityArea({ activity: work.activity }),
         gitArea(gitDeps(input)),
-        hostArea({ changes: input.git.shownChanges, machineHome: machine.machineHome, folderOf: (projectId) => store.machineFolderOf(projectId) }),
+        hostArea({ changes: input.git.shownChanges, machineHome: machine.machineHome, folderOf: (projectId) => store.index.folderOf(projectId) }),
         mergeProposalsArea({ proposals: input.git.mergeProposals }),
         agentWorkLifecycle(work, stores.outbox),
         agentsLifecycle(agents),
@@ -173,12 +173,7 @@ export function daemonAreas(input: AreaInput, later: AreaLater): Area[] {
         devicesLifecycle(devices),
         deviceArea({ devices: devices.devices, control: devices.deviceControl, watch: devices.deviceWatch, streamingAllowed, home: runtime.config.home }),
         projectArea(projectDeps(input)),
-        projectFoldersArea({
-            folders: input.git.addedFolders,
-            folderOf: (projectId) => store.index.folderOf(projectId),
-            isInside: (projectId) => input.environments.environments.locationOf(projectId) !== null,
-            changed: () => forgetRepos()
-        }),
+        projectFoldersArea({ folders: input.git.addedFolders, folderOf: (projectId) => store.index.folderOf(projectId), changed: () => forgetRepos() }),
         drawingArea({ store: projects.drawings }),
         diagramArea({ store: projects.diagrams }),
         launchesArea({ store: launches.store, runner: launches.runner, approvals: launches.approvals, beforeStart: launches.beforeStart }),
@@ -193,12 +188,7 @@ export function daemonAreas(input: AreaInput, later: AreaLater): Area[] {
         }),
         languageArea({ host: language.host }),
         editorAssistArea({ model: language.editorAssist }),
-        provenanceArea({
-            provenance: language.provenance,
-            origins: language.origins,
-            machineHome: machine.machineHome,
-            placeOf: gitPlaceOf(input.environments.environments)
-        }),
+        provenanceArea({ provenance: language.provenance, origins: language.origins, machineHome: machine.machineHome }),
         fsArea(fsDeps(input)),
         archiveArea(archiveDeps(input)),
         bytesArea(bytesDeps(input)),

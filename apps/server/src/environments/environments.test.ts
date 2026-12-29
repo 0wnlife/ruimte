@@ -1,10 +1,11 @@
 import { afterEach, beforeEach, describe, expect, jest, test } from 'bun:test';
 import { mkdir, mkdtemp, realpath, rm, stat, symlink } from 'node:fs/promises';
 import { Socket } from 'node:net';
-import { tmpdir } from 'node:os';
+import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { BackendLaunch, ChatSpawnOptions, SpawnChatProcess } from '@adecore/agents/chat';
 import { ANSWER_TIMEOUT_MS, MAX_ENVIRONMENT_DETAIL } from '@ruimte/contracts';
+import { insideOnlyFrom } from '../disk/inside-path.ts';
 import { provideInsideFolders, startRefusal } from '../disk/machine-start.ts';
 import { projectKey } from '../disk/place-key.ts';
 import { Dispatcher } from '../dispatcher.ts';
@@ -12,28 +13,24 @@ import { environmentArea } from '../handlers/environment.ts';
 import { askOnce, OWNER } from '../handlers/test-helpers.ts';
 import { EnvironmentBindings } from './bindings.ts';
 import { shareInside, WRITE_HOOKS_SCRIPT } from './boot.ts';
+import type { StartFileGuest } from './bound-files.ts';
 import { Environments, type TerminalPlace } from './environments.ts';
 import { INSTALL_TIMEOUT_MS } from './installs.ts';
-import type { StartFileGuest } from './instance-files.ts';
 import type { PlaceLookup } from './placement.ts';
 import type { EnvironmentAgents, EnvironmentProvider, EnvironmentState, EnvironmentStatus } from './provider.ts';
 import { CHAT_ID_VARIABLE } from './start-owner.ts';
-import { fakeSpawn, INSTALL_LINE, insideAnswers, PREFIX, provider, scriptOf, type Answer, type Spawned } from './test-helpers.ts';
-import type { LocatedProject } from './units.ts';
+import { fakeSpawn, insideAnswers, INSTALL_LINE, PREFIX, provider, scriptOf, type Answer, type Spawned } from './test-helpers.ts';
 
 type ChatProcess = ReturnType<SpawnChatProcess>;
 
 // Just within the deadline of getting ready, which leaves a terminal's create less than one program inside may take.
 const READY_AFTER_MS = ANSWER_TIMEOUT_MS - 6_000;
 
-// Some project that lives inside, so a start whose project cannot be told may be one of its.
-const ELSEWHERE_INSIDE: LocatedProject = { projectId: 'in9', location: { environment: 'docker/container', instance: 'other' }, folder: '/workspaces/other' };
-
 let folder: string;
 let folders: Map<string, string>;
 // Which projects hold a node; the chat of `chatLaunch` is p1's.
 let holders: Map<string, string[]>;
-let located: LocatedProject[];
+let projectsInside: boolean;
 let logged: string[];
 let environments: Environments;
 // Never opens, so only what a test asks of the files inside meets one.
@@ -54,7 +51,7 @@ function setUp(reply: (argv: string[]) => Answer, path?: string): void {
         connect: () => new Socket(),
         folderOf: (projectId) => folders.get(projectId) ?? null,
         projectsHolding: (nodeId) => holders.get(nodeId) ?? [],
-        located: () => located,
+        hasProjectsInside: () => projectsInside,
         startFs: (started) => startFs(started),
         machineEnv: { PATH: '/usr/bin', HOME: '/home/me' },
         log: (message) => logged.push(message)
@@ -128,7 +125,7 @@ beforeEach(async () => {
     folder = await mkdtemp(join(tmpdir(), 'ruimte-environments-'));
     folders = new Map([['p1', folder]]);
     holders = new Map([['chat-1', ['p1']]]);
-    located = [];
+    projectsInside = false;
     logged = [];
     state.value = 'running';
     setUp(insideAnswers());
@@ -487,14 +484,14 @@ describe('a bound project', () => {
                     ])
             })
         );
-        expect([environments.mayWriteHere(), environments.insideFolders()]).toEqual([false, []]);
+        expect([environments.hasBound(), environments.insideFolders()]).toEqual([false, []]);
 
         await environments.bind('p1', 'docker/container');
         await environments.control('p1', 'stop');
         expect(new Set(environments.insideFolders())).toEqual(new Set([project, beside]));
 
         await environments.bind('p1', null);
-        expect([environments.mayWriteHere(), environments.insideFolders()]).toEqual([false, []]);
+        expect([environments.hasBound(), environments.insideFolders()]).toEqual([false, []]);
     });
 
     test('a folder counts as soon as the provider names it, also when the environment never gets ready', async () => {
@@ -803,15 +800,59 @@ describe('who a start belongs to', () => {
         const stray = environments.chats.ofProcess(chatLaunch(folder, 'stray'));
 
         expect(startChat(stray).pid).toBeGreaterThan(0);
-        located = [ELSEWHERE_INSIDE];
+        projectsInside = true;
         expect(() => startChat(stray)).toThrow('cannot tell which project');
-        located = [];
+        projectsInside = false;
         await environments.bind('p1', 'docker/container');
         expect(() => startChat(stray)).toThrow('cannot tell which project');
     });
 
     test('goes no further than here: the CLI never sees the id of its chat', () => {
         expect(environments.chats.ofProcess(chatLaunch(folder)).env).toEqual({});
+    });
+});
+
+describe('a folder that exists only inside', () => {
+    const FIX = insideOnlyFrom(projectKey('p1'), ['workspaces', 'app.worktrees', 'fix']);
+
+    test('has its terminals there, which tell of it by the path it goes by here', async () => {
+        await environments.bind('p1', 'docker/container');
+        const place = await placeTerminal('node-1', { cwd: FIX });
+
+        if (place.kind !== 'inside') {
+            throw new Error('not inside');
+        }
+
+        expect(place.terminal.args.at(-1)).toBe('/workspaces/app.worktrees/fix');
+        expect(place.terminal.hostPath('/workspaces/app.worktrees/fix/src')).toBe(join(FIX, 'src'));
+        expect(place.terminal.hostPath('/workspaces/app/src')).toBe(join(folder, 'src'));
+    });
+
+    test('has its chats there, whose exec client starts in a folder the machine does have', async () => {
+        await environments.bind('p1', 'docker/container');
+
+        startChat(environments.chats.ofProcess(chatLaunch(FIX)), { command: ['claude', '--add-dir', join(FIX, 'docs')] });
+
+        const { options } = fake.spawned.at(-1)!;
+        expect(options.cwd).toBe(homedir());
+        expect(options.command.slice(-4)).toEqual(['/workspaces/app.worktrees/fix', 'claude', '--add-dir', '/workspaces/app.worktrees/fix/docs']);
+    });
+
+    test('is told to an agent by its path inside', async () => {
+        await environments.bind('p1', 'docker/container');
+        const launch = environments.chats.ofProtocol(chatLaunch(FIX));
+
+        expect(launch.cwd).toBe('/workspaces/app.worktrees/fix');
+        startChat(launch);
+        expect(fake.spawned.at(-1)!.options.command.at(-2)).toBe('/workspaces/app.worktrees/fix');
+    });
+
+    test('starts nothing for another project, nor on the machine', async () => {
+        folders.set('p2', folder);
+        await environments.bind('p2', 'docker/container');
+
+        expect(placeOf(FIX, 'p2')).toMatchObject({ kind: 'blocked' });
+        expect(placeOf(FIX, 'p1')).toMatchObject({ kind: 'blocked' });
     });
 });
 
@@ -866,7 +907,7 @@ describe('a chat that runs in the daemon', () => {
         const { check } = environments.chats.inDaemon(chatLaunch(folder, 'stray'));
 
         expect(check).not.toThrow();
-        located = [ELSEWHERE_INSIDE];
+        projectsInside = true;
         expect(check).toThrow('cannot run here');
     });
 });
@@ -1146,7 +1187,7 @@ describe('the agent CLIs inside', () => {
             const announced: EnvironmentStatus[] = [];
             const dispatcher = new Dispatcher();
 
-            environmentArea({ environments, folderOf: () => folder, holdersOf: () => [] }).handlers?.(dispatcher);
+            environmentArea({ environments, folderOf: () => folder, holdersOf: () => [], listWorktrees: async () => [] }).handlers?.(dispatcher);
             environments.onChange((status) => announced.push(status));
             const reply = await askOnce(dispatcher, { id: 'a', access: OWNER }, 'environment.manage', {
                 projectId: 'p1',
@@ -1157,6 +1198,57 @@ describe('the agent CLIs inside', () => {
             expect(announced[0]).toMatchObject({ busy: true, accountsCopied: true });
             expect(reply).toMatchObject({ ok: true, result: announced[0] });
             await environments.status('p1');
+        });
+    });
+
+    describe('with worktrees that exist only inside', () => {
+        const key = projectKey('p1');
+        const fix = insideOnlyFrom(key, ['workspaces', 'app.worktrees', 'fix']);
+        const side = insideOnlyFrom(key, ['workspaces', 'app.worktrees', 'side']);
+
+        /* The daemon after a restart. */
+        const start = (failing = false): void => {
+            environments.dispose();
+            setUp(insideAnswers(), join(folder, 'environments.json'));
+            withProviders(
+                provider(state, {
+                    id: 'docker/container',
+                    actions: ['rebuild', 'remove'],
+                    control: () => (failing ? Promise.reject(new Error('no space left')) : Promise.resolve())
+                }),
+                provider(state, { id: 'docker/other' })
+            );
+        };
+
+        test('names them in every state, also after a restart, and not of another environment', async () => {
+            start();
+            await environments.bind('p1', 'docker/container');
+            await environments.work.listedWorktrees(key, folder, [fix, join(folder, 'nested')]);
+            await environments.work.listedWorktrees(key, join(folder, 'api'), [side]);
+            expect((await environments.status('p1')).worktreesInside).toEqual([fix, side]);
+
+            // One that a person removed is not named any more, and the other repository keeps its own.
+            await environments.work.listedWorktrees(key, folder, []);
+
+            state.value = 'stopped';
+            start();
+            expect(await environments.status('p1')).toMatchObject({ state: 'stopped', worktreesInside: [side] });
+
+            expect((await environments.bind('p1', 'docker/other')).worktreesInside).toBeUndefined();
+            expect((await environments.bind('p1', 'docker/container')).worktreesInside).toEqual([side]);
+        });
+
+        test('forgets them once a rebuild took them, and not when it failed', async () => {
+            start(true);
+            await environments.bind('p1', 'docker/container');
+            await environments.work.listedWorktrees(key, folder, [fix]);
+            await environments.control('p1', 'rebuild').catch(() => null);
+            expect((await environments.status('p1')).worktreesInside).toEqual([fix]);
+
+            start();
+            await environments.status('p1');
+            await environments.control('p1', 'rebuild');
+            expect((await environments.status('p1')).worktreesInside).toBeUndefined();
         });
     });
 

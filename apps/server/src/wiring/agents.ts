@@ -19,17 +19,13 @@ import { withForkOrigin } from '../context/fork-origin.ts';
 import { MESSAGE_WORDS, renderNotice } from '../context/notices.ts';
 import { openedChildSource } from '../context/opened-child.ts';
 import { hasDatabaseConnections } from '../database/connection-store.ts';
-import { storedPlace } from '../disk/fs-place.ts';
 import type { MachineHome } from '../disk/machine-home.ts';
 import type { EndpointIdentity } from '../endpoint-id.ts';
 import type { Environments } from '../environments/environments.ts';
-import type { PlacedStart } from '../environments/place-resolver.ts';
 import { withoutChatId } from '../environments/start-owner.ts';
 import type { Checkpoints } from '../git/checkpoints.ts';
-import { fileChange } from '../git/diff.ts';
-import { currentGit, gitExecutorOn, gitInside, onGit } from '../git/executor.ts';
-import { readLog } from '../git/log.ts';
-import { worktreePlaceOf } from '../git/worktree-place.ts';
+import { folderService } from '../git/folder-place.ts';
+import { machineService, fileChange, readLog, worktreePlaceOf } from '../git/machine.ts';
 import { NodeLifecycle } from '../node-lifecycle.ts';
 import { OutboxStore } from '../outbox/outbox.ts';
 import { agentChatOpening } from '../outbox/start-agent.ts';
@@ -42,12 +38,12 @@ import { standsOffCanvas } from '../projects/project-index.ts';
 import { ProjectProposals } from '../projects/project-proposals.ts';
 import { referenced } from '../projects/references.ts';
 import { scratchFolderOf } from '../projects/scratch-folder.ts';
-import { placeOfLocation, UntrustedFolders, type NodeHome } from '../projects/untrusted.ts';
+import { UntrustedFolders } from '../projects/untrusted.ts';
 import { defaultClaudeMemoryFolder } from '../providers/claude-memory.ts';
 import { personShell } from '../pty/pty.ts';
 import { routineReport } from '../routines/routine-report.ts';
 import { CHAT_TOKEN_VARIABLE } from '../ruimte-mcp.ts';
-import { approvalPlace, CommandApprovals } from '../sessions/command-approvals.ts';
+import { CommandApprovals } from '../sessions/command-approvals.ts';
 import { SessionManager } from '../sessions/manager.ts';
 import { ModeApprovals, personModeOf } from '../sessions/mode-approvals.ts';
 import { prepareShellIntegration, type ShellEnvironment } from '../sessions/shell-integration.ts';
@@ -66,7 +62,6 @@ import { OutboxLink } from './outbox.ts';
 import type { ProvidersBundle } from './providers.ts';
 import type { DaemonRuntime } from './runtime.ts';
 import type { DaemonSeams } from './seams.ts';
-import { turnCheckpoints } from './turn-checkpoints.ts';
 
 const CHAT_UNLOAD_AFTER_MS = 10 * 60_000;
 // Longer than the unload: a chat on screen is one a person may type in again any moment.
@@ -177,8 +172,6 @@ export interface AgentsBundle {
     skills: RuimteSkills;
     /* Refuses a directory an agent node may not start in, at every start. */
     startCwd(nodeId: string, cwd: string): Promise<void>;
-    /* What a node's command and mode approvals are kept under (`approvalPlace`); null for a node no project this machine knows holds. */
-    approvalPlaceOf(nodeId: string): string | null;
     /* A bearer token speaks for a terminal session or a chat, for reading context and for agent commands alike. */
     targetForToken(token: string): string | null;
     /* What a terminal's agent hears the moment it can: taken here, so whichever channel gets there first is the only one that delivers it. */
@@ -201,15 +194,8 @@ export async function wireAgents({
     const { snapshots, prompts, lineage, notices, outbox, tasks, commandApprovals, modeApprovals } = stores;
     const index = () => later.projects().store.index;
     const folderOf = (nodeId: string): string | null => index().locate(nodeId)?.folder ?? null;
-    const projectOf = (nodeId: string): string | null => index().locate(nodeId)?.projectId ?? null;
-    /* What a node's command and mode approvals are kept under: its project's folder here, or its instance and path inside. */
-    const approvalPlaceOf = (nodeId: string): string | null => {
-        const place = index().locate(nodeId);
-
-        return place === null ? null : approvalPlace(place.folder, environments.locationOf(place.projectId));
-    };
     const projectAccount = projectAccountChooser({
-        projectOf,
+        projectOf: (id) => index().locate(id)?.projectId ?? null,
         accountsOf: (projectId) => index().accountsOf(projectId),
         providerAccounts: providers.accounts,
         limits: () => later.usage().limits.snapshot(),
@@ -221,53 +207,25 @@ export async function wireAgents({
         startedBy: (nodeId) => lineage.startedBy(nodeId),
         madeByAgent: (nodeId) => lineage.madeBy(nodeId) !== null,
         folderOf,
-        approvalPlaceOf,
-        worktreePaths: (folder) => later.git().checkouts.paths(folder),
-        insideOf: (nodeId) => {
-            const projectId = projectOf(nodeId);
-            const folder = projectId === null || environments.locationOf(projectId) === null ? null : folderOf(nodeId);
-
-            return projectId === null || folder === null
-                ? null
-                : { folder, fs: () => environments.files.fsFor(projectId), worktreeRootOf: environments.files.worktreeRootOf };
-        }
+        worktreePaths: (folder) => later.git().checkouts.paths(folder)
     });
-    const homeOf = (nodeId: string): NodeHome | null => {
-        const owner = environments.ownerOf(nodeId);
-
-        return owner.kind === 'project' ? { place: placeOfLocation(environments.locationOf(owner.projectId)) } : null;
-    };
     const untrusted = new UntrustedFolders({
         lineage,
         folders: () => later.projects().store.peers.worktreeFolders(),
-        cwdOf: (nodeId) => chats.get(nodeId)?.info.cwd ?? sessions.get(nodeId)?.cwd ?? null,
-        homeOf
+        cwdOf: (nodeId) => chats.get(nodeId)?.info.cwd ?? sessions.get(nodeId)?.cwd ?? null
     });
-    /* A cwd inside may lead through a link to a folder another machine sent, which only that environment's files can tell. */
-    const followInside = async (lookup: { kind: string }, { owner, cwd }: PlacedStart): Promise<void> => {
-        if (lookup.kind === 'inside' && owner.kind === 'project') {
-            await untrusted.follow(cwd, environments.files.fsFor(owner.projectId));
-        }
-    };
     // Loose chats have nothing in common to remember, and work of another machine stays out of the person's own memory.
     const memoryFolder = (nodeId: string): string | undefined => {
         const folder = identity.shareClaudeMemory ? folderOf(nodeId) : null;
-        const projectId = projectOf(nodeId);
-
-        // A path inside an environment is another folder on the machine, so the CLI there keeps the memory it picks itself.
-        if (projectId !== null && environments.locationOf(projectId) !== null) {
-            return undefined;
-        }
 
         return folder === null || folder === scratchFolderOf(config.home) || untrusted.node(nodeId) ? undefined : defaultClaudeMemoryFolder(folder, seams.env);
     };
-    const oneShot = new OneShotPlace(config.home, (folder, place) => untrusted.inFolder(folder, place));
+    const oneShot = new OneShotPlace(config.home, (folder) => untrusted.inFolder(folder));
     const textModels = new ShortTextModels({
         choice: () => identity.textModel,
         registry: providers.providers,
         accounts: providers.accounts,
-        // Where git runs for the call that asks: a checkout inside an environment gets the daemon's empty folder, never its path here.
-        cwdFor: (folder) => oneShot.cwdFor(folder, storedPlace(currentGit().fs.place))
+        cwdFor: (folder) => oneShot.cwdFor(folder)
     });
     const proposals = new ProjectProposals(cardPorts(() => ({ chats, outboxLink })));
     stores.lifecycle.on('closed', (chatId) => proposals.forget(chatId));
@@ -291,15 +249,7 @@ export async function wireAgents({
         agents: new AgentStore(config.home),
         hookUrl: runtime.hookUrl,
         contextUrl: runtime.contextUrl,
-        environments: {
-            ownerOf: (nodeId, named) => environments.ownerOf(nodeId, named),
-            placeTerminal: async (start) => {
-                const placed = await environments.placeTerminal(start);
-                await followInside(placed, start);
-
-                return placed;
-            }
-        },
+        environments,
         contextFor: (sessionId) => context.list(sessionId),
         // Only a chat starts with a brief, which a routine run gives; a terminal hears the prompt alone.
         firstPrompt: async (sessionId) => (await prompts.take(sessionId))?.prompt ?? null,
@@ -312,8 +262,8 @@ export async function wireAgents({
         commands: bounds.commands,
         modeCeiling: bounds.modeCeiling,
         personMode: (sessionId) => {
-            const place = approvalPlaceOf(sessionId);
-            return personModeOf(place === null ? null : modeApprovals.modeOf(place, sessionId), chats.composerPreferences.terminalMode());
+            const folder = folderOf(sessionId);
+            return personModeOf(folder === null ? null : modeApprovals.modeOf(folder, sessionId), chats.composerPreferences.terminalMode());
         },
         checkCwd: bounds.checkCwd,
         claudeTitles,
@@ -372,7 +322,7 @@ export async function wireAgents({
         observers: seams.observers
     });
     const attachments = new AttachmentStore(config.home);
-    const checkpoints = seams.git.checkpoints(config.home, machineHome);
+    const checkpoints = folderService(seams.git.checkpoints(config.home, machineHome), ['take', 'diff', 'settle', 'head', 'exists', 'restore']);
     const plans = new PlanStore(config.home, { now: () => clock.now() });
     const bookmarks = new BookmarkStore(config.home);
     const visuals = new VisualStore(config.home, attachments);
@@ -401,18 +351,14 @@ export async function wireAgents({
                           hidden: later.projects().store.hiddenAgents.get(id) !== undefined
                       };
             },
-            fsOf: (projectId) => later.projects().store.fsOf(projectId),
-            workFsOf: (projectId) => later.projects().store.workFsOf(projectId),
-            worktreePaths: (folder) => later.git().placed.checkouts.paths(folder),
-            worktreeAt: (folder, cwd) => worktreePlaceOf(later.git().placed.checkouts, folder, cwd),
-            gitStatus: (cwd) => later.git().placed.statuses.status(cwd),
+            worktreePaths: (folder) => later.git().checkouts.paths(folder),
+            worktreeAt: (folder, cwd) => worktreePlaceOf(later.git().checkouts, folder, cwd),
+            gitStatus: (cwd) => later.git().statuses.status(cwd),
             gitLog: readLog,
             // A checkout may hold the home, so the file is judged where it really lies before git reads it.
             gitDiff: async (root, path, options) => {
-                if (!gitInside()) {
-                    await machineHome.refuse(root);
-                    await machineHome.refuseHolding(resolve(root, path));
-                }
+                await machineHome.refuse(root);
+                await machineHome.refuseHolding(resolve(root, path));
 
                 return await fileChange(root, path, options);
             },
@@ -426,7 +372,7 @@ export async function wireAgents({
         // A chat on screen keeps its thread and lets go of an idle CLI, or a canvas of chats holds a process each for as long as it is open.
         releaseProcessAfterMs: CHAT_PROCESS_IDLE_MS,
         attachments,
-        checkpoints: turnCheckpoints(checkpoints, { chats: () => chats.list(), environments }),
+        checkpoints,
         contextUrl: runtime.contextUrl,
         spawn: seams.chatSpawn,
         env: seams.env,
@@ -453,12 +399,7 @@ export async function wireAgents({
             const env = base.env === undefined ? {} : { env: withoutChatId(base.env) };
             const input = { ...base, ...env, prompt: withSkillTitlesRead(base.prompt, RUIMTE_SKILLS), answer: withSkillTitlesRead(base.answer, RUIMTE_SKILLS) };
 
-            return await textModels.title(input, async () =>
-                seams.nameChat(providers.providers, provider, {
-                    ...input,
-                    cwd: await oneShot.cwdFor(input.cwd, chatId === null ? null : (homeOf(chatId)?.place ?? null))
-                })
-            );
+            return await textModels.title(input, async () => seams.nameChat(providers.providers, provider, { ...input, cwd: await oneShot.cwdFor(input.cwd) }));
         },
         onInterruptedRun: outboxLink.onInterruptedRun,
         lostWork: (chatId, lost) => outboxLink.oweLostWork(chatId, lost, tasks.openFor(chatId) !== undefined),
@@ -478,13 +419,10 @@ export async function wireAgents({
                     return [];
                 }
 
-                const inside = environments.locationOf(place.projectId) !== null;
-                // A set is kept by where it lies, so an agent inside never gets one of the machine's at the same path.
-                const set = onGit(gitExecutorOn(later.projects().store.fsOf(place.projectId)), () => git.placed.worktrees.sets.holdingKnown(cwd));
+                const set = machineService(git.worktrees.sets).holdingKnown(cwd);
 
                 return grantedFolders(
-                    // The folders a person added are the machine's, which an agent inside cannot reach.
-                    inside ? [] : git.addedFolders.of(place.projectId),
+                    git.addedFolders.of(place.projectId),
                     place.folder,
                     cwd,
                     set === null ? null : { path: set.path, members: set.record.members }
@@ -499,13 +437,12 @@ export async function wireAgents({
             // A chat in a bound project waits here for its environment, which its synchronous start cannot.
             checkCwd: async (chatId, cwd) => {
                 await bounds.checkCwd(chatId, cwd);
-                const start = { owner: environments.ownerOf(chatId), cwd };
-                await followInside(await environments.place(start), start);
+                await environments.place({ owner: environments.ownerOf(chatId), cwd });
             },
             projectFolder: folderOf,
             holdsProject: async (chatId, clientId) => {
                 const place = index().locate(chatId);
-                return place !== null && later.projects().store.holdsProject(clientId, place.projectId);
+                return place !== null && later.projects().store.holdsFolder(clientId, place.folder);
             },
             contextSources: (chatId) => context.list(chatId),
             reference: (chatId, id) =>
@@ -568,7 +505,6 @@ export async function wireAgents({
         proposals,
         skills,
         startCwd: bounds.checkCwd,
-        approvalPlaceOf,
         targetForToken,
         messagesFor
     };

@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, setSystemTime, test } from 'bun:test';
-import type { GitCommit, ProjectSummary, ProjectView, ProvenanceCommit, ProvenanceCommitChat } from '@ruimte/contracts';
+import type { GitCommit, ProjectView, ProvenanceCommit, ProvenanceCommitChat } from '@ruimte/contracts';
 import { act } from 'react';
 import { useDocument } from '@/state/document';
 import { useGit } from '@/state/git';
@@ -8,7 +8,7 @@ import { useUi } from '@/state/ui';
 import { clickOn, mount, until, type Mounted } from '../../testing/dom';
 import { buttonWithText, everything, menuItem } from '../../testing/dom-helpers';
 import { FakeMachine } from '../../testing/fake-machine';
-import { FAKE_PROJECT, openFakeWorkspace, type FakeWorkspace } from '../../testing/fake-workspace';
+import { openFakeWorkspace, type FakeWorkspace } from '../../testing/fake-workspace';
 import { gitStatus } from '../../testing/project-fixtures';
 
 const FOLDER = '/work/atlas';
@@ -45,12 +45,8 @@ function rowOf(subject: string): HTMLElement {
 }
 
 async function openLog(...commits: ProvenanceCommit[]): Promise<void> {
-    await openLogOf({}, ...commits);
-}
-
-async function openLogOf(summary: Partial<ProjectSummary>, ...commits: ProvenanceCommit[]): Promise<void> {
     known = commits;
-    workspace = await openFakeWorkspace(machine, { views: VIEWS }, { activeViewId: CHECKOUT, views: {} }, summary);
+    workspace = await openFakeWorkspace(machine, { views: VIEWS }, { activeViewId: CHECKOUT, views: {} });
     page = mount();
     await page.renderApp();
     await act(async () => useUi.getState().setPanel({ open: true, kind: 'git' }));
@@ -91,16 +87,6 @@ describe('the chat a commit came from', () => {
 
         expect(marks()).toEqual(['From Import customers']);
         expect(machine.requests('provenance.commits').at(-1)).toEqual({ cwd: FOLDER, hashes: [ROUNDING, README] });
-    });
-
-    test('is asked by the project for one inside an environment, whose path may be another repository on the machine', async () => {
-        await openLogOf(
-            { location: { environment: 'docker/container', instance: 'atlas-dev', title: 'atlas-dev' } },
-            { hash: ROUNDING, chats: [from(IMPORT, 'Import customers')] }
-        );
-        await until(() => marks().length > 0);
-
-        expect(machine.requests('provenance.commits').every((asked) => asked.projectId === FAKE_PROJECT.projectId)).toBe(true);
     });
 
     test('appears once the machine noted it, when the log already shows the commit', async () => {

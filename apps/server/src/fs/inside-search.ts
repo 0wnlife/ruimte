@@ -1,7 +1,7 @@
-import { posix } from 'node:path';
 import { FS_GREP_MAX_RESULTS, FS_SEARCH_MAX_RESULTS, type FsGrepMatch, type FsGrepResult, type FsSearchResult } from '@ruimte/contracts';
 import { ProjectFsError } from '../disk/fs-error.ts';
 import { cacheKey, type FsPlace } from '../disk/fs-place.ts';
+import { toPosix } from '../disk/posix-path.ts';
 import { readAll, type FsName, type ProjectFs } from '../disk/project-fs.ts';
 import { gitExecutorOn, onGit } from '../git/executor.ts';
 import { repositoryRoot } from '../git/run.ts';
@@ -14,7 +14,7 @@ import { rankFiles } from './search.ts';
 import { classifyEntry } from './visibility.ts';
 
 /*
- * `fs.search` and `fs.grep` for a project that lives inside an environment. Git lists the files and ripgrep finds
+ * `fs.search` and `fs.grep` in a folder that exists only inside an environment. Git lists the files and ripgrep finds
  * the ones that hold a hit, both run inside through the file guest; without them a walk through the port stands in.
  * Every line that goes out is of a file the guest handed over and matched on a thread of the machine (`grep-thread.ts`),
  * never on the daemon's own: that a file holds a hit says nothing of how long its other lines take a person's pattern.
@@ -78,9 +78,9 @@ async function walkListing(fs: ProjectFs, cwd: string): Promise<Listing> {
                     continue;
                 }
                 if (kind === 'directory') {
-                    below.push(posix.join(folder, name));
+                    below.push(fs.path.join(folder, name));
                 } else if (kind === 'file') {
-                    files.push(posix.relative(cwd, posix.join(folder, name)));
+                    files.push(toPosix(fs.path.relative(cwd, fs.path.join(folder, name))));
                     if (files.length >= WALK_MAX_FILES) {
                         return { files, truncated: true };
                     }
@@ -227,7 +227,7 @@ export async function grepInside(place: InsidePlace, cwd: string, query: string,
 
     try {
         for (const path of candidates) {
-            const content = await readText(place.fs, posix.join(root, path));
+            const content = await readText(place.fs, place.fs.path.join(root, path));
 
             if (content === null && !thread.stopped) {
                 continue;

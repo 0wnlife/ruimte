@@ -9,6 +9,7 @@ import {
 } from '@ruimte/contracts';
 import { Unicode11Addon } from '@xterm/addon-unicode11';
 import { Terminal } from '@xterm/headless';
+import { machineCwdOf } from '../disk/inside-path.ts';
 import type { InsideTerminal } from '../environments/inside-starts.ts';
 import { shellName, type PtyAdapter, type PtyProcess } from '../pty/pty.ts';
 import { fitScreen } from './fit-screen.ts';
@@ -54,7 +55,7 @@ function dimmed(text: string): string {
 }
 
 /* What a session needs of a terminal inside an environment. */
-export type SessionInside = Pick<InsideTerminal, 'signal' | 'stop' | 'ended' | 'hostCwd' | 'hostPath' | 'hostFile'>;
+export type SessionInside = Pick<InsideTerminal, 'signal' | 'stop' | 'ended' | 'hostPath' | 'hostFile'>;
 
 interface SessionOptions {
     id: string;
@@ -186,10 +187,9 @@ export class Session {
         this.terminal.unicode.activeVersion = '11';
         keepTerminalRows(this.terminal);
         this.serializer = new ScreenSerializer(this.terminal);
-        const hostPathOf = options.inside?.hostPath ?? null;
-        this.cwdRewriter = hostPathOf === null ? null : cwdRewriter(hostPathOf);
-        // A cwd reported from inside an environment is a POSIX path there, whatever the machine is, unless it is mapped back here.
-        this.outputCwd = trackTerminalCwd(this.terminal, options.inside && this.cwdRewriter === null ? null : process.platform);
+        const inside = this.inside;
+        this.cwdRewriter = inside === null ? null : cwdRewriter((path) => inside.hostPath(path));
+        this.outputCwd = trackTerminalCwd(this.terminal, process.platform);
         if (options.restoredScreen !== undefined) {
             this.terminal.write(options.restoredScreen + '\r\n\x1b]7;unknown\x07' + RESTORED_MARKER, () => {
                 this.restoring = false;
@@ -210,7 +210,7 @@ export class Session {
             this.pty = options.adapter.spawn({
                 shell: options.shell,
                 args: options.args,
-                cwd: options.inside?.hostCwd ?? options.cwd,
+                cwd: machineCwdOf(options.cwd),
                 cols: options.cols,
                 rows: options.rows,
                 env: this.inside === null ? { ...options.env, ...lineVariables } : options.env

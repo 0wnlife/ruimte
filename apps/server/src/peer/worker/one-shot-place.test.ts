@@ -15,17 +15,17 @@ beforeEach(async () => {
 describe('where a one-shot run works', () => {
     test('a folder of the person stays the place it runs in', async () => {
         const place = new OneShotPlace(home, () => false);
-        expect(await place.cwdFor('/work/project', null)).toBe('/work/project');
+        expect(await place.cwdFor('/work/project')).toBe('/work/project');
         await expect(stat(join(home, 'oneshot'))).rejects.toThrow();
     });
 
     test('a folder made from another machine gets an empty folder of the daemon instead', async () => {
         const place = new OneShotPlace(home, (path) => path.startsWith('/peer/'));
-        expect(await place.cwdFor('/peer/task', null)).toBe(join(home, 'oneshot'));
+        expect(await place.cwdFor('/peer/task')).toBe(join(home, 'oneshot'));
         expect((await stat(join(home, 'oneshot'))).isDirectory()).toBe(true);
         // A second run finds the folder there already.
-        expect(await place.cwdFor('/peer/task', null)).toBe(join(home, 'oneshot'));
-        expect(await place.cwdFor('/work/project', null)).toBe('/work/project');
+        expect(await place.cwdFor('/peer/task')).toBe(join(home, 'oneshot'));
+        expect(await place.cwdFor('/work/project')).toBe('/work/project');
     });
 
     test('while a project is bound, a run starts in the real folder that was judged, and never in one written inside', async () => {
@@ -38,8 +38,8 @@ describe('where a one-shot run works', () => {
         const inside = provideInsideFolders({ folders: () => [app], worktreeFolders: () => [] });
 
         try {
-            expect(await place.cwdFor(link, null)).toBe(other);
-            expect(await place.cwdFor(app, null)).toBe(join(home, 'oneshot'));
+            expect(await place.cwdFor(link)).toBe(other);
+            expect(await place.cwdFor(app)).toBe(join(home, 'oneshot'));
         } finally {
             inside();
         }

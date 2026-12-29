@@ -20,13 +20,13 @@ import { textDrafts } from '@/state/text-drafts';
 import { auxWindowId, pageWindowTarget, type WindowTarget } from '@/state/window-target';
 import { transportFor } from '@/transport';
 import { fireAndForget, orNull } from '@/transport-api/transport';
-import { enterWorkspace, leaveWorkspace, machineFor, type OpenLocation, type OpenRequest, showStart, workspaceIsLive } from '@/workspace/connections';
+import { enterWorkspace, leaveWorkspace, machineFor, showStart, workspaceIsLive, type OpenRequest } from '@/workspace/connections';
 import { ensureMachine } from '@/workspace/reach';
 import { useWindow, windowWorkspace } from '@/workspace/window';
 
 export type SwitchPlan =
     | { kind: 'project'; endpointId: string; projectId: string }
-    | { kind: 'folder'; endpointId: string; folder: string; createFolder: boolean; location?: OpenLocation };
+    | { kind: 'folder'; endpointId: string; folder: string; createFolder: boolean };
 
 export interface Whereabouts {
     endpointId: string;
@@ -64,7 +64,7 @@ function requestOf(plan: SwitchPlan): OpenRequest {
         case 'project':
             return { projectId: plan.projectId };
         case 'folder':
-            return { folder: plan.folder, createFolder: plan.createFolder, ...(plan.location === undefined ? {} : { location: plan.location }) };
+            return { folder: plan.folder, createFolder: plan.createFolder };
     }
 }
 
@@ -191,11 +191,10 @@ export function openProject(endpointId: string, projectId: string): Promise<Swit
 /*
  * The folder twin of `openProject`: a folder is a path on one machine, so opening one found while
  * browsing another daemon moves the window there. `createFolder` is browse mode's offer to make a
- * path that is not there, and the daemon makes the whole missing chain. With a `location` the folder is a path inside
- * that instance of an environment, which the machine reaches through it; one that is not ready fails with the reason.
+ * path that is not there, and the daemon makes the whole missing chain.
  */
-export function openFolderOn(endpointId: string, folder: string, createFolder = false, location?: OpenLocation): Promise<SwitchOutcome> {
-    return begin({ kind: 'folder', endpointId, folder, createFolder, ...(location === undefined ? {} : { location }) });
+export function openFolderOn(endpointId: string, folder: string, createFolder = false): Promise<SwitchOutcome> {
+    return begin({ kind: 'folder', endpointId, folder, createFolder });
 }
 
 /*

@@ -4,10 +4,7 @@ export const metadata = { title: 'The server part' };
 
 # The server part
 
-<p className="lead">
-    `server/index.ts` runs as one process on the machine, as the person who runs Ruimte. Use it for work that should go on without a window, or needs the
-    machine itself.
-</p>
+<p className="lead">`server/index.ts` runs as one process on the machine, as the person who runs Ruimte. Use it for work that should go on without a window, or needs the machine itself.</p>
 
 Ruimte starts it on the first call from a client, and stops it with the machine. A crash starts it again on the next call; after three crashes in a row, Settings marks it as crashed until the person turns it on again.
 
@@ -46,11 +43,11 @@ onEvent('chat.status', ({ chat }) => {
 });
 ```
 
-| Event            | What it says                                     | Permission       |
-| ---------------- | ------------------------------------------------ | ---------------- |
-| `chat.status`    | `{ chat }`, a chat that changed what it is doing | `chats.read`     |
-| `chat.event`     | `{ chatId }`, something new in a chat's thread   | `chats.read`     |
-| `session.status` | `{ nodeId, status }`, the agent in a terminal    | `terminals.read` |
+| Event | What it says | Permission |
+| --- | --- | --- |
+| `chat.status` | `{ chat }`, a chat that changed what it is doing | `chats.read` |
+| `chat.event` | `{ chatId }`, something new in a chat's thread | `chats.read` |
+| `session.status` | `{ nodeId, status }`, the agent in a terminal | `terminals.read` |
 
 Any other name is refused, and the log says why. To follow them while no client is open, set `"autostart": true` in the manifest.
 
@@ -77,7 +74,9 @@ schedule({
 `defineNodeContext` tells agents what a node of yours holds, also when no client is open:
 
 ```ts
-defineNodeContext<{ items: string[] }>('checklist', (node) => [{ text: node.data.items.join('\n') }]);
+defineNodeContext<{ items: string[] }>('checklist', (node) => [
+    { text: node.data.items.join('\n') }
+]);
 ```
 
 ## Agents and chats
@@ -162,16 +161,6 @@ Git for such a project belongs inside its environment, and Ruimte cannot run it 
 Give it `rebuild` and `remove` when it can recreate itself from its configuration or delete what `start` made, and Ruimte offers both under Run, Environment. `rebuild` discards what is inside and leaves it running; `remove` leaves it stopped and keeps its configuration, so the next `start` creates it again. Ruimte asks the person before either. Without them, neither is offered.
 
 `target.shares` lists the folders where Ruimte keeps the sign-in of each agent CLI account on this machine. Each comes with `host`, the folder on this machine, and `inside`, a POSIX path Ruimte chose for it, such as `/ruimte/accounts/claude-1a2b3c4d5e6f`, the same at every call. An environment makes each `host` available at its `inside`, with a copy at every start or with a mount, and lists in `mounts` those that are there, a copy with `as: 'copy'`, so the question before a rebuild or a removal says that the agents' conversations inside may go too. How it does that is its own choice; the accounts stay Ruimte's. A copy leaves the CLIs' chat history inside alone, and a CLI that renews its sign-in inside can sign the machine out. Ruimte then points every CLI inside at its account's folder, so it is signed in as it is on the machine, also when the machine runs Windows. A folder left out of `mounts` is not used, and the CLIs inside use their own sign-in. Ruimte also says which CLIs are inside, offers to install a missing one with its own installer, and starts no chat or terminal agent whose CLI is not there, saying why.
-
-Give it `instances` when a project can also live inside it, its folder existing only there and mounted from nowhere, such as in a running container or on an ssh host. It lists them as `{ id, title, detail? }`. A person then picks an instance and a folder in it, and every call about that project carries the instance's `id` as `target.instance`, with `target.folder` its POSIX path inside. Act on that instance straight away: `exec` into it, `start` and `stop` it, and leave `mounts` to what it already shows, since nothing of the project is mounted. Without `instances`, Ruimte offers only folders of the machine your `mounts` share.
-
-```ts
-defineEnvironment({
-    // ...
-    instances: async () => (await runningContainers()).map((name) => ({ id: name, title: name })),
-    exec: (target, { tty }) => ['docker', 'exec', '-i', ...(tty ? ['-t'] : []), target.instance ?? nameOf(target.folder)]
-});
-```
 
 A management UI of the extension's own drives its environment through Ruimte with `environments` from `@ruimte/extension/client`, never around it, so Ruimte never believes an old state: `useStatus()` reads the environment of the project in front, `bind(id)` binds it to one of the extension's environments, or to the machine with `null`, `control(action)` starts, stops, restarts, rebuilds or removes it (Ruimte asks the person before the last two, and answers `refused` when they say no), and `install(kind)` installs an agent CLI inside. They need `environments.provide` and only reach the extension's own environments.
 

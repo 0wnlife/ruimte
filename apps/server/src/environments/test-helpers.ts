@@ -90,7 +90,6 @@ export function provider(state: { value: EnvironmentState }, overrides: Partial<
         },
         exec: (_target, { tty }) => Promise.resolve(tty ? [...PREFIX, '-t', 'box'] : [...PREFIX, 'box']),
         mounts: (target) => Promise.resolve([{ host: target.folder, inside: '/workspaces/app' }]),
-        instances: null,
         ...overrides
     };
 }
@@ -136,9 +135,9 @@ export function insideAnswers(
 
 /* A file guest over a file system in memory, which a test ends. */
 export class FakeGuest extends FakeProjectFs {
-    readonly allowed: string[][] = [];
     private readonly ending = Promise.withResolvers<string>();
     readonly ended = this.ending.promise;
+    readonly allowed: string[][] = [];
     ends = 0;
 
     end(): void {
@@ -146,11 +145,11 @@ export class FakeGuest extends FakeProjectFs {
         this.ending.resolve('it was ended');
     }
 
-    endBy(reason: string): void {
-        this.ending.resolve(reason);
-    }
-
     async allow(roots: readonly string[]): Promise<void> {
         this.allowed.push([...roots]);
+    }
+
+    endBy(reason: string): void {
+        this.ending.resolve(reason);
     }
 }

@@ -7,6 +7,7 @@ import { ifInside } from '../disk/machine-start.ts';
 import { projectKey } from '../disk/place-key.ts';
 import type { FsLookup } from '../disk/project-fs.ts';
 import { MountedFs } from '../environments/mounted-fs.ts';
+import { PathMap } from '../environments/path-map.ts';
 import { FakeProjectFs } from '../testing/fake-project-fs.ts';
 import { gitArgs } from '../testing/scripted-git.ts';
 import { currentGit, gitExecutorOn, onGit } from './executor.ts';
@@ -31,7 +32,7 @@ beforeEach(async () => {
     inside = new FakeProjectFs({ place: { kind: 'environment', id: projectKey('app'), life: 1 }, spawn: (argv) => answer(gitArgs(argv)) }).seed({
         '/workspace/a.ts': ''
     });
-    mounted = new MountedFs(inside, { id: projectKey('app'), life: 1, mounts: [{ host: app, inside: '/workspace' }], title: 'Box' });
+    mounted = new MountedFs(inside, { life: 1, paths: new PathMap(projectKey('app'), [{ host: app, inside: '/workspace' }]), title: 'Box' });
     const lookups: Record<string, FsLookup> = {
         [app]: { kind: 'ready', fs: mounted },
         [join(root, 'stopped')]: { kind: 'not-ready', reason: 'Box is stopped' }

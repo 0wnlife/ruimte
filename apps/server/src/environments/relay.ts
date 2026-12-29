@@ -348,10 +348,9 @@ interface SharedRelay {
 
 /*
  * The relays of this machine, one per network inside. Every guest listens on the same `127.0.0.1:<port>`, so two
- * placements that reach one network through different execs (a folder bound to a container and a project living in
- * it) share one guest: a second would fail with the address in use. So does a placement made again with the processes
- * of the one before, each of which holds the relay until it ends. A relay that ends tells every holder, and is never
- * started again by itself.
+ * placements that reach one network through different execs (two folders bound to one container) share one guest: a second
+ * would fail with the address in use. So does a placement made again with the processes of the one before, each of which
+ * holds the relay until it ends. A relay that ends tells every holder, and is never started again by itself.
  */
 export class SharedRelays {
     private readonly relays = new Map<string, SharedRelay>();

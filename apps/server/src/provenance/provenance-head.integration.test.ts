@@ -6,7 +6,6 @@ import type { AgentEvent } from '@adecore/agents/host';
 import type { ChatTurnItem } from '@ruimte/contracts';
 import { MachineHome } from '../disk/machine-home.ts';
 import { Checkpoints } from '../git/checkpoints.ts';
-import { MACHINE_GIT } from '../git/executor.ts';
 import { machineService } from '../git/machine.ts';
 import { gitIn, repoTemplate, type RepoTemplate } from '../git/test-repo.ts';
 import { ProvenanceService, type ProvenanceChat } from './provenance-service.ts';
@@ -61,7 +60,6 @@ async function setup(withHeads = true) {
         promptOf: () => 'Tidy up'
     };
     const service = new ProvenanceService({
-        gitOf: () => MACHINE_GIT,
         home,
         locate: () => ({ projectId: 'p1', folder: repo }),
         folderOf: () => repo,

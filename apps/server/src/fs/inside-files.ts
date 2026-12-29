@@ -1,4 +1,3 @@
-import { posix } from 'node:path';
 import { CodedError } from '@adecore/agents';
 import { KeyedSerializer } from '@adecore/utils/async';
 import {
@@ -11,6 +10,7 @@ import {
     isModelMime,
     isPdfMime,
     isVideoMime,
+    shownPath,
     type BytesReadHeader,
     type FsCreatePayload,
     type FsCreateResult,
@@ -24,26 +24,28 @@ import {
     type FsReadResult,
     type FsWriteResult
 } from '@ruimte/contracts';
+import type { GuestFile } from '../bytes/read-bytes.ts';
 import { orAbsent } from '../disk/fs-error.ts';
 import { cacheKey } from '../disk/fs-place.ts';
 import { moveToInsideTrash } from '../disk/inside-trash.ts';
 import { languageOf } from '../disk/language-of.ts';
 import { moveInside } from '../disk/move-inside.ts';
 import { isInside } from '../disk/paths.ts';
+import { toPosix } from '../disk/posix-path.ts';
 import { readAll, type FsStat, type ProjectFs } from '../disk/project-fs.ts';
 import { looksLikeSvg, sniffMime } from '../disk/sniff.ts';
 import { gitExecutorOn, onGit } from '../git/executor.ts';
 import { ignoredPaths } from '../git/ignore.ts';
-import { insideFailure, insidePath, judgeChange, judgeRead, realRootsOf, rootIn, type InsidePlace } from './inside-place.ts';
+import { insideFailure, insidePath, judgeChange, judgeRead, readableRootsOf, realRootsOf, rootIn, type InsidePlace } from './inside-place.ts';
 import { indexSource } from './line-index.ts';
 import { ListError } from './list.ts';
 import { looksBinary, ReadError, SERVED_TEXT_MIME, SNIFF_BYTES, UTF8_BOM } from './read.ts';
 import { classifyEntry, isBuildOutput } from './visibility.ts';
 
 /*
- * The file requests of a project that lives inside an environment, under the same rules as on the machine
- * (`list.ts`, `read.ts`, `write.ts`, `create.ts`, `delete.ts`, `rename.ts`), through its file guest. The guest's jail
- * is the outer guard; every request here also keeps to the project's own folder and worktrees.
+ * The file requests of a path that exists only inside an environment, under the same rules as on the machine
+ * (`list.ts`, `read.ts`, `write.ts`, `create.ts`, `delete.ts`, `rename.ts`), through the project's `ProjectFs`. The jail
+ * of its file guest is the outer guard; every request here also keeps to the project's own folder and worktrees.
  */
 
 type InsideFileErrorCode = 'stale' | 'too-large' | 'not-text' | 'exists' | 'not-found' | 'project-root' | 'into-itself' | 'not-a-directory';
@@ -75,8 +77,8 @@ async function repositoryOf(fs: ProjectFs, dir: string, cache: Map<string, strin
         return known;
     }
 
-    const parent = posix.dirname(dir);
-    const here = await fs.stat(posix.join(dir, '.git')).catch(() => null);
+    const parent = fs.path.dirname(dir);
+    const here = await fs.stat(fs.path.join(dir, '.git')).catch(() => null);
     const found = here !== null ? dir : parent === dir ? null : await repositoryOf(fs, parent, cache);
 
     cache.set(dir, found);
@@ -133,7 +135,7 @@ export async function listInside(place: InsidePlace, path: string, options: { de
                 }
                 read.push({
                     name: entry.name,
-                    path: posix.join(dir, entry.name),
+                    path: fs.path.join(dir, entry.name),
                     kind: entry.kind,
                     size: entry.kind === 'file' ? entry.size : null,
                     mtime: Math.round(entry.mtimeMs),
@@ -255,7 +257,7 @@ export async function readInside(place: InsidePlace, path: string): Promise<FsRe
             return { kind: 'binary', mime: 'application/octet-stream', size: file.stat.size, mtime };
         }
 
-        return { kind: 'text', text, encoding: 'utf-8', size: file.stat.size, mtime, language: languageOf(posix.basename(asked)) };
+        return { kind: 'text', text, encoding: 'utf-8', size: file.stat.size, mtime, language: languageOf(place.fs.path.basename(asked)) };
     });
 }
 
@@ -282,7 +284,7 @@ export async function readBytesInside(place: InsidePlace, payload: FsReadBytesPa
     const { real, exists } = await judgeChange(place, payload.path, 'read', false);
 
     if (!exists) {
-        throw new CodedError('not-found', `${payload.path} is not there`);
+        throw new CodedError('not-found', `${shownPath(payload.path)} is not there`);
     }
 
     return guarded(async () => {
@@ -290,7 +292,7 @@ export async function readBytesInside(place: InsidePlace, payload: FsReadBytesPa
             const { kind, size, mtimeMs } = await place.fs.stat(real);
 
             if (kind !== 'file') {
-                throw new CodedError('not-a-file', `${payload.path} is not a file`);
+                throw new CodedError('not-a-file', `${shownPath(payload.path)} is not a file`);
             }
 
             return { size, version: `${mtimeMs}-${size}` };
@@ -298,10 +300,10 @@ export async function readBytesInside(place: InsidePlace, payload: FsReadBytesPa
         const { size, version } = await versionNow();
 
         if (size > BYTES_READ_MAX_BYTES) {
-            throw new CodedError('too-large', `${payload.path} is larger than ${BYTES_READ_MAX_BYTES} bytes`);
+            throw new CodedError('too-large', `${shownPath(payload.path)} is larger than ${BYTES_READ_MAX_BYTES} bytes`);
         }
         if (payload.version !== undefined && payload.version !== version) {
-            throw new CodedError('conflict', `${payload.path} changed while it was read`);
+            throw new CodedError('conflict', `${shownPath(payload.path)} changed while it was read`);
         }
         if (payload.offset > size) {
             throw new CodedError('bad-offset', `Offset ${payload.offset} is past the end of a file of ${size} bytes`);
@@ -314,7 +316,7 @@ export async function readBytesInside(place: InsidePlace, payload: FsReadBytesPa
             const piece = await place.fs.read(real, { offset: payload.offset + filled, length: bytes.byteLength - filled });
 
             if (piece.byteLength === 0) {
-                throw new CodedError('conflict', `${payload.path} changed while it was read`);
+                throw new CodedError('conflict', `${shownPath(payload.path)} changed while it was read`);
             }
 
             bytes.set(piece, filled);
@@ -323,23 +325,15 @@ export async function readBytesInside(place: InsidePlace, payload: FsReadBytesPa
 
         // The guest opens the file anew for every piece, so one written in between shows only here.
         if ((await versionNow()).version !== version) {
-            throw new CodedError('conflict', `${payload.path} changed while it was read`);
+            throw new CodedError('conflict', `${shownPath(payload.path)} changed while it was read`);
         }
 
         return { mime: Bun.file(real).type || 'application/octet-stream', size, version, offset: payload.offset, bytes };
     });
 }
 
-export interface ServedInside {
-    mime: string;
-    size: number;
-    mtime: number;
-    /* At most `length` bytes from `offset`, one call to the guest per megabyte. */
-    read(offset: number, length: number): Promise<Uint8Array>;
-}
-
 /* The same file as bytes for `bytes.read` and `GET /fs/file`: media, a PDF, a model or text, else null. */
-export async function servedInside(place: InsidePlace, path: string): Promise<ServedInside | null> {
+export async function servedInside(place: InsidePlace, path: string): Promise<GuestFile | null> {
     const asked = await judgeRead(place, path);
     const file = await guarded(() => inspectInside(place.fs, asked));
     const { mime } = file;
@@ -409,8 +403,24 @@ export async function writeInside(
     );
 }
 
+/* A change to a file inside that passed every check, for a caller that asks others about it before it happens. */
+export interface InsidePlan<T> {
+    run(): Promise<T>;
+}
+
+/* What is at the name a file or folder is made under: null while it is free, refused while something is there that may not be replaced. */
+async function takenName(fs: ProjectFs, real: string, payload: FsCreatePayload): Promise<FsStat | null> {
+    const taken = await orAbsent(fs.lstat(real));
+
+    if (taken !== null && !(payload.overwrite === true && payload.kind === 'file' && taken.kind === 'file')) {
+        throw new InsideFileError('exists', `${shownPath(payload.path)} is already there`);
+    }
+
+    return taken;
+}
+
 /* `fs.create` inside: never over a name that is taken, unless a file replaces a file. Missing folders above are made. */
-export async function createInside(place: InsidePlace, payload: FsCreatePayload): Promise<FsCreateResult> {
+export async function planCreateInside(place: InsidePlace, payload: FsCreatePayload): Promise<InsidePlan<FsCreateResult>> {
     const { real } = await judgeChange(place, payload.path, 'created', true);
     const { fs } = place;
     const bytes = payload.kind === 'file' ? new TextEncoder().encode(payload.text ?? '') : null;
@@ -418,43 +428,41 @@ export async function createInside(place: InsidePlace, payload: FsCreatePayload)
     if (bytes !== null && bytes.length > FS_READ_MAX_TEXT_BYTES) {
         throw new InsideFileError('too-large', 'That text is too large to create from here');
     }
+    await guarded(() => takenName(fs, real, payload));
 
-    return guarded(async () => {
-        const taken = await orAbsent(fs.lstat(real));
-        const replacing = payload.overwrite === true && payload.kind === 'file' && taken?.kind === 'file';
+    return { run: () => guarded(() => makeInside(fs, real, bytes, payload)) };
+}
 
-        if (taken !== null && !replacing) {
-            throw new InsideFileError('exists', `${payload.path} is already there`);
+/* Makes the planned entry. The name is looked at again, since what was asked between the plan and this took its time. */
+async function makeInside(fs: ProjectFs, real: string, bytes: Uint8Array | null, payload: FsCreatePayload): Promise<FsCreateResult> {
+    const replacing = (await takenName(fs, real, payload)) !== null;
+    const parent = fs.path.dirname(real);
+
+    await fs.mkdir(parent, { recursive: true });
+    if (bytes === null) {
+        await fs.mkdir(real, { recursive: false });
+    } else if (replacing) {
+        await fs.write(real, bytes, { atomic: true, ...(payload.mode === undefined ? {} : { mode: payload.mode }) });
+    } else {
+        // Written aside and moved in without replacing, so a name that appears in between is `exists` and never overwritten.
+        const aside = fs.path.join(parent, `.${fs.path.basename(real)}.ruimte-${crypto.randomUUID()}.tmp`);
+
+        try {
+            await fs.write(aside, bytes, { atomic: false, mode: payload.mode ?? 0o644 });
+            await fs.rename(aside, real, { noReplace: true });
+        } catch (e) {
+            await fs.delete(aside).catch(() => undefined);
+            throw e;
         }
+    }
 
-        const parent = posix.dirname(real);
+    const made = await fs.stat(real);
 
-        await fs.mkdir(parent, { recursive: true });
-        if (bytes === null) {
-            await fs.mkdir(real, { recursive: false });
-        } else if (replacing) {
-            await fs.write(real, bytes, { atomic: true, ...(payload.mode === undefined ? {} : { mode: payload.mode }) });
-        } else {
-            // Written aside and moved in without replacing, so a name that appears in between is `exists` and never overwritten.
-            const aside = posix.join(parent, `.${posix.basename(real)}.ruimte-${crypto.randomUUID()}.tmp`);
-
-            try {
-                await fs.write(aside, bytes, { atomic: false, mode: payload.mode ?? 0o644 });
-                await fs.rename(aside, real, { noReplace: true });
-            } catch (e) {
-                await fs.delete(aside).catch(() => undefined);
-                throw e;
-            }
-        }
-
-        const made = await fs.stat(real);
-
-        return { size: payload.kind === 'file' ? made.size : 0, mtime: Math.round(made.mtimeMs) };
-    });
+    return { size: payload.kind === 'file' ? made.size : 0, mtime: Math.round(made.mtimeMs) };
 }
 
 /* `fs.delete` inside: to the trash of the root it lies in, never the project or worktree folder itself, `.git` or `.ruimte`. */
-export async function deleteInside(place: InsidePlace, path: string): Promise<void> {
+export async function planDeleteInside(place: InsidePlace, path: string): Promise<InsidePlan<void>> {
     const { real, root, exists } = await judgeChange(place, path, 'deleted', true);
 
     if (!exists) {
@@ -463,42 +471,55 @@ export async function deleteInside(place: InsidePlace, path: string): Promise<vo
     if ((await realRootsOf(place)).includes(real)) {
         throw new InsideFileError('project-root', 'A project folder is removed by closing the project, not from here');
     }
-    await guarded(() => moveToInsideTrash(place.fs, root, real));
+
+    return { run: () => guarded(() => moveToInsideTrash(place.fs, root, real)) };
 }
 
 /* `fs.rename` inside: never over a taken name, unless a file replaces a file and the old one goes to the trash of its root. */
-export async function renameInside(place: InsidePlace, path: string, to: string, options: { overwrite?: boolean } = {}): Promise<void> {
+export async function planRenameInside(place: InsidePlace, path: string, to: string, options: { overwrite?: boolean } = {}): Promise<InsidePlan<void>> {
     const source = await judgeChange(place, path, 'moved', true);
     const target = await judgeChange(place, to, 'moved', true);
 
     if (!source.exists) {
-        throw new InsideFileError('not-found', `${path} is not there`);
+        throw new InsideFileError('not-found', `${shownPath(path)} is not there`);
     }
     if ((await realRootsOf(place)).includes(source.real)) {
         throw new InsideFileError('project-root', 'A project folder is moved outside Ruimte, not from here');
     }
-    if (source.real !== target.real && isInside(posix, source.real, target.real)) {
-        throw new InsideFileError('into-itself', `${path} cannot be moved into itself`);
+    if (source.real !== target.real && isInside(place.fs.path, source.real, target.real)) {
+        throw new InsideFileError('into-itself', `${shownPath(path)} cannot be moved into itself`);
     }
     if (source.real === target.real) {
-        return;
+        return { run: async () => undefined };
     }
 
     const { fs } = place;
-
-    await guarded(async () => {
+    const takenTarget = async (): Promise<FsStat | null> => {
         const moving = await fs.lstat(source.real);
         const taken = await orAbsent(fs.lstat(target.real));
 
         if (taken !== null && (options.overwrite !== true || taken.kind !== 'file' || moving.kind !== 'file')) {
-            throw new InsideFileError('exists', `${to} is already there`);
+            throw new InsideFileError('exists', `${shownPath(to)} is already there`);
         }
-        await fs.mkdir(posix.dirname(target.real), { recursive: true });
-        if (taken !== null) {
-            await moveToInsideTrash(fs, target.root, target.real);
-        }
-        await moveInside(fs, source.real, target.real);
-    });
+
+        return taken;
+    };
+
+    await guarded(takenTarget);
+
+    return {
+        run: () =>
+            guarded(async () => {
+                // Looked at again, since what was asked between the plan and this took its time.
+                const taken = await takenTarget();
+
+                await fs.mkdir(fs.path.dirname(target.real), { recursive: true });
+                if (taken !== null) {
+                    await moveToInsideTrash(fs, target.root, target.real);
+                }
+                await moveInside(fs, source.real, target.real);
+            })
+    };
 }
 
 /* `fs.locate` inside: the agent's folder first, then the project's; the path has to be inside the project. */
@@ -507,32 +528,38 @@ export async function locateInside(
     payload: FsLocatePayload,
     list?: (folder: string) => Promise<readonly string[]>
 ): Promise<FsLocateResult> {
+    const { fs } = place;
     const directory = payload.directory === true;
-    const roots = await realRootsOf(place);
+    const roots = await readableRootsOf(place);
     const open = async (path: string): Promise<boolean> => {
         try {
-            const real = await place.fs.realpath(path);
+            const real = await fs.realpath(path);
 
-            rootIn(roots, real, path);
+            rootIn(place, roots, real, path);
 
-            return (await place.fs.stat(real)).kind === (directory ? 'directory' : 'file');
+            return (await fs.stat(real)).kind === (directory ? 'directory' : 'file');
         } catch {
             return false;
         }
     };
 
-    if (payload.path.startsWith('/')) {
-        const path = insidePath(payload.path);
+    if (payload.path.startsWith('/') || fs.path.isAbsolute(payload.path)) {
+        // Whoever works in there writes the path it sees, which is not how it goes by here.
+        for (const path of new Set([payload.path, fs.fromProgram(payload.path)])) {
+            if (await open(path)) {
+                return { matches: [insidePath(place, path)] };
+            }
+        }
 
-        return { matches: (await open(path)) ? [path] : [] };
+        return { matches: [] };
     }
 
-    const cwd = insidePath(payload.cwd);
-    const folders = [cwd, ...(payload.folder === undefined ? [] : [insidePath(payload.folder)])];
+    const cwd = insidePath(place, payload.cwd);
+    const folders = [cwd, ...(payload.folder === undefined ? [] : [insidePath(place, payload.folder)])];
     const matches: string[] = [];
 
     for (const folder of new Set(folders)) {
-        const candidate = posix.resolve(folder, payload.path);
+        const candidate = fs.path.resolve(folder, payload.path);
 
         if (await open(candidate)) {
             matches.push(candidate);
@@ -545,7 +572,7 @@ export async function locateInside(
         return { matches };
     }
 
-    const wanted = posix.normalize(payload.path);
+    const wanted = toPosix(fs.path.normalize(payload.path));
 
     if (wanted === '.' || wanted === '..' || wanted.startsWith('../')) {
         return { matches };
@@ -553,7 +580,7 @@ export async function locateInside(
     for (const folder of new Set(folders)) {
         const found = (await list(folder).catch(() => [] as string[]))
             .filter((listed) => listed === wanted || listed.endsWith(`/${wanted}`))
-            .map((listed) => posix.join(folder, listed))
+            .map((listed) => fs.path.join(folder, listed))
             .sort((a, b) => a.length - b.length || a.localeCompare(b));
 
         for (const path of found) {
