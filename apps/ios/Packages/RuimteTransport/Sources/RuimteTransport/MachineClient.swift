@@ -215,6 +215,7 @@ public enum MachineClientError: Error, LocalizedError, Sendable, Equatable {
     // From `linkOpened` until `connected`; nil while no link is opening.
     private var held: [HeldFrame]?
     private var features: Set<String> = []
+    private var projectScope = ProjectScope()
     private var route: LinkRoute?
     public private(set) var isConnected: Bool
     public var pendingRequestCount: Int { pending.count }
@@ -252,6 +253,17 @@ public enum MachineClientError: Error, LocalizedError, Sendable, Equatable {
         features.contains(type.rawValue)
     }
 
+    /// A project living inside an environment is open in this app, its `folder` the POSIX path there. From now on its
+    /// file, byte, archive and git requests name it, on a machine that answers `environment.browse`.
+    public func holdInside(projectId: String, folder: String, worktreeRoot: String?) {
+        projectScope.hold(projectId: projectId, folder: folder, worktreeRoot: worktreeRoot)
+    }
+
+    /// The project is no longer open in this app, or no longer lives inside an environment.
+    public func releaseInside(projectId: String) {
+        projectScope.release(projectId: projectId)
+    }
+
     public func connected() {
         guard !isConnected else { return }
         isConnected = true
@@ -282,6 +294,7 @@ public enum MachineClientError: Error, LocalizedError, Sendable, Equatable {
         attachments.removeAll()
         remoteSubscriptions.removeAll()
         observers.removeAll()
+        projectScope = ProjectScope()
     }
 
     public func request(_ type: WireRequest, payload: JSONValue) async throws -> JSONValue {
@@ -312,7 +325,9 @@ public enum MachineClientError: Error, LocalizedError, Sendable, Equatable {
     ) async throws -> JSONValue {
         try Task.checkCancellation()
         guard isConnected else { throw MachineClientError.disconnected }
-        let checked = try type.validatePayload(payload)
+        // A machine from before projects inside environments gets exactly the payload it was given.
+        let scoped = answers(.environmentBrowse) ? projectScope.scoped(type, payload: payload) : payload
+        let checked = try type.validatePayload(scoped)
         let frame = JSONValue.object(["id": .string(id), "type": .string(type.rawValue), "payload": checked])
         let text = String(decoding: try frame.encoded(), as: UTF8.self)
         return try await withTaskCancellationHandler {

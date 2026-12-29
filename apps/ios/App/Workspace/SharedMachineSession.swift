@@ -228,9 +228,24 @@ final class SharedMachineSession {
         for id in Array(chats.keys) { removeChat(id) }
     }
 
-    func openProject(_ id: String) async throws -> JSONValue { try await projectSubscriptions.open(id) }
+    func openProject(_ id: String) async throws -> JSONValue {
+        let result = try await projectSubscriptions.open(id)
+        // A project inside an environment names its files by paths inside, so its file requests name it from now on.
+        let summary = result["summary"]
+        if projectSubscriptions.holds(id), let location = summary?["location"]?.objectValue,
+            let folder = summary?["folder"]?.stringValue
+        {
+            rpc.holdInside(projectId: id, folder: folder, worktreeRoot: location["worktreeRoot"]?.stringValue)
+        } else {
+            rpc.releaseInside(projectId: id)
+        }
+        return result
+    }
 
-    func releaseProject(_ id: String) async { await projectSubscriptions.release(id, connected: connected).value }
+    func releaseProject(_ id: String) async {
+        await projectSubscriptions.release(id, connected: connected).value
+        if !projectSubscriptions.holds(id) { rpc.releaseInside(projectId: id) }
+    }
 
     func invalidate() {
         invalidated = true
@@ -308,6 +323,8 @@ final class ProjectSubscriptions {
     init(request: @escaping (WireRequest, JSONValue) async throws -> JSONValue) { self.request = request }
 
     func retain(_ id: String) { references[id, default: 0] += 1 }
+
+    func holds(_ id: String) -> Bool { references[id, default: 0] > 0 }
 
     func invalidate() { references.removeAll() }
 

@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { AgentLineageStore, TaskStore } from '@adecore/agents/coordination';
 import { BYTES_CHUNK_MAX, isCanvasView, type PeerTaskStartPayload, type ProjectCanvasView, type ProjectContent } from '@ruimte/contracts';
 import { MachineHome } from '../../disk/machine-home.ts';
+import { hostFs } from '../../disk/project-fs.ts';
 import { BundleStore, makeBundle } from '../../git/bundles.ts';
 import { Checkpoints } from '../../git/checkpoints.ts';
 import { gitIn, initRepo, NO_WORKTREE_AGENTS } from '../../git/test-repo.ts';
@@ -80,7 +81,7 @@ beforeEach(async () => {
             }
         },
         projects: {
-            locationOf: () => null,
+            fsOf: () => hostFs,
             mutate: async (_id: string, apply: (current: ProjectContent) => unknown) => {
                 const mutation = (await apply(structuredClone(content))) as { content: ProjectContent | null; result: unknown };
                 content = mutation.content ?? content;

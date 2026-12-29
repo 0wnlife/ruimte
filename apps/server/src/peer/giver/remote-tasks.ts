@@ -1,7 +1,9 @@
 import { CodedError } from '@adecore/agents';
 import type { TaskCoordinator, TaskStore } from '@adecore/agents/coordination';
 import { BYTES_CHUNK_MAX, type PeerResultResult, type PeerTaskStartPayload, type PeerTaskStartResult } from '@ruimte/contracts';
+import { onProjectFs } from '../../agent-calls/project-place.ts';
 import { bestEffort } from '../../best-effort.ts';
+import type { ProjectFs } from '../../disk/project-fs.ts';
 import { errorText } from '../../error-text.ts';
 import { BundleStore, bundleIdFor, fetchBundle, makeBundle } from '../../git/bundles.ts';
 import type { CheckpointService } from '../../git/checkpoints.ts';
@@ -29,9 +31,17 @@ export interface RemoteTasksDeps {
     git(): { bundles: BundleStore; checkpoints: Pick<CheckpointService, 'take' | 'head'>; worktrees: Worktrees };
     /* The folder of a project and what a project calls the machine it is linked to, for the branch that comes back. */
     folderOf(projectId: string): string | null;
+    /*
+     * The file system a project lives on, whose git makes the bundle that goes and takes in the one that comes back: an
+     * environment's for a project inside one. Throws with the reason while that environment is not ready.
+     */
+    fsOf(projectId: string): ProjectFs;
     labelOf(projectId: string, machineId: string): string;
-    /* Writes down the folder of work that came back as one this machine never vouched for, before git makes it. */
-    untrustFolder(path: string, branch: string): Promise<void>;
+    /*
+     * Writes down the folder of work that came back as one this machine never vouched for, before git makes it, in the
+     * place it lies (`PlacedFolder.place`: the machine, or the instance the project lives inside).
+     */
+    untrustFolder(path: string, branch: string, place: string): Promise<void>;
     outbox: Pick<OutboxStore, 'ofKind' | 'ofKinds' | 'has' | 'remove' | 'update'>;
     enqueue(projectId: string, target: string, work: OutboxWork): Promise<void>;
     wake(target: string): void;
@@ -83,8 +93,18 @@ export class RemoteTasks {
         if (link === null) {
             return await this.waitForLink(machineId);
         }
+        let fs: ProjectFs | null = null;
+        if (entry.payload.source !== undefined) {
+            try {
+                fs = deps.fsOf(entry.projectId);
+            } catch (e) {
+                // Ruimte starts no environment on its own: the person starts it and gives the task again.
+                await this.fail(taskId, `The checkout to send could not be read: ${errorText(e)}`);
+                return undefined;
+            }
+        }
         try {
-            const bundle = entry.payload.source === undefined ? undefined : await this.send(link, entry, task.title);
+            const bundle = fs === null ? undefined : await this.send(link, entry, task.title, fs);
             const request: PeerTaskStartPayload = {
                 projectId: entry.payload.remoteProjectId,
                 nodeId: entry.target,
@@ -105,7 +125,7 @@ export class RemoteTasks {
                 return undefined;
             }
             const started = await link.request<PeerTaskStartResult>('peer.taskStart', request);
-            await this.started(entry, started, era);
+            await this.started(entry, started, era, fs);
         } catch (e) {
             if (this.leaves !== era) {
                 return undefined;
@@ -224,14 +244,16 @@ export class RemoteTasks {
     }
 
     /* Writes the checkout as a bundle and sends it a piece at a time; a transfer that stops starts over, since offset 0 starts a bundle anew. */
-    private async send(link: PeerLink, entry: StartRemoteAgentEntry, name: string): Promise<{ bundleId: string; sha256: string }> {
+    private async send(link: PeerLink, entry: StartRemoteAgentEntry, name: string, fs: ProjectFs): Promise<{ bundleId: string; sha256: string }> {
         const { bundles, checkpoints } = this.deps.git();
-        // Under the id of the task, so a second try replaces the copy the machine still holds of the first.
-        const made = await makeBundle(
-            bundles,
-            checkpoints,
-            { path: entry.payload.source!, from: 'files', haves: [], name: name.slice(0, 120) },
-            bundleIdFor(entry.payload.taskId)
+        // Under the id of the task, so a second try replaces the copy the machine still holds of the first. Git runs where the project lives.
+        const made = await onProjectFs(fs, () =>
+            makeBundle(
+                bundles,
+                checkpoints,
+                { path: entry.payload.source!, from: 'files', haves: [], name: name.slice(0, 120) },
+                bundleIdFor(entry.payload.taskId)
+            )
         );
         const file = Bun.file(bundles.pathOf(made.bundleId));
         for (let offset = 0; offset < made.size; offset += BYTES_CHUNK_MAX) {
@@ -250,16 +272,11 @@ export class RemoteTasks {
     }
 
     /* The task runs there: its result is owed from now on, and a task stopped while it started is stopped there too. */
-    private async started(entry: StartRemoteAgentEntry, started: PeerTaskStartResult, era: number): Promise<void> {
+    private async started(entry: StartRemoteAgentEntry, started: PeerTaskStartResult, era: number, fs: ProjectFs | null): Promise<void> {
         const { deps } = this;
         const { machineId, taskId } = entry.payload;
-        const base =
-            entry.payload.source === undefined
-                ? null
-                : await deps
-                      .git()
-                      .checkpoints.head(entry.payload.source)
-                      .catch(() => null);
+        const source = entry.payload.source;
+        const base = source === undefined || fs === null ? null : await onProjectFs(fs, () => deps.git().checkpoints.head(source)).catch(() => null);
         // Leaving the account failed the task and forgot the machine, so nothing more is owed to it.
         if (this.leaves !== era) {
             return;
@@ -397,6 +414,8 @@ export class RemoteTasks {
         if (folder === null) {
             return 'The work stayed on the other machine: this project is not on this machine any more.';
         }
+        // Read before any piece comes over: work for a project whose environment is not ready stays where it is.
+        const fs = deps.fsOf(projectId);
         const { bundles, worktrees } = deps.git();
         for (let offset = 0; offset < bundle.size;) {
             const piece = await link.readPiece('peer.bundleRead', {
@@ -414,23 +433,27 @@ export class RemoteTasks {
         if (this.leaves !== era) {
             throw new Error('This machine left its account while the work came back');
         }
-        const taken = await fetchBundle(
-            bundles,
-            worktrees,
-            folder,
-            {
-                projectId,
-                bundleId: bundle.bundleId,
-                sha256: bundle.sha256,
-                branch: bundle.branch,
-                into: 'remote-ref',
-                machine: deps.labelOf(projectId, entry.payload.machineId)
-            },
-            (path, branch) => deps.untrustFolder(path, branch)
-        );
-        if (taken.path !== undefined) {
-            await bestEffort('worktrees.claim', worktrees.claim(folder, taken.path, entry.target));
-        }
+        // Git runs where the project lives: inside its environment the branch and its worktree are made there.
+        const taken = await onProjectFs(fs, async () => {
+            const fetched = await fetchBundle(
+                bundles,
+                worktrees,
+                folder,
+                {
+                    projectId,
+                    bundleId: bundle.bundleId,
+                    sha256: bundle.sha256,
+                    branch: bundle.branch,
+                    into: 'remote-ref',
+                    machine: deps.labelOf(projectId, entry.payload.machineId)
+                },
+                (path, branch) => deps.untrustFolder(path, branch, fs.key)
+            );
+            if (fetched.path !== undefined) {
+                await bestEffort('worktrees.claim', worktrees.claim(folder, fetched.path, entry.target));
+            }
+            return fetched;
+        });
         return `The work came back as the branch ${taken.branch}${taken.path === undefined ? '' : ` in the worktree ${taken.path}`}; worktree_merge ${taken.branch} brings it into your branch.${uncopiedSentence(taken.uncopied)}`;
     }
 

@@ -1,7 +1,8 @@
 import { ToolRefusal } from '@adecore/agents/context';
+import { hostFs, type ProjectFs } from '../disk/project-fs.ts';
 import { field, type AgentHost } from './host.ts';
 import { checkCwd, storedCwd } from './project-paths.ts';
-import { projectFsOf } from './project-place.ts';
+import { onProjectFs } from './project-place.ts';
 
 interface RemoteTarget {
     machineId: string;
@@ -20,15 +21,7 @@ function machineLines(machines: ReturnType<NonNullable<AgentHost['remote']>['mac
  * that this machine can work in (a person linked the two machines) is one, so an agent never reaches
  * a machine nobody opened to it.
  */
-export function resolveMachine(host: Pick<AgentHost, 'remote' | 'projects'>, projectId: string, name: string): RemoteTarget {
-    // The checkout that goes along is made with git on this machine, where the path of a project inside an environment is another folder.
-    if (projectFsOf(host.projects, projectId).key !== 'machine') {
-        throw new ToolRefusal(
-            'project-inside',
-            'This project lives inside an environment, and an agent on another machine works only for a project on this machine; leave out machine'
-        );
-    }
-
+export function resolveMachine(host: Pick<AgentHost, 'remote'>, projectId: string, name: string): RemoteTarget {
     const machines = host.remote?.machines(projectId) ?? [];
     const byLabel = machines.filter((machine) => machine.label.toLowerCase() === name.toLowerCase());
     const found = machines.find((machine) => machine.machineId === name) ?? (byLabel.length === 1 ? byLabel[0] : undefined);
@@ -85,15 +78,20 @@ export function refuseRemoteStart(input: RemoteStartInput): void {
     }
 }
 
-/* The checkout a worktree on another machine is made from: the folder the caller works in, else the project's. */
+/*
+ * The checkout a worktree on another machine is made from: the folder the caller works in, else the project's. For a
+ * project inside an environment `fs` is its instance's, so the caller's cwd is judged there, git listing the worktrees
+ * inside; the bundle is then made there too (`peer/giver/remote-tasks.ts`).
+ */
 export async function sourceCheckout(
     host: Pick<AgentHost, 'projects' | 'checkouts' | 'hiddenAgents'>,
-    place: { folder: string; projectId: string },
+    place: { folder: string; projectId: string; fs?: ProjectFs },
     caller: string
 ): Promise<string> {
     const cwd = storedCwd(await host.projects.read(place.projectId), caller, host.hiddenAgents);
     if (cwd === undefined) {
         return place.folder;
     }
-    return await checkCwd(place.folder, cwd, (folder) => host.checkouts.paths(folder)).catch(() => place.folder);
+    const fs = place.fs ?? hostFs;
+    return await onProjectFs(fs, () => checkCwd(place.folder, cwd, (folder) => host.checkouts.paths(folder), fs)).catch(() => place.folder);
 }

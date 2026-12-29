@@ -5,13 +5,17 @@ import { AgentLineageStore, TaskStore } from '@adecore/agents/coordination';
 import { isCanvasView, type PeerTaskStartPayload, type ProjectCanvasView, type ProjectContent } from '@ruimte/contracts';
 import type { FirstPrompt } from '../../agent-calls/pending-prompts.ts';
 import { taskFirstPrompt } from '../../agent-calls/tasks.ts';
+import { hostFs, type SpawnResult } from '../../disk/project-fs.ts';
 import { Dispatcher } from '../../dispatcher.ts';
 import { BundleStore } from '../../git/bundles.ts';
+import { currentGit } from '../../git/run.ts';
 import { peerOpener } from '../../opener.ts';
 import type { OutboxEntry, OutboxWork } from '../../outbox/outbox.ts';
 import { PeerLinks, peerCanvasId } from '../../projects/peer-links.ts';
+import { UntrustedFolders } from '../../projects/untrusted.ts';
 import { ProviderRegistry } from '../../providers/registry.ts';
 import { tempHomes } from '../../temp-home-test-helpers.ts';
+import { FakeProjectFs } from '../../testing/fake-project-fs.ts';
 import type { ClientConnection } from '../../wire.ts';
 import { peerTasksArea } from './area-tasks.ts';
 import { PEER_MAX_BRANCH_LENGTH, PEER_MAX_WORKTREES, PeerTasks, type PeerTasksDeps } from './peer-tasks.ts';
@@ -49,10 +53,10 @@ function deps(): PeerTasksDeps {
             taskRecordsOf: (machineId) => peerLinks.taskRecordsOf(machineId),
             recordTask: (machineId, nodeId, record) => peerLinks.recordTask(machineId, nodeId, record),
             forgetTask: (machineId, nodeId) => peerLinks.forgetTask(machineId, nodeId),
-            untrustFolder: (cwd) => peerLinks.untrustFolder(cwd)
+            untrustFolder: (cwd, branch, place) => peerLinks.untrustFolder(cwd, branch, place)
         },
         projects: {
-            locationOf: () => null,
+            fsOf: () => hostFs,
             mutate: async (_projectId: string, apply: (current: ProjectContent) => unknown) => {
                 const mutation = (await apply(structuredClone(content))) as { content: ProjectContent | null; result: unknown };
                 if (mutation.content !== null) {
@@ -372,15 +376,6 @@ describe('starting a task for another machine', () => {
         });
     });
 
-    test('a project that lives inside an environment takes no task, since its path here is another folder', async () => {
-        const inside = deps();
-        inside.projects.locationOf = () => ({ environment: 'dev/containers', instance: 'box', title: 'box' }) as never;
-
-        await expect(new PeerTasks(inside).start(MACHINE, 'client-1', start())).rejects.toMatchObject({ code: 'peer-project-inside' });
-        expect(tasks.all()).toEqual([]);
-        expect(enqueued).toEqual([]);
-    });
-
     test('a CLI that cannot be kept from loading the configuration of the folder, and a terminal, are refused before anything is made', async () => {
         const peerTasks = new PeerTasks(deps());
         await expect(peerTasks.start(MACHINE, 'client-1', start({ provider: 'codex' }))).rejects.toMatchObject({
@@ -558,5 +553,153 @@ describe('the requests a peer may ask', () => {
 
     test('with a link, a task starts', async () => {
         expect(await ask(connection(MACHINE), 'peer.taskStart', start())).toMatchObject({ ok: true });
+    });
+});
+
+describe('a task for a project that lives inside an environment', () => {
+    const PLACE = 'dev/box';
+    const TOP = '/workspaces/atlas';
+    const COMMON = `${TOP}/.git`;
+    const WORKTREE = '/workspaces/worktree/atlas/ruimte/fix-it';
+    const BUNDLE_BYTES = new TextEncoder().encode('# v2 git bundle\nc0ffee1 refs/ruimte/handoff/x\n\nPACK');
+
+    function ok(stdout = ''): SpawnResult {
+        return { code: 0, stdout: new TextEncoder().encode(stdout), stderr: '' };
+    }
+
+    /* The instance's file system, whose git answers what a take-in, a branch and a result bundle ask, there and only there. */
+    function instance(): FakeProjectFs {
+        const fs: FakeProjectFs = new FakeProjectFs({
+            key: PLACE,
+            spawn: async (argv) => {
+                const [command, ...args] = argv;
+                if (command === 'sh') {
+                    const [out, ...parts] = args.slice(3);
+                    const pieces = await Promise.all(parts.map((part) => fs.read(part!)));
+                    await fs.write(out!, Buffer.concat(pieces), { atomic: false });
+                    return ok();
+                }
+                const joined = args.join(' ');
+                if (joined === 'rev-parse --show-toplevel') {
+                    return ok(`${TOP}\n`);
+                }
+                if (joined === 'rev-parse --path-format=absolute --git-common-dir') {
+                    return ok(`${COMMON}\n`);
+                }
+                if (joined === 'rev-parse --abbrev-ref HEAD') {
+                    return ok('ruimte/fix-it\n');
+                }
+                if (joined.startsWith('rev-parse --verify') || joined.startsWith('commit-tree')) {
+                    return ok('c0ffee1\n');
+                }
+                if (args[0] === 'bundle' && args[1] === 'create') {
+                    await fs.write(args[3]!, BUNDLE_BYTES, { atomic: false });
+                    return ok();
+                }
+                if (args[0] === 'bundle' && args[1] === 'list-heads') {
+                    return ok('c0ffee1 refs/ruimte/handoff/x\n');
+                }
+                return ok(args[0] === 'config' ? 'Someone\n' : '');
+            }
+        }).seed({ [`${COMMON}/HEAD`]: 'ref: refs/heads/main\n' });
+        return fs;
+    }
+
+    function located(fs: FakeProjectFs): { peerTasks: PeerTasks; bundles: BundleStore; claimed: Array<{ cwd: string; inside: boolean }> } {
+        const bundles = new BundleStore(home, MACHINE);
+        const claimed: Array<{ cwd: string; inside: boolean }> = [];
+        const worktrees = {
+            addFresh: async (_top: string, branch: string, _origin: unknown, options: { beforeAdd?: (path: string, branch: string) => Promise<void> }) => {
+                // Made with git inside, under the worktree root there, after the folder was written down.
+                expect(currentGit().fs).toBe(fs);
+                await options.beforeAdd?.(WORKTREE, branch);
+                await fs.mkdir(WORKTREE, { recursive: true });
+                return { worktree: { path: WORKTREE, branch } };
+            },
+            claim: async (_folder: string, cwd: string) => void claimed.push({ cwd, inside: currentGit().fs === fs })
+        };
+        const base = deps();
+        const peerTasks = new PeerTasks({
+            ...base,
+            projects: { ...base.projects, fsOf: () => fs, index: { folderOf: () => TOP } } as PeerTasksDeps['projects'],
+            git: () => ({ bundles: new BundleStore(home), checkpoints: { take: async () => 'tree1', head: async () => null }, worktrees: worktrees as never }),
+            peerBundles: () => bundles,
+            worktreePaths: async () => (currentGit().fs === fs && fs.exists(WORKTREE) ? [WORKTREE] : [])
+        });
+        return { peerTasks, bundles, claimed };
+    }
+
+    async function sent(bundles: BundleStore): Promise<{ bundleId: string; sha256: string }> {
+        await bundles.receive('a-bundle-id', 0, BUNDLE_BYTES, BUNDLE_BYTES.byteLength);
+        return { bundleId: 'a-bundle-id', sha256: new Bun.CryptoHasher('sha256').update(BUNDLE_BYTES).digest('hex') };
+    }
+
+    test('takes the bundle in there and starts the agent in a worktree inside, written down under its place', async () => {
+        const fs = instance();
+        const { peerTasks, bundles, claimed } = located(fs);
+
+        const started = await peerTasks.start(MACHINE, 'client-1', start({ bundle: await sent(bundles), branch: 'fix-it' }));
+
+        expect(started).toEqual({ cwd: WORKTREE, branch: 'ruimte/fix-it' });
+        expect(startEntry().cwd).toBe(WORKTREE);
+        // Git inside verified and fetched the copy beside the repository's git folder, which is gone again.
+        expect(fs.spawned.some(({ argv }) => argv.join(' ') === `git bundle verify ${COMMON}/ruimte-bundles/a-bundle-id.incoming.bundle`)).toBe(true);
+        expect(fs.exists(`${COMMON}/ruimte-bundles/a-bundle-id.incoming.bundle`)).toBe(false);
+        expect(claimed).toEqual([{ cwd: WORKTREE, inside: true }]);
+        expect(peerLinks.taskRecord(MACHINE, 'chat-one')).toEqual({ projectId: PROJECT, cwd: WORKTREE, worktree: true, place: PLACE });
+        expect(peerLinks.worktreeFolders()).toEqual([{ place: PLACE, path: WORKTREE }]);
+        // Only that instance's folder is untrusted: the same path on the machine is another folder.
+        const untrusted = new UntrustedFolders({ lineage, folders: () => peerLinks.worktreeFolders(), cwdOf: () => null });
+        expect(untrusted.inFolder(WORKTREE, PLACE)).toBe(true);
+        expect(untrusted.inFolder(`${WORKTREE}/src`, PLACE)).toBe(true);
+        expect(untrusted.inFolder(WORKTREE)).toBe(false);
+        expect(untrusted.inFolder(WORKTREE, 'dev/other')).toBe(false);
+    });
+
+    test('the result is bundled by git there and copied out for that machine', async () => {
+        const fs = instance();
+        const { peerTasks, bundles } = located(fs);
+        await peerTasks.start(MACHINE, 'client-1', start({ bundle: await sent(bundles), branch: 'fix-it' }));
+        const [task] = tasks.all();
+        await tasks.settle(task!.id, 'done', { text: 'Fixed', source: 'turn', at: 1 }, 2);
+
+        const reported = await peerTasks.result(MACHINE, 'client-1', { nodeId: 'chat-one' });
+
+        expect(reported.bundle).toMatchObject({ branch: 'ruimte/fix-it', size: BUNDLE_BYTES.byteLength });
+        const piece = await peerTasks.bundleRead(MACHINE, { bundleId: reported.bundle!.bundleId, offset: 0, length: 1024 });
+        expect(piece.bytes).toEqual(BUNDLE_BYTES);
+        expect(fs.spawned.some(({ argv }) => argv[1] === 'bundle' && argv[2] === 'create' && argv[4]!.startsWith(`${COMMON}/ruimte-bundles/`))).toBe(true);
+    });
+
+    test('a worktree kept inside takes a place while it is there, whatever the machine holds at that path', async () => {
+        const fs = instance();
+        for (let i = 0; i < PEER_MAX_WORKTREES; i++) {
+            const path = `/workspaces/worktree/atlas/old-${i}`;
+            await fs.mkdir(path, { recursive: true });
+            await peerLinks.recordTask(MACHINE, `old-${i}`, { projectId: PROJECT, cwd: path, worktree: true, place: PLACE });
+        }
+        const { peerTasks, bundles } = located(fs);
+
+        await expect(peerTasks.start(MACHINE, 'client-1', start({ bundle: await sent(bundles), branch: 'fix-it' }))).rejects.toMatchObject({
+            code: 'peer-worktrees-full'
+        });
+        expect(peerLinks.taskRecordsOf(MACHINE)).toHaveLength(PEER_MAX_WORKTREES);
+    });
+
+    test('an instance that is not ready starts nothing, with its reason', async () => {
+        const base = deps();
+        const peerTasks = new PeerTasks({
+            ...base,
+            projects: {
+                ...base.projects,
+                fsOf: () => {
+                    throw Object.assign(new Error('The box is stopped. Start it first'), { code: 'environment-not-ready' });
+                }
+            } as PeerTasksDeps['projects']
+        });
+
+        await expect(peerTasks.start(MACHINE, 'client-1', start())).rejects.toMatchObject({ code: 'environment-not-ready' });
+        expect(tasks.all()).toEqual([]);
+        expect(enqueued).toEqual([]);
     });
 });
