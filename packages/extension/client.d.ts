@@ -811,6 +811,8 @@ export interface EnvironmentView {
     clis?: { kind: string; title: string; installed: boolean; installable: boolean }[];
     /** An install of a CLI under way, or one that failed. */
     install?: { kind: string; state: 'installing' | 'failed'; detail?: string };
+    /** The agent accounts are inside as a copy, so a `rebuild` or `remove` takes the conversations the agents keep there. */
+    accountsCopied?: boolean;
 }
 
 /**

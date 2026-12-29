@@ -16,6 +16,7 @@ import { IgnoredCopies } from '../git/ignored-copies.ts';
 import { machineService, readGit } from '../git/machine.ts';
 import { MergeProposals } from '../git/merge-proposals.ts';
 import { forgetRepos, provideAddedFolders } from '../git/repo-cache.ts';
+import { machineStateIn } from '../git/run.ts';
 import { GitStatusWatcher } from '../git/status-watcher.ts';
 import { readStatusAt } from '../git/status.ts';
 import { agentsWorkingIn, worktreeAgents } from '../git/worktree-agents.ts';
@@ -24,7 +25,7 @@ import { WorktreeMerge } from '../git/worktree-merge.ts';
 import { WorktreePorts } from '../git/worktree-ports.ts';
 import { WorktreeSets } from '../git/worktree-sets.ts';
 import type { WorktreeTestStore } from '../git/worktree-tests.ts';
-import type { Worktrees } from '../git/worktrees.ts';
+import type { ForeignWork, Worktrees } from '../git/worktrees.ts';
 import { GitHubProvider } from '../hosts/providers/github/github-provider.ts';
 import { HostRegistry } from '../hosts/registry.ts';
 import { ShownChanges } from '../hosts/shown-changes.ts';
@@ -78,6 +79,24 @@ export interface GitBundle {
     shownChanges: ShownChanges;
 }
 
+/*
+ * What the links of this machine know of other machines' work, for the place of the repository git runs for: the same path
+ * inside an environment is another folder. Every member is asked while git runs there.
+ */
+export function foreignWork(peers: Pick<PeerLinks, 'peerBranches' | 'worktreeFolders' | 'untrustFolder'>): ForeignWork {
+    const here = (): PlaceKey | null => storedPlace(currentGit().fs.place);
+
+    return {
+        branches: () => peers.peerBranches(here()),
+        folders: () => {
+            const asked = here();
+
+            return peers.worktreeFolders().flatMap(({ place, path }) => (place === asked ? [path] : []));
+        },
+        untrust: (path, branch) => peers.untrustFolder(path, branch, here())
+    };
+}
+
 export function wireGit(
     home: string,
     identity: EndpointIdentity,
@@ -95,11 +114,12 @@ export function wireGit(
     watches.onBurst(forgetSearchCache);
     watches.onBurst(forgetRepos);
     const folders = new FolderWatcher(process.platform, watches);
+    const leftOut = machineStateIn(machineHome);
     const statuses = new GitStatusWatcher(
         process.platform,
         watches,
         () => seams.clock.now(),
-        (root) => readStatusAt(root, (top) => machineHome.stateWithin(top))
+        (root) => readStatusAt(root, leftOut)
     );
     const everyone = {
         chats: () => agents.chats.list(),
@@ -116,12 +136,7 @@ export function wireGit(
         agents: agentsInWorktrees,
         now: () => seams.clock.now(),
         checkoutRoot: () => identity.worktreeRoot,
-        foreign: {
-            // Asked while git runs for the repository, so the place is the one that repository lies in.
-            branches: () => peers.peerBranches(storedPlace(currentGit().fs.place)),
-            folders: () => peers.worktreeFolders().flatMap(({ place, path }) => (place === storedPlace(currentGit().fs.place) ? [path] : [])),
-            untrust: (path, branch) => peers.untrustFolder(path, branch, storedPlace(currentGit().fs.place))
-        }
+        foreign: foreignWork(peers)
     });
     worktrees.rootsBeside(environments.files.worktreeRootOf);
     const onMachine = machineService(worktrees);

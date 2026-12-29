@@ -3,8 +3,14 @@ import { z } from 'zod';
 import type { PlaceKey } from '../disk/place-key.ts';
 import { JsonFileStore } from '../json-file-store.ts';
 
-// Per instance (`instanceKey`), the folders of this machine it was seen to show in a way that can be written.
-const MountsSchema = z.record(z.string(), z.array(z.string()));
+const InstanceSchema = z.object({
+    // The folders of this machine it was seen to show in a way that can be written.
+    folders: z.array(z.string()),
+    accountsCopied: z.boolean().optional()
+});
+
+// Per instance (`instanceKey`), what it was last seen to show.
+const MountsSchema = z.record(z.string(), InstanceSchema);
 type Mounts = z.infer<typeof MountsSchema>;
 
 /*
@@ -16,7 +22,7 @@ export class InstanceMounts {
     readonly unreadable: boolean;
     private readonly store: JsonFileStore<Mounts>;
     private mounts: Mounts;
-    /* The file lacks folders that were seen since, as after a write that failed. */
+    /* The file lacks what was seen since, as after a write that failed. */
     private unwritten = false;
 
     /* Absent keeps them in memory, as a test does. */
@@ -30,11 +36,11 @@ export class InstanceMounts {
 
     /* Whether any instance shows a folder, or may: a file that will not read says nothing. */
     any(): boolean {
-        return this.unreadable || Object.values(this.mounts).some((folders) => folders.length > 0);
+        return this.unreadable || Object.values(this.mounts).some(({ folders }) => folders.length > 0);
     }
 
     of(key: PlaceKey): readonly string[] {
-        return this.mounts[key] ?? [];
+        return this.mounts[key]?.folders ?? [];
     }
 
     /* Answers whether one of them is new. They count from here on, written down or not; whoever calls this calls `save` after it. */
@@ -46,10 +52,21 @@ export class InstanceMounts {
             return false;
         }
 
-        this.mounts = { ...this.mounts, [key]: [...all] };
-        this.unwritten = true;
+        this.keep(key, { ...this.mounts[key], folders: [...all] });
 
         return true;
+    }
+
+    /* Whether the instance was last seen with the account folders as a copy (`EnvironmentBindings.accountsCopied`). */
+    accountsCopied(key: PlaceKey): boolean {
+        return this.mounts[key]?.accountsCopied === true;
+    }
+
+    /* Kept as for a bound project, since a stopped instance shows nothing. Whoever calls this calls `save` after it. */
+    showedAccounts(key: PlaceKey, copied: boolean): void {
+        if (!this.unreadable && copied !== this.accountsCopied(key)) {
+            this.keep(key, { folders: [...this.of(key)], accountsCopied: copied });
+        }
     }
 
     save(): void {
@@ -57,5 +74,10 @@ export class InstanceMounts {
             this.store.write(this.mounts);
             this.unwritten = false;
         }
+    }
+
+    private keep(key: PlaceKey, instance: z.infer<typeof InstanceSchema>): void {
+        this.mounts = { ...this.mounts, [key]: instance };
+        this.unwritten = true;
     }
 }

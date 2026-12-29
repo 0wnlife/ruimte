@@ -168,4 +168,12 @@ describe('agents and a checkout inside an environment', () => {
         expect(() => onGit(inside, () => of(chat('chat-live', '/project/app', turn)).in('/work/app', undefined))).toThrow('cannot tell whether an agent');
         expect(onGit(inside, () => of(chat('chat-over', '/project/app')).in('/work/app', undefined))).toEqual([]);
     });
+
+    test('are not called free of agents while one in a turn cannot be placed', async () => {
+        const workingWith = (agent: ChatInfo) =>
+            onGit(inside, () => agentsWorkingIn({ chats: () => [agent], sessions: () => [], folderAt: () => ({ kind: 'unknown' }) }, ['/work/app']));
+
+        await expect(workingWith(chat('chat-live', '/project/app', turn))).rejects.toMatchObject({ code: 'agent-working' });
+        expect(await workingWith(chat('chat-idle', '/project/app', { running: true }))).toEqual([]);
+    });
 });

@@ -107,10 +107,14 @@ export function environmentAgents({ providers, accounts, versions }: Pick<Provid
                     kind,
                     title: provider.name,
                     executable: CLI_EXECUTABLES[kind],
-                    install: installLineInside(provider.install?.commands, () => versions.npmPackageOf(kind)),
                     home: provider.home === undefined ? null : { env: provider.home.env, folder, loginEnv: provider.home.loginEnv }
                 };
             }),
+        installLine: (asked) => {
+            const kind = kinds.find((known) => known === asked);
+
+            return kind === undefined ? null : installLineInside(providers.get(kind).install?.commands, () => versions.npmPackageOf(kind));
+        },
         accountFolders: () => {
             const folders: { kind: string; folder: string }[] = [];
 

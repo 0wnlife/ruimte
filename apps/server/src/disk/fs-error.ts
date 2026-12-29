@@ -19,7 +19,6 @@ export type FsErrorCode =
     | 'not-started'
     | 'canceled'
     // The environment runs as many programs without a deadline as it may.
-    | 'busy'
     | 'timeout'
     // The environment's file guest is gone, and every call to it fails from here on.
     | 'ended'

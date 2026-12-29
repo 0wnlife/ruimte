@@ -41,7 +41,7 @@ let daemon: TestDaemon;
 beforeEach(async () => {
     ({ root, home, store, projectId, folder } = await releasedProject('ruimte-wire-language-', CONTENT));
     // An instance that was seen to show the project's folder, while no project lives in it.
-    await writeFile(join(home, 'environment-mounts.json'), JSON.stringify({ [instanceKey(STOPPED.id, 'one')]: [folder] }));
+    await writeFile(join(home, 'environment-mounts.json'), JSON.stringify({ [instanceKey(STOPPED.id, 'one')]: { folders: [folder] } }));
     daemon = await bootTestDaemon({ home, store, clock: new ManualClock() });
 });
 

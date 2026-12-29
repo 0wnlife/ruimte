@@ -22,6 +22,9 @@ export const GUEST_MAX_IN_FLIGHT = 32;
 // How long a guest that never answered waits for what it said, before it gives the reason without it.
 const STDERR_WAIT_MS = 1_000;
 
+// How long a guest that answered has to leave by itself once its input ended: it gives the programs it runs two seconds.
+export const GUEST_LEAVE_MS = 3_000;
+
 /* A frame the guest sends by itself, for a program or a watch that goes on. */
 export type GuestEvent = Exclude<GuestFrame, { kind: 'ready' | 'answer' | 'refusal' }>;
 
@@ -84,6 +87,8 @@ export class GuestLink {
     private readonly listeners: GuestListener[] = [];
     private process: ChatProcess | null = null;
     private cancelReady: () => void = () => undefined;
+    private cancelStop: () => void = () => undefined;
+    private hasExited = false;
     private inFlight = 0;
     private nextId = 1;
     private isReady = false;
@@ -100,7 +105,11 @@ export class GuestLink {
             command: [...options.command],
             cwd: options.cwd,
             env: options.env,
-            onExit: (code) => this.end(`the file guest ended with ${code ?? 'a signal'}`),
+            onExit: (code) => {
+                this.hasExited = true;
+                this.cancelStop();
+                this.end(`the file guest ended with ${code ?? 'a signal'}`);
+            },
             onError: (error) => this.end(error.message)
         });
 
@@ -298,10 +307,23 @@ export class GuestLink {
         }
     }
 
-    /* An exec that hangs would hold its pipes open, and with them the reason. */
+    /*
+     * The end of its input is what lets the guest end its programs and remove its temporary files, so the signal comes
+     * after that. One that never answered has nothing to leave behind, and an exec that hangs would hold its pipes
+     * open, and with them the reason.
+     */
     private stopProcess(): void {
-        this.process?.stdin.end();
-        this.process?.kill('SIGTERM');
+        const process = this.process;
+
+        process?.stdin.end();
+        if (this.hasExited) {
+            return;
+        }
+        if (this.isReady) {
+            this.cancelStop = this.schedule(() => process?.kill('SIGTERM'), GUEST_LEAVE_MS);
+        } else {
+            process?.kill('SIGTERM');
+        }
     }
 
     /* What the guest said before it ended, such as that the environment has no `node`, waited for briefly. */
