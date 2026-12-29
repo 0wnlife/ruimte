@@ -175,6 +175,48 @@ test('runs no command of a routine whose project left the environment it was app
     }
 });
 
+test('starts no agent of a routine whose project moved while the start was owed, and says why with the routine', async () => {
+    const { environments } = daemon.bundles.environments;
+    const { routines } = daemon.bundles.routines;
+    const environment = spyOn(environments, 'environmentOf').mockReturnValue('docker/box');
+    const { command: _command, ...rest } = nightly as Extract<Routine, { kind: 'command' }>;
+    await routines.save(projectId, 0, { ...rest, kind: 'agent', prompt: 'Look around.', provider: 'claude', mode: 'supervised', perRun: 'new' }, false);
+    const { link } = daemon;
+    const enqueue = link.enqueue.bind(link);
+    const owed = spyOn(link, 'enqueue');
+    const create = spyOn(daemon.chats, 'create');
+    /* Runs the routine, whose project is in `place` once the start is owed; `older` owes it as a Ruimte that wrote no place down. */
+    const run = async (place: string | null, older = false) => {
+        owed.mockImplementation((project, target, work, notBefore) => {
+            if (work.kind !== 'start-agent') {
+                return enqueue(project, target, work, notBefore);
+            }
+            environment.mockReturnValue(place);
+            const { environment: _place, ...payload } = work.payload;
+
+            return enqueue(project, target, older ? { ...work, payload } : work, notBefore);
+        });
+        create.mockClear();
+        await routines.runNow(projectId, 'nightly');
+        const latest = async () => (await routines.get(projectId, 'nightly')).routine.runs[0]!;
+        while ((await latest()).state !== 'failed' && create.mock.calls.length === 0) {
+            await turnOver();
+        }
+
+        return await latest();
+    };
+
+    expect(await run(null)).toMatchObject({ state: 'failed', error: expect.stringContaining('somewhere else') });
+    expect(create).not.toHaveBeenCalled();
+    environment.mockReturnValue('docker/box');
+    expect(await run('docker/box', true)).toMatchObject({ state: 'failed', error: expect.stringContaining('somewhere else') });
+    expect(create).not.toHaveBeenCalled();
+    environment.mockReturnValue('docker/box');
+    create.mockRejectedValue(new Error('no CLI in this test'));
+    await run('docker/box');
+    expect(create).toHaveBeenCalledTimes(1);
+});
+
 test("types a terminal's command only in the place a person's save approved it for", async () => {
     const { environments } = daemon.bundles.environments;
     const { sessions } = daemon.bundles.agents;

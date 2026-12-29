@@ -187,7 +187,7 @@ export async function wireRoutines({ home, machineId, stores, agents, projects, 
             remove: (id) => stores.outbox.remove(id)
         },
         agents: {
-            start: async ({ projectId, folder, chatId, routine, account, prompt, brief }) => {
+            start: async ({ projectId, folder, chatId, routine, environment, account, prompt, brief }) => {
                 // A hidden agent of the routine: in the project without a canvas, and kept when the routine goes.
                 await project.hiddenAgents.put({
                     projectId,
@@ -205,6 +205,7 @@ export async function wireRoutines({ home, machineId, stores, agents, projects, 
                         runtimeMode: routine.mode,
                         // The mode a person approved is the widest anything the run starts may have.
                         ceiling: routine.mode,
+                        environment,
                         ...(account === undefined ? {} : { account })
                     }
                 });

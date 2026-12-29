@@ -16,7 +16,9 @@ const StartAgentSchema = z.object({
         // The mode of the node that opened it, which nothing the agent starts with may be wider than; absent on an older entry.
         ceiling: RuntimeModeSchema.optional(),
         // The account of its CLI, inherited from the node that opened it; absent is the default account.
-        account: ProviderAccountIdSchema.optional()
+        account: ProviderAccountIdSchema.optional(),
+        // The environment a routine was approved in, null for the machine, and nowhere else does its agent start; absent on an older entry, which counts as the machine.
+        environment: z.string().nullable().optional()
     })
 });
 

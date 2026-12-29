@@ -55,6 +55,8 @@ export interface AgentRunStart {
     folder: string;
     chatId: string;
     routine: AgentRoutine;
+    /* The environment it was approved in, null for the machine, where alone it may start. */
+    environment: string | null;
     account?: string;
     prompt: string;
     brief: string;
@@ -692,7 +694,7 @@ export class Routines {
         const base: RoutineRun = { ...start, routineId: routine.id, projectId: project.projectId, at: this.deps.now(), state: 'starting' };
         try {
             if (routine.kind === 'agent') {
-                return await this.beginAgent(project.projectId, folder, stored, routine, base);
+                return await this.beginAgent({ projectId: project.projectId, environment }, folder, stored, routine, base);
             }
             if (routine.kind === 'command') {
                 const cwd = resolve(folder, routine.cwd ?? '.');
@@ -726,7 +728,13 @@ export class Routines {
         }
     }
 
-    private async beginAgent(projectId: string, folder: string, stored: StoredRoutine, routine: AgentRoutine, base: RoutineRun): Promise<RoutineRun> {
+    private async beginAgent(
+        { projectId, environment }: { projectId: string; environment: string | null },
+        folder: string,
+        stored: StoredRoutine,
+        routine: AgentRoutine,
+        base: RoutineRun
+    ): Promise<RoutineRun> {
         const previous = this.deps.output.latest(projectId, routine.outputKey);
         const message: RunMessage = { prompt: routine.prompt, brief: runBrief(routine, formatDue(base.due, this.deps.timeZone()), previous, base.kind) };
         if (routine.perRun === 'continue') {
@@ -755,6 +763,7 @@ export class Routines {
             folder,
             chatId,
             routine,
+            environment,
             ...(stored.local.account === undefined ? {} : { account: stored.local.account }),
             ...message
         });
