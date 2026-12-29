@@ -3,7 +3,10 @@ import { z } from 'zod';
 import { JsonFileStore } from '../json-file-store.ts';
 
 // Only the environment per project: the folder is the project index's at every lookup, so a moved project is never matched by an old path.
-const BindingsSchema = z.record(z.string(), z.object({ environment: z.string(), folders: z.array(z.string()).optional() }));
+const BindingsSchema = z.record(
+    z.string(),
+    z.object({ environment: z.string(), folders: z.array(z.string()).optional(), accountsCopied: z.boolean().optional() })
+);
 type Bindings = z.infer<typeof BindingsSchema>;
 
 /*
@@ -15,7 +18,7 @@ export class EnvironmentBindings {
     readonly unreadable: string | null;
     private readonly store: JsonFileStore<Bindings>;
     private bindings: Bindings;
-    /* The file lacks folders that were seen since, as after a write that failed. */
+    /* The file lacks what was seen since, as after a write that failed. */
     private unwritten = false;
 
     constructor(path: string | undefined) {
@@ -59,7 +62,24 @@ export class EnvironmentBindings {
         return true;
     }
 
-    /* Writes the folders the file does not have yet, also those an earlier write failed on. */
+    /* Whether the environment was last seen with the account folders as a copy, so the CLIs keep their conversations only inside. */
+    accountsCopied(projectId: string): boolean {
+        return this.bindings[projectId]?.accountsCopied === true;
+    }
+
+    /* Kept, since a person is asked about a removal while the environment is stopped and shows nothing. Whoever calls this calls `save` after it. */
+    showedAccounts(projectId: string, copied: boolean): void {
+        const binding = this.bindings[projectId];
+
+        if (this.unreadable !== null || binding === undefined || copied === (binding.accountsCopied === true)) {
+            return;
+        }
+
+        this.bindings = { ...this.bindings, [projectId]: { ...binding, accountsCopied: copied } };
+        this.unwritten = true;
+    }
+
+    /* Writes what the file does not have yet, also what an earlier write failed on. */
     save(): void {
         if (this.unwritten) {
             this.write(this.bindings);
@@ -76,8 +96,11 @@ export class EnvironmentBindings {
             throw new Error(this.unreadable);
         }
         const { [projectId]: before, ...others } = this.bindings;
+        // Of another environment nothing is known yet.
+        const { accountsCopied, ...kept } = before ?? {};
+        const same = accountsCopied !== undefined && before?.environment === environment;
 
-        this.write(environment === null ? others : { ...others, [projectId]: { ...before, environment } });
+        this.write(environment === null ? others : { ...others, [projectId]: { ...kept, environment, ...(same ? { accountsCopied } : {}) } });
     }
 
     private write(bindings: Bindings): void {

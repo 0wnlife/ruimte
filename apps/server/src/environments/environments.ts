@@ -1,6 +1,7 @@
 import { realpathSync } from 'node:fs';
 import type { Socket } from 'node:net';
 import { spawnChatProcess, type SpawnChatProcess } from '@adecore/agents/chat';
+import { isWithin } from '@adecore/utils/path';
 import { ANSWER_TIMEOUT_MS, type EnvironmentManageAction } from '@ruimte/contracts';
 import { bestEffort } from '../best-effort.ts';
 import { projectKey } from '../disk/place-key.ts';
@@ -193,6 +194,7 @@ export class Environments {
         if (environment !== null) {
             this.insideGrew();
         }
+        this.installs.stop(projectId);
         this.invalidate(projectId);
 
         return await this.refresh(projectId);
@@ -213,6 +215,7 @@ export class Environments {
         if (this.controlling.has(control)) {
             throw new Error(`${provider.title} is already starting or stopping`);
         }
+        this.installs.stop(projectId);
         this.invalidate(projectId);
         this.controlling.set(control, action);
         this.announce(this.controllingStatus(projectId, provider.id, action));
@@ -231,7 +234,7 @@ export class Environments {
             if (failure !== null) {
                 this.announce(failure);
 
-                return failure;
+                return this.withCopies(failure);
             }
         }
 
@@ -248,7 +251,7 @@ export class Environments {
 
         this.announce(status);
 
-        return status;
+        return this.withCopies(status);
     }
 
     /* Asks the provider and, when it runs, makes it ready: one at a time per project and generation, every caller sharing it. */
@@ -260,11 +263,13 @@ export class Environments {
             return running.done;
         }
 
-        const done = this.refreshNow(projectId, generation).finally(() => {
-            if (this.refreshing.get(projectId)?.done === done) {
-                this.refreshing.delete(projectId);
-            }
-        });
+        const done = this.refreshNow(projectId, generation)
+            .then((status) => this.withCopies(status))
+            .finally(() => {
+                if (this.refreshing.get(projectId)?.done === done) {
+                    this.refreshing.delete(projectId);
+                }
+            });
 
         this.refreshing.set(projectId, { generation, done });
 
@@ -382,12 +387,16 @@ export class Environments {
      * The real path is taken once, now, and kept beside the given one: the environment goes on with the folder it mounted,
      * while a process inside can point a link on the way there elsewhere.
      */
-    private showed(projectId: string, mounts: readonly Mount[]): void {
+    private showed({ projectId, shares }: EnvironmentTarget, mounts: readonly Mount[]): void {
         const writable = mounts.filter((mount) => mount.as === undefined).flatMap(({ host }) => [host, realOf(host)]);
 
         if (this.bindings.showed(projectId, writable)) {
             this.insideGrew();
         }
+        this.bindings.showedAccounts(
+            projectId,
+            mounts.some((mount) => mount.as === 'copy' && shares.some((share) => isWithin(mount.host, share.host)))
+        );
         // After the news: a write that fails ends the preparation, and what runs in a new folder has to stop all the same.
         this.bindings.save();
     }
@@ -480,7 +489,7 @@ export class Environments {
             const prepared = await this.preparer.prepare(
                 provider,
                 target,
-                (mounts) => this.showed(projectId, mounts),
+                (mounts) => this.showed(target, mounts),
                 (lease, reason) => {
                     if (this.prepared.get(projectId)?.relay !== lease) {
                         return;
@@ -532,11 +541,21 @@ export class Environments {
         return this.generations.get(projectId) ?? 0;
     }
 
-    /* What a bind or a control does first: whatever was ready or under way about the project is no longer true. */
+    /*
+     * Whatever was ready or being made ready for the project is no longer true. An install is left alone: a status that failed
+     * says nothing about the installer inside, and only a bind and a control end it.
+     */
     private invalidate(projectId: string): void {
         this.generations.set(projectId, this.generationOf(projectId) + 1);
-        this.installs.stop(projectId);
         this.drop(projectId);
+    }
+
+    /* With what a person has to know before the environment is rebuilt or removed, in any state. */
+    private withCopies(status: EnvironmentStatus): EnvironmentStatus {
+        const { projectId, environment } = status;
+        const copied = environment !== null && environment === this.bindingOf(projectId) && this.bindings.accountsCopied(projectId);
+
+        return copied ? { ...status, accountsCopied: true } : status;
     }
 
     private readyStatus(projectId: string): EnvironmentStatus {
@@ -557,7 +576,7 @@ export class Environments {
                 kind: cli.kind,
                 title: cli.title,
                 installed: placement.clis.has(cli.executable),
-                installable: cli.install !== null
+                installable: this.agents.installLineOf(cli) !== null
             })),
             ...(install === undefined ? {} : { install })
         };
@@ -594,8 +613,10 @@ export class Environments {
         } else {
             this.failures.delete(status.projectId);
         }
+        const told = this.withCopies(status);
+
         for (const listener of this.listeners) {
-            listener(status);
+            listener(told);
         }
     }
 }

@@ -60,7 +60,9 @@ export const EnvironmentStatusSchema = z.object({
     detail: z.string().max(MAX_ENVIRONMENT_DETAIL).optional(),
     // Only while ready: which CLIs are inside.
     clis: z.array(EnvironmentCliSchema).max(64).optional(),
-    install: EnvironmentInstallSchema.optional()
+    install: EnvironmentInstallSchema.optional(),
+    // The agent accounts are inside as a copy, so a rebuild or a removal takes the conversations the CLIs keep there. In every state, as last seen.
+    accountsCopied: z.boolean().optional()
 });
 export type EnvironmentStatus = z.infer<typeof EnvironmentStatusSchema>;
 
