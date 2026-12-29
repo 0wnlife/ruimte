@@ -163,6 +163,7 @@ describe.skipIf(process.platform === 'win32' || Bun.which('node') === null)('a l
                 locationOf: (id) => projects.locationOf(id),
                 fsOf: (id) => projects.fsOf(id),
                 agentWorktrees: async () => null,
+                untrusted: { follow: async () => undefined, inFolder: () => false },
                 spawn: spawnLanguageProcess,
                 onReadyChange: (listener) => located.ready.onReadyChange(listener)
             })

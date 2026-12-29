@@ -79,7 +79,9 @@ type ProtocolMessage = z.infer<typeof ProtocolMessageSchema>;
 const MountsSchema = z.array(
     z.object({
         host: z.string().refine(isAbsolute, 'a mount names an absolute host path'),
-        inside: z.string().startsWith('/', 'a mount names an absolute path inside')
+        inside: z.string().startsWith('/', 'a mount names an absolute path inside'),
+        // A word this machine does not know says nothing, and then the folder counts as one that can be written inside.
+        as: z.enum(['copy', 'read-only']).optional().catch(undefined)
     })
 );
 

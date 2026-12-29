@@ -4,7 +4,7 @@ import type { CliHome, Mount } from './boot.ts';
 export type { EnvironmentState, EnvironmentStatus };
 export type EnvironmentAction = 'start' | 'stop' | 'restart' | EnvironmentManageAction;
 
-/* A host folder the machine asks an environment to show inside, at a POSIX path the machine chose (`shareInside`). */
+/* A host folder the machine asks an environment to have inside, at a POSIX path the machine chose (`shareInside`). */
 export interface EnvironmentShare {
     host: string;
     inside: string;
@@ -18,8 +18,8 @@ export interface EnvironmentTarget {
     folder: string;
     // The instance (`instances`) a project lives in; absent for a folder on the machine.
     instance?: string;
-    // The config folders of the CLIs' accounts on this machine, which a provider that binds folders shows at `inside`, so
-    // a CLI there signs in as Ruimte's account does here. Only folders that exist.
+    // The config folders of the CLIs' accounts on this machine, which a provider makes available at `inside`, by a copy
+    // or a mount, so a CLI there signs in as Ruimte's account does here. Only folders that exist.
     shares: readonly EnvironmentShare[];
 }
 

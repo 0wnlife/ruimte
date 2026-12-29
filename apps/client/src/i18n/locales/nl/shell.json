@@ -1639,6 +1639,7 @@
         "listFailed": "De machine kon de omgevingen niet tonen.",
         "onMachine": "Op deze machine draaien",
         "onMachineDescription": "Terminals en agents starten op de machine zelf.",
+        "leaving": "Ook git draait dan weer op deze machine, met de instellingen en hooks die nu in de map staan. Controleer ze als iets in de omgeving ze kan hebben aangepast.",
         "fits": "Past bij dit project. {{description}}",
         "bindFailed": "De omgeving kon niet gekozen worden.",
         "unsupported": "Deze machine heeft geen omgevingen.",

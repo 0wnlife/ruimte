@@ -164,7 +164,8 @@ $RUIMTE_HOME/
   peer-key.json                    the key other machines let this one in under (0600), made when this machine first asks to work in one
   auth.json                        the clients this machine let in by public key, their push subscriptions, and the account the machine is on
   projects.json                    every project the machine knows: id, name, color, folder, when it was last closed, and for a project inside an environment its location (environment, instance, title)
-  environments.json                which environment each project is bound to (src/environments/CLAUDE.md)
+  environments.json                which environment each project is bound to, and the folders its environments were seen to show (src/environments/CLAUDE.md)
+  environment-mounts.json          per instance of an environment, the folders of this machine it was seen to show in a way that can be written (src/environments/CLAUDE.md)
   environment-worktrees.json       per instance of an environment, where the worktrees of each folder inside go, decided once (src/environments/CLAUDE.md)
   providers.json                   the accounts of each agent CLI: kind, label, color, config folder; never a credential
   accounts/<id>/                   0700, the config folder of an account the daemon made (a shadow home for Codex)

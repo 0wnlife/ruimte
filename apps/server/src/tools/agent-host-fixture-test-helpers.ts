@@ -521,7 +521,7 @@ const PARTS: readonly HostSource<CanvasFixture>[] = [
             hiddenAgents: fixture.store.hiddenAgents,
             startClaims: fixture.startClaims,
             snoozes: { until: (nodeId) => fixture.snoozed[nodeId] ?? null },
-            untrusted: { node: () => fixture.knobs.fromPeer, inFolder: () => false, fromPeer: () => false },
+            untrusted: { node: () => fixture.knobs.fromPeer, inFolder: () => false, follow: async () => {}, fromPeer: () => false },
             projects: {
                 locate: (id) => fixture.store.locate(id),
                 read: (id) => fixture.store.read(id),

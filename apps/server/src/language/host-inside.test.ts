@@ -4,6 +4,7 @@ import { join, win32 } from 'node:path';
 import { FakeWatch } from '@adecore/agents/testing';
 import { pathToFileUri } from '@adecore/lsp';
 import type { LanguageServerStatus } from '@ruimte/contracts';
+import { provideInsideFolders } from '../disk/machine-start.ts';
 import { MAX_WATCH_PATHS } from '../disk/project-fs.ts';
 import { locationKey, type ProjectFsSource } from '../environments/location.ts';
 import { tempHomes } from '../temp-home-test-helpers.ts';
@@ -60,7 +61,7 @@ function insideRig(
         machinePath?: typeof win32;
         /* The home inside, for the short programs that copy PHP's stubs there. */
         home?: string;
-        untrusted?: (path: string, instance: string | null) => boolean;
+        untrusted?: (path: string) => boolean;
     } = {}
 ): InsideRig {
     const spawner = fakeSpawner(options.capabilities);
@@ -122,6 +123,7 @@ function insideRig(
             requireReady();
             return Promise.resolve(options.agentWorktrees ?? null);
         },
+        untrusted: async (_projectId, path) => options.untrusted?.(path) === true,
         exec: async () => {
             requireReady();
             rig.execs++;
@@ -162,7 +164,6 @@ function insideRig(
         run: async (spec) => {
             throw new Error(`ran ${spec.command} on the machine`);
         },
-        ...(options.untrusted === undefined ? {} : { untrusted: options.untrusted }),
         ...(options.machinePath === undefined ? {} : { machinePath: options.machinePath })
     });
     rig.host.subscribe('client-1', (event) => {
@@ -397,12 +398,12 @@ describe('a project that lives inside an environment', () => {
     });
 
     it("gives work another machine sent inside no server of a person's own, judged under the instance's key", async () => {
-        const asked: Array<[string, string | null]> = [];
+        const asked: string[] = [];
         const { host } = insideRig({
             programs: ['tsgo', 'mine'],
-            untrusted: (path, instance) => {
-                asked.push([path, instance]);
-                return instance === BOX_KEY;
+            untrusted: (path) => {
+                asked.push(path);
+                return true;
             }
         });
         await host.customSave({ name: 'Mine', command: 'mine', args: [], languages: ['typescript'], patterns: [] });
@@ -410,7 +411,24 @@ describe('a project that lives inside an environment', () => {
         const opened = await host.open('client-1', { projectId: 'p1', path: 'src/a.ts', languageId: 'typescript', text: 'let a = 1;\n' });
 
         expect(opened.servers).toEqual(['typescript']);
-        expect(asked[0]).toEqual([FOLDER, BOX_KEY]);
+        expect(asked[0]).toBe(FOLDER);
+    });
+
+    it('starts and goes on inside where nothing may start on the machine', async () => {
+        const stop = provideInsideFolders({ folders: () => [FOLDER], worktreeFolders: () => [] });
+
+        try {
+            const { host, spawner, specs, ready } = insideRig();
+            await host.open('client-1', { projectId: 'p1', path: 'src/a.ts', languageId: 'typescript', text: 'let a = 1;\n' });
+            await ready();
+            await host.stopRefused();
+
+            expect(statusOf(await host.status('p1'), 'typescript')).toMatchObject({ state: 'ready' });
+            expect(specs.map((spec) => spec.cwd)).toEqual([FOLDER]);
+            expect(spawner.processes.map((process) => process.kills)).toEqual([[]]);
+        } finally {
+            stop();
+        }
     });
 
     it('watches the files inside through the project file system for a server that asked', async () => {

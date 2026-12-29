@@ -1,6 +1,7 @@
 import { posix, win32 } from 'node:path';
 import { PROJECT_DIR, type GitRepo, type GitReposResult } from '@ruimte/contracts';
 import { orUnseen } from '../disk/fs-error.ts';
+import { ifInside } from '../disk/machine-start.ts';
 import { parseSharedFile, PROJECT_FILE } from '../projects/project-files.ts';
 import { IDEA_NAME_FILE, ideaNameIn, NAME_MAX_BYTES } from '../projects/project-identity.ts';
 import { currentGit, gitBelow, gitInside, gitPaths, realOfGit } from './executor.ts';
@@ -137,7 +138,14 @@ async function scan(folder: string): Promise<string[]> {
  * runs, because a submodule is a checkout the scan would find too and only git can say it is one.
  */
 async function addSubmodules(folder: string, checkouts: readonly string[], add: (path: string, kind: GitRepo['kind']) => void): Promise<void> {
-    const lists = await Promise.all(checkouts.map(async (checkout) => (await initializedSubmodules(checkout)).map((path) => gitPaths().join(checkout, path))));
+    const lists = await Promise.all(
+        checkouts.map(async (checkout) => {
+            // One checkout git may not start in does not take the others with it: it is listed, and its own status says why.
+            const paths: string[] = await initializedSubmodules(checkout).catch(ifInside([]));
+
+            return paths.map((path) => gitPaths().join(checkout, path));
+        })
+    );
 
     for (const path of lists.flat()) {
         if (gitBelow(folder, path)) {

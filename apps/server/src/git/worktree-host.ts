@@ -28,7 +28,7 @@ interface WantedWorktree {
 
 /* The repositories of a project folder, as far as a node that starts in it goes. */
 export interface CheckoutHost {
-    /* The made worktrees of every repository of the folder; empty when it holds none. */
+    /* The made worktrees of every repository of the folder; empty when it holds none, and refused where git may not start here. */
     paths(folder: string): Promise<string[]>;
     /* The local branches of the repository the folder is in; null when it is in none. */
     branches(folder: string): Promise<string[] | null>;

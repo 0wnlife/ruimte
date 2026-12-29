@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { ownerOfNode, StartOwnerError } from './start-owner.ts';
+import { CHAT_ID_VARIABLE, ownerOfNode, StartOwnerError, withoutChatId } from './start-owner.ts';
 
 const knows = (projectId: string) => projectId !== 'gone';
 
@@ -16,6 +16,10 @@ test('a node no save has written yet belongs to the project the client names, if
     expect(ownerOfNode([], 'p1', knows)).toEqual({ kind: 'project', projectId: 'p1' });
     expect(ownerOfNode([], 'gone', knows)).toEqual({ kind: 'unknown' });
     expect(ownerOfNode([], undefined, knows)).toEqual({ kind: 'unknown' });
+});
+
+test('the id of a chat goes to no CLI', () => {
+    expect(withoutChatId({ [CHAT_ID_VARIABLE]: 'chat-1', LANG: 'C' })).toEqual({ LANG: 'C' });
 });
 
 test('a node two projects hold is the one that is named, and unknown without a name', () => {

@@ -130,6 +130,21 @@ test('a project on the machine chooses an environment, the fitting one first, an
     expect(machine.requests('environment.control')[0]).toEqual({ projectId: PROJECT, action: 'start' });
 });
 
+test('going back to the machine warns that git runs there again with the settings in the folder', async () => {
+    status = { projectId: PROJECT, environment: 'docker/container', state: 'stopped', ready: false };
+    await open();
+    await until(() => machine.requests('environment.status').length > 0);
+    await act(async () => environmentDialog.set(true));
+    await until(() => radios().length === 3);
+    expect(document.body.textContent).not.toContain('Git runs on this machine again');
+
+    await clickOn(radios()[2]!);
+    await until(() => document.body.textContent?.includes('Git runs on this machine again') === true);
+    await clickOn(buttonWithText('Use'));
+    await until(() => machine.requests('environment.bind').length === 1);
+    expect(machine.requests('environment.bind')[0]).toEqual({ projectId: PROJECT, environment: null });
+});
+
 test('an environment that fails says why', async () => {
     status = { projectId: PROJECT, environment: 'docker/container', state: 'starting', ready: false };
     await open();

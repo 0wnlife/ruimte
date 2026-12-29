@@ -3,6 +3,7 @@ import { dirname, join, resolve } from 'node:path';
 import { CodedError } from '@adecore/agents';
 import { FS_LIST_MAX_ENTRIES, type FsEntry, type FsEntryKind, type FsListResult } from '@ruimte/contracts';
 import { isMachineStatePath, NO_MACHINE_HOME, type MachineHomePolicy } from '../disk/machine-home.ts';
+import { ifInside } from '../disk/machine-start.ts';
 import { ignoredPaths } from '../git/machine.ts';
 import { firstInOrder } from './ordered.ts';
 import { classifyEntry, isBuildOutput } from './visibility.ts';
@@ -164,7 +165,8 @@ export async function listCapped(path: string, limit: number, options: ListOptio
             const ignored = await ignoredPaths(
                 entries.map((entry) => entry.path),
                 repository
-            );
+                // The files themselves are read without git, so the list stands, with nothing marked as ignored.
+            ).catch(ifInside(new Set<string>()));
             for (const entry of entries) {
                 if (ignored.has(entry.path)) {
                     entry.ignored = true;

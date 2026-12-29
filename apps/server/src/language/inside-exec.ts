@@ -6,6 +6,7 @@ import { locationKey, type InsideLocation } from '../environments/location.ts';
 import type { PlacedStart } from '../environments/place-resolver.ts';
 import type { Placement, PlaceLookup } from '../environments/placement.ts';
 import { gitExecutorOn, onGit } from '../git/executor.ts';
+import type { UntrustedFolders } from '../projects/untrusted.ts';
 import type { InsideExec, LanguageInside, WantedProgram } from './inside.ts';
 import type { LanguageChild, LanguageProcessSpec, SpawnLanguageProcess } from './runtime.ts';
 
@@ -129,7 +130,34 @@ export interface EnvironmentLanguageDeps extends InsideExecDeps {
     locationOf(projectId: string): (InsideLocation & { title: string }) | null;
     /* The worktrees of agents of a repository, read with git on whatever executor is in effect (`onGit`). */
     agentWorktrees(folder: string): Promise<{ main: string; paths: string[] } | null>;
+    untrusted: Pick<UntrustedFolders, 'follow' | 'inFolder'>;
     onReadyChange: LanguageInside['onReadyChange'];
+}
+
+/* A path that cannot be judged counts as untrusted, since a link that would tell may be what hides it. */
+async function untrustedInside({ fsOf, locationOf, untrusted }: EnvironmentLanguageDeps, projectId: string, path: string): Promise<boolean> {
+    const location = locationOf(projectId);
+
+    if (location === null) {
+        return true;
+    }
+
+    let fs: ProjectFs;
+
+    try {
+        fs = fsOf(projectId);
+    } catch {
+        // Nothing starts there now, and once it is ready every open document is judged anew.
+        return untrusted.inFolder(path, locationKey(location));
+    }
+
+    try {
+        await untrusted.follow(path, fs);
+    } catch {
+        return true;
+    }
+
+    return untrusted.inFolder(path, locationKey(location));
 }
 
 /* The language host's view of the environments: projects inside, their files and how to run a server there. */
@@ -142,6 +170,7 @@ export function environmentLanguage(deps: EnvironmentLanguageDeps): LanguageInsi
         },
         fsOf: (projectId) => deps.fsOf(projectId),
         agentWorktrees: (projectId, folder) => onGit(gitExecutorOn(deps.fsOf(projectId)), () => deps.agentWorktrees(folder)),
+        untrusted: (projectId, path) => untrustedInside(deps, projectId, path),
         exec: (projectId, folder) => insideExec(deps, projectId, folder),
         onReadyChange: (listener) => deps.onReadyChange(listener)
     };

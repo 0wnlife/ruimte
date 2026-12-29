@@ -187,6 +187,8 @@ export interface LanguageInside {
     fsOf(projectId: string): ProjectFs;
     /* The main checkout and the worktrees of agents of the repository a folder inside is in, through git there. */
     agentWorktrees(projectId: string, folder: string): Promise<{ main: string; paths: string[] } | null>;
+    /* Whether a path inside lies in a folder made from another machine's work, by where its links lead now. */
+    untrusted(projectId: string, path: string): Promise<boolean>;
     /* Makes the instance ready if it runs, and says how to run a program there; throws the reason when it cannot. */
     exec(projectId: string, folder: string): Promise<InsideExec>;
     /* Hears the key of an instance that became ready or stopped being so; answers how to stop hearing. */
@@ -200,6 +202,7 @@ export const NO_ENVIRONMENTS: LanguageInside = {
         throw new Error('This machine has no environments');
     },
     agentWorktrees: async () => null,
+    untrusted: async () => false,
     exec: async () => {
         throw new Error('This machine has no environments');
     },

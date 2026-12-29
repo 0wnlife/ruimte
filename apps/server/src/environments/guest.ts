@@ -54,6 +54,7 @@ function relay() {
         send({ c, t: 'o' });
         sent.set(c, 0);
         socket.on('data', (data) => {
+            if (sockets.get(c) !== socket) return;
             send({ c, t: 'd', d: data.toString('base64') });
             sent.set(c, sent.get(c) + data.length);
             if (sent.get(c) >= WINDOW) socket.pause();
@@ -74,7 +75,8 @@ function relay() {
         } else if (frame.t === 'a') {
             sent.set(frame.c, Math.max(0, sent.get(frame.c) - frame.n));
             if (sent.get(frame.c) < WINDOW) socket.resume();
-        } else if (frame.t === 'e') { sockets.delete(frame.c); socket.end(); }
+        // Read on after the end, or a paused socket would never see the other side close.
+        } else if (frame.t === 'e') { sockets.delete(frame.c); socket.end(); socket.resume(); }
     }, 0);
     process.stdin.on('end', () => process.exit(0));
 }
@@ -94,6 +96,7 @@ function files() {
     const PIPES_GRACE_MS = 2000;
     const COALESCE_MS = 100;
     const POLL_MS = 2000;
+    const STREAM_START_MS = 200;
     const { O_RDONLY, O_WRONLY, O_CREAT, O_EXCL, O_APPEND } = fs.constants;
     // A pipe opened without O_NONBLOCK waits for its other end, and with it everything asked of this process.
     const O_SAFE = (fs.constants.O_NONBLOCK || 0) | (fs.constants.O_NOFOLLOW || 0);
@@ -427,6 +430,17 @@ function files() {
     };
     const kill = (args) => { const run = runs.get(Number(args.run)); if (run) run.stop(); return null; };
 
+    /*
+     * On a Mac all watchers of this process share one stream of events, which starts over whenever one joins or leaves
+     * and tells nothing of what happens until it runs. So every watch then hears that anything may have changed.
+     */
+    let restarting = null;
+    const streamRestarted = () => {
+        if (process.platform !== 'darwin') return;
+        clearTimeout(restarting);
+        restarting = setTimeout(() => { for (const held of watches.values()) held.tell(null); }, STREAM_START_MS);
+    };
+
     function watch(args) {
         const id = Number(args.id);
         const recursive = args.recursive !== false;
@@ -436,8 +450,11 @@ function files() {
         let overflow = false;
         let flush = null;
         let close = () => {};
-        const finish = () => { watches.delete(id); clearTimeout(flush); close(); };
+        const finish = () => { watches.delete(id); clearTimeout(flush); clearInterval(present); close(); };
         const end = (error) => { if (watches.has(id)) { finish(); send({ w: id, end: errorOf(error) }); } };
+        // A watcher stays silent once its folder is gone, and on a Mac about its going too.
+        const checkPresent = () => { try { fs.lstatSync(actual); } catch (error) { end(error); } };
+        const present = setInterval(checkPresent, POLL_MS);
         const at = (rel) => rel === '' ? actual : path.join(actual, rel);
         const kindNow = (rel, told) => {
             if (told !== 'moved') return told;
@@ -453,8 +470,7 @@ function files() {
                 send(overflow ? { w: id, overflow: true } : { w: id, changes });
                 pending.clear();
                 overflow = false;
-                // A watcher stays silent once its folder is gone.
-                try { fs.lstatSync(actual); } catch (error) { end(error); }
+                checkPresent();
             }, COALESCE_MS);
         };
         const poll = () => {
@@ -486,19 +502,21 @@ function files() {
             }, POLL_MS);
             close = () => clearInterval(timer);
         };
-        watches.set(id, { finish });
+        watches.set(id, { finish, tell });
         try {
             const watcher = fs.watch(actual, { recursive }, (event, filename) => tell(filename ? String(filename) : null, event === 'rename' ? 'moved' : 'changed'));
-            close = () => watcher.close();
+            close = () => { watcher.close(); streamRestarted(); };
             watcher.on('error', () => {
                 if (!watches.has(id)) return;
-                watcher.close();
+                close();
                 // What came between is not known, so it reads as everything.
                 try { poll(); tell(null); } catch (error) { end(error); }
             });
         } catch {
-            try { poll(); } catch (error) { watches.delete(id); throw error; }
+            try { poll(); } catch (error) { finish(); throw error; }
+            return null;
         }
+        streamRestarted();
         return null;
     }
 

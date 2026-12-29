@@ -7,8 +7,8 @@ import { LANGUAGE_ERROR_CODES } from '@ruimte/contracts';
 import { orUnseen } from '../disk/fs-error.ts';
 import { directoryWatcherOf } from '../disk/fs-watcher.ts';
 import { isDirectory } from '../disk/is-directory.ts';
+import { refuseStartInside, startRefusal } from '../disk/machine-start.ts';
 import { isInside, type PathFlavor } from '../disk/paths.ts';
-import type { PlaceKey } from '../disk/place-key.ts';
 import { readAll, type ProjectFs } from '../disk/project-fs.ts';
 import { realOfNearest } from '../disk/real-path.ts';
 import { errorText } from '../error-text.ts';
@@ -44,7 +44,11 @@ export interface ProjectFiles {
     /* The line a file request stops at. */
     refuse(path: string): Promise<void>;
     /* Whether a path lies in a folder made from another machine's work. */
-    untrusted(path: string): boolean;
+    untrusted(path: string): boolean | Promise<boolean>;
+    /* The folder `program` starts in for one of the project; a rejection with the reason where it may not start. */
+    startFolder(folder: string, program: string): Promise<string>;
+    /* Why `program` may not start in a folder of the project, or go on in it; null when it may. */
+    startRefusal(folder: string, program: string): Promise<string | null>;
     /* The worktrees of agents of the repository a folder is in; null outside one, and a rejection when they cannot be read. */
     agentWorktrees(folder: string): Promise<AgentWorktrees | null>;
     /* Null while nothing can be watched there, which leaves the servers on what they read themselves. */
@@ -61,11 +65,8 @@ export interface MachineFilesOptions {
     machinePath?: PathFlavor;
     /* What the project's file watching reaches the platform and the clock through; the system's by default. */
     watch?: { platform?: NodeJS.Platform; seams?: WatchSeams; stat?: StatPath };
-    /*
-     * Whether a path lies in a folder made from another machine's work, where no server runs the code it holds; none by
-     * default. `instance` is the key of the one a path inside is in, null for a path on the machine.
-     */
-    untrusted?: (path: string, instance: PlaceKey | null) => boolean;
+    /* Whether a path on the machine lies in a folder made from another machine's work, where no server runs the code it holds; none by default. */
+    untrusted?: (path: string) => boolean;
     /* The main checkout of the repository a folder is in and the worktrees the daemon made for the nodes of agents there; null outside a repository. None by default. */
     agentWorktrees?: (folder: string) => Promise<AgentWorktrees | null>;
 }
@@ -110,7 +111,15 @@ export class MachineFiles implements ProjectFiles {
     }
 
     untrusted(path: string): boolean {
-        return this.options.untrusted?.(path, null) === true;
+        return this.options.untrusted?.(path) === true;
+    }
+
+    startFolder(folder: string, program: string): Promise<string> {
+        return refuseStartInside(folder, program);
+    }
+
+    startRefusal(folder: string, program: string): Promise<string | null> {
+        return startRefusal(folder, program);
     }
 
     async agentWorktrees(folder: string): Promise<AgentWorktrees | null> {
@@ -133,9 +142,9 @@ export class InsideFiles implements ProjectFiles {
     private readonly inside: LanguageInside;
     private readonly projectId: string;
     private readonly home: InsideHome;
-    private readonly options: Pick<MachineFilesOptions, 'untrusted' | 'watch'>;
+    private readonly options: Pick<MachineFilesOptions, 'watch'>;
 
-    constructor(inside: LanguageInside, projectId: string, home: InsideHome, options: Pick<MachineFilesOptions, 'untrusted' | 'watch'>) {
+    constructor(inside: LanguageInside, projectId: string, home: InsideHome, options: Pick<MachineFilesOptions, 'watch'>) {
         this.inside = inside;
         this.projectId = projectId;
         this.home = home;
@@ -194,8 +203,17 @@ export class InsideFiles implements ProjectFiles {
         // A path inside never reaches the machine's own state, and its file system keeps it to the project.
     }
 
-    untrusted(path: string): boolean {
-        return this.options.untrusted?.(path, this.home.key) === true;
+    untrusted(path: string): Promise<boolean> {
+        return this.inside.untrusted(this.projectId, path);
+    }
+
+    // A server that runs inside is where its folder belongs, so whether something may start on the machine is not asked.
+    async startFolder(folder: string): Promise<string> {
+        return folder;
+    }
+
+    async startRefusal(): Promise<null> {
+        return null;
     }
 
     /* Keyed by the instance too, so a choice for a folder of the machine never holds for the same path inside. */

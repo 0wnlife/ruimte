@@ -14,8 +14,9 @@ type ChatProcess = ReturnType<SpawnChatProcess>;
  *
  * A frame is one line of JSON: `{ c, t, d?, n? }`, the connection and its turn: `o` open, `d` data in base64, `a` how many
  * bytes of data its other end took, `e` end, and the guest's one `r` when it listens. Either side stops reading a
- * connection that has `RELAY_WINDOW` bytes the other has not taken, so a slow end never piles data up in between. A line
- * that is no frame (a login banner of the exec) is skipped on both ends.
+ * connection that has `RELAY_WINDOW` bytes the other has not taken, so a slow end never piles data up in between. The machine
+ * trusts no count from inside for that: while the exec does not take what is written to it, it reads nothing more of either
+ * side. A line that is no frame (a login banner of the exec) is skipped on both ends.
  */
 const FrameSchema = z.discriminatedUnion('t', [
     z.object({ c: z.int(), t: z.enum(['o', 'e', 'r']) }),
@@ -35,6 +36,11 @@ export const RELAY_READY_TIMEOUT_MS = 20_000;
 // Far above a frame of one socket read in base64, and the connections hooks, context and MCP hold at once.
 const MAX_LINE_LENGTH = 4 * 1024 * 1024;
 const MAX_CONNECTIONS = 256;
+
+// An exec that takes nothing for this long is stuck; the first look whether it does again comes soon, later ones less often.
+export const RELAY_BEHIND_TIMEOUT_MS = 60_000;
+const FIRST_LOOK_MS = 5;
+const MAX_LOOK_MS = 1_000;
 
 // How long a relay that never listened waits for what its guest said, before it gives the reason without it.
 const STDERR_WAIT_MS = 1_000;
@@ -75,6 +81,11 @@ export class Relay {
     // Null until the spawn answered: an exec that fails at once can end the relay from inside the spawn.
     private process: ChatProcess | null = null;
     private readonly sockets = new Map<number, Connection>();
+    // Sockets the guest ended whose last bytes the machine still has to take.
+    private readonly closing = new Set<Socket>();
+    // Set while the exec does not take what is written to it; settles once it does, or the relay ends.
+    private behind: ReturnType<typeof Promise.withResolvers<void>> | null = null;
+    private behindTimer: ReturnType<typeof setTimeout> | undefined;
     private readonly port: number;
     private readonly deps: RelayDeps;
     private readonly listening = Promise.withResolvers<void>();
@@ -120,10 +131,16 @@ export class Relay {
         this.ended = true;
         this.stopProcess();
         clearTimeout(this.readyTimer);
+        clearTimeout(this.behindTimer);
+        this.behind?.resolve();
         for (const { socket } of this.sockets.values()) {
             socket.destroy();
         }
         this.sockets.clear();
+        for (const socket of this.closing) {
+            socket.destroy();
+        }
+        this.closing.clear();
         if (!this.isReady) {
             void this.stderrTail().then((tail) => this.listening.reject(new Error(tail === '' ? reason : `${reason}: ${tail}`)));
         } else if (tell) {
@@ -175,6 +192,10 @@ export class Relay {
                 if (frame !== null) {
                     this.receive(frame);
                 }
+                // Most frames are answered, so reading on would pile answers up as well.
+                if (this.behind !== null) {
+                    await this.behind.promise;
+                }
             }
         }
     }
@@ -197,7 +218,7 @@ export class Relay {
             // Out of the map first, so its close sends the guest no end for the new connection of that id.
             this.sockets.delete(frame.c);
             old?.socket.destroy();
-            if (this.sockets.size >= MAX_CONNECTIONS) {
+            if (this.sockets.size + this.closing.size >= MAX_CONNECTIONS) {
                 this.send({ c: frame.c, t: 'e' });
 
                 return;
@@ -227,13 +248,24 @@ export class Relay {
                 socket.destroy();
             }
         } else if (frame.t === 'a') {
-            connection.sent = Math.max(0, connection.sent - frame.n);
-            if (connection.sent < RELAY_WINDOW) {
-                socket.resume();
+            if (frame.n > connection.sent) {
+                this.close('the way back to the machine took more than it was sent');
+
+                return;
             }
+            connection.sent -= frame.n;
+            this.readOn(connection);
         } else {
             this.sockets.delete(frame.c);
-            socket.end();
+            this.closing.add(socket);
+            // Nobody inside reads its answer any more, so it goes as soon as the machine has the last bytes, also when it is paused.
+            socket.end(() => socket.destroy());
+        }
+    }
+
+    private readOn({ socket, sent }: Connection): void {
+        if (sent < RELAY_WINDOW && this.behind === null) {
+            socket.resume();
         }
     }
 
@@ -249,11 +281,12 @@ export class Relay {
             }
             this.send({ c: id, t: 'd', d: data.toString('base64') });
             connection.sent += data.length;
-            if (connection.sent >= RELAY_WINDOW) {
+            if (connection.sent >= RELAY_WINDOW || this.behind !== null) {
                 socket.pause();
             }
         });
         socket.on('close', () => {
+            this.closing.delete(socket);
             if (this.sockets.get(id) === connection) {
                 this.sockets.delete(id);
                 this.send({ c: id, t: 'e' });
@@ -263,9 +296,40 @@ export class Relay {
     }
 
     private send(frame: Frame): void {
-        if (!this.ended) {
-            this.process?.stdin.write(`${JSON.stringify(frame)}\n`);
+        if (!this.ended && this.process?.stdin.write(`${JSON.stringify(frame)}\n`) === false) {
+            this.fallBehind();
         }
+    }
+
+    /* The exec has more waiting than it takes: every connection stops being read until it took it. */
+    private fallBehind(): void {
+        if (this.behind !== null) {
+            return;
+        }
+        this.behind = Promise.withResolvers<void>();
+        for (const { socket } of this.sockets.values()) {
+            socket.pause();
+        }
+        this.lookAgain(FIRST_LOOK_MS, 0);
+    }
+
+    /* The process says only in the answer to a write whether it took what waited, so an empty line, which the guest skips, asks it. */
+    private lookAgain(ms: number, waited: number): void {
+        this.behindTimer = setTimeout(() => {
+            if (this.process?.stdin.write('\n') !== false) {
+                const { behind } = this;
+
+                this.behind = null;
+                for (const connection of this.sockets.values()) {
+                    this.readOn(connection);
+                }
+                behind?.resolve();
+            } else if (waited + ms >= RELAY_BEHIND_TIMEOUT_MS) {
+                this.close('the way back to the machine stopped taking what it was sent');
+            } else {
+                this.lookAgain(Math.min(ms * 2, MAX_LOOK_MS), waited + ms);
+            }
+        }, ms);
     }
 }
 
@@ -273,7 +337,7 @@ export class Relay {
 export interface RelayLease {
     readonly ready: Promise<void>;
     end(): void;
-    /* One more hold on the same relay, which may outlive this one; answers how to let go of it. */
+    /* One more hold on the same relay, which may outlive this one; answers how to let go of it. Throws once the relay ended. */
     join(): () => void;
 }
 
@@ -297,7 +361,16 @@ export class SharedRelays {
         const shared = this.relays.get(network) ?? this.start(network, start);
         const letGo = this.hold(network, shared, onEnd);
 
-        return { ready: shared.relay.ready, end: letGo, join: () => this.hold(network, shared, () => undefined) };
+        return { ready: shared.relay.ready, end: letGo, join: () => this.join(network, shared) };
+    }
+
+    private join(network: string, shared: SharedRelay): () => void {
+        // A process that held a relay that is gone would run without hooks, context and MCP, and nothing would say so.
+        if (this.relays.get(network) !== shared) {
+            throw new Error('the way back to the machine ended while it was starting. Try again.');
+        }
+
+        return this.hold(network, shared, () => undefined);
     }
 
     /* Ends every relay, whoever still holds it. */

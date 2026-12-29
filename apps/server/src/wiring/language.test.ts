@@ -1,39 +1,66 @@
-import { afterAll, beforeAll, describe, expect, spyOn, test } from 'bun:test';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, spyOn, test } from 'bun:test';
 import { ManualClock } from '@adecore/agents/testing';
+import type { ProjectContent } from '@ruimte/contracts';
 import { locationKey } from '../environments/location.ts';
+import type { EnvironmentProvider } from '../environments/provider.ts';
+import type { ProjectStore } from '../projects/project-store.ts';
 import { placeInside } from '../testing/fake-instance.ts';
 import { FakeProjectFs } from '../testing/fake-project-fs.ts';
 import { bootTestDaemon, releasedProject, stopAll, type TestDaemon } from '../testing/test-daemon.ts';
 
-/* What a daemon wires its language servers to, for a project that lives inside an environment. */
+/* Where the project of the first group lives. */
 const BOX = { environment: 'dev/box', instance: 'one' };
-let daemon: TestDaemon;
-let fs: FakeProjectFs;
-let released: Awaited<ReturnType<typeof releasedProject>>;
 
-beforeAll(async () => {
-    released = await releasedProject('ruimte-wired-language-', { name: 'repo', color: '#123456', views: [] });
-    fs = new FakeProjectFs({ place: placeInside(BOX) }).seed({ [`${released.folder}/eslint.config.js`]: '', [`${released.folder}/a.ts`]: '' });
-    // As the registry says of a project inside; the folder of the same path stays on the machine.
-    spyOn(released.store, 'locationOf').mockImplementation(() => ({ ...BOX, title: 'Dev box' }));
-    spyOn(released.store, 'fsOf').mockImplementation(() => fs);
-    daemon = await bootTestDaemon({ home: released.home, store: released.store, clock: new ManualClock() });
-    daemon.bundles.language.host.subscribe('client-1', () => undefined);
-});
+const CONTENT = {
+    name: 'Shop',
+    color: '#123456',
+    views: [{ kind: 'canvas', id: 'main', name: 'Canvas', nodes: [], texts: [], edges: [], layouts: [] }]
+} as ProjectContent;
 
-afterAll(() => stopAll([daemon], released.store, released.root));
-
-async function serversOfScript(): Promise<readonly string[]> {
-    const { host } = daemon.bundles.language;
-    const target = { projectId: released.projectId, path: 'a.ts' };
-    const { servers } = await host.open('client-1', { ...target, languageId: 'typescript', text: '' });
-
-    await host.closeDocument('client-1', target);
-
-    return servers;
-}
+/* An environment that is there and does not run, so binding a project to it starts nothing. */
+const STOPPED: EnvironmentProvider = {
+    id: 'acme.box/box',
+    instance: 1,
+    title: 'Box',
+    description: '',
+    joinsArguments: false,
+    actions: [],
+    instances: null,
+    network: () => Promise.resolve('host'),
+    detect: () => Promise.resolve(true),
+    status: () => Promise.resolve({ state: 'stopped' }),
+    control: () => Promise.resolve(),
+    exec: () => Promise.resolve(['box']),
+    mounts: () => Promise.resolve([])
+};
 
 describe('the language servers of a project inside an environment', () => {
+    let daemon: TestDaemon;
+    let fs: FakeProjectFs;
+    let released: Awaited<ReturnType<typeof releasedProject>>;
+
+    beforeAll(async () => {
+        released = await releasedProject('ruimte-wired-language-', { name: 'repo', color: '#123456', views: [] });
+        fs = new FakeProjectFs({ place: placeInside(BOX) }).seed({ [`${released.folder}/eslint.config.js`]: '', [`${released.folder}/a.ts`]: '' });
+        // As the registry says of a project inside; the folder of the same path stays on the machine.
+        spyOn(released.store, 'locationOf').mockImplementation(() => ({ ...BOX, title: 'Dev box' }));
+        spyOn(released.store, 'fsOf').mockImplementation(() => fs);
+        daemon = await bootTestDaemon({ home: released.home, store: released.store, clock: new ManualClock() });
+        daemon.bundles.language.host.subscribe('client-1', () => undefined);
+    });
+
+    afterAll(() => stopAll([daemon], released.store, released.root));
+
+    async function serversOfScript(): Promise<readonly string[]> {
+        const { host } = daemon.bundles.language;
+        const target = { projectId: released.projectId, path: 'a.ts' };
+        const { servers } = await host.open('client-1', { ...target, languageId: 'typescript', text: '' });
+
+        await host.closeDocument('client-1', target);
+
+        return servers;
+    }
+
     test('read the worktrees of agents with the git of that environment', async () => {
         await daemon.bundles.language.host.setWorktreeBuild(released.projectId, true).catch(() => undefined);
 
@@ -50,5 +77,30 @@ describe('the language servers of a project inside an environment', () => {
 
         await peers.untrustFolder(released.folder, 'work', locationKey(BOX));
         expect(await serversOfScript()).toEqual(['typescript']);
+    });
+});
+
+describe('the language servers of a project on this machine', () => {
+    let root: string;
+    let store: ProjectStore;
+    let projectId: string;
+    let daemon: TestDaemon;
+
+    beforeEach(async () => {
+        let home: string;
+        ({ root, home, store, projectId } = await releasedProject('ruimte-wire-language-', CONTENT));
+        daemon = await bootTestDaemon({ home, store, clock: new ManualClock() });
+    });
+
+    afterEach(() => stopAll([daemon], store, root));
+
+    test('ask again whether they may run when a project is bound to an environment', async () => {
+        const { environments, language } = daemon.bundles;
+        environments.environments.attach({ environments: () => [STOPPED], onEnvironmentsChanged: () => () => undefined });
+        const asked = spyOn(language.host, 'stopRefused');
+
+        await environments.environments.bind(projectId, STOPPED.id);
+
+        expect(asked).toHaveBeenCalledTimes(1);
     });
 });

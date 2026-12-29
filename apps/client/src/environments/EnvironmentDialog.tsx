@@ -147,6 +147,11 @@ export function EnvironmentDialog() {
                     />
                 )}
                 {owner !== null && status !== null && status.ready && value === bound && <EnvironmentClis owner={owner} status={status} />}
+                {bound !== ON_MACHINE && value === ON_MACHINE && (
+                    <p role="status" className="mt-3 text-sm text-text-muted">
+                        {t('environment.leaving')}
+                    </p>
+                )}
             </div>
         </PromptDialog>
     );

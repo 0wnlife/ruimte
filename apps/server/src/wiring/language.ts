@@ -1,5 +1,6 @@
 import { join } from 'node:path';
 import type { AgentLineageStore } from '@adecore/agents/coordination';
+import { bestEffort } from '../best-effort.ts';
 import type { SqlAnalysis } from '../database/sql-analysis.ts';
 import type { MachineHome } from '../disk/machine-home.ts';
 import type { SharedWatch } from '../disk/shared-watch.ts';
@@ -33,7 +34,7 @@ interface LanguageInput {
     machineHome: MachineHome;
     watches: SharedWatch;
     projects: ProjectStore;
-    environments: Pick<Environments, 'place' | 'processIn' | 'ready'>;
+    environments: Pick<Environments, 'place' | 'processIn' | 'ready' | 'onInsideGrew'>;
     sqlAnalysis: SqlAnalysis;
     agents: AgentsBundle;
     providers: ProvidersBundle;
@@ -67,7 +68,7 @@ export async function wireLanguage({
         // A compiled daemon ignores local sources and installs the pinned native releases.
         native: new NativePolicy({ checkouts: { 'php-native': phpLanguageServerCheckout(compiled), 'sql-native': sqlLanguageServerCheckout(compiled) } }),
         sqlSettings: (projectId) => sqlAnalysis.settingsOf(projectId),
-        untrusted: (path, instance) => agents.untrusted.inFolder(path, instance),
+        untrusted: (path) => agents.untrusted.inFolder(path, null),
         agentWorktrees: (folder) => git.worktrees.agentWorktrees(folder),
         // A project that lives inside an environment runs its servers there, found on its PATH, with its files through its guest.
         inside: environmentLanguage({
@@ -76,11 +77,13 @@ export async function wireLanguage({
             locationOf: (projectId) => projects.locationOf(projectId),
             fsOf: (projectId) => projects.fsOf(projectId),
             agentWorktrees: (folder) => git.placed.worktrees.agentWorktrees(folder),
+            untrusted: agents.untrusted,
             spawn: spawnLanguageProcess,
             onReadyChange: (listener) => environments.ready.onReadyChange(listener)
         })
     });
     await host.load();
+    environments.onInsideGrew(() => void bestEffort('Stopping the language servers of a folder an environment shows', host.stopRefused()));
     const editorAssist = new EditorAssistModel({ home, registry: providers.providers, accounts: providers.accounts });
     const provenance = new ProvenanceService({
         home,

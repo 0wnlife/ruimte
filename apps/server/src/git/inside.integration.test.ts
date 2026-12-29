@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { spawnChatProcess } from '@adecore/agents/chat';
 import { hostFs } from '../disk/host-fs.ts';
+import { provideInsideFolders } from '../disk/machine-start.ts';
 import { projectKey } from '../disk/place-key.ts';
 import type { ProjectFs } from '../disk/project-fs.ts';
 import { startGuestFs, type GuestFs } from '../environments/guest-client.ts';
@@ -79,6 +80,22 @@ for (const name of places) {
             expect(result.summary).not.toBe('');
             expect((await gitIn(repo, ['log', '-1', '--format=%s'])).trim()).toBe('add two');
             expect((await inside(() => readStatusAt(repo))).files).toEqual([]);
+        });
+
+        test('starts in a folder a process inside can write only when it runs inside itself', async () => {
+            const stop = provideInsideFolders({ folders: () => [folder], worktreeFolders: () => [] });
+
+            try {
+                const status = inside(() => runGit(['status'], repo));
+
+                if (name === 'host') {
+                    await expect(status).rejects.toMatchObject({ code: 'runs-inside' });
+                } else {
+                    expect((await status).code).toBe(0);
+                }
+            } finally {
+                stop();
+            }
         });
 
         test('adds a worktree beside the repository and lists it', async () => {

@@ -53,6 +53,11 @@ function holdsGit(discovery: string): boolean {
     return discovery.includes(SEPARATOR);
 }
 
+/* Whether a folder or one above it holds a `.git`, told without starting git. */
+export async function isBelowGit(folder: string): Promise<boolean> {
+    return holdsGit((await discoveryOf(folder)) ?? '');
+}
+
 /*
  * The checkout root of a folder, asked of git once per folder for as long as what git searches stays
  * the same. Every client that comes back after a reconnect asks for the same folder, and each ask was a

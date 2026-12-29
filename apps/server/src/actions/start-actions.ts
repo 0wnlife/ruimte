@@ -47,7 +47,7 @@ import type { ProjectFs } from '../disk/project-fs.ts';
 import { errorText } from '../error-text.ts';
 import type { WorktreeWant } from '../git/worktree-host.ts';
 import { newId } from '../projects/ids.ts';
-import { untrustedStartProblem, type PlacedFolder } from '../projects/untrusted.ts';
+import { untrustedStartProblem } from '../projects/untrusted.ts';
 import { opensAsChat } from '../providers/table.ts';
 import { refuseMissingNodes } from '../views/own-view.ts';
 import { MAX_PROJECT_VIEWS } from '../views/views.ts';
@@ -61,11 +61,13 @@ function kindOf(starts: Pick<AgentStartHost, 'provider'>, role: TeamRole): 'chat
 }
 
 /*
- * A path the untrusted folders are judged against, in the place its project lives: the machine, or the instance whose
- * file system it is on, since a path inside can equal a folder here and the one says nothing about the other.
+ * Whether a path leads into a folder made from another machine's work, judged in the place its project lives: a path
+ * inside an environment can equal a folder here, and the one says nothing about the other.
  */
-function placedPath(path: string | undefined, fs: ProjectFs): PlacedFolder | undefined {
-    return path === undefined ? undefined : { path, place: storedPlace(fs.place) };
+async function isUntrustedPath({ untrusted }: ServerActionContext['host'], path: string, fs: ProjectFs): Promise<boolean> {
+    await untrusted.follow(path, fs);
+
+    return untrusted.inFolder(path, storedPlace(fs.place));
 }
 
 /*
@@ -75,14 +77,10 @@ function placedPath(path: string | undefined, fs: ProjectFs): PlacedFolder | und
 function refuseUntrustedStart(
     host: ServerActionContext['host'],
     callerId: string,
-    cwd: PlacedFolder | undefined,
-    agents: Array<{ provider: AgentKind; chat: boolean }>,
-    folder?: PlacedFolder
+    inUntrusted: boolean,
+    agents: Array<{ provider: AgentKind; chat: boolean }>
 ): void {
-    const { untrusted } = host;
-    // A bounded opener is no node and gives no cwd, so the folder it works in is what is judged for it.
-    const inUntrusted = [cwd, folder].some((placed) => placed !== undefined && untrusted.inFolder(placed.path, placed.place));
-    if (!untrusted.node(callerId) && !inUntrusted) {
+    if (!host.untrusted.node(callerId) && !inUntrusted) {
         return;
     }
     for (const agent of agents) {
@@ -402,7 +400,7 @@ async function startDesignChat(input: StartInput, call: Parameters<StartHandler>
     requireInstalled(host.starts, await host.starts.installedAgents(), kind);
     const prompt = await startPrompt(input.prompt ?? null, input.promptFile ?? null, host, place.folder, false);
     requireTaskPrompt(input.task ?? null, prompt, false);
-    refuseUntrustedStart(host, caller.caller, undefined, [{ provider: kind, chat: true }]);
+    refuseUntrustedStart(host, caller.caller, false, [{ provider: kind, chat: true }]);
     const runtimeMode = input.mode ?? undefined;
     const account = await namedAccount(caller, kind, place.projectId, input.account, null);
     // What the project holds once the start runs, taken away again when a step of it fails.
@@ -584,13 +582,10 @@ const startAgentNow: StartHandler = async (input, call) => {
     requireTaskPrompt(input.task ?? null, prompt, onLine);
     const checkedCwd = input.cwd == null ? undefined : await checkWorkCwd(host, work, input.cwd);
     // A bounded opener gives no cwd, and an agent of another project stands in none of this one's folders, so the project's own folder is judged for both.
-    refuseUntrustedStart(
-        host,
-        caller.caller,
-        placedPath(checkedCwd, work.fs),
-        [{ provider: kind, chat }],
-        bounded || context.origin !== undefined ? placedPath(place.folder, projectFsOf(host.projects, place.projectId)) : undefined
-    );
+    const inUntrusted =
+        (checkedCwd !== undefined && (await isUntrustedPath(host, checkedCwd, work.fs))) ||
+        ((bounded || context.origin !== undefined) && (await isUntrustedPath(host, place.folder, projectFsOf(host.projects, place.projectId))));
+    refuseUntrustedStart(host, caller.caller, inUntrusted, [{ provider: kind, chat }]);
     const runtimeMode = chat ? (input.mode ?? undefined) : terminalMode(caller, input.mode ?? undefined, ceiling);
     const account = await namedAccount(caller, kind, place.projectId, input.account, input.machine);
     context.stillAllowed?.();
@@ -931,12 +926,14 @@ async function startTeam(...[input, call]: Parameters<TeamHandler>): Promise<Awa
 
     // Everything that touches the disk or git runs before the lock, so a slow repository holds up no save.
     const cwd = input.cwd === null ? undefined : await checkWorkCwd(host, work, input.cwd);
+    const inUntrusted =
+        (cwd !== undefined && (await isUntrustedPath(host, cwd, work.fs))) ||
+        (context.origin !== undefined && (await isUntrustedPath(host, place.folder, projectFsOf(host.projects, place.projectId))));
     refuseUntrustedStart(
         host,
         caller.caller,
-        placedPath(cwd, work.fs),
-        roles.map((role) => ({ provider: role.provider, chat: kindOf(host.starts, role) === 'chat' })),
-        context.origin === undefined ? undefined : placedPath(place.folder, projectFsOf(host.projects, place.projectId))
+        inUntrusted,
+        roles.map((role) => ({ provider: role.provider, chat: kindOf(host.starts, role) === 'chat' }))
     );
     const worktrees = input.worktree
         ? await startWorktrees(caller, work, remote !== null, dryRun, cwd, () => roles.map((role) => ({ fresh: branchSlug(role.title) })))

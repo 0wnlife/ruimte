@@ -1,10 +1,14 @@
 import { describe, expect, it } from 'bun:test';
-import type { SpawnResult } from '../disk/project-fs.ts';
+import { ProjectFsError } from '../disk/fs-error.ts';
+import type { ProjectFs, SpawnResult } from '../disk/project-fs.ts';
 import { BOOT_SCRIPT } from '../environments/boot.ts';
+import { locationKey } from '../environments/location.ts';
 import type { PlacedStart } from '../environments/place-resolver.ts';
 import type { Placement, PlaceLookup } from '../environments/placement.ts';
+import { UntrustedFolders } from '../projects/untrusted.ts';
+import { placeInside } from '../testing/fake-instance.ts';
 import { FakeProjectFs } from '../testing/fake-project-fs.ts';
-import { FIND_PROGRAMS_SCRIPT, insideExec } from './inside-exec.ts';
+import { environmentLanguage, FIND_PROGRAMS_SCRIPT, insideExec } from './inside-exec.ts';
 import { catalogPrograms, insideProfile, missingInside, type WantedProgram } from './inside.ts';
 import type { LanguageProcessSpec } from './runtime.ts';
 import { fakeSpawner, settle } from './test-fakes.ts';
@@ -187,6 +191,65 @@ describe('insideExec', () => {
         const { deps } = rig({ kind: 'blocked', reason: 'Box is stopped' });
 
         await expect(insideExec(deps, 'p1', '/workspaces/app')).rejects.toThrow('Box is stopped');
+    });
+});
+
+describe('whether a path inside came from another machine', () => {
+    const BOX = { environment: 'dev', instance: 'box' };
+    const SENT = '/workspaces/sent';
+    const LINK = '/workspaces/app/shortcut';
+
+    function judgeOver(fs: FakeProjectFs, fsOf: () => ProjectFs = () => fs): (path: string) => Promise<boolean> {
+        const untrusted = new UntrustedFolders({
+            lineage: { peerOf: () => null, startedBy: () => null, forkedFrom: () => null },
+            folders: () => [{ path: SENT, place: locationKey(BOX) }],
+            cwdOf: () => null,
+            homeOf: () => null
+        });
+        const language = environmentLanguage({
+            ...rig().deps,
+            fsOf,
+            locationOf: () => ({ ...BOX, title: 'Box' }),
+            agentWorktrees: async () => null,
+            untrusted,
+            onReadyChange: () => () => undefined
+        });
+
+        return (path) => language.untrusted('p1', path);
+    }
+
+    function filesWithLink(): FakeProjectFs {
+        const fs = new FakeProjectFs({ place: placeInside(BOX) }).seed({ [`${SENT}/a.ts`]: '', '/workspaces/app/a.ts': '' });
+        const realpath = fs.realpath.bind(fs);
+        fs.realpath = async (path) => (path === LINK ? SENT : await realpath(path));
+
+        return fs;
+    }
+
+    it('is judged by where its links lead', async () => {
+        const judge = judgeOver(filesWithLink());
+
+        expect(await judge('/workspaces/app')).toBe(false);
+        expect(await judge(LINK)).toBe(true);
+    });
+
+    it('counts as such when nothing says where it leads', async () => {
+        const fs = filesWithLink();
+        const judge = judgeOver(fs);
+        fs.realpath = async () => {
+            throw new ProjectFsError('timeout', 'no answer');
+        };
+
+        expect(await judge('/workspaces/app')).toBe(true);
+    });
+
+    it('is judged as it is written while the environment is not ready, where nothing starts', async () => {
+        const judge = judgeOver(filesWithLink(), () => {
+            throw new Error('Box is stopped');
+        });
+
+        expect(await judge('/workspaces/app')).toBe(false);
+        expect(await judge(SENT)).toBe(true);
     });
 });
 

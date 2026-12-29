@@ -60,6 +60,7 @@ import type {
 import { bestEffort } from '../best-effort.ts';
 import { ClientSinks } from '../client-sinks.ts';
 import type { FileDownload } from '../disk/download.ts';
+import { ifInside } from '../disk/machine-start.ts';
 import type { PlaceKey } from '../disk/place-key.ts';
 import { errorText } from '../error-text.ts';
 import { realTimers, type Timers } from '../timers.ts';
@@ -529,7 +530,7 @@ export class LanguageHost {
             await this.worktreeBuild.set(worktrees.main, on);
             for (const project of this.projects.values()) {
                 // One that cannot be read now has nothing running that builds, and takes the choice once its environment is back.
-                if ((await project.files.agentWorktrees(project.folder).catch(() => null))?.main === worktrees.main) {
+                if ((await this.worktreesOf(project).catch(() => null))?.main === worktrees.main) {
                     await this.applyBuildHold(project);
                 }
             }
@@ -1027,6 +1028,22 @@ export class LanguageHost {
         }
     }
 
+    /*
+     * Ends every server in a folder where nothing may start on this machine anymore, since a project went into an
+     * environment or that one shows another folder. A server reads its folder for as long as it runs, not only at its start.
+     * One that runs inside an environment is where it belongs and goes on.
+     */
+    async stopRefused(): Promise<void> {
+        const projects = [...this.projects.values(), ...this.ending];
+
+        await Promise.all(projects.flatMap((project) => [...project.servers.values()].map((server) => server.stopIfRefused())));
+    }
+
+    /* The worktrees of agents in the repository of a folder. None where git may not start: no server runs there either, and says so itself. */
+    private worktreesOf({ files, folder }: ProjectPlace): Promise<AgentWorktrees | null> {
+        return files.agentWorktrees(folder).catch(ifInside(null));
+    }
+
     async close(): Promise<void> {
         this.unhearReady();
         await Promise.all([...this.projects.keys()].map((projectId) => this.end(projectId)));
@@ -1086,7 +1103,7 @@ export class LanguageHost {
         const kinds: LanguageServerId[] = primary === null ? [] : [primary];
         // Work another machine sent is judged where it lies: a path inside under its instance's key, never by the bare path.
         const { files, folder } = project;
-        const untrusted = files.untrusted(folder) || files.untrusted(files.paths.resolve(folder, storedPath));
+        const untrusted = (await files.untrusted(folder)) || (await files.untrusted(files.paths.resolve(folder, storedPath)));
         if (untrusted) {
             // A server of a person's own may run anything of the folder too, so it stays off there with the catalog's that do.
             return { kinds: primary === null || KIND_PROFILES[primary].runsProjectCode === true ? [] : [primary], held: [] };
@@ -1138,11 +1155,12 @@ export class LanguageHost {
      * a person turned building on for it, which is what lets them turn it off again. While the worktrees cannot be read,
      * which is how an environment that is not ready answers, nothing says that building is allowed, so it is held.
      */
-    private async standingOf({ files, folder }: ProjectPlace, path: string): Promise<{ held: boolean; allowed: boolean }> {
+    private async standingOf(place: ProjectPlace, path: string): Promise<{ held: boolean; allowed: boolean }> {
+        const { files } = place;
         let worktrees: AgentWorktrees | null;
 
         try {
-            worktrees = await files.agentWorktrees(folder);
+            worktrees = await this.worktreesOf(place);
         } catch {
             return { held: true, allowed: false };
         }
@@ -1293,7 +1311,7 @@ export class LanguageHost {
                 clock: this.clock,
                 now: this.options.now,
                 files: project.files,
-                ownTypescript: !project.files.untrusted(project.folder),
+                ownTypescript: !this.machine.untrusted(project.folder),
                 buildHeld: () => project.buildHeld,
                 ...(this.options.sqlSettings === undefined ? {} : { sqlSettings: () => this.options.sqlSettings!(project.projectId) }),
                 hooks: this.hooks
