@@ -25,7 +25,7 @@ import { listedArtifacts, useArtifactList } from '@/output/artifacts';
 import { openArtifact } from '@/output/open';
 import { showInProject } from '@/project/open';
 import { readProjectSource, subscribeProjectSource, type ProjectSource } from '@/project/project-source';
-import { revealNode, showView } from '@/project/views';
+import { revealNode, showInPlace } from '@/project/views';
 import { loadedCanvas, type TextElement } from '@/state/canvas';
 import { useDocument } from '@/state/document';
 import { memoByIdentity } from '@/state/identity-memo';
@@ -315,7 +315,7 @@ function useProjectReferables(chatId: string, draws: (extensionId: string) => bo
 /* A chip's click: a view opens, a node is zoomed to on its canvas, which comes to the front first. */
 function openHere(id: string): void {
     if (useDocument.getState().views.some((view) => view.id === id)) {
-        showView(id);
+        showInPlace(id);
         return;
     }
     revealNode(id);

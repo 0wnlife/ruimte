@@ -3,20 +3,19 @@ import { isCanvasView, type AgentKind, type ProjectView, type ProviderInfo, stor
 import type { StoreApi } from 'zustand';
 import { listed } from '@/actions/words';
 import { browserRouteAvailable } from '@/clients/browser/owner-route';
-import { locateView } from '@/layout/split';
 import { basenameOf } from '@/paths/file-path';
 import type { ViewDeletionFacts } from '@/project/view-deletion';
 import type { AgentTarget, AgentSession } from '@/state/agent-availability';
 import { liveCanvas, type CanvasState } from '@/state/canvas';
 import { currentEndpointId } from '@/state/current-endpoint';
-import { useDocument, type DocumentState } from '@/state/document';
+import { openViewIds, useDocument, type DocumentState } from '@/state/document';
 import { useProject } from '@/state/project';
 
 /* What the canvas, view and layout actions share: finding what they act on, and refusing what they cannot. */
 
-/* A view in any cell of the grid. Only a view on screen has an editor, and so anything to act on. */
+/* A view in any cell of the grid or on the main canvas over it. Only a view on screen has an editor, and so anything to act on. */
 export function isOnScreen(state: DocumentState, viewId: string): boolean {
-    return state.layout !== null && locateView(state.layout, viewId) !== null;
+    return openViewIds(state).includes(viewId);
 }
 
 /* The focus says nothing here: a blur that lands after a press in another cell still means the canvas it left. */

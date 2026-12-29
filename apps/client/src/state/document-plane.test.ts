@@ -87,6 +87,37 @@ describe('a main canvas over the grid', () => {
         expect(state()).toMatchObject({ plane: null, activeViewId: 'c' });
     });
 
+    test('comes back with the way back of a show, also when only the main canvas made way', () => {
+        for (const opened of ['a', 'c']) {
+            state().showPlane('main-1', ['a', 'b']);
+            state().focusMember('b');
+            const { plane, layout } = state();
+            const shown = state().showView(opened)!;
+            expect(state()).toMatchObject({ plane: null, activeViewId: opened });
+
+            state().undoShowView(shown);
+            expect(state()).toMatchObject({ plane, activeViewId: 'b' });
+            expect(viewIdsIn(state().layout!)).toEqual(viewIdsIn(layout!));
+        }
+    });
+
+    test('keeps a canvas on it in place, and opens any other view in the grid', () => {
+        state().showPlane('main-1', ['a', 'b']);
+        state().showInPlace('b');
+        expect(state()).toMatchObject({ plane: { id: 'main-1' }, activeViewId: 'b' });
+
+        state().showInPlace('c');
+        expect(state()).toMatchObject({ plane: null, activeViewId: 'c' });
+    });
+
+    test('remembers the locks of a canvas on it, beside the camera of its cell', () => {
+        state().showPlane('main-1', ['a', 'b']);
+        const { locks } = liveCanvas('a')!;
+        defaultCanvases.of('a').setState({ locks: { ...locks, pan: true } });
+
+        expect(state().exportLocal().views.a).toEqual({ camera: A_CAMERA, focusedNodeId: null, locks: { ...locks, pan: true } });
+    });
+
     test('is not moved by the commands of the grid', () => {
         state().showPlane('main-1', ['a', 'b']);
         const { plane } = state();

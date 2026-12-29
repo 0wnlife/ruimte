@@ -50,7 +50,7 @@ import { pinScroll } from '@/layout/pin-scroll';
 import { frameOf } from '@/main-canvas/frames';
 import { contentOfEditor } from '@/main-canvas/members';
 import { showFileOnCanvas } from '@/project/views';
-import { isNodeActive, maximizedNodeOf, useCanvas, useCanvasCamera, useCanvasStore, type CanvasState } from '@/state/canvas';
+import { cameraLocksOf, isNodeActive, maximizedNodeOf, useCanvas, useCanvasCamera, useCanvasStore, type CanvasState } from '@/state/canvas';
 import { useEndpointId } from '@/state/current-endpoint';
 import { canLink } from '@/state/edge-lines';
 import { defaultNodeSize } from '@/state/node-size';
@@ -412,11 +412,7 @@ export function Canvas({ frame }: { frame?: ReactNode }) {
     }, [canvasStore]);
 
     const flushWheel = useWheelCamera(rootRef, canvasStore, {
-        // The maximized node stays where it is, so a camera moving behind it would only be lost.
-        locks: () => {
-            const s = canvasStore.getState();
-            return maximizedNodeOf(s) === null ? s.locks : { pan: true, zoom: true };
-        },
+        locks: () => cameraLocksOf(canvasStore.getState()),
         ownsWheel: () => !framed && (isSpaceDown() || gestureRef.current?.kind === 'pan' || gestureRef.current?.kind === 'box'),
         onPan: (active) => {
             wheelPanning.current = active;
@@ -955,9 +951,11 @@ export function Canvas({ frame }: { frame?: ReactNode }) {
         if (paths.length === 0) {
             return;
         }
-        const points = dropPoints(toWorld(canvasStore.getState().camera, screenPoint(e)), paths.length, dropStep());
+        // The drop names no focus, so the canvas under the pointer says itself that it takes the files.
+        const { camera, viewId: onto } = canvasStore.getState();
+        const points = dropPoints(toWorld(camera, screenPoint(e)), paths.length, dropStep());
         for (const [index, path] of paths.entries()) {
-            void showFileOnCanvas(path, points[index]!);
+            void showFileOnCanvas(path, points[index]!, onto ?? undefined);
         }
     };
 

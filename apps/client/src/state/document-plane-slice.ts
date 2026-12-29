@@ -3,7 +3,7 @@ import type { DocumentKit } from '@/state/document-model';
 import { same } from '@/state/same';
 
 /* The main canvas over the grid. The grid keeps its layout, so what a person had open is there again once they leave. */
-export function createDocumentPlaneSlice({ get, peers, commit }: DocumentKit): Pick<DocumentState, 'showPlane' | 'focusMember' | 'leavePlane'> {
+export function createDocumentPlaneSlice({ get, peers, commit }: DocumentKit): Pick<DocumentState, 'showPlane' | 'focusMember' | 'leavePlane' | 'showInPlace'> {
     return {
         showPlane(id, members) {
             const { plane, layout } = get();
@@ -36,6 +36,16 @@ export function createDocumentPlaneSlice({ get, peers, commit }: DocumentKit): P
 
             if (plane !== null) {
                 commit(layout);
+            }
+        },
+
+        showInPlace(id) {
+            const { plane, focusMember, showView } = get();
+
+            if (plane?.members.includes(id) === true) {
+                focusMember(id);
+            } else {
+                showView(id);
             }
         }
     };

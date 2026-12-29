@@ -4,7 +4,7 @@ import { useTranslation } from 'react-i18next';
 import { createNodeAction } from '@/action-port/person-actions';
 import { useLinkedMachines } from '@/output/linked-machines';
 import { openArtifact } from '@/output/open';
-import { showView } from '@/project/views';
+import { showInPlace } from '@/project/views';
 import { canvasSettled } from '@/state/canvas';
 import { useEndpointId } from '@/state/current-endpoint';
 import { useDocument } from '@/state/document';
@@ -26,7 +26,7 @@ export function usePinCanvases() {
  * project on it, so a node never points at another machine's Output.
  */
 export async function pinArtifact(artifact: Artifact, version: string | null, viewId: string): Promise<void> {
-    showView(viewId);
+    showInPlace(viewId);
     if (!(await canvasSettled(viewId))) {
         return;
     }

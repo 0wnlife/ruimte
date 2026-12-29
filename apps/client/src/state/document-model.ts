@@ -19,9 +19,12 @@ import {
     dropView,
     focusedViewId,
     locateView,
+    showViewIn,
     shownViewIdsIn,
+    singleLayout,
     viewIdsIn,
     type CellAt,
+    type ShownView,
     type SplitZone
 } from '@/layout/split';
 import type { CanvasState } from '@/state/canvas';
@@ -48,6 +51,11 @@ export interface Plane {
     members: readonly string[];
     /* The canvas a person works in, or null while the main canvas itself has the keyboard. */
     focused: string | null;
+}
+
+/* What showing a view did, with the main canvas that made way for it, so the way back leads there again. */
+export interface ShownInGrid extends ShownView {
+    plane: Plane | null;
 }
 
 /* The plane with the members that are still canvases of the project. */
@@ -277,6 +285,29 @@ export function provideHeldInCell(check: (viewId: string) => boolean): void {
 /* Whether another view may not take the place of this one: a pinned loose tab, or edits that would go with it. */
 export function isHeldInCell(viewId: string | null): boolean {
     return viewId !== null && heldInCell(viewId);
+}
+
+/*
+ * Shows a view in the grid, which takes the place of a main canvas over it. Null when there is nothing to go back to: the
+ * view was in front already, or the grid was empty.
+ */
+export function showInGrid({ get, commit }: Pick<DocumentKit, 'get' | 'commit'>, id: string, newTab = false): ShownInGrid | null {
+    const { layout, plane } = get();
+    const moved = layout === null ? null : showViewIn(layout, id, { newTab: newTab || isHeldInCell(focusedViewId(layout)) });
+
+    if (moved !== null) {
+        commit(moved.layout);
+
+        return { ...moved, plane };
+    }
+
+    const next = layout ?? singleLayout(id);
+
+    if (layout === null || plane !== null) {
+        commit(next);
+    }
+
+    return plane === null ? null : { layout: next, at: next.focus, replaced: null, from: next.focus, plane };
 }
 
 /* A view into a cell's zone. One that would take the place of a held view becomes a tab beside it. */

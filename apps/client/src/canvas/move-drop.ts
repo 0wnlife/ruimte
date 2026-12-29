@@ -4,7 +4,7 @@ import type { StoreApi } from 'zustand';
 import { snapToGrid, toWorld, type Point, type Rect } from '@/canvas-model/math';
 import { moveIdsOf, moveTargetsOf, type MovePick } from '@/canvas/move-pick';
 import { moveToCanvas } from '@/canvas/move-to';
-import { showView } from '@/project/views';
+import { showInPlace } from '@/project/views';
 import { carriedByGroups, defaultCanvases, type CanvasState } from '@/state/canvas';
 import { canStandInCell, useDocument } from '@/state/document';
 import { startNodeDrag, type ClientPoint, type NodeDropSpot } from '@/surface/node-drag';
@@ -147,7 +147,7 @@ export function carrySelection(
             sourceViewId,
             label: only !== undefined && only !== '' ? only : i18next.t('shell:nodeDrag.items', { count: ids.length }),
             takes: (viewId) => takesSelection(sourceViewId, viewId),
-            open: (spot) => (spot.place === 'tab' ? useDocument.getState().activateTab(spot.viewId) : showView(spot.viewId)),
+            open: (spot) => (spot.place === 'tab' ? useDocument.getState().activateTab(spot.viewId) : showInPlace(spot.viewId)),
             drop: (spot, at) => dropOn(pick, spot, at, grab),
             // Only the editor the press began in, and only over its canvas: the bar of its cell is no place to move on.
             resume: (spot, at) => defaultCanvases.peek(sourceViewId) === store && worldPointIn(spot.element, sourceViewId, at) !== null && resume(at),

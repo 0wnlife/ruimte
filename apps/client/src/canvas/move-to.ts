@@ -5,7 +5,7 @@ import { perform } from '@/action-port/perform';
 import { moveSelectionToViewAction, type MoveSelectionOutcome, type MoveSelectionTarget } from '@/action-port/person-actions';
 import type { Point } from '@/canvas-model/math';
 import type { MovePick, MoveTarget } from '@/canvas/move-pick';
-import { showView } from '@/project/views';
+import { showInPlace } from '@/project/views';
 import { createDialogState } from '@/registry/dialog-state';
 import { canvasSettled, defaultCanvases } from '@/state/canvas';
 import { canStandInCell, useDocument } from '@/state/document';
@@ -152,7 +152,7 @@ function settle(asked: Asked, outcome: MoveSelectionOutcome, toastRefusal: boole
  * The person stays where they were until they ask.
  */
 function openCanvas(viewId: string, ids: readonly string[]): void {
-    showView(viewId);
+    showInPlace(viewId);
 
     // Another window has this canvas and came to the front with it. Its editor is not in this one, so nothing here selects or waits.
     if (!canStandInCell(useDocument.getState(), viewId)) {

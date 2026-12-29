@@ -35,12 +35,13 @@ import { createCanvasTextsSlice } from '@/state/canvas-texts-slice';
 import { textRect } from '@/state/edge-lines';
 import { editorBindings } from '@/state/editor-bindings';
 import { createEditorRegistry } from '@/state/editors';
-import type { EditorHook } from '@/state/workspace-stores';
+import { useEditorsOf, type EditorHook } from '@/state/workspace-stores';
 import type { CanvasPatch } from './canvas-model';
 
 export type { AgentStatus, NodeKind } from '@ruimte/contracts';
 export { setCameraClock } from '@/state/canvas-camera-history';
 export {
+    cameraLocksOf,
     carriedByGroups,
     GROUP_HEADER_PX,
     maximizedNodeOf,
@@ -328,6 +329,11 @@ export const {
     live: liveCanvas,
     subscribe: subscribeCanvases
 } = editorBindings(defaultCanvases);
+
+/* The canvases of these views that are on screen, for what a main canvas shows of all of its canvases together. */
+export function useCanvasesOf(viewIds: readonly string[]): readonly StoreApi<CanvasState>[] {
+    return useEditorsOf(defaultCanvases, viewIds);
+}
 
 /* What the editor of a view on screen holds. An editor made for a cell holds nothing until its view is loaded into it, so before that this is null too. */
 export function loadedCanvas(viewId: string): CanvasState | null {

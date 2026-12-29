@@ -12,12 +12,10 @@ import {
     isSameCell,
     moveCell,
     runSplitCommands,
-    showViewIn,
-    singleLayout,
     undoShowView
 } from '@/layout/split';
 import type { DocumentState } from '@/state/document';
-import { canStandInCell, dropBesideHeld, isHeldInCell, type DocumentKit } from '@/state/document-model';
+import { canStandInCell, dropBesideHeld, isHeldInCell, planeWithin, showInGrid, type DocumentKit } from '@/state/document-model';
 import { isElsewhere, reachElsewhere } from '@/state/view-homes';
 
 export function createDocumentGridSlice({
@@ -58,19 +56,7 @@ export function createDocumentGridSlice({
         },
 
         showView(id, options) {
-            const state = get();
-            if (!canStandInCell(state, id)) {
-                return null;
-            }
-            if (state.layout === null) {
-                commit(singleLayout(id));
-                return null;
-            }
-            const shown = showViewIn(state.layout, id, { newTab: options?.newTab === true || isHeldInCell(focusedViewId(state.layout)) });
-            if (shown !== null || state.plane !== null) {
-                commit(shown?.layout ?? state.layout);
-            }
-            return shown;
+            return canStandInCell(get(), id) ? showInGrid({ get, commit }, id, options?.newTab) : null;
         },
 
         undoShowView(shown) {
@@ -78,14 +64,16 @@ export function createDocumentGridSlice({
             if (state.layout === null) {
                 return;
             }
+            // A main canvas that ended meanwhile makes way again as soon as it is held against the machine's list.
+            const plane = planeWithin(shown.plane, state.views);
             const leaving = shown.tab?.viewId ?? cellAt(state.layout, shown.at)?.viewId;
             if (leaving !== undefined && isHeldInCell(leaving)) {
-                commit(focusCell(state.layout, shown.from));
+                commit(focusCell(state.layout, shown.from), plane);
                 return;
             }
             // A loose view that was replaced is closed by now, and a closed tab does not come back with this.
             const back = shown.replaced !== null && !canStandInCell(state, shown.replaced) ? { ...shown, replaced: null } : shown;
-            commit(undoShowView(state.layout, back));
+            commit(undoShowView(state.layout, back), plane);
         },
 
         dropViewAt(viewId, at, zone) {

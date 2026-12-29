@@ -1,21 +1,6 @@
-import {
-    activateTab,
-    canDropAsTab,
-    canSplit,
-    cellAt,
-    cellViewIds,
-    closeTab,
-    dropAsTab,
-    dropView,
-    focusedViewId,
-    locateView,
-    moveTabBy,
-    replaceViewId,
-    showViewIn,
-    singleLayout
-} from '@/layout/split';
+import { activateTab, canDropAsTab, canSplit, cellAt, cellViewIds, closeTab, dropAsTab, dropView, locateView, moveTabBy, replaceViewId } from '@/layout/split';
 import type { DocumentState } from '@/state/document';
-import { canStandInCell, dropBesideHeld, isHeldInCell, type DocumentKit } from '@/state/document-model';
+import { canStandInCell, dropBesideHeld, showInGrid, type DocumentKit } from '@/state/document-model';
 
 export function createDocumentTabsSlice({
     get,
@@ -27,17 +12,7 @@ export function createDocumentTabsSlice({
 > {
     return {
         showLoose(key) {
-            const layout = get().layout;
-            if (layout === null) {
-                commit(singleLayout(key));
-                return null;
-            }
-            const shown = showViewIn(layout, key, { newTab: isHeldInCell(focusedViewId(layout)) });
-            if (shown === null) {
-                return null;
-            }
-            commit(shown.layout);
-            return shown;
+            return showInGrid({ get, commit }, key);
         },
 
         dropLooseAt(key, at, zone) {

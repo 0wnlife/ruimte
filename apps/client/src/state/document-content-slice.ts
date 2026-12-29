@@ -141,9 +141,10 @@ export function createDocumentContentSlice({
             ]);
             const next = { ...viewLocal };
             // The editor of a view that was just deleted lives until the grid lets go of it, and has nothing left to say.
-            // A canvas on a main canvas is seen through a camera that is not its own, so what it looked at in a cell stays.
-            for (const view of views.filter((each) => open.has(each.id) && plane?.members.includes(each.id) !== true)) {
-                next[view.id] = localOfView(view, peers);
+            for (const view of views.filter((each) => open.has(each.id))) {
+                const local = localOfView(view, peers);
+                // A canvas on a main canvas is seen through a camera that is not its own, so what it looked at in a cell stays.
+                next[view.id] = plane?.members.includes(view.id) === true ? { ...local, camera: viewLocal[view.id]?.camera ?? null } : local;
             }
             return {
                 activeViewId: layout === null ? null : focusedViewId(layout),

@@ -6,8 +6,10 @@ import { createNodeAction, linkNodesAction } from '@/action-port/person-actions'
 import { useChatChooser } from '@/chat-offer/chat-chooser';
 import { chatsLinkedTo } from '@/context/sources';
 import { focusChat } from '@/plan/plan-actions';
-import { canvasForNode, showFileOnCanvas, showView } from '@/project/views';
+import { showFileOnCanvas, showInPlace } from '@/project/views';
 import { canvasOfNode } from '@/state/canvas';
+import { canvasInReach } from '@/state/canvas-target';
+import { useDocument } from '@/state/document';
 import { noteDraftChange } from '@/state/draft-sync';
 import { chatWrittenTo, hiddenAgents } from '@/state/hidden-agents';
 import { defaultNodeSize } from '@/state/node-size';
@@ -106,13 +108,13 @@ export function linkedChatsOfNode(nodeId: string): string[] {
 }
 
 async function startChatIn(folder: string, offer: SelectionOffer, provider: AgentKind | null): Promise<string | null> {
-    const viewId = canvasForNode();
+    const viewId = canvasInReach(useDocument.getState())?.id;
 
-    if (viewId === null) {
+    if (viewId === undefined) {
         return null;
     }
 
-    showView(viewId);
+    showInPlace(viewId);
 
     const chatId = await createNodeAction('chat', {
         viewId,

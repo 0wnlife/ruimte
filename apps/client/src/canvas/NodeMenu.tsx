@@ -64,7 +64,7 @@ import { useGroupWorktrees, useGroupWorktreeSets, useWorktreeOf, useWorktreeSetO
 import { NodeMenuSlot } from '@/extensions/SlotSurfaces';
 import { FileActionItems } from '@/files/FileActionItems';
 import { FlagSubmenu } from '@/project/FlagSubmenu';
-import { askOpenAsView, showView } from '@/project/views';
+import { askOpenAsView, showInPlace } from '@/project/views';
 import { setRunsHidden, useRunsHidden } from '@/routines/runs-hidden';
 import { canvasOfNode, maximizedNodeOf, useCanvas, useCanvasStore, type CanvasNode } from '@/state/canvas';
 import { useEndpointId } from '@/state/current-endpoint';
@@ -175,7 +175,7 @@ function NodeMenuContent({ id, viewId: targetViewId, node, onRename, snooze, cre
 
     const canvas = () => {
         if (viewId !== null) {
-            showView(viewId);
+            showInPlace(viewId);
         }
         return canvasOfNode(id) ?? canvasStore;
     };

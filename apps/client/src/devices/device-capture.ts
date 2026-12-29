@@ -1,12 +1,11 @@
 import { DEVICE_IMPORT_CAPTURE_MAX_BYTES, type DeviceCaptureResult, type DeviceInfo } from '@ruimte/contracts';
 import i18next from 'i18next';
-import { createViewAction, placeViewOnCanvasAction } from '@/action-port/person-actions';
+import { createViewAction } from '@/action-port/person-actions';
 import { base64Of } from '@/base64';
 import { captureFileName } from '@/capture/capture-file';
 import { recordingKey, useDevices } from '@/clients/devices/state';
 import { downloadBlob } from '@/download';
-import { canvasInReach } from '@/state/canvas-target';
-import { useDocument } from '@/state/document';
+import { createOnCanvas } from '@/project/views';
 import { isConnectionError } from '@/transport-api/transport';
 import { machineAnswers } from '@/transport/features';
 import { readMachineFile } from '@/transport/machine-url';
@@ -45,18 +44,12 @@ export async function saveScreenshot(endpointId: string, device: Device): Promis
 
 /* False when no canvas is in reach to put it on. */
 export async function placeScreenshotOnCanvas(endpointId: string, device: Device): Promise<boolean> {
-    // Chosen before the view is made, since the new view opens over the focused cell.
-    const target = canvasInReach(useDocument.getState());
-    if (target === null) {
-        return false;
-    }
-    const capture = await requireClient(endpointId).capture(device);
-    const path = await onWorkspaceMachine(endpointId, device, capture);
-    const id = await createViewAction('file', { path, name: captureFileName(device.name, new Date(), 'png') });
-    if (id !== null) {
-        placeViewOnCanvasAction(id, target.id);
-    }
-    return true;
+    return createOnCanvas(async () => {
+        const capture = await requireClient(endpointId).capture(device);
+        const path = await onWorkspaceMachine(endpointId, device, capture);
+
+        return createViewAction('file', { path, name: captureFileName(device.name, new Date(), 'png') });
+    });
 }
 
 /*

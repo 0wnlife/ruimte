@@ -23,12 +23,20 @@ import {
 import { useContext } from 'react';
 import { createStore, type StoreApi } from 'zustand';
 import type { LooseStrip } from '@/layout/legacy-files-cell';
-import type { CellAt, ShownView, SplitDirection, SplitZone } from '@/layout/split';
+import type { CellAt, SplitDirection, SplitZone } from '@/layout/split';
 import { defaultCanvases } from '@/state/canvas';
 import { defaultDiagrams } from '@/state/diagram';
 import { createDocumentContentSlice } from '@/state/document-content-slice';
 import { createDocumentGridSlice } from '@/state/document-grid-slice';
-import { cellViewOf, createDocumentKit, type DocumentPeers, type Plane, type StandaloneRequest, type TrashedView } from '@/state/document-model';
+import {
+    cellViewOf,
+    createDocumentKit,
+    type DocumentPeers,
+    type Plane,
+    type ShownInGrid,
+    type StandaloneRequest,
+    type TrashedView
+} from '@/state/document-model';
 import { createDocumentNodesSlice } from '@/state/document-nodes-slice';
 import { createDocumentPlaneSlice } from '@/state/document-plane-slice';
 import { createDocumentTabsSlice } from '@/state/document-tabs-slice';
@@ -38,7 +46,7 @@ import type { CrossMove, MovedItems } from '@/state/moved-items';
 import { CellViewContext, storeHook } from '@/state/workspace-stores';
 import type { CanvasPatch } from './canvas-model';
 
-export { canStandInCell, cellViewOf, openViewIds, shownViewIds, type Plane } from '@/state/document-model';
+export { canStandInCell, cellViewOf, openViewIds, shownViewIds, type Plane, type ShownInGrid } from '@/state/document-model';
 
 export interface DocumentState {
     /* In sidebar order. A canvas on screen is stale here, since its editor holds the edits until `exportViews`. */
@@ -116,18 +124,21 @@ export interface DocumentState {
     /* The canvas of the main canvas a person works in; null is the main canvas itself. The one left behind keeps no selection. */
     focusMember(viewId: string | null): void;
     leavePlane(): void;
+    /* Brings a view in front where it stands: a canvas of the main canvas on screen takes the focus there, any other view is shown in the grid. */
+    showInPlace(id: string): void;
     /* The same as `setActiveView`, for a view someone else asked for: it answers what moved, so a toast can put it back.
-       Null when nothing moved, which is a view this document does not have or the one already in front. */
-    showView(id: string, options?: { newTab?: boolean }): ShownView | null;
+       Null when nothing moved, which is a view this document does not have or the one already in front.
+       A main canvas that made way is part of what moved. */
+    showView(id: string, options?: { newTab?: boolean }): ShownInGrid | null;
     /* The way back out of that toast, run against the grid as it stands when the button is pressed. */
-    undoShowView(shown: Omit<ShownView, 'layout'>): void;
+    undoShowView(shown: Omit<ShownInGrid, 'layout'>): void;
     /* A view into a cell's zone: the four edges split, the middle takes the place of what is there. */
     dropViewAt(viewId: string, at: CellAt, zone: SplitZone): void;
     /*
      * A loose view, whose content `state/files.ts` holds, put on screen: a tab in the focused host, else in
      * the place of the focused cell's view. Null when nothing moved.
      */
-    showLoose(key: string): ShownView | null;
+    showLoose(key: string): ShownInGrid | null;
     /* A loose view lands in a cell's zone, standing nowhere yet or moving from where it stands. False when the grid has no room. */
     dropLooseAt(key: string, at: CellAt, zone: SplitZone): boolean;
     /* A loose view joins the tabs of a cell, which becomes a host. False when it already fills that cell alone. */

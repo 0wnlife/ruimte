@@ -6,11 +6,10 @@ import i18next from 'i18next';
 import { create } from 'zustand';
 import { perform } from '@/action-port/perform';
 import { focusNodeAction } from '@/action-port/person-actions';
-import { viewIdsIn } from '@/layout/split';
 import { foldableIds, resultsText, revealOptions, type PlanFilter } from '@/plan/plan-view';
-import { revealNode, showView } from '@/project/views';
+import { revealNode, showInPlace, showView } from '@/project/views';
 import { liveCanvas } from '@/state/canvas';
-import { useDocument } from '@/state/document';
+import { openViewIds, useDocument } from '@/state/document';
 import { hiddenAgents } from '@/state/hidden-agents';
 import { endpointKey } from '@/state/keys';
 import { useToasts } from '@/state/toasts';
@@ -111,15 +110,16 @@ export function focusChat(chatId: string): void {
         return;
     }
 
-    const { views, layout, setActiveView } = useDocument.getState();
+    const document = useDocument.getState();
+    const { views } = document;
     if (views.some((view) => isChatHostView(view) && view.id === chatId)) {
         showView(chatId);
         return;
     }
-    const inCells = new Set(layout === null ? [] : viewIdsIn(layout));
-    const holding = views.find((view) => isCanvasView(view) && inCells.has(view.id) && liveCanvas(view.id)?.nodes[chatId] !== undefined);
+    const open = new Set(openViewIds(document));
+    const holding = views.find((view) => isCanvasView(view) && open.has(view.id) && liveCanvas(view.id)?.nodes[chatId] !== undefined);
     if (holding) {
-        setActiveView(holding.id);
+        showInPlace(holding.id);
         focusNodeAction(holding.id, chatId);
         return;
     }
