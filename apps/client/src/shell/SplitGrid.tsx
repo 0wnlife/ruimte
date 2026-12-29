@@ -1,5 +1,5 @@
 import { rectDropPreview, SplitView, tabDropPreview, tabGapAt, type SplitRect, type TabDrop } from '@adecore/ui';
-import { isCanvasView } from '@ruimte/contracts';
+import { isCanvasView, shownPath } from '@ruimte/contracts';
 import { useEffect, useState, type DragEvent as ReactDragEvent, type ReactElement } from 'react';
 import { placeFilesAction, placeViewAction } from '@/action-port/person-actions';
 import { PromptStack } from '@/canvas/PromptStack';
@@ -418,6 +418,8 @@ export function SplitGrid(): ReactElement | null {
             value={value}
             onValueChange={(_, command) => useDocument.getState().runSplitCommand(command)}
             showTabs={false}
+            // Names the cell for a screen reader. A loose file has its path for an id, which a person reads as it is inside.
+            getTab={(viewId) => ({ label: shownPath(viewId) })}
             minimumSize={{ width: 0, height: 0 }}
             minimumResizeShare={MIN_SHARE}
             onViewBoundsChange={() => cellsMoved()}
