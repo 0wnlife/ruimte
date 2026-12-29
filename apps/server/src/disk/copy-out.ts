@@ -78,7 +78,7 @@ async function copyFolder(fs: ProjectFs, from: string, to: string, rules: CopyOu
     // Not recursive: the folder is new in a folder of its own, so one already there is refused.
     await mkdir(to, { mode: 0o700 });
     // Every name, since a list may be cut short and a copy that misses files would say nothing of it.
-    for (const entry of await fs.names(from)) {
+    for (const entry of await fs.names(from, { whole: true })) {
         const target = targetIn(to, entry.name, rules);
         const source = fs.path.join(from, entry.name);
         if (entry.kind === 'directory') {

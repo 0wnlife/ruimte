@@ -1,18 +1,26 @@
 import { beforeEach, describe, expect, test } from 'bun:test';
+import { tmpdir } from 'node:os';
+import { sep } from 'node:path';
+import { MountedFs } from '../environments/mounted-fs.ts';
+import { PathMap } from '../environments/path-map.ts';
 import { FakeProjectFs } from '../testing/fake-project-fs.ts';
+import { copyOut, type CopyOutRules } from './copy-out.ts';
 import { ProjectFsError } from './fs-error.ts';
+import { insideOnlyFrom } from './inside-path.ts';
 import { insideTrashOf, moveToInsideTrash } from './inside-trash.ts';
 import { moveInside } from './move-inside.ts';
+import { projectKey } from './place-key.ts';
 
 const ROOT = '/workspaces/app';
 const MOUNT = `${ROOT}/data`;
+const COPY: CopyOutRules = { maxBytes: 1024, maxEntries: 10, links: 'skip', refuse: (message) => new Error(message), prefix: 'ruimte-test-' };
 
 function mountOf(path: string): string {
     return path === MOUNT || path.startsWith(`${MOUNT}/`) ? MOUNT : ROOT;
 }
 
 /* A project with a mount of its own in it, which no rename crosses, and where one path may refuse its copy. */
-class MountedFs extends FakeProjectFs {
+class TwoMounts extends FakeProjectFs {
     uncopied = '';
 
     override async rename(from: string, to: string, options?: { noReplace?: boolean }): Promise<void> {
@@ -30,10 +38,10 @@ class MountedFs extends FakeProjectFs {
     }
 }
 
-let fs: MountedFs;
+let fs: TwoMounts;
 
 beforeEach(() => {
-    fs = new MountedFs().seed({
+    fs = new TwoMounts().seed({
         [`${MOUNT}/set/a.txt`]: 'one',
         [`${MOUNT}/set/deep/b.txt`]: 'two',
         [`${MOUNT}/c.txt`]: 'three',
@@ -72,6 +80,34 @@ describe('a move between two mounts inside an environment', () => {
 
         await expect(moveInside(fs, `${MOUNT}/set`, `${ROOT}/set`)).rejects.toThrow('is a link, which cannot go to another mount, so nothing was moved');
         expect(fs.exists(`${MOUNT}/set/deep/b.txt`)).toBe(true);
+        expect(await namesInRoot()).toEqual(['README.md', 'data']);
+    });
+
+    test('leaves a source that changes while it is copied where it is, with what was written to it', async () => {
+        const copying = fs.copy.bind(fs);
+
+        fs.copy = async (from, to, options) => {
+            await copying(from, to, options);
+            if (from.endsWith('b.txt')) {
+                await fs.write(`${MOUNT}/set/late.txt`, new TextEncoder().encode('late'), { atomic: false });
+            }
+        };
+        await expect(moveInside(fs, `${MOUNT}/set`, `${ROOT}/set`)).rejects.toThrow('changed while it was copied');
+        expect(fs.text(`${MOUNT}/set/late.txt`)).toBe('late');
+        expect(fs.text(`${MOUNT}/set/a.txt`)).toBe('one');
+        expect(await namesInRoot()).toEqual(['README.md', 'data']);
+    });
+
+    test('leaves a folder whole that holds a name this machine cannot spell', async () => {
+        const naming = fs.names.bind(fs);
+        const here = new MountedFs(fs, { life: 1, title: 'Box', paths: new PathMap(projectKey('app'), []) });
+        const at = (path: string): string => insideOnlyFrom(projectKey('app'), path.split('/').filter(Boolean));
+
+        // Two segments on this machine, whichever one the test runs on.
+        fs.names = async (dir) => [...(await naming(dir)), ...(dir.endsWith('/deep') ? [{ name: `a${sep}b`, kind: 'file' as const }] : [])];
+        await expect(moveInside(here, at(`${MOUNT}/set`), at(`${ROOT}/set`))).rejects.toThrow('a name this machine cannot spell');
+        await expect(copyOut(here, at(`${MOUNT}/set`), tmpdir(), COPY)).rejects.toThrow('a name this machine cannot spell');
+        expect(fs.text(`${MOUNT}/set/a.txt`)).toBe('one');
         expect(await namesInRoot()).toEqual(['README.md', 'data']);
     });
 
