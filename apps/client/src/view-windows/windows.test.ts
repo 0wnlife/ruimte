@@ -164,6 +164,7 @@ describe('the window that has the project', () => {
         await settleAll();
         shell.alive = [];
         shell.closed(auxWindowKey(PROJECT, 'w1'));
+        await settleAll();
 
         expect(standing()).toEqual(['a']);
         expect(readClientLocal(localStorage, 'local', localIdOf('p1', 'w1'))).toBeNull();
@@ -186,6 +187,7 @@ describe('the window that has the project', () => {
             stop = startMainWindow();
             await settleAll();
             shell.closed(auxWindowKey(PROJECT, 'w1'));
+            await settleAll();
 
             expect(finished).toEqual([['w1', 'w2'], ['w2']]);
         } finally {
@@ -353,7 +355,7 @@ describe('the window that has the project', () => {
 
         expect(trash()).toEqual(['b']);
         expect(standing()).toEqual(['a']);
-        expect(useToasts.getState().toasts.map(({ id }) => id)).toEqual(['deleted-view-b']);
+        expect(useToasts.getState().toasts.map(({ id }) => id)).toEqual([expect.stringMatching(/^deleted-view-\d+-b$/)]);
 
         undoLatestDeletion(useDocument);
 

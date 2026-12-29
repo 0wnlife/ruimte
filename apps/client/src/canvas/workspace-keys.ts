@@ -12,7 +12,8 @@ import { cellElement } from '@/layout/cell-rects';
 import { focusedPlane } from '@/main-canvas/camera';
 import { focusedCanvas, type CanvasState } from '@/state/canvas';
 import { activeViewOf, useDocument } from '@/state/document';
-import { cellIdOf } from '@/state/places';
+import { cellIdOf, workInProject } from '@/state/places';
+import { defaultWorkspaceStores } from '@/state/workspace';
 import { setGapModifierDown } from '@/surface/canvas/gap-modifier';
 import { isInNodeBody } from '@/surface/canvas/node-body';
 import { isInPromptStack, leavePromptStack } from '@/surface/canvas/prompt-stack';
@@ -32,7 +33,7 @@ function escapeCanvas(canvas: CanvasState): void {
     } else if (canvas.bodyFocusId === null) {
         // On a main canvas the step after that is out of the canvas itself.
         if (canvas.selection.length === 0) {
-            useDocument.getState().focusMember(null);
+            workInProject(defaultWorkspaceStores);
         }
         canvas.clearSelection();
     }

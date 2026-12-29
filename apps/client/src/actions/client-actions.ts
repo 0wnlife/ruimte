@@ -3,7 +3,6 @@ import { recentChatMessages } from '@adecore/agents-react/chat';
 import { useChats, providersOf, type ChatThreadItem } from '@adecore/agents-react/state';
 import { ActionRefusal, ActionRegistry, type ActionHandlers } from '@ruimte/actions';
 import type { ProviderInfo } from '@ruimte/contracts';
-import type { StoreApi } from 'zustand';
 import { canvasActions } from '@/actions/canvas-actions';
 import { chatSearchActions, type ChatSearchMachine } from '@/actions/chat-search-actions';
 import { contentActions, type ContentMachine } from '@/actions/content-actions';
@@ -28,11 +27,11 @@ import { viewActions, type ViewImages } from '@/actions/view-actions';
 import { designFoldersOnDisk } from '@/design/design-read';
 import { liveViewDeletion, type ViewDeletionMachine } from '@/project/view-deletion';
 import { currentEndpointId } from '@/state/current-endpoint';
-import type { DocumentState } from '@/state/document';
 import { endpointKey } from '@/state/keys';
 import { endpointOfNodeId } from '@/state/node-endpoint';
-import { shownFolderOf, useProject } from '@/state/project';
-import { diagramClient, drawingClient, projectClient } from '@/workspace/connections';
+import { shownFolderOf } from '@/state/project';
+import type { WorkspaceStores } from '@/state/workspace-stores';
+import { clientsOf } from '@/workspace/connections';
 
 interface ClientActionMachine {
     sendChat(chatId: string, text: string, extras: ChatSendExtras): Promise<{ queued: boolean; turnId?: string }>;
@@ -62,20 +61,25 @@ interface ClientActionMachine {
     launches?: Partial<LaunchReach>;
 }
 
-const LIVE_MACHINE: ClientActionMachine = {
-    sendChat: (chatId, text, extras) => chatClientOfNode(chatId).send(chatId, text, extras),
-    clearChat: (chatId, force) => chatClientOfNode(chatId).clear(chatId, force),
-    inspectChat: (chatId) => chatClientOfNode(chatId).inspect(chatId),
-    clearTerminal: (terminalId) => sessionClientOfNode(terminalId).clear(terminalId),
-    providers: () => providersOf(currentEndpointId()).providers,
-    copyViewContent: (kind, from, to) => void (kind === 'drawing' ? drawingClient.copy(from, to) : diagramClient.copy(from, to)),
-    designFolders: () => designFoldersOnDisk(currentEndpointId(), shownFolderOf(useProject.getState().current)),
-    viewDeletion: liveViewDeletion,
-    saving: projectClient,
-    viewImages: projectClient
-};
+function liveMachine(stores: WorkspaceStores): ClientActionMachine {
+    const { project } = stores;
+    const { projects, drawings, diagrams } = clientsOf(stores);
 
-export function createClientActionRegistry(document: StoreApi<DocumentState>, machine: Partial<ClientActionMachine> = {}): ActionRegistry<void> {
+    return {
+        sendChat: (chatId, text, extras) => chatClientOfNode(chatId).send(chatId, text, extras),
+        clearChat: (chatId, force) => chatClientOfNode(chatId).clear(chatId, force),
+        inspectChat: (chatId) => chatClientOfNode(chatId).inspect(chatId),
+        clearTerminal: (terminalId) => sessionClientOfNode(terminalId).clear(terminalId),
+        providers: () => providersOf(currentEndpointId()).providers,
+        copyViewContent: (kind, from, to) => void (kind === 'drawing' ? drawings.copy(from, to) : diagrams.copy(from, to)),
+        designFolders: () => designFoldersOnDisk(currentEndpointId(), shownFolderOf(project.getState().current)),
+        viewDeletion: liveViewDeletion(stores),
+        saving: projects,
+        viewImages: projects
+    };
+}
+
+export function createClientActionRegistry(stores: WorkspaceStores, machine: Partial<ClientActionMachine> = {}): ActionRegistry<void> {
     const {
         sendChat,
         clearChat,
@@ -98,12 +102,12 @@ export function createClientActionRegistry(document: StoreApi<DocumentState>, ma
         machine: machineReach,
         launches
     } = {
-        ...LIVE_MACHINE,
+        ...liveMachine(stores),
         ...machine
     };
 
     const chatTitled = (chatId: string): string => {
-        const chat = sessionTitle(document, chatId, 'chat');
+        const chat = sessionTitle(stores, chatId, 'chat');
         if (!chat) {
             throw new ActionRefusal('unknown-chat', `No AI Chat with id “${chatId}” exists in this project.`);
         }
@@ -113,23 +117,23 @@ export function createClientActionRegistry(document: StoreApi<DocumentState>, ma
     const handlers: ActionHandlers<void> = {
         ...terminalPrepareActions(),
         ...extensionVoiceActions(),
-        ...inspectionActions(document),
-        ...developerActions(document, developer),
-        ...sessionActions(document, sessions),
-        ...contentActions(document, content),
-        ...filesActions(files),
+        ...inspectionActions(stores),
+        ...developerActions(stores, developer),
+        ...sessionActions(stores, sessions),
+        ...contentActions(stores, content),
+        ...filesActions(stores, files),
         ...databaseActions(database),
-        ...chatSearchActions(chatSearch),
-        ...pageActions(document, pages),
-        ...projectActions(document, projects),
+        ...chatSearchActions(stores, chatSearch),
+        ...pageActions(stores, pages),
+        ...projectActions(stores, projects),
         ...machineActions(machineReach),
         ...launchActions(launches),
-        ...canvasActions(document, { providers, viewDeletion, saving }),
-        ...viewActions(document, { providers, viewDeletion, copyViewContent, designFolders, viewImages }),
-        ...layoutActions(document),
-        'target.resolve': (input) => ({ output: resolveTarget(document, input) }),
+        ...canvasActions(stores, { providers, viewDeletion, saving }),
+        ...viewActions(stores, { providers, viewDeletion, copyViewContent, designFolders, viewImages }),
+        ...layoutActions(stores),
+        'target.resolve': (input) => ({ output: resolveTarget(stores, input) }),
         'terminal.clear': ({ terminalId }, { confirmed }) => {
-            const terminal = sessionTitle(document, terminalId, 'terminal');
+            const terminal = sessionTitle(stores, terminalId, 'terminal');
             if (terminal === null) {
                 throw new ActionRefusal('unknown-terminal', `No terminal with id “${terminalId}” exists in this project.`);
             }
@@ -203,5 +207,5 @@ export function createClientActionRegistry(document: StoreApi<DocumentState>, ma
             };
         }
     };
-    return new ActionRegistry<void>(handlers, { checkRevision: checkClientRevision });
+    return new ActionRegistry<void>(handlers, { checkRevision: (name, input, call) => checkClientRevision(stores, name, input, call) });
 }

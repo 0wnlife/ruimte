@@ -14,10 +14,11 @@ import { shallow } from 'zustand/shallow';
 import { unknownCanvas } from '@/actions/action-reach';
 import { plural } from '@/actions/words';
 import type { WholeChange, WholeSaveBlock, WholeSaveOutcome } from '@/clients/project/project-client';
-import { liveCanvas } from '@/state/canvas';
+import type { CanvasState } from '@/state/canvas';
 import { nextId } from '@/state/canvas-model';
 import type { DocumentState } from '@/state/document';
 import { CROSS_MOVE_REFUSED, canvasIn, sameIds, weighItemsMove, type CrossMove, type MovedItems } from '@/state/moved-items';
+import type { WorkspaceStores } from '@/state/workspace-stores';
 
 /* The project client as a move of items needs it: every edit on the file first, then this change alone, whole or not at all. */
 export interface WholeSaving {
@@ -255,9 +256,10 @@ function isLost(error: unknown): boolean {
  * noted for it, which is the right order since every step it has is newer than that move. A move that
  * went stale leaves both histories with its refusal, so the key does not stop on it twice.
  */
-export function crossMoveSteps(document: StoreApi<DocumentState>, saving: WholeSaving): CrossMoveSteps {
+export function crossMoveSteps({ document, canvases }: WorkspaceStores, saving: WholeSaving): CrossMoveSteps {
     /* The moves on their way to the file, so a second press of the key does not run one twice. */
     const running = new Set<string>();
+    const canvasOf = (viewId: string): CanvasState | null => canvases.peek(viewId)?.getState() ?? null;
     const known = (id: string): CrossMove | undefined => document.getState().crossMoves.find((move) => move.id === id);
 
     const run = async (move: CrossMove, way: (move: CrossMove) => Promise<void>): Promise<void> => {
@@ -292,7 +294,7 @@ export function crossMoveSteps(document: StoreApi<DocumentState>, saving: WholeS
 
     /* The move a canvas has next in `past` or `future`; a step whose move is not known any more is let go of on the way. */
     const nextOn = (viewId: string, side: 'past' | 'future'): CrossMove | null => {
-        for (let canvas = liveCanvas(viewId); canvas !== null && canvas.gapMove === null; canvas = liveCanvas(viewId)) {
+        for (let canvas = canvasOf(viewId); canvas !== null && canvas.gapMove === null; canvas = canvasOf(viewId)) {
             const step = side === 'past' ? canvas.past.at(-1) : canvas.future[0];
 
             if (step === undefined) {

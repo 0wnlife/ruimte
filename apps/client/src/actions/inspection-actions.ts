@@ -1,16 +1,14 @@
 import { ActionRefusal, type ActionHandlers } from '@ruimte/actions';
 import { AgentStatusSchema, isCanvasView, isChatHostView, isDesignView, nodeChats, viewChats, type AgentStatus, type ReadRequestMap } from '@ruimte/contracts';
-import type { StoreApi } from 'zustand';
 import { agentActivity } from '@/actions/agent-activity';
 import { chatWorking, sessionWorking } from '@/state/agent-work';
-import { focusedCanvas } from '@/state/canvas';
 import { currentEndpointId } from '@/state/current-endpoint';
 import { activeDesignChat, placeOfView, shownChatOfNode, useDesignChat } from '@/state/design-chat';
-import { activeViewOf, type DocumentState } from '@/state/document';
+import { activeViewOf } from '@/state/document';
 import { endpointOfNode } from '@/state/keys';
-import { useProject } from '@/state/project';
 import { agentFromMachine } from '@/state/sessions';
-import { nodesOfView } from '@/state/view-nodes';
+import { nodesOfViewIn } from '@/state/view-nodes';
+import { focusedEditor, type WorkspaceStores } from '@/state/workspace-stores';
 import { transportFor } from '@/transport';
 import { knownWord } from '@/transport-api/known-word';
 import { orNull } from '@/transport-api/transport';
@@ -31,10 +29,11 @@ interface PlacedAgent {
     endpointId: string;
 }
 
-function placedAgents(document: StoreApi<DocumentState>): PlacedAgent[] {
+function placedAgents(stores: WorkspaceStores): PlacedAgent[] {
+    const { document, canvases } = stores;
     const state = document.getState();
     const active = activeViewOf(state);
-    const canvas = active && isCanvasView(active) ? focusedCanvas().getState() : null;
+    const canvas = active && isCanvasView(active) ? focusedEditor(canvases).getState() : null;
     const workspace = currentEndpointId();
     return state.views.flatMap((view): PlacedAgent[] => {
         if (isDesignView(view)) {
@@ -69,7 +68,7 @@ function placedAgents(document: StoreApi<DocumentState>): PlacedAgent[] {
         if (!isCanvasView(view)) {
             return [];
         }
-        return nodesOfView(view).flatMap((node): PlacedAgent[] => {
+        return nodesOfViewIn(stores)(view).flatMap((node): PlacedAgent[] => {
             const selected = view.id === active?.id && canvas?.selection.includes(node.id) === true;
             const endpointId = endpointOfNode(node, workspace);
             if (node.kind === 'terminal') {
@@ -92,8 +91,8 @@ function placedAgents(document: StoreApi<DocumentState>): PlacedAgent[] {
     });
 }
 
-export function projectAgents(document: StoreApi<DocumentState>): ProjectAgent[] {
-    return placedAgents(document).map((placed) => placed.agent);
+export function projectAgents(stores: WorkspaceStores): ProjectAgent[] {
+    return placedAgents(stores).map((placed) => placed.agent);
 }
 
 type Snapshot = [ReadRequestMap['chat.list']['result'], ReadRequestMap['session.list']['result']];
@@ -120,11 +119,11 @@ interface InspectionDependencies {
     transport: typeof transportFor;
 }
 
-export function inspectionActions(document: StoreApi<DocumentState>, dependencies: Partial<InspectionDependencies> = {}): ActionHandlers<void> {
+export function inspectionActions(stores: WorkspaceStores, dependencies: Partial<InspectionDependencies> = {}): ActionHandlers<void> {
     return {
         'agents.inspect': async () => {
-            const placed = placedAgents(document);
-            const project = useProject.getState().current?.name ?? 'Untitled project';
+            const placed = placedAgents(stores);
+            const project = stores.project.getState().current?.name ?? 'Untitled project';
             const workspace = currentEndpointId();
             const snapshots = await snapshotsOf([workspace, ...placed.map((entry) => entry.endpointId)], dependencies.transport ?? transportFor);
             const connected = snapshots.get(workspace) != null;
@@ -164,7 +163,7 @@ export function inspectionActions(document: StoreApi<DocumentState>, dependencie
             return { output: { project, connected, observedAt: Date.now(), agents } };
         },
         'agent.activity': async ({ agentId, limit, toolId }) => {
-            const placed = placedAgents(document).find((candidate) => candidate.agent.id === agentId);
+            const placed = placedAgents(stores).find((candidate) => candidate.agent.id === agentId);
             if (!placed) {
                 throw new ActionRefusal('unknown-agent', 'The agent does not belong to this project.');
             }

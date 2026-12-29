@@ -14,6 +14,7 @@ import { useDocument } from '@/state/document';
 import { defaultDrawings } from '@/state/drawing';
 import { useFiles } from '@/state/files';
 import { useProject } from '@/state/project';
+import { defaultWorkspaceStores } from '@/state/workspace';
 import { clientActions } from '../../testing/client-actions';
 import { fakeProvider } from '../../testing/fake-provider';
 import { emptyCanvas, projectSummary } from '../../testing/project-fixtures';
@@ -103,7 +104,7 @@ describe('client actions', () => {
     test('clearing asks before deleting the conversation and keeps the chat view', async () => {
         const chatId = useDocument.getState().addStandaloneView({ kind: 'chat', name: 'Research', node: {} })!;
         const cleared: string[] = [];
-        const registry = createClientActionRegistry(useDocument, {
+        const registry = createClientActionRegistry(defaultWorkspaceStores, {
             clearChat: async (id) => {
                 cleared.push(id);
             }
@@ -120,7 +121,7 @@ describe('client actions', () => {
     });
 
     test('a missing chat or a daemon failure never reports a successful clear', async () => {
-        const registry = createClientActionRegistry(useDocument, {
+        const registry = createClientActionRegistry(defaultWorkspaceStores, {
             clearChat: async () => {
                 throw new Error('offline');
             }
@@ -478,7 +479,7 @@ describe('client actions', () => {
     });
 
     describe('making views', () => {
-        const registry = () => createClientActionRegistry(useDocument, { providers: () => [claude, codex] });
+        const registry = () => createClientActionRegistry(defaultWorkspaceStores, { providers: () => [claude, codex] });
 
         test('a separator and a subheader go in the list without opening, and a file view opens on its path', async () => {
             expect(await createView(registry(), { kind: 'separator' })).toMatchObject({ status: 'completed', output: { kind: 'separator' } });
@@ -581,7 +582,9 @@ describe('client actions', () => {
 
         test('a duplicate lands under its source unopened, and undo takes back only a copy nobody opened', async () => {
             const copied: string[] = [];
-            const drawings = createClientActionRegistry(useDocument, { copyViewContent: (kind, from, to) => void copied.push(`${kind}:${from}:${to}`) });
+            const drawings = createClientActionRegistry(defaultWorkspaceStores, {
+                copyViewContent: (kind, from, to) => void copied.push(`${kind}:${from}:${to}`)
+            });
             const result = await drawings.execute('view.duplicate', { viewId: 'release' }, VOICE_ACTION_CALL);
             expectUndoable(result);
             expect(result.output).toMatchObject({ sourceViewId: 'release', view: 'Release copy', kind: 'canvas' });
@@ -694,7 +697,7 @@ describe('client actions', () => {
     });
 
     describe('making nodes', () => {
-        const registry = () => createClientActionRegistry(useDocument, { providers: () => [claude, codex] });
+        const registry = () => createClientActionRegistry(defaultWorkspaceStores, { providers: () => [claude, codex] });
 
         test('a node lands where it was asked, an agent carries its CLI and a file its path', async () => {
             const agent = completed(await createNode(registry(), { kind: 'terminal', provider: 'claude', at: { x: 480, y: 320 } }));
@@ -851,7 +854,7 @@ describe('client actions', () => {
             const edges = structuredClone(canvas().edges);
             const views = structuredClone(useDocument.getState().views);
             const saving = fakeSaving();
-            const registry = createClientActionRegistry(useDocument, { saving });
+            const registry = createClientActionRegistry(defaultWorkspaceStores, { saving });
             const asked = await registry.execute('node.moveToView', { viewId: 'main', nodeId, targetViewId: 'release' }, VOICE_ACTION_CALL);
             expect(canvas().nodes).toEqual(nodes);
             expect(canvas().edges).toEqual(edges);
@@ -880,7 +883,7 @@ describe('client actions', () => {
 
         test('into the shared file only after Voice heard that', async () => {
             const nodeId = shell();
-            const registry = createClientActionRegistry(useDocument, { saving: fakeSaving() });
+            const registry = createClientActionRegistry(defaultWorkspaceStores, { saving: fakeSaving() });
             await registry.execute('view.share', { viewId: 'release', shared: true }, PERSON_ACTION_CALL);
 
             const asked = await registry.execute('node.moveToView', { viewId: 'main', nodeId, targetViewId: 'release' }, VOICE_ACTION_CALL);
@@ -901,7 +904,7 @@ describe('client actions', () => {
             saving.flush = async () => {
                 canvas().addEdge(canvas().addNode('note', { x: 800, y: 0 })!, nodeId);
             };
-            const registry = createClientActionRegistry(useDocument, { saving });
+            const registry = createClientActionRegistry(defaultWorkspaceStores, { saving });
 
             expect(await registry.execute('node.moveToView', { viewId: 'main', nodeId, targetViewId: 'release' }, VOICE_ACTION_CALL)).toMatchObject({
                 error: { code: 'consequences-changed' }
@@ -1012,7 +1015,7 @@ describe('client actions', () => {
         test('a symbol takes an image away, and undo asks the machine for both back in one write', async () => {
             const image = { light: { digest: 'a'.repeat(64), ext: 'png' } };
             const sent: unknown[] = [];
-            const marks = createClientActionRegistry(useDocument, {
+            const marks = createClientActionRegistry(defaultWorkspaceStores, {
                 viewImages: {
                     setViewImage: async (viewId, payload) => {
                         sent.push({ viewId, payload });
@@ -1046,7 +1049,7 @@ describe('client actions', () => {
             const theirs = { light: { digest: 'b'.repeat(64), ext: 'png' } };
             const sent: unknown[] = [];
             let previous: { image: typeof theirs | null; icon: null } | undefined;
-            const images = createClientActionRegistry(useDocument, {
+            const images = createClientActionRegistry(defaultWorkspaceStores, {
                 viewImages: {
                     setViewImage: async (viewId, payload) => {
                         sent.push({ viewId, payload });
@@ -1243,7 +1246,7 @@ describe('client actions', () => {
     describe('clearing a terminal', () => {
         test('asks Voice before the scrollback goes, and never lets an agent clear it', async () => {
             const cleared: string[] = [];
-            const registry = createClientActionRegistry(useDocument, { clearTerminal: (id) => void cleared.push(id) });
+            const registry = createClientActionRegistry(defaultWorkspaceStores, { clearTerminal: (id) => void cleared.push(id) });
             const terminalId = canvas().addNode('terminal', { x: 0, y: 0 }, { title: 'Shell' })!;
             expect(await registry.execute('terminal.clear', { terminalId }, { actor: { kind: 'agent', id: 'agent-1' }, context: undefined })).toMatchObject({
                 error: { code: 'forbidden-action' }
@@ -1271,7 +1274,7 @@ describe('client actions', () => {
     const machineWith = (saves: boolean) => {
         const unsaved = new Set(['/repo/docs/notes.md']);
         const saved: string[] = [];
-        const registry = createClientActionRegistry(useDocument, {
+        const registry = createClientActionRegistry(defaultWorkspaceStores, {
             viewDeletion: {
                 folder: () => '/repo',
                 isUnsaved: (path) => unsaved.has(path),
@@ -1438,7 +1441,7 @@ describe('moving a selection to another canvas', () => {
     test('moves without a question when nothing is lost, in one save, and the undo puts it back in another', async () => {
         const { first, notes, second } = board();
         const saving = fakeSaving();
-        const registry = createClientActionRegistry(useDocument, { saving });
+        const registry = createClientActionRegistry(defaultWorkspaceStores, { saving });
         const result = await move(registry, [first], { targetViewId: 'release' });
 
         expectUndoable(result);
@@ -1457,7 +1460,7 @@ describe('moving a selection to another canvas', () => {
     test('asks about a cut line by its kind, and a declined question changes nothing', async () => {
         const { second } = board();
         const saving = fakeSaving();
-        const registry = createClientActionRegistry(useDocument, { saving });
+        const registry = createClientActionRegistry(defaultWorkspaceStores, { saving });
         const before = structuredClone(useDocument.getState().exportViews());
         const asked = await move(registry, [second], { targetViewId: 'release' });
 
@@ -1477,7 +1480,7 @@ describe('moving a selection to another canvas', () => {
 
     test('asks again when what the move changes is different by the time it is confirmed', async () => {
         const { first, notes, second } = board();
-        const registry = createClientActionRegistry(useDocument, { saving: fakeSaving() });
+        const registry = createClientActionRegistry(defaultWorkspaceStores, { saving: fakeSaving() });
         const asked = await move(registry, [second], { targetViewId: 'release' });
         expectQuestion(asked);
         canvas().addEdge(first, second);
@@ -1492,7 +1495,7 @@ describe('moving a selection to another canvas', () => {
     test('a new canvas is made in the move, private, and an undo takes it away again', async () => {
         const { first } = board();
         useDocument.getState().setShared('main', true);
-        const registry = createClientActionRegistry(useDocument, { saving: fakeSaving() });
+        const registry = createClientActionRegistry(defaultWorkspaceStores, { saving: fakeSaving() });
         const asked = await move(registry, [first], { newViewName: 'Split off' });
 
         expectQuestion(asked);
@@ -1515,7 +1518,7 @@ describe('moving a selection to another canvas', () => {
         const { first } = board();
         const remote = canvas().addNode('terminal', { x: 0, y: 800 }, { title: 'Remote', machine: 'other-daemon' })!;
         useDocument.getState().setShared('release', true);
-        const registry = createClientActionRegistry(useDocument, { saving: fakeSaving() });
+        const registry = createClientActionRegistry(defaultWorkspaceStores, { saving: fakeSaving() });
 
         const asked = await move(registry, [first], { targetViewId: 'release' });
         expectQuestion(asked);
@@ -1525,7 +1528,7 @@ describe('moving a selection to another canvas', () => {
 
     test('refuses the same canvas, one the project has not got, a hidden one, an id that is not there, and anyone but a person', async () => {
         const { first } = board();
-        const registry = createClientActionRegistry(useDocument, { saving: fakeSaving() });
+        const registry = createClientActionRegistry(defaultWorkspaceStores, { saving: fakeSaving() });
         useDocument.getState().addCanvasView('Peer');
         const peer = useDocument.getState().views.at(-1)!.id;
         useDocument.setState({ views: useDocument.getState().views.map((view) => (view.id === peer ? { ...view, hidden: true } : view)) as never });
@@ -1542,7 +1545,7 @@ describe('moving a selection to another canvas', () => {
     test('moves nothing while other edits are on their way, the link is down or a conflict waits', async () => {
         const { first } = board();
         const saving = fakeSaving();
-        const registry = createClientActionRegistry(useDocument, { saving });
+        const registry = createClientActionRegistry(defaultWorkspaceStores, { saving });
         for (const [block, code] of [
             ['unsaved', 'project-unsaved'],
             ['offline', 'offline'],
@@ -1557,7 +1560,7 @@ describe('moving a selection to another canvas', () => {
 
     test('a refused save takes the whole move back, other work kept', async () => {
         const { first, second, notes } = board();
-        const registry = createClientActionRegistry(useDocument, {
+        const registry = createClientActionRegistry(defaultWorkspaceStores, {
             saving: fakeSaving(() => ({ status: 'refused', code: 'design-folder-taken', message: 'The folder is taken.' }))
         });
         const before = structuredClone(useDocument.getState().exportViews());
@@ -1574,7 +1577,7 @@ describe('moving a selection to another canvas', () => {
     test('a file another writer moved first is weighed again, never written over', async () => {
         const { first } = board();
         const saving = fakeSaving(() => ({ status: 'conflict' }));
-        const registry = createClientActionRegistry(useDocument, { saving });
+        const registry = createClientActionRegistry(defaultWorkspaceStores, { saving });
 
         expect(await move(registry, [first], { targetViewId: 'release' })).toMatchObject({ error: { code: 'consequences-changed' } });
         expect(saving.saves).toBe(1);
@@ -1583,7 +1586,7 @@ describe('moving a selection to another canvas', () => {
 
     test('a lost answer says the move is unconfirmed and leaves it to the check once the link is back', async () => {
         const { first } = board();
-        const registry = createClientActionRegistry(useDocument, { saving: fakeSaving(() => ({ status: 'unknown' })) });
+        const registry = createClientActionRegistry(defaultWorkspaceStores, { saving: fakeSaving(() => ({ status: 'unknown' })) });
 
         expect(await move(registry, [first], { targetViewId: 'release' })).toMatchObject({ error: { code: 'move-unconfirmed' } });
         expect(idsOn('release')).toEqual([first]);
@@ -1591,7 +1594,7 @@ describe('moving a selection to another canvas', () => {
 
     test('an undo still holds after an unrelated change, and is stale once what it puts back moved', async () => {
         const { first, second } = board();
-        const registry = createClientActionRegistry(useDocument, { saving: fakeSaving() });
+        const registry = createClientActionRegistry(defaultWorkspaceStores, { saving: fakeSaving() });
         const kept = await move(registry, [first], { targetViewId: 'release' });
         expectUndoable(kept);
         useDocument.getState().renameNodeOnView('release', first, 'Renamed', 'auto');
@@ -1613,7 +1616,7 @@ describe('moving a selection to another canvas', () => {
     test('lands with the top left corner of the pick on the point given, each item as far from it as it was', async () => {
         const { first, second, notes } = board();
         const before = { ...canvas().nodes };
-        const registry = createClientActionRegistry(useDocument, { saving: fakeSaving() });
+        const registry = createClientActionRegistry(defaultWorkspaceStores, { saving: fakeSaving() });
         // Something on the target already, so the place beside it is not where the pick stood.
         expect(await move(registry, [first], { targetViewId: 'release' })).toMatchObject({ status: 'completed' });
 
@@ -1636,7 +1639,7 @@ describe('moving a selection to another canvas', () => {
     test('an undo is stale once a canvas of the move was shared, so nothing private goes into the shared file unasked', async () => {
         const { first } = board();
         const saving = fakeSaving();
-        const registry = createClientActionRegistry(useDocument, { saving });
+        const registry = createClientActionRegistry(defaultWorkspaceStores, { saving });
         const result = await move(registry, [first], { targetViewId: 'release' });
         expectUndoable(result);
         useDocument.getState().setShared('main', true);
@@ -1650,7 +1653,7 @@ describe('moving a selection to another canvas', () => {
         const { first } = board();
         canvas().select([first]);
         const group = canvas().groupSelection()!;
-        const registry = createClientActionRegistry(useDocument, { saving: fakeSaving() });
+        const registry = createClientActionRegistry(defaultWorkspaceStores, { saving: fakeSaving() });
 
         for (const call of [VOICE_ACTION_CALL, PERSON_ACTION_CALL]) {
             expect(await registry.execute('node.moveToView', { viewId: 'main', nodeId: group, targetViewId: 'release' }, call)).toMatchObject({
@@ -1683,7 +1686,7 @@ describe('moving a selection to another canvas', () => {
         test('one undo on the source takes the move back and one redo makes it again, each in a save of its own', async () => {
             const { first, second, notes } = board();
             const saving = fakeSaving();
-            const registry = createClientActionRegistry(useDocument, { saving });
+            const registry = createClientActionRegistry(defaultWorkspaceStores, { saving });
             expect(await move(registry, [first], { targetViewId: 'release' })).toMatchObject({ status: 'completed' });
             const [id] = marks('main', 'past');
             expect(id).toBeDefined();
@@ -1713,7 +1716,7 @@ describe('moving a selection to another canvas', () => {
         test('one undo on the target takes the move back too, once the steps the target made since are undone', async () => {
             const { first } = board();
             useDocument.getState().splitFocused('right', 'release');
-            const registry = createClientActionRegistry(useDocument, { saving: fakeSaving() });
+            const registry = createClientActionRegistry(defaultWorkspaceStores, { saving: fakeSaving() });
             expect(await move(registry, [first], { targetViewId: 'release' })).toMatchObject({ status: 'completed' });
             const added = release().addNode('note', { x: 4000, y: 0 }, { title: 'Later' })!;
 
@@ -1735,7 +1738,7 @@ describe('moving a selection to another canvas', () => {
 
         test('a target that stood in no cell takes the move back once it has nothing of its own left to undo', async () => {
             const { first } = board();
-            const registry = createClientActionRegistry(useDocument, { saving: fakeSaving() });
+            const registry = createClientActionRegistry(defaultWorkspaceStores, { saving: fakeSaving() });
             expect(await move(registry, [first], { targetViewId: 'release' })).toMatchObject({ status: 'completed' });
             useDocument.getState().setActiveView('release');
             expect(release().past).toEqual([]);
@@ -1757,7 +1760,7 @@ describe('moving a selection to another canvas', () => {
         test('a move that went stale leaves both histories with its refusal, and the key goes on to the step under it', async () => {
             const { first } = board();
             useDocument.getState().splitFocused('right', 'release');
-            const registry = createClientActionRegistry(useDocument, { saving: fakeSaving() });
+            const registry = createClientActionRegistry(defaultWorkspaceStores, { saving: fakeSaving() });
             expect(await move(registry, [first], { targetViewId: 'release' })).toMatchObject({ status: 'completed' });
             release().select([first]);
             release().moveSelected(40, 0, true);
@@ -1777,7 +1780,7 @@ describe('moving a selection to another canvas', () => {
         test('the undo of the action is that same step, so nothing is taken back twice', async () => {
             const { first } = board();
             const saving = fakeSaving();
-            const registry = createClientActionRegistry(useDocument, { saving });
+            const registry = createClientActionRegistry(defaultWorkspaceStores, { saving });
             const byToast = await move(registry, [first], { targetViewId: 'release' });
             expectUndoable(byToast);
             expect(await registry.undo(byToast.undoToken, PERSON_ACTION_CALL)).toMatchObject({ status: 'completed' });
@@ -1800,7 +1803,7 @@ describe('moving a selection to another canvas', () => {
 
         test('a redo is refused once the move would cut a line nobody was asked about', async () => {
             const { first, notes } = board();
-            const registry = createClientActionRegistry(useDocument, { saving: fakeSaving() });
+            const registry = createClientActionRegistry(defaultWorkspaceStores, { saving: fakeSaving() });
             expect(await move(registry, [first], { targetViewId: 'release' })).toMatchObject({ status: 'completed' });
             expect(await step(registry, 'undo')).toMatchObject({ status: 'completed' });
             // Another writer drew the line, which leaves the redo where a change of this person's own would clear it.
@@ -1822,7 +1825,9 @@ describe('moving a selection to another canvas', () => {
         test('a way back the machine could not save keeps the step, so the key takes it again', async () => {
             const { first } = board();
             let away = false;
-            const registry = createClientActionRegistry(useDocument, { saving: fakeSaving(() => (away ? { status: 'offline' } : { status: 'saved' })) });
+            const registry = createClientActionRegistry(defaultWorkspaceStores, {
+                saving: fakeSaving(() => (away ? { status: 'offline' } : { status: 'saved' }))
+            });
             expect(await move(registry, [first], { targetViewId: 'release' })).toMatchObject({ status: 'completed' });
 
             away = true;
@@ -1838,7 +1843,7 @@ describe('moving a selection to another canvas', () => {
         test('a second press while the way back is still being saved does not run it twice', async () => {
             const { first } = board();
             const saving = fakeSaving();
-            const registry = createClientActionRegistry(useDocument, { saving });
+            const registry = createClientActionRegistry(defaultWorkspaceStores, { saving });
             expect(await move(registry, [first], { targetViewId: 'release' })).toMatchObject({ status: 'completed' });
 
             const presses = await Promise.all([step(registry, 'undo'), step(registry, 'undo')]);
@@ -1869,7 +1874,7 @@ describe('moving a selection to another canvas', () => {
             test('an edit made meanwhile is undone before the move', async () => {
                 const { first } = board();
                 const { saving, out, land } = slowSaving();
-                const registry = createClientActionRegistry(useDocument, { saving });
+                const registry = createClientActionRegistry(defaultWorkspaceStores, { saving });
                 const moving = move(registry, [first], { targetViewId: 'release' });
                 await out;
                 canvas().addText({ x: 900, y: 900 });
@@ -1887,7 +1892,7 @@ describe('moving a selection to another canvas', () => {
             test('an edit made and undone meanwhile can still be made again once the move landed', async () => {
                 const { first } = board();
                 const { saving, out, land } = slowSaving();
-                const registry = createClientActionRegistry(useDocument, { saving });
+                const registry = createClientActionRegistry(defaultWorkspaceStores, { saving });
                 const moving = move(registry, [first], { targetViewId: 'release' });
                 await out;
                 canvas().addText({ x: 900, y: 900 });
@@ -1904,7 +1909,7 @@ describe('moving a selection to another canvas', () => {
             test('the undo key leaves the move alone', async () => {
                 const { first } = board();
                 const { saving, out, land } = slowSaving();
-                const registry = createClientActionRegistry(useDocument, { saving });
+                const registry = createClientActionRegistry(defaultWorkspaceStores, { saving });
                 const moving = move(registry, [first], { targetViewId: 'release' });
                 await out;
 
@@ -1922,7 +1927,7 @@ describe('moving a selection to another canvas', () => {
             const { first } = board();
             canvas().addText({ x: 900, y: 900 });
             canvas().undo();
-            const registry = createClientActionRegistry(useDocument, {
+            const registry = createClientActionRegistry(defaultWorkspaceStores, {
                 saving: fakeSaving(() => ({ status: 'refused', code: 'design-folder-taken', message: 'The folder is taken.' }))
             });
 

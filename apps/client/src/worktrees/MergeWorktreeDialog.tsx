@@ -10,6 +10,7 @@ import { nodeWorking } from '@/state/agent-work';
 import { useEndpointId } from '@/state/current-endpoint';
 import { useFiles } from '@/state/files';
 import { endpointKey } from '@/state/keys';
+import { placeInFront } from '@/state/places';
 import { useSessions } from '@/state/sessions';
 import { useSettings } from '@/state/settings';
 import { useTransport } from '@/workspace/context';
@@ -121,7 +122,7 @@ export function MergeWorktreeDialog() {
             };
         });
         close();
-        void mergeWithToasts(transport, request.folder, runs, () => worktreeLists.reload(endpointId, request.folder));
+        void mergeWithToasts(placeInFront(), transport, request.folder, runs, () => worktreeLists.reload(endpointId, request.folder));
     };
 
     // The agents a stop takes along are a clause inside the sentence, so the two counts each pick their own wording.

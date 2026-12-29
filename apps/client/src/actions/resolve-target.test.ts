@@ -6,6 +6,7 @@ import { defaultCanvases } from '@/state/canvas';
 import { useDocument } from '@/state/document';
 import { useEndpoints } from '@/state/endpoints';
 import { useProjectList } from '@/state/project-list';
+import { defaultWorkspaceStores } from '@/state/workspace';
 
 function document(views: ProjectDocument['views']): ProjectDocument {
     return { version: 3, rev: 1, name: 'Atlas', color: '#000', views };
@@ -20,7 +21,7 @@ function canvasNode(id: string, title: string, kind: ProjectNode['kind'], x: num
 }
 
 function resolve(input: Partial<ActionInput<'target.resolve'>> & Pick<ActionInput<'target.resolve'>, 'target'>) {
-    return resolveTarget(useDocument, { names: null, nodeKind: null, scope: null, machine: null, ...input });
+    return resolveTarget(defaultWorkspaceStores, { names: null, nodeKind: null, scope: null, machine: null, ...input });
 }
 
 function load(views: ProjectDocument['views']): void {

@@ -4,6 +4,7 @@ import i18next from 'i18next';
 import { useEffect, useRef, useState } from 'react';
 import { perform } from '@/action-port/perform';
 import { runsOf } from '@/runs-of';
+import { placeInFront } from '@/state/places';
 
 // Long enough that a typed word is one search, short enough that the list feels like it follows.
 const GREP_DEBOUNCE_MS = 140;
@@ -86,8 +87,9 @@ export function useGrepSearch(folder: string | null, query: string, options: Gre
             return;
         }
         const asked = { folder, query: trimmed, options: { caseSensitive, wholeWord, regex } };
+        const place = placeInFront();
         const timer = window.setTimeout(() => {
-            perform('file.grep', { query: trimmed, limit: GREP_LIMIT, caseSensitive, wholeWord, regex })
+            perform('file.grep', { query: trimmed, limit: GREP_LIMIT, caseSensitive, wholeWord, regex }, { place })
                 .then((result) => {
                     if (mine === generation.current) {
                         setAnswer({ ...result, ...asked, failure: null });

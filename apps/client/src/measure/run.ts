@@ -6,7 +6,7 @@ import { separatorFor } from '@/paths/machine-path';
 import { openFolderOn } from '@/project/open';
 import { currentEndpointId } from '@/state/current-endpoint';
 import { useDocument } from '@/state/document';
-import { useProject } from '@/state/project';
+import { placeOf } from '@/state/places';
 import { serverInfoOf } from '@/state/server';
 import { useToasts } from '@/state/toasts';
 import { transportFor } from '@/transport';
@@ -79,7 +79,7 @@ export async function buildMeasureScene(variant: MeasureVariant): Promise<void> 
             });
         }
         await transport.request('project.save', { projectId, baseRev: opened.document.rev, content: scene.content });
-        if (useProject.getState().current?.projectId !== projectId) {
+        if (placeOf(projectId, endpointId) === null) {
             await transport.request('project.release', { projectId });
         }
         const outcome = await openFolderOn(endpointId, folder);

@@ -1,8 +1,6 @@
 import { ACTION_DEFINITIONS, ActionRefusal, REVISION_CONFLICT, revisionConflict, type ActionName, type ActionCall } from '@ruimte/actions';
 import type { StoreApi } from 'zustand';
-import { defaultDiagrams } from '@/state/diagram';
-import { defaultDrawings } from '@/state/drawing';
-import { useProject } from '@/state/project';
+import type { WorkspaceStores } from '@/state/workspace-stores';
 
 interface Held {
     rev: number;
@@ -32,13 +30,18 @@ function editorHeld(kind: 'drawing' | 'diagram', viewId: unknown, peek: (viewId:
 }
 
 /* A write in this window against the revision it was decided on, which a read here reports beside what it read. */
-export function checkClientRevision(name: ActionName, input: unknown, call: ActionCall<void> & { expectedRevision: number }): void {
+export function checkClientRevision(
+    { project, drawings, diagrams }: WorkspaceStores,
+    name: ActionName,
+    input: unknown,
+    call: ActionCall<void> & { expectedRevision: number }
+): void {
     const viewId = (input as { viewId?: unknown }).viewId;
     if (name.startsWith('drawing.')) {
         heldTo(
             'The drawing',
             call.expectedRevision,
-            editorHeld('drawing', viewId, (id) => defaultDrawings.peek(id))
+            editorHeld('drawing', viewId, (id) => drawings.peek(id))
         );
         return;
     }
@@ -46,12 +49,12 @@ export function checkClientRevision(name: ActionName, input: unknown, call: Acti
         heldTo(
             'The diagram',
             call.expectedRevision,
-            editorHeld('diagram', viewId, (id) => defaultDiagrams.peek(id))
+            editorHeld('diagram', viewId, (id) => diagrams.peek(id))
         );
         return;
     }
     if (PROJECT_DOMAINS.has(ACTION_DEFINITIONS[name].domain) || PROJECT_ACTIONS.has(name)) {
-        heldTo('The project', call.expectedRevision, useProject.getState());
+        heldTo('The project', call.expectedRevision, project.getState());
         return;
     }
     throw new ActionRefusal('no-revision', `“${name}” writes nothing with a revision this window reads, so it takes none.`);

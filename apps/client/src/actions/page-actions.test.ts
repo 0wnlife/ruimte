@@ -4,6 +4,7 @@ import { PERSON_ACTION_CALL, VOICE_ACTION_CALL } from '@/action-port/perform';
 import type { BrowserState } from '@/clients/browser/registry';
 import { defaultCanvases } from '@/state/canvas';
 import { useDocument } from '@/state/document';
+import { defaultWorkspaceStores } from '@/state/workspace';
 import { createClientActionRegistry } from './client-actions';
 import type { PageDrive, PageMachine } from './page-actions';
 
@@ -46,7 +47,7 @@ function fakes(held: readonly string[]) {
         assign: (nodeId, url) => void assigned.push({ nodeId, url }),
         drive: (nodeId, drive) => void drives.push({ nodeId, drive })
     };
-    return { drives, assigned, registry: createClientActionRegistry(useDocument, { pages: machine }) };
+    return { drives, assigned, registry: createClientActionRegistry(defaultWorkspaceStores, { pages: machine }) };
 }
 
 beforeEach(() => {

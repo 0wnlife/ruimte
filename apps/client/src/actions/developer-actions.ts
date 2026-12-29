@@ -27,16 +27,14 @@ import {
     isPathBelow,
     relativeTo
 } from '@ruimte/contracts';
-import type { StoreApi } from 'zustand';
 import { GIT_OPERATION } from '@/action-port/perform';
 import { connectedTo, refusing, type Requester } from '@/actions/refusal';
 import { listed, plural } from '@/actions/words';
 import { visibleRepos } from '@/controllers/git-repos';
 import { basenameOf } from '@/paths/file-path';
-import type { DocumentState } from '@/state/document';
 import { useGit } from '@/state/git';
-import { useProject } from '@/state/project';
-import { nodesOfView } from '@/state/view-nodes';
+import { nodesOfViewIn } from '@/state/view-nodes';
+import type { WorkspaceStores } from '@/state/workspace-stores';
 import { orNull } from '@/transport-api/transport';
 import { windowWorkspace } from '@/workspace/window';
 import { commitTargets, followsOwnBranch, nextActionId } from '@/worktree-rules/git-actions';
@@ -53,13 +51,15 @@ export interface DeveloperMachine {
     runId(): string;
 }
 
-const LIVE_MACHINE: DeveloperMachine = {
-    transport: () => windowWorkspace()?.connection.transport ?? null,
-    folder: () => useProject.getState().current?.folder ?? null,
-    projectId: () => useProject.getState().current?.projectId ?? null,
-    hiddenRepos: () => useGit.getState().hiddenRepos,
-    runId: nextActionId
-};
+function liveMachine({ project }: WorkspaceStores): DeveloperMachine {
+    return {
+        transport: () => windowWorkspace()?.connection.transport ?? null,
+        folder: () => project.getState().current?.folder ?? null,
+        projectId: () => project.getState().current?.projectId ?? null,
+        hiddenRepos: () => useGit.getState().hiddenRepos,
+        runId: nextActionId
+    };
+}
 
 interface Checkout {
     path: string;
@@ -134,8 +134,10 @@ function filesLine(paths: readonly string[]): string {
  * actions. A person's own dialogs are the confirmation, so a person runs straight through; Voice is
  * asked first for anything that throws work away, writes history or reaches a remote.
  */
-export function developerActions(document: StoreApi<DocumentState>, overrides: Partial<DeveloperMachine> = {}): ActionHandlers<void> {
-    const machine: DeveloperMachine = { ...LIVE_MACHINE, ...overrides };
+export function developerActions(stores: WorkspaceStores, overrides: Partial<DeveloperMachine> = {}): ActionHandlers<void> {
+    const { document } = stores;
+    const nodesOf = nodesOfViewIn(stores);
+    const machine: DeveloperMachine = { ...liveMachine(stores), ...overrides };
     const running = new Map<string, Run>();
 
     const projectFolder = (): string => {
@@ -608,7 +610,7 @@ export function developerActions(document: StoreApi<DocumentState>, overrides: P
             return { output: runOutput(checkout, result) };
         },
         'worktree.list': async () => {
-            const nodes = document.getState().views.flatMap(nodesOfView);
+            const nodes = document.getState().views.flatMap(nodesOf);
             const worktrees = await worktreesOf(true);
             return {
                 output: {
@@ -691,7 +693,7 @@ export function developerActions(document: StoreApi<DocumentState>, overrides: P
             }
             const title = document
                 .getState()
-                .views.flatMap(nodesOfView)
+                .views.flatMap(nodesOf)
                 .find((node) => node.id === worktree.nodeId)?.title;
             const subject = message ?? defaultSubject(title ?? null, branch);
             const commits = commitFirst ?? (call.actor.kind !== 'person' && loose > 0);

@@ -1,17 +1,34 @@
 import { afterEach, beforeEach, expect, test } from 'bun:test';
-import { deviceReferenceOf, projectSidebarViews, type MainCanvas, type ProjectCanvasView, type ProjectNode, type ProjectSummary } from '@ruimte/contracts';
+import {
+    deviceReferenceOf,
+    projectSidebarViews,
+    type DiagramDocument,
+    type MainCanvas,
+    type ProjectCanvasView,
+    type ProjectNode,
+    type ProjectSummary
+} from '@ruimte/contracts';
 import { act } from 'react';
 import { perform } from '@/action-port/perform';
 import { createViewAction } from '@/action-port/person-actions';
 import { foldList } from '@/clients/project/list';
+import type { DesktopBridge } from '@/desktop/bridge';
 import { followStart, startLaunch } from '@/launches/actions';
 import { useLaunches } from '@/launches/state';
+import { shownMainCanvas } from '@/main-canvas/shown';
+import { openInWindow } from '@/main-canvas/takeover';
 import { createOnCanvas } from '@/project/on-canvas';
+import { showViewWhenItLands } from '@/project/views';
+import { defaultDocumentStore } from '@/state/document';
+import { useFiles } from '@/state/files';
 import { nodesInSight } from '@/state/in-sight';
-import { useProject } from '@/state/project';
+import { placeOf } from '@/state/places';
+import { defaultProjectStore, useProject } from '@/state/project';
 import { useSettings } from '@/state/settings';
+import { defaultWorkspaceStores } from '@/state/workspace';
+import type { WorkspaceStores } from '@/state/workspace-stores';
 import { writePathsDrag } from '@/surface/canvas/drop';
-import { projectClient } from '@/workspace/connections';
+import { clientsOf, projectClient } from '@/workspace/connections';
 import { menuItem, openCanvasPage, openContextMenu, type CanvasPage } from '../../testing/canvas-page';
 import { clickOn, openSubmenu, until } from '../../testing/dom';
 import { button, buttonWithText } from '../../testing/dom-helpers';
@@ -33,6 +50,8 @@ function canvasView(name: string, noteId: string): ProjectCanvasView {
 
 const SHOP_VIEW = canvasView('Shop', 'shop-note');
 const API_VIEW = canvasView('Orders', 'api-note');
+const FLOW_NODE: ProjectNode = { id: 'flow', kind: 'diagram', title: 'Flow', viewId: 'diagram-flow', x: 100, y: 400, w: 400, h: 300 };
+const FLOW_VIEW = { kind: 'diagram', id: 'diagram-flow', name: 'Flow' } as unknown as ProjectCanvasView;
 const BOTH: MainCanvas = {
     id: 'both',
     rev: 1,
@@ -47,6 +66,7 @@ let machine: FakeMachine;
 let kept: KeptMainCanvases;
 let canvas: CanvasPage;
 let apiViews: ProjectCanvasView[];
+let shopViews: ProjectCanvasView[];
 
 async function open(start: MainCanvas[], api: ProjectSummary = API): Promise<void> {
     machine = new FakeMachine();
@@ -57,14 +77,14 @@ async function open(start: MainCanvas[], api: ProjectSummary = API): Promise<voi
             { summary: api, views: projectSidebarViews(apiViews, []) }
         ]
     }));
-    canvas = await openCanvasPage(machine, [SHOP_VIEW], 'shop-note');
+    canvas = await openCanvasPage(machine, shopViews, 'shop-note');
     machine.answer('project.open', ({ projectId }) => {
         const ofApi = projectId === API.projectId;
         const summary = ofApi ? API : FAKE_PROJECT;
 
         return {
             summary,
-            document: { version: 3, rev: 1, name: summary.name, color: summary.color, views: ofApi ? apiViews : [SHOP_VIEW] },
+            document: { version: 3, rev: 1, name: summary.name, color: summary.color, views: ofApi ? apiViews : shopViews },
             local: { activeViewId: 'main', views: {} }
         } as never;
     });
@@ -100,6 +120,10 @@ async function press(target: Element): Promise<void> {
     });
 }
 
+function documentOf(views: ProjectCanvasView[]) {
+    return { version: 3, rev: 1, name: API.name, color: API.color, views };
+}
+
 function shownProject(): string | null {
     return useProject.getState().current?.projectId ?? null;
 }
@@ -113,6 +137,7 @@ const scope = useSettings.getState().sidebarScope;
 beforeEach(() => {
     localStorage.clear();
     apiViews = [API_VIEW];
+    shopViews = [SHOP_VIEW];
 });
 
 afterEach(async () => {
@@ -316,4 +341,132 @@ test('a device made for a canvas of another project goes on it, and the main can
 
     expect(node('shop-note')).not.toBeNull();
     expect(machine.requests('project.open').filter(({ projectId }) => projectId === API.projectId)).toHaveLength(1);
+});
+
+async function showBoth(): Promise<WorkspaceStores> {
+    await open([BOTH]);
+    await showMainCanvas();
+    await until(() => node('api-note') !== null);
+
+    return placeOf(API.projectId)!;
+}
+
+test('a press between the canvases brings the project of the window to the front', async () => {
+    await showBoth();
+    await press(node('api-note')!);
+    expect(shownProject()).toBe(API.projectId);
+
+    await press(canvas.page.host.querySelector('[data-main-canvas-ground]')!);
+    expect(shownProject()).toBe(FAKE_PROJECT.projectId);
+});
+
+test('a project that was not saved says so by its name, and its button saves that project', async () => {
+    const guest = await showBoth();
+    machine.answer('project.save', () => {
+        throw new Error('The disk is full');
+    });
+    await act(async () => {
+        guest.document.getState().renameView('main', 'Invoices');
+        await clientsOf(guest)
+            .projects.flush()
+            .catch(() => undefined);
+    });
+    const banners = (): string[] => [...document.querySelectorAll('[role="status"], [role="alert"]')].map((each) => each.textContent ?? '');
+    await until(() => banners().some((text) => text.includes('Api: ')));
+    expect(shownProject()).toBe(FAKE_PROJECT.projectId);
+
+    machine.answer('project.save', ({ baseRev }) => ({ rev: baseRev + 1 }) as never);
+    const asked = machine.requests('project.save').length;
+    await clickOn(buttonWithText('Try again'));
+    await until(() => machine.requests('project.save').length > asked);
+
+    expect(machine.requests('project.save').at(-1)?.projectId).toBe(API.projectId);
+    await until(() => !banners().some((text) => text.includes('Api: ')));
+});
+
+test('a file opened from a canvas of another project opens in that project, and leaves the files of this one alone', async () => {
+    await showBoth();
+    await press(node('api-note')!);
+
+    await act(async () => useFiles.getState().open('/work/api/orders.ts', 10));
+    await until(() => defaultProjectStore.getState().current?.projectId === API.projectId && useFiles.getState().tabs.length > 0);
+    expect(useFiles.getState().tabs.map(({ key }) => key)).toEqual(['/work/api/orders.ts']);
+
+    await act(async () => void (await perform('project.switch', { endpointId: MACHINE, projectId: FAKE_PROJECT.projectId })));
+    await until(() => defaultProjectStore.getState().current?.projectId === FAKE_PROJECT.projectId);
+    expect(useFiles.getState().tabs).toEqual([]);
+});
+
+test('two diagrams with the same id each show what their own project has', async () => {
+    shopViews = [{ ...SHOP_VIEW, nodes: [...SHOP_VIEW.nodes, { ...FLOW_NODE, id: 'shop-flow' }] }, FLOW_VIEW];
+    apiViews = [{ ...API_VIEW, nodes: [...API_VIEW.nodes, { ...FLOW_NODE, id: 'api-flow' }] }, FLOW_VIEW];
+    const drawn = (label: string, rev = 1): DiagramDocument => ({
+        version: 1,
+        rev,
+        meta: { title: 'Flow', direction: 'right' },
+        nodes: [{ id: 'only', label }],
+        groups: [],
+        edges: []
+    });
+    const showBothFlows = async (): Promise<void> => {
+        await showMainCanvas();
+        await until(() => node('api-flow') !== null && node('shop-flow') !== null);
+    };
+    await open([BOTH]);
+    machine.answer('diagram.open', ({ projectId }) => ({ document: drawn(projectId === API.projectId ? 'Orders' : 'Shops') }));
+    await showBothFlows();
+    await until(() => node('api-flow')!.textContent!.includes('Orders') && node('shop-flow')!.textContent!.includes('Shops'));
+
+    await act(async () => machine.emit('diagram.changed', { projectId: API.projectId, viewId: FLOW_VIEW.id, document: drawn('Invoices', 2) }));
+    await until(() => node('api-flow')!.textContent!.includes('Invoices'));
+    expect(node('shop-flow')!.textContent).toContain('Shops');
+});
+
+test('a view that lands later shows in the project it was asked for, though another one is in front by then', async () => {
+    const guest = await showBoth();
+    await press(node('api-note')!);
+    showViewWhenItLands('later');
+    await press(node('shop-note')!);
+
+    const later = { ...canvasView('Later', 'later-note'), id: 'later' };
+    apiViews = [API_VIEW, later];
+    await act(async () => defaultDocumentStore.getState().renameView('main', 'Shops'));
+    await act(async () => machine.emit('project.changed', { projectId: API.projectId, document: { ...documentOf(apiViews), rev: 2 } } as never));
+    await until(() => guest.document.getState().views.length === 2);
+    await until(() => defaultProjectStore.getState().current?.projectId === API.projectId);
+
+    await until(() => node('later-note') !== null);
+});
+
+test('a project another window has keeps this main canvas for the next time', async () => {
+    const guest = await showBoth();
+    const stored = shownMainCanvas(MACHINE, API.projectId);
+    stored.write({ id: 'other', camera: null });
+    const opened: unknown[][] = [];
+    const before = window.ruimteDesktop;
+    window.ruimteDesktop = { claimWindow: async () => false, openWindow: (...args: unknown[]) => void opened.push(args) } as unknown as DesktopBridge;
+
+    try {
+        expect(await act(() => openInWindow(guest, () => undefined, 'main'))).toBe(false);
+    } finally {
+        window.ruimteDesktop = before;
+    }
+
+    expect(stored.read()).toEqual({ id: 'other', camera: null });
+    expect(opened).toEqual([[`${MACHINE}:${API.projectId}`, 'main']]);
+    expect(defaultProjectStore.getState().current?.projectId).toBe(FAKE_PROJECT.projectId);
+});
+
+test('the menu of a node acts on that node, though the project in front has one with the same id', async () => {
+    const twin = { ...SHOP_VIEW.nodes[0]!, id: 'twin' };
+    shopViews = [{ ...SHOP_VIEW, nodes: [...SHOP_VIEW.nodes, twin] }];
+    apiViews = [{ ...API_VIEW, nodes: [...API_VIEW.nodes, twin] }];
+    const guest = await showBoth();
+    await press(node('shop-note')!);
+
+    await openContextMenu(cellOf('api-note').querySelector('[data-node-id="twin"]')!);
+    await clickOn(menuItem('Connect to'));
+
+    await until(() => guest.canvases.peek('main')!.getState().linkDraft !== null);
+    expect(defaultWorkspaceStores.canvases.peek('main')!.getState().linkDraft).toBeNull();
 });

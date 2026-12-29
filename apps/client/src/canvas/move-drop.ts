@@ -2,7 +2,7 @@ import { contentRect } from '@ruimte/contracts';
 import i18next from 'i18next';
 import type { StoreApi } from 'zustand';
 import { snapToGrid, toWorld, type Point, type Rect } from '@/canvas-model/math';
-import { moveIdsOf, moveTargetsOf, type MovePick } from '@/canvas/move-pick';
+import { moveTargetsOf, pickOf, type MovePick } from '@/canvas/move-pick';
 import { moveToCanvas } from '@/canvas/move-to';
 import { showInPlace } from '@/project/views';
 import { carriedByGroups, defaultCanvases, type CanvasState } from '@/state/canvas';
@@ -131,14 +131,14 @@ export function carrySelection(
 ): void {
     const canvas = store.getState();
     const sourceViewId = canvas.viewId;
-    const ids = moveIdsOf(canvas);
+    const pick = pickOf(store);
+    const { ids } = pick;
     const frame = carriedFrame(canvas, ids);
 
     if (sourceViewId === null || frame === null) {
         return;
     }
 
-    const pick = { store, ids };
     const grab = { x: grabbed.x - frame.x, y: grabbed.y - frame.y };
     const only = ids.length === 1 ? canvas.nodes[ids[0]!]?.title.trim() : undefined;
 

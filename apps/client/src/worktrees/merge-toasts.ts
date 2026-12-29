@@ -13,6 +13,7 @@ import { currentEndpointId } from '@/state/current-endpoint';
 import { chatWrittenTo, hiddenAgents } from '@/state/hidden-agents';
 import { useSessions } from '@/state/sessions';
 import { useToasts } from '@/state/toasts';
+import type { WorkspaceStores } from '@/state/workspace-stores';
 import type { Transport } from '@/transport-api/transport';
 import { orNull } from '@/transport-api/transport';
 import { nextActionId, phaseLabel } from '@/worktree-rules/git-actions';
@@ -24,9 +25,15 @@ import { mergedDescription, notMergedAfter, runMerges, targetCheckout, type Merg
  * Runs the merges with a toast each that follows the daemon's progress. A conflict gets a button to the
  * conflicts overlay and one that puts it in the draft of the chat that did the work. Of the refusals only the three
  * with a known way out get one: merge into the branch the project folder is on, stash their own change and try
- * again, or stop the agent that is still at work and merge.
+ * again, or stop the agent that is still at work and merge. Each works in `place`, whatever is in front by then.
  */
-export async function mergeWithToasts(transport: Transport, folder: string, runs: readonly MergeRun[], done: () => void): Promise<void> {
+export async function mergeWithToasts(
+    place: WorkspaceStores,
+    transport: Transport,
+    folder: string,
+    runs: readonly MergeRun[],
+    done: () => void
+): Promise<void> {
     const toasts = new Map<string, string>();
     const off = transport.on('git.progress', (payload) => {
         const toastId = toasts.get(payload.actionId);
@@ -35,11 +42,11 @@ export async function mergeWithToasts(transport: Transport, folder: string, runs
         }
     });
     const retry = (run: MergeRun, patch: Partial<MergeRun['payload']>): void => {
-        void mergeWithToasts(transport, folder, [{ ...run, payload: { ...run.payload, ...patch } }], done);
+        void mergeWithToasts(place, transport, folder, [{ ...run, payload: { ...run.payload, ...patch } }], done);
     };
     try {
         await runMerges(
-            (run, actionId) => (run.repo === undefined ? mergeAsPerson(run, actionId) : mergeMember(transport, run, actionId)),
+            (run, actionId) => (run.repo === undefined ? mergeAsPerson(place, run, actionId) : mergeMember(transport, run, actionId)),
             runs,
             nextActionId,
             (run, actionId) => {
@@ -65,7 +72,9 @@ export async function mergeWithToasts(transport: Transport, folder: string, runs
                 // A repository of a set has its own checkout, so its target is read there and not in the project folder.
                 const target = run?.payload.repo ?? folder;
                 const folderBranch = outcome.kind === 'refused' && outcome.code === 'target-not-checked-out' ? await branchOf(transport, target) : null;
-                useToasts.getState().show({ ...(id === undefined ? {} : { id }), ...toastOf(transport, target, folderBranch, outcome, run, retry, rest) });
+                useToasts
+                    .getState()
+                    .show({ ...(id === undefined ? {} : { id }), ...toastOf(place, transport, target, folderBranch, outcome, run, retry, rest) });
             }
         );
     } finally {
@@ -96,6 +105,7 @@ async function branchOf(transport: Transport, folder: string): Promise<string | 
 type ToastShow = ReturnType<typeof useToasts.getState>['show'];
 
 function toastOf(
+    place: WorkspaceStores,
     transport: Transport,
     folder: string,
     folderBranch: string | null,
@@ -123,7 +133,7 @@ function toastOf(
                 label: i18next.t('shell:merge.resolveAction'),
                 run: () => conflictsDialog.set({ cwd })
             },
-            ...askInDraft(run?.set ?? outcome.worktree, outcome.result, cwd)
+            ...askInDraft(place, run?.set ?? outcome.worktree, outcome.result, cwd)
         };
     }
     const title =
@@ -135,8 +145,8 @@ function toastOf(
         return base;
     }
     if (outcome.code === 'agent-working') {
-        const working = workingIn(run.set ?? outcome.worktree);
-        const chat = chatOf(run.set ?? outcome.worktree);
+        const working = workingIn(place, run.set ?? outcome.worktree);
+        const chat = chatOf(place, run.set ?? outcome.worktree);
 
         return {
             ...base,
@@ -144,7 +154,7 @@ function toastOf(
                 ? {}
                 : { description: `${i18next.t('shell:merge.stillWorking', { count: working.length, names: nodeNames(working) })}${rest}` }),
             action: { label: i18next.t('shell:merge.stopAndMerge'), run: () => retry(run, { stopAgent: true }) },
-            ...(chat === null ? {} : { actions: [{ label: i18next.t('panels:file.agent.openChat'), run: () => focusChat(chat.id) }] })
+            ...(chat === null ? {} : { actions: [{ label: i18next.t('panels:file.agent.openChat'), run: () => focusChat(chat.id, place) }] })
         };
     }
     if (outcome.code === 'target-not-checked-out') {
@@ -157,7 +167,7 @@ function toastOf(
             action: {
                 label: i18next.t('shell:merge.stashAndRetry'),
                 run: () =>
-                    void stashTarget(transport, folder, run)
+                    void stashTarget(place, transport, folder, run)
                         .then(() => retry(run, {}))
                         .catch((error: unknown) =>
                             useToasts.getState().show({
@@ -172,30 +182,35 @@ function toastOf(
     return base;
 }
 
-function workingIn(worktree: Worktree): WorktreeNode[] {
-    const nodes = nodesInWorktree(worktreeSessionsOf(projectNodesNow()), worktree);
+function workingIn(place: WorkspaceStores, worktree: Worktree): WorktreeNode[] {
+    const nodes = nodesInWorktree(worktreeSessionsOf(projectNodesNow(place)), worktree);
 
     return nodes.filter((node) => nodeWorking(node, useSessions.getState().byKey, useChats.getState().statusByKey, currentEndpointId()));
 }
 
-function chatOf(worktree: Worktree): WorktreeNode | null {
+function chatOf(place: WorkspaceStores, worktree: Worktree): WorktreeNode | null {
     return chatOfWorktree(
-        worktreeSessionsOf(projectNodesNow()).filter((node) => node.kind === 'chat'),
+        worktreeSessionsOf(projectNodesNow(place)).filter((node) => node.kind === 'chat'),
         worktree
     );
 }
 
 /* The button that puts a conflict in the draft of the chat that did the work, left out while the project has no such chat to write to. */
-function askInDraft(worktree: Worktree, { conflicts = [], into }: WorktreeMergeResult, cwd: string): Pick<Parameters<ToastShow>[0], 'actions'> {
-    const chat = chatOf(worktree);
+function askInDraft(
+    place: WorkspaceStores,
+    worktree: Worktree,
+    { conflicts = [], into }: WorktreeMergeResult,
+    cwd: string
+): Pick<Parameters<ToastShow>[0], 'actions'> {
+    const chat = chatOf(place, worktree);
 
     if (chat === null || conflicts.length === 0) {
         return {};
     }
 
-    const target = chatWrittenTo(chat.id, hiddenAgents());
+    const target = chatWrittenTo(chat.id, hiddenAgents(place));
 
-    if (!worktreeSessionsOf(projectNodesNow()).some((node) => node.kind === 'chat' && node.id === target)) {
+    if (!worktreeSessionsOf(projectNodesNow(place)).some((node) => node.kind === 'chat' && node.id === target)) {
         return {};
     }
 
@@ -203,10 +218,10 @@ function askInDraft(worktree: Worktree, { conflicts = [], into }: WorktreeMergeR
     const merge = into === undefined ? `Merging ${worktree.branch}` : `Merging ${worktree.branch} into ${into}`;
     const block = `${merge} stopped on conflicts in ${conflicts.join(', ')}. The merge is waiting in ${cwd}. Resolve the conflicts there.`;
 
-    return { actions: [{ label: i18next.t('panels:file.review.addToDraft'), run: () => sendToChat(chat.id, block) }] };
+    return { actions: [{ label: i18next.t('panels:file.review.addToDraft'), run: () => sendToChat(chat.id, block, place) }] };
 }
 
-async function stashTarget(transport: Transport, folder: string, { worktree, payload }: MergeRun): Promise<void> {
+async function stashTarget(place: WorkspaceStores, transport: Transport, folder: string, { worktree, payload }: MergeRun): Promise<void> {
     const [status, list] = await Promise.all([transport.request('git.status', { cwd: folder }), transport.request('git.worktree-list', { repo: folder })]);
     // A member of a set carries no `from`, but the list of its own repository does.
     const from = worktree.from ?? list.worktrees.find((entry) => entry.path === worktree.path)?.from;
@@ -218,7 +233,7 @@ async function stashTarget(transport: Transport, folder: string, { worktree, pay
         throw new Error(i18next.t('shell:merge.notCheckedOut', { branch: into ?? i18next.t('shell:merge.targetBranch') }));
     }
 
-    await perform('git.stash', { repository: cwd, message: `Before merging ${worktree.branch}`, run: nextActionId() });
+    await perform('git.stash', { repository: cwd, message: `Before merging ${worktree.branch}`, run: nextActionId() }, { place });
 }
 
 /* A repository of a set is no worktree of the project's own repository, which is all `worktree.merge` finds by branch. */
@@ -226,18 +241,22 @@ function mergeMember(transport: Transport, { payload }: MergeRun, actionId: stri
     return transport.request('git.worktree-merge', { ...payload, actionId });
 }
 
-async function mergeAsPerson({ worktree, payload }: MergeRun, actionId: string): Promise<WorktreeMergeResult> {
-    const merged = await perform('worktree.merge', {
-        branch: worktree.branch,
-        strategy: payload.strategy,
-        message: payload.subject?.trim() || null,
-        body: payload.body ?? null,
-        commitFirst: payload.commitFirst ?? false,
-        remove: payload.remove ?? false,
-        stopAgent: payload.stopAgent ?? false,
-        into: payload.into ?? null,
-        run: actionId
-    });
+async function mergeAsPerson(place: WorkspaceStores, { worktree, payload }: MergeRun, actionId: string): Promise<WorktreeMergeResult> {
+    const merged = await perform(
+        'worktree.merge',
+        {
+            branch: worktree.branch,
+            strategy: payload.strategy,
+            message: payload.subject?.trim() || null,
+            body: payload.body ?? null,
+            commitFirst: payload.commitFirst ?? false,
+            remove: payload.remove ?? false,
+            stopAgent: payload.stopAgent ?? false,
+            into: payload.into ?? null,
+            run: actionId
+        },
+        { place }
+    );
     const { output, cwd, conflicts, removed, branchDeleted, kept } = merged;
     return {
         actionId,

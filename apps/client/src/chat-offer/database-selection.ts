@@ -3,7 +3,7 @@ import { formatNumber } from '@adecore/ui/format';
 import i18next from 'i18next';
 import { oneLine, outsideBlock } from '@/chat-offer/outside-text';
 import { offerSelection } from '@/chat-offer/selection-to-chat';
-import { useProject } from '@/state/project';
+import { placeInFront, projectIdIn, stillHolds } from '@/state/places';
 import { toastFailure } from '@/state/toasts';
 import { keyOf } from '@/surface/shortcut-overrides';
 
@@ -46,7 +46,9 @@ async function rowsOffer(selection: RowSelection): Promise<{ block: string; labe
 
 /* Selected rows as CSV, or a query that failed with what the database said, for the draft of a chat. No node holds them, so a new chat works in the project folder. */
 export async function offerDatabaseSelection(selection: DatabaseSelection, anchor: Element): Promise<void> {
-    const folder = useProject.getState().current?.folder;
+    const place = placeInFront();
+    const folder = place.project.getState().current?.folder;
+    const projectId = projectIdIn(place);
     const { left, bottom } = anchor.getBoundingClientRect();
     const focused = document.activeElement;
 
@@ -69,7 +71,7 @@ export async function offerDatabaseSelection(selection: DatabaseSelection, ancho
                   };
 
         // Reading long values can take a moment, in which the window may have gone to another project.
-        if (useProject.getState().current?.folder !== folder) {
+        if (!stillHolds(place, projectId)) {
             return;
         }
 

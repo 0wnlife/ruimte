@@ -19,8 +19,7 @@ import { GRID } from '@/canvas-model/math';
 import { basenameOf } from '@/paths/file-path';
 import { renamingView, viewDialog } from '@/project/dialogs';
 import { filesOfView } from '@/project/view-deletion';
-import { focusedCanvas, liveCanvas, revealWhenItLands } from '@/state/canvas';
-import { currentEndpointId } from '@/state/current-endpoint';
+import { revealWhenItLands } from '@/state/canvas';
 import { databaseTargetOf, databaseViewName } from '@/state/database-view-name';
 import { useDesignChat } from '@/state/design-chat';
 import { canStandInCell, useDocument, viewOfNode } from '@/state/document';
@@ -29,37 +28,44 @@ import { fileTabOf, isDatabaseTab, useFiles } from '@/state/files';
 import { announceActivation } from '@/state/node-activation';
 import { endpointOfNodeId } from '@/state/node-endpoint';
 import { defaultNodeSize } from '@/state/node-size';
-import { useProject } from '@/state/project';
+import { placeInFront, placeOfNode } from '@/state/places';
 import { leaveRoutines } from '@/state/routines-stage';
 import { useToasts } from '@/state/toasts';
 import { closeAfterSaving } from '@/state/unsaved-close';
-import { isElsewhere, reachElsewhere } from '@/state/view-homes';
-import { nodesOfView } from '@/state/view-nodes';
+import { reachElsewhere } from '@/state/view-homes';
+import { nodesOfViewIn } from '@/state/view-nodes';
+import { defaultWorkspaceStores } from '@/state/workspace';
+import type { WorkspaceStores } from '@/state/workspace-stores';
 import { transportFor } from '@/transport';
 
-export function showView(id: string, options: { newTab?: boolean } = {}): void {
+/*
+ * What follows works in one project, `place`, taken as the call is made: two projects on a main canvas may each have a view
+ * of the same id, and another one may be in front by the time something lands.
+ */
+export function showView(id: string, options: { newTab?: boolean } = {}, place: WorkspaceStores = placeInFront()): void {
     // Picking a view is how a person leaves Routines, so it goes before the view shows.
     leaveRoutines();
     // Another window has the view, so that window comes to the front with it.
-    if (!canStandInCell(useDocument.getState(), id) && isElsewhere(id)) {
+    const document = place.document.getState();
+    if (!canStandInCell(document, id) && document.isElsewhere(id)) {
         reachElsewhere(id);
         return;
     }
     if (options.newTab) {
-        openInNewTabAction(id);
+        openInNewTabAction(id, place);
         return;
     }
-    focusViewAction(id);
+    focusViewAction(id, place);
 }
 
 /*
  * Brings a view in front to work on something in it. A canvas on the main canvas on screen takes the focus there; only
  * picking the canvas itself opens it alone.
  */
-export function showInPlace(id: string): void {
+export function showInPlace(id: string, place: WorkspaceStores = placeInFront()): void {
     leaveRoutines();
-    if (!useDocument.getState().focusMember(id)) {
-        showView(id);
+    if (!place.document.getState().focusMember(id)) {
+        showView(id, {}, place);
     }
 }
 
@@ -67,12 +73,12 @@ export function showInPlace(id: string): void {
  * Opens a view the machine writes (a fork) once it is in the document, which may be before or after
  * the answer to the request that made it. The next `project.changed` is what carries it.
  */
-export function showViewWhenItLands(id: string): void {
-    if (useDocument.getState().views.some((view) => view.id === id)) {
-        showView(id);
+export function showViewWhenItLands(id: string, place: WorkspaceStores = placeInFront()): void {
+    if (place.document.getState().views.some((view) => view.id === id)) {
+        showView(id, {}, place);
         return;
     }
-    const off = useDocument.subscribe((state) => {
+    const off = place.document.subscribe((state) => {
         if (state.views.some((view) => view.id === id)) {
             // Before the open, which is a change this listener would otherwise hear again.
             off();
@@ -85,8 +91,8 @@ export function showViewWhenItLands(id: string): void {
  * The node or view that draws an id. A chat of a design has neither of its own (a later one) or shares
  * the design's, so the design is put on that chat and its id comes back; any other id draws itself.
  */
-export function designChatInFront(id: string): string {
-    const found = designOfChat(useDocument.getState().views, id);
+export function designChatInFront(id: string, place: WorkspaceStores = placeInFront()): string {
+    const found = designOfChat(place.document.getState().views, id);
     if (found === null) {
         return id;
     }
@@ -94,20 +100,20 @@ export function designChatInFront(id: string): string {
     return found.design.id;
 }
 
-export function revealNode(id: string): void {
+export function revealNode(id: string, place: WorkspaceStores = placeOfNode(id)): void {
     leaveRoutines();
-    const nodeId = designChatInFront(id);
-    const { views, activeViewId } = useDocument.getState();
-    const view = viewOfNode(views, nodesOfView, nodeId);
+    const nodeId = designChatInFront(id, place);
+    const { views, activeViewId } = place.document.getState();
+    const view = viewOfNode(views, nodesOfViewIn(place), nodeId);
     if (view && isDrawnChatView(view) && showDrawnChat(view.drawnBy, view.id)) {
         return;
     }
     if (view && view.id !== activeViewId) {
-        showInPlace(view.id);
+        showInPlace(view.id, place);
     }
     const viewId = view?.id ?? activeViewId;
     if (viewId !== null) {
-        focusNodeAction(viewId, nodeId);
+        focusNodeAction(viewId, nodeId, place);
     }
     announceActivation(nodeId);
 }
@@ -117,41 +123,41 @@ export function revealNode(id: string): void {
  * `revealWhenItLands`), or a later chat of a design, which never lands as a node, so whichever comes
  * first ends the wait for the other.
  */
-export function revealForkWhenItLands(viewId: string, chatId: string): void {
+export function revealForkWhenItLands(viewId: string, chatId: string, place: WorkspaceStores = placeInFront()): void {
     const isLaterChat = (views: readonly ProjectView[]): boolean => {
         const found = designOfChat(views, chatId);
         return found !== null && found.design.id !== chatId;
     };
 
-    if (isLaterChat(useDocument.getState().views)) {
-        revealNode(chatId);
+    if (isLaterChat(place.document.getState().views)) {
+        revealNode(chatId, place);
         return;
     }
     let offCanvas = (): void => {};
-    const offDocument = useDocument.subscribe((state) => {
+    const offDocument = place.document.subscribe((state) => {
         if (isLaterChat(state.views)) {
             // Before the reveal, which is a change this listener would otherwise hear again.
             offDocument();
             offCanvas();
-            revealNode(chatId);
-        } else if (viewOfNode(state.views, nodesOfView, chatId) !== null) {
+            revealNode(chatId, place);
+        } else if (viewOfNode(state.views, nodesOfViewIn(place), chatId) !== null) {
             offDocument();
         }
     });
-    offCanvas = revealWhenItLands(viewId, chatId, offDocument);
+    offCanvas = revealWhenItLands(viewId, chatId, place.canvases, offDocument);
 }
 
 /* Goes to a design the machine writes, a view or a node on a canvas, once it is in the document. */
-export function revealDesignWhenItLands(designId: string): void {
-    if (designOfChat(useDocument.getState().views, designId) !== null) {
-        revealNode(designId);
+export function revealDesignWhenItLands(designId: string, place: WorkspaceStores = placeInFront()): void {
+    if (designOfChat(place.document.getState().views, designId) !== null) {
+        revealNode(designId, place);
         return;
     }
-    const off = useDocument.subscribe((state) => {
+    const off = place.document.subscribe((state) => {
         if (designOfChat(state.views, designId) !== null) {
             // Before the reveal, which is a change this listener would otherwise hear again.
             off();
-            revealNode(designId);
+            revealNode(designId, place);
         }
     });
 }
@@ -169,36 +175,36 @@ export async function newSubheaderView(): Promise<void> {
  * An empty diagram handed to an agent: the diagram goes on the canvas, a chat next to it with a line
  * from the diagram into it, and a first question in its prompt that the person finishes and sends.
  */
-export async function askAgentAboutDiagram(viewId: string): Promise<string | null> {
-    const view = useDocument.getState().views.find((candidate) => candidate.id === viewId);
-    const mirror = await showViewOnCanvasAction(viewId);
+export async function askAgentAboutDiagram(viewId: string, place: WorkspaceStores = placeInFront()): Promise<string | null> {
+    const view = place.document.getState().views.find((candidate) => candidate.id === viewId);
+    const mirror = await showViewOnCanvasAction(viewId, place);
     if (!view || mirror === null) {
         return null;
     }
-    const { viewId: canvasViewId, nodes } = focusedCanvas().getState();
-    const box = nodes[mirror];
-    if (canvasViewId === null || !box) {
+    const [canvasViewId, canvas] = place.canvases.live().find(([, store]) => store.getState().nodes[mirror] !== undefined) ?? [];
+    const box = canvas?.getState().nodes[mirror];
+    if (canvasViewId === undefined || !box) {
         return null;
     }
     const at = { x: box.x - GRID * 4 - defaultNodeSize('chat').w / 2, y: box.y + box.h / 2 };
-    const chat = await createNodeAction('chat', { viewId: canvasViewId, at });
+    const chat = await createNodeAction('chat', { viewId: canvasViewId, at }, place);
     if (chat === null) {
         return null;
     }
-    await linkNodesAction(canvasViewId, mirror, chat);
+    await linkNodesAction(canvasViewId, mirror, chat, place);
     offerDraft(chat, i18next.t('project:diagram.draft', { name: view.name ?? viewId, viewId }));
-    focusNodeAction(canvasViewId, chat);
+    focusNodeAction(canvasViewId, chat, place);
     return chat;
 }
 
-export async function newFileViewsAfter(paths: readonly string[], after: string | null): Promise<void> {
+export async function newFileViewsAfter(paths: readonly string[], after: string | null, place: WorkspaceStores = placeInFront()): Promise<void> {
     let previous = after;
     for (const path of paths) {
-        const id = await createViewAction('file', { path });
+        const id = await createViewAction('file', { path }, place);
         if (id === null) {
             continue;
         }
-        await moveViewAction(id, previous);
+        await moveViewAction(id, previous, place);
         previous = id;
     }
 }
@@ -214,11 +220,13 @@ export async function promoteLooseFile(key: string, after: string | null): Promi
     if (tab === undefined || tab.view !== undefined) {
         return false;
     }
-    const id = useDocument.getState().addFileView(basenameOf(tab.path), storedPathOf(useProject.getState().current?.folder ?? null, tab.path), false);
+    // The files a person has open are of the window's own project, whichever is in front.
+    const { document, project } = defaultWorkspaceStores;
+    const id = document.getState().addFileView(basenameOf(tab.path), storedPathOf(project.getState().current?.folder ?? null, tab.path), false);
     // Out of the pool first: the key is no loose view any more, and a close here would remember it as one.
     files.release(key);
-    useDocument.getState().replaceViewKey(key, id);
-    await moveViewAction(id, after);
+    document.getState().replaceViewKey(key, id);
+    await moveViewAction(id, after, defaultWorkspaceStores);
     return true;
 }
 
@@ -235,11 +243,12 @@ export async function promoteLooseDatabase(key: string, after?: string | null): 
     if (tab === undefined || target === null || files.unsubmitted[key] === true) {
         return false;
     }
-    const id = useDocument.getState().addDatabaseView(databaseViewName(target), target, false);
+    const { document } = defaultWorkspaceStores;
+    const id = document.getState().addDatabaseView(databaseViewName(target), target, false);
     files.release(key);
-    useDocument.getState().replaceViewKey(key, id);
+    document.getState().replaceViewKey(key, id);
     if (after !== undefined) {
-        await moveViewAction(id, after);
+        await moveViewAction(id, after, defaultWorkspaceStores);
     }
     return true;
 }
@@ -273,15 +282,20 @@ export interface SessionHandoff {
  * for the CLI's own screen of a chat. Both read the one session, and the daemon owns the resume. It
  * lands right under the view it came from, the way a fork does.
  */
-export async function openSessionInKind(viewId: string, kind: 'chat' | 'terminal', handoff: SessionHandoff): Promise<string | null> {
-    const source = useDocument.getState().views.find((view) => view.id === viewId);
+export async function openSessionInKind(
+    viewId: string,
+    kind: 'chat' | 'terminal',
+    handoff: SessionHandoff,
+    place: WorkspaceStores = placeInFront()
+): Promise<string | null> {
+    const source = place.document.getState().views.find((view) => view.id === viewId);
     if (!source) {
         return null;
     }
     // A chat that goes on with a terminal's session is fixed to that CLI, which the action gives every agent chat.
-    const id = await createViewAction(kind, { name: source.name ?? i18next.t('project:view.fallbackName'), ...handoff });
+    const id = await createViewAction(kind, { name: source.name ?? i18next.t('project:view.fallbackName'), ...handoff }, place);
     if (id !== null) {
-        await moveViewAction(id, viewId);
+        await moveViewAction(id, viewId, place);
     }
     return id;
 }
@@ -314,14 +328,14 @@ export function stepView(delta: -1 | 1): void {
  * A node becomes a view of its own, keeping its id and so its session. The lines drawn into it stay
  * behind, because an edge lives on a canvas, so a node that has any asks before it goes.
  */
-export function askOpenAsView(nodeId: string): void {
-    const view = viewOfNode(useDocument.getState().views, nodesOfView, nodeId);
-    const canvas = view === null ? null : liveCanvas(view.id);
+export function askOpenAsView(nodeId: string, place: WorkspaceStores = placeInFront()): void {
+    const view = viewOfNode(place.document.getState().views, nodesOfViewIn(place), nodeId);
+    const canvas = view === null ? null : (place.canvases.peek(view.id)?.getState() ?? null);
     if (canvas !== null && canvas.edges.some((edge) => edge.from === nodeId || edge.to === nodeId)) {
         viewDialog.set({ kind: 'promote', nodeId });
         return;
     }
-    promoteNodeAction(nodeId);
+    promoteNodeAction(nodeId, place);
 }
 
 /*
@@ -329,25 +343,29 @@ export function askOpenAsView(nodeId: string): void {
  * anything else goes at once, with a toast to take it back. A file it shows with unsaved changes is
  * saved first (`unsaved-close.ts`).
  */
-export function askDeleteView(id: string): void {
-    const view = useDocument.getState().views.find((each) => each.id === id);
+export function askDeleteView(id: string, place: WorkspaceStores = placeInFront()): void {
+    const { document, project } = place;
+    const view = document.getState().views.find((each) => each.id === id);
     if (!view) {
         return;
     }
     // The exported copy, so a canvas on screen is counted with what its editor holds now.
     const exported =
-        useDocument
+        document
             .getState()
             .exportViews()
             .find((each) => each.id === id) ?? view;
     const sessions = sessionNodesOfView(exported).map((node) => node.id);
-    const endpointId = currentEndpointId();
-    closeAfterSaving(endpointId, filesOfView(exported, useProject.getState().current?.folder ?? null), () => {
+    const { current, currentEndpointId: endpointId } = project.getState();
+    if (endpointId === null) {
+        return;
+    }
+    closeAfterSaving(endpointId, filesOfView(exported, current?.folder ?? null), () => {
         void askBeforeEndingAgents(
             (nodeId) => transportFor(endpointOfNodeId(nodeId)),
             sessions,
             ('name' in view ? view.name : undefined) ?? i18next.t('project:view.fallbackName'),
-            () => deleteViewAction(id)
+            () => deleteViewAction(id, place)
         );
     });
 }

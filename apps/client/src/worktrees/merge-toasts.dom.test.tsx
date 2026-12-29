@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, expect, test } from 'bun:test';
 import type { GitStatus, Worktree } from '@ruimte/contracts';
 import { act } from 'react';
+import { defaultWorkspaceStores } from '@/state/workspace';
 import { TransportError } from '@/transport-api/transport';
 import { mergeWithToasts } from '@/worktrees/merge-toasts';
 import type { MergeRun } from '@/worktrees/worktree-merge';
@@ -45,7 +46,7 @@ function refuseUntilStashed(): void {
 }
 
 async function merge(run: MergeRun): Promise<void> {
-    await act(async () => mergeWithToasts(machine, FOLDER, [run], () => undefined));
+    await act(async () => mergeWithToasts(defaultWorkspaceStores, machine, FOLDER, [run], () => undefined));
 }
 
 async function stashAndRetry(): Promise<void> {

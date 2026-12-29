@@ -8,8 +8,8 @@ import { basenameOf } from '@/paths/file-path';
 import { currentEndpointId } from '@/state/current-endpoint';
 import { forgetDeleted, moveFile } from '@/state/file-moves';
 import { useFiles } from '@/state/files';
-import { useProject } from '@/state/project';
 import { useSettings } from '@/state/settings';
+import type { WorkspaceStores } from '@/state/workspace-stores';
 import { canCopyFilesOn } from '@/surface/panels/file-copy';
 import { revealableInFiles } from '@/surface/panels/files-tree';
 import { readFileContent } from '@/transport/file-content';
@@ -35,45 +35,51 @@ export interface FilesMachine {
     reveal(path: string): void;
 }
 
-const LIVE_MACHINE: FilesMachine = {
-    endpointId: currentEndpointId,
-    transport: () => machineFor(currentEndpointId())?.transport ?? null,
-    folder: () => useProject.getState().current?.folder ?? null,
-    writeText: copyTextOrRefuse,
-    copyFiles: async (paths) => {
-        const copyFiles = desktop()?.copyFiles;
-        if (!canCopyFilesOn(currentEndpointId()) || copyFiles === undefined) {
-            throw new ActionRefusal('not-this-computer', 'Only files of a project on this computer, in the desktop app, can be copied as files.');
-        }
-        if (!(await copyFiles(paths))) {
-            throw new ActionRefusal('not-copied', 'The files could not be copied; one of them may no longer exist.');
-        }
-    },
-    // A file tab is named by its path, so that is also what says whether it is open.
-    isOpen: (path) => useFiles.getState().tabs.some((tab) => tab.key === path),
-    open: ({ path, ...position }) => useFiles.getState().open(path, useSettings.getState().filesTabLimit, undefined, position),
-    close: (path) => useFiles.getState().close(path),
-    forget: (path) => {
-        const endpointId = currentEndpointId();
-        const current = useProject.getState().current;
-        const transport = machineFor(endpointId)?.transport;
-        forgetDeleted(endpointId, path);
-        if (current !== null && transport !== undefined) {
-            // Loaded here and not at the top: the start screen reaches these actions and carries no editor code.
-            void import('@/language/ruimte-project').then(({ forgetDeletedEdits }) => forgetDeletedEdits(transport, current.projectId, current.folder, path));
-        }
-    },
-    move: async (from, to) => {
-        const endpointId = currentEndpointId();
-        const transport = connectedTo(machineFor(endpointId)?.transport ?? null);
-        await moveFile(transport, endpointId, useProject.getState().current?.projectId ?? null, from, to, { edits: true });
-    },
-    reveal: (path) => useFiles.getState().revealInFiles(path)
-};
+function liveMachine(stores: WorkspaceStores): FilesMachine {
+    const { project } = stores;
+
+    return {
+        endpointId: currentEndpointId,
+        transport: () => machineFor(currentEndpointId())?.transport ?? null,
+        folder: () => project.getState().current?.folder ?? null,
+        writeText: copyTextOrRefuse,
+        copyFiles: async (paths) => {
+            const copyFiles = desktop()?.copyFiles;
+            if (!canCopyFilesOn(currentEndpointId()) || copyFiles === undefined) {
+                throw new ActionRefusal('not-this-computer', 'Only files of a project on this computer, in the desktop app, can be copied as files.');
+            }
+            if (!(await copyFiles(paths))) {
+                throw new ActionRefusal('not-copied', 'The files could not be copied; one of them may no longer exist.');
+            }
+        },
+        // A file tab is named by its path, so that is also what says whether it is open.
+        isOpen: (path) => useFiles.getState().tabs.some((tab) => tab.key === path),
+        open: ({ path, ...position }) => useFiles.getState().open(path, useSettings.getState().filesTabLimit, undefined, position),
+        close: (path) => useFiles.getState().close(path),
+        forget: (path) => {
+            const endpointId = currentEndpointId();
+            const current = project.getState().current;
+            const transport = machineFor(endpointId)?.transport;
+            forgetDeleted(endpointId, path);
+            if (current !== null && transport !== undefined) {
+                // Loaded here and not at the top: the start screen reaches these actions and carries no editor code.
+                void import('@/language/ruimte-project').then(({ forgetDeletedEdits }) =>
+                    forgetDeletedEdits(transport, current.projectId, current.folder, path)
+                );
+            }
+        },
+        move: async (from, to) => {
+            const endpointId = currentEndpointId();
+            const transport = connectedTo(machineFor(endpointId)?.transport ?? null);
+            await moveFile(transport, endpointId, project.getState().current?.projectId ?? null, from, to, { edits: true });
+        },
+        reveal: (path) => useFiles.getState().revealInFiles(path)
+    };
+}
 
 /* Lets the language servers of the open project hear of a file that is made or deleted. */
-function projectScope(): { projectId?: string } {
-    const projectId = useProject.getState().current?.projectId;
+function projectScope({ project }: WorkspaceStores): { projectId?: string } {
+    const projectId = project.getState().current?.projectId;
     return projectId === undefined ? {} : { projectId };
 }
 
@@ -116,8 +122,8 @@ function outermostPaths(machine: FilesMachine, paths: readonly string[], actor: 
  * trash). Revealing a file in the file manager stays the menu's own: it acts on the screen of the
  * project's machine.
  */
-export function filesActions(overrides: Partial<FilesMachine> = {}): ActionHandlers<void> {
-    const machine: FilesMachine = { ...LIVE_MACHINE, ...overrides };
+export function filesActions(stores: WorkspaceStores, overrides: Partial<FilesMachine> = {}): ActionHandlers<void> {
+    const machine: FilesMachine = { ...liveMachine(stores), ...overrides };
 
     const connected = (): Requester => connectedTo(machine.transport());
 
@@ -211,13 +217,13 @@ export function filesActions(overrides: Partial<FilesMachine> = {}): ActionHandl
         },
         'file.create': async ({ path, kind, text }, { actor }) => {
             const absolute = resolvedPath(machine, path, actor.kind);
-            await refusing(connected().request('fs.create', { path: absolute, kind, ...(text === null ? {} : { text }), ...projectScope() }));
+            await refusing(connected().request('fs.create', { path: absolute, kind, ...(text === null ? {} : { text }), ...projectScope(stores) }));
             return { output: { path: absolute, kind } };
         },
         'file.delete': async ({ paths }, { actor }) => {
             const targets = outermostPaths(machine, paths, actor.kind);
             for (const target of targets) {
-                await refusing(connected().request('fs.delete', { path: target, ...projectScope() }));
+                await refusing(connected().request('fs.delete', { path: target, ...projectScope(stores) }));
                 machine.forget(target);
             }
             return { output: { paths: targets } };

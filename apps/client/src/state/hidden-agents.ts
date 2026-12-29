@@ -3,12 +3,13 @@ import type { AgentKind, ProjectView } from '@ruimte/contracts';
 import { useShallow } from 'zustand/react/shallow';
 import { shallow } from 'zustand/shallow';
 import { currentEndpointId, useEndpointId } from '@/state/current-endpoint';
-import { useDocument } from '@/state/document';
 import { endpointKey } from '@/state/keys';
+import { placeInFront, projectIdIn } from '@/state/places';
 import { useProject } from '@/state/project';
 import { useSessions, type SessionsByKey } from '@/state/sessions';
 import { childTask, useTasks, type TasksById } from '@/state/tasks';
 import { nodeRefsOfView, useViewNodes } from '@/state/view-nodes';
+import type { WorkspaceStores } from '@/state/workspace-stores';
 
 /*
  * An agent a chat opened that stands in no view of the project. The project file does not know it, so its title and
@@ -96,10 +97,10 @@ export function useHiddenAgents(): HiddenAgent[] {
 }
 
 /* `useHiddenAgents` outside a render, as it stands now. */
-export function hiddenAgents(): HiddenAgent[] {
+export function hiddenAgents(place: WorkspaceStores = placeInFront()): HiddenAgent[] {
     const endpointId = currentEndpointId();
     const tasks = useTasks.getState().byEndpoint[endpointId];
-    const ids = hiddenIds(tasks, useProject.getState().current?.projectId ?? null, placedIds(useDocument.getState().views));
+    const ids = hiddenIds(tasks, projectIdIn(place), placedIds(place.document.getState().views));
 
     return agentsOf(
         ids,

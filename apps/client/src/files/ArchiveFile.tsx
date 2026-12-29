@@ -14,8 +14,10 @@ import { FileMessage, FileToolbar } from '@/files/FileToolbar';
 import { TreeSplit } from '@/files/TreeSplit';
 import { basenameOf, dirnameOf } from '@/paths/file-path';
 import { freeName } from '@/state/free-name';
+import { settledPlace } from '@/state/places';
 import { useProject } from '@/state/project';
 import { useToasts } from '@/state/toasts';
+import { useProjectStores } from '@/state/workspace';
 import { FILE_FOOTER } from '@/surface/panels/classes';
 import { isDirectoryPath } from '@/surface/panels/files-tree';
 import { readPiece } from '@/transport-api/piece';
@@ -130,6 +132,7 @@ function ExtractDialog({ path, target, onClose }: { path: string; target: Extrac
     const { t } = useTranslation('panels');
     const transport = useTransport();
     const projectId = useProject((s) => s.current?.projectId);
+    const stores = useProjectStores();
     const folder = dirnameOf(path);
     const named = extractFolderName(basenameOf(path));
     const [free, setFree] = useState<{ folder: string; name: string } | null>(null);
@@ -160,6 +163,7 @@ function ExtractDialog({ path, target, onClose }: { path: string; target: Extrac
         if (!isFolderName(value)) {
             throw new Error(t('file.archive.extract.badName'));
         }
+        const place = settledPlace(stores);
         const to = absoluteOf(folder, value);
         const result = await transport.request('archive.extract', {
             path,
@@ -168,7 +172,7 @@ function ExtractDialog({ path, target, onClose }: { path: string; target: Extrac
             ...(projectId === undefined ? {} : { projectId })
         });
         onClose();
-        void perform('file.reveal', { path: result.to }).catch(ignoreRefusal);
+        void perform('file.reveal', { path: result.to }, { place }).catch(ignoreRefusal);
         useToasts.getState().show({
             kind: 'success',
             title: t('file.archive.extract.done', { count: result.files, folder: basenameOf(result.to) }),

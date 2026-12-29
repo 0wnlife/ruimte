@@ -3,8 +3,10 @@ import { viewIdsHere } from '@/main-canvas/members';
 import { keepSaves } from '@/main-canvas/saves';
 import { showMainCanvas, shownMainCanvas } from '@/main-canvas/shown';
 import { openInWindow } from '@/main-canvas/takeover';
+import { showView } from '@/project/views';
 import { defaultDocumentStore } from '@/state/document';
-import { bringToFront, guestStores } from '@/state/front';
+import { provideOpenElsewhere } from '@/state/files';
+import { bringToFront, frontStores, guestStores } from '@/state/front';
 import { endpointKey } from '@/state/keys';
 import { useMainCanvases } from '@/state/main-canvases';
 import { followPlaces, placesOnPage } from '@/state/places';
@@ -142,6 +144,29 @@ export function startMainCanvas(): () => void {
         watchCamera(id);
     };
 
+    const openFrom = (guest: WorkspaceStores, show: () => void, viewId: string | null): void => {
+        leaving.set(guest, null);
+        void fireAndForget(
+            'project.switch',
+            openInWindow(guest, show, viewId).finally(() => {
+                leaving.delete(guest);
+                follow();
+            })
+        );
+    };
+
+    const openElsewhere = (open: () => void): boolean => {
+        const guest = frontStores();
+
+        if (guest === null) {
+            return false;
+        }
+
+        openFrom(guest, open, null);
+
+        return true;
+    };
+
     /* After what made the guest leave is done, since a view that is put on a canvas opens for a moment too. */
     const takeOver = (guest: WorkspaceStores): void => {
         if (defaultDocumentStore.getState().plane === null || !guestStores().includes(guest) || guest.document.getState().plane !== null) {
@@ -150,14 +175,8 @@ export function startMainCanvas(): () => void {
             return;
         }
 
-        leaving.set(guest, null);
-        void fireAndForget(
-            'project.switch',
-            openInWindow(guest).finally(() => {
-                leaving.delete(guest);
-                follow();
-            })
-        );
+        const { activeViewId } = guest.document.getState();
+        openFrom(guest, () => activeViewId !== null && showView(activeViewId), activeViewId);
     };
 
     const watchPlace = (stores: WorkspaceStores): (() => void) =>
@@ -166,6 +185,11 @@ export function startMainCanvas(): () => void {
 
             if (focused !== null && focused !== (before.plane?.focused ?? null)) {
                 takeFocus(stores);
+            }
+
+            // The canvas a person worked in went from the main canvas, so nobody works in its project any more.
+            if (focused === null && state.plane !== null && before.plane?.focused != null && !state.plane.members.includes(before.plane.focused)) {
+                bringToFront(null);
             }
 
             if (stores !== defaultWorkspaceStores && before.plane !== null && state.plane === null && defaultDocumentStore.getState().plane !== null) {
@@ -182,8 +206,10 @@ export function startMainCanvas(): () => void {
         });
 
     follow();
+    provideOpenElsewhere(openElsewhere);
 
     const offs = [
+        () => provideOpenElsewhere(null),
         useMainCanvases.subscribe(() => {
             follow();
             letGo();

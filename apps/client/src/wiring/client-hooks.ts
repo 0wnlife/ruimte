@@ -1,6 +1,5 @@
 import { lazyNamed } from '@adecore/ui';
-import type { ActionRegistry } from '@ruimte/actions';
-import { provideClientActionLoader } from '@/action-port/client-action-loader';
+import { provideClientActionLoader, type ClientActions } from '@/action-port/client-action-loader';
 import { diagramExportKind } from '@/diagram/export-kind';
 import { drawingExportKind } from '@/drawing/export-kind';
 import { watchNewClients } from '@/machine-ui/new-clients';
@@ -9,12 +8,12 @@ import { PlanSync } from '@/plan/plans';
 import { exportKindRegistry } from '@/registry/export-kinds';
 import { provideFileDocument, provideRender } from '@/render-port/render-port';
 import { canvasExportKind, chatExportKind, fileExportKind, noteExportKind } from '@/render/export-kinds';
-import { useDocument } from '@/state/document';
 import { watchDrafts } from '@/state/draft-sync';
 import { watchNodeActivity } from '@/state/node-activity';
 import { watchPushAttention } from '@/state/push-attention';
 import { watchSnoozes } from '@/state/snooze';
 import { textDrafts } from '@/state/text-drafts';
+import type { WorkspaceStores } from '@/state/workspace-stores';
 import { machineAnswers } from '@/transport/features';
 import { pool } from '@/transport/index';
 import { reportPresence } from '@/transport/presence';
@@ -25,12 +24,16 @@ import { watchEveryMachine } from '@/workspace/connections';
 import { liveDraftLink } from '@/workspace/draft-link';
 
 let installed = false;
-let building: Promise<ActionRegistry<void>> | null = null;
+let building: Promise<ClientActions> | null = null;
 
-/* One registry, built once; a failed load is tried again by the next action. */
-function loadActions(): Promise<ActionRegistry<void>> {
+/* Loaded once; a failed load is tried again by the next action. */
+function loadActions(): Promise<ClientActions> {
     building ??= import('@/actions/client-actions')
-        .then(({ createClientActionRegistry }) => createClientActionRegistry(useDocument))
+        .then(
+            ({ createClientActionRegistry }) =>
+                (place: WorkspaceStores) =>
+                    createClientActionRegistry(place)
+        )
         .catch((error: unknown) => {
             building = null;
 

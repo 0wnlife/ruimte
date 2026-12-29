@@ -25,7 +25,6 @@ import {
     viewImageOf,
     sessionNodesOfView
 } from '@ruimte/contracts';
-import type { StoreApi } from 'zustand';
 import type { CreatableViewKind } from '@/action-port/perform';
 import {
     agentFor,
@@ -57,8 +56,10 @@ import { canvasInReach } from '@/state/canvas-target';
 import { databaseViewName } from '@/state/database-view-name';
 import type { DocumentState } from '@/state/document';
 import { freeName } from '@/state/free-name';
-import { handDeletionElsewhere, isElsewhere, reachElsewhere } from '@/state/view-homes';
-import { nodesOfView } from '@/state/view-nodes';
+import { isWindowPlace } from '@/state/places';
+import { handDeletionElsewhere, reachElsewhere } from '@/state/view-homes';
+import { exportedNodesOf, nodesOfViewIn } from '@/state/view-nodes';
+import type { WorkspaceStores } from '@/state/workspace-stores';
 
 /* What the view actions reach outside the document; a test hands in a fake of each. */
 interface ViewReach {
@@ -131,7 +132,7 @@ function namedCanvas(state: DocumentState, canvasViewId: string): ProjectCanvasV
 
 /* A view of a kind that runs no agent, under the name it was given. */
 function addViewOf(
-    state: DocumentState,
+    stores: WorkspaceStores,
     kind: CreatableViewKind,
     title: string,
     {
@@ -152,6 +153,7 @@ function addViewOf(
         table: ProjectDatabaseTarget | null;
     }
 ): string {
+    const state = stores.document.getState();
     const folder = cwd === null ? {} : { cwd };
     switch (kind) {
         case 'canvas':
@@ -168,7 +170,7 @@ function addViewOf(
             if (path === null) {
                 throw new ActionRefusal('missing-path', 'Name the file a file view shows.');
             }
-            return state.addFileView(title, storedFilePath(path));
+            return state.addFileView(title, storedFilePath(stores, path));
         case 'database':
             if (table === null) {
                 throw new ActionRefusal('missing-table', 'Name the connection, the schema and the table a database view shows.');
@@ -190,7 +192,9 @@ function addViewOf(
     }
 }
 
-export function viewActions(document: StoreApi<DocumentState>, reach: ViewReach): ActionHandlers<void> {
+export function viewActions(stores: WorkspaceStores, reach: ViewReach): ActionHandlers<void> {
+    const { document } = stores;
+    const nodesOf = nodesOfViewIn(stores);
     const { providers, viewDeletion, copyViewContent, designFolders, viewImages } = reach;
     return {
         'view.focus': ({ viewId }) => {
@@ -272,8 +276,8 @@ export function viewActions(document: StoreApi<DocumentState>, reach: ViewReach)
                 const onDisk = path === null ? await designFolders() : [];
                 const state = document.getState();
                 const title = name ?? freeViewName(state.views, VIEW_BASE_NAMES.design);
-                const folder = path === null ? freeDesignFolder(state.views, title, onDisk) : storedFilePath(path);
-                const viewId = addDesignView(agent.info, title, folder, { ...(cwd == null ? {} : { cwd }), ...(account == null ? {} : { account }) });
+                const folder = path === null ? freeDesignFolder(state.views, title, onDisk) : storedFilePath(stores, path);
+                const viewId = addDesignView(document, agent.info, title, folder, { ...(cwd == null ? {} : { cwd }), ...(account == null ? {} : { account }) });
                 if (!viewId) {
                     throw new ActionRefusal('view-create-failed', 'Ruimte could not create the design.');
                 }
@@ -295,8 +299,8 @@ export function viewActions(document: StoreApi<DocumentState>, reach: ViewReach)
                     : (name ?? agent?.info.name ?? derivedViewName(state, kind, { url, path, device, table: shown }));
             const viewId =
                 agent === null
-                    ? addViewOf(state, kind, title, { url, browserOwner, command, path, device: device ?? null, cwd: cwd ?? null, table: shown })
-                    : addAgentView(agent.target, agent.info, title, { ...sessionOf(resume, cwd), ...(account == null ? {} : { account }) });
+                    ? addViewOf(stores, kind, title, { url, browserOwner, command, path, device: device ?? null, cwd: cwd ?? null, table: shown })
+                    : addAgentView(document, agent.target, agent.info, title, { ...sessionOf(resume, cwd), ...(account == null ? {} : { account }) });
             if (!viewId) {
                 throw new ActionRefusal('view-create-failed', `Ruimte could not create the ${kind} view.`);
             }
@@ -319,7 +323,7 @@ export function viewActions(document: StoreApi<DocumentState>, reach: ViewReach)
                 throw unknownView(viewId);
             }
             if (!confirmed) {
-                const nodes = nodesOfView(view).length;
+                const nodes = exportedNodesOf(view).length;
                 const facts = await viewDeletionFacts(view, document.getState().exportViews(), viewDeletion);
                 return {
                     confirmation: {
@@ -345,7 +349,7 @@ export function viewActions(document: StoreApi<DocumentState>, reach: ViewReach)
                 document.getState().deleteView(viewId);
                 return { output };
             }
-            if (handDeletionElsewhere(viewId)) {
+            if (isWindowPlace(stores) && handDeletionElsewhere(viewId)) {
                 return { output };
             }
             // A person gets a way back instead of a question, so nothing on the view ends until that offer does.
@@ -414,7 +418,7 @@ export function viewActions(document: StoreApi<DocumentState>, reach: ViewReach)
             }
 
             // The view left this grid for a canvas another window shows, so that window comes to the front.
-            if (actor.kind === 'person' && isElsewhere(target.id)) {
+            if (actor.kind === 'person' && document.getState().isElsewhere(target.id)) {
                 reachElsewhere(target.id);
             }
 
@@ -450,15 +454,15 @@ export function viewActions(document: StoreApi<DocumentState>, reach: ViewReach)
             if (!state.focusMember(target.id)) {
                 state.showView(target.id);
             }
-            const { canvas } = canvasOnScreen(document, target.id);
+            const { canvas } = canvasOnScreen(stores, target.id);
             const nodeId = canvas.addNode(view.kind, centerWorld(canvas), { title: view.name, viewId });
             if (nodeId === null) {
                 throw new ActionRefusal('node-create-failed', `Ruimte could not show “${view.name}” on “${target.name}”.`);
             }
-            canvasNow(document, target.id).goToNode(nodeId);
+            canvasNow(stores, target.id).goToNode(nodeId);
             return {
                 output: { viewId, view: view.name, canvasViewId: target.id, canvas: target.name, nodeId },
-                undo: historyUndo(target.id, hasNode(nodeId))
+                undo: historyUndo(stores, target.id, hasNode(nodeId))
             };
         },
         'view.share': ({ viewId, shared }) => {
@@ -573,7 +577,7 @@ export function viewActions(document: StoreApi<DocumentState>, reach: ViewReach)
             const flagged = [...new Set(ids)].map((id) => {
                 const target = state.views.some((view) => view.id === id)
                     ? ('view' as const)
-                    : state.views.some((view) => nodesOfView(view).some((node) => node.id === id))
+                    : state.views.some((view) => nodesOf(view).some((node) => node.id === id))
                       ? ('node' as const)
                       : null;
                 if (target === null) {

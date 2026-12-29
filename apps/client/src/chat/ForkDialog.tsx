@@ -37,6 +37,7 @@ import { useDocument } from '@/state/document';
 import { endpointById } from '@/state/endpoints';
 import { forkOriginIn } from '@/state/fork-origin';
 import { defaultNodeSize } from '@/state/node-size';
+import { placeOfNode } from '@/state/places';
 import { useProject } from '@/state/project';
 import { useViewNodes } from '@/state/view-nodes';
 import { useMachineAnswers } from '@/transport/features';
@@ -196,6 +197,7 @@ function ForkForm({ chatId, turnId, source, onDone }: { chatId: string; turnId: 
         }
         setBusy(true);
         setFailure(null);
+        const place = placeOfNode(chatId);
         try {
             const payload = forkPayload({
                 chatId,
@@ -205,17 +207,21 @@ function ForkForm({ chatId, turnId, source, onDone }: { chatId: string; turnId: 
                 worktree: worktree ? { branch: branchName.trim(), filesAfterTurn: filesAfterTurn && folder.filesAfterTurn } : null,
                 ...(originalCli && chosenCli ? { cli: { original: originalCli, chosen: chosenCli } } : {})
             });
-            await perform('chat.fork', {
-                chatId,
-                turnId,
-                title: payload.title ?? null,
-                branch: payload.worktree?.branch ?? null,
-                asView: payload.asView ?? null,
-                filesAfterTurn: payload.filesAfterTurn ?? null,
-                provider: payload.provider ?? null,
-                selection: payload.selection ?? null,
-                account: payload.account ?? null
-            });
+            await perform(
+                'chat.fork',
+                {
+                    chatId,
+                    turnId,
+                    title: payload.title ?? null,
+                    branch: payload.worktree?.branch ?? null,
+                    asView: payload.asView ?? null,
+                    filesAfterTurn: payload.filesAfterTurn ?? null,
+                    provider: payload.provider ?? null,
+                    selection: payload.selection ?? null,
+                    account: payload.account ?? null
+                },
+                { place }
+            );
             onDone();
         } catch (e) {
             setFailure(messageOf(e, t('fork.failed')));

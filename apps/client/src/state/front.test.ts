@@ -3,7 +3,8 @@ import { canvasOf, projectDocument, terminalNode } from '../../testing/project-f
 import { canvasOfNode, defaultCanvases, focusedCanvas, windowCanvases } from './canvas';
 import { defaultDocumentStore, useDocument } from './document';
 import { addGuest, bringToFront, frontStores, removeGuest, subscribeFront } from './front';
-import { createWorkspaceStores } from './workspace';
+import { provideViewHomes } from './view-homes';
+import { createWorkspaceStores, defaultWorkspaceStores } from './workspace';
 
 const guest = createWorkspaceStores();
 
@@ -47,6 +48,31 @@ test('a write goes to the project in front and leaves the canvas of the other as
 test('a node is found on its own canvas whichever project is in front', () => {
     expect(canvasOfNode('theirs')).toBe(guest.canvases.peek('main')!);
     expect(canvasOfNode('own')).toBe(windowCanvases.peek('main')!);
+});
+
+test('a node whose id two projects have is the one of the place asked about, else of the project in front', () => {
+    guest.document.getState().load(projectDocument([canvasOf('main', [terminalNode('own', 0, 0)])]), null);
+    const theirs = guest.canvases.peek('main')!;
+    const ours = windowCanvases.peek('main')!;
+
+    expect(canvasOfNode('own')).toBe(ours);
+    expect(canvasOfNode('own', guest)).toBe(theirs);
+
+    bringToFront(guest);
+    expect(canvasOfNode('own')).toBe(theirs);
+    expect(canvasOfNode('own', defaultWorkspaceStores)).toBe(ours);
+});
+
+test('only a view of the window its own project is in another window, whichever project is in front', () => {
+    provideViewHomes({ elsewhere: (viewId) => viewId === 'main', reach: () => undefined });
+
+    try {
+        bringToFront(guest);
+        expect(guest.document.getState().isElsewhere('main')).toBe(false);
+        expect(defaultDocumentStore.getState().isElsewhere('main')).toBe(true);
+    } finally {
+        provideViewHomes(null);
+    }
 });
 
 test('a subscriber hears the switch, and changes of the project in front only', () => {

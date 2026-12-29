@@ -6,6 +6,7 @@ import { useTranslation } from 'react-i18next';
 import { machinePageRouteAvailable } from '@/clients/browser/owner-route';
 import { isDesktop } from '@/desktop/bridge';
 import { endpointKey } from '@/state/keys';
+import { useCellPlace } from '@/state/places';
 import { useServers } from '@/state/server';
 import { useSessions } from '@/state/sessions';
 import { useToasts } from '@/state/toasts';
@@ -24,6 +25,7 @@ const LOOPBACK = 'http://127.0.0.1';
 // The React Compiler leaves this as written (a try with a finally), so its memo stays by hand.
 export function SessionPortMonitor({ id, endpointId }: { id: string; endpointId: string }) {
     const { t } = useTranslation('canvas');
+    const place = useCellPlace();
     const [result, setResult] = useState<SessionPortsResult | null>(null);
     const [opening, setOpening] = useState(false);
     const [visible, setVisible] = useState(() => !document.hidden);
@@ -58,7 +60,7 @@ export function SessionPortMonitor({ id, endpointId }: { id: string; endpointId:
                     state.restarts[key] === restarts &&
                     row?.attached === true &&
                     row.exited === undefined &&
-                    readNodeHost(id)?.kind === 'terminal'
+                    readNodeHost(id, place)?.kind === 'terminal'
                 );
             },
             changed: setResult
@@ -69,7 +71,7 @@ export function SessionPortMonitor({ id, endpointId }: { id: string; endpointId:
             watch.stop();
             watcher.current = null;
         };
-    }, [endpointId, id, visible]);
+    }, [endpointId, id, visible, place]);
 
     const open = useCallback(
         async (port: SessionPort): Promise<void> => {
@@ -78,14 +80,14 @@ export function SessionPortMonitor({ id, endpointId }: { id: string; endpointId:
             }
             setOpening(true);
             try {
-                await watcher.current.open(port, (url, machineId) => openVerifiedSessionPort(id, url, machineId));
+                await watcher.current.open(port, (url, machineId) => openVerifiedSessionPort(id, url, machineId, place));
             } catch {
                 useToasts.getState().show({ kind: 'error', title: t('terminal.ports.openFailed'), description: t('terminal.ports.retry') });
             } finally {
                 setOpening(false);
             }
         },
-        [id, reachable, t]
+        [id, reachable, t, place]
     );
 
     useEffect(() => {

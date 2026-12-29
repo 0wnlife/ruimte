@@ -4,6 +4,7 @@ import { canvasOfNode, type CanvasNode } from '@/state/canvas';
 import { currentEndpointId } from '@/state/current-endpoint';
 import { splitKey } from '@/state/keys';
 import { defaultNodeSize } from '@/state/node-size';
+import { placeInFront, placeOfNode } from '@/state/places';
 
 // The room between a node and the browser opened beside it, the same step a duplicate takes.
 const BESIDE_PX = 32;
@@ -25,11 +26,12 @@ export function openLinkBeside(url: string, webContentsId: number): void {
         return;
     }
     const browserOwner = sourceKey === null ? undefined : browserRegistry.ownerOf(sourceKey);
-    const canvas = reference === null ? undefined : canvasOfNode(reference.id)?.getState();
+    const place = reference === null ? placeInFront() : placeOfNode(reference.id);
+    const canvas = reference === null ? undefined : canvasOfNode(reference.id, place)?.getState();
     const source = reference === null ? undefined : canvas?.nodes[reference.id];
     if (!source) {
-        void createViewAction('browser', { url, browserOwner });
+        void createViewAction('browser', { url, browserOwner }, place);
         return;
     }
-    void createNodeAction('browser', { viewId: canvas!.viewId!, url, browserOwner, at: browserBeside(source) });
+    void createNodeAction('browser', { viewId: canvas!.viewId!, url, browserOwner, at: browserBeside(source) }, place);
 }

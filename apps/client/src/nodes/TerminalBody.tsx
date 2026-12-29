@@ -19,7 +19,7 @@ import { useMountCount } from '@/measure/mounts';
 import { MissingProviderNote } from '@/nodes/MissingProviderNote';
 import { canvasOfNode, useCanvas } from '@/state/canvas';
 import { useEndpointId } from '@/state/current-endpoint';
-import { useDocument } from '@/state/document';
+import { useCellPlace } from '@/state/places';
 import { serverInfoOf } from '@/state/server';
 import { useSessionRestarts, useSessionRow } from '@/state/sessions';
 import { useSettings } from '@/state/settings';
@@ -84,7 +84,8 @@ export function TerminalBody({ id, focused }: { id: string; focused: boolean }) 
     };
     const status = useTransportStatus();
     const endpointId = useEndpointId();
-    const { project } = useProjectStores();
+    const { document, project } = useProjectStores();
+    const place = useCellPlace();
     const exited = useSessionRow(id, (row) => row?.exited);
     const attached = useSessionRow(id, (row) => row?.attached);
     const agentRecord = useSessionRow(id, (row) => row?.agent);
@@ -159,9 +160,9 @@ export function TerminalBody({ id, focused }: { id: string; focused: boolean }) 
             return;
         }
         viewRef.current?.paste(typed);
-        const canvas = canvasOfNode(id);
+        const canvas = canvasOfNode(id, place);
         if (canvas === null) {
-            useDocument.getState().setBodyFocused(true);
+            document.getState().setBodyFocused(true);
         } else {
             canvas.getState().activateNode(id);
         }
@@ -169,7 +170,7 @@ export function TerminalBody({ id, focused }: { id: string; focused: boolean }) 
     };
 
     const addToChat = (text: string, at: { x: number; y: number }): void => {
-        const host = readNodeHost(id);
+        const host = readNodeHost(id, place);
         const folder = host?.cwd ?? project.getState().current?.folder;
 
         if (host === null || folder === undefined) {
@@ -303,6 +304,7 @@ function HeldCommandBar({ id, endpointId, command }: { id: string; endpointId: s
 /* `resumable`: the shell is gone but the CLI's session is not, since the daemon kept the id its own resume takes. */
 function ExitBar({ id, code, resumable }: { id: string; code: number; resumable: boolean }) {
     const { t } = useTranslation(['canvas', 'common']);
+    const place = useCellPlace();
     return (
         <div className={clsx(BAR, 'text-term-dim')}>
             {/* A shell that ended on its own reads as a footnote; a non-zero code is news. */}
@@ -319,7 +321,7 @@ function ExitBar({ id, code, resumable }: { id: string; code: number; resumable:
             <Button size="sm" variant="secondary" onClick={() => restartTerminalAction(id)}>
                 <Icon icon={RotateCw} size={12} /> {t('terminal.restart')}
             </Button>
-            <Button size="sm" onClick={() => closeHost(id)}>
+            <Button size="sm" onClick={() => closeHost(id, place)}>
                 {t('common:action.close')}
             </Button>
         </div>
@@ -339,7 +341,8 @@ function TerminalSession({ id, endpointId, viewRef, onFileLinkHover, onFailure }
     // Taken once, so a node that leaves after the window moved to another machine still detaches from its own.
     const [sessions] = useState(() => sessionClientFor(endpointId));
     const { project } = useProjectStores();
-    const [spec] = useState(() => readNodeHost(id));
+    const place = useCellPlace();
+    const [spec] = useState(() => readNodeHost(id, place));
     const [cwd] = useState(() => spec?.cwd ?? project.getState().current?.folder ?? undefined);
     const fontSize = useSettings((s) => s.fontSize);
     const lineHeight = useSettings((s) => s.terminalLineHeight);

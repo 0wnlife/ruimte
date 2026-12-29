@@ -9,6 +9,7 @@ import { focusChat } from '@/plan/plan-actions';
 import { runsOf } from '@/runs-of';
 import { currentEndpointId } from '@/state/current-endpoint';
 import { endpointKey } from '@/state/keys';
+import { placeInFront } from '@/state/places';
 import { useToasts } from '@/state/toasts';
 import { fireAndForget } from '@/transport-api/transport';
 import { machineFor } from '@/workspace/connections';
@@ -91,9 +92,10 @@ export function useChatSearch(projectId: string | null, query: string): ChatSear
         const searchId = `palette-${(searches += 1)}`;
         const endpointId = currentEndpointId();
         let started = false;
+        const place = placeInFront();
         const timer = window.setTimeout(() => {
             started = true;
-            perform('chat.search', { query: trimmed, searchId })
+            perform('chat.search', { query: trimmed, searchId }, { place })
                 .then((result) => {
                     if (mine === generation.current) {
                         setAnswer({ ...result, projectId, query: trimmed, failure: null });

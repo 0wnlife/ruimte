@@ -7,6 +7,7 @@ import { chatOfWorktree } from '@/chat-offer/chat-chooser';
 import { useProjectNodes, worktreeLists } from '@/controllers/worktrees';
 import { nodeWorking } from '@/state/agent-work';
 import { useEndpointId } from '@/state/current-endpoint';
+import { placeInFront } from '@/state/places';
 import { useSessions } from '@/state/sessions';
 import { useSettings } from '@/state/settings';
 import { useToasts } from '@/state/toasts';
@@ -147,7 +148,7 @@ export function MergeWorktreeSetDialog() {
         });
 
         close();
-        void mergeWithToasts(transport, request.folder, runs, () => worktreeLists.reload(endpointId, request.folder));
+        void mergeWithToasts(placeInFront(), transport, request.folder, runs, () => worktreeLists.reload(endpointId, request.folder));
     };
 
     return (

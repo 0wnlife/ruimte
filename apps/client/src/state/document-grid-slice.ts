@@ -16,7 +16,7 @@ import {
 } from '@/layout/split';
 import type { DocumentState } from '@/state/document';
 import { canStandInCell, dropBesideHeld, isHeldInCell, planeWithin, showInGrid, type DocumentKit } from '@/state/document-model';
-import { isElsewhere, reachElsewhere } from '@/state/view-homes';
+import { reachElsewhere } from '@/state/view-homes';
 
 export function createDocumentGridSlice({
     set,
@@ -48,7 +48,7 @@ export function createDocumentGridSlice({
                 return;
             }
             // Only a person calls this, so the window that has the view may take the front.
-            if (!canStandInCell(state, id) && isElsewhere(id)) {
+            if (!canStandInCell(state, id) && state.isElsewhere(id)) {
                 reachElsewhere(id);
                 return;
             }

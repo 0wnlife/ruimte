@@ -2,8 +2,10 @@ import { readChatPreferences } from '@adecore/agents-react/chat';
 import type { DesignPlace, ProviderInfo } from '@ruimte/contracts';
 import i18next from 'i18next';
 import type { AgentSession, AgentTarget } from '@/state/agent-availability';
-import { canvasOfNode, nextId, type AddNodeOptions } from '@/state/canvas';
-import { useDocument } from '@/state/document';
+import { nextId, type AddNodeOptions } from '@/state/canvas';
+import type { WorkspaceStores } from '@/state/workspace-stores';
+
+type DocumentStore = WorkspaceStores['document'];
 
 export function agentTargetLabel(target: AgentTarget): string {
     return i18next.t(`agents:target.${target}`);
@@ -27,24 +29,30 @@ export function agentNodeOptions(target: AgentTarget, provider: ProviderInfo, se
 }
 
 /* The same agent as a view of its own: no canvas under it, the same session rules on the daemon. */
-export function addAgentView(target: AgentTarget, provider: ProviderInfo, name: string, session: AgentSession): string | null {
+export function addAgentView(document: DocumentStore, target: AgentTarget, provider: ProviderInfo, name: string, session: AgentSession): string | null {
     const { title: _title, ...node } = agentNodeOptions(target, provider, session);
-    return useDocument.getState().addStandaloneView({ kind: target, name, node });
+    return document.getState().addStandaloneView({ kind: target, name, node });
 }
 
 /* A further chat of a design, on the same folder, named after its CLI and its place among the design's chats. */
-export function addDesignChat(design: DesignPlace, provider: ProviderInfo, chatCount: number, session: AgentSession): string | null {
+export function addDesignChat(
+    { document, canvases }: Pick<WorkspaceStores, 'document' | 'canvases'>,
+    design: DesignPlace,
+    provider: ProviderInfo,
+    chatCount: number,
+    session: AgentSession
+): string | null {
     const { title: _title, ...node } = agentNodeOptions('chat', provider, session);
     const id = nextId('chat');
     const chat = { id, name: `${provider.name} ${chatCount + 1}`, node };
 
     if (design.canvasId === null) {
-        return useDocument.getState().addDesignChat(design.id, chat) ? id : null;
+        return document.getState().addDesignChat(design.id, chat) ? id : null;
     }
 
     // On a canvas the node holds its chats, so its editor writes the new one, the way it writes any change of a node.
     // Not on the undo stack: an undo would take a running chat off its node.
-    const canvas = canvasOfNode(design.id);
+    const canvas = canvases.peek(design.canvasId);
     const owner = canvas?.getState().nodes[design.id];
     if (canvas === null || owner === undefined) {
         return null;
@@ -54,8 +62,8 @@ export function addDesignChat(design: DesignPlace, provider: ProviderInfo, chatC
 }
 
 /* A design: its chat is an agent chat like any other, working on the folder at `path`, relative to the project folder. */
-export function addDesignView(provider: ProviderInfo, name: string, path: string, session: AgentSession): string | null {
+export function addDesignView(document: DocumentStore, provider: ProviderInfo, name: string, path: string, session: AgentSession): string | null {
     const { title: _title, ...node } = agentNodeOptions('chat', provider, session);
 
-    return useDocument.getState().addStandaloneView({ kind: 'design', name, node, path });
+    return document.getState().addStandaloneView({ kind: 'design', name, node, path });
 }

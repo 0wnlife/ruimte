@@ -4,8 +4,10 @@ import type { Transport } from '@/transport-api/transport';
 import { useDocument } from './document.ts';
 import { followMove, moveFile, saveBeforeMove } from './file-moves.ts';
 import { useFiles } from './files.ts';
+import { addGuest, bringToFront, removeGuest } from './front.ts';
 import { useProject } from './project.ts';
 import { useTextDrafts, type TextDraft, type TextDrafts } from './text-drafts.ts';
+import { createWorkspaceStores } from './workspace.ts';
 
 function row(text: string): TextDraft {
     return { disk: 'disk', mtime: 1, text, saving: false, problem: null };
@@ -175,11 +177,37 @@ describe('moving a file', () => {
             useDocument.getState().followMovedFiles('/p', '/p/nothing.ts', '/p/other.ts');
             expect(useDocument.getState().edits).toBe(edits);
 
-            useProject.setState({ current: { folder: '/p' } as never });
+            useProject.setState({ current: { folder: '/p' } as never, currentEndpointId: 'm' });
             followMove('m', '/p/src/a.ts', '/p/src/z.ts');
             useProject.setState({ current: null });
 
             expect(views()[0]).toEqual(['z.ts', 'src/z.ts']);
+        });
+
+        test('follow in every project on the page on that machine, each by its own folder, whichever is in front', () => {
+            const inside = createWorkspaceStores();
+            const elsewhere = createWorkspaceStores();
+            const file = { kind: 'file', id: 'inside', name: 'a.ts', path: 'a.ts' } as const;
+            for (const [place, endpointId] of [
+                [inside, 'm'],
+                [elsewhere, 'other']
+            ] as const) {
+                place.document.getState().load({ version: 3, rev: 1, name: 'q', color: '#000', views: [file] }, null);
+                place.project.setState({ current: { folder: '/p/src' } as never, currentEndpointId: endpointId });
+                addGuest(place);
+            }
+            useProject.setState({ current: { folder: '/p' } as never, currentEndpointId: 'm' });
+            bringToFront(inside);
+
+            followMove('m', '/p/src/a.ts', '/p/src/z.ts');
+
+            bringToFront(null);
+            removeGuest(inside);
+            removeGuest(elsewhere);
+            useProject.setState({ current: null });
+            expect(views()[0]).toEqual(['z.ts', 'src/z.ts']);
+            expect(inside.document.getState().views[0]).toMatchObject({ path: 'z.ts' });
+            expect(elsewhere.document.getState().views[0]).toMatchObject({ path: 'a.ts' });
         });
     });
 });

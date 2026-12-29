@@ -33,9 +33,10 @@ import { cameraLocksOf, liveCanvas, type CanvasState } from '@/state/canvas';
 import { useEndpointId } from '@/state/current-endpoint';
 import { defaultDocumentStore, useDocument } from '@/state/document';
 import { ProjectStoresContext } from '@/state/front';
-import { cellIdOf, useViewsOnPage, viewsOnPage } from '@/state/places';
+import { cellIdOf, useViewsOnPage, viewsOnPage, workInProject } from '@/state/places';
 import { useSettings } from '@/state/settings';
 import { reachElsewhere } from '@/state/view-homes';
+import { defaultWorkspaceStores } from '@/state/workspace';
 import { CellViewContext, type WorkspaceStores } from '@/state/workspace-stores';
 import { carriesFiles, carriesPaths } from '@/surface/canvas/drop';
 import { useWheelCamera } from '@/surface/canvas/use-wheel-camera';
@@ -230,7 +231,8 @@ function Ground({
     };
 
     const onPointerDown = (event: ReactPointerEvent<HTMLElement>): void => {
-        useDocument.getState().focusMember(null);
+        // Nobody works in a canvas then, so what a menu or a panel does is about the window's own project.
+        workInProject(defaultWorkspaceStores);
 
         if (event.button > 1) {
             return;

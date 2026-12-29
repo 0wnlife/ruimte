@@ -9,6 +9,7 @@ import { canvasSettled } from '@/state/canvas';
 import { useEndpointId } from '@/state/current-endpoint';
 import { useDocument } from '@/state/document';
 import { useEndpoints } from '@/state/endpoints';
+import { placeInFront } from '@/state/places';
 import { useProject } from '@/state/project';
 import { useToasts } from '@/state/toasts';
 import { machineTransport } from '@/transport';
@@ -26,16 +27,16 @@ export function usePinCanvases() {
  * project on it, so a node never points at another machine's Output.
  */
 export async function pinArtifact(artifact: Artifact, version: string | null, viewId: string): Promise<void> {
-    showInPlace(viewId);
-    if (!(await canvasSettled(viewId))) {
+    const place = placeInFront();
+    showInPlace(viewId, place);
+    if (!(await canvasSettled(viewId, place.canvases))) {
         return;
     }
-    await createNodeAction('artifact', {
-        viewId,
-        artifact: artifact.artifactId,
-        title: artifact.title,
-        ...(version === null ? {} : { artifactVersion: version })
-    });
+    await createNodeAction(
+        'artifact',
+        { viewId, artifact: artifact.artifactId, title: artifact.title, ...(version === null ? {} : { artifactVersion: version }) },
+        place
+    );
 }
 
 const COPY_FAILURES: Readonly<Record<string, string>> = {

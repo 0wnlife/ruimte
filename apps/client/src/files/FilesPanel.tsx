@@ -51,6 +51,7 @@ import { filesRootOf, useFilesRoot } from '@/state/files-root';
 import { useGit } from '@/state/git';
 import { boundGroupsOf, gitTargets, type BoundGroup, type GitTarget } from '@/state/git-target';
 import { endpointKey } from '@/state/keys';
+import { placeInFront } from '@/state/places';
 import { useProject } from '@/state/project';
 import { fileManagerName, useServer } from '@/state/server';
 import { useSettings } from '@/state/settings';
@@ -534,9 +535,10 @@ export function FilesPanel() {
             flow.invalidate();
             return;
         }
+        const place = placeInFront();
         const timer = window.setTimeout(() => {
             void flow
-                .search(() => perform('file.search', { query: query.trim(), limit: SEARCH_LIMIT, ...(root === folder ? {} : { folder: root }) }))
+                .search(() => perform('file.search', { query: query.trim(), limit: SEARCH_LIMIT, ...(root === folder ? {} : { folder: root }) }, { place }))
                 .then((result) => {
                     if (result !== null) {
                         setSearchResult({ key: searchKey, result });
