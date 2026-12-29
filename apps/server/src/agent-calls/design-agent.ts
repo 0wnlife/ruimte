@@ -1,6 +1,6 @@
 import { ToolRefusal } from '@adecore/agents/context';
 import { DESIGN_FOLDERS, designFolderOf, freeDesignFolder, type ProjectView } from '@ruimte/contracts';
-import { orAbsent } from '../disk/fs-error.ts';
+import { ProjectFsError } from '../disk/fs-error.ts';
 import { hostFs } from '../disk/host-fs.ts';
 import type { ProjectFs } from '../disk/project-fs.ts';
 
@@ -57,17 +57,30 @@ export function refuseDesignStart(start: DesignStart): void {
 }
 
 /*
- * The folders of designs on disk on both sides, which a removed design leaves behind; none for a side that is not there.
- * Read on the file system the project lives on, so a project inside an environment is listed there.
+ * The folders of designs in one place, none when it is not there. A file in its place says nothing about which names are
+ * free, unlike in `orAbsent`, so it fails as any other listing that could not be read.
+ */
+async function designFoldersIn(fs: ProjectFs, folder: string): Promise<string[]> {
+    try {
+        return (await fs.names(folder)).filter((entry) => entry.kind === 'directory').map((entry) => entry.name);
+    } catch (e) {
+        if (e instanceof ProjectFsError && e.code === 'not-found') {
+            return [];
+        }
+        if (e instanceof ProjectFsError && e.code === 'not-a-directory') {
+            // No refusal: the project is broken there, and nothing the agent asks differently helps.
+            throw new Error(`${folder} is not a folder`, { cause: e });
+        }
+        throw e;
+    }
+}
+
+/*
+ * The folders of designs on disk on both sides, which a removed design leaves behind. Read on the file system the
+ * project lives on, so a project inside an environment is listed there.
  */
 async function designFoldersOnDisk(projectFolder: string, fs: ProjectFs): Promise<string[]> {
-    const sides = await Promise.all(
-        DESIGN_FOLDERS.map(async (side) => {
-            const entries = await orAbsent(fs.names(fs.path.join(projectFolder, ...side.split('/'))));
-
-            return (entries ?? []).filter((entry) => entry.kind === 'directory').map((entry) => entry.name);
-        })
-    );
+    const sides = await Promise.all(DESIGN_FOLDERS.map((side) => designFoldersIn(fs, fs.path.join(projectFolder, ...side.split('/')))));
 
     return sides.flat();
 }
