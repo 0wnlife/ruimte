@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import { ProjectDocumentSchema, type ProjectCanvasView } from '@ruimte/contracts';
 import { memoryStorage } from '../../../testing/memory-storage';
+import { endpointKey } from '../../state/keys';
 import { dropProjectDraft, readProjectDraft, takeProjectDraft, writeProjectDraft, type DraftKeeper } from './project-draft';
 
 // The way a newer machine sends it: keys on a node, a view and a text that this version has no field for.
@@ -61,7 +62,7 @@ describe('the drafts of one project in several places', () => {
         writeProjectDraft(storage, { guest: 'gone' }, 'daemon-a', 'p1', NEWER, named('gone'));
         writeProjectDraft(storage, { guest: 'gone' }, 'daemon-a', 'p2', NEWER, named('another project'));
 
-        expect(takeProjectDraft(storage, keeper, ['open'], 'daemon-a', 'p1')?.document.name).toBe('gone');
+        expect(takeProjectDraft(storage, keeper, { guests: ['open'], windows: [] }, 'daemon-a', 'p1')?.document.name).toBe('gone');
         expect(nameOf(storage, keeper)).toBe('gone');
         expect(nameOf(storage, { guest: 'gone' })).toBeUndefined();
         expect(nameOf(storage, { guest: 'open' })).toBe('open');
@@ -72,14 +73,24 @@ describe('the drafts of one project in several places', () => {
         const storage = memoryStorage();
         writeProjectDraft(storage, 'window', 'daemon-a', 'p1', NEWER, named('window'));
 
-        expect(takeProjectDraft(storage, { guest: 'new' }, [], 'daemon-a', 'p1')?.document.name).toBe('window');
+        expect(takeProjectDraft(storage, { guest: 'new' }, { guests: [], windows: [endpointKey('daemon-a', 'p2')] }, 'daemon-a', 'p1')?.document.name).toBe(
+            'window'
+        );
         expect(nameOf(storage, 'window')).toBeUndefined();
+    });
+
+    test('a guest leaves the draft of a window that has the project open', () => {
+        const storage = memoryStorage();
+        writeProjectDraft(storage, 'window', 'daemon-a', 'p1', NEWER, named('window'));
+
+        expect(takeProjectDraft(storage, { guest: 'new' }, { guests: [], windows: [endpointKey('daemon-a', 'p1')] }, 'daemon-a', 'p1')).toBeNull();
+        expect(nameOf(storage, 'window')).toBe('window');
     });
 
     test('opens with nothing while only an open guest has one', () => {
         const storage = memoryStorage();
         writeProjectDraft(storage, { guest: 'open' }, 'daemon-a', 'p1', NEWER, NEWER);
 
-        expect(takeProjectDraft(storage, 'window', ['open'], 'daemon-a', 'p1')).toBeNull();
+        expect(takeProjectDraft(storage, 'window', { guests: ['open'], windows: [] }, 'daemon-a', 'p1')).toBeNull();
     });
 });

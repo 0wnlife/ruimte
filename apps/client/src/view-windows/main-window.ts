@@ -1,6 +1,6 @@
 import { auxWindowKey, splitAuxWindowKey } from '@ruimte/desktop-bridge';
 import { dropAuxLocals } from '@/clients/project/client-local';
-import { openGuestIds } from '@/clients/project/guest-ids';
+import { openProjects } from '@/clients/project/open-projects';
 import { runMenuCommand } from '@/commands/run';
 import { desktop } from '@/desktop/bridge';
 import { locateView } from '@/layout/split';
@@ -70,7 +70,7 @@ async function prune(project: string, alive: readonly string[]): Promise<void> {
     const { endpointId, id } = splitKey(project);
     pruneAuxViews(project, alive);
     // The project may also stand on the main canvas of another window, which can still undo what was deleted there.
-    const kept = [...alive, ...(await openGuestIds())];
+    const kept = [...alive, ...(await openProjects()).guests];
 
     if (state.project !== project) {
         return;
