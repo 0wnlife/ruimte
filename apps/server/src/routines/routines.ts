@@ -98,7 +98,7 @@ interface RoutineDeps {
     };
     /* The accounts the project prefers and turns off, as its private file has them. */
     accountsOf(projectId: string): ProjectAccounts | undefined;
-    commands: { run(cwd: string, command: string, capBytes: number): Promise<CommandResult> };
+    commands: { run(projectId: string, cwd: string, command: string, capBytes: number): Promise<CommandResult> };
     launches: RoutineLaunches;
     output: {
         latest(projectId: string, key: string): { artifactId: string; versionId: string; number: number } | null;
@@ -667,7 +667,9 @@ export class Routines {
                 if (isAbsolute(routine.cwd ?? '.') || !isWithin(folder, cwd)) {
                     throw new RoutineError('routines-invalid', 'The folder of this command is outside the project');
                 }
-                return await this.beginCommand(base, routine.title, routine.outputKey, () => this.deps.commands.run(cwd, routine.command, OUTPUT_CAP_BYTES));
+                return await this.beginCommand(base, routine.title, routine.outputKey, () =>
+                    this.deps.commands.run(project.projectId, cwd, routine.command, OUTPUT_CAP_BYTES)
+                );
             }
             if (routine.kind === 'launch') {
                 const { launches } = this.deps;

@@ -16,6 +16,7 @@ The `routine-run` entry is in `apps/server/src/outbox/CLAUDE.md`.
 - The client marks a routine whose last finished run failed until a person looks at it (`apps/client/src/state/routine-failures.ts`). What they looked at is that client's, never on the wire. The first list of a machine counts all its failures as seen, and a page open in a window without focus sees nothing. No push and no system notification says it.
 - The node draws from the client's routine list. Beside it the canvas draws its newest runs and Output (`apps/client/src/routines/RoutineBeside.tsx`), never written to a project, so a run's chat stays off every canvas.
 - `context_read` of the node and `routine_list` with `routine` print the routine and its newest runs (`routine-report.ts`), with every field `routine_edit` replaces, so an agent reads it before it changes it. `node_new` with kind `routine` and `routine` approves nothing.
+- The command of a project bound to an environment runs in the login shell inside (`runCommandAt` in `command-run.ts`), with no end on a clock as on the machine. While the environment is not ready the run fails with the reason, and never runs on the machine.
 
 ## Product rules
 

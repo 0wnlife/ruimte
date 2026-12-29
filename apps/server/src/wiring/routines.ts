@@ -2,12 +2,13 @@ import { ChatError, chatOpener } from '@adecore/agents/chat';
 import { WatchedSinks } from '@adecore/agents/host';
 import { AccountError } from '@adecore/agents/providers';
 import type { AgentRoutine, ChatConfigurePayload, ChatInfo, RoutinePicked, RoutineSkillsPayload, RoutineSkillsResult } from '@ruimte/contracts';
+import type { Environments } from '../environments/environments.ts';
 import { errorText } from '../error-text.ts';
 import type { LaunchRunner } from '../launches/runner.ts';
 import { startsApproved, type LaunchStore } from '../launches/store.ts';
 import { routineOpener } from '../opener.ts';
 import { attachedReferences, type Reference } from '../projects/references.ts';
-import { runCommand } from '../routines/command-run.ts';
+import { runCommandAt } from '../routines/command-run.ts';
 import { machineTimeZone } from '../routines/machine-time-zone.ts';
 import { RoutineAuthorStore, RoutineRunStore } from '../routines/routine-runs.ts';
 import { RoutineError, RoutineStore } from '../routines/routine-store.ts';
@@ -155,10 +156,11 @@ interface RoutinesInput {
     projects: ProjectsBundle;
     launches: LaunchesBundle;
     artifacts: ArtifactsBundle;
+    environments: Pick<Environments, 'surroundingsOf' | 'work'>;
 }
 
 /* Routines on this machine: their files in each project, what ran and the clock the outbox keeps for them. */
-export async function wireRoutines({ home, machineId, stores, agents, projects, launches, artifacts }: RoutinesInput): Promise<RoutinesBundle> {
+export async function wireRoutines({ home, machineId, stores, agents, projects, launches, artifacts, environments }: RoutinesInput): Promise<RoutinesBundle> {
     const project = projects.store;
     const { chats, outboxLink } = agents;
     const runs = new RoutineRunStore(home);
@@ -228,7 +230,14 @@ export async function wireRoutines({ home, machineId, stores, agents, projects, 
             adapt: (chatId, routine, account) => adaptRunChat(chats, chatId, routine, account)
         },
         accountsOf: (projectId) => project.index.accountsOf(projectId),
-        commands: { run: runCommand },
+        commands: {
+            run: async (projectId, cwd, command, capBytes) => {
+                // One a person started by hand is found ready here, as it is for a terminal.
+                await environments.surroundingsOf(projectId);
+
+                return await runCommandAt(await environments.work.of(projectId), cwd, command, capBytes);
+            }
+        },
         launches: routineLaunches(launches.store, launches.runner, async (sessionId) => (await agents.sessions.get(sessionId)?.plainText()) ?? ''),
         output: {
             latest: (projectId, key) => {

@@ -132,7 +132,7 @@ export async function wireDaemon({ runtime, launcher, seams, shutdown }: WireInp
     const secrets = provide('secrets', wireSecrets({ home, stores, agents, launches, seams }));
     const routines = provide(
         'routines',
-        await wireRoutines({ home, machineId: identity.id, stores, agents, projects, launches, artifacts })
+        await wireRoutines({ home, machineId: identity.id, stores, agents, projects, launches, artifacts, environments: environments.environments })
     );
     // Before the socket answers, so an agent whose project nobody opened since the restart still reads its links.
     await projects.store.warmIndex();

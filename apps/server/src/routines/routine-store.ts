@@ -44,7 +44,8 @@ type RoutineErrorCode =
     | 'routine-held'
     | 'routine-busy'
     | 'too-many-routines'
-    | 'digest-stale';
+    | 'digest-stale'
+    | 'environment-not-ready';
 
 export class RoutineError extends CodedError<RoutineErrorCode> {}
 
