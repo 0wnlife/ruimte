@@ -392,6 +392,27 @@ describe('the servers of a project linked to an environment', () => {
         );
     });
 
+    it('leaves the scripts of a project that uses Vue to TypeScript inside', async () => {
+        const { host, fs } = insideRig();
+        fs.seed({ [`${INSIDE}/package.json`]: JSON.stringify({ dependencies: { vue: '3' } }) });
+
+        const opened = await host.open('client-1', { projectId: 'p1', path: 'src/a.ts', languageId: 'typescript', text: 'let a = 1;\n' });
+
+        expect(opened.servers).toEqual(['typescript']);
+    });
+
+    it("says nothing of installing a server of a person's own that they removed", async () => {
+        const { host, heard } = insideRig({ programs: ['tsgo'] });
+        const saved = await host.customSave({ name: 'Mine', command: 'mine', args: [], languages: ['typescript'], patterns: [] });
+        await host.open('client-1', { projectId: 'p1', path: 'src/a.ts', languageId: 'typescript', text: 'let a = 1;\n' });
+        await settle();
+
+        await host.customRemove(saved.id);
+
+        const told = heard.filter((status) => status.server === saved.id);
+        expect(told.at(-1)?.state).toBe('stopped');
+    });
+
     it("starts no held server of a person's own inside either", async () => {
         await writeFile(
             join(root, 'custom.json'),
