@@ -1,19 +1,11 @@
 import { describe, expect, jest } from 'bun:test';
 import type { ChatInfo, SessionInfo } from '@ruimte/contracts';
-import { projectKey } from '../disk/place-key.ts';
-import { FakeProjectFs } from '../testing/fake-project-fs.ts';
 import { test } from '../testing/machine-test.ts';
-import { gitExecutorOn, onGit } from './executor.ts';
-import { agentsWorkingIn, worktreeAgents, type InsideFolder } from './worktree-agents.ts';
+import { agentsWorkingIn, worktreeAgents } from './worktree-agents.ts';
 
 function chat(chatId: string, cwd: string, extra: Partial<ChatInfo> = {}): ChatInfo {
     return { chatId, cwd, running: false, activeTurnId: null, ...extra } as ChatInfo;
 }
-
-/* On the machine no folder is looked up in an environment. */
-const folderInside = (): InsideFolder => {
-    throw new Error('nothing here is inside an environment');
-};
 
 function session(sessionId: string, cwd: string, extra: Partial<SessionInfo> = {}): SessionInfo {
     return { sessionId, cwd, exited: false, ...extra } as SessionInfo;
@@ -34,7 +26,6 @@ describe('worktreeAgents', () => {
                 session('term-moved', '/elsewhere'),
                 session('term-sibling', '/wt/lexer-2')
             ],
-            folderInside,
             stopNode: async (nodeId) => {
                 stopped.push(nodeId);
             }
@@ -72,7 +63,7 @@ describe('agentsWorkingIn', () => {
             return { repos: repos.map((path) => ({ path })) };
         };
 
-        return await agentsWorkingIn({ chats: () => chats, sessions: () => sessions, folderInside }, checkouts, reposOf);
+        return await agentsWorkingIn({ chats: () => chats, sessions: () => sessions }, checkouts, reposOf);
     }
 
     const turn = { running: true, activeTurnId: 'turn-1' };
@@ -93,7 +84,7 @@ describe('agentsWorkingIn', () => {
     test('names a terminal agent that waits for an approval, which still counts as waiting where a worktree is merged or removed', async () => {
         const asking = session('term-asking', '/project/api', { agent: { live: true, status: 'needs-you' } as SessionInfo['agent'] });
         const finished = session('term-finished', '/project/api', { agent: { live: true, status: 'idle' } as SessionInfo['agent'] });
-        const agents = worktreeAgents({ chats: () => [], sessions: () => [asking], folderInside, stopNode: async () => undefined });
+        const agents = worktreeAgents({ chats: () => [], sessions: () => [asking], stopNode: async () => undefined });
 
         expect(await workingIn(['/project/api'], [], [asking, finished])).toEqual(['term-asking']);
         expect(agents.in('/project/api', 'term-asking')).toEqual([{ nodeId: 'term-asking', working: false, live: true }]);
@@ -105,7 +96,7 @@ describe('agentsWorkingIn', () => {
         try {
             const chats = [chat('chat-stuck', '/stuck', turn), chat('chat-api', '/project/api', turn)];
             const reposOf = (folder: string) => (folder === '/stuck' ? new Promise<never>(() => {}) : Promise.resolve({ repos: [{ path: folder }] }));
-            const answer = agentsWorkingIn({ chats: () => chats, sessions: () => [], folderInside }, ['/project/api', '/stuck'], reposOf, async () => null);
+            const answer = agentsWorkingIn({ chats: () => chats, sessions: () => [] }, ['/project/api', '/stuck'], reposOf, async () => null);
 
             // The folder that can be read answers first; fake timers leave setImmediate alone.
             await new Promise((resolve) => setImmediate(resolve));
@@ -121,12 +112,7 @@ describe('agentsWorkingIn', () => {
         const realOf = async (path: string) => path.replace(/^\/tmp\//, '/private/tmp/');
 
         expect(
-            await agentsWorkingIn(
-                { chats: () => [chat('chat-demo', '/private/tmp/demo', turn)], sessions: () => [], folderInside },
-                ['/tmp/demo'],
-                reposOf,
-                realOf
-            )
+            await agentsWorkingIn({ chats: () => [chat('chat-demo', '/private/tmp/demo', turn)], sessions: () => [] }, ['/tmp/demo'], reposOf, realOf)
         ).toEqual(['chat-demo']);
     });
 
@@ -142,41 +128,5 @@ describe('agentsWorkingIn', () => {
 
         expect(await workingIn(['/project/api'], chats)).toEqual([]);
         expect(await workingIn(['/project/api/.worktrees/lexer'], chats)).toEqual(['chat-lexer']);
-    });
-});
-
-describe('agents and a checkout inside an environment', () => {
-    const inside = gitExecutorOn(new FakeProjectFs({ place: { kind: 'environment', id: projectKey('one'), life: 1 } }));
-    const turn = { running: true, activeTurnId: 'turn-1' };
-    /* The environment shows the project folder as `/work`, and nothing else. */
-    const mounted = (environment: string, folder: string): InsideFolder => {
-        expect(environment).toBe(projectKey('one'));
-
-        return folder.startsWith('/project') ? { kind: 'at', path: folder.replace('/project', '/work') } : { kind: 'elsewhere' };
-    };
-
-    test('are held against each other by where the environment has the folder of the agent', async () => {
-        const chats = [chat('chat-in', '/project/app', turn), chat('chat-same-path', '/work/app', turn)];
-        const sources = { chats: () => chats, sessions: () => [], folderInside: mounted, stopNode: async () => undefined };
-        const reposOf = async (folder: string) => ({ repos: [{ path: folder }] });
-
-        expect(onGit(inside, () => worktreeAgents(sources).in('/work/app', undefined)).map((agent) => agent.nodeId)).toEqual(['chat-in']);
-        expect(await onGit(inside, () => agentsWorkingIn(sources, ['/work/app'], reposOf, async (path) => path))).toEqual(['chat-in']);
-    });
-
-    test('refuse a merge or a removal while an agent runs that cannot be placed', () => {
-        const of = (agent: ChatInfo) =>
-            worktreeAgents({ chats: () => [agent], sessions: () => [], folderInside: () => ({ kind: 'unknown' }), stopNode: async () => undefined });
-
-        expect(() => onGit(inside, () => of(chat('chat-live', '/project/app', turn)).in('/work/app', undefined))).toThrow('cannot tell whether an agent');
-        expect(onGit(inside, () => of(chat('chat-over', '/project/app')).in('/work/app', undefined))).toEqual([]);
-    });
-
-    test('are not called free of agents while one in a turn cannot be placed', async () => {
-        const workingWith = (agent: ChatInfo) =>
-            onGit(inside, () => agentsWorkingIn({ chats: () => [agent], sessions: () => [], folderInside: () => ({ kind: 'unknown' }) }, ['/work/app']));
-
-        await expect(workingWith(chat('chat-live', '/project/app', turn))).rejects.toMatchObject({ code: 'agent-working' });
-        expect(await workingWith(chat('chat-idle', '/project/app', { running: true }))).toEqual([]);
     });
 });

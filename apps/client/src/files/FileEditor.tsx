@@ -1,5 +1,6 @@
 import type { Editor, EditorEngine, EditorIndentation } from '@adecore/editor';
 import { forgetMovesFrom, openingPlace, viewStateKey, viewStates } from '@adecore/editor-react';
+import { shownPath } from '@ruimte/contracts';
 import i18next from 'i18next';
 import { type RefObject, useEffect, useLayoutEffect, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -79,7 +80,7 @@ export function FileEditor({
     onEditor
 }: FileEditorProps) {
     const { t } = useTranslation('panels');
-    const label = t('file.edit.label', { path });
+    const label = t('file.edit.label', { path: shownPath(path) });
     const host = useRef<HTMLDivElement>(null);
     const editorRef = useRef<Editor | null>(null);
     const theme = useCodeTheme();

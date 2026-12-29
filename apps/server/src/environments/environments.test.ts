@@ -30,7 +30,6 @@ let folder: string;
 let folders: Map<string, string>;
 // Which projects hold a node; the chat of `chatLaunch` is p1's.
 let holders: Map<string, string[]>;
-let projectsInside: boolean;
 let logged: string[];
 let environments: Environments;
 // Never opens, so only what a test asks of the files inside meets one.
@@ -51,7 +50,6 @@ function setUp(reply: (argv: string[]) => Answer, path?: string): void {
         connect: () => new Socket(),
         folderOf: (projectId) => folders.get(projectId) ?? null,
         projectsHolding: (nodeId) => holders.get(nodeId) ?? [],
-        hasProjectsInside: () => projectsInside,
         startFs: (started) => startFs(started),
         machineEnv: { PATH: '/usr/bin', HOME: '/home/me' },
         log: (message) => logged.push(message)
@@ -125,7 +123,6 @@ beforeEach(async () => {
     folder = await mkdtemp(join(tmpdir(), 'ruimte-environments-'));
     folders = new Map([['p1', folder]]);
     holders = new Map([['chat-1', ['p1']]]);
-    projectsInside = false;
     logged = [];
     state.value = 'running';
     setUp(insideAnswers());
@@ -841,9 +838,6 @@ describe('who a start belongs to', () => {
         const stray = environments.chats.ofProcess(chatLaunch(folder, 'stray'));
 
         expect(startChat(stray).pid).toBeGreaterThan(0);
-        projectsInside = true;
-        expect(() => startChat(stray)).toThrow('cannot tell which project');
-        projectsInside = false;
         await environments.bind('p1', 'docker/container');
         expect(() => startChat(stray)).toThrow('cannot tell which project');
     });
@@ -944,11 +938,11 @@ describe('a chat that runs in the daemon', () => {
         expect(check).not.toThrow();
     });
 
-    test('may not where its project cannot be told and one may run inside', () => {
+    test('may not where its project cannot be told and one may run inside', async () => {
         const { check } = environments.chats.inDaemon(chatLaunch(folder, 'stray'));
 
         expect(check).not.toThrow();
-        projectsInside = true;
+        await environments.bind('p1', 'docker/container');
         expect(check).toThrow('cannot run here');
     });
 });

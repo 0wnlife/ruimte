@@ -55,7 +55,6 @@ async function boundWith(shell: string): Promise<Environments> {
         connect: () => new Socket(),
         folderOf: (projectId) => (projectId === 'b1' ? hostFolder : null),
         projectsHolding: () => [],
-        hasProjectsInside: () => false,
         machineEnv: { PATH, HOME: insideHome, SHELL: shell },
         log: () => undefined
     });
