@@ -56,6 +56,21 @@ describe('git inside an environment', () => {
         expect(fs.ran[0]!.options).toMatchObject({ cwd: '/work/app', stdin: 'dist/\0', env: { A: '1' } });
     });
 
+    test('trusts a folder of the machine shown there, which another user owns, and nothing else about its git changes', async () => {
+        const spawn = scriptedGit({ status: answer(), fetch: answer() });
+        const bound = new FakeProjectFs({ place: { ...PLACE, kind: 'mounted' }, spawn }).seed({ '/work/app/a.ts': 'a' });
+        const living = insideFs(spawn);
+
+        await onGit(gitExecutorOn(bound), () => runGit(['status'], '/work/app', { env: { A: '1' } }));
+        await onGit(gitExecutorOn(bound), () => streamGit(['fetch'], '/work/app'));
+        await onGit(gitExecutorOn(living), () => runGit(['status'], '/work/app'));
+
+        const trust = { GIT_CONFIG_COUNT: '1', GIT_CONFIG_KEY_0: 'safe.directory', GIT_CONFIG_VALUE_0: '*' };
+        expect(bound.ran[0]!.options.env).toEqual({ ...trust, A: '1' });
+        expect(bound.ran.at(-1)!.options.env).toMatchObject(trust);
+        expect(living.ran[0]!.options.env).not.toHaveProperty('GIT_CONFIG_COUNT');
+    });
+
     test('refuses a folder laid out as a bare repository, as on the machine', async () => {
         const refusal = answer('', 128, "fatal: cannot use bare repository '/work/app/planted' (safe.bareRepository is 'explicit')");
         const fs = insideFs((argv) => (GIT.every((part, index) => argv[index] === part) ? refusal : answer('the planted alias ran')));

@@ -12,145 +12,18 @@ import { environmentArea } from '../handlers/environment.ts';
 import { askOnce, OWNER } from '../handlers/test-helpers.ts';
 import { EnvironmentBindings } from './bindings.ts';
 import { shareInside, WRITE_HOOKS_SCRIPT } from './boot.ts';
+import type { StartFileGuest } from './bound-files.ts';
 import { Environments, type TerminalPlace } from './environments.ts';
 import { INSTALL_TIMEOUT_MS } from './installs.ts';
 import type { PlaceLookup } from './placement.ts';
 import type { EnvironmentAgents, EnvironmentProvider, EnvironmentState, EnvironmentStatus } from './provider.ts';
 import { CHAT_ID_VARIABLE } from './start-owner.ts';
+import { fakeSpawn, insideAnswers, INSTALL_LINE, PREFIX, provider, scriptOf, type Answer, type Spawned } from './test-helpers.ts';
 
 type ChatProcess = ReturnType<SpawnChatProcess>;
 
-interface Spawned {
-    options: ChatSpawnOptions;
-    written: string[];
-    killed: string[];
-}
-
-/* What a program inside answers: text that ends it with that exit code, or `relay` for a guest that listens and stays. */
-type Answer = { stdout: string; stderr?: string; code?: number; atOnce?: boolean; after?: Promise<void> } | 'relay';
-
-/* A spawn that runs nothing: each program inside answers what `reply` says for its argv. */
-function fakeSpawn(reply: (argv: string[]) => Answer) {
-    const spawned: Spawned[] = [];
-    const spawn = (options: ChatSpawnOptions): ChatProcess => {
-        let controller!: ReadableStreamDefaultController<Uint8Array>;
-        const stdout = new ReadableStream<Uint8Array>({
-            start: (start) => {
-                controller = start;
-            }
-        });
-        const entry: Spawned = { options, written: [], killed: [] };
-        const answer = reply(options.command);
-        const encode = (text: string) => new TextEncoder().encode(text);
-
-        spawned.push(entry);
-        if (typeof answer === 'object' && answer.atOnce === true) {
-            queueMicrotask(() => {
-                controller.close();
-                options.onExit(answer.code ?? 0);
-            });
-        } else if (answer === 'relay') {
-            // A banner first, which the relay has to skip, then the guest's ready frame.
-            queueMicrotask(() => controller.enqueue(encode('Welcome to the container\n{"c":-1,"t":"r"}\n')));
-        }
-
-        return {
-            pid: 4000 + spawned.length,
-            stdin: {
-                write: (chunk: string) => entry.written.push(chunk),
-                flush: () => undefined,
-                end: () => {
-                    if (typeof answer !== 'object' || answer.atOnce === true) {
-                        return;
-                    }
-                    const finish = () => {
-                        controller.enqueue(encode(answer.stdout));
-                        controller.close();
-                        queueMicrotask(() => options.onExit(answer.code ?? 0));
-                    };
-
-                    if (answer.after === undefined) {
-                        finish();
-                    } else {
-                        void answer.after.then(finish);
-                    }
-                }
-            },
-            stdout,
-            ...(typeof answer === 'object' && answer.stderr !== undefined ? { stderr: new Blob([answer.stderr]).stream() } : {}),
-            kill: (signal) => entry.killed.push(signal)
-        };
-    };
-
-    return { spawn, spawned };
-}
-
 // Just within the deadline of getting ready, which leaves a terminal's create less than one program inside may take.
 const READY_AFTER_MS = ANSWER_TIMEOUT_MS - 6_000;
-
-const INSTALL_LINE = 'curl -fsSL https://claude.ai/install.sh | bash';
-const PREFIX = ['docker', 'exec', '-i'];
-
-function provider(state: { value: EnvironmentState }, overrides: Partial<EnvironmentProvider> = {}): EnvironmentProvider {
-    return {
-        id: 'docker/container',
-        instance: 1,
-        title: 'Docker',
-        description: '',
-        joinsArguments: false,
-        actions: [],
-        network: () => Promise.resolve('isolated'),
-        detect: () => Promise.resolve(false),
-        status: () => Promise.resolve({ state: state.value }),
-        control: (_target, action) => {
-            state.value = action === 'stop' || action === 'remove' ? 'stopped' : 'running';
-
-            return Promise.resolve();
-        },
-        exec: (_target, { tty }) => Promise.resolve(tty ? [...PREFIX, '-t', 'box'] : [...PREFIX, 'box']),
-        mounts: (target) => Promise.resolve([{ host: target.folder, inside: '/workspaces/app' }]),
-        ...overrides
-    };
-}
-
-/* The script a program inside runs: the argument after `sh -c`, wherever the prefix ends. */
-function scriptOf(argv: string[]): string {
-    return argv[argv.indexOf('-c') + 1] ?? '';
-}
-
-function insideAnswers(
-    missing = '',
-    inside: { path?: string; found?: string; afterInstall?: { path?: string; found: string }; network?: string } = {}
-): (argv: string[]) => Answer {
-    let installed = false;
-
-    return (argv) => {
-        // The whole line, so a prefix that joins its arguments into one, as ssh does, answers the same.
-        const script = argv.join(' ');
-
-        if (script.includes('ruimte-relay')) {
-            return 'relay';
-        }
-        if (script.includes('ruimte-stop')) {
-            return { stdout: 'gone' };
-        }
-        if (script.includes('missing=')) {
-            return { stdout: `/home/dev\n${missing}\n${inside.path ?? ''}\n${inside.found ?? ''}\n${inside.network ?? ''}` };
-        }
-        if (script.includes(INSTALL_LINE)) {
-            installed = true;
-            return { stdout: '' };
-        }
-        if (script.includes('ruimte-path=')) {
-            const after = installed ? inside.afterInstall : undefined;
-            return { stdout: `${after?.path ?? inside.path ?? ''}\n${after?.found ?? inside.found ?? ''}\n` };
-        }
-        if (script.includes('ruimte-env.XXXXXX')) {
-            return { stdout: '/tmp/ruimte-env.abc' };
-        }
-        return { stdout: '' };
-    };
-}
 
 let folder: string;
 let folders: Map<string, string>;
@@ -159,6 +32,8 @@ let holders: Map<string, string[]>;
 let projectsInside: boolean;
 let logged: string[];
 let environments: Environments;
+// Never opens, so only what a test asks of the files inside meets one.
+let startFs: StartFileGuest;
 let fake: ReturnType<typeof fakeSpawn>;
 const state = { value: 'running' as EnvironmentState };
 
@@ -167,6 +42,7 @@ function withProviders(...providers: EnvironmentProvider[]): void {
 }
 
 function setUp(reply: (argv: string[]) => Answer, path?: string): void {
+    startFs = () => new Promise<never>(() => undefined);
     fake = fakeSpawn(reply);
     environments = new Environments({
         path,
@@ -175,6 +51,7 @@ function setUp(reply: (argv: string[]) => Answer, path?: string): void {
         folderOf: (projectId) => folders.get(projectId) ?? null,
         projectsHolding: (nodeId) => holders.get(nodeId) ?? [],
         hasProjectsInside: () => projectsInside,
+        startFs: (started) => startFs(started),
         machineEnv: { PATH: '/usr/bin', HOME: '/home/me' },
         log: (message) => logged.push(message)
     });

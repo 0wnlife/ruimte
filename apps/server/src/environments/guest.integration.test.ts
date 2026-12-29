@@ -8,7 +8,7 @@ import { spawnChatProcess, type SpawnChatProcess } from '@adecore/agents/chat';
 import { ProjectFsError } from '../disk/fs-error.ts';
 import { hostFs } from '../disk/host-fs.ts';
 import { projectKey } from '../disk/place-key.ts';
-import { withScratch, type FsChange } from '../disk/project-fs.ts';
+import { withScratch, type FsBurst, type FsChange } from '../disk/project-fs.ts';
 import { startGuestFs, type GuestFs } from './guest-client.ts';
 import { relayGuestArgs } from './relay.ts';
 
@@ -209,6 +209,12 @@ for (const runtime of runtimes) {
             }
         });
 
+        test('reaches a folder the machine allows once it is allowed, and only then', async () => {
+            expect(await codeOf(guest.read(join(outside, 'secret')))).toBe('outside-root');
+            await guest.allow([outside]);
+            expect(new TextDecoder().decode(await guest.read(join(outside, 'secret')))).toBe('secret');
+        });
+
         test('runs a program inside a root', async () => {
             const result = await guest.spawn(['git', '--version'], { cwd: root, timeoutMs: null });
 
@@ -285,16 +291,27 @@ for (const runtime of runtimes) {
             const watched = join(root, 'watched');
             const seen: FsChange[] = [];
             const ends: string[] = [];
+            let overflows = 0;
 
             await guest.mkdir(watched, { recursive: true });
             guest.watch(
                 watched,
                 { recursive: true },
-                { onChange: (burst) => seen.push(...(burst.kind === 'paths' ? burst.changes : [])), onEnd: (error) => ends.push(error.code) }
+                {
+                    onChange: (burst) => {
+                        if (burst.kind === 'overflow') {
+                            overflows += 1;
+                        } else {
+                            seen.push(...burst.changes);
+                        }
+                    },
+                    onEnd: (error) => ends.push(error.code)
+                }
             );
 
-            // The watch starts with the guest's answer; a write before it would go unseen.
+            // The watch starts with the guest's answer; a write before it would go unseen. On a Mac it runs once it said that anything may have changed.
             await guest.stat(root);
+            await until(() => process.platform !== 'darwin' || overflows > 0);
             await writeFile(join(watched, 'a.txt'), 'x');
             await until(() => seen.some(({ path }) => path === join(watched, 'a.txt')));
             await rm(join(watched, 'a.txt'));
@@ -364,6 +381,81 @@ for (const runtime of runtimes) {
             expect(await codeOf(guest.stat(root))).toBe('ended');
         });
     });
+}
+
+/*
+ * `fs.watch` as a Mac has it, for a runtime to load first: one stream for all watchers, which starts over whenever one
+ * joins or leaves, tells nothing of what happens until it runs, and never that a watched folder itself went.
+ */
+const MAC_WATCH = `
+const fs = require('node:fs');
+const path = require('node:path');
+const watch = fs.watch;
+let runsAt = 0;
+const restart = () => { runsAt = Date.now() + 150; };
+Object.defineProperty(process, 'platform', { value: 'darwin' });
+fs.watch = (root, options, listener) => {
+    const real = watch(root, options, (event, name) => { if (Date.now() >= runsAt && name && fs.existsSync(root)) listener(event, name); });
+    const close = real.close.bind(real);
+    restart();
+    real.close = () => { restart(); close(); };
+    return real;
+};
+require('node:module').syncBuiltinESMExports();
+`;
+
+for (const runtime of runtimes) {
+    test.skipIf(process.platform === 'win32')(
+        `the guest under ${runtime} misses nothing on a Mac, where a watch starts late and is silent about its own folder`,
+        async () => {
+            const root = join(base, `${runtime}-mac`);
+            const preload = join(base, `${runtime}-mac.cjs`);
+            const first = join(root, 'first');
+            const second = join(root, 'second');
+            const heard: string[] = [];
+            const ends: string[] = [];
+
+            await mkdir(first, { recursive: true });
+            await mkdir(second);
+            await writeFile(preload, MAC_WATCH);
+
+            const guest = await startGuestFs({
+                place: { kind: 'environment', id: projectKey(runtime), life: 1 },
+                prefix: [],
+                joinsArguments: false,
+                roots: [root],
+                spawn: spawnChatProcess,
+                env: { PATH: join(base, `${runtime}-bin`), NODE_OPTIONS: `--require ${preload}`, BUN_OPTIONS: `--preload ${preload}` },
+                cwd: base
+            });
+            const listen = (name: string) => ({
+                onChange: (burst: FsBurst) => heard.push(...(burst.kind === 'overflow' ? [`${name} anything`] : burst.changes.map((change) => change.path))),
+                onEnd: (error: ProjectFsError) => ends.push(`${name} ${error.code}`)
+            });
+
+            try {
+                guest.watch(first, { recursive: true }, listen('first'));
+                await guest.stat(root);
+                await writeFile(join(first, 'a.txt'), 'x');
+                await until(() => heard.includes('first anything'));
+                heard.length = 0;
+
+                // The stream starts over for the second, so the first cannot tell what it missed meanwhile.
+                guest.watch(second, { recursive: true }, listen('second'));
+                await guest.stat(root);
+                await writeFile(join(first, 'b.txt'), 'x');
+                await until(() => heard.includes('first anything') && heard.includes('second anything'));
+                await writeFile(join(second, 'c.txt'), 'x');
+                await until(() => heard.includes(join(second, 'c.txt')));
+
+                await rm(second, { recursive: true });
+                await until(() => ends.length > 0);
+                expect(ends).toEqual(['second not-found']);
+            } finally {
+                guest.end();
+            }
+        }
+    );
 }
 
 test.skipIf(process.platform === 'win32' || runtimes.length === 0)('the same guest still listens in its relay role', async () => {

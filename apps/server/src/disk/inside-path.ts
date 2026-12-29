@@ -1,0 +1,24 @@
+import { createHash } from 'node:crypto';
+import { join, resolve, sep } from 'node:path';
+import { INSIDE_PATH_FOLDER, insideOnlyPath, type InsideOnlyPath } from '@ruimte/contracts';
+import type { PlaceKey } from './place-key.ts';
+
+/*
+ * The one place that writes and reads the paths of folders that exist only inside an environment (`insideOnlyPath`). They
+ * go through the daemon and to the clients like any other path, and whoever takes a path asks here whether it is one.
+ */
+
+/* What names a project in such a path, the same after a restart. */
+export function insideOwnerOf(place: PlaceKey): string {
+    return createHash('sha1').update(place).digest('hex').slice(0, 12);
+}
+
+/* A path inside as the machine writes it, from its names in the environment. */
+export function insideOnlyFrom(place: PlaceKey, names: readonly string[]): string {
+    return join(resolve(sep), INSIDE_PATH_FOLDER, insideOwnerOf(place), ...names);
+}
+
+/* The path inside a path stands for, `..` taken out first so it cannot lead to another one; null for a path of the machine. */
+export function readInsideOnly(path: string): InsideOnlyPath | null {
+    return insideOnlyPath(resolve(path));
+}

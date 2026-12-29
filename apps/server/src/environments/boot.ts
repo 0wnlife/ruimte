@@ -1,7 +1,8 @@
 import { createHash } from 'node:crypto';
 import { realpathSync } from 'node:fs';
-import { isAbsolute, join, posix, relative, sep } from 'node:path';
+import { isAbsolute, join, posix, relative, sep, win32 } from 'node:path';
 import { isWithin } from '@adecore/utils/path';
+import { isSegment } from '../disk/paths.ts';
 
 /* A host folder an environment shows inside, and where. */
 export interface Mount {
@@ -372,7 +373,10 @@ export function hostPath(path: string, mounts: readonly Mount[]): string | null 
         return null;
     }
 
-    return best.rest === '' ? best.mount.host : join(best.mount.host, ...best.rest.split('/'));
+    const names = best.rest === '' ? [] : best.rest.split('/');
+
+    // A name with a backslash is one folder inside and two on Windows, where it could climb out of the mount.
+    return names.every((name) => isSegment(sep === '\\' ? win32 : posix, name)) ? join(best.mount.host, ...names) : null;
 }
 
 /*

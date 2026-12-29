@@ -31,6 +31,7 @@ export function wireEnvironments(
 ): EnvironmentsBundle {
     const environments = new Environments({
         path: join(home, 'environments.json'),
+        worktreesPath: join(home, 'environment-worktrees.json'),
         // Asked at every lookup, so a moved project is found where it is now, never by the folder it had when it was bound.
         folderOf: (projectId) => later.projects().store.index.folderOf(projectId),
         projectsHolding: (nodeId) => later.projects().store.index.projectsPlacing(nodeId),

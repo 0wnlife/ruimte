@@ -18,6 +18,8 @@ export interface Prepared {
     placement: Placement;
     // Its hold on the relay of its network inside, which other placements in that network share.
     relay: RelayLease | null;
+    // The home folder inside of the user processes run as.
+    home: string;
     // The provider's `instance` it was made with.
     instance: number;
 }
@@ -108,7 +110,7 @@ export class EnvironmentPreparer {
             holdRelay: () => relay?.join() ?? (() => undefined)
         };
 
-        return { placement, relay, instance: provider.instance };
+        return { placement, relay, home: printed.home, instance: provider.instance };
     }
 
     /* Ends every relay, also those a process inside still holds: the machine they lead to is going away. */
