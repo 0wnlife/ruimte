@@ -23,6 +23,8 @@ export interface WorkHost {
     /* The way to the folders of a bound project inside, once its environment is ready. */
     files(projectId: string): BoundFiles | undefined;
     notReady(projectId: string): string;
+    /* Remembers which worktrees of a repository exist only inside, for whoever is about to rebuild or remove the environment. */
+    keepWorktrees(projectId: string, repository: string, worktrees: readonly string[]): void;
     /* Settles once nothing about the environment of the project is being asked or prepared. */
     settled(projectId: string): Promise<unknown>;
 }
@@ -111,9 +113,16 @@ export class WorkPlaces {
         return this.host.files(projectId)?.worktreeFolders ?? [];
     }
 
-    /* Opens the worktrees git lists for a project that exist only inside, so their files can be reached. */
-    async openWorktrees(key: PlaceKey, worktrees: readonly string[]): Promise<void> {
-        await this.filesOf(key)?.openWorktrees(worktrees);
+    /* Takes in the worktrees git lists for a repository of a project: the files of those that exist only inside can be reached from here on. */
+    async listedWorktrees(key: PlaceKey, repository: string, worktrees: readonly string[]): Promise<void> {
+        const projectId = projectOfKey(key);
+
+        if (projectId !== null) {
+            const inside = worktrees.filter((path) => readInsideOnly(path) !== null);
+
+            this.host.keepWorktrees(projectId, repository, inside);
+            await this.host.files(projectId)?.openWorktrees(inside);
+        }
     }
 
     /* The bound project a path that exists only inside belongs to; null for a path of the machine and one of no project bound now. */

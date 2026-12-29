@@ -1,11 +1,11 @@
 import { messageOf } from '@adecore/ui';
 import type { EnvironmentInfo, EnvironmentManageAction, EnvironmentStatus } from '@ruimte/contracts';
 import i18next from 'i18next';
-import { environmentStatusOf, useEnvironments, type EnvironmentControlAction } from '@/environments/state';
+import { environmentStatusOf, useEnvironments, type EnvironmentControlAction, type EnvironmentLosses } from '@/environments/state';
 import { defaultProjectStore, isScratchProject } from '@/state/project';
 import { useToasts } from '@/state/toasts';
 import { pool, transportFor } from '@/transport';
-import { fireAndForget, type Transport } from '@/transport-api/transport';
+import { fireAndForget, orNull, type Transport } from '@/transport-api/transport';
 import { machineAnswers } from '@/transport/features';
 
 export interface EnvironmentOwner {
@@ -29,6 +29,16 @@ export function machineHasEnvironments(endpointId: string): boolean {
 
 function linkOf(owner: EnvironmentOwner | null): Transport | null {
     return owner === null || !machineHasEnvironments(owner.endpointId) ? null : transportFor(owner.endpointId);
+}
+
+/*
+ * What goes with the environment, with the worktrees inside read anew: an agent may have made one since the machine
+ * last said. What it said before counts when it cannot answer now.
+ */
+export async function lossesOf(owner: EnvironmentOwner, known: EnvironmentStatus): Promise<EnvironmentLosses> {
+    const now = await orNull('environment.status', linkOf(owner)?.request('environment.status', { projectId: owner.projectId, worktrees: true }));
+
+    return now?.environment === known.environment ? now : known;
 }
 
 /* What the project could run in, and which of those fit it; rejects on a machine without environments, so the dialog says the list failed. */

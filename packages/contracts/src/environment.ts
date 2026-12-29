@@ -28,6 +28,9 @@ export type EnvironmentInfo = z.infer<typeof EnvironmentInfoSchema>;
 // How long the reason of a state may be; a machine keeps the end of a longer one, where a failed command says why.
 export const MAX_ENVIRONMENT_DETAIL = 4000;
 
+export const MAX_ENVIRONMENT_PATH = 4096;
+export const MAX_WORKTREES_INSIDE = 200;
+
 const CliKindSchema = z.string().min(1).max(64);
 
 // An agent CLI as a ready environment has it inside.
@@ -62,11 +65,19 @@ export const EnvironmentStatusSchema = z.object({
     clis: z.array(EnvironmentCliSchema).max(64).optional(),
     install: EnvironmentInstallSchema.optional(),
     // The agent accounts are inside as a copy, so a rebuild or a removal takes the conversations the CLIs keep there. In every state, as last seen.
-    accountsCopied: z.boolean().optional()
+    accountsCopied: z.boolean().optional(),
+    // The worktrees that exist only inside, which a rebuild or a removal takes. In every state, as git last listed them.
+    worktreesInside: z.array(z.string().max(MAX_ENVIRONMENT_PATH)).max(MAX_WORKTREES_INSIDE).optional()
 });
 export type EnvironmentStatus = z.infer<typeof EnvironmentStatusSchema>;
 
 const ProjectPayloadSchema = z.object({ projectId: ProjectIdSchema });
+
+export const EnvironmentStatusPayloadSchema = z.object({
+    projectId: ProjectIdSchema,
+    // Has git list the worktrees again first, for a person about to rebuild or remove the environment.
+    worktrees: z.boolean().optional()
+});
 
 export const EnvironmentListResultSchema = z.object({
     environments: z.array(EnvironmentInfoSchema).max(200),
@@ -82,7 +93,7 @@ export const EnvironmentInstallPayloadSchema = z.object({ projectId: ProjectIdSc
 
 export const ENVIRONMENT_REQUEST_SCHEMAS = {
     'environment.list': { payload: ProjectPayloadSchema, result: EnvironmentListResultSchema },
-    'environment.status': { payload: ProjectPayloadSchema, result: EnvironmentStatusSchema },
+    'environment.status': { payload: EnvironmentStatusPayloadSchema, result: EnvironmentStatusSchema },
     // A person's choice; terminals and agents that already run stay where they are.
     'environment.bind': { payload: EnvironmentBindPayloadSchema, result: EnvironmentStatusSchema },
     // Answers at once with `starting` or `stopping`; how it ends comes as `environment.changed`, since a start may build an image first.

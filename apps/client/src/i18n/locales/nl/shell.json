@@ -1656,6 +1656,8 @@
             "confirm": "Verwijderen",
             "failed": "De omgeving kon niet verwijderd worden."
         },
+        "worktrees": "Werk dat niet gecommit is gaat verloren in de worktrees die alleen in de omgeving bestaan: {{names}}.",
+        "worktreesAndMore": "Werk dat niet gecommit is gaat verloren in de worktrees die alleen in de omgeving bestaan: {{names}} en nog {{rest}}.",
         "conversations": "Agents kunnen ook de gesprekken kwijtraken die ze in de omgeving bewaren.",
         "clis": "Agent-CLI's binnen",
         "installed": "Geïnstalleerd",

@@ -195,11 +195,11 @@ export interface ForeignWork {
 export interface WorktreesInside {
     /* The folder inside for the worktrees of each repository or folder of a project that has one. */
     rootsOf(project: PlaceKey): readonly { repository: string; root: string }[];
-    /* Has the files of the worktrees git lists there reached, wherever a person made them. */
-    open(project: PlaceKey, worktrees: readonly string[]): Promise<void>;
+    /* Hears the worktrees git lists for a repository there, wherever a person made them, so their files are reached. */
+    listed(project: PlaceKey, repository: string, worktrees: readonly string[]): Promise<void>;
 }
 
-const NONE_INSIDE: WorktreesInside = { rootsOf: () => [], open: async () => undefined };
+const NONE_INSIDE: WorktreesInside = { rootsOf: () => [], listed: async () => undefined };
 
 /*
  * Worktrees of a repository, kept outside it so the repository itself stays clean:
@@ -930,9 +930,10 @@ export class Worktrees {
 
         const { place } = currentGit().fs;
 
-        if (place.kind === 'mounted') {
-            await this.inside.open(
+        if (place.kind === 'mounted' && main !== undefined) {
+            await this.inside.listed(
                 place.id,
+                main,
                 entries.filter((entry) => !entry.prunable).map((entry) => entry.path)
             );
         }

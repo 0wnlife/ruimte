@@ -12,10 +12,12 @@ interface EnvironmentDeps {
     folderOf(projectId: string): string | null;
     /* The clients that have the project open, the only ones its environment's news reaches, as with `project.changed`. */
     holdersOf(projectId: string): string[];
+    /* Has git list the worktrees of every repository in a project folder, which the environments hear. */
+    listWorktrees(folder: string): Promise<unknown>;
 }
 
 /* Lists, binds, starts and stops the environments a project's terminals and agents run in (`src/environments`). */
-export function environmentArea({ environments, folderOf, holdersOf }: EnvironmentDeps): Area {
+export function environmentArea({ environments, folderOf, holdersOf, listWorktrees }: EnvironmentDeps): Area {
     const sinks = new ClientSinks();
 
     environments.onChange((status) => {
@@ -43,7 +45,19 @@ export function environmentArea({ environments, folderOf, holdersOf }: Environme
                 fitting: await environments.detect(targetOf(projectId))
             }));
             // Any client may ask: opening a terminal makes an environment ready too, so status holds back nothing more.
-            dispatcher.register('environment.status', ({ projectId }) => environments.status(targetOf(projectId).projectId));
+            dispatcher.register('environment.status', async ({ projectId, worktrees }) => {
+                const { folder } = targetOf(projectId);
+                const status = await environments.status(projectId);
+
+                if (worktrees !== true || !status.ready) {
+                    return status;
+                }
+
+                // An agent inside may have made one with git itself since. What was known counts when git cannot say.
+                await bestEffort('Listing the worktrees inside an environment', listWorktrees(folder));
+
+                return environments.withLosses(status);
+            });
             // Only the owner: unbinding runs a project on the machine again, and a client elsewhere must not decide that.
             dispatcher.register(
                 'environment.bind',
