@@ -1,8 +1,8 @@
-import { randomBytes } from 'node:crypto';
 import { sha256 } from '../disk/hash.ts';
-import type { ProjectFs } from '../disk/project-fs.ts';
 import { DeviceError } from './device-error.ts';
-import { SCRCPY_PROTOCOL_VERSION, ScrcpyDeviceMessageReader, type ScrcpyDeviceMessage, type ScreenSize } from './scrcpy-protocol.ts';
+import type { InsideDevicePlace } from './inside-place.ts';
+import { spawnInside } from './inside-runners.ts';
+import { newScid, SCRCPY_PROTOCOL_VERSION, ScrcpyDeviceMessageReader, VIDEO_OPENING, type ScrcpyDeviceMessage, type ScreenSize } from './scrcpy-protocol.ts';
 
 /*
  * The screen server's control socket for an Android device that lives inside an environment. The server listens on
@@ -42,15 +42,18 @@ export const BURST_SCREEN: ScreenSize = { width: 0xffff, height: 0xffff };
 const ANSWER_WAIT_MS = 3_000;
 /* How long the server may take to listen, from its push to its first byte. */
 const CONNECT_DEADLINE_MS = 10_000;
-// The whole program, from the push to the last answer, under the guest's own timeout.
+/* The longest a gesture is replayed; a longer one is played faster, its moves as far apart in proportion. */
+const REPLAY_MAX_MS = 8_000;
+/* The bridge as a whole ends on its own before the guest kills the program, which would leave the server and its port behind. */
+const BRIDGE_DEADLINE_MS = CONNECT_DEADLINE_MS + REPLAY_MAX_MS + ANSWER_WAIT_MS + 1_000;
+/* The whole program, with the time left for the push before the bridge and the cleanup after it. */
 const BURST_TIMEOUT_MS = 30_000;
 
-/* What the burst program inside needs of an instance: the login PATH there and a folder to run in. */
-export interface ControlPlace {
-    title: string;
-    loginPath: string;
-    cwd: string;
-    fs: ProjectFs;
+/* The steps with their waits, shortened alike where they last longer than a replay may. */
+export function withinReplay(steps: readonly ControlStep[]): ControlStep[] {
+    const total = steps.reduce((sum, step) => sum + Math.max(0, step.afterMs ?? 0), 0);
+    const share = total > REPLAY_MAX_MS ? REPLAY_MAX_MS / total : 1;
+    return steps.map((step) => ({ message: step.message, afterMs: Math.floor(Math.max(0, step.afterMs ?? 0) * share) }));
 }
 
 /* The steps as the bridge reads them on stdin: for each, its wait and its length as big-endian 32-bit numbers, then its bytes. */
@@ -60,7 +63,7 @@ export function encodeBurst(steps: readonly ControlStep[]): Uint8Array {
     const view = new DataView(bytes.buffer);
     let offset = 0;
     for (const step of steps) {
-        view.setUint32(offset, Math.max(0, Math.round(step.afterMs ?? 0)));
+        view.setUint32(offset, Math.round(step.afterMs ?? 0));
         view.setUint32(offset + 4, step.message.byteLength);
         bytes.set(step.message, offset + 8);
         offset += 8 + step.message.byteLength;
@@ -91,6 +94,7 @@ function finish(code, reason) {
     if (reason) { process.stderr.write(reason + '\\n'); }
     process.stdout.write(Buffer.concat(received).toString('base64') + '\\n', () => process.exit(code));
 }
+setTimeout(() => finish(5, 'The Android screen server took too long'), ${BRIDGE_DEADLINE_MS});
 const connectTimer = setTimeout(() => finish(4, 'The Android screen server did not answer'), ${CONNECT_DEADLINE_MS});
 function satisfied() { return written && ackCount >= acks && (!wantsClipboard || clipboardCount > 0); }
 function deviceData(chunk) {
@@ -181,8 +185,8 @@ process.stdin.on('end', () => {
     connect(100, () => {}, (chunk) => {
         if (screen !== null) { return; }
         header = Buffer.concat([header, chunk]);
-        if (header.length < 12) { return; }
-        screen = { width: header.readUInt32BE(4), height: header.readUInt32BE(8) };
+        if (header.length < ${VIDEO_OPENING.bytes}) { return; }
+        screen = { width: header.readUInt32BE(${VIDEO_OPENING.widthAt}), height: header.readUInt32BE(${VIDEO_OPENING.heightAt}) };
         clearTimeout(connectTimer);
         const control = net.connect(port, '127.0.0.1');
         control.on('data', deviceData);
@@ -194,11 +198,21 @@ process.stdin.on('end', () => {
 
 /*
  * Pushes the server to the device, forwards a port to it inside, starts it with only what the burst needs and runs the
- * bridge with node, else bun, its stdin the burst's. The server ends with its last socket, the port is let go after.
+ * bridge with node, else bun, its stdin the burst's. However it ends, the server stops, the port is let go and the
+ * pushed file goes, since a server that never got to run leaves it there.
  */
 export const BURST_SCRIPT = `PATH=\${1:-$PATH}; export PATH
 adb=$2; serial=$3; jar=$4; scid=$5; version=$6; video=$7
 remote=/data/local/tmp/ruimte-scrcpy-$scid.jar
+server=
+port=
+cleanup() {
+  if [ -n "$server" ]; then kill "$server" 2>/dev/null; wait "$server" 2>/dev/null; fi
+  if [ -n "$port" ]; then "$adb" -s "$serial" forward --remove "tcp:$port" </dev/null >/dev/null 2>&1; fi
+  "$adb" -s "$serial" shell rm -f "$remote" </dev/null >/dev/null 2>&1
+}
+trap cleanup EXIT
+trap 'exit 143' HUP INT TERM
 if ! "$adb" -s "$serial" push "$jar" "$remote" </dev/null >/dev/null 2>&1; then echo 'adb could not push the screen server to the device' >&2; exit 3; fi
 port=$("$adb" -s "$serial" forward tcp:0 "localabstract:scrcpy_$scid" </dev/null 2>/dev/null | tr -dc 0-9)
 if [ -z "$port" ]; then echo 'adb did not name the port it forwarded' >&2; exit 3; fi
@@ -211,8 +225,6 @@ if [ -n "$js" ]; then
 else
   echo 'Neither node nor bun is there to reach the screen server' >&2; status=4
 fi
-kill "$server" 2>/dev/null
-"$adb" -s "$serial" forward --remove "tcp:$port" </dev/null >/dev/null 2>&1
 exit $status
 `;
 
@@ -229,11 +241,11 @@ if cat >"$tmp" && mv -f "$tmp" "$target"; then printf '%s' "$target"; else rm -f
  * start reuses the copy and a different build never passes for it. A copy that failed is tried again at the next use.
  */
 export class InsideScrcpyServer {
-    private readonly place: ControlPlace;
+    private readonly place: InsideDevicePlace;
     private readonly bytes: () => Promise<Uint8Array>;
     private copied: Promise<string> | null = null;
 
-    constructor(place: ControlPlace, bytes: () => Promise<Uint8Array>) {
+    constructor(place: InsideDevicePlace, bytes: () => Promise<Uint8Array>) {
         this.place = place;
         this.bytes = bytes;
     }
@@ -249,13 +261,9 @@ export class InsideScrcpyServer {
     private async copy(): Promise<string> {
         const bytes = await this.bytes();
         const name = `scrcpy-server-v${SCRCPY_PROTOCOL_VERSION}-${sha256(bytes).slice(0, 16)}`;
-        const ran = await this.place.fs.spawn(['sh', '-c', SERVER_COPY_SCRIPT, 'ruimte', name], {
-            cwd: this.place.cwd,
-            timeoutMs: BURST_TIMEOUT_MS,
-            stdin: bytes
-        });
-        const path = Buffer.from(ran.stdout).toString('utf8').trim();
-        if (ran.code !== 0 || !path.startsWith('/')) {
+        const ran = await spawnInside(this.place, SERVER_COPY_SCRIPT, [name], { stdin: bytes });
+        const path = ran.stdout.trim();
+        if (ran.exitCode !== 0 || !path.startsWith('/')) {
             throw new DeviceError(
                 'scrcpy-failed',
                 `The Android screen server could not be copied inside ${this.place.title}: ${ran.stderr.trim() || 'no reason given'}`
@@ -266,21 +274,13 @@ export class InsideScrcpyServer {
 }
 
 /* Runs one burst against a device through adb inside, by the serial adb knows it by. */
-export function controlInside(
-    place: ControlPlace,
-    server: InsideScrcpyServer,
-    adb: string,
-    serial: string,
-    scid: () => string = () => randomBytes(4).toString('hex')
-): InsideControl {
+export function controlInside(place: InsideDevicePlace, server: InsideScrcpyServer, adb: string, serial: string, scid: () => string = newScid): InsideControl {
     return async (burst) => {
         const jar = await server.path();
-        const ran = await place.fs.spawn(
+        const ran = await spawnInside(
+            place,
+            BURST_SCRIPT,
             [
-                'sh',
-                '-c',
-                BURST_SCRIPT,
-                'ruimte',
                 place.loginPath,
                 adb,
                 serial,
@@ -292,12 +292,12 @@ export function controlInside(
                 burst.clipboard === true ? 'true' : 'false',
                 BRIDGE_SCRIPT
             ],
-            { cwd: place.cwd, timeoutMs: BURST_TIMEOUT_MS, stdin: encodeBurst(burst.steps) }
+            { timeoutMs: BURST_TIMEOUT_MS, stdin: encodeBurst(withinReplay(burst.steps)) }
         );
-        if (ran.code !== 0) {
+        if (ran.exitCode !== 0) {
             throw new DeviceError('scrcpy-failed', ran.stderr.trim() || `The Android screen server inside ${place.title} failed`);
         }
-        const answered = Buffer.from(Buffer.from(ran.stdout).toString('utf8').trim(), 'base64');
+        const answered = Buffer.from(ran.stdout.trim(), 'base64');
         return new ScrcpyDeviceMessageReader().push(new Uint8Array(answered));
     };
 }

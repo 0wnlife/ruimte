@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { concatBytes } from './device-test-helpers.ts';
-import { controlMessages, encodeKeyChord, encodeSetClipboard, metaStateOf, ScrcpyDeviceMessageReader, ScrcpyVideoReader } from './scrcpy-protocol.ts';
+import { controlMessages, encodeKeyChord, encodeSetClipboard, metaStateOf, newScid, ScrcpyDeviceMessageReader, ScrcpyVideoReader } from './scrcpy-protocol.ts';
 
 /* The dummy byte and the codec id of H.264. */
 const opening = new Uint8Array([0, 0x68, 0x32, 0x36, 0x34]);
@@ -185,5 +185,14 @@ describe('ScrcpyDeviceMessageReader', () => {
 
     test('refuses a message it cannot size', () => {
         expect(() => new ScrcpyDeviceMessageReader().push(new Uint8Array([9, 0]))).toThrow('unknown type 9');
+    });
+});
+
+describe('newScid', () => {
+    test('is eight hex digits the server reads as a signed 32-bit number', () => {
+        expect(newScid(() => 0)).toBe('00000000');
+        const highest = newScid(() => 1 - Number.EPSILON);
+        expect(highest).toMatch(/^[0-9a-f]{8}$/);
+        expect(Number.parseInt(highest, 16)).toBeLessThanOrEqual(0x7fffffff);
     });
 });

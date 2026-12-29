@@ -24,6 +24,46 @@ enum DeviceViewPhase: Equatable {
     case offline
 }
 
+/// Which device a view shows, named the way a person does, since the machine's id means nothing on another machine.
+struct DeviceReference: Equatable {
+    /// The instance of an environment a device lives in.
+    struct Place: Equatable {
+        let environment: String
+        let instance: String
+    }
+
+    let platform: DevicePlatform
+    let kind: DeviceKind
+    let name: String
+    let runtime: String
+    /// Nil for a device of the machine itself. Either can have a device of one name, so neither stands in for the other.
+    let inside: Place?
+
+    init(_ device: DeviceInfo) {
+        platform = device.platform
+        kind = device.kind
+        name = device.name
+        runtime = device.runtime
+        inside = device.inside.map { Place(environment: $0.environment, instance: $0.instance) }
+    }
+
+    /// As `deviceOf` reads it: where a device lives counts only while it names the device beside it.
+    init(_ view: StoredDeviceView) {
+        let device = view.device
+        platform = device.platform
+        kind = device.kind
+        name = device.name
+        runtime = device.runtime
+        inside = view.deviceInside.flatMap { inside in
+            let named = inside.device
+            guard named.platform == device.platform, named.kind == device.kind, named.name == device.name,
+                named.runtime == device.runtime
+            else { return nil }
+            return Place(environment: inside.environment, instance: inside.instance)
+        }
+    }
+}
+
 /// The pure part of a device view: which device a reference names, what goes on the wire and where a touch lands.
 enum DeviceView {
     /// Where a swipe from the bottom starts, as the desktop's stream reads it, so a swipe up from there goes home.
@@ -31,14 +71,8 @@ enum DeviceView {
     static let iosButtons = ["home", "swipeHome", "appSwitcher", "lock", "siri"]
     static let knownButtons: Set<String> = ["home", "back", "swipeHome", "appSwitcher", "lock", "siri"]
 
-    /// A reference names a device the way a person does, since the machine's id means nothing on another machine.
-    static func matches(_ device: DeviceInfo, _ reference: StoredDeviceViewDevice) -> Bool {
-        device.platform == reference.platform && device.kind == reference.kind && device.name == reference.name
-            && device.runtime == reference.runtime
-    }
-
-    static func resolve(_ reference: StoredDeviceViewDevice, in devices: [DeviceInfo]) -> DeviceInfo? {
-        devices.first { matches($0, reference) }
+    static func resolve(_ reference: DeviceReference, in devices: [DeviceInfo]) -> DeviceInfo? {
+        devices.first { DeviceReference($0) == reference }
     }
 
     static func target(_ device: DeviceInfo) -> [String: JSONValue] {
@@ -115,7 +149,7 @@ enum DeviceView {
 @MainActor @Observable
 final class DeviceViewModel {
     let client: any MachineRequesting
-    let reference: StoredDeviceViewDevice?
+    let reference: DeviceReference?
     private(set) var phase: DeviceViewPhase
     private(set) var device: DeviceInfo?
     private(set) var frame: UIImage?
@@ -152,7 +186,7 @@ final class DeviceViewModel {
     @ObservationIgnored private var gestureFromBottom = false
 
     init(
-        client: any MachineRequesting, reference: StoredDeviceViewDevice?,
+        client: any MachineRequesting, reference: DeviceReference?,
         decode: @escaping DeviceFrameDecoder.Decode = DeviceFrameDecoder.image
     ) {
         self.client = client
@@ -392,7 +426,7 @@ struct DeviceViewPage: View {
     /// What the page that opened the device says under its title, which the device's state follows.
     private let subtitle: String?
 
-    init(client: any MachineRequesting, reference: StoredDeviceViewDevice?, subtitle: String? = nil) {
+    init(client: any MachineRequesting, reference: DeviceReference?, subtitle: String? = nil) {
         _model = State(initialValue: DeviceViewModel(client: client, reference: reference))
         self.subtitle = subtitle
     }

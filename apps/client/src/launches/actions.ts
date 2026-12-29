@@ -1,9 +1,11 @@
 import {
     deviceMatches,
+    deviceOf,
     deviceReferenceOf,
     isCanvasView,
     type DeviceInfo,
-    type DeviceReference,
+    type DeviceIdentity,
+    type StoredDeviceInside,
     type LaunchConfigEntry,
     type LaunchesDocument,
     type LaunchStartResult
@@ -329,7 +331,7 @@ export function showLaunchOutput(launchId?: string, owner?: LaunchOwner, worktre
 }
 
 /* Reveals the first view, or else node within it, that shows what `shows` looks for; false when none does. */
-function revealShowing(shows: (item: { kind: string; url?: unknown; device?: DeviceReference }) => boolean): boolean {
+function revealShowing(shows: (item: { kind: string; url?: unknown; device?: DeviceIdentity; deviceInside?: StoredDeviceInside }) => boolean): boolean {
     for (const view of useDocument.getState().views) {
         const found = shows(view) ? view : nodesOfView(view).find(shows);
         if (found !== undefined) {
@@ -352,7 +354,11 @@ export function openLaunchAddress(url: string): void {
 
 /* The device a launch runs on: the node or view that already shows it, else a new device view. */
 export function showLaunchDevice(device: DeviceInfo): void {
-    if (!revealShowing((item) => item.kind === 'device' && item.device !== undefined && deviceMatches(device, item.device))) {
+    const shows = (item: { kind: string; device?: DeviceIdentity; deviceInside?: StoredDeviceInside }): boolean => {
+        const reference = deviceOf(item);
+        return item.kind === 'device' && reference !== undefined && deviceMatches(device, reference);
+    };
+    if (!revealShowing(shows)) {
         void createViewAction('device', { device: deviceReferenceOf(device) });
     }
 }

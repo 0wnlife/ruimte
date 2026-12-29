@@ -260,7 +260,8 @@ export async function checkDevicePath(
     fs: ProjectFs = hostFs
 ): Promise<string> {
     if (fs.key !== 'machine') {
-        // Inside an environment only the project's folders count, `also` naming folders of the machine; the copy out refuses a link in a bundle.
+        // Inside an environment only the project's folders count, `also` naming folders of the machine. The links in a bundle are held where it
+        // is handed on: the copy out refuses them (`devices/inside-files.ts`), a device there takes only those that stay inside (`devices/inside-path-rule.ts`).
         return (await checkInsideProject(folder, DEVICE_PATH_RULE, path, worktreePaths, [], fs)).real;
     }
     const { real } = await checkInsideProject(folder, DEVICE_PATH_RULE, path, worktreePaths, also);

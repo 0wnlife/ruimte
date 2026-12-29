@@ -3,6 +3,7 @@ import {
     RegistryCatalogSchema,
     AgentKindSchema,
     UsageProviderSchema,
+    DeviceIdentitySchema,
     DeviceReferenceSchema,
     ComputerControlPayloadSchema,
     DeviceControlModeSchema,
@@ -377,7 +378,7 @@ export const MACHINE_ACTIONS = {
         input: z.object({}),
         output: z.object({
             devices: z.array(
-                DeviceReferenceSchema.extend({
+                DeviceIdentitySchema.extend({
                     deviceId: z.string(),
                     state: DeviceStateSchema,
                     // The title of the environment a device lives in; absent for a device of the machine itself.

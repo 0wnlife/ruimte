@@ -1,5 +1,15 @@
 import { describe, expect, test } from 'bun:test';
-import { DeviceInfoSchema, deviceButtons, devicePermissions, deviceTools, type DeviceInfo } from './device.ts';
+import {
+    DeviceInfoSchema,
+    deviceButtons,
+    deviceMatches,
+    deviceOf,
+    devicePermissions,
+    deviceReferenceOf,
+    deviceTools,
+    storedDeviceOf,
+    type DeviceInfo
+} from './device.ts';
 import { liveStreamContentType, liveStreamFormatOf } from './live-stream.ts';
 
 describe('device contracts', () => {
@@ -38,5 +48,42 @@ describe('device contracts', () => {
         expect(liveStreamFormatOf(liveStreamContentType('h264'))).toBe('h264');
         expect(liveStreamFormatOf('application/x-ruimte-jpeg-stream')).toBe('jpeg');
         expect(liveStreamFormatOf('video/mp4')).toBeNull();
+    });
+});
+
+describe('which device a node or view shows', () => {
+    const OWN: DeviceInfo = {
+        deviceId: 'Pixel_8',
+        backendId: 'android',
+        platform: 'android',
+        kind: 'simulator',
+        name: 'Pixel 8',
+        runtime: 'API 35',
+        state: 'booted',
+        capabilities: { boot: true, shutdown: true, stream: true, input: true, screenshot: true }
+    };
+    const INSIDE: DeviceInfo = { ...OWN, deviceId: 'inside', inside: { environment: 'dev', instance: 'box', title: 'Dev box' } };
+
+    test('a device of the machine and one inside with the same name are two devices', () => {
+        expect(deviceMatches(OWN, deviceReferenceOf(OWN))).toBe(true);
+        expect(deviceMatches(INSIDE, deviceReferenceOf(INSIDE))).toBe(true);
+        expect(deviceMatches(OWN, deviceReferenceOf(INSIDE))).toBe(false);
+        expect(deviceMatches(INSIDE, deviceReferenceOf(OWN))).toBe(false);
+        expect(deviceMatches(INSIDE, { ...deviceReferenceOf(INSIDE), inside: { environment: 'dev', instance: 'other' } })).toBe(false);
+    });
+
+    test('where it lives is stored beside the device, whose own keys stay the ones every version knows', () => {
+        const stored = storedDeviceOf(deviceReferenceOf(INSIDE));
+
+        expect(Object.keys(stored.device).toSorted()).toEqual(['kind', 'name', 'platform', 'runtime']);
+        expect(deviceOf(stored)).toEqual(deviceReferenceOf(INSIDE));
+        expect(storedDeviceOf(deviceReferenceOf(OWN))).toEqual({ device: deviceReferenceOf(OWN) });
+    });
+
+    test('a device an older version picked since is one of the machine', () => {
+        const { device, deviceInside } = storedDeviceOf(deviceReferenceOf(INSIDE));
+        const picked = { ...device, name: 'Pixel 9' };
+
+        expect(deviceOf({ device: picked, deviceInside })).toEqual(picked);
     });
 });

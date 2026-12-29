@@ -36,11 +36,6 @@ enum LaunchDevice {
         return candidates.first { $0.name == name }
     }
 
-    /// How a device view names the device, the way a person does.
-    static func reference(_ device: DeviceInfo) -> StoredDeviceViewDevice {
-        StoredDeviceViewDevice(platform: device.platform, kind: device.kind, name: device.name, runtime: device.runtime)
-    }
-
     private static func words(of command: String) -> [String] {
         let pattern = /"([^"]*)"|'([^']*)'|(\S+)/
         return command.matches(of: pattern).map { match in

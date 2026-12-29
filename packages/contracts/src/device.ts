@@ -64,13 +64,6 @@ export const DeviceCapabilitiesSchema = z.object({
     permissions: AnnouncedListSchema.optional()
 });
 
-export const DeviceReferenceSchema = z.object({
-    platform: DevicePlatformSchema,
-    kind: DeviceKindSchema,
-    name: z.string().min(1).max(256),
-    runtime: z.string().min(1).max(256)
-});
-
 export const DeviceInsideSchema = z.object({
     environment: z.string().min(1).max(256),
     instance: z.string().min(1).max(256),
@@ -78,10 +71,32 @@ export const DeviceInsideSchema = z.object({
     title: z.string().min(1).max(256)
 });
 
+/* What a person calls a device by, without where it lives. A project file holds exactly these fields in `device`. */
+export const DeviceIdentitySchema = z.object({
+    platform: DevicePlatformSchema,
+    kind: DeviceKindSchema,
+    name: z.string().min(1).max(256),
+    runtime: z.string().min(1).max(256)
+});
+
+const DevicePlaceSchema = DeviceInsideSchema.pick({ environment: true, instance: true });
+
+export const DeviceReferenceSchema = DeviceIdentitySchema.extend({
+    /* The instance of an environment the device lives in; absent for a device of the machine itself, as in every reference from before it. */
+    inside: DevicePlaceSchema.optional()
+});
+
+/*
+ * Where the `device` of a stored node or view lives, kept beside it: a Ruimte that does not know this key keeps it on a
+ * save, while it drops a new key inside `device`. It names its device, so it says nothing once an older version put
+ * another one in `device`.
+ */
+export const StoredDeviceInsideSchema = DevicePlaceSchema.extend({ device: DeviceIdentitySchema });
+
 export const DeviceInfoSchema = z.object({
     deviceId: DeviceIdSchema,
     backendId: DeviceBackendIdSchema,
-    ...DeviceReferenceSchema.shape,
+    ...DeviceIdentitySchema.shape,
     state: DeviceStateSchema,
     /* Why a device is in its state when that takes the person to act, such as `unauthorized` for a phone that has not allowed debugging yet. */
     reason: z.string().min(1).max(64).optional(),
@@ -108,14 +123,37 @@ export const DeviceListResultSchema = z.object({
 /*
  * Whether a device is the one a reference points at. A reference names a device the way a person
  * does, since the id is the machine's and a project file that travels to another machine would
- * carry an id that means nothing there.
+ * carry an id that means nothing there. The machine and an environment can each have a device of one
+ * name, so where it lives counts too and neither ever stands in for the other.
  */
 export function deviceMatches(device: DeviceInfo, reference: DeviceReference): boolean {
-    return device.platform === reference.platform && device.kind === reference.kind && device.name === reference.name && device.runtime === reference.runtime;
+    return (
+        sameIdentity(device, reference) &&
+        device.inside?.environment === reference.inside?.environment &&
+        device.inside?.instance === reference.inside?.instance
+    );
 }
 
-export function deviceReferenceOf({ platform, kind, name, runtime }: DeviceInfo): DeviceReference {
-    return { platform, kind, name, runtime };
+function sameIdentity(left: DeviceIdentity, right: DeviceIdentity): boolean {
+    return left.platform === right.platform && left.kind === right.kind && left.name === right.name && left.runtime === right.runtime;
+}
+
+export function deviceReferenceOf({ platform, kind, name, runtime, inside }: DeviceInfo): DeviceReference {
+    return { platform, kind, name, runtime, ...(inside === undefined ? {} : { inside: { environment: inside.environment, instance: inside.instance } }) };
+}
+
+/* The keys a node or view stores for a reference. `storedDeviceOf` and `deviceOf` are the only two that know both keys. */
+export function storedDeviceOf({ inside, ...device }: DeviceReference): { device: DeviceIdentity; deviceInside?: StoredDeviceInside } {
+    return { device, ...(inside === undefined ? {} : { deviceInside: { ...inside, device } }) };
+}
+
+export function deviceOf(item: { device: DeviceIdentity; deviceInside?: StoredDeviceInside }): DeviceReference;
+export function deviceOf(item: { device?: DeviceIdentity; deviceInside?: StoredDeviceInside }): DeviceReference | undefined;
+export function deviceOf({ device, deviceInside }: { device?: DeviceIdentity; deviceInside?: StoredDeviceInside }): DeviceReference | undefined {
+    if (device === undefined || deviceInside === undefined || !sameIdentity(device, deviceInside.device)) {
+        return device;
+    }
+    return { ...device, inside: { environment: deviceInside.environment, instance: deviceInside.instance } };
 }
 
 export const DeviceTargetPayloadSchema = z.object({
@@ -441,6 +479,8 @@ export type DevicePermission = z.infer<typeof DevicePermissionSchema>;
 export type DevicePlatform = z.infer<typeof DevicePlatformSchema>;
 export type DevicePower = z.infer<typeof DevicePowerSchema>;
 export type DeviceReference = z.infer<typeof DeviceReferenceSchema>;
+export type DeviceIdentity = z.infer<typeof DeviceIdentitySchema>;
+export type StoredDeviceInside = z.infer<typeof StoredDeviceInsideSchema>;
 export type DeviceSettings = z.infer<typeof DeviceSettingsSchema>;
 export type DeviceState = z.infer<typeof DeviceStateSchema>;
 export type DeviceTextSize = z.infer<typeof DeviceTextSizeSchema>;

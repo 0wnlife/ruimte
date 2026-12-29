@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, mock, spyOn, test } from 'bun:test';
-import { deviceReferenceOf, type ProjectView } from '@ruimte/contracts';
+import { deviceReferenceOf, storedDeviceOf, type ProjectView } from '@ruimte/contracts';
 import { act } from 'react';
 import { useEndpoints } from '@/state/endpoints';
 import { useToasts } from '@/state/toasts';
@@ -115,5 +115,38 @@ describe('a device view', () => {
         expect(sent.at(0)?.payload).toMatchObject({ input: { kind, phase: 'down' } });
         expect(sent.at(-2)?.payload).toMatchObject({ input: { kind, phase: 'up' } });
         expect(sent.at(-1)?.type).toBe('device.detach');
+    });
+});
+
+describe('a view of a device inside an environment', () => {
+    const inside = { environment: 'dev', instance: 'box', title: 'Dev box' };
+    const INSIDE_ID = 'inside-0123456789ab:phone';
+
+    beforeEach(async () => {
+        const view: ProjectView = {
+            kind: 'device',
+            id: 'phone',
+            name: FAKE_SIMULATOR.name,
+            ...storedDeviceOf(deviceReferenceOf({ ...FAKE_SIMULATOR, inside }))
+        };
+        await page.unmount();
+        workspace.close();
+        machine.sent.length = 0;
+        workspace = await openFakeWorkspace(machine, { views: [view] }, { activeViewId: view.id, views: {} });
+        page = mount();
+        await page.renderApp();
+    });
+
+    test('never opens the one of the machine with the same name, and opens its own once that is there', async () => {
+        await until(() => machine.requests('device.list').length > 0);
+        await act(async () => machine.emit('device.changed', {}));
+        expect(machine.requests('device.open')).toEqual([]);
+
+        machine.answer('device.list', () => ({
+            devices: [FAKE_SIMULATOR, { ...FAKE_SIMULATOR, deviceId: INSIDE_ID, backendId: 'simctl-inside-0123456789ab', inside }]
+        }));
+        await act(async () => machine.emit('device.changed', {}));
+        await until(() => machine.requests('device.open').length > 0);
+        expect(machine.requests('device.open')[0]).toMatchObject({ deviceId: INSIDE_ID });
     });
 });

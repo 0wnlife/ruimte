@@ -75,6 +75,8 @@ class RecordingSource implements DeviceSource {
     readonly inputs: DeviceInput[] = [];
     readonly chords: number[][] = [];
     readonly pasted: string[] = [];
+    /* Set by a test for a source that holds a gesture back until the finger comes up. */
+    cancel?: () => void;
 
     start(_publish: (frame: LiveStreamFrame) => void): Promise<void> {
         this.starts += 1;

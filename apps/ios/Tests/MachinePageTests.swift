@@ -822,6 +822,22 @@ final class MachinePageTests: XCTestCase {
         XCTAssertNil(DeviceViews.existing(in: ProjectWire.stored(views), device: other))
     }
 
+    func testADeviceInsideAnEnvironmentNeverStandsInForOneOfTheMachine() {
+        let own = self.device("emulator-5554", name: "Pixel 9")
+        let inside = own.setting("deviceId", .string("inside")).setting(
+            "inside",
+            .object([
+                "environment": .string("docker"), "instance": .string("box"), "title": .string("Docker"),
+            ]))
+        let view = DeviceViews.view(for: inside.deviceInfo, id: "device-1")
+        XCTAssertNil(view["device"]?["inside"], "An older version drops a key it does not know inside `device`")
+        let views = ProjectWire.stored([view])
+        XCTAssertEqual(DeviceViews.existing(in: views, device: inside.deviceInfo), "device-1")
+        XCTAssertNil(DeviceViews.existing(in: views, device: own.deviceInfo))
+        let renamed = view.setting("device", view["device"]?.setting("name", .string("Pixel 8")))
+        XCTAssertNil(ProjectWire.stored([renamed]).first?.deviceReference?.inside)
+    }
+
     func testTheUsageReportStacksEveryDayAndSharesTheBreakdown() throws {
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = try XCTUnwrap(TimeZone(identifier: "Europe/Amsterdam"))

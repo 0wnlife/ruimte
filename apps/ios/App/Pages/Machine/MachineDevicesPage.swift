@@ -4,21 +4,25 @@ import SwiftUI
 
 enum DeviceViews {
     static func existing(in views: [StoredView], device: DeviceInfo) -> String? {
-        views.first { view in
-            guard case .device(let shown) = view else { return false }
-            return DeviceView.matches(device, shown.device)
-        }?.id
+        views.first { $0.deviceReference == DeviceReference(device) }?.id
     }
 
     /// A project file names the device the way a person does, since its id is the machine's own.
     static func view(for device: DeviceInfo, id: String = "device-\(UUID().uuidString)") -> JSONValue {
-        .object([
-            "id": .string(id), "kind": .string("device"), "name": .string(device.name),
-            "device": .object([
-                "platform": .string(device.platform.rawValue), "kind": .string(device.kind.rawValue),
-                "name": .string(device.name), "runtime": .string(device.runtime),
-            ]),
+        let named: JSONValue = .object([
+            "platform": .string(device.platform.rawValue), "kind": .string(device.kind.rawValue),
+            "name": .string(device.name), "runtime": .string(device.runtime),
         ])
+        return .object([
+            "id": .string(id), "kind": .string("device"), "name": .string(device.name), "device": named,
+        ])
+        .setting(
+            "deviceInside",
+            device.inside.map {
+                .object([
+                    "environment": .string($0.environment), "instance": .string($0.instance), "device": named,
+                ])
+            })
     }
 }
 

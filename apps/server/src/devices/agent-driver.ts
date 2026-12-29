@@ -117,6 +117,7 @@ type Manager = Pick<
     | 'hold'
     | 'release'
     | 'input'
+    | 'abandonPointer'
     | 'keys'
     | 'paste'
     | 'canType'
@@ -157,6 +158,11 @@ interface Reading {
     device: DeviceInfo;
     known: { screen: { width: number; height: number }; elements: DeviceElement[] } | null;
     cancel: () => void;
+}
+
+/* Who an agent is among the viewers of a device's session. */
+function holderOf(caller: string): string {
+    return `agent:${caller}`;
 }
 
 /*
@@ -237,7 +243,7 @@ export class DeviceDriver {
         return [...chatFolders(this.home, caller), ...this.tempFolders];
     }
 
-    /* With `place`, the key of the instance the caller's project lives in, a device there counts first. */
+    /* `place` is the key of the instance the caller's project lives in, null on the machine. */
     find(reference: DeviceReference, place: string | null = null): Promise<DeviceInfo | null> {
         return this.manager.find(reference, place);
     }
@@ -351,8 +357,7 @@ export class DeviceDriver {
                 await this.sleep(ms / steps);
                 const refusal = this.gate.recheck(device);
                 if (refusal !== null) {
-                    // The finger comes up where it got to, or it would stay on the glass under the person's hand.
-                    await send({ kind: 'pointer', phase: 'up', ...at });
+                    await this.manager.abandonPointer(device.backendId, device.deviceId, holderOf(caller), at);
                     throw new CodedError(refusal.code, refusal.message);
                 }
                 const share = step / steps;
@@ -372,7 +377,7 @@ export class DeviceDriver {
             throw new CodedError('device-input-unavailable', `Ruimte cannot type on ${device.name}`);
         }
         this.pass(caller, device, { kind: 'type' });
-        const holder = `agent:${caller}`;
+        const holder = holderOf(caller);
         let held = false;
         try {
             await this.manager.type(device.backendId, device.platform, device.deviceId, text, async () => {
@@ -438,7 +443,7 @@ export class DeviceDriver {
             ]);
         }
         this.pass(caller, device, { kind: 'clipboard' });
-        const holder = `agent:${caller}`;
+        const holder = holderOf(caller);
         await this.hold(device, holder);
         try {
             return await this.manager.clipboard(device.backendId, device.platform, device.deviceId, holder, text ?? undefined);
@@ -519,7 +524,7 @@ export class DeviceDriver {
             throw new CodedError('device-input-unavailable', `${device.name} takes no input from Ruimte on this machine`);
         }
         this.pass(caller, device, step);
-        const holder = `agent:${caller}`;
+        const holder = holderOf(caller);
         await this.hold(device, holder);
         try {
             await gesture((input) => this.manager.input(device.backendId, device.deviceId, holder, input));

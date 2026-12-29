@@ -52,7 +52,8 @@ export const PeerNodeSchema = z.object({
     providerFixed: ProjectNodeSchema.shape.providerFixed,
     runtimeMode: ProjectNodeSchema.shape.runtimeMode,
     accent: ProjectNodeSchema.shape.accent,
-    device: ProjectNodeSchema.shape.device
+    device: ProjectNodeSchema.shape.device,
+    deviceInside: ProjectNodeSchema.shape.deviceInside
 });
 export type PeerNode = z.infer<typeof PeerNodeSchema>;
 

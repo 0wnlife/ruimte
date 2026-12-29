@@ -11,7 +11,8 @@ import { AndroidBackend } from '../devices/android.ts';
 import { DeviceControl } from '../devices/control.ts';
 import { DeviceWatch } from '../devices/device-watch.ts';
 import { createDeviceHelperLauncher } from '../devices/helper-source.ts';
-import { InsideDevices, type InsideDevicePlace } from '../devices/inside-devices.ts';
+import { InsideDevices } from '../devices/inside-devices.ts';
+import type { InsideDevicePlace } from '../devices/inside-place.ts';
 import { createPhysicalBatteryReader, IosPhysicalBackend } from '../devices/ios-physical.ts';
 import { IosSimulatorBackend } from '../devices/ios-simulator.ts';
 import { DeviceManager } from '../devices/manager.ts';
@@ -22,7 +23,7 @@ import { realCameraHost, SimulatorCamera, simctlWithEnv } from '../devices/simul
 import { createTreeLauncher, SimulatorTreeReader } from '../devices/simulator-tree.ts';
 import type { MachineHome } from '../disk/machine-home.ts';
 import type { Environments } from '../environments/environments.ts';
-import { locationKey } from '../environments/location.ts';
+import { insideWorktreeRootsOf, locationKey, type InsideLocation } from '../environments/location.ts';
 import type { NodeLifecycle } from '../node-lifecycle.ts';
 import type { ProjectStore } from '../projects/project-store.ts';
 import { LiveStreamHub } from '../streams/live-stream.ts';
@@ -87,49 +88,58 @@ export interface DevicesBundle {
     deviceControl: DeviceControl;
     deviceWatch: DeviceWatch;
     deviceDriver: DeviceDriver;
-    /* The devices inside the instances of environments projects live in. */
-    insideDevices: InsideDevices;
+}
+
+type LocatedProjects = Pick<ProjectStore, 'locatedProjects' | 'openProjectIds'>;
+
+/* The folders of the projects that are open here and live in this instance, as the registry has them now. */
+function openFoldersIn(projects: LocatedProjects, key: string): string[] {
+    const open = new Set(projects.openProjectIds());
+    return projects.locatedProjects().flatMap(({ projectId, location, folder }) => (open.has(projectId) && locationKey(location) === key ? [folder] : []));
+}
+
+function insidePlaceOf(
+    environments: Environments,
+    projects: LocatedProjects,
+    location: InsideLocation & { title: string },
+    loginPath: string
+): InsideDevicePlace {
+    const key = locationKey(location);
+    const fs = environments.fsAt(location);
+    const folders = (): string[] => openFoldersIn(projects, key);
+    return {
+        key,
+        environment: location.environment,
+        instance: location.instance,
+        title: location.title,
+        loginPath,
+        fs,
+        folders,
+        roots: async () => {
+            const open = folders();
+            const worktrees = await Promise.all(open.map((folder) => insideWorktreeRootsOf(fs, folder, environments.worktreeRootOf)));
+            return [...new Set([...open, ...worktrees.flat()])];
+        }
+    };
 }
 
 /*
- * The instances that are ready now and hold a project open here, each once, with the folders of its open projects:
- * where their devices are looked for. Nothing here makes an instance ready, let alone starts one.
+ * The instances that are ready now and hold a project open here, each once: where their devices are looked for.
+ * Nothing here makes an instance ready, let alone starts one.
  */
-export function readyInsidePlaces(environments: Environments, projects: Pick<ProjectStore, 'locatedProjects' | 'openProjectIds'>): InsideDevicePlace[] {
+export function readyInsidePlaces(environments: Environments, projects: LocatedProjects): InsideDevicePlace[] {
     const open = new Set(projects.openProjectIds());
     const places = new Map<string, InsideDevicePlace>();
-
     for (const { projectId, location, folder } of projects.locatedProjects()) {
-        if (!open.has(projectId) || !environments.readyAt(location)) {
-            continue;
-        }
-
-        const lookup = environments.placeNow({ projectId, cwd: folder });
-
-        if (lookup.kind !== 'inside') {
-            continue;
-        }
-
         const key = locationKey(location);
-        const known = places.get(key);
-
-        if (known !== undefined) {
-            places.set(key, { ...known, roots: [...known.roots, ...lookup.roots] });
+        if (places.has(key) || !open.has(projectId) || !environments.readyAt(location)) {
             continue;
         }
-
-        places.set(key, {
-            key,
-            environment: location.environment,
-            instance: location.instance,
-            title: location.title,
-            loginPath: lookup.placement.path,
-            cwd: lookup.cwd,
-            roots: lookup.roots,
-            fs: environments.fsAt(location)
-        });
+        const lookup = environments.placeNow({ projectId, cwd: folder });
+        if (lookup.kind === 'inside') {
+            places.set(key, insidePlaceOf(environments, projects, location, lookup.placement.path));
+        }
     }
-
     return [...places.values()];
 }
 
@@ -139,7 +149,7 @@ export function wireDevices(
     lifecycle: NodeLifecycle,
     machineHome: MachineHome,
     seams: Pick<DaemonSeams, 'visualLauncher'>,
-    places: { environments: Environments; projects: Pick<ProjectStore, 'locatedProjects' | 'openProjectIds'> }
+    places: { environments: Environments; projects: LocatedProjects }
 ): DevicesBundle {
     const { config, compiled, sourceDir } = runtime;
     const liveStreams = new LiveStreamHub();
@@ -156,8 +166,11 @@ export function wireDevices(
     const android = new AndroidBackend({
         createSource: scrcpyServer.available ? (adb, serial) => new ScrcpySource(adbScrcpyHost(adb, serial), () => scrcpyServer.path()) : null
     });
+    const insideDevices = new InsideDevices({
+        places: () => readyInsidePlaces(places.environments, places.projects),
+        scrcpyServer: scrcpyServer.available ? async () => await Bun.file(await scrcpyServer.path()).bytes() : null
+    });
     // Looked for again once an instance got ready anew, so a guest that came back is asked with its new self.
-    const insideDevices = new InsideDevices({ places: () => readyInsidePlaces(places.environments, places.projects) });
     places.environments.onReadyChange((key) => insideDevices.forget(key));
     const devices = new DeviceManager(
         process.platform === 'darwin'
@@ -179,7 +192,7 @@ export function wireDevices(
               : [],
         liveStreams,
         (path) => machineHome.refuse(path),
-        () => insideDevices.backends()
+        insideDevices
     );
     const deviceControl = new DeviceControl();
     const deviceWatch = new DeviceWatch(devices);
@@ -195,8 +208,7 @@ export function wireDevices(
         devices,
         deviceControl,
         deviceWatch,
-        deviceDriver,
-        insideDevices
+        deviceDriver
     };
 }
 

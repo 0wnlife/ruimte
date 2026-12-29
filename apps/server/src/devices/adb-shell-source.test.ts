@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { AdbShellSource } from './adb-shell-source.ts';
+import { DISPLAY_SIZE_SCRIPT } from './android-tree.ts';
 import type { ControlBurst, InsideControl } from './inside-control.ts';
 import { encodeGetClipboard, encodeRotate, type ScrcpyDeviceMessage } from './scrcpy-protocol.ts';
 
@@ -12,13 +13,18 @@ interface Fixture {
     scripts: string[];
     bursts: ControlBurst[];
     advance(ms: number): void;
+    /* Turns the screen to this size, as the window manager says it from then on. */
+    turn(width: number, height: number): void;
 }
 
 /* A device inside: `answer` is what its shell says to a script, `control` what a burst of the screen server answers, or no server at all. */
-function fixture(options: { answer?: (script: string) => string; control?: ((burst: ControlBurst) => ScrcpyDeviceMessage[]) | null } = {}): Fixture {
+function fixture(
+    options: { answer?: (script: string) => string; control?: ((burst: ControlBurst) => ScrcpyDeviceMessage[]) | null; shellMs?: number } = {}
+): Fixture {
     const scripts: string[] = [];
     const bursts: ControlBurst[] = [];
     let now = 1000;
+    let size = '1081x2401';
     const answer = options.answer ?? (() => '');
     const respond = options.control === undefined ? () => [] : options.control;
     const control: InsideControl | null =
@@ -31,7 +37,9 @@ function fixture(options: { answer?: (script: string) => string; control?: ((bur
     const source = new AdbShellSource(
         async (script) => {
             scripts.push(script);
-            return script === 'wm size' ? 'Physical size: 1081x2401\n' : answer(script);
+            // A shell inside takes a round trip, which is no part of a gesture.
+            now += options.shellMs ?? 0;
+            return script === DISPLAY_SIZE_SCRIPT ? `  Display: mDisplayId=0 (organized)\n    init=1081x2401 420dpi cur=${size} app=${size}\n` : answer(script);
         },
         { control, now: () => now }
     );
@@ -41,6 +49,9 @@ function fixture(options: { answer?: (script: string) => string; control?: ((bur
         bursts,
         advance: (ms) => {
             now += ms;
+        },
+        turn: (width, height) => {
+            size = `${width}x${height}`;
         }
     };
 }
@@ -74,7 +85,49 @@ describe('the input of a device inside', () => {
         await source.input({ kind: 'pointer', phase: 'move', x: 0.5, y: 0.5 });
         await source.input({ kind: 'pointer', phase: 'up', x: 0.5, y: 0.2 });
 
-        expect(scripts).toEqual(['wm size', 'input tap 540 1200', 'input swipe 540 1200 540 1200 800', 'input swipe 540 1920 540 480 300']);
+        expect(scripts.filter((script) => script !== DISPLAY_SIZE_SCRIPT)).toEqual([
+            'input tap 540 1200',
+            'input swipe 540 1200 540 1200 800',
+            'input swipe 540 1920 540 480 300'
+        ]);
+    });
+
+    test('a tap stays a tap however long the shell takes to say the size of the screen', async () => {
+        const { source, scripts, advance } = fixture({ shellMs: 900 });
+
+        await source.input({ kind: 'pointer', phase: 'down', x: 0.5, y: 0.5 });
+        advance(60);
+        await source.input({ kind: 'pointer', phase: 'up', x: 0.5, y: 0.5 });
+
+        expect(scripts.at(-1)).toBe('input tap 540 1200');
+    });
+
+    test('counts in the screen as it is turned at each gesture', async () => {
+        const { source, scripts, turn } = fixture();
+        const tap = async (): Promise<string | undefined> => {
+            await source.input({ kind: 'pointer', phase: 'down', x: 0.75, y: 0.5 });
+            await source.input({ kind: 'pointer', phase: 'up', x: 0.75, y: 0.5 });
+            return scripts.at(-1);
+        };
+
+        expect(await tap()).toBe('input tap 810 1200');
+        turn(2401, 1081);
+        expect(await tap()).toBe('input tap 1800 540');
+        await source.input({ kind: 'scroll', x: 0.75, y: 0.5, deltaX: 0, deltaY: 240 });
+        expect(scripts.at(-1)).toStartWith('input mouse scroll 1800 540 ');
+    });
+
+    test('a gesture dropped before the finger comes up never reaches the device', async () => {
+        const { source, scripts, bursts } = fixture();
+
+        await source.input({ kind: 'pointer', phase: 'down', x: 0.5, y: 0.8 });
+        await source.input({ kind: 'pointer', phase: 'move', x: 0.5, y: 0.5 });
+        source.cancel();
+        await source.input({ kind: 'multiPointer', phase: 'down', first: { x: 0.4, y: 0.5 }, second: { x: 0.6, y: 0.5 } });
+        source.cancel();
+
+        expect(scripts).toEqual([]);
+        expect(bursts).toEqual([]);
     });
 
     test('every button the machine presses, the swipe home as home', async () => {
@@ -190,7 +243,7 @@ describe('the input of a device inside', () => {
         missing = true;
         await source.input({ kind: 'scroll', x: 0.5, y: 0.5, deltaX: 0, deltaY: 240 });
 
-        expect(scripts.slice(0, 2)).toEqual(['wm size', 'input mouse scroll 540 1200 --axis VSCROLL,-2.00 --axis HSCROLL,0.00']);
+        expect(scripts.slice(0, 2)).toEqual([DISPLAY_SIZE_SCRIPT, 'input mouse scroll 540 1200 --axis VSCROLL,-2.00 --axis HSCROLL,0.00']);
         expect(bursts).toHaveLength(1);
         expect(bursts[0]!.video).toBe(true);
         expect(bursts[0]!.steps[0]!.message[0]).toBe(3);

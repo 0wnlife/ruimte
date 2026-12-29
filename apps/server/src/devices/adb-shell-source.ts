@@ -1,6 +1,6 @@
 import type { DeviceInput } from '@ruimte/contracts';
 import { shellQuote } from '../shell-quote.ts';
-import { parseWmSize } from './android-tree.ts';
+import { DISPLAY_SIZE_SCRIPT, parseDisplaySize } from './android-tree.ts';
 import { DeviceError } from './device-error.ts';
 import { BURST_SCREEN, type ControlStep, type InsideControl } from './inside-control.ts';
 import type { DeviceSource } from './manager.ts';
@@ -62,7 +62,6 @@ export class AdbShellSource implements DeviceSource {
     private readonly shell: (script: string) => Promise<string>;
     private readonly control: InsideControl | null;
     private readonly now: () => number;
-    private screen: { width: number; height: number } | null = null;
     private press: Press | null = null;
     private fingers: TwoFingers | null = null;
     /* The modifier keys a person holds, pressed with the next key as one chord. */
@@ -80,9 +79,14 @@ export class AdbShellSource implements DeviceSource {
     }
 
     async stop(): Promise<void> {
+        this.cancel();
+        this.modifiers.clear();
+    }
+
+    /* A gesture reaches the device once the finger comes up, so one that is dropped before that never happened there. */
+    cancel(): void {
         this.press = null;
         this.fingers = null;
-        this.modifiers.clear();
     }
 
     async input(input: DeviceInput): Promise<void> {
@@ -218,12 +222,14 @@ export class AdbShellSource implements DeviceSource {
         if (phase === 'move') {
             return;
         }
-        const press = this.press ?? { x, y, at: this.now() };
+        // Taken before the shell is asked for anything, or a slow answer would turn a tap into a long press.
+        const at = this.now();
+        const press = this.press ?? { x, y, at };
         this.press = null;
         const screen = await this.size();
         const from = { x: Math.round(press.x * (screen.width - 1)), y: Math.round(press.y * (screen.height - 1)) };
         const to = { x: Math.round(x * (screen.width - 1)), y: Math.round(y * (screen.height - 1)) };
-        const ms = Math.max(1, Math.round(this.now() - press.at));
+        const ms = Math.max(1, Math.round(at - press.at));
         if (Math.hypot(x - press.x, y - press.y) < TAP_SLOP) {
             // A swipe that stays where it went down holds the finger there for as long as it was held.
             await this.shell(ms >= LONG_PRESS_MS ? `input swipe ${from.x} ${from.y} ${from.x} ${from.y} ${ms}` : `input tap ${from.x} ${from.y}`);
@@ -268,14 +274,12 @@ export class AdbShellSource implements DeviceSource {
         }
     }
 
+    /* Asked for every gesture, since the screen turns and folds between them. */
     private async size(): Promise<{ width: number; height: number }> {
-        if (this.screen === null) {
-            const size = parseWmSize(await this.shell('wm size'));
-            if (size === null) {
-                throw new DeviceError('invalid-adb-output', 'adb did not say how large the screen is');
-            }
-            this.screen = size;
+        const size = parseDisplaySize(await this.shell(DISPLAY_SIZE_SCRIPT));
+        if (size === null) {
+            throw new DeviceError('invalid-adb-output', 'adb did not say how large the screen is');
         }
-        return this.screen;
+        return size;
     }
 }

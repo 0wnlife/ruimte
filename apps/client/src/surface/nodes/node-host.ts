@@ -2,6 +2,7 @@ import { providersOf } from '@adecore/agents-react/state';
 import {
     chatHostOf,
     designNodeChats,
+    deviceOf,
     isSessionView,
     mapDesignChats,
     sessionKindOfView,
@@ -64,7 +65,7 @@ function hostOfNode(node: ProjectNode): NodeHost {
         runtimeMode: node.runtimeMode,
         url: node.url,
         browserOwner: node.browserOwner,
-        device: node.device,
+        device: deviceOf(node),
         onCanvas: true
     };
 }
@@ -85,7 +86,7 @@ function hostOfView(view: ProjectView): NodeHost | null {
         };
     }
     if (view.kind === 'device') {
-        return { id: view.id, kind: 'device', title: view.name, titleSource: view.titleSource, device: view.device, onCanvas: false };
+        return { id: view.id, kind: 'device', title: view.name, titleSource: view.titleSource, device: deviceOf(view), onCanvas: false };
     }
     return { id: view.id, kind: sessionKindOfView(view), title: view.name, titleSource: view.titleSource, ...view.node, onCanvas: false };
 }

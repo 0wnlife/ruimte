@@ -1,5 +1,5 @@
 import { ButtonGroup, Icon, IconButton, ListRow, PanelEmpty, Menu, ContextMenu, ScrollArea } from '@adecore/ui';
-import { deviceMatches, deviceReferenceOf, type DeviceInfo, type DeviceReference } from '@ruimte/contracts';
+import { deviceMatches, deviceOf, deviceReferenceOf, type DeviceInfo, type DeviceReference } from '@ruimte/contracts';
 import clsx from 'clsx';
 import i18next from 'i18next';
 import {
@@ -84,7 +84,7 @@ function groupDevices(devices: DeviceInfo[]): DeviceGroup[] {
 
 function openDeviceView(device: DeviceInfo): void {
     const document = useDocument.getState();
-    const existing = document.views.find((view) => view.kind === 'device' && deviceMatches(device, view.device));
+    const existing = document.views.find((view) => view.kind === 'device' && deviceMatches(device, deviceOf(view)));
     if (existing) {
         document.setActiveView(existing.id);
         return;

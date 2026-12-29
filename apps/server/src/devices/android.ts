@@ -33,6 +33,8 @@ type AndroidBytesRunner = (command: string, arguments_: string[]) => Promise<{ e
 export interface EmulatorProcess {
     readonly exited: Promise<number>;
     output(): string;
+    /* Nobody waits for its end any longer, so a launcher that keeps looking at it may stop. */
+    release(): void;
 }
 
 type EmulatorLauncher = (emulator: string, arguments_: string[], avd: string) => EmulatorProcess;
@@ -70,8 +72,10 @@ interface Probe {
     talkBack: boolean;
 }
 
+/* An emulator this backend started that adb has not listed yet; from then on adb tells whether it is there. */
 interface Booting {
     serial: string;
+    process: EmulatorProcess;
 }
 
 /* Lock is Android's power key already, so power is not announced beside it. */
@@ -265,7 +269,9 @@ function defaultLaunch(emulator: string, arguments_: string[], avd: string): Emu
             } catch {
                 return '';
             }
-        }
+        },
+        // Its exit is told by the system, so nothing here looks at it.
+        release: () => undefined
     };
 }
 
@@ -341,8 +347,10 @@ export class AndroidBackend implements DeviceBackend {
                 running.set(name, entry);
             }
         }
-        for (const [name, booting] of this.booting) {
-            if (!running.has(name)) {
+        for (const [name, booting] of [...this.booting]) {
+            if (running.has(name)) {
+                this.started(name);
+            } else {
                 running.set(name, { serial: booting.serial, state: 'starting', model: null });
             }
         }
@@ -400,7 +408,7 @@ export class AndroidBackend implements DeviceBackend {
         const port = this.freeEmulatorPort();
         const serial = `emulator-${port}`;
         const process = this.launch(sdk.emulator, ['-avd', deviceId, '-port', String(port), '-no-window', '-no-boot-anim', ...extra], deviceId);
-        const booting: Booting = { serial };
+        const booting: Booting = { serial, process };
         this.booting.set(deviceId, booting);
         this.avdNames.set(serial, deviceId);
         let exitCode: number | null = null;
@@ -436,7 +444,7 @@ export class AndroidBackend implements DeviceBackend {
         const sdk = this.sdk();
         this.recordings.drop(deviceId);
         await this.adbOn(serial, ['emu', 'kill']);
-        this.booting.delete(deviceId);
+        this.started(deviceId);
         for (let attempt = 0; attempt < 20; attempt += 1) {
             if (!(await this.isConnected(sdk, serial))) {
                 break;
@@ -444,6 +452,11 @@ export class AndroidBackend implements DeviceBackend {
             await this.sleep(500);
         }
         return this.find(deviceId);
+    }
+
+    private started(deviceId: string): void {
+        this.booting.get(deviceId)?.process.release();
+        this.booting.delete(deviceId);
     }
 
     /* An emulator stops if it runs and starts again from a wiped data partition; a phone is never erased. */
@@ -547,6 +560,9 @@ export class AndroidBackend implements DeviceBackend {
 
     closeAll(): void {
         this.recordings.dropAll();
+        for (const deviceId of [...this.booting.keys()]) {
+            this.started(deviceId);
+        }
     }
 
     async action(deviceId: string, action: DeviceAction, session: DeviceSource | null = null): Promise<DeviceSettings> {

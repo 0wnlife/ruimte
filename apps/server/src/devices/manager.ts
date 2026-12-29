@@ -19,9 +19,10 @@ import {
     type LiveStreamFrame
 } from '@ruimte/contracts';
 import { LiveSinks, type LiveEvent, type LiveSink } from '../client-sinks.ts';
+import { locationKey } from '../environments/location.ts';
 import { FrameFanout, streamKeyOf } from '../streams/frame-fanout.ts';
 import { LiveStreamHub, type LiveFrameSource } from '../streams/live-stream.ts';
-import { DeviceError, isDeviceErrorCode } from './device-error.ts';
+import { DeviceError, deviceErrorOf } from './device-error.ts';
 import { actionPaths } from './device-paths.ts';
 import type { DeviceTree } from './device-tree.ts';
 
@@ -32,6 +33,8 @@ export interface DeviceSource extends LiveFrameSource {
     input(input: DeviceInput): void | Promise<void>;
     /* A chord of USB HID keyboard usages, pressed in order and let go in reverse; absent on a source without a keyboard. */
     keys?(usages: readonly number[]): void | Promise<void>;
+    /* Drops a gesture whose input is held back until the finger comes up; absent on a source that sends each phase as it comes. */
+    cancel?(): void;
     /* Puts the text on the device's clipboard and pastes it where the focus is; absent on a source that cannot. */
     paste?(text: string): Promise<void>;
     /* The clipboard through the session, for a device whose clipboard only its screen server reaches. */
@@ -75,8 +78,6 @@ export interface DeviceBackend {
     readonly platform: DevicePlatform;
     /* The kinds of device this backend finds; absent finds both, so a lookup cannot skip it. */
     readonly kinds?: readonly DeviceKind[];
-    /* The key of the instance of an environment the backend reaches its devices in (`<environment>/<instance>`); absent on the machine. */
-    readonly place?: string;
     list(): Promise<DeviceInfo[]>;
     boot?(deviceId: string): Promise<DeviceInfo>;
     /* Waits until a started device has finished starting and can be operated; absent on a backend that cannot tell. */
@@ -110,6 +111,38 @@ export interface DeviceBackend {
     refusePath?(path: string): Promise<void>;
 }
 
+/* The devices of every instance of an environment that is ready, as one survey found them. */
+export interface InsideSurvey {
+    devices: DeviceInfo[];
+    unavailable: DeviceUnavailable[];
+    /* Whether any instance has devices to ask for and answered. */
+    answered: boolean;
+}
+
+/* The backends that come and go with the instances of environments (`inside-devices.ts`), each instance by its `locationKey`. */
+export interface InsideBackends {
+    survey(): Promise<InsideSurvey>;
+    /* The backends of one instance; rejects with the reason while it cannot be reached. */
+    at(place: string): Promise<readonly DeviceBackend[]>;
+    /* A backend found before, without looking again. */
+    known(backendId: string): DeviceBackend | undefined;
+    /* The same, looking in its instance when that was not done yet, such as after a restart. */
+    resolve(backendId: string): Promise<DeviceBackend | undefined>;
+    /* Told the backends that ended, since what they reach is gone. */
+    onGone(listener: (backendIds: ReadonlySet<string>) => void): void;
+    closeAll(): void;
+}
+
+/* A manager of the machine's own devices alone. */
+export const NOTHING_INSIDE: InsideBackends = {
+    survey: async () => ({ devices: [], unavailable: [], answered: false }),
+    at: async () => [],
+    known: () => undefined,
+    resolve: async () => undefined,
+    onGone: () => undefined,
+    closeAll: () => undefined
+};
+
 interface DeviceSession {
     clients: Set<string>;
     /* The daemon's own holders, each a viewer of the stream, since input only reaches a running source. */
@@ -120,15 +153,16 @@ interface DeviceSession {
     unregister: () => void;
 }
 
+/* As many as `DeviceListResultSchema` takes. */
+const UNAVAILABLE_MAX = 16;
+
 /* What a client that names no formats draws, since it predates H.264. */
 const FORMATS_BEFORE_H264: readonly DeviceVideoFormat[] = ['jpeg', 'hevc'];
 
 export class DeviceManager {
     readonly streams: LiveStreamHub;
     private readonly backends: Map<string, DeviceBackend>;
-    /* The backends of the instances of environments, as `discover` last answered. */
-    private dynamic = new Map<string, DeviceBackend>();
-    private readonly discover: () => Promise<readonly DeviceBackend[]>;
+    private readonly inside: InsideBackends;
     private readonly sessions = new Map<string, DeviceSession>();
     private readonly sinks = new LiveSinks();
     private readonly frames: FrameFanout;
@@ -136,17 +170,17 @@ export class DeviceManager {
     private readonly refusePath: (path: string) => Promise<void>;
 
     /*
-     * `refusePath` rejects a path on the machine a device may not be handed, such as the machine's own state. `discover`
-     * answers the backends that come and go with the instances of environments (`inside-devices.ts`), asked at every survey.
+     * `refusePath` rejects a path on the machine a device may not be handed, such as the machine's own state.
      */
     constructor(
         backends: DeviceBackend[],
         streams = new LiveStreamHub(),
         refusePath: (path: string) => Promise<void> = async () => undefined,
-        discover: () => Promise<readonly DeviceBackend[]> = async () => []
+        inside: InsideBackends = NOTHING_INSIDE
     ) {
         this.backends = new Map(backends.map((backend) => [backend.id, backend]));
-        this.discover = discover;
+        this.inside = inside;
+        inside.onGone((backendIds) => this.destroyOf(backendIds));
         this.streams = streams;
         this.frames = new FrameFanout(streams, this.sinks);
         this.refusePath = refusePath;
@@ -161,11 +195,12 @@ export class DeviceManager {
     }
 
     async survey(): Promise<{ devices: DeviceInfo[]; unavailable: DeviceUnavailable[] }> {
-        const backends = await this.all();
-        const results = await Promise.allSettled(backends.map((backend) => backend.list()));
-        const devices = results.flatMap((result) => (result.status === 'fulfilled' ? result.value : []));
+        const backends = [...this.backends.values()];
+        const [inside, results] = await Promise.all([this.inside.survey(), Promise.allSettled(backends.map((backend) => backend.list()))]);
+        const devices = [...inside.devices, ...results.flatMap((result) => (result.status === 'fulfilled' ? result.value : []))];
         const failure = results.find((result) => result.status === 'rejected');
-        if (failure?.status === 'rejected' && results.every((result) => result.status === 'rejected')) {
+        const nothingInside = !inside.answered && inside.unavailable.length === 0;
+        if (failure?.status === 'rejected' && nothingInside && results.every((result) => result.status === 'rejected')) {
             throw failure.reason;
         }
         const unavailable = results.flatMap((result, index): DeviceUnavailable[] => {
@@ -173,7 +208,7 @@ export class DeviceManager {
                 return [];
             }
 
-            const error = this.sourceError(result.reason);
+            const error = deviceErrorOf(result.reason);
             // A tool can write pages to stderr. Its diagnostics must fit beside the devices that answered.
             const message = error.message.slice(0, DeviceUnavailableSchema.shape.message.maxLength ?? undefined);
 
@@ -182,7 +217,7 @@ export class DeviceManager {
 
         return {
             devices: devices.sort((left, right) => left.name.localeCompare(right.name) || left.runtime.localeCompare(right.runtime)),
-            unavailable
+            unavailable: [...unavailable, ...inside.unavailable].slice(0, UNAVAILABLE_MAX)
         };
     }
 
@@ -295,7 +330,7 @@ export class DeviceManager {
         try {
             await holding;
         } catch (error) {
-            throw this.sourceError(error);
+            throw deviceErrorOf(error);
         }
         return session.info;
     }
@@ -316,14 +351,18 @@ export class DeviceManager {
     }
 
     /*
-     * The device a reference points at on this machine, asking only the backends that could have it; null when none has
-     * it. With `place`, the key of an instance, a device inside it counts first, and none of another instance counts.
+     * The device a reference points at, asking only the backends that could have it; null when none has it. `place` is
+     * the key of the instance the caller works in, null for the machine: a device inside another instance is not found.
+     * A device of the machine never stands in for one inside, not even while its instance cannot be asked.
      */
     async find(reference: DeviceReference, place: string | null = null): Promise<DeviceInfo | null> {
-        const backends = (await this.all())
-            .filter((backend) => backend.platform === reference.platform && (backend.kinds === undefined || backend.kinds.includes(reference.kind)))
-            .filter((backend) => backend.place === undefined || backend.place === place)
-            .sort((left, right) => Number(right.place !== undefined) - Number(left.place !== undefined));
+        const home = reference.inside === undefined ? null : locationKey(reference.inside);
+        if (home !== null && home !== place) {
+            return null;
+        }
+        const backends = (home === null ? [...this.backends.values()] : await this.inside.at(home)).filter(
+            (backend) => backend.platform === reference.platform && (backend.kinds === undefined || backend.kinds.includes(reference.kind))
+        );
         const results = await Promise.allSettled(backends.map((backend) => backend.list()));
         const devices = results.flatMap((result) => (result.status === 'fulfilled' ? result.value : []));
         const found = devices.find((device) => deviceMatches(device, reference));
@@ -332,7 +371,7 @@ export class DeviceManager {
         }
         const failure = results.find((result) => result.status === 'rejected');
         if (failure?.status === 'rejected') {
-            throw this.sourceError(failure.reason);
+            throw deviceErrorOf(failure.reason);
         }
         return null;
     }
@@ -415,6 +454,15 @@ export class DeviceManager {
         await this.guarded(async () => source.input(input));
     }
 
+    /*
+     * Ends a pointer gesture that must not go on: one the device has not felt yet is dropped, and otherwise the finger
+     * comes up where it got to, since it would stay on the glass.
+     */
+    async abandonPointer(backendId: string, deviceId: string, clientId: string, at: { x: number; y: number }): Promise<void> {
+        const { source } = this.openFor(backendId, deviceId, clientId);
+        await this.guarded(async () => (source.cancel ? source.cancel() : source.input({ kind: 'pointer', phase: 'up', ...at })));
+    }
+
     async keys(backendId: string, deviceId: string, clientId: string, usages: readonly number[]): Promise<void> {
         const { source } = this.openFor(backendId, deviceId, clientId);
         const keys = source.keys?.bind(source);
@@ -476,9 +524,10 @@ export class DeviceManager {
         for (const key of [...this.sessions.keys()]) {
             this.destroy(key);
         }
-        for (const backend of [...this.backends.values(), ...this.dynamic.values()]) {
+        for (const backend of this.backends.values()) {
             backend.closeAll?.();
         }
+        this.inside.closeAll();
     }
 
     private async checkPath(path: string, backend: DeviceBackend): Promise<void> {
@@ -534,6 +583,9 @@ export class DeviceManager {
         if (device.state !== 'booted') {
             throw new DeviceError('device-not-booted', 'Start the device before opening it');
         }
+        if (this.known(backendId) !== backend) {
+            throw new DeviceError('device-not-found', 'The environment this device lives in went away while it was opened');
+        }
         // Another open may have made the session while this one listed the devices.
         const raced = this.sessions.get(key);
         if (raced) {
@@ -543,7 +595,7 @@ export class DeviceManager {
         try {
             source = backend.createSource(deviceId);
         } catch (error) {
-            throw this.sourceError(error);
+            throw deviceErrorOf(error);
         }
         if (formats !== null) {
             requireFormat(source, formats);
@@ -568,31 +620,12 @@ export class DeviceManager {
         }
     }
 
-    /* Every backend now: the machine's and those of the instances `discover` answers, which one that fails leaves out. */
-    private async all(): Promise<DeviceBackend[]> {
-        try {
-            const found = await this.discover();
-            this.dynamic = new Map(found.map((backend) => [backend.id, backend]));
-        } catch {
-            this.dynamic = new Map();
-        }
-        return [...this.backends.values(), ...this.dynamic.values()];
-    }
-
-    /* A backend by its id, the instances asked again for one not known yet, such as after a restart before any list. */
-    private async resolve(backendId: string, platform: DevicePlatform): Promise<DeviceBackend> {
-        if (!this.known(backendId)) {
-            await this.all();
-        }
-        return this.backend(backendId, platform);
-    }
-
     private known(backendId: string): DeviceBackend | undefined {
-        return this.backends.get(backendId) ?? this.dynamic.get(backendId);
+        return this.backends.get(backendId) ?? this.inside.known(backendId);
     }
 
-    private backend(backendId: string, platform: DevicePlatform): DeviceBackend {
-        const backend = this.known(backendId);
+    private async resolve(backendId: string, platform: DevicePlatform): Promise<DeviceBackend> {
+        const backend = this.backends.get(backendId) ?? (await this.inside.resolve(backendId));
         if (!backend || backend.platform !== platform) {
             throw new DeviceError('platform-unavailable', `${platform === 'ios' ? 'iOS' : 'Android'} devices are not available on this machine`);
         }
@@ -606,6 +639,14 @@ export class DeviceManager {
                 ? { event: 'device.frame', payload: frameHeader(session.info, frame), bytes: frame.data }
                 : { event: 'device.frame', payload: { ...frameHeader(session.info, frame), data: Buffer.from(frame.data).toString('base64') } };
         await this.guarded(() => this.frames.start(key, session.streamId, clientId, events));
+    }
+
+    private destroyOf(backendIds: ReadonlySet<string>): void {
+        for (const [key, session] of [...this.sessions]) {
+            if (backendIds.has(session.info.backendId)) {
+                this.destroy(key);
+            }
+        }
     }
 
     private destroy(key: string): void {
@@ -623,19 +664,8 @@ export class DeviceManager {
         try {
             return await work();
         } catch (error) {
-            throw this.sourceError(error);
+            throw deviceErrorOf(error);
         }
-    }
-
-    private sourceError(error: unknown): DeviceError {
-        if (error instanceof DeviceError) {
-            return error;
-        }
-        // The capture helper names its own failures; a code from anywhere else is not one a client knows.
-        if (error instanceof Error && 'code' in error && typeof error.code === 'string' && isDeviceErrorCode(error.code)) {
-            return new DeviceError(error.code, error.message);
-        }
-        return new DeviceError('device-helper-failed', error instanceof Error ? error.message : 'The device capture helper failed');
     }
 }
 

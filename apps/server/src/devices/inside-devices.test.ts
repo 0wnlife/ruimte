@@ -1,11 +1,17 @@
 import { describe, expect, test } from 'bun:test';
+import { DeviceInfoSchema, type DeviceInfo, type DeviceReference } from '@ruimte/contracts';
+import { ManualTimers } from '../computer/computer-test-helpers.ts';
 import type { SpawnOptions, SpawnResult } from '../disk/project-fs.ts';
 import { FakeProjectFs } from '../testing/fake-project-fs.ts';
-import { RecordingBackend, SIMULATOR } from './device-test-helpers.ts';
-import { DEVICE_TOOLS_SCRIPT, InsideDevices, parseAvds, parseDeviceTools, type InsideDevicePlace } from './inside-devices.ts';
-import { DeviceManager } from './manager.ts';
+import { nextTurn, RecordingBackend, SIMULATOR } from './device-test-helpers.ts';
+import { InsideDevices, LOOK_AGAIN_MS, SURVEY_LIMIT_MS, type InsideDevicesOptions } from './inside-devices.ts';
+import { emulatorInside, parseAvds } from './inside-emulator.ts';
+import { refuseOutsideRoots } from './inside-path-rule.ts';
+import type { InsideDevicePlace } from './inside-place.ts';
+import { INSIDE_FOLDER as FOLDER, insidePlaceOn } from './inside-test-helpers.ts';
+import { DEVICE_TOOLS_SCRIPT, parseDeviceTools } from './inside-tools.ts';
+import { DeviceManager, NOTHING_INSIDE } from './manager.ts';
 
-const FOLDER = '/workspaces/atlas';
 const ADB = '/opt/android-sdk/platform-tools/adb';
 const EMULATOR = '/opt/android-sdk/emulator/emulator';
 const LOGIN_PATH = '/opt/android-sdk/platform-tools:/usr/bin:/bin';
@@ -34,7 +40,7 @@ function result(stdout: string, code = 0): SpawnResult {
 }
 
 /* An instance whose login PATH has the Android SDK, with one emulator running: what adb and the scripts there answer. */
-function sdkInside(found: string): { fs: FakeProjectFs; adb: string[][] } {
+function sdkInside(found: string, avds: string = AVDS): { fs: FakeProjectFs; adb: string[][] } {
     const adb: string[][] = [];
     const fs = new FakeProjectFs({
         key: 'dev/box',
@@ -44,7 +50,7 @@ function sdkInside(found: string): { fs: FakeProjectFs; adb: string[][] } {
                 return result(found);
             }
             if (script.startsWith('for ini in')) {
-                return result(AVDS);
+                return result(avds);
             }
             // A program by its name on the login PATH: `sh -c ON_PATH ruimte <path> <program> ...`.
             const [program, ...rest] = argv.slice(5);
@@ -71,17 +77,31 @@ function sdkInside(found: string): { fs: FakeProjectFs; adb: string[][] } {
     return { fs, adb };
 }
 
-function placeOn(fs: FakeProjectFs): InsideDevicePlace {
-    return {
-        key: 'dev/box',
-        environment: 'dev',
-        instance: 'box',
-        title: 'Dev box',
-        loginPath: LOGIN_PATH,
-        cwd: FOLDER,
-        roots: [FOLDER, '/workspaces/worktree/atlas'],
-        fs
-    };
+function placeOn(fs: FakeProjectFs, changes: Partial<InsideDevicePlace> = {}): InsideDevicePlace {
+    return insidePlaceOn(fs, { loginPath: LOGIN_PATH, ...changes });
+}
+
+function insideDevices(places: () => InsideDevicePlace[], options: Partial<InsideDevicesOptions> = {}): InsideDevices {
+    return new InsideDevices({ places, scrcpyServer: null, timers: new ManualTimers(), now: () => 0, ...options });
+}
+
+function managerOf(inside: InsideDevices, backends: RecordingBackend[] = []): DeviceManager {
+    return new DeviceManager(backends, undefined, undefined, inside);
+}
+
+const PIXEL: DeviceInfo = { ...SIMULATOR, deviceId: 'Pixel_8', backendId: 'android', platform: 'android', name: 'Pixel 8', runtime: 'API 35' };
+const PIXEL_HERE: DeviceReference = { platform: 'android', kind: 'simulator', name: 'Pixel 8', runtime: 'API 35' };
+const PIXEL_INSIDE: DeviceReference = { ...PIXEL_HERE, inside: { environment: 'dev', instance: 'box' } };
+
+function looks(fs: FakeProjectFs): number {
+    return fs.spawned.filter((call) => call.argv[2] === DEVICE_TOOLS_SCRIPT).length;
+}
+
+function install(manager: DeviceManager, device: DeviceInfo, path: string): Promise<unknown> {
+    return manager.action({ action: 'installApp', path, backendId: device.backendId, platform: 'android', deviceId: device.deviceId }).then(
+        () => 'installed',
+        (error: unknown) => (error as { code?: string }).code
+    );
 }
 
 describe('the device tooling inside an environment', () => {
@@ -104,16 +124,9 @@ describe('the device tooling inside an environment', () => {
 
     test('lists the devices inside beside the machine, marked with their instance and by ids that never equal a device of the machine', async () => {
         const { fs } = sdkInside(TOOLS_FOUND);
-        const inside = new InsideDevices({ places: () => [placeOn(fs)] });
-        const machine = new RecordingBackend({
-            ...SIMULATOR,
-            deviceId: 'Pixel_8',
-            backendId: 'android',
-            platform: 'android',
-            name: 'Pixel 8',
-            runtime: 'API 35'
-        });
-        const manager = new DeviceManager([machine], undefined, undefined, () => inside.backends());
+        const inside = insideDevices(() => [placeOn(fs)]);
+        const machine = new RecordingBackend(PIXEL);
+        const manager = managerOf(inside, [machine]);
 
         const devices = await manager.list();
         const insideOne = devices.find((device) => device.inside !== undefined)!;
@@ -137,7 +150,7 @@ describe('the device tooling inside an environment', () => {
         expect(insideOne.capabilities.tools).not.toContain('clipboard');
         // Looked for once, not at every survey.
         await manager.list();
-        expect(fs.spawned.filter((call) => call.argv[2] === DEVICE_TOOLS_SCRIPT)).toHaveLength(1);
+        expect(looks(fs)).toBe(1);
     });
 
     test('installs an app by its path inside through adb there, copying nothing out of the project', async () => {
@@ -148,14 +161,14 @@ describe('the device tooling inside an environment', () => {
             reads.push(path);
             return read(path, options);
         };
-        const inside = new InsideDevices({ places: () => [placeOn(fs)] });
+        const inside = insideDevices(() => [placeOn(fs)]);
         const manager = new DeviceManager(
             [],
             undefined,
             async () => {
                 throw new Error('a path inside is never judged as one of the machine');
             },
-            () => inside.backends()
+            inside
         );
         const [device] = await manager.list();
 
@@ -175,8 +188,8 @@ describe('the device tooling inside an environment', () => {
 
     test('refuses a path inside that lies outside the projects there', async () => {
         const { fs, adb } = sdkInside(TOOLS_FOUND);
-        const inside = new InsideDevices({ places: () => [placeOn(fs)] });
-        const manager = new DeviceManager([], undefined, undefined, () => inside.backends());
+        const inside = insideDevices(() => [placeOn(fs)]);
+        const manager = managerOf(inside);
         const [device] = await manager.list();
 
         const refused = await manager
@@ -189,8 +202,8 @@ describe('the device tooling inside an environment', () => {
 
     test('an instance without an SDK has no devices, and the machine keeps its own', async () => {
         const { fs } = sdkInside('avd-home=/root/.android/avd\n');
-        const inside = new InsideDevices({ places: () => [placeOn(fs)] });
-        const manager = new DeviceManager([new RecordingBackend()], undefined, undefined, () => inside.backends());
+        const inside = insideDevices(() => [placeOn(fs)]);
+        const manager = managerOf(inside, [new RecordingBackend()]);
 
         expect((await manager.list()).map((device) => [device.deviceId, device.inside])).toEqual([[SIMULATOR.deviceId, undefined]]);
     });
@@ -198,24 +211,218 @@ describe('the device tooling inside an environment', () => {
     test('an instance that is no longer ready takes its devices with it, and one ready anew is looked in again', async () => {
         const { fs } = sdkInside(TOOLS_FOUND);
         let places = [placeOn(fs)];
-        const inside = new InsideDevices({ places: () => places });
+        const inside = insideDevices(() => places);
 
-        expect(await inside.backends()).toHaveLength(1);
+        expect((await inside.survey()).devices).toHaveLength(1);
         places = [];
-        expect(await inside.backends()).toEqual([]);
+        expect(await inside.survey()).toEqual({ devices: [], unavailable: [], answered: false });
         places = [placeOn(fs)];
-        await inside.backends();
+        await inside.survey();
         inside.forget('dev/box');
-        await inside.backends();
-        expect(fs.spawned.filter((call) => call.argv[2] === DEVICE_TOOLS_SCRIPT)).toHaveLength(3);
+        await inside.survey();
+        expect(looks(fs)).toBe(3);
+    });
+
+    test('a project opened later in an instance hands its files to the devices there, and one that closed no longer does', async () => {
+        const { fs } = sdkInside(TOOLS_FOUND);
+        fs.seed({ '/workspaces/borealis/app.apk': 'APK' });
+        let open = [FOLDER];
+        const manager = managerOf(insideDevices(() => [placeOn(fs, { folders: () => open, roots: async () => open })]));
+        const [device] = await manager.list();
+        expect(await install(manager, device!, '/workspaces/borealis/app.apk')).toBe('device-path-refused');
+
+        open = [FOLDER, '/workspaces/borealis'];
+        expect(await install(manager, device!, '/workspaces/borealis/app.apk')).toBe('installed');
+
+        open = ['/workspaces/borealis'];
+        expect(await install(manager, device!, `${FOLDER}/build/app-debug.apk`)).toBe('device-path-refused');
+        expect(await install(manager, device!, '/workspaces/borealis/app.apk')).toBe('installed');
+        expect(fs.spawned.at(-1)!.options.cwd).toBe('/workspaces/borealis');
+        expect(looks(fs)).toBe(1);
+    });
+
+    test('refuses an app bundle with a link that leads outside the projects there', async () => {
+        const { fs } = sdkInside(TOOLS_FOUND);
+        fs.seed({ [`${FOLDER}/App.app/Info.plist`]: '', [`${FOLDER}/App.app/Frameworks/link`]: '' });
+        let leadsTo = '/etc/secret.apk';
+        const link = `${FOLDER}/App.app/Frameworks/link`;
+        const [realpath, list] = [fs.realpath.bind(fs), fs.list.bind(fs)];
+        fs.realpath = async (path) => (path === link ? leadsTo : await realpath(path));
+        fs.list = async (dir, options) => (await list(dir, options)).map((entry) => (entry.path === link ? { ...entry, kind: 'symlink' as const } : entry));
+
+        await expect(refuseOutsideRoots(placeOn(fs), `${FOLDER}/App.app`)).rejects.toThrow('lies outside the project folders');
+        leadsTo = `${FOLDER}/App.app/Info.plist`;
+        await refuseOutsideRoots(placeOn(fs), `${FOLDER}/App.app`);
+    });
+
+    test('a name too long for the wire is cut, and a device it cannot carry is left out', async () => {
+        const long = 'x'.repeat(300);
+        const avds = [AVDS.replace('=Pixel 8', `=${long}`), AVDS.replaceAll('Pixel_8', long)].join('\n');
+        const { fs } = sdkInside(TOOLS_FOUND, avds);
+
+        const devices = await managerOf(insideDevices(() => [placeOn(fs)])).list();
+
+        expect(devices.map((device) => device.name.length)).toEqual([256]);
+        expect(devices.every((device) => DeviceInfoSchema.safeParse(device).success)).toBe(true);
+    });
+});
+
+describe('an instance that does not answer', () => {
+    test('a look that failed says why, holds up nothing and is taken again after a pause', async () => {
+        const { fs } = sdkInside(TOOLS_FOUND);
+        const spawn = fs.spawn.bind(fs);
+        let failing = true;
+        fs.spawn = async (argv, options) => {
+            const ran = await spawn(argv, options);
+            if (failing) {
+                throw new Error('the guest did not answer in time');
+            }
+            return ran;
+        };
+        let now = 0;
+        const manager = managerOf(
+            insideDevices(() => [placeOn(fs)], { now: () => now }),
+            [new RecordingBackend()]
+        );
+
+        const survey = await manager.survey();
+        expect(survey.devices.map((device) => device.deviceId)).toEqual([SIMULATOR.deviceId]);
+        expect(survey.unavailable.map((entry) => entry.message)).toEqual(['Dev box: the guest did not answer in time']);
+
+        failing = false;
+        await manager.survey();
+        expect(looks(fs)).toBe(1);
+        now = LOOK_AGAIN_MS;
+        expect(await manager.list()).toHaveLength(2);
+        expect(looks(fs)).toBe(2);
+    });
+
+    test('a slow one is reported once the wait is over, at once from then on, and lists again when it answered', async () => {
+        const { fs } = sdkInside(TOOLS_FOUND);
+        const spawn = fs.spawn.bind(fs);
+        const { promise: answered, resolve: answer } = Promise.withResolvers<void>();
+        fs.spawn = async (argv, options) => {
+            await answered;
+            return spawn(argv, options);
+        };
+        const timers = new ManualTimers();
+        const manager = managerOf(
+            insideDevices(() => [placeOn(fs)], { timers }),
+            [new RecordingBackend()]
+        );
+
+        const first = manager.survey();
+        timers.advance(SURVEY_LIMIT_MS);
+        expect((await first).devices).toHaveLength(1);
+        expect((await first).unavailable).toMatchObject([{ code: 'device-environment-unavailable', message: 'Dev box: its devices did not answer in time' }]);
+        expect((await manager.survey()).unavailable).toHaveLength(1);
+
+        answer();
+        await nextTurn();
+        expect(await manager.list()).toHaveLength(2);
+    });
+});
+
+describe('which device a reference points at', () => {
+    test('a device of the machine and one inside with the same name never stand in for each other', async () => {
+        const { fs } = sdkInside(TOOLS_FOUND);
+        const manager = managerOf(
+            insideDevices(() => [placeOn(fs)]),
+            [new RecordingBackend(PIXEL)]
+        );
+
+        expect((await manager.find(PIXEL_HERE, 'dev/box'))?.inside).toBeUndefined();
+        // A lookup on the machine asks no instance at all.
+        expect(looks(fs)).toBe(0);
+        expect((await manager.find(PIXEL_INSIDE, 'dev/box'))?.inside?.instance).toBe('box');
+        expect(await manager.find(PIXEL_INSIDE, 'dev/other')).toBeNull();
+        expect(await manager.find(PIXEL_INSIDE, null)).toBeNull();
+    });
+
+    test('one inside an instance that is not ready fails instead of finding the device of the machine', async () => {
+        const manager = managerOf(
+            insideDevices(() => []),
+            [new RecordingBackend(PIXEL)]
+        );
+
+        await expect(manager.find(PIXEL_INSIDE, 'dev/box')).rejects.toMatchObject({ code: 'device-environment-unavailable' });
+    });
+
+    test('a manager without environments finds nothing inside', async () => {
+        const manager = new DeviceManager([new RecordingBackend(PIXEL)], undefined, undefined, NOTHING_INSIDE);
+
+        expect(await manager.find(PIXEL_INSIDE, 'dev/box')).toBeNull();
+    });
+});
+
+describe('an instance that got ready anew', () => {
+    test('ends the sessions on its old guest, and the next one goes to the new one', async () => {
+        const old = sdkInside(TOOLS_FOUND).fs;
+        const anew = sdkInside(TOOLS_FOUND).fs;
+        let fs = old;
+        const inside = insideDevices(() => [placeOn(fs)]);
+        const manager = managerOf(inside);
+        const [device] = await manager.list();
+        const press = async (): Promise<void> => {
+            await manager.hold(device!.backendId, 'android', device!.deviceId, 'agent');
+            await manager.input(device!.backendId, device!.deviceId, 'agent', { kind: 'button', button: 'back' });
+        };
+        await press();
+
+        fs = anew;
+        inside.forget('dev/box');
+        const asked = old.spawned.length;
+        await expect(manager.input(device!.backendId, device!.deviceId, 'agent', { kind: 'button', button: 'back' })).rejects.toMatchObject({
+            code: 'device-not-open'
+        });
+        await press();
+
+        expect(old.spawned).toHaveLength(asked);
+        expect(anew.spawned.at(-1)!.argv.at(-1)).toBe('input keyevent 4');
+    });
+});
+
+describe('an emulator started inside', () => {
+    test('that is still running when a look at it ends is looked at again, until it stopped', async () => {
+        const { fs } = sdkInside(TOOLS_FOUND);
+        const rounds = ['', '', 'ended\nFATAL | no space left\n'];
+        fs.spawn = async (argv) => result(argv[2]!.includes('echo $!') ? '4242\n' : rounds.shift()!);
+
+        const emulator = emulatorInside(placeOn(fs))(EMULATOR, ['-avd', 'Pixel_8'], 'Pixel_8');
+
+        expect(await emulator.exited).toBe(1);
+        expect(emulator.output()).toContain('no space left');
+        expect(rounds).toEqual([]);
+    });
+
+    test('is looked at no longer once whoever started it let go', async () => {
+        const { fs } = sdkInside(TOOLS_FOUND);
+        let looksAtIt = 0;
+        const { promise: looked, resolve: look } = Promise.withResolvers<void>();
+        fs.spawn = async (argv) => {
+            if (argv[2]!.includes('echo $!')) {
+                return result('4242\n');
+            }
+            looksAtIt += 1;
+            await looked;
+            return result('');
+        };
+
+        const emulator = emulatorInside(placeOn(fs))(EMULATOR, ['-avd', 'Pixel_8'], 'Pixel_8');
+        await nextTurn();
+        emulator.release();
+        look();
+        await nextTurn();
+
+        expect(looksAtIt).toBe(1);
     });
 });
 
 describe('the tools of a device inside with the screen server beside Ruimte', () => {
     test('has the clipboard, which goes through a burst of the server, and still no recording or camera', async () => {
         const { fs } = sdkInside(TOOLS_FOUND);
-        const inside = new InsideDevices({ places: () => [placeOn(fs)], scrcpyServer: async () => '/opt/ruimte/native/scrcpy-server' });
-        const manager = new DeviceManager([], undefined, undefined, () => inside.backends());
+        const inside = insideDevices(() => [placeOn(fs)], { scrcpyServer: async () => new Uint8Array([1]) });
+        const manager = managerOf(inside);
 
         const [device] = await manager.list();
 

@@ -1,7 +1,7 @@
 import { CodedError } from '@adecore/agents';
 import { ToolRefusal } from '@adecore/agents/context';
 import type { ActionHandlers, ActionInput } from '@ruimte/actions';
-import { deviceButtons, deviceReferenceOf, isCanvasView, type DeviceInfo, type DeviceReference } from '@ruimte/contracts';
+import { deviceButtons, deviceOf, deviceReferenceOf, isCanvasView, type DeviceInfo, type DeviceReference } from '@ruimte/contracts';
 import { field, orNote, type AgentHost } from '../agent-calls/host.ts';
 import { checkDevicePath } from '../agent-calls/project-paths.ts';
 import { callerFilesOf, onProjectFs } from '../agent-calls/project-place.ts';
@@ -9,6 +9,7 @@ import { refuseOtherMachine } from '../canvas/remote-node.ts';
 import type { DeviceActionBody } from '../devices/agent-driver.ts';
 import type { DeviceDriveHost } from '../devices/agent-host.ts';
 import { copyOutForDevice, type CopiedOut } from '../devices/inside-files.ts';
+import { locationKey } from '../environments/location.ts';
 import type { ServerActionContext } from './context.ts';
 
 const NO_DEVICES = 'This machine has no simulator, emulator or phone right now; the person brings one';
@@ -27,27 +28,25 @@ function driverOf(host: AgentHost): DeviceDriveHost {
 }
 
 /* One device of this machine as device list prints it, by the id every other device action takes; one inside an environment says which. */
-export function machineDeviceLine(
-    device: Pick<DeviceInfo, 'deviceId' | 'name' | 'platform' | 'kind' | 'runtime' | 'state'> & { inside?: string | { title: string } }
-): string {
-    const inside = typeof device.inside === 'string' ? device.inside : device.inside?.title;
+export function machineDeviceLine({
+    inside,
+    ...device
+}: Pick<DeviceInfo, 'deviceId' | 'name' | 'platform' | 'kind' | 'runtime' | 'state'> & { inside?: string }): string {
     return `device\t${device.deviceId}\t${field(device.name)}\t${device.platform}\t${device.kind}\t${field(device.runtime)}\t${device.state}${inside === undefined ? '' : `\tinside ${field(inside)}`}`;
 }
 
 /* The key of the instance of an environment a device lives in; null for one of the machine. */
 function placeOfDevice(device: DeviceInfo): string | null {
-    // The `key` of that instance's file system, `<environment>/<instance>`.
-    return device.inside === undefined ? null : `${device.inside.environment}/${device.inside.instance}`;
+    return device.inside === undefined ? null : locationKey(device.inside);
 }
 
-/* The instance the caller's effective project lives in (`callerFilesOf`); null on the machine or while it cannot be told. */
+/*
+ * The instance the caller's effective project lives in (`callerFilesOf`); null on the machine. One that is not ready
+ * fails with its reason, since taking the caller for one on the machine would hand it the machine's devices.
+ */
 function callerPlace({ host, place }: ServerActionContext, caller: string): string | null {
-    try {
-        const key = callerFilesOf(host.projects, caller, place).fs.key;
-        return key === 'machine' ? null : key;
-    } catch {
-        return null;
-    }
+    const { key } = callerFilesOf(host.projects, caller, place).fs;
+    return key === 'machine' ? null : key;
 }
 
 /*
@@ -64,7 +63,14 @@ async function listedDevice(driver: DeviceDriveHost, deviceId: string, place: st
     const device = devices.find((candidate) => candidate.deviceId === deviceId);
 
     if (!device) {
-        throw new ToolRefusal('unknown-device', `${deviceId} is not a device of this machine right now`, orNote(devices.map(machineDeviceLine), NO_DEVICES));
+        throw new ToolRefusal(
+            'unknown-device',
+            `${deviceId} is not a device of this machine right now`,
+            orNote(
+                devices.map((candidate) => machineDeviceLine({ ...candidate, inside: candidate.inside?.title })),
+                NO_DEVICES
+            )
+        );
     }
 
     return device;
@@ -96,17 +102,21 @@ async function targetOf({ host, place }: ServerActionContext, caller: string, id
             ]);
         }
 
-        if (!node.device) {
+        const reference = deviceOf(node);
+
+        if (reference === undefined) {
             throw new ToolRefusal('no-device', `${id} points at no device yet; a person picks one on the node`);
         }
 
-        return { reference: node.device, device: await driver.find(node.device, callerPlace({ host, place }, caller)) };
+        return { reference, device: await driver.find(reference, callerPlace({ host, place }, caller)) };
     }
 
     const view = content.views.find((candidate) => candidate.id === id);
 
     if (view?.kind === 'device') {
-        return { reference: view.device, device: await driver.find(view.device, callerPlace({ host, place }, caller)) };
+        const reference = deviceOf(view);
+
+        return { reference, device: await driver.find(reference, callerPlace({ host, place }, caller)) };
     }
 
     const device = await listedDevice(driver, id, callerPlace({ host, place }, caller));

@@ -1,4 +1,4 @@
-import { DEFAULT_TITLES, emptyCanvasGroupIds, groupFrame, isUnknownNode, nodeColorPatch, withMemberIds } from '@ruimte/contracts';
+import { DEFAULT_TITLES, emptyCanvasGroupIds, groupFrame, isUnknownNode, nodeColorPatch, storedDeviceOf, withMemberIds } from '@ruimte/contracts';
 import { centerWorld, containsPoint, snapToGrid } from '@/canvas-model/math';
 import { arrangedPlacement, arrangeGroupMembers } from '@/state/arrange-group';
 import type { CanvasState } from '@/state/canvas';
@@ -160,7 +160,7 @@ export function createCanvasNodesSlice(
                 ...size,
                 url: options.url,
                 ...(options.browserOwner ? { browserOwner: options.browserOwner } : {}),
-                device: options.device,
+                ...(options.device === undefined ? {} : storedDeviceOf(options.device)),
                 // The worktree of a group is a checkout of this project, so a node that runs in another one takes none.
                 cwd: options.cwd ?? (options.runsIn === undefined ? host?.worktree?.path : undefined),
                 command: options.command,
