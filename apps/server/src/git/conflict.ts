@@ -8,11 +8,14 @@ import type {
     GitOperation,
     GitResolvePayload
 } from '@ruimte/contracts';
-import { sha256 } from '../disk/hash.ts';
+import { orAbsent } from '../disk/fs-error.ts';
+import { digestStream } from '../disk/hash.ts';
+import { readChunks } from '../disk/project-fs.ts';
 import type { ProgressSink } from './actions.ts';
 import { parseNumstat } from './diff.ts';
-import { readRepoFile, readRepoText, removeRepoFile, repoFileExists, writeRepoText } from './repo-files.ts';
-import { git, gitDirsOf, gitPaths, readGit, runGit, runGitBytes, streamGit, toplevel, GitError, type GitResult } from './run.ts';
+import { currentGit, gitPaths, type GitResult } from './executor.ts';
+import { readRepoText, removeRepoFile, repoFileExists, writeRepoText } from './repo-files.ts';
+import { git, gitDirsOf, readGit, runGit, runGitBytes, streamGit, toplevel, GitError } from './run.ts';
 
 // A side larger than this is one nobody merges line by line; the file is then a choice between whole sides.
 const MAX_SIDE_BYTES = 1024 * 1024;
@@ -217,10 +220,18 @@ async function sideText(root: string, stage: Stage | undefined): Promise<{ text:
     return text === null || text.includes('\0') ? { text: null, omitted: 'binary' } : { text, omitted: null };
 }
 
-/* The digest of what stands on disk right now, and the empty string for a file that is not there. */
+/* The digest of what stands on disk right now, whatever its size, and the empty string for no file. */
 async function workingDigest(root: string, path: string): Promise<string> {
-    const bytes = await readRepoFile(gitPaths().join(root, path));
-    return bytes === null ? '' : sha256(bytes);
+    const { fs } = currentGit();
+    const file = fs.path.join(root, path);
+    const found = await orAbsent(fs.stat(file));
+
+    // A folder is what a submodule or a branch with a directory of this name left there.
+    if (found?.kind !== 'file') {
+        return '';
+    }
+
+    return (await orAbsent(digestStream(readChunks(fs, file))))?.sha256 ?? '';
 }
 
 /* The three versions of one unmerged file, with the digest a resolution is held against. */

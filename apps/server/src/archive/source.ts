@@ -1,13 +1,15 @@
 import type { ArchiveSource } from '../disk/archive-source.ts';
 import { diskChunks, withFile } from '../disk/archive-streams.ts';
-import { ProjectFsError, READ_CHUNK, type ProjectFs } from '../disk/project-fs.ts';
+import { ProjectFsError } from '../disk/fs-error.ts';
+import { MACHINE_PLACE } from '../disk/fs-place.ts';
+import { READ_CHUNK, type ProjectFs } from '../disk/project-fs.ts';
 import { sniffMime } from '../disk/sniff.ts';
 import { inspect, ReadError, SNIFF_BYTES } from '../fs/read.ts';
 
 /* A file on the machine's own disk, read as it always was. */
 export function hostArchive(path: string): ArchiveSource {
     return {
-        key: 'machine',
+        place: MACHINE_PLACE,
         path,
         inspect: async () => {
             const { file, mime } = await inspect(path);
@@ -39,7 +41,7 @@ export function fsArchive(fs: ProjectFs, path: string): ArchiveSource {
     };
 
     return {
-        key: fs.key,
+        place: fs.place,
         path,
         inspect: async () => {
             const stat = await fs.stat(path).catch((e: unknown) => {

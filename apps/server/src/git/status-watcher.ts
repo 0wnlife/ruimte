@@ -1,15 +1,19 @@
-import { posix, win32 } from 'node:path';
 import { PerClientWatches, settled, supportsRecursive, SYSTEM_WATCH, type DirectoryWatcher, type Settled, type WatchSeams } from '@adecore/agents';
 import type { GitStatus } from '@ruimte/contracts';
 import { bestEffort } from '../best-effort.ts';
 import { ClientSinks } from '../client-sinks.ts';
+import type { ProjectFsError } from '../disk/fs-error.ts';
+import { cacheKey, storedKey } from '../disk/fs-place.ts';
+import { isInside, type PathFlavor } from '../disk/paths.ts';
+import type { FsBurst, ProjectFs } from '../disk/project-fs.ts';
 import { MAX_CHANGED_PATHS } from '../disk/shared-watch.ts';
 import type { SessionEvent, SessionSink } from '../wire.ts';
 import { movesStatus, statusRefs } from './checkout-paths.ts';
+import { currentGit, gitInside, gitPaths, onGit, type GitExecutor } from './executor.ts';
 import { ignoredPaths } from './ignore.ts';
 import { saveIndexRefresh } from './index-refresh.ts';
 import { RepositoryRoots } from './repository-roots.ts';
-import { currentGit, gitInside, gitPaths, onGit, readGitDirs, repositoryRoot, rootAsAsked, type GitDirs, type GitExecutor } from './run.ts';
+import { readGitDirs, repositoryRoot, rootAsAsked, type GitDirs } from './run.ts';
 import { noRepository, readStatusAt, trackedFiles } from './status.ts';
 
 // A save, a formatter and a checkout all touch the repository in a burst; one status per burst is enough.
@@ -25,21 +29,13 @@ const MAX_TRACKED_FILES = 25_000;
 // What made a run slow (an install, a busy machine) passes, so a slow root gets another chance after this.
 const DEGRADED_MS = 5 * 60 * 1000;
 
-type Paths = typeof posix | typeof win32;
-
-function within(paths: Paths, folder: string, path: string): boolean {
-    const rel = paths.relative(folder, path);
-
-    return rel !== '..' && !rel.startsWith(`..${paths.sep}`) && !paths.isAbsolute(rel);
+function isMetadata(path: string, root: string, paths: PathFlavor): boolean {
+    return !isInside(paths, root, path) || isInside(paths, paths.join(root, '.git'), path);
 }
 
-function isMetadata(path: string, root: string, paths: Paths): boolean {
-    return !within(paths, root, path) || within(paths, paths.join(root, '.git'), path);
-}
-
-/* What a root is known by: its path on the machine, and its environment with it inside one, where the same path is another repository. */
+/* What a root is known by, where the same path in another place is another repository. */
 function keyOf(place: GitExecutor, root: string): string {
-    return place.fs.key === 'machine' ? root : `${place.fs.key}\0${root}`;
+    return cacheKey(place.fs.place, root);
 }
 
 interface Closable {
@@ -49,9 +45,9 @@ interface Closable {
 /* One repository watched for every client that asked, in whichever folder of it each one asked. */
 interface RootWatch {
     root: string;
-    /* Where git runs for it and what its paths are spelled in: the machine, or an environment. */
+    /* Where git runs for it, replaced when the environment got a new file guest. */
     place: GitExecutor;
-    paths: Paths;
+    paths: PathFlavor;
     key: string;
     /* The working tree, and the common git directory when it lies outside it. */
     dirs: string[];
@@ -61,6 +57,8 @@ interface RootWatch {
     refs: ReadonlySet<string> | null;
     /* What closes the watch opened for each of `dirs`. */
     watchers: Map<string, Closable>;
+    /* When a watch inside an environment ended by itself, per directory, so one it never allows is not asked for at every status. */
+    ended: Map<string, number>;
     touched: Set<string>;
     settle: Settled;
     /* What was last published, so an unchanged status is not sent again. */
@@ -71,13 +69,15 @@ interface RootWatch {
     spelled: Map<string, string>;
 }
 
-function respell(path: string, root: string, spelled: string, paths: Paths): string {
-    return spelled === root || !within(paths, root, path) ? path : spelled + path.slice(root.length);
+function respell(path: string, root: string, spelled: string, paths: PathFlavor): string {
+    return spelled === root || !isInside(paths, root, path) ? path : spelled + path.slice(root.length);
 }
 
 interface Subscription {
     clientId: string;
     cwd: string;
+    /* The life of the place it was asked in. */
+    placedIn: string;
     ready?: Promise<void>;
     watch?: RootWatch;
 }
@@ -144,6 +144,7 @@ export class GitStatusWatcher {
         const place = currentGit();
 
         // Retry a failed directory before the read so a change during it still reaches the next burst.
+        this.renewPlace(place, root);
         this.recover(keyOf(place, root));
         const status = await this.run(place, root);
 
@@ -154,17 +155,21 @@ export class GitStatusWatcher {
     async watch(clientId: string, cwd: string, access?: Promise<void>): Promise<void> {
         const path = gitPaths().resolve(cwd);
         // A client watches by the path it named; the same path inside an environment is another subscription.
-        const key = keyOf(currentGit(), path);
+        const { place } = currentGit().fs;
+        const key = storedKey(place, path);
+        const placedIn = cacheKey(place, path);
         const current = this.watches.get(clientId, key);
 
-        if (current !== undefined) {
+        // One from an earlier life of the environment watches nothing anymore, and gives way to this one.
+        if (current !== undefined && current.placedIn === placedIn) {
             await Promise.all([access, current.ready]);
 
             return;
         }
 
         // An unwatch can arrive while even the folder's access check is in flight.
-        const subscription: Subscription = { clientId, cwd: path };
+        const subscription: Subscription = { clientId, cwd: path, placedIn };
+        this.watches.remove(clientId, key);
         this.watches.put(clientId, key, subscription);
 
         try {
@@ -203,6 +208,7 @@ export class GitStatusWatcher {
             return;
         }
 
+        this.renewPlace(place, root);
         const watch = this.roots.get(rootKey) ?? this.createWatch(place, root, gitDirs);
         subscription.watch = watch;
         watch.spelled.set(cwd, spelled);
@@ -212,7 +218,7 @@ export class GitStatusWatcher {
     }
 
     unwatch(clientId: string, cwd: string): void {
-        this.watches.remove(clientId, keyOf(currentGit(), gitPaths().resolve(cwd)));
+        this.watches.remove(clientId, storedKey(currentGit().fs.place, gitPaths().resolve(cwd)));
     }
 
     /* The checkout root of a folder; inside an environment git is asked every time, since the remembered answers look at the machine's folders. */
@@ -247,9 +253,23 @@ export class GitStatusWatcher {
         return await readGitDirs(root);
     }
 
+    /* Moves the watch of a root onto the file guest git runs through now, when the one it was opened on is gone. */
+    private renewPlace(place: GitExecutor, root: string): void {
+        const watch = this.roots.get(keyOf(place, root));
+
+        if (watch === undefined || watch.place.fs === place.fs) {
+            return;
+        }
+
+        watch.place = place;
+        GitStatusWatcher.closeWatchers(watch);
+        watch.ended.clear();
+        this.recover(watch.key);
+    }
+
     private createWatch(place: GitExecutor, root: string, gitDirs: GitDirs | null): RootWatch {
         const key = keyOf(place, root);
-        const paths = onGit(place, gitPaths);
+        const paths = place.fs.path;
         const watch: RootWatch = {
             root,
             place,
@@ -259,6 +279,7 @@ export class GitStatusWatcher {
             gitDirs,
             refs: null,
             watchers: new Map(),
+            ended: new Map(),
             touched: new Set(),
             // Nobody waits for a burst, and a status that failed is read again at the next one or when a person asks.
             settle: settled(this.seams, SETTLE_MS, () => bestEffort('Reading a changed checkout', this.flush(watch))),
@@ -421,32 +442,56 @@ export class GitStatusWatcher {
     private open(watch: RootWatch): void {
         // A linked worktree may still report changes while the common directory is unavailable.
         for (const dir of watch.dirs) {
-            if (!watch.watchers.has(dir)) {
+            const ended = watch.ended.get(dir);
+
+            if (!watch.watchers.has(dir) && (ended === undefined || this.now() - ended >= DEGRADED_MS)) {
                 this.attach(watch, dir);
             }
         }
     }
 
     private attach(watch: RootWatch, dir: string): void {
+        // The machine's folders have one platform watcher for everything that watches them (`SharedWatch`).
+        if (watch.place.fs.place.kind === 'machine') {
+            this.attachOnMachine(watch, dir);
+        } else {
+            this.attachInside(watch, dir, watch.place.fs);
+        }
+    }
+
+    private attachInside(watch: RootWatch, dir: string, fs: ProjectFs): void {
+        const isCurrent = (): boolean => watch.watchers.get(dir) === own;
+        const own: Closable = {
+            close: fs.watch(
+                dir,
+                { recursive: true },
+                {
+                    onChange: (burst: FsBurst) => {
+                        if (isCurrent()) {
+                            // What an overflow leaves out may be anything, which the root stands for.
+                            const paths = burst.kind === 'overflow' ? [watch.root] : burst.changes.map(({ path }) => path);
+
+                            paths.forEach((path) => watch.touched.add(path));
+                            watch.settle.nudge();
+                        }
+                    },
+                    onEnd: (error: ProjectFsError) => {
+                        if (isCurrent()) {
+                            console.warn(`Watching ${dir} inside its environment ended:`, error.message);
+                            watch.ended.set(dir, this.now());
+                            this.lost(watch, dir);
+                        }
+                    }
+                }
+            )
+        };
+
+        watch.watchers.set(dir, own);
+    }
+
+    private attachOnMachine(watch: RootWatch, dir: string): void {
         let watcher: DirectoryWatcher;
         try {
-            if (watch.place.fs.key !== 'machine') {
-                // Inside an environment its own file system watches, and tells the paths of a burst at once.
-                const own: Closable = {
-                    close: watch.place.fs.watch(dir, { recursive: true }, (paths) => {
-                        if (watch.watchers.get(dir) !== own) {
-                            return;
-                        }
-
-                        for (const path of paths) {
-                            watch.touched.add(path);
-                        }
-                        watch.settle.nudge();
-                    })
-                };
-                watch.watchers.set(dir, own);
-                return;
-            }
             watcher = this.seams.watch(dir, { recursive: supportsRecursive(this.platform) }, (_event, filename) => {
                 if (watch.watchers.get(dir) !== watcher) {
                     return;
@@ -465,16 +510,18 @@ export class GitStatusWatcher {
         watch.watchers.set(dir, watcher);
 
         watcher.on('error', () => {
-            if (watch.watchers.get(dir) !== watcher) {
-                return;
+            if (watch.watchers.get(dir) === watcher) {
+                watcher.close();
+                this.lost(watch, dir);
             }
-
-            watch.watchers.delete(dir);
-            watcher.close();
-            // A lost stream could have missed any path. Refresh once, leaving retries to a client request.
-            watch.touched.add(watch.root);
-            watch.settle.nudge();
         });
+    }
+
+    /* A lost stream could have missed any path. Refresh once, leaving retries to a client request. */
+    private lost(watch: RootWatch, dir: string): void {
+        watch.watchers.delete(dir);
+        watch.touched.add(watch.root);
+        watch.settle.nudge();
     }
 
     private async flush(watch: RootWatch): Promise<void> {
@@ -483,12 +530,20 @@ export class GitStatusWatcher {
         if (touched.length === 0 || !(await onGit(watch.place, () => this.matters(watch, touched))) || this.roots.get(watch.key) !== watch) {
             return;
         }
-        await this.run(watch.place, watch.root);
+        try {
+            await this.run(watch.place, watch.root);
+        } finally {
+            // Told after a failure too, so a client asks for the status itself and reads why there is none.
+            this.publishChange(watch, touched);
+        }
+    }
+
+    private publishChange(watch: RootWatch, touched: string[]): void {
         // A diff reads the bytes, not the status, so it is told about a burst the status slept through.
         const { sep } = watch.paths;
         const broad =
             touched.length > MAX_CHANGED_PATHS ||
-            touched.some((path) => path === watch.root || !within(watch.paths, watch.root, path) || path.split(sep).includes('.git'));
+            touched.some((path) => path === watch.root || !isInside(watch.paths, watch.root, path) || path.split(sep).includes('.git'));
         const changed = broad ? null : touched.sort();
         this.publish(watch, (cwd, spell) => ({ event: 'git.changed', payload: { cwd, ...(changed === null ? {} : { changedPaths: changed.map(spell) }) } }));
     }
@@ -511,7 +566,11 @@ export class GitStatusWatcher {
 
     private static stop(watch: RootWatch): void {
         watch.settle.stop();
+        watch.ended.clear();
+        GitStatusWatcher.closeWatchers(watch);
+    }
 
+    private static closeWatchers(watch: RootWatch): void {
         for (const [dir, watcher] of watch.watchers) {
             watch.watchers.delete(dir);
             watcher.close();

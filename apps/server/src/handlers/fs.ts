@@ -39,7 +39,7 @@ import { Uploads, uploadedText } from '../fs/uploads.ts';
 import type { FolderWatcher } from '../fs/watch.ts';
 import { refuseOutside } from '../fs/within.ts';
 import { narrowTo, writeTextFile, type WriteBoundary } from '../fs/write.ts';
-import { cachedRepos } from '../git/repo-cache.ts';
+import { cachedRepos } from '../git/machine.ts';
 import type { FileMove, LanguageHost } from '../language/host.ts';
 import type { Timers } from '../timers.ts';
 import type { ClientConnection } from '../wire.ts';
@@ -220,7 +220,7 @@ function registerRequests(
     });
 
     dispatcher.register('fs.list', async (payload, client) => {
-        const place = await inside.heldPlaceOf(client.id, payload.projectId);
+        const place = await inside.heldPlaceOf(client.id, payload.projectId, payload.within);
         if (place !== null) {
             return listInside(place, payload.path, { depth: payload.depth, hidden: payload.hidden });
         }
@@ -233,7 +233,7 @@ function registerRequests(
     dispatcher.register(
         'fs.read',
         async (payload, client) => {
-            const place = await inside.heldPlaceOf(client.id, payload.projectId);
+            const place = await inside.heldPlaceOf(client.id, payload.projectId, payload.within);
             if (place !== null) {
                 await reads.take(client);
 
@@ -262,7 +262,7 @@ function registerRequests(
     dispatcher.register(
         'fs.write',
         async (payload, client) => {
-            const place = await inside.heldPlaceOf(client.id, payload.projectId);
+            const place = await inside.heldPlaceOf(client.id, payload.projectId, payload.within);
             if (place !== null) {
                 const written = await writeInside(place, payload.path, payload.text, payload.expectedMtime);
                 // Its servers run inside, and hear of the save by the project, since the same path here is another file.
@@ -281,7 +281,7 @@ function registerRequests(
     );
 
     dispatcher.register('fs.readBytes', async (payload, client) => {
-        const place = await inside.heldPlaceOf(client.id, payload.projectId);
+        const place = await inside.heldPlaceOf(client.id, payload.projectId, payload.within);
 
         if (place !== null) {
             const { bytes, ...header } = await readBytesInside(place, payload);
@@ -379,7 +379,7 @@ function registerRequests(
     });
 
     dispatcher.register('fs.create', async (payload, client) => {
-        const place = await inside.heldPlaceOf(client.id, payload.projectId);
+        const place = await inside.heldPlaceOf(client.id, payload.projectId, payload.within);
         if (place !== null) {
             // Checked before a server hears of it, since what a server answers may change files.
             const plan = await planCreateInside(place, payload);
@@ -477,10 +477,13 @@ function registerRequests(
         return {};
     });
 
-    dispatcher.register('fs.unwatch', (payload, client) => {
+    dispatcher.register('fs.unwatch', async ({ projectId, path }, client) => {
         // A watch inside is the project's; the same path on the machine is another folder and keeps its watch.
-        if (payload.projectId === undefined || !insideWatcher.unwatch(client.id, payload.projectId, payload.path)) {
-            watcher.unwatch(client.id, payload.path);
+        if (projectId !== undefined && insideWatcher.unwatch(client.id, projectId, path)) {
+            return {};
+        }
+        if (projectId === undefined || (await inside.onMachine(projectId))) {
+            watcher.unwatch(client.id, path);
         }
         return {};
     });

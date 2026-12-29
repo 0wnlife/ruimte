@@ -1,9 +1,10 @@
-import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
+import { describe, expect } from 'bun:test';
 import { mkdtemp, readdir, readFile, realpath, rm, stat, utimes, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { FakeWatch } from '@adecore/agents/testing';
 import type { GitStatus } from '@ruimte/contracts';
+import { afterEach, beforeEach, test } from '../testing/machine-test.ts';
 import { saveIndexRefresh } from './index-refresh.ts';
 import { GitStatusWatcher } from './status-watcher.ts';
 import { noRepository } from './status.ts';

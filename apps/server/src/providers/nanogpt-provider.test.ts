@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import type { BackendEvent, BackendLaunch, ChatBackend, TurnInput } from '@adecore/agents/chat';
 import { BackendEventLog, usageLines } from '../chat/chat-test-helpers.ts';
 import { tempHomes } from '../temp-home-test-helpers.ts';
+import type { ChatPlaces } from './chat-places.ts';
 import { nanoGptBackend } from './nanogpt-provider.ts';
 import { NANOGPT_URL, NanoGptService } from './nanogpt-service.ts';
 
@@ -41,7 +42,7 @@ function reply(text: string) {
 /* A NanoGPT chat against a fake API that answers each chat request with the next response given. */
 async function rig(
     responses: Array<() => Response>,
-    options: { resume?: string; home?: string; mode?: BackendLaunch['runtimeMode']; usage?: () => Response } = {}
+    options: { resume?: string; home?: string; mode?: BackendLaunch['runtimeMode']; usage?: () => Response; places?: ChatPlaces } = {}
 ) {
     const home = options.home ?? (await newHome());
     const bodies: Array<{ model: string; messages: Array<{ role: string; content: string }> }> = [];
@@ -83,7 +84,7 @@ async function rig(
         resumeNote: null
     };
 
-    const backend = nanoGptBackend(service)(launch, { onEvent: log.onEvent });
+    const backend = nanoGptBackend(service, options.places)(launch, { onEvent: log.onEvent });
     backends.push(backend);
 
     return {
@@ -215,5 +216,79 @@ describe('a NanoGPT chat', () => {
         await chat.service.configure('');
 
         await expect(chat.backend.start()).rejects.toThrow('Add a NanoGPT API key');
+    });
+
+    describe('whose project is bound to an environment', () => {
+        const REASON = 'runs its commands on this machine, while this project runs in Docker.';
+        let bound = false;
+        const places: ChatPlaces = {
+            ofProcess: (launch) => launch,
+            ofProtocol: (launch) => launch,
+            inDaemon: (launch) => ({
+                launch,
+                check: () => {
+                    if (bound) {
+                        throw new Error(REASON);
+                    }
+                }
+            })
+        };
+
+        afterEach(() => {
+            bound = false;
+        });
+
+        test('does not start, and says why', async () => {
+            bound = true;
+
+            await expect(rig([], { places })).rejects.toThrow(`NanoGPT ${REASON}`);
+        });
+
+        test('while it runs takes no further turn', async () => {
+            const chat = await rig([() => reply('Hi.')], { places });
+            await chat.backend.start();
+            chat.backend.sendTurn(turn);
+            await chat.until(isDone);
+            const before = chat.events.length;
+
+            bound = true;
+            chat.backend.sendTurn(turn);
+
+            expect(chat.events.slice(before)).toEqual([{ type: 'turn.done', state: 'error', costUsd: 0, error: `NanoGPT ${REASON}` }]);
+            expect(chat.bodies).toHaveLength(1);
+        });
+
+        test('during a turn stops at its next round of tools', async () => {
+            const chat = await rig(
+                [
+                    () => {
+                        bound = true;
+
+                        return listCall();
+                    },
+                    () => reply('Never.')
+                ],
+                { places, mode: 'full-access' }
+            );
+            await chat.backend.start();
+            chat.backend.sendTurn(turn);
+
+            expect(await chat.until(isDone)).toMatchObject({ state: 'error', error: expect.stringContaining(REASON) });
+            expect(chat.bodies).toHaveLength(1);
+        });
+
+        test('while an approval waits runs nothing when it is given', async () => {
+            const chat = await rig([listCall, () => reply('Never.')], { places });
+            await chat.backend.start();
+            chat.backend.sendTurn(turn);
+            const approval = await chat.until((event) => event.type === 'approval.requested');
+
+            bound = true;
+            chat.backend.respondApproval((approval as { requestId: string }).requestId, 'allow');
+
+            expect(await chat.until(isDone)).toMatchObject({ state: 'error' });
+            expect(chat.events).toContainEqual(expect.objectContaining({ type: 'tool.done', state: 'error', output: expect.stringContaining('denied') }));
+            expect(chat.bodies).toHaveLength(1);
+        });
     });
 });

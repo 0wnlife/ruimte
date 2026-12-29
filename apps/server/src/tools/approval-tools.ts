@@ -24,10 +24,7 @@ interface ApprovalItem {
 /* The services behind the approvals, so a test hands in fakes. Each answers as the person would from the app. */
 export interface ApprovalPorts {
     content(projectId: string): Promise<ProjectContent>;
-    /*
-     * What a terminal agent's mode approval is kept under: the place (`approvalPlace`) of the project it runs in, which
-     * is another project's for a node a person placed there; null for a node no project this machine knows places.
-     */
+    /* What a terminal agent's mode approval is kept under: the place (`approvalPlace`) of its project; null for a node no project this machine knows holds. */
     modePlaceOf(nodeId: string): string | null;
     chatApprovals(chatId: string): Array<{ requestId: string; toolName: string; description: string | null }>;
     answerChat(chatId: string, requestId: string, decision: 'allow' | 'deny'): void;

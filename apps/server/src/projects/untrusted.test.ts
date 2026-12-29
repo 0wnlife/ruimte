@@ -6,7 +6,7 @@ import type { ChatProvider } from '@adecore/agents/providers';
 import { shippedProviders } from '../providers/table.ts';
 import { tempHomes } from '../temp-home-test-helpers.ts';
 import { PeerLinks } from './peer-links.ts';
-import { MACHINE_PLACE, UntrustedFolders, untrustedStartProblem } from './untrusted.ts';
+import { UntrustedFolders, untrustedStartProblem } from './untrusted.ts';
 
 const newHome = tempHomes('ruimte-untrusted-');
 let home: string;
@@ -76,7 +76,7 @@ describe('a folder made from work another machine sent', () => {
         cwds.set('other-chat', join(home, 'elsewhere'));
         expect(untrusted.node('person-chat')).toBe(true);
         expect(untrusted.node('other-chat')).toBe(false);
-        expect(untrusted.inFolder(worktree, MACHINE_PLACE)).toBe(true);
+        expect(untrusted.inFolder(worktree, null)).toBe(true);
     });
 
     test('a symlink into it does not hide it', async () => {
@@ -85,7 +85,7 @@ describe('a folder made from work another machine sent', () => {
         await symlink(worktree, join(home, 'shortcut'));
         await links.bind('machine-a', 'Studio', 'p');
         await links.recordTask('machine-a', 'given', { projectId: 'p', cwd: worktree, worktree: true });
-        expect(untrusted.inFolder(join(home, 'shortcut'), MACHINE_PLACE)).toBe(true);
+        expect(untrusted.inFolder(join(home, 'shortcut'), null)).toBe(true);
     });
 
     test('a task in the project folder itself leaves that folder trusted', async () => {
@@ -93,7 +93,7 @@ describe('a folder made from work another machine sent', () => {
         await mkdir(folder, { recursive: true });
         await links.bind('machine-a', 'Studio', 'p');
         await links.recordTask('machine-a', 'given', { projectId: 'p', cwd: folder, worktree: false });
-        expect(untrusted.inFolder(folder, MACHINE_PLACE)).toBe(false);
+        expect(untrusted.inFolder(folder, null)).toBe(false);
     });
 });
 

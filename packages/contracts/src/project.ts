@@ -104,14 +104,6 @@ function readEntry(
 export const NodeTitleSourceSchema = z.enum(['auto', 'user']);
 export type NodeTitleSource = z.infer<typeof NodeTitleSourceSchema>;
 
-/* The project a node runs in when that is not the project of its canvas. `name` and `folder` are what the daemon read for it; a save names only the id. */
-export const NodeRunsInSchema = z.object({
-    projectId: z.string().min(1),
-    name: z.string().optional(),
-    folder: z.string().optional()
-});
-export type NodeRunsIn = z.infer<typeof NodeRunsInSchema>;
-
 export const ProjectNodeSchema = keepingUnknown(
     z.object({
         id: z.string().min(1),
@@ -173,11 +165,7 @@ export const ProjectNodeSchema = keepingUnknown(
         routine: z.string().min(1).max(64).optional(),
         /* Design only: the chats started after the node's own, oldest first, read through `nodeChats`. Raw here, since the
            schema of a chat picks its node from this one. */
-        chats: z.array(RawEntrySchema).optional(),
-        /* Terminal and chat: the other project of this machine the node runs in, its folder, worktrees and environment, while it
-           stays on this canvas. The daemon lays it over what it sends and never writes it to a project file; a person's save that
-           names one binds it, and null takes it away. */
-        runsIn: NodeRunsInSchema.nullable().optional()
+        chats: z.array(RawEntrySchema).optional()
     })
 );
 export type ProjectNode = z.infer<typeof ProjectNodeSchema>;
@@ -1711,8 +1699,8 @@ export const ProjectLocalV1Schema = z.object({
 export const ProjectLocationSchema = EnvironmentPlaceSchema.extend({
     // The instance's title when the project was opened, so a list shows it without asking the provider.
     title: z.string().max(256),
-    // The POSIX folder inside that its worktrees go under, as the machine decided it; absent from an older machine.
-    worktreeRoot: z.string().min(1).optional()
+    // The POSIX folders inside that hold its worktrees, as the machine decided them: its own and, once its instance is ready, that of the repository it is a subfolder of.
+    worktreeRoots: z.array(z.string().min(1)).optional()
 });
 export type ProjectLocation = z.infer<typeof ProjectLocationSchema>;
 

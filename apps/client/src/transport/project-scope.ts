@@ -9,8 +9,10 @@ import { machineAnswers } from './features';
  * machine. So every file, byte and git request of such a project carries its id, and the machine answers it there,
  * never from its own disk. This is decided here, once for every request a window sends, rather than at each of the
  * hundred places that ask about a file: a request names the project when it is a file, byte, archive or git request,
- * its payload takes a `projectId`, and its path lies in the folders the project owns inside. That includes what needs a
- * file on the machine (`fs.reveal`, which copies it out there) and a clone or a folder completion inside. A machine project, and a
+ * its payload takes a `projectId`, and its path is an absolute POSIX path. A path outside the project's own folders goes
+ * inside too, where the machine refuses it: read from the machine's disk, a log an agent wrote to `/tmp` inside would be
+ * another file. What means the machine's own disk says so (`onMachineDisk`). That includes what needs a file on the
+ * machine (`fs.reveal`, which copies it out there) and a clone or a folder completion inside. A machine project, and a
  * machine from before projects inside environments, gets exactly the payload it was given.
  */
 
@@ -20,13 +22,25 @@ const PATH_FIELDS = ['path', 'cwd', 'folder', 'repo'] as const;
 // Requests that name absolute folders in a `paths` list; elsewhere `paths` are relative to a `cwd`.
 const LISTED_PATHS: ReadonlySet<RequestType> = new Set<RequestType>(['git.identity', 'git.workingAgents']);
 
-/* The open project inside an environment on this machine, with the folders it owns there; null for every other. */
+/*
+ * Requests that let go of what an earlier project may have held: they come after the window went on to another project,
+ * so a path the open one does not own is of the machine, as it was when the watch began.
+ */
+const RELEASES: ReadonlySet<RequestType> = new Set<RequestType>(['fs.unwatch', 'git.unwatch']);
+
+/* A payload about the machine's own disk, also while the open project lives inside an environment. */
+export function onMachineDisk<T extends object>(payload: T): T & { projectId: undefined } {
+    // Present and undefined: `scopeRequest` leaves a payload that names its project alone, and the wire drops the key.
+    return { ...payload, projectId: undefined };
+}
+
+/* The open project when it lives inside an environment on this machine, with the folders it owns there; null for every other. */
 function insideProject(endpointId: string, connection: Pick<ConnectionState, 'features'> | undefined): { projectId: string; roots: string[] } | null {
     const { current, currentEndpointId } = useProject.getState();
     if (current === null || current.location === undefined || currentEndpointId !== endpointId || !machineAnswers(connection, 'environment.browse')) {
         return null;
     }
-    return { projectId: current.projectId, roots: insideRootsOf(current.folder, current.location.worktreeRoot) };
+    return { projectId: current.projectId, roots: insideRootsOf(current.folder, current.location.worktreeRoots) };
 }
 
 /*
@@ -53,13 +67,18 @@ function namedPaths(type: RequestType, payload: Record<string, unknown>): string
     return [...named, ...listed].filter((value): value is string => typeof value === 'string');
 }
 
-/* The project id a path of the open project inside an environment travels with, for a URL the machine serves it at. */
-export function insideProjectIdFor(endpointId: string, connection: Pick<ConnectionState, 'features'> | undefined, path: string): string | null {
-    const inside = insideProject(endpointId, connection);
-    return inside !== null && isInsideRoots(inside.roots, path) ? inside.projectId : null;
+/* A path inside an environment is POSIX on every machine, so one of a Windows machine is never of the project. */
+function isPosixPath(path: string): boolean {
+    return path.startsWith('/');
 }
 
-/* The payload as it goes to the machine, with the project's id for a path inside. */
+/* The project id a path travels with while the open project lives inside an environment, for a URL the machine serves it at. */
+export function insideProjectIdFor(endpointId: string, connection: Pick<ConnectionState, 'features'> | undefined, path: string): string | null {
+    const inside = insideProject(endpointId, connection);
+    return inside !== null && isPosixPath(path) ? inside.projectId : null;
+}
+
+/* The payload as it goes to the machine, with the open project's id when that lives inside an environment. */
 export function scopeRequest(endpointId: string, connection: Pick<ConnectionState, 'features'> | undefined, type: RequestType, payload: unknown): unknown {
     if (!type.startsWith('fs.') && !type.startsWith('git.') && !type.startsWith('archive.') && type !== 'bytes.read') {
         return payload;
@@ -74,20 +93,14 @@ export function scopeRequest(endpointId: string, connection: Pick<ConnectionStat
     const fields = payload as Record<string, unknown>;
     if (type === 'bytes.read') {
         const resource = fields.resource as { kind?: unknown; path?: unknown; projectId?: unknown } | undefined;
-        if (resource?.kind !== 'file' || typeof resource.path !== 'string' || resource.projectId !== undefined || !isInsideRoots(inside.roots, resource.path)) {
+        if (resource?.kind !== 'file' || typeof resource.path !== 'string' || 'projectId' in resource || !isPosixPath(resource.path)) {
             return payload;
         }
         return { ...fields, resource: { ...resource, projectId: inside.projectId } };
     }
     const paths = namedPaths(type, fields);
-    if (!paths.some((path) => isInsideRoots(inside.roots, path))) {
-        return payload;
-    }
-    // One request runs in one place, so a list that also names folders of the machine stays on the machine.
-    if (LISTED_PATHS.has(type) && !paths.every((path) => isInsideRoots(inside.roots, path))) {
-        return payload;
-    }
-    if (fields.projectId !== undefined || !takesProjectId(type)) {
+    const isInside = RELEASES.has(type) ? (path: string) => isInsideRoots(inside.roots, path) : isPosixPath;
+    if (!paths.some(isInside) || 'projectId' in fields || !takesProjectId(type)) {
         return payload;
     }
     return { ...fields, projectId: inside.projectId };

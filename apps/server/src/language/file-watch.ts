@@ -13,6 +13,7 @@ export interface FileChange {
     type: 1 | 2 | 3;
 }
 
+/* What stands at a path, null for nothing. A rejection says it could not be asked, and the path is left out. */
 export type StatPath = (path: string) => Promise<'file' | 'directory' | null>;
 
 async function statPath(path: string): Promise<'file' | 'directory' | null> {
@@ -35,6 +36,8 @@ interface ProjectFileWatcherOptions {
     recursive?: boolean;
     /* How a file's path is made of its folder's; the machine's flavor when absent, POSIX for a project inside. */
     join?: (directory: string, name: string) => string;
+    /* The files under the folder now, asked after a burst too large to name them; without it such a burst goes by untold. */
+    everyFile?: (folder: string) => Promise<string[]>;
 }
 
 /*
@@ -53,6 +56,8 @@ export class ProjectFileWatcher {
     private readonly reopened = new Set<string>();
     /* The paths that moved in the burst, and whether the platform called one of its events a rename. */
     private readonly touched = new Map<string, boolean>();
+    /* A burst named no paths, so any file may have changed. */
+    private unnamed = false;
     private readonly settle: Settled;
     private flushing = false;
     private queued = false;
@@ -114,6 +119,11 @@ export class ProjectFileWatcher {
 
     private heard(directory: string, event: string, filename: string | null): void {
         if (filename === null) {
+            if (this.options.everyFile !== undefined) {
+                this.unnamed = true;
+                this.settle.nudge();
+            }
+
             return;
         }
         const path = (this.options.join ?? join)(directory, filename);
@@ -144,7 +154,26 @@ export class ProjectFileWatcher {
         }
     }
 
+    /* Takes every file a server asked about as changed. One that git no longer lists and that is gone stays untold. */
+    private async touchEveryFile(): Promise<void> {
+        this.unnamed = false;
+
+        try {
+            for (const path of (await this.options.everyFile?.(this.options.folder)) ?? []) {
+                if (!this.touched.has(path) && this.options.wants(path)) {
+                    this.touched.set(path, false);
+                }
+            }
+        } catch {
+            // The files cannot be asked for now, and the watch itself says when they are gone for good.
+        }
+    }
+
     private async readChanges(): Promise<void> {
+        if (this.unnamed) {
+            await this.touchEveryFile();
+        }
+
         const touched = [...this.touched];
         this.touched.clear();
         const changes: FileChange[] = [];
@@ -154,9 +183,9 @@ export class ProjectFileWatcher {
 
             await Promise.all(
                 batch.map(async ([path, renamed]) => {
-                    const found = await this.stat(path);
+                    const found = await this.stat(path).catch(() => 'unknown' as const);
 
-                    if (found === 'directory') {
+                    if (found === 'directory' || found === 'unknown') {
                         return;
                     }
 

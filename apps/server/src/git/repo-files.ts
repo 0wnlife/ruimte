@@ -1,37 +1,29 @@
-import { copyFile, mkdir } from 'node:fs/promises';
-import { hasErrorCode } from '@adecore/utils/errors';
-import { ProjectFsError, readAll } from '../disk/project-fs.ts';
-import { currentGit, gitInside, gitNative, gitPaths, realOfGit } from './run.ts';
+import { isAbsent, orAbsent, ProjectFsError } from '../disk/fs-error.ts';
+import { readAll, type FsKind } from '../disk/project-fs.ts';
+import { currentGit, gitNative, gitPaths, realOfGit } from './executor.ts';
 
 /*
- * The files of a repository as the executor in effect reaches them (`run.ts`): the machine's disk, or an
- * environment's through its `ProjectFs`. What git itself keeps there (`MERGE_HEAD`, the index) is read this way too.
+ * The files of a repository as the executor in effect reaches them (`executor.ts`). What git itself keeps there
+ * (`MERGE_HEAD`, the index) is read this way too. A file that is not there is an answer; one that could not be asked
+ * about throws, so nobody takes a worktree or a hook for gone because an environment did not answer.
  */
 
 // What a repository file read here is ever allowed to be; the callers keep tighter caps of their own.
 const MAX_REPO_FILE = 64 * 1024 * 1024;
 
 export async function repoFileExists(path: string): Promise<boolean> {
-    return await currentGit()
-        .fs.stat(path)
-        .then(
-            () => true,
-            () => false
-        );
+    return (await repoKind(path)) !== null;
 }
 
-export async function repoKind(path: string, follow = true): Promise<'file' | 'directory' | 'symlink' | 'other' | null> {
+export async function repoKind(path: string, follow = true): Promise<FsKind | null> {
     const fs = currentGit().fs;
 
-    return await (follow ? fs.stat(path) : fs.lstat(path)).then(
-        (stat) => stat.kind,
-        () => null
-    );
+    return (await orAbsent(follow ? fs.stat(path) : fs.lstat(path)))?.kind ?? null;
 }
 
-/* A file's bytes, or null when it is not there or larger than `maxBytes`. */
+/* A file's bytes, or null when it is not there. One larger than `maxBytes` fails with `too-large`. */
 export async function readRepoFile(path: string, maxBytes = MAX_REPO_FILE): Promise<Uint8Array | null> {
-    return await readAll(currentGit().fs, path, maxBytes).catch(() => null);
+    return await orAbsent(readAll(currentGit().fs, path, maxBytes));
 }
 
 export async function readRepoText(path: string, maxBytes = MAX_REPO_FILE): Promise<string | null> {
@@ -46,47 +38,26 @@ export async function writeRepoText(path: string, text: string): Promise<void> {
 
 /* Removes a file; one that is not there is no failure. */
 export async function removeRepoFile(path: string): Promise<void> {
-    try {
-        await currentGit().fs.delete(path);
-    } catch (error) {
-        if (!(error instanceof ProjectFsError && error.code === 'not-found')) {
-            throw error;
-        }
-    }
+    await orAbsent(currentGit().fs.delete(path));
 }
 
 /* A folder with everything in it, or a file; one that is not there is no failure. */
 export async function removeRepoTree(path: string): Promise<void> {
-    try {
-        await currentGit().fs.deleteTree(path);
-    } catch (error) {
-        if (!(error instanceof ProjectFsError && error.code === 'not-found')) {
-            throw error;
-        }
-    }
+    await orAbsent(currentGit().fs.deleteTree(path));
 }
 
-/* `mode` holds on the machine only; inside an environment the folder gets what the user there makes it with. */
 export async function makeRepoFolder(path: string, mode?: number): Promise<void> {
-    if (gitInside()) {
-        await currentGit().fs.mkdir(path, { recursive: true });
-    } else {
-        await mkdir(path, { recursive: true, ...(mode === undefined ? {} : { mode }) });
-    }
+    await currentGit().fs.mkdir(path, { recursive: true, mode });
 }
 
 /* Makes one folder that was not there; false when something stands at the path already. */
 export async function makeNewRepoFolder(path: string, mode?: number): Promise<boolean> {
     try {
-        if (gitInside()) {
-            await currentGit().fs.mkdir(path, { recursive: false });
-        } else {
-            await mkdir(path, mode === undefined ? {} : { mode });
-        }
+        await currentGit().fs.mkdir(path, { recursive: false, mode });
 
         return true;
     } catch (error) {
-        if (hasErrorCode(error, 'EEXIST') || (error instanceof ProjectFsError && error.code === 'exists')) {
+        if (error instanceof ProjectFsError && error.code === 'exists') {
             return false;
         }
 
@@ -96,25 +67,21 @@ export async function makeNewRepoFolder(path: string, mode?: number): Promise<bo
 
 /* Removes a folder only while it is empty; anything else stays without a word. */
 export async function removeEmptyRepoFolder(path: string): Promise<void> {
-    if ((await repoKind(path, false)) === 'directory') {
-        await currentGit()
-            .fs.delete(path)
-            .catch(() => undefined);
+    if ((await repoKind(path, false)) !== 'directory') {
+        return;
+    }
+    try {
+        await currentGit().fs.delete(path);
+    } catch (error) {
+        if (!isAbsent(error) && !(error instanceof ProjectFsError && error.code === 'exists')) {
+            throw error;
+        }
     }
 }
 
 /* Copies one file over another on the file system git runs on. */
 export async function copyRepoFile(from: string, to: string): Promise<void> {
-    if (!gitInside()) {
-        await copyFile(from, to);
-        return;
-    }
-
-    const copied = await currentGit().fs.spawn(['cp', '--', from, to], { cwd: gitPaths().dirname(to) });
-
-    if (copied.code !== 0) {
-        throw new Error(copied.stderr.trim() || 'cp failed');
-    }
+    await currentGit().fs.copy(from, to, { exclusive: false });
 }
 
 /* `realOfNearest` of `disk/real-path.ts` on the file system git runs on. */

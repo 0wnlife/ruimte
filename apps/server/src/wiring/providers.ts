@@ -1,4 +1,4 @@
-import { cliExecutable, type LaunchDecorator, type ProviderAccountsService } from '@adecore/agents/providers';
+import { cliExecutable, type ProviderAccountsService } from '@adecore/agents/providers';
 import type { AgentKind } from '@ruimte/contracts';
 import { ownsSettings } from '../agents/install.ts';
 import { AgentIntegrations } from '../agents/integrations.ts';
@@ -6,6 +6,7 @@ import { bestEffort } from '../best-effort.ts';
 import type { ServerConfig } from '../config.ts';
 import { AcpRegistry } from '../providers/acp-registry.ts';
 import type { AnthropicClaudeApiService } from '../providers/anthropic-claude-api-service.ts';
+import type { ChatPlaces } from '../providers/chat-places.ts';
 import { CliVersions, type OwnInstall } from '../providers/cli-versions.ts';
 import { ModelCatalogFeed } from '../providers/model-catalogs.ts';
 import type { NanoGptService } from '../providers/nanogpt-service.ts';
@@ -48,11 +49,11 @@ export async function wireProviders(
     alongside: () => Promise<void>,
     fetched: () => void,
     seams: Pick<DaemonSeams, 'providers' | 'accounts'>,
-    launch: LaunchDecorator
+    places: ChatPlaces
 ): Promise<ProvidersBundle> {
     const providers = new ProviderRegistry({
         home: config.home,
-        launch,
+        places,
         ...(seams.providers.codexHelp === null ? {} : { commands: { codexHelp: seams.providers.codexHelp } }),
         ...(seams.providers.detect === null ? {} : { detect: seams.providers.detect }),
         onList: () => {
@@ -106,7 +107,7 @@ export async function wireProviders(
     // At the start, so a list the vendor changed while the machine was off is in the first picker.
     void refreshModels();
     const registry = new AcpRegistry({ home: config.home });
-    const registryAgents = new RegistryAgents({ home: config.home, registry, providers, launch });
+    const registryAgents = new RegistryAgents({ home: config.home, registry, providers, places });
     registryAgents.load();
     const ownInstall = (kind: AgentKind): OwnInstall | null => {
         const agent = registryAgents.installed().find((candidate) => candidate.kind === kind);

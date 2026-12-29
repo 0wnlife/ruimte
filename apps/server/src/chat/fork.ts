@@ -1,5 +1,4 @@
 import { randomUUID } from 'node:crypto';
-import { join } from 'node:path';
 import { ChatError as AgentChatError, runningInBackground, type ForkKept } from '@adecore/agents/chat';
 import type { AgentLineageStore } from '@adecore/agents/coordination';
 import { narrowerMode, AccountError, storedAccount, codexServiceTier, codexThreadOptions, type ChatProvider } from '@adecore/agents/providers';
@@ -34,12 +33,14 @@ import {
 } from '@ruimte/contracts';
 import { withDesignChat } from '../agent-calls/design-chats.ts';
 import type { AgentHost, MachineHost, ProjectHost } from '../agent-calls/host.ts';
+import { onProjectFs, projectFsOf } from '../agent-calls/project-place.ts';
 import { branchSlug } from '../agent-calls/worktree.ts';
 import { agentNode, grownGroup } from '../canvas/agent-nodes.ts';
 import { MAX_CANVAS_NODES } from '../canvas/nodes.ts';
 import { containersOf, groupMembers, placeFree, placeInGroup } from '../canvas/placement.ts';
 import { errorText } from '../error-text.ts';
 import type { Checkpoints } from '../git/checkpoints.ts';
+import { gitPaths } from '../git/executor.ts';
 import { uncopiedSentence } from '../git/ignored-copies.ts';
 import { git } from '../git/run.ts';
 import type { WorktreeWant } from '../git/worktree-host.ts';
@@ -92,8 +93,6 @@ export interface ChatForkDeps {
     /* The model and mode a chat of this CLI starts with (the one named, else the newest composer pick). */
     startingPoint(provider: AgentKind, selection?: ModelSelection): { selection: ModelSelection; runtimeMode?: RuntimeMode; contextWindow: number | null };
     locate(id: string): IndexedPlace | null;
-    /* The other project of this machine a node runs in, which its fork inherits; absent where every node runs in the project of its canvas. */
-    placementOf?(id: string): { projectId: string; folder: string | null } | null;
     titleFor(id: string): string | null;
     read: ProjectHost['read'];
     mutate: ProjectHost['mutate'];
@@ -107,6 +106,8 @@ export interface ChatForkDeps {
     forkCodex(input: { source: ChatInfo; at: ThreadCutPoint; cwd: string }): Promise<string>;
     /* An ACP agent's own copy of the whole session of a chat, or null where the agent copies none. */
     forkSession(input: { source: ChatInfo; cwd: string }): Promise<string | null>;
+    /* Runs work with git where the project of a chat lives, which for one inside an environment is there and never here. */
+    inPlaceOf<T>(chatId: string, work: () => Promise<T>): Promise<T>;
     branchesOf(folder: string): Promise<string[] | null>;
     /* A worktree on a new branch for the fork, with the folder in it that matches the original's, and how to take it back. */
     addWorktree(input: {
@@ -285,6 +286,10 @@ async function forkSource(deps: ChatForkDeps, chatId: string, turnId: string): P
 
 /* What the fork dialog needs to know before it offers a worktree and the files of a turn. */
 export async function readForkInfo(deps: ChatForkDeps, payload: ChatForkInfoPayload): Promise<ChatForkInfoResult> {
+    return await deps.inPlaceOf(payload.chatId, () => forkInfoIn(deps, payload));
+}
+
+async function forkInfoIn(deps: ChatForkDeps, payload: ChatForkInfoPayload): Promise<ChatForkInfoResult> {
     const { info, turns, index } = await forkSource(deps, payload.chatId, payload.turnId);
     const branches = await deps.branchesOf(info.cwd);
     if (branches === null) {
@@ -422,6 +427,10 @@ async function copyConversation(
  * the original's group, growing it when it has no room, and gets the lines that point into the original.
  */
 export async function forkChat(deps: ChatForkDeps, payload: ChatForkPayload, opener?: ForkOpener, takesOver = false): Promise<ChatForkResult> {
+    return await deps.inPlaceOf(payload.chatId, () => forkIn(deps, payload, opener, takesOver));
+}
+
+async function forkIn(deps: ChatForkDeps, payload: ChatForkPayload, opener: ForkOpener | undefined, takesOver: boolean): Promise<ChatForkResult> {
     if (deps.relocating?.(payload.chatId) === true) {
         throw new ChatError('chat-busy', 'The chat is moving to a project. Fork it when that is done');
     }
@@ -471,9 +480,7 @@ export async function forkChat(deps: ChatForkDeps, payload: ChatForkPayload, ope
     const forkId = newId('chat', await deps.read(place.projectId));
 
     const undo = new UndoSteps();
-    // A fork of a chat that runs in another project runs there too, and its worktree is that project's.
-    const placedIn = deps.placementOf?.(payload.chatId)?.projectId ?? null;
-    const folder = await forkFolder(deps, payload, source, { id: forkId, title, projectId: placedIn ?? place.projectId }, undo);
+    const folder = await forkFolder(deps, payload, source, { id: forkId, title, projectId: place.projectId }, undo);
     const { files, cwd } = folder;
     const agentSessionId = asText ? null : await undo.guard(() => copyConversation(deps, info, cut, native, cwd, undo), cliRefusal);
     // Without a copy of the CLI's own, the fork's agent reads the conversation as text in front of its first prompt.
@@ -536,24 +543,9 @@ export async function forkChat(deps: ChatForkDeps, payload: ChatForkPayload, ope
         await deps.copySidecars(payload.chatId, forkId, { item: (itemId) => copiedIds.has(itemId), visual: visualKept(copied, turn) });
     });
     return undo.guard(() =>
-        deps.mutate(place.projectId, async (content) => {
-            const landing = await landFork(content, {
-                deps,
-                payload,
-                place,
-                forkId,
-                forkInfo,
-                title,
-                provider,
-                account,
-                cwd,
-                worktree: folder.worktree,
-                opener,
-                takesOver
-            });
-            const onCanvas = landing.content !== null && landing.result.viewId !== forkId && landing.result.nodeId === forkId;
-            return placedIn !== null && onCanvas ? { ...landing, bindProjects: new Map([[forkId, placedIn]]) } : landing;
-        })
+        deps.mutate(place.projectId, (content) =>
+            landFork(content, { deps, payload, place, forkId, forkInfo, title, provider, account, cwd, worktree: folder.worktree, opener, takesOver })
+        )
     );
 }
 
@@ -872,7 +864,7 @@ export function chatForkDeps(wiring: {
     host: {
         starts: Pick<AgentHost['starts'], 'installedAgents' | 'provider'>;
         untrusted: Pick<AgentHost['untrusted'], 'node'>;
-        projects: Pick<ProjectHost, 'locate' | 'read' | 'mutate' | 'placementOf'>;
+        projects: Pick<ProjectHost, 'locate' | 'read' | 'mutate' | 'fsOf'>;
         machine: Pick<MachineHost, 'nodeSize'>;
     };
     titleFor(id: string): string | null;
@@ -889,7 +881,6 @@ export function chatForkDeps(wiring: {
         relocating: (chatId) => wiring.chats.core.isRelocating(chatId),
         startingPoint: (provider, selection) => wiring.chats.core.startingPoint(provider, selection),
         locate: (id) => wiring.host.projects.locate(id),
-        placementOf: (id) => wiring.host.projects.placementOf?.(id) ?? null,
         titleFor: (id) => wiring.titleFor(id),
         read: (projectId) => wiring.host.projects.read(projectId),
         mutate: (projectId, apply) => wiring.host.projects.mutate(projectId, apply),
@@ -927,6 +918,13 @@ export function chatForkDeps(wiring: {
             const sessions = wiring.host.starts.provider(source.provider).sessions;
             return sessions === undefined ? null : sessions.fork(wiring.chats.core.threadProcess(source), { sessionId: source.agentSessionId ?? '', cwd });
         },
+        inPlaceOf: async (chatId, work) => {
+            const place = wiring.host.projects.locate(chatId);
+            if (place === null) {
+                throw new ChatError('chat-not-found', `${chatId} is in no project this machine knows`);
+            }
+            return await onProjectFs(projectFsOf(wiring.host.projects, place.projectId), work);
+        },
         branchesOf: (folder) => worktrees.branches(folder).catch(() => null),
         addWorktree: async ({ cwd, want, projectId, nodeId, from }) => {
             if ((await worktrees.sets.holding(cwd)) !== null) {
@@ -938,7 +936,7 @@ export function chatForkDeps(wiring: {
             const { worktree, uncopied } = 'branch' in want ? await worktrees.add(cwd, want.branch, origin) : await worktrees.addFresh(cwd, want.fresh, origin);
             return {
                 worktree,
-                cwd: prefix === '' ? worktree.path : join(worktree.path, prefix).replace(/\/$/, ''),
+                cwd: prefix === '' ? worktree.path : gitPaths().join(worktree.path, prefix).replace(/\/$/, ''),
                 ...(uncopied === undefined ? {} : { uncopied }),
                 // Made a moment ago by this fork, and only taken back because the fork itself was refused.
                 undo: async () => {

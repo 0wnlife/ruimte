@@ -5,6 +5,7 @@ import { ManualClock } from '@adecore/agents/testing';
 import type { Worktree } from '@ruimte/contracts';
 import { turnsOf } from '../chat/chat-test-helpers.ts';
 import { leadProject } from '../chat/lead-chat-test-helpers.ts';
+import { machineService } from '../git/machine.ts';
 import { initRepo, repoTemplate, type RepoTemplate, NO_WORKTREE_AGENTS } from '../git/test-repo.ts';
 import { Worktrees } from '../git/worktrees.ts';
 import { projectOverlays } from '../projects/overlays.ts';
@@ -39,7 +40,7 @@ async function boot(projectFolder: string): Promise<void> {
     const opened = await store.openProject({ folder });
     projectId = opened.summary.projectId;
     await store.save(projectId, opened.document.rev, leadProject());
-    worktrees = new Worktrees(home, NO_WORKTREE_AGENTS);
+    worktrees = machineService(new Worktrees(home, NO_WORKTREE_AGENTS));
     daemon = await bootTestDaemon({ home, store, clock: new ManualClock(), worktrees });
 }
 

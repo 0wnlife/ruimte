@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it } from 'bun:test';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tempHomes } from '../temp-home-test-helpers.ts';
+import { placeInside } from '../testing/fake-instance.ts';
 import { FakeProjectFs } from '../testing/fake-project-fs.ts';
 import { HOME_SCRIPT, InsideStubs, RUNTIME_SCRIPT, STAGE_SCRIPT } from './inside-stubs.ts';
 import { fakeStubScripts } from './test-fakes.ts';
@@ -21,11 +22,14 @@ beforeEach(async () => {
 });
 
 function rig(fail?: string): FakeProjectFs {
-    const fs: FakeProjectFs = new FakeProjectFs({ key: 'ext/box/c1', spawn: fakeStubScripts(() => fs, HOME, fail) });
+    const fs: FakeProjectFs = new FakeProjectFs({
+        place: placeInside({ environment: 'ext/box', instance: 'c1' }),
+        spawn: fakeStubScripts(() => fs, HOME, fail)
+    });
     return fs.seed({ [`${FOLDER}/composer.json`]: '{}' });
 }
 
-const runs = (fs: FakeProjectFs, script: string) => fs.spawned.filter((spawn) => spawn.argv[2] === script);
+const runs = (fs: FakeProjectFs, script: string) => fs.ran.filter((spawn) => spawn.argv[2] === script);
 
 describe('the PHP stubs inside', () => {
     it('copies the stubs of the machine once into the home inside, by their content, and keeps the storage beside them', async () => {
@@ -41,8 +45,8 @@ describe('the PHP stubs inside', () => {
         // The server reads its own marker as a whole stubs folder, so it fetches nothing.
         expect(fs.exists(`${paths.stubsPath}/.complete`)).toBe(true);
         expect(fs.exists(paths.storagePath)).toBe(true);
-        expect((await fs.list(`${HOME}/.cache/ruimte/php-stubs`)).map((entry) => entry.name)).toEqual([paths.stubsPath.split('/').pop()!]);
-        expect(fs.spawned.every((spawn) => spawn.options.cwd === FOLDER)).toBe(true);
+        expect((await fs.names(`${HOME}/.cache/ruimte/php-stubs`)).map((entry) => entry.name)).toEqual([paths.stubsPath.split('/').pop()!]);
+        expect(fs.ran.every((spawn) => spawn.options.cwd === FOLDER)).toBe(true);
 
         // Another start, and another daemon that never copied them, find them there.
         expect(await inside.phpPaths(fs, FOLDER, stubs)).toEqual(paths);
@@ -93,7 +97,7 @@ describe('the PHP stubs inside', () => {
         const failing = rig(RUNTIME_SCRIPT);
 
         await expect(new InsideStubs().phpPaths(failing, FOLDER, stubs)).rejects.toThrow('Could not copy the stubs inside: no room');
-        expect(await failing.list(`${HOME}/.cache/ruimte/php-stubs`)).toEqual([]);
+        expect(await failing.names(`${HOME}/.cache/ruimte/php-stubs`)).toEqual([]);
     });
 
     it('copies nothing and refuses without the stubs of an install on the machine', async () => {
@@ -101,7 +105,7 @@ describe('the PHP stubs inside', () => {
 
         await expect(new InsideStubs().phpPaths(fs, FOLDER, null)).rejects.toThrow('Install the PHP language server on this machine first');
         await expect(new InsideStubs().phpPaths(fs, FOLDER, join(stubs, 'standard'))).rejects.toThrow('Install the PHP language server');
-        expect(fs.spawned).toEqual([]);
+        expect(fs.ran).toEqual([]);
     });
 
     it('refuses a home inside that is no absolute path', async () => {

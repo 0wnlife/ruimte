@@ -1130,7 +1130,13 @@ export class LanguageServer {
                       cwd: this.options.folder,
                       env: { ...runtime.env, ...env }
                   }
-                : { command: own, args: profile.args(context), cwd: this.options.folder, env }
+                : {
+                      command: own,
+                      args: profile.args(context),
+                      cwd: this.options.folder,
+                      env,
+                      ...(profile.approvedEnv === undefined ? {} : { approvedEnv: profile.approvedEnv })
+                  }
         );
         const rootUri = pathToFileUri(this.options.folder);
         const configuration = configurationOf(profile, context);

@@ -1,4 +1,5 @@
 import { describe, expect, test } from 'bun:test';
+import { placeInside } from '../testing/fake-instance.ts';
 import { FakeProjectFs } from '../testing/fake-project-fs.ts';
 import { insideWorktreeRoot, insideWorktreeRootsOf, repositoryRootsOf, rootsOf } from './location.ts';
 
@@ -6,7 +7,7 @@ const beside = (_place: string, path: string) => insideWorktreeRoot(path);
 
 function inRepository(top: string | null) {
     return new FakeProjectFs({
-        key: 'ext/containers/box',
+        place: placeInside({ environment: 'ext/containers', instance: 'box' }),
         spawn: () =>
             top === null
                 ? { code: 128, stdout: new Uint8Array(), stderr: 'not a git repository' }
@@ -41,15 +42,17 @@ describe('the roots a file guest may touch for a project inside', () => {
 
         expect(await insideWorktreeRootsOf(fs, '/workspaces/repo/web', beside)).toEqual(['/workspaces/repo/worktree/web', '/workspaces/worktree/repo']);
         expect(await insideWorktreeRootsOf(fs, '/workspaces/repo/web/', beside)).toEqual(['/workspaces/repo/worktree/web', '/workspaces/worktree/repo']);
-        expect(fs.spawned).toHaveLength(1);
+        expect(fs.ran).toHaveLength(1);
         expect(await insideWorktreeRootsOf(inRepository(null), '/workspaces/repo/web', beside)).toEqual(['/workspaces/repo/worktree/web']);
     });
 
     test('ask git again when the guest could not answer', async () => {
-        const fs = new FakeProjectFs({ key: 'ext/containers/box' }).seed({ '/workspaces/repo/web/package.json': '{}' });
+        const fs = new FakeProjectFs({ place: placeInside({ environment: 'ext/containers', instance: 'box' }) }).seed({
+            '/workspaces/repo/web/package.json': '{}'
+        });
 
         expect(await insideWorktreeRootsOf(fs, '/workspaces/repo/web', beside)).toEqual(['/workspaces/repo/worktree/web']);
         expect(await insideWorktreeRootsOf(fs, '/workspaces/repo/web', beside)).toEqual(['/workspaces/repo/worktree/web']);
-        expect(fs.spawned).toHaveLength(2);
+        expect(fs.ran).toHaveLength(2);
     });
 });

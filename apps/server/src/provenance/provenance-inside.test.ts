@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { AgentEvent } from '@adecore/agents/host';
 import type { ChatToolItem } from '@ruimte/contracts';
+import { placeInside } from '../testing/fake-instance.ts';
 import { FakeProjectFs } from '../testing/fake-project-fs.ts';
 import { ProvenanceService, type ProvenanceChat } from './provenance-service.ts';
 
@@ -60,7 +61,10 @@ async function serviceOn(fsOf: (projectId: string) => FakeProjectFs | null): Pro
 
 describe('provenance of a project inside an environment', () => {
     test('reads the file and asks git through the project’s files, never the machine', async () => {
-        const fs = new FakeProjectFs({ key: 'dev/box', spawn: () => ({ code: 128, stdout: new Uint8Array(), stderr: 'not a repository' }) }).seed({
+        const fs = new FakeProjectFs({
+            place: placeInside({ environment: 'dev', instance: 'box' }),
+            spawn: () => ({ code: 128, stdout: new Uint8Array(), stderr: 'not a repository' })
+        }).seed({
             [FILE]: 'one\ntwo\n'
         });
         const service = await serviceOn(() => fs);
@@ -72,11 +76,13 @@ describe('provenance of a project inside an environment', () => {
         expect(read.lines).toBe(2);
         expect(read.runs).toHaveLength(1);
         expect(read.runs[0]).toMatchObject({ start: 1, end: 2, via: 'tool', chatId: 'chat-a' });
-        expect(fs.spawned.some(({ argv, options }) => argv.join(' ') === 'git rev-parse --show-toplevel' && options.cwd === FOLDER)).toBe(true);
+        expect(
+            fs.ran.some(({ argv, options }) => argv[0] === 'git' && argv.slice(-2).join(' ') === 'rev-parse --show-toplevel' && options.cwd === FOLDER)
+        ).toBe(true);
     });
 
     test('a relative write lands under the chat’s cwd inside, in POSIX', async () => {
-        const fs = new FakeProjectFs({ key: 'dev/box' }).seed({ [FILE]: 'a\n' });
+        const fs = new FakeProjectFs({ place: placeInside({ environment: 'dev', instance: 'box' }) }).seed({ [FILE]: 'a\n' });
         const service = await serviceOn(() => fs);
 
         service.consume({ event: 'chat.event', payload: { chatId: 'chat-a', event: { type: 'item', item: writeItem('score.ts', 'a\n') } } } as AgentEvent);
@@ -86,7 +92,7 @@ describe('provenance of a project inside an environment', () => {
     });
 
     test('a path outside the project is refused before anything is read', async () => {
-        const fs = new FakeProjectFs({ key: 'dev/box' }).seed({ '/etc/passwd': 'root' });
+        const fs = new FakeProjectFs({ place: placeInside({ environment: 'dev', instance: 'box' }) }).seed({ '/etc/passwd': 'root' });
         const service = await serviceOn(() => fs);
 
         expect(service.read('p1', '/etc/passwd')).rejects.toThrow('is not in project p1');

@@ -1,8 +1,9 @@
-import { basename } from 'node:path';
 import { fileExists } from '@adecore/utils/fs';
 import { initialIconOf, type ProjectIcon, type ProjectNameSource, type ProjectSetIconPayload, type ProjectSummary } from '@ruimte/contracts';
-import { hostFs, type ProjectFs } from '../disk/project-fs.ts';
-import { locationKey, type ProjectFsSource } from '../environments/location.ts';
+import { hostFs } from '../disk/host-fs.ts';
+import { pathsOf } from '../disk/paths.ts';
+import type { ProjectFs } from '../disk/project-fs.ts';
+import { insideWorktreeRootsOf, locationKey, type InsideLocation, type ProjectFsSource } from '../environments/location.ts';
 import { existsIn } from './project-disk.ts';
 import { documentPathInFolder, removeIconFiles, writeIconFile } from './project-files.ts';
 import { IdentityCache, servedIcon, type DerivedIcon } from './project-identity.ts';
@@ -15,6 +16,11 @@ export function isIconFile(filename: string): boolean {
 
 export function sameIcon(left: ProjectIcon | null, right: ProjectIcon | null): boolean {
     return left === right || (left !== null && right !== null && left.kind === right.kind && left.value === right.value);
+}
+
+/* Every root a file request of the project may reach a worktree in; while its instance is not ready, only the one known without asking git inside. */
+async function worktreeRootsOf(files: ProjectFsSource, location: InsideLocation, folder: string, fs: ProjectFs | null): Promise<string[]> {
+    return fs === null ? [files.worktreeRootOf(locationKey(location), folder)] : insideWorktreeRootsOf(fs, folder, files.worktreeRootOf);
 }
 
 /* What a project looks like in a client's list: the name and color from its file, and the icon chosen there or found in its folder. */
@@ -82,8 +88,7 @@ export class ProjectSummaries {
                 environment: location.environment,
                 instance: location.instance,
                 title: location.title,
-                // As the machine decided it for this instance and folder, so a client sends the files of a worktree there inside too.
-                ...(files === null ? {} : { worktreeRoot: files.worktreeRootOf(locationKey(location), entry.folder) })
+                ...(files === null ? {} : { worktreeRoots: await worktreeRootsOf(files, location, entry.folder, fs) })
             }
         };
     }
@@ -146,5 +151,5 @@ function imageIcon(icon: DerivedIcon): ProjectIcon {
 
 /* A name that still matches the folder's is the folder's, even one typed by hand: nothing on disk says otherwise. */
 function nameSourceOf(name: string, folder: string): ProjectNameSource {
-    return name === basename(folder) ? 'folder' : 'chosen';
+    return name === pathsOf(folder).basename(folder) ? 'folder' : 'chosen';
 }

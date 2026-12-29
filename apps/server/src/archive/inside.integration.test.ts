@@ -8,6 +8,7 @@ import { buildTar, buildZip } from '../disk/test-archives.ts';
 import { startGuestFs, type GuestFs } from '../environments/guest-client.ts';
 import { insideWorktreeRoot } from '../environments/location.ts';
 import { insidePlaces, type InsidePlace } from '../fs/inside-place.ts';
+import { placeInside } from '../testing/fake-instance.ts';
 import { listArchive, readArchiveEntry } from './archive.ts';
 import { planExtractInside } from './extract-inside.ts';
 import { fsArchive } from './source.ts';
@@ -39,7 +40,7 @@ beforeAll(async () => {
     await symlink(Bun.which(runtime)!, join(bin, runtime));
     await symlink(Bun.which('sh')!, join(bin, 'sh'));
     guest = await startGuestFs({
-        key: 'test/inside',
+        place: placeInside({ environment: 'test', instance: 'inside' }),
         prefix: [],
         joinsArguments: false,
         roots: [folder, join(base, 'worktree', 'app')],

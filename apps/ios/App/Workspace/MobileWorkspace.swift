@@ -587,6 +587,8 @@ final class MobileWorkspace {
         if kind == "terminal" {
             payload["cols"] = .number(100)
             payload["rows"] = .number(30)
+            // No save may have told the machine about this terminal yet, and its project decides where it runs.
+            payload["projectId"] = .string(projectID)
             if let provider = metadata["provider"] {
                 var agent: [String: JSONValue] = ["kind": provider]
                 for key in ["resume", "runtimeMode"] { agent[key] = metadata[key] }

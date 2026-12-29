@@ -4,7 +4,10 @@ import { join, win32 } from 'node:path';
 import { FakeWatch } from '@adecore/agents/testing';
 import { pathToFileUri } from '@adecore/lsp';
 import type { LanguageServerStatus } from '@ruimte/contracts';
+import { MAX_WATCH_PATHS } from '../disk/project-fs.ts';
+import { locationKey, type ProjectFsSource } from '../environments/location.ts';
 import { tempHomes } from '../temp-home-test-helpers.ts';
+import { placeInside } from '../testing/fake-instance.ts';
 import { FakeProjectFs } from '../testing/fake-project-fs.ts';
 import { CustomLanguageServers } from './custom.ts';
 import { LanguageHost } from './host.ts';
@@ -16,6 +19,8 @@ import { fakeStubScripts, FULL_CAPABILITIES, fakeSpawner, settle, type FakeSpawn
 import { WorktreeBuildChoices } from './worktree-build.ts';
 
 const FOLDER = '/workspaces/app';
+const BOX = { environment: 'ext/box', instance: 'c1' };
+const BOX_KEY = locationKey(BOX);
 const newHome = tempHomes('ruimte-language-inside-');
 let root = '';
 
@@ -60,7 +65,7 @@ function insideRig(
 ): InsideRig {
     const spawner = fakeSpawner(options.capabilities);
     const fs: FakeProjectFs = new FakeProjectFs({
-        key: 'ext/box/c1',
+        place: placeInside(BOX),
         ...(options.home === undefined ? {} : { spawn: fakeStubScripts(() => fs, options.home) })
     }).seed({ [`${FOLDER}/package.json`]: '{}', [`${FOLDER}/src/a.ts`]: 'let a = 1;\n' });
     const watch = new FakeWatch();
@@ -68,7 +73,7 @@ function insideRig(
     const machineRefused: string[] = [];
     const programs = new Set(options.programs ?? ['tsgo']);
     const listeners = new Set<(status: LanguageServerStatus) => void>();
-    const readyListeners = new Set<(key: string) => void>();
+    const readyListeners = new Set<Parameters<ProjectFsSource['onReadyChange']>[0]>();
     let isReady = options.ready !== false;
     const requireReady = (): void => {
         if (!isReady) {
@@ -93,7 +98,7 @@ function insideRig(
             isReady = ready;
             rig.fs = files;
             for (const listener of readyListeners) {
-                listener('ext/box/c1');
+                listener(BOX_KEY);
             }
             await settle();
         },
@@ -108,7 +113,7 @@ function insideRig(
         }
     };
     const inside: LanguageInside = {
-        locationOf: (projectId) => (projectId === 'p1' ? { key: 'ext/box/c1', title: 'Box' } : null),
+        locationOf: (projectId) => (projectId === 'p1' ? { key: BOX_KEY, title: 'Box' } : null),
         fsOf: () => {
             requireReady();
             return rig.fs;
@@ -349,7 +354,7 @@ describe('a project that lives inside an environment', () => {
         expect(opened.servers).toEqual(['typescript', saved.id]);
         const spec = specs.find((candidate) => candidate.command === 'mine');
         expect(spec).toMatchObject({ args: ['--stdio'], cwd: FOLDER });
-        expect(spec?.env.MINE_LOG).toBe('off');
+        expect(spec?.approvedEnv?.MINE_LOG).toBe('off');
         const options = spawner.processes.map(
             (candidate) => (candidate.server.paramsOf('initialize')[0] as { initializationOptions?: unknown }).initializationOptions
         );
@@ -397,7 +402,7 @@ describe('a project that lives inside an environment', () => {
             programs: ['tsgo', 'mine'],
             untrusted: (path, instance) => {
                 asked.push([path, instance]);
-                return instance === 'ext/box/c1';
+                return instance === BOX_KEY;
             }
         });
         await host.customSave({ name: 'Mine', command: 'mine', args: [], languages: ['typescript'], patterns: [] });
@@ -405,7 +410,7 @@ describe('a project that lives inside an environment', () => {
         const opened = await host.open('client-1', { projectId: 'p1', path: 'src/a.ts', languageId: 'typescript', text: 'let a = 1;\n' });
 
         expect(opened.servers).toEqual(['typescript']);
-        expect(asked[0]).toEqual([FOLDER, 'ext/box/c1']);
+        expect(asked[0]).toEqual([FOLDER, BOX_KEY]);
     });
 
     it('watches the files inside through the project file system for a server that asked', async () => {
@@ -418,11 +423,29 @@ describe('a project that lives inside an environment', () => {
             registrations: [{ id: 'py', method: 'workspace/didChangeWatchedFiles', registerOptions: { watchers: [{ globPattern: '**/*.py' }] } }]
         });
         await settle();
-        await fs.write(`${FOLDER}/gen.py`, new TextEncoder().encode('x = 1\n'), { atomic: false });
-        await watch.settle();
-        await settle();
+        const told = async (): Promise<unknown> => {
+            await watch.settle();
+            await settle();
+            return python!.server.paramsOf('workspace/didChangeWatchedFiles').at(-1);
+        };
+        const changes = (type: 1 | 2 | 3, ...names: string[]) => ({ changes: names.map((name) => ({ uri: pathToFileUri(`${FOLDER}/${name}`), type })) });
 
-        expect(python!.server.paramsOf('workspace/didChangeWatchedFiles')).toEqual([{ changes: [{ uri: pathToFileUri(`${FOLDER}/gen.py`), type: 2 }] }]);
+        await fs.write(`${FOLDER}/gen.py`, new TextEncoder().encode('x = 1\n'), { atomic: false });
+        expect(await told()).toEqual(changes(1, 'gen.py'));
+        await fs.write(`${FOLDER}/gen.py`, new TextEncoder().encode('x = 2\n'), { atomic: false });
+        expect(await told()).toEqual(changes(2, 'gen.py'));
+        await fs.delete(`${FOLDER}/gen.py`);
+        expect(await told()).toEqual(changes(3, 'gen.py'));
+
+        // A burst too large to name its files, as a checkout there makes.
+        fs.seed({ [`${FOLDER}/a.py`]: '', [`${FOLDER}/lib/b.py`]: '', [`${FOLDER}/lib/b.txt`]: '' });
+        fs.touch(...Array.from({ length: MAX_WATCH_PATHS + 1 }, (_, index) => `${FOLDER}/${index}.txt`));
+        expect(await told()).toEqual(changes(2, 'a.py', 'lib/b.py'));
+
+        // One that cannot be asked about now is not gone.
+        fs.refuse(`${FOLDER}/a.py`, 'timeout');
+        fs.touch(`${FOLDER}/a.py`, `${FOLDER}/lib/b.py`);
+        expect(await told()).toEqual(changes(2, 'lib/b.py'));
     });
 
     it('holds back a kind that builds code in a worktree of an agent inside', async () => {
@@ -512,7 +535,7 @@ describe('a project that lives inside an environment', () => {
             registrations: [{ id: 'py', method: 'workspace/didChangeWatchedFiles', registerOptions: { watchers: [{ globPattern: '**/*.py' }] } }]
         });
         await settle();
-        const next = new FakeProjectFs({ key: 'ext/box/c1' }).seed({ [`${FOLDER}/main.py`]: '' });
+        const next = new FakeProjectFs({ place: placeInside(BOX, 2) }).seed({ [`${FOLDER}/main.py`]: '' });
 
         await turn(false);
         await turn(true, next);

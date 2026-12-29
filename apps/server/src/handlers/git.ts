@@ -7,11 +7,14 @@ import {
     type GitActionPhase,
     type GitActionResult,
     type GitWorkingAgent,
+    type RequestMap,
     type RequestType
 } from '@ruimte/contracts';
 import type { Area } from '../area.ts';
 import { bestEffort } from '../best-effort.ts';
+import { storedPlace } from '../disk/fs-place.ts';
 import type { MachineHome } from '../disk/machine-home.ts';
+import { readyFs, type FsLookup } from '../disk/project-fs.ts';
 import { type Dispatcher, type UsageCount } from '../dispatcher.ts';
 import { judgeChange, type InsidePlaces } from '../fs/inside-place.ts';
 import { GitActions } from '../git/actions.ts';
@@ -24,6 +27,7 @@ import { cloneRepository } from '../git/clone.ts';
 import { compareBranches, compareCommits, readSnapshot } from '../git/compare.ts';
 import { abortOperation, readConflict, readConflicts, resolveConflict, runOperation } from '../git/conflict.ts';
 import { diffCheckout, diffCommit, diffFile } from '../git/diff.ts';
+import { currentGit, gitExecutorOn, gitInside, gitPaths, onGit } from '../git/executor.ts';
 import { findCommits } from '../git/find-commits.ts';
 import { IdentityReader } from '../git/identity.ts';
 import type { IgnoredCopies } from '../git/ignored-copies.ts';
@@ -34,7 +38,7 @@ import type { OneShotOptions } from '../git/one-shot.ts';
 import { listRefs, readRefCommit } from '../git/refs.ts';
 import { cachedRepos } from '../git/repo-cache.ts';
 import { resolveWithAgent } from '../git/resolve-ai.ts';
-import { currentGit, GitError, gitInside, gitPaths, MACHINE_GIT, onGit, toplevel, type GitExecutor, type LeftOut } from '../git/run.ts';
+import { GitError, toplevel, type LeftOut } from '../git/run.ts';
 import { discardPaths, stagePaths, unstagePaths } from '../git/stage.ts';
 import type { GitStatusWatcher } from '../git/status-watcher.ts';
 import { mergeBaseWith } from '../git/status.ts';
@@ -51,6 +55,8 @@ import { withinLimit } from '../timers.ts';
 import { sendEvent, type ClientConnection } from '../wire.ts';
 
 export interface GitDeps {
+    /* The file system the checkout of a request is on. Every git request runs in the place this answers, and is refused while that is not ready. */
+    placeOf(payload: RequestMap[RequestType]['payload']): Promise<FsLookup>;
     worktrees: Worktrees;
     sets: WorktreeSets;
     tests: Pick<WorktreeTestStore, 'describeAll'>;
@@ -109,16 +115,7 @@ function inTime<T>(work: Promise<T>): Promise<T> {
     );
 }
 
-/*
- * Where the checkout a request names is reached: on the machine, or inside an environment through its `ProjectFs`
- * (`gitExecutorOn`). Every git request runs under the executor this picks (`onGit`), so the git modules need no
- * word of it; until a request carries a location, every one runs on the machine.
- */
-export type GitPlaceOf = (payload: unknown) => Promise<GitExecutor>;
-
-export const ON_THE_MACHINE: GitPlaceOf = async () => MACHINE_GIT;
-
-export function gitArea(deps: GitDeps, placeOf: GitPlaceOf = ON_THE_MACHINE): Area {
+export function gitArea(deps: GitDeps): Area {
     const { statuses, worktrees } = deps;
 
     return {
@@ -127,19 +124,27 @@ export function gitArea(deps: GitDeps, placeOf: GitPlaceOf = ON_THE_MACHINE): Ar
         holders: [statuses],
         // A transfer that broke off starts over on a new bundle, so nobody reads the old one again.
         closed: (clientId) => bestEffort('Removing the bundles of a client that went', deps.bundles.letGo(clientId)),
-        handlers: (dispatcher) => registerRequests(placed(dispatcher, placeOf), deps)
+        handlers: (dispatcher) => registerRequests(placed(dispatcher, deps.placeOf), deps)
     };
 }
 
-/* The dispatcher with every handler run under the executor its payload names. */
-function placed(dispatcher: Dispatcher, placeOf: GitPlaceOf): Pick<Dispatcher, 'register'> {
+/* The dispatcher with every handler run in the place its payload names, so the git modules need no word of it. */
+function placed(dispatcher: Dispatcher, placeOf: GitDeps['placeOf']): Pick<Dispatcher, 'register'> {
     return {
         register<T extends RequestType>(
             type: T,
             handler: Parameters<typeof dispatcher.register<T>>[1],
             options?: Parameters<typeof dispatcher.register<T>>[2]
         ) {
-            dispatcher.register(type, async (payload, client) => onGit(await placeOf(payload), () => handler(payload, client)), options);
+            dispatcher.register(
+                type,
+                async (payload, client) => {
+                    const executor = gitExecutorOn(readyFs(await placeOf(payload)));
+
+                    return await onGit(executor, () => handler(payload, client));
+                },
+                options
+            );
         }
     };
 }
@@ -554,7 +559,7 @@ function registerRequests(dispatcher: Pick<Dispatcher, 'register'>, deps: GitDep
          * is. For a checkout inside an environment it starts in an empty folder of the daemon's own: the same path here is
          * another folder, whose settings and hooks are nobody's choice.
          */
-        const place = currentGit().fs.key;
+        const place = storedPlace(currentGit().fs.place);
         const job = actions.claim(actionId);
         try {
             // The machine's pick answers when it has one; a hint that disagrees is refused there.

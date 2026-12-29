@@ -10,7 +10,6 @@ import { environmentLanguage } from '../language/inside-exec.ts';
 import { NativePolicy, phpLanguageServerCheckout, sqlLanguageServerCheckout } from '../language/native.ts';
 import { spawnLanguageProcess } from '../language/runtime.ts';
 import type { ProjectStore } from '../projects/project-store.ts';
-import { MACHINE_PLACE } from '../projects/untrusted.ts';
 import { provenanceChat } from '../provenance/chat-facts.ts';
 import { CommitOrigins } from '../provenance/commit-origins.ts';
 import { ProvenanceService } from '../provenance/provenance-service.ts';
@@ -34,13 +33,13 @@ interface LanguageInput {
     machineHome: MachineHome;
     watches: SharedWatch;
     projects: ProjectStore;
-    environments: Pick<Environments, 'place' | 'onReadyChange'>;
+    environments: Pick<Environments, 'place' | 'processIn' | 'ready'>;
     sqlAnalysis: SqlAnalysis;
     agents: AgentsBundle;
     providers: ProvidersBundle;
     lineage: Pick<AgentLineageStore, 'madeBy'>;
     seams: Pick<DaemonSeams, 'clock' | 'language' | 'git'>;
-    git: Pick<GitBundle, 'worktrees' | 'checkouts' | 'merges'>;
+    git: Pick<GitBundle, 'worktrees' | 'placed' | 'checkouts' | 'merges'>;
 }
 
 export async function wireLanguage({
@@ -68,16 +67,17 @@ export async function wireLanguage({
         // A compiled daemon ignores local sources and installs the pinned native releases.
         native: new NativePolicy({ checkouts: { 'php-native': phpLanguageServerCheckout(compiled), 'sql-native': sqlLanguageServerCheckout(compiled) } }),
         sqlSettings: (projectId) => sqlAnalysis.settingsOf(projectId),
-        untrusted: (path, instance) => agents.untrusted.inFolder(path, instance ?? MACHINE_PLACE),
+        untrusted: (path, instance) => agents.untrusted.inFolder(path, instance),
         agentWorktrees: (folder) => git.worktrees.agentWorktrees(folder),
         // A project that lives inside an environment runs its servers there, found on its PATH, with its files through its guest.
         inside: environmentLanguage({
-            place: (place) => environments.place(place),
+            place: (start) => environments.place(start),
+            processIn: (placement, id) => environments.processIn(placement, id),
             locationOf: (projectId) => projects.locationOf(projectId),
             fsOf: (projectId) => projects.fsOf(projectId),
-            agentWorktrees: (folder) => git.worktrees.agentWorktrees(folder),
+            agentWorktrees: (folder) => git.placed.worktrees.agentWorktrees(folder),
             spawn: spawnLanguageProcess,
-            onReadyChange: (listener) => environments.onReadyChange(listener)
+            onReadyChange: (listener) => environments.ready.onReadyChange(listener)
         })
     });
     await host.load();
@@ -87,10 +87,9 @@ export async function wireLanguage({
         repositoryOf: seams.git.repositoryOf,
         locate: (chatId) => projects.index.locate(chatId),
         folderOf: (projectId) => projects.index.folderOf(projectId),
+        fsOf: (projectId) => (projects.locationOf(projectId) === null ? null : projects.fsOf(projectId)),
         projectIds: () => projects.index.projectIds(),
         holders: (projectId) => projects.holdersOf(projectId),
-        // Only a project inside an environment needs its files from elsewhere; one on the machine reads its disk as always.
-        fsOf: (projectId) => (projects.locationOf(projectId) === null ? null : projects.fsOf(projectId)),
         chat: (chatId) => provenanceChat(agents.chats, chatId)
     });
     agents.chats.observe((event) => provenance.consume(event));

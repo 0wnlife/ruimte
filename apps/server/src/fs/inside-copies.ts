@@ -1,9 +1,10 @@
-import { readdir, rm, stat } from 'node:fs/promises';
+import { readdir, rm, stat, utimes } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { CodedError } from '@adecore/agents';
 import { bestEffort } from '../best-effort.ts';
-import { copyOut, type CopiedOut } from '../disk/copy-out.ts';
+import { copyOut } from '../disk/copy-out.ts';
+import { cacheKey } from '../disk/fs-place.ts';
 import type { ProjectFs } from '../disk/project-fs.ts';
 
 // A copy a person reveals, previews or puts on the clipboard; past this it goes to the project's own files panel instead.
@@ -18,8 +19,7 @@ const REUSED = 64;
 export class InsideCopyError extends CodedError<'copy-refused'> {}
 
 interface KeptCopy {
-    copy: CopiedOut;
-    at: number;
+    path: string;
     /* The size and mtime inside when it was copied: a file changed since gets a fresh copy. */
     version: string;
 }
@@ -49,17 +49,17 @@ export class InsideCopies {
     /* The copy of `real` inside `fs`, a kept one while the file there is unchanged and the copy still on the machine. */
     async copy(fs: ProjectFs, real: string): Promise<string> {
         const { kind, size, mtimeMs } = await fs.stat(real);
-        const key = `${fs.key}\0${real}`;
+        const key = cacheKey(fs.place, real);
         const version = `${kind}:${size}:${mtimeMs}`;
         const kept = this.kept.get(key);
         // A folder is copied again every time: its own mtime says nothing of a file deeper in it.
-        if (kept !== undefined && kept.version === version && kind !== 'directory' && (await stat(kept.copy.path).catch(() => null)) !== null) {
-            this.kept.delete(key);
-            this.kept.set(key, { ...kept, at: this.now() });
-            return kept.copy.path;
+        if (kept !== undefined && kept.version === version && kind !== 'directory' && (await stat(kept.path).catch(() => null)) !== null) {
+            this.keep(key, kept);
+            await this.touch(kept.path);
+            return kept.path;
         }
         await this.sweep();
-        const copy = await copyOut(fs, real, this.temp, {
+        const { path } = await copyOut(fs, real, this.temp, {
             maxBytes: INSIDE_COPY_MAX_BYTES,
             maxEntries: INSIDE_COPY_MAX_ENTRIES,
             // A link inside leads somewhere else on the machine, so it stays out of the copy rather than refusing all of it.
@@ -67,35 +67,36 @@ export class InsideCopies {
             refuse: (message) => new InsideCopyError('copy-refused', message),
             prefix: PREFIX
         });
-        if (kept !== undefined) {
-            await kept.copy.remove();
-        }
+        await this.touch(path);
+        this.keep(key, { path, version });
+        return path;
+    }
+
+    /* Only what may be shown again without copying: a copy forgotten or replaced here may be on the clipboard, so only its age removes it. */
+    private keep(key: string, copy: KeptCopy): void {
         this.kept.delete(key);
-        this.kept.set(key, { copy, at: this.now(), version });
-        while (this.kept.size > REUSED) {
-            const [oldest, entry] = this.kept.entries().next().value!;
+        this.kept.set(key, copy);
+        for (const oldest of this.kept.keys()) {
+            if (this.kept.size <= REUSED) {
+                break;
+            }
             this.kept.delete(oldest);
-            await entry.copy.remove();
         }
-        return copy.path;
+    }
+
+    /* The mtime of a copy's own folder says when it was last handed out, which a later run of the daemon reads too. */
+    private async touch(path: string): Promise<void> {
+        const at = new Date(this.now());
+        await utimes(dirname(path), at, at);
     }
 
     private async sweep(): Promise<void> {
         const cutoff = this.now() - INSIDE_COPY_KEEP_MS;
-        const keptFolders = new Set<string>();
-        for (const [key, entry] of [...this.kept]) {
-            if (entry.at < cutoff) {
-                this.kept.delete(key);
-                await entry.copy.remove();
-            } else {
-                keptFolders.add(dirname(entry.copy.path));
-            }
-        }
         const names = await readdir(this.temp).catch(() => [] as string[]);
         for (const name of names.filter((candidate) => candidate.startsWith(PREFIX))) {
             const folder = join(this.temp, name);
             const found = await stat(folder).catch(() => null);
-            if (found !== null && !keptFolders.has(folder) && found.mtimeMs < cutoff) {
+            if (found !== null && found.mtimeMs < cutoff) {
                 await bestEffort('old copy out of an environment', rm(folder, { recursive: true, force: true }));
             }
         }

@@ -1,6 +1,8 @@
 import { ToolRefusal } from '@adecore/agents/context';
 import { DESIGN_FOLDERS, designFolderOf, freeDesignFolder, type ProjectView } from '@ruimte/contracts';
-import { hostFs, ProjectFsError, type ProjectFs } from '../disk/project-fs.ts';
+import { orAbsent } from '../disk/fs-error.ts';
+import { hostFs } from '../disk/host-fs.ts';
+import type { ProjectFs } from '../disk/project-fs.ts';
 
 /* What of an `agent_start` call decides whether `design` may come along. */
 interface DesignStart {
@@ -60,18 +62,11 @@ export function refuseDesignStart(start: DesignStart): void {
  */
 async function designFoldersOnDisk(projectFolder: string, fs: ProjectFs): Promise<string[]> {
     const sides = await Promise.all(
-        DESIGN_FOLDERS.map((side) =>
-            fs.list(fs.path.join(projectFolder, ...side.split('/')), { depth: 1 }).then(
-                (entries) => entries.filter((entry) => entry.kind === 'directory').map((entry) => entry.name),
-                (e: unknown) => {
-                    if (e instanceof ProjectFsError && e.code === 'not-found') {
-                        return [];
-                    }
+        DESIGN_FOLDERS.map(async (side) => {
+            const entries = await orAbsent(fs.names(fs.path.join(projectFolder, ...side.split('/'))));
 
-                    throw e;
-                }
-            )
-        )
+            return (entries ?? []).filter((entry) => entry.kind === 'directory').map((entry) => entry.name);
+        })
     );
 
     return sides.flat();

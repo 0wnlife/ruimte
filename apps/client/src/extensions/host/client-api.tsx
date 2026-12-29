@@ -56,7 +56,7 @@ import { folderWatches } from '@/controllers/fs-watch';
 import { databaseConnections } from '@/database/connections';
 import { desktop, type DesktopBridge } from '@/desktop/bridge';
 import { receiveStatus } from '@/environments/actions';
-import { useEnvironments } from '@/environments/state';
+import { environmentTitle, useEnvironments } from '@/environments/state';
 import { runAction, trackRun, useActionRuns } from '@/extensions/action-runs';
 import { assertShortcut } from '@/extensions/action-shortcuts';
 import { useAgentOf, useSubagentsOf } from '@/extensions/agent-hooks';
@@ -896,7 +896,7 @@ function environmentViewOf({ environment, state, ready, detail, clis, install }:
 }
 
 /* Environments are newer than 0.18.0, so an older machine is never asked. */
-function assertEnvironments(link: Transport, request: 'environment.status' | 'environment.manage' = 'environment.status'): void {
+function assertEnvironments(link: Transport, request: 'environment.status' | 'environment.manage' | 'environment.install'): void {
     if (!machineAnswers(link.connection, request)) {
         throw new Refused('unavailable', 'This machine cannot run a project in an environment');
     }
@@ -1285,28 +1285,29 @@ export function clientApiFor(extension: LoadedExtension, live: () => boolean = (
                     })
             ])
         ) as MachineCalls<Name>;
-    /*
-     * Refuses a project in front bound to another extension's environment, which only a person moves it away from, and,
-     * unless `unbound` allows it, one that runs on the machine, which has nothing of this extension's to drive.
-     */
-    const ownEnvironment = async (scope: CallScope, projectId: string, { unbound }: { unbound: boolean }): Promise<void> => {
-        assertEnvironments(scope.link);
+    /* The environment the project in front is bound to; refuses another extension's, which only a person moves it away from. */
+    const bindingInFront = async (scope: CallScope, projectId: string): Promise<string | null> => {
+        assertEnvironments(scope.link, 'environment.status');
 
         const { environment } = await scope.link.request('environment.status', { projectId });
 
-        assertScope(scope);
+        stillOn(scope)();
 
-        if (environment === null) {
-            if (!unbound) {
-                throw new Refused('refused', 'The project in front runs on the machine, in no environment of this extension');
-            }
-
-            return;
-        }
-
-        if (!environment.startsWith(`${id}/`)) {
+        if (environment !== null && !environment.startsWith(`${id}/`)) {
             throw new Refused('refused', `The project in front runs in ${environment}, an environment of another extension`);
         }
+
+        return environment;
+    };
+    /* As `bindingInFront`, and refuses a project on the machine too, which has nothing of this extension's to drive. */
+    const ownEnvironment = async (scope: CallScope, projectId: string): Promise<string> => {
+        const environment = await bindingInFront(scope, projectId);
+
+        if (environment === null) {
+            throw new Refused('refused', 'The project in front runs on the machine, in no environment of this extension');
+        }
+
+        return environment;
     };
     /* A slot names its icon by a word; what a host draws is the icon itself. */
     const slotsOf = (slots: PublicSlots): SlotEntry['slots'] =>
@@ -2410,7 +2411,7 @@ export function clientApiFor(extension: LoadedExtension, live: () => boolean = (
                         throw new Refused('not-found', `${extension.manifest.name} defines no environment ${environment}`);
                     }
 
-                    await ownEnvironment(scope, projectId, { unbound: true });
+                    await bindingInFront(scope, projectId);
 
                     const status = await scope.link.request('environment.bind', {
                         projectId,
@@ -2428,11 +2429,28 @@ export function clientApiFor(extension: LoadedExtension, live: () => boolean = (
                     const scope = callScope();
                     const projectId = currentProjectId();
 
-                    await ownEnvironment(scope, projectId, { unbound: false });
+                    const environment = await ownEnvironment(scope, projectId);
 
                     if (action === 'rebuild' || action === 'remove') {
                         assertEnvironments(scope.link, 'environment.manage');
-                        receiveStatus(scope.endpointId, await scope.link.request('environment.manage', { projectId, action }));
+
+                        const asked = await askHost({
+                            title: i18next.t(`shell:environment.${action}.title`, { environment: environmentTitle(scope.endpointId, environment) }),
+                            body: i18next.t(`shell:extensions.manageEnvironment.${action}`, {
+                                extension: extension.manifest.name,
+                                lost: i18next.t(`shell:environment.${action}.description`)
+                            }),
+                            danger: true
+                        });
+
+                        // The question may have stood for a while; a yes for a project or load that went counts for nothing.
+                        stillOn(scope)();
+
+                        if (asked === null) {
+                            throw new Refused('refused', 'The person kept the environment as it is');
+                        }
+
+                        receiveStatus(scope.endpointId, await scope.link.request('environment.manage', { projectId, environment, action }));
                     } else {
                         receiveStatus(scope.endpointId, await scope.link.request('environment.control', { projectId, action }));
                     }
@@ -2446,8 +2464,10 @@ export function clientApiFor(extension: LoadedExtension, live: () => boolean = (
                     const scope = callScope();
                     const projectId = currentProjectId();
 
-                    await ownEnvironment(scope, projectId, { unbound: false });
-                    receiveStatus(scope.endpointId, await scope.link.request('environment.install', { projectId, kind }));
+                    const environment = await ownEnvironment(scope, projectId);
+
+                    assertEnvironments(scope.link, 'environment.install');
+                    receiveStatus(scope.endpointId, await scope.link.request('environment.install', { projectId, environment, kind }));
                 })
         },
         views: {

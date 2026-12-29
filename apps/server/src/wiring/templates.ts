@@ -10,7 +10,7 @@ export interface TemplatesBundle {
 export function wireTemplates(home: string, projects: ProjectsBundle): TemplatesBundle {
     const store = new TemplateStore({
         path: join(home, PERSONAL_TEMPLATES_FILE),
-        projects: { folderOf: (projectId) => projects.store.index.folderOf(projectId), holdersOf: (projectId) => projects.store.holdersOf(projectId) }
+        projects: { folderOf: (projectId) => projects.store.machineFolderOf(projectId), holdersOf: (projectId) => projects.store.holdersOf(projectId) }
     });
 
     return { store };

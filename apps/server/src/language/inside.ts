@@ -1,4 +1,5 @@
 import type { LanguageServerId } from '@ruimte/contracts';
+import type { PlaceKey } from '../disk/place-key.ts';
 import type { ProjectFs } from '../disk/project-fs.ts';
 import type { InsidePhpPaths } from './inside-stubs.ts';
 import { KIND_PROFILES, type CatalogKind, type ComponentProfile, type KindProfile, type LaunchContext, type ProjectSqlSettings } from './profiles.ts';
@@ -172,9 +173,9 @@ export interface InsideExec {
     spawn(spec: LanguageProcessSpec): LanguageChild;
 }
 
-/* The instance a project lives in, by its key (`<environment>/<instance>`) and the title a person reads. */
+/* The instance a project lives in, by its key and the title a person reads. */
 export interface InsideHome {
-    key: string;
+    key: PlaceKey;
     title: string;
 }
 
@@ -189,7 +190,7 @@ export interface LanguageInside {
     /* Makes the instance ready if it runs, and says how to run a program there; throws the reason when it cannot. */
     exec(projectId: string, folder: string): Promise<InsideExec>;
     /* Hears the key of an instance that became ready or stopped being so; answers how to stop hearing. */
-    onReadyChange(listener: (key: string) => void): () => void;
+    onReadyChange(listener: (key: PlaceKey) => void): () => void;
 }
 
 /* A machine without environments, where every project is on the machine. */

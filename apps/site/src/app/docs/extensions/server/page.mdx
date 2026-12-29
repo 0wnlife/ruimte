@@ -4,7 +4,10 @@ export const metadata = { title: 'The server part' };
 
 # The server part
 
-<p className="lead">`server/index.ts` runs as one process on the machine, as the person who runs Ruimte. Use it for work that should go on without a window, or needs the machine itself.</p>
+<p className="lead">
+    `server/index.ts` runs as one process on the machine, as the person who runs Ruimte. Use it for work that should go on without a window, or needs the
+    machine itself.
+</p>
 
 Ruimte starts it on the first call from a client, and stops it with the machine. A crash starts it again on the next call; after three crashes in a row, Settings marks it as crashed until the person turns it on again.
 
@@ -43,11 +46,11 @@ onEvent('chat.status', ({ chat }) => {
 });
 ```
 
-| Event | What it says | Permission |
-| --- | --- | --- |
-| `chat.status` | `{ chat }`, a chat that changed what it is doing | `chats.read` |
-| `chat.event` | `{ chatId }`, something new in a chat's thread | `chats.read` |
-| `session.status` | `{ nodeId, status }`, the agent in a terminal | `terminals.read` |
+| Event            | What it says                                     | Permission       |
+| ---------------- | ------------------------------------------------ | ---------------- |
+| `chat.status`    | `{ chat }`, a chat that changed what it is doing | `chats.read`     |
+| `chat.event`     | `{ chatId }`, something new in a chat's thread   | `chats.read`     |
+| `session.status` | `{ nodeId, status }`, the agent in a terminal    | `terminals.read` |
 
 Any other name is refused, and the log says why. To follow them while no client is open, set `"autostart": true` in the manifest.
 
@@ -74,9 +77,7 @@ schedule({
 `defineNodeContext` tells agents what a node of yours holds, also when no client is open:
 
 ```ts
-defineNodeContext<{ items: string[] }>('checklist', (node) => [
-    { text: node.data.items.join('\n') }
-]);
+defineNodeContext<{ items: string[] }>('checklist', (node) => [{ text: node.data.items.join('\n') }]);
 ```
 
 ## Agents and chats
@@ -152,9 +153,11 @@ defineEnvironment({
 });
 ```
 
-The extension answers only what it alone knows: whether the environment runs, how to start and stop it, the command that runs a program inside, and which folders of the machine are visible there. Ruimte does the rest the same for every environment. It hands the variables over without putting them on a command line, maps paths, puts its hooks in the agents' folders inside, reaches the machine from inside, and stops what it started. The project's folder has to be shared with the inside. There, Ruimte needs `sh` with `base64`, `mktemp`, `cat`, `rm`, `mkdir` and `dirname`, `curl` for the agents' status, and `node` or `bun` to reach the machine, unless `network` is `host`; it checks for them and says what is missing. `network` can be a function, to decide per project. Set `joinsArguments` when `exec` hands the rest to a shell as one string, as `ssh host` does. `start` may take minutes, and a throw shows as failed, with its message.
+The extension answers only what it alone knows: whether the environment runs, how to start and stop it, the command that runs a program inside, and which folders of the machine are visible there. Ruimte does the rest the same for every environment. It hands the variables over without putting them on a command line, maps paths, puts its hooks in the agents' folders inside, reaches the machine from inside, and stops what it started. The project's folder has to be shared with the inside. There, Ruimte needs `sh` with `base64`, `mktemp`, `cat`, `rm`, `mkdir`, `dirname`, `cp`, `mv`, `tr` and `sleep`, `curl` for the agents' status, and `node` or `bun` to reach the machine, unless `network` is `host`; it checks for them and says what is missing. `network` can be a function, to decide per project. Set `joinsArguments` when `exec` hands the rest to a shell as one string, as `ssh host` does. `start` may take minutes, and a throw shows as failed, with the end of its message when that is long.
 
-Give it `rebuild` and `remove` when it can recreate itself from its configuration or delete what `start` made, and Ruimte offers both under Run, Environment. `rebuild` discards what is inside and leaves it running; `remove` leaves it stopped and keeps its configuration, so the next `start` creates it again. Ruimte asks the person before a removal. Without them, neither is offered.
+Mount the project's folder at the path it has on the machine where you can, and the folder of its worktrees too. Codex, Grok, Copilot, Antigravity and other agents that speak ACP are told their folder by that path, so their chats start only where it is the same inside; Claude Code and terminals run at any path. A folder of the project that no mount shows starts nothing. NanoGPT chats run their commands on the machine itself, so they do not start in a project that runs in an environment.
+
+Give it `rebuild` and `remove` when it can recreate itself from its configuration or delete what `start` made, and Ruimte offers both under Run, Environment. `rebuild` discards what is inside and leaves it running; `remove` leaves it stopped and keeps its configuration, so the next `start` creates it again. Ruimte asks the person before either. Without them, neither is offered.
 
 `target.shares` lists the folders where Ruimte keeps the sign-in of each agent CLI account on this machine. Each comes with `host`, the folder on this machine, and `inside`, a POSIX path Ruimte chose for it, such as `/ruimte/accounts/claude-1a2b3c4d5e6f`, the same at every call. An environment that can bind folders binds each `host` at its `inside` when it creates itself, such as with `--mount type=bind,source=<host>,target=<inside>`, and lists it in `mounts`. Ruimte then points every CLI inside at its account's folder, so it is signed in as it is on the machine, also when the machine runs Windows. One that cannot leaves them out, and the CLIs inside use their own sign-in. Ruimte also says which CLIs are inside, offers to install a missing one with its own installer, and starts no chat or terminal agent whose CLI is not there, saying why.
 
@@ -168,7 +171,7 @@ defineEnvironment({
 });
 ```
 
-A management UI of the extension's own drives its environment through Ruimte with `environments` from `@ruimte/extension/client`, never around it, so Ruimte never believes an old state: `useStatus()` reads the environment of the project in front, `bind(id)` binds it to one of the extension's environments, or to the machine with `null`, `control(action)` starts, stops, restarts, rebuilds or removes it, and `install(kind)` installs an agent CLI inside. They need `environments.provide` and only reach the extension's own environments.
+A management UI of the extension's own drives its environment through Ruimte with `environments` from `@ruimte/extension/client`, never around it, so Ruimte never believes an old state: `useStatus()` reads the environment of the project in front, `bind(id)` binds it to one of the extension's environments, or to the machine with `null`, `control(action)` starts, stops, restarts, rebuilds or removes it (Ruimte asks the person before the last two, and answers `refused` when they say no), and `install(kind)` installs an agent CLI inside. They need `environments.provide` and only reach the extension's own environments.
 
 ## Logging
 

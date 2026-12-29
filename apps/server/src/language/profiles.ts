@@ -62,6 +62,8 @@ export interface ComponentProfile {
      */
     settings?(context: LaunchContext, path?: string): Record<string, unknown>;
     env?: Record<string, string>;
+    /* The variables of a server of a person's own, which their save approved. */
+    approvedEnv?: Record<string, string>;
     /* A server told that the client pulls diagnostics stops pushing them, so the daemon asks for them (`textDocument/diagnostic`). */
     pullDiagnostics?: boolean;
     /* Starts the first time code actions are asked for a document it serves, and is asked for code actions only; its diagnostics are never shown. */

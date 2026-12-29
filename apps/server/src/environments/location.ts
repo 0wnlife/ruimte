@@ -1,4 +1,7 @@
 import { posix } from 'node:path';
+import { storedPlace } from '../disk/fs-place.ts';
+import { isBelow } from '../disk/paths.ts';
+import { instanceKey, type PlaceKey } from '../disk/place-key.ts';
 import type { ProjectFs } from '../disk/project-fs.ts';
 
 /*
@@ -16,8 +19,8 @@ export interface InsideLocation {
 }
 
 /* The key every per-instance state is kept under: the prepared placement, the relay and the file guest. */
-export function locationKey(location: InsideLocation): string {
-    return `${location.environment}/${location.instance}`;
+export function locationKey(location: InsideLocation): PlaceKey {
+    return instanceKey(location.environment, location.instance);
 }
 
 /* An instance that is not ready, so nothing reaches inside it: the reason is the person's to read. */
@@ -43,8 +46,8 @@ export interface ProjectFsSource {
      * is told through `onReadyChange`.
      */
     prepareAt(location: InsideLocation): void;
-    /* Called with the key of an instance whose readiness changed. */
-    onReadyChange(listener: (key: string) => void): () => void;
+    /* Called with the key of a place whose readiness changed, such as an instance's. */
+    onReadyChange(listener: (key: PlaceKey) => void): () => void;
     /* Where the worktrees of a folder inside go, keyed by `locationKey` (`InsideWorktreeRoots`). */
     worktreeRootOf: WorktreeRootOf;
 }
@@ -59,9 +62,20 @@ export function insideWorktreeRoot(path: string): string {
 
 /*
  * Where the worktrees of a folder inside an instance go, as decided once for that instance (`InsideWorktreeRoots` in
- * `worktree-roots.ts`): `place` is the instance's key, the `key` of its file system. Every user of the root asks this.
+ * `worktree-roots.ts`): `place` is the instance's key (`locationKey`). Every user of the root asks this.
  */
-export type WorktreeRootOf = (place: string, path: string) => string;
+export type WorktreeRootOf = (place: PlaceKey, path: string) => string;
+
+/* The key of the instance a file system lies in; a caller only asks it of a project inside. */
+function instanceOf(fs: ProjectFs): PlaceKey {
+    const key = storedPlace(fs.place);
+
+    if (key === null) {
+        throw new Error('A project on the machine has no worktree root inside an environment.');
+    }
+
+    return key;
+}
 
 /* The folders a file guest may touch for a project inside: its own and the root of its worktrees. */
 export function rootsOf(path: string, worktreeRoot: string = insideWorktreeRoot(posix.resolve(path))): string[] {
@@ -82,7 +96,7 @@ const TOPLEVEL_TIMEOUT_MS = 10_000;
 export async function repositoryRootsOf(fs: ProjectFs, path: string, rootOf: WorktreeRootOf): Promise<string[]> {
     const repository = await repositoryOf(fs, path);
 
-    return repository === null ? [] : [repository, rootOf(fs.key, repository)];
+    return repository === null ? [] : [repository, rootOf(instanceOf(fs), repository)];
 }
 
 // One answer per file system and folder: a file request asks for its roots every time, and a git run each time would cost
@@ -120,7 +134,9 @@ export async function insideWorktreeRootsOf(fs: ProjectFs, path: string, rootOf:
 
     const repository = await asked;
 
-    return [...new Set([rootOf(fs.key, folder), ...(repository === null ? [] : [rootOf(fs.key, repository)])])];
+    const key = instanceOf(fs);
+
+    return [...new Set([rootOf(key, folder), ...(repository === null ? [] : [rootOf(key, repository)])])];
 }
 
 /* The repository a project in a subfolder of one is in; null when there is none to add or git could not be asked. */
@@ -149,11 +165,6 @@ async function repositoryAsked(fs: ProjectFs, path: string): Promise<string | nu
     }
 
     const resolved = posix.resolve(top);
-    const below = posix.relative(resolved, folder);
 
-    if (below === '' || below === '..' || below.startsWith('../') || posix.isAbsolute(below)) {
-        return null;
-    }
-
-    return resolved;
+    return isBelow(posix, resolved, folder) ? resolved : null;
 }

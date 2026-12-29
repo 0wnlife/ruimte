@@ -1,6 +1,7 @@
 import { copyFile, readdir, rename, rm, stat, utimes } from 'node:fs/promises';
 import { join } from 'node:path';
-import { git, gitInside, runGit } from './run.ts';
+import { gitInside } from './executor.ts';
+import { git, runGit } from './run.ts';
 
 /*
  * Saves the stat refresh a read-only status cannot write. Status runs with optional locks off, so it never

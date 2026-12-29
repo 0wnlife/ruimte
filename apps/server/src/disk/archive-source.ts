@@ -1,4 +1,5 @@
 import type { RandomAccess } from './archive-streams.ts';
+import type { FsPlace } from './fs-place.ts';
 
 /* What the bytes of an archive claim to be, and the file they were read from. */
 export interface InspectedArchive {
@@ -14,8 +15,8 @@ export interface InspectedArchive {
  * is decided twice, and a path inside is never looked up on the machine.
  */
 export interface ArchiveSource {
-    /* `machine`, or the file system's key inside, so a cache never takes one place's file for another's. */
-    readonly key: string;
+    /* Where the file lies, so a cache never takes one place's file for another's. */
+    readonly place: FsPlace;
     readonly path: string;
     inspect(): Promise<InspectedArchive>;
     /* The file open for reads at offsets while `work` runs. */

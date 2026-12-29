@@ -1,5 +1,6 @@
 import { ToolRefusal } from '@adecore/agents/context';
 import type { ActionHandlers } from '@ruimte/actions';
+import { onProjectFs, projectFsOf } from '../agent-calls/project-place.ts';
 import { listIgnoredFiles } from '../git/ignored.ts';
 import { GitError } from '../git/run.ts';
 import type { ServerActionContext } from './context.ts';
@@ -7,7 +8,9 @@ import type { ServerActionContext } from './context.ts';
 export const projectIgnoredActions: ActionHandlers<ServerActionContext> = {
     'project.ignoredFiles': async (_input, { context }) => {
         try {
-            const { root, files, truncated } = await listIgnoredFiles(context.place.folder);
+            const { root, files, truncated } = await onProjectFs(projectFsOf(context.host.projects, context.place.projectId), () =>
+                listIgnoredFiles(context.place.folder)
+            );
             return { output: { root, files, truncated } };
         } catch (e) {
             if (e instanceof GitError && e.code === 'not-a-repo') {

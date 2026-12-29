@@ -1,9 +1,9 @@
-import { join } from 'node:path';
 import { settled, type Settled, type WatchSeams } from '@adecore/agents';
 import { PRIVATE_DIR, PROJECT_DIR } from '@ruimte/contracts';
+import { pathsOf } from '../disk/paths.ts';
 import type { ProjectFs } from '../disk/project-fs.ts';
 import { watchSeamsOf } from './project-disk.ts';
-import { PROJECT_FILE, WATCH_SETTLE_MS, watchFolderChain, type FolderChain } from './project-files.ts';
+import { projectDirsOf, PROJECT_FILE, WATCH_SETTLE_MS, watchFolderChain, type FolderChain } from './project-files.ts';
 import { ICON_INPUT_FOLDERS, isIconInput } from './project-identity.ts';
 
 /* What changed: the shared or the private file, or a file the project's icon is derived from. */
@@ -48,7 +48,7 @@ function watchIconFolder(seams: WatchSeams, icons: IconWatch, top: string): void
         top,
         watchFolderChain(
             seams,
-            paths.map((path) => join(icons.folder, path)),
+            paths.map((path) => pathsOf(icons.folder).join(icons.folder, path)),
             (depth, filename) => {
                 if (filename === null || isIconInput(`${paths[depth]}/${filename}`)) {
                     icons.settle.nudge();
@@ -128,7 +128,7 @@ export class ProjectFolderWatch {
 
         const chain = watchFolderChain(
             this.seams,
-            [folder, join(folder, PROJECT_DIR), join(folder, PROJECT_DIR, PRIVATE_DIR)],
+            [folder, ...projectDirsOf(folder)],
             (depth, filename) => {
                 if (filename === null || filename === below[depth] || (depth > 0 && filename === PROJECT_FILE)) {
                     settle.nudge();
@@ -167,7 +167,7 @@ export class ProjectFolderWatch {
         const settle = settled(seams, WATCH_SETTLE_MS, () => this.changed(projectId, 'files'));
         const icons: IconWatch = { folder, chains: new Map(), settle: settled(seams, WATCH_SETTLE_MS, () => undefined) };
         const below = [PROJECT_DIR, PRIVATE_DIR];
-        const chain = watchFolderChain(seams, [folder, join(folder, PROJECT_DIR), join(folder, PROJECT_DIR, PRIVATE_DIR)], (depth, filename) => {
+        const chain = watchFolderChain(seams, [folder, ...projectDirsOf(folder)], (depth, filename) => {
             if (filename === null || filename === below[depth] || (depth > 0 && filename === PROJECT_FILE)) {
                 settle.nudge();
             }

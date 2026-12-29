@@ -2,8 +2,10 @@ import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import { mkdir, mkdtemp, realpath, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { instanceKey } from '../disk/place-key.ts';
 import { insideWorktreeRoot } from '../environments/location.ts';
 import { approvalPlace, CommandApprovals } from '../sessions/command-approvals.ts';
+import { placeInside } from '../testing/fake-instance.ts';
 import { FakeProjectFs } from '../testing/fake-project-fs.ts';
 import { agentBounds, type AgentBounds } from './agent-bounds.ts';
 
@@ -96,7 +98,7 @@ describe('the bounds the daemon builds its terminals and chats with', () => {
 
     test('hold the cwd of a node in a subfolder project inside to its path and the worktree root of its repository', async () => {
         const repository = new FakeProjectFs({
-            key: 'test/box',
+            place: placeInside({ environment: 'test', instance: 'box' }),
             spawn: () => ({ code: 0, stdout: new TextEncoder().encode('/workspaces/repo\n'), stderr: '' })
         }).seed({ '/workspaces/repo/web/src/main.ts': '', '/workspaces/repo/api/main.ts': '', '/workspaces/worktree/repo/feature/web/main.ts': '' });
         const subfolder = agentBounds({
@@ -116,7 +118,7 @@ describe('the bounds the daemon builds its terminals and chats with', () => {
     });
 
     test('hold the cwd of a node inside to the worktree root its instance decided, under the home there, and nowhere else', async () => {
-        const fs = new FakeProjectFs({ key: 'test/box' }).seed({
+        const fs = new FakeProjectFs({ place: placeInside({ environment: 'test', instance: 'box' }) }).seed({
             '/workspaces/app/src/main.ts': '',
             '/home/node/worktree/app/feature/main.ts': '',
             '/workspaces/worktree/app/feature/main.ts': '',
@@ -133,7 +135,7 @@ describe('the bounds the daemon builds its terminals and chats with', () => {
             insideOf: () => ({
                 folder: '/workspaces/app',
                 fs: () => fs,
-                worktreeRootOf: (place, path) => (place === 'test/box' ? '/home/node/worktree/app' : insideWorktreeRoot(path))
+                worktreeRootOf: (place, path) => (place === instanceKey('test', 'box') ? '/home/node/worktree/app' : insideWorktreeRoot(path))
             })
         });
 

@@ -1,10 +1,13 @@
-import { beforeEach, describe, expect, test } from 'bun:test';
+import { beforeEach, describe, expect } from 'bun:test';
 import { mkdir, readdir, symlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tempHomes } from '../temp-home-test-helpers.ts';
+import { placeInside } from '../testing/fake-instance.ts';
 import { FakeProjectFs } from '../testing/fake-project-fs.ts';
+import { test } from '../testing/machine-test.ts';
 import { cloneRepository, isRemoteUrl } from './clone.ts';
-import { gitExecutorOn, onGit, type streamCommand } from './run.ts';
+import { gitExecutorOn, onGit } from './executor.ts';
+import { type streamCommand } from './run.ts';
 
 let parent: string;
 let progress: string[];
@@ -92,7 +95,7 @@ describe('cloning a repository', () => {
 
 describe('cloning inside an environment', () => {
     test('clones with git there, into a path there, and leaves nothing behind when it fails', async () => {
-        const inside = new FakeProjectFs({ key: 'ext/box/one' }).seed({ '/workspaces/app/README.md': '' });
+        const inside = new FakeProjectFs({ place: placeInside({ environment: 'ext/box', instance: 'one' }) }).seed({ '/workspaces/app/README.md': '' });
         const asked: Array<{ args: string[]; cwd: string; env?: Record<string, string> }> = [];
         const insideGit =
             (code: number): typeof streamCommand =>

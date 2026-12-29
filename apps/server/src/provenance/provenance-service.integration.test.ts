@@ -6,6 +6,7 @@ import type { AgentEvent } from '@adecore/agents/host';
 import type { ChatToolItem, ChatTurnItem, ProvenanceRun } from '@ruimte/contracts';
 import { MachineHome } from '../disk/machine-home.ts';
 import { Checkpoints } from '../git/checkpoints.ts';
+import { machineService } from '../git/machine.ts';
 import { gitIn, repoTemplate, type RepoTemplate } from '../git/test-repo.ts';
 import type { SessionEvent } from '../wire.ts';
 import { ProvenanceService, type ProvenanceChat } from './provenance-service.ts';
@@ -65,7 +66,7 @@ async function setup(options: { project?: boolean; git?: boolean; open?: (repo: 
     const home = await mkdtemp(join(tmpdir(), 'provenance-home-'));
     cleanups.push(folder, home);
     const repo = options.open === undefined ? folder : await options.open(folder, home);
-    const checkpoints = new Checkpoints(home, new MachineHome(home));
+    const checkpoints = machineService(new Checkpoints(home, new MachineHome(home)));
     const trees = new Map<string, string>();
     const prompts = new Map<string, string>();
     const turns: string[] = [];
@@ -79,6 +80,7 @@ async function setup(options: { project?: boolean; git?: boolean; open?: (repo: 
         promptOf: (turnId) => prompts.get(turnId) ?? null
     };
     const service = new ProvenanceService({
+        fsOf: () => null,
         home,
         locate: () => (options.project === false ? null : { projectId: 'p1', folder: repo }),
         folderOf: (projectId) => (projectId === 'p1' ? repo : null),

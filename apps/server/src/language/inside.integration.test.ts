@@ -5,8 +5,9 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { FakeWatch } from '@adecore/agents/testing';
 import { pathToFileUri } from '@adecore/lsp';
-import { Environments, type EnvironmentProvider } from '../environments/environments.ts';
+import { Environments } from '../environments/environments.ts';
 import type { InsideLocation } from '../environments/location.ts';
+import type { EnvironmentProvider } from '../environments/provider.ts';
 import { projectOverlays } from '../projects/overlays.ts';
 import { projectLinks } from '../projects/project-file-test-helpers.ts';
 import { ProjectStore } from '../projects/project-store.ts';
@@ -135,19 +136,19 @@ describe.skipIf(process.platform === 'win32' || Bun.which('node') === null)('a l
         const located = new Environments({
             connect: () => new Socket(),
             folderOf: (projectId) => projects.index.folderOf(projectId),
+            projectsHolding: () => [],
             located: () =>
                 projects.locatedProjects().map(({ projectId, location, folder }) => ({
                     projectId,
                     location: { environment: location.environment, instance: location.instance },
                     folder
                 })),
-            hostCwd: base,
             machineEnv: { PATH: process.env.PATH ?? '/usr/bin:/bin', HOME: insideHome, SHELL: '/bin/sh' },
             log: () => undefined
         });
         environments = located;
         located.attach({ environments: () => [provider()], onEnvironmentsChanged: () => () => undefined });
-        projects.useFiles(located);
+        projects.useFiles(located.files);
         const projectId = (await projects.openProject({ folder: appPath, location: { ...BOX, title: 'one' } })).summary.projectId;
         expect(await located.status(projectId)).toMatchObject({ ready: true });
 
@@ -157,12 +158,13 @@ describe.skipIf(process.platform === 'win32' || Bun.which('node') === null)('a l
             holders: () => ['client-1'],
             machineHome: { refuse: async () => undefined },
             inside: environmentLanguage({
-                place: (place) => located.place(place),
+                place: (start) => located.place(start),
+                processIn: (placement, id) => located.processIn(placement, id),
                 locationOf: (id) => projects.locationOf(id),
                 fsOf: (id) => projects.fsOf(id),
                 agentWorktrees: async () => null,
                 spawn: spawnLanguageProcess,
-                onReadyChange: (listener) => located.onReadyChange(listener)
+                onReadyChange: (listener) => located.ready.onReadyChange(listener)
             })
         });
         host = language;

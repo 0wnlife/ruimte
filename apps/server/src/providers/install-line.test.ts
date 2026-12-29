@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { linuxInstallLine } from './environments.ts';
+import { installLineInside, linuxInstallLine } from './install-line.ts';
 
 describe('how a CLI is installed inside an environment', () => {
     test("takes the provider's own line for Linux", () => {
@@ -24,5 +24,15 @@ describe('how a CLI is installed inside an environment', () => {
         expect(linuxInstallLine({ linux: 'curl -fsSL https://claude.ai/install.sh | bash' }, '@anthropic-ai/claude-code')).toBe(
             'if command -v curl >/dev/null 2>&1; then curl -fsSL https://claude.ai/install.sh | bash; else npm install -g @anthropic-ai/claude-code; fi'
         );
+    });
+
+    test('asks the machine for the package only where the line has a use for it', () => {
+        const unasked = () => {
+            throw new Error('The machine was asked');
+        };
+
+        expect(installLineInside({ linux: 'npm install -g @openai/codex' }, unasked)).toBe('npm install -g @openai/codex');
+        expect(installLineInside(undefined, () => '@acme/cli')).toBe('npm install -g @acme/cli');
+        expect(installLineInside({ linux: 'curl -fsSL https://acme.dev/i.sh | bash' }, () => '@acme/cli')).toContain('else npm install -g @acme/cli');
     });
 });

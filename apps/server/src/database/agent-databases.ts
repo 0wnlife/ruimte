@@ -7,7 +7,8 @@ import { startDatabaseOf, type DatabaseAgentAccess, type DatabaseConnection } fr
 import { ClientSinks } from '../client-sinks.ts';
 import { realOrNull, realOrSelf } from '../disk/real-path.ts';
 import { errorText } from '../error-text.ts';
-import { counterpartOf, type WorktreePlace } from '../git/worktree-place.ts';
+import { counterpartOf } from '../git/machine.ts';
+import { type WorktreePlace } from '../git/worktree-place.ts';
 import type { SessionEvent, SessionSink } from '../wire.ts';
 import type { DatabaseAccessStore } from './agent-access.ts';
 import type { DatabasePasswords } from './agent-passwords.ts';

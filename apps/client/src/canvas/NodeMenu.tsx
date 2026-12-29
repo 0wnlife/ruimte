@@ -2,7 +2,7 @@ import { EMPTY_DRAFT, writeDraft } from '@adecore/agents-react/chat';
 import { BookmarkSubmenu } from '@adecore/agents-react/chat/ui';
 import { useChatRow, useProviders } from '@adecore/agents-react/state';
 import { DisabledReason, Icon, Kbd, ContextMenu, messageOf, ScrollArea } from '@adecore/ui';
-import { canOpenAsView, nodeColorOf, type NodeAccent, type NodeRunsIn, type ProviderInfo, type Task, resolveStoredPath, taskRowId } from '@ruimte/contracts';
+import { canOpenAsView, nodeColorOf, type NodeAccent, type ProviderInfo, type Task, resolveStoredPath, taskRowId } from '@ruimte/contracts';
 import {
     ChevronsDownUp,
     ChevronsUpDown,
@@ -44,7 +44,6 @@ import { CanvasCreateItems } from '@/canvas/CanvasMenu';
 import { formatNodeSize, makeDefaultSize } from '@/canvas/default-size';
 import { deleteSelectionAsking } from '@/canvas/delete-selection';
 import { MoveToSubmenu } from '@/canvas/MoveToSubmenu';
-import { NodeProjectItems } from '@/canvas/ProjectRunItems';
 import { useUnstartedTask } from '@/canvas/remote-wait';
 import { CaptureMenuItems } from '@/capture/CaptureMenuItems';
 import { useShownChatOfNode } from '@/chat/focused-chat';
@@ -58,7 +57,7 @@ import { FileActionItems } from '@/files/FileActionItems';
 import { FlagSubmenu } from '@/project/FlagSubmenu';
 import { askOpenAsView, showView } from '@/project/views';
 import { setRunsHidden, useRunsHidden } from '@/routines/runs-hidden';
-import { canvasOfNode, liveCanvas, maximizedNodeOf, useCanvas, useCanvasStore, type CanvasNode } from '@/state/canvas';
+import { canvasOfNode, maximizedNodeOf, useCanvas, useCanvasStore, type CanvasNode } from '@/state/canvas';
 import { useEndpointId } from '@/state/current-endpoint';
 import { useFiles } from '@/state/files';
 import { isInsideProject, isScratchProject, useProject } from '@/state/project';
@@ -148,9 +147,7 @@ function NodeMenuContent({ id, viewId: targetViewId, node, onRename, snooze, cre
     const transport = useTransport();
     // The project's worktrees, which a delete asks about, are the workspace's.
     const workspaceTransport = useWorkspace()?.connection.transport ?? transport;
-    // A node that runs in another project works in that project's folder and worktrees.
-    const runFolder = node?.runsIn?.folder ?? undefined;
-    const nodeWorktree = useWorktreeOf(node === undefined ? undefined : (workFolderOf(node, chatId) ?? runFolder), runFolder);
+    const nodeWorktree = useWorktreeOf(node === undefined ? undefined : workFolderOf(node, chatId));
     const groupWorktrees = useGroupWorktrees(node?.kind === 'group' ? id : null);
     const viewId = targetViewId ?? canvasViewId;
     const runsHidden = useRunsHidden(viewId, id);
@@ -171,12 +168,6 @@ function NodeMenuContent({ id, viewId: targetViewId, node, onRename, snooze, cre
             showView(viewId);
         }
         return canvasOfNode(id) ?? canvasStore;
-    };
-    // A row of a canvas not on screen shows it first, so the node starts where the save places it.
-    const moveToProject = (runsIn: NodeRunsIn | null): void => {
-        const fallback = canvas();
-        const store = (viewId === null ? null : liveCanvas(viewId)) ?? fallback.getState();
-        store.updateNode(id, { runsIn }, true);
     };
     const zoomTo = (): void => canvas().getState().goToNode(id, { fit: true });
     const remove = (): void => {
@@ -262,7 +253,7 @@ function NodeMenuContent({ id, viewId: targetViewId, node, onRename, snooze, cre
     const workingFolder = scratch
         ? null
         : node.kind === 'terminal' || node.kind === 'chat' || node.kind === 'design'
-          ? (workFolderOf(node, chatId) ?? chatCwd ?? runFolder ?? projectFolder)
+          ? (workFolderOf(node, chatId) ?? chatCwd ?? projectFolder)
           : (node.worktree?.path ?? null);
     // What the node holds is stored against the project folder; the menu acts on the daemon's path.
     const filePath = node.kind === 'file' && node.path ? resolveStoredPath(projectFolder, node.path) : null;
@@ -391,10 +382,7 @@ function NodeMenuContent({ id, viewId: targetViewId, node, onRename, snooze, cre
                                 <ContextMenu.Hint className="font-mono">{nodeWorktree.branch}</ContextMenu.Hint>
                             </ContextMenu.Item>
                         )}
-                        <WorktreeItems
-                            folder={nodeWorktree !== null ? (runFolder ?? projectFolder) : projectFolder}
-                            paths={nodeWorktree !== null ? [nodeWorktree.path] : groupWorktreePaths}
-                        />
+                        <WorktreeItems folder={projectFolder} paths={nodeWorktree !== null ? [nodeWorktree.path] : groupWorktreePaths} />
                     </ContextMenu.Popup>
                 </ContextMenu.SubmenuRoot>
             )}
@@ -420,7 +408,6 @@ function NodeMenuContent({ id, viewId: targetViewId, node, onRename, snooze, cre
                     )}
                 </ContextMenu.Popup>
             </ContextMenu.SubmenuRoot>
-            {(node.kind === 'terminal' || node.kind === 'chat') && <NodeProjectItems node={node} move={moveToProject} />}
             {/* A group is a frame under nodes that are not in it, and a folded node only a header. */}
             {viewId !== null && node.kind !== 'group' && node.collapsed !== true && <CaptureMenuItems aim={{ kind: 'node', viewId, nodeId: id }} />}
             {movable === true && <MoveToSubmenu clickedId={id} />}

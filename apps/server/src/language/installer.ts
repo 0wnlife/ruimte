@@ -5,7 +5,8 @@ import { LanguageServerKindSchema, type LanguageServerKind } from '@ruimte/contr
 import { downloadFile, type FileDownload } from '../disk/download.ts';
 import { sha256 } from '../disk/hash.ts';
 import { errorText } from '../error-text.ts';
-import { git, READ_ONLY_GIT } from '../git/run.ts';
+import { git } from '../git/machine.ts';
+import { READ_ONLY_GIT } from '../git/run.ts';
 import { LanguageLog } from './log.ts';
 import {
     cargoCommand,

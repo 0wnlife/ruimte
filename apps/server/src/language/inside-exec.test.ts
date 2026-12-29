@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'bun:test';
 import type { SpawnResult } from '../disk/project-fs.ts';
 import { BOOT_SCRIPT } from '../environments/boot.ts';
-import type { Placement, PlaceLookup } from '../environments/environments.ts';
+import type { PlacedStart } from '../environments/place-resolver.ts';
+import type { Placement, PlaceLookup } from '../environments/placement.ts';
 import { FakeProjectFs } from '../testing/fake-project-fs.ts';
 import { FIND_PROGRAMS_SCRIPT, insideExec } from './inside-exec.ts';
 import { catalogPrograms, insideProfile, missingInside, type WantedProgram } from './inside.ts';
@@ -17,10 +18,11 @@ const PLACEMENT: Placement = {
     mounts: [{ host: '/Users/me/.claude', inside: '/ruimte/accounts/claude-1' }],
     path: '/usr/local/bin:/usr/bin:/home/me/.local/bin',
     clis: new Set(),
-    sharesSignIn: true
+    sharesSignIn: true,
+    holdRelay: () => () => undefined
 };
 
-const LOOKUP: PlaceLookup = { kind: 'inside', placement: PLACEMENT, cwd: '/workspaces/app', hostCwd: '/machine', roots: ['/workspaces/app'] };
+const LOOKUP: PlaceLookup = { kind: 'inside', placement: PLACEMENT, cwd: '/workspaces/app', lives: { hostCwd: '/machine', folders: ['/workspaces/app'] } };
 
 function printed(stdout: string, code = 0): SpawnResult {
     return { code, stdout: new TextEncoder().encode(stdout), stderr: code === 0 ? '' : 'sh: not found' };
@@ -40,23 +42,34 @@ function wanted(server: string, program = server): WantedProgram {
 
 function rig(lookup: PlaceLookup = LOOKUP) {
     const spawner = fakeSpawner();
-    const runs: Array<{ command: readonly string[]; cwd: string }> = [];
+    /* What was asked of the process inside, in order, and the answer a stop waits for. */
+    const asked: string[] = [];
+    const stopped = Promise.withResolvers<'gone'>();
     const fs = new FakeProjectFs({
         spawn: (argv) => printed(placesOf(argv, ['gopls', 'my server']))
     }).seed({ '/workspaces/app/go.mod': 'module app\n' });
-    const places: Array<{ projectId: string; cwd: string }> = [];
+    const places: PlacedStart[] = [];
     const deps = {
-        place: async (place: { projectId: string; cwd: string }) => {
-            places.push(place);
+        place: async (start: PlacedStart) => {
+            places.push(start);
             return lookup;
         },
         fsOf: () => fs,
         spawn: spawner.spawn,
-        runBriefly: async (command: readonly string[], cwd: string) => {
-            runs.push({ command, cwd });
-        }
+        processIn: (_placement: Placement, id: string) => ({
+            pidFile: `/tmp/ruimte-${id}.pid`,
+            signal: () => undefined,
+            stop: ({ graceMs }: { graceMs?: number } = {}) => {
+                asked.push(`stop ${graceMs ?? 'default'}`);
+                return stopped.promise;
+            },
+            ended: async () => {
+                asked.push('ended');
+                return 'gone' as const;
+            }
+        })
     };
-    return { spawner, runs, fs, places, deps };
+    return { spawner, asked, stopped, fs, places, deps };
 }
 
 describe('insideExec', () => {
@@ -64,14 +77,20 @@ describe('insideExec', () => {
         const { spawner, deps, places } = rig();
         const exec = await insideExec(deps, 'p1', '/workspaces/app');
 
-        exec.spawn({ command: 'gopls', args: ['serve'], cwd: '/workspaces/app', env: { GOTOOLCHAIN: 'local', PATH: '/machine/bin', HOME_DIR: '/elsewhere' } });
+        exec.spawn({
+            command: 'gopls',
+            args: ['serve'],
+            cwd: '/workspaces/app',
+            env: { GOTOOLCHAIN: 'local', PATH: '/machine/bin', HOME_DIR: '/elsewhere' },
+            approvedEnv: { GOPRIVATE: '/api' }
+        });
         const [process] = spawner.processes;
         const spec = process!.spec as LanguageProcessSpec;
 
-        expect(places).toEqual([{ projectId: 'p1', cwd: '/workspaces/app' }]);
+        expect(places).toEqual([{ owner: { kind: 'project', projectId: 'p1' }, cwd: '/workspaces/app' }]);
         expect(spec.command).toBe('box');
         expect(spec.args.slice(0, 6)).toEqual(['exec', '-i', 'c1', 'sh', '-c', BOOT_SCRIPT]);
-        expect(spec.args.slice(6)).toEqual(['ruimte', 'stdin', expect.stringMatching(/^\/tmp\/ruimte-lsp-/), '/workspaces/app', 'gopls', 'serve']);
+        expect(spec.args.slice(6)).toEqual(['ruimte', 'stdin', '/tmp/ruimte-lsp.pid', '/workspaces/app', 'gopls', 'serve']);
         expect(spec.cwd).toBe('/machine');
         const line = Buffer.from(spec.input!.trim(), 'base64').toString('utf8');
         expect(line).toContain("export GOTOOLCHAIN='local'");
@@ -79,27 +98,54 @@ describe('insideExec', () => {
         // A host path no mount shows stays out, and the machine's PATH never goes in.
         expect(line).not.toContain('/elsewhere');
         expect(line).not.toContain('/machine/bin');
+        // What a person saved for it is theirs, also when it looks like a path of the machine.
+        expect(line).toContain("export GOPRIVATE='/api'");
     });
 
-    it('stops the process inside through a second exec, then removes its pid file', async () => {
-        const { spawner, runs, deps } = rig();
+    it('lets a PATH a person saved win over the login PATH inside', async () => {
+        const { spawner, deps } = rig();
+        const exec = await insideExec(deps, 'p1', '/workspaces/app');
+
+        exec.spawn({ command: 'mine', args: [], cwd: '/workspaces/app', env: {}, approvedEnv: { PATH: '/opt/mine/bin' } });
+
+        expect(Buffer.from(spawner.processes[0]!.spec.input!.trim(), 'base64').toString('utf8')).toBe("export PATH='/opt/mine/bin'\n");
+    });
+
+    it('stops the process inside first, and its exec client only once that answered', async () => {
+        const { spawner, asked, stopped, deps } = rig();
         const exec = await insideExec(deps, 'p1', '/workspaces/app');
         const child = exec.spawn({ command: 'gopls', args: [], cwd: '/workspaces/app', env: {} });
-        const pidFile = spawner.processes[0]!.spec.args[8]!;
 
         child.kill('SIGTERM');
+        await settle();
+        expect(asked).toEqual(['stop default']);
+        expect(spawner.processes[0]!.kills).toEqual([]);
+
+        stopped.resolve('gone');
         await child.exited;
         await settle();
+        expect(spawner.processes[0]!.kills).toEqual(['SIGTERM']);
+        expect(asked).toEqual(['stop default', 'ended']);
+    });
 
-        expect(pidFile).toMatch(/^\/tmp\/ruimte-lsp-[0-9a-f]+\.pid$/);
-        expect(runs.map((run) => run.command.slice(0, 5))).toEqual([
-            ['box', 'exec', '-i', 'c1', 'sh'],
-            ['box', 'exec', '-i', 'c1', 'sh']
-        ]);
-        expect(runs[0]!.command).toContain('ruimte-stop');
-        expect(runs[0]!.command.at(-1)).toBe(pidFile);
-        expect(runs[1]!.command).toContain('ruimte-remove');
-        expect(runs.every((run) => run.cwd === '/machine')).toBe(true);
+    it('kills the process inside at once when it is told to', async () => {
+        const { asked, deps } = rig();
+        const exec = await insideExec(deps, 'p1', '/workspaces/app');
+
+        exec.spawn({ command: 'gopls', args: [], cwd: '/workspaces/app', env: {} }).kill('SIGKILL');
+
+        expect(asked).toEqual(['stop 0']);
+    });
+
+    it('looks after the process inside when its exec client ended by itself', async () => {
+        const { spawner, asked, deps } = rig();
+        const exec = await insideExec(deps, 'p1', '/workspaces/app');
+
+        exec.spawn({ command: 'gopls', args: [], cwd: '/workspaces/app', env: {} });
+        await spawner.processes[0]!.crash(255);
+        await settle();
+
+        expect(asked).toEqual(['ended']);
     });
 
     it('finds servers on the login PATH inside through the file guest', async () => {
@@ -107,8 +153,8 @@ describe('insideExec', () => {
         const exec = await insideExec(deps, 'p1', '/workspaces/app');
 
         expect([...(await exec.find([wanted('zig', 'zls'), wanted('go', 'gopls'), wanted('custom:1', 'my server')]))]).toEqual(['go', 'custom:1']);
-        expect(fs.spawned[0]!.argv.slice(0, 5)).toEqual(['sh', '-c', FIND_PROGRAMS_SCRIPT, 'ruimte', PLACEMENT.path]);
-        expect(fs.spawned[0]!.options.cwd).toBe('/workspaces/app');
+        expect(fs.ran[0]!.argv.slice(0, 5)).toEqual(['sh', '-c', FIND_PROGRAMS_SCRIPT, 'ruimte', PLACEMENT.path]);
+        expect(fs.ran[0]!.options.cwd).toBe('/workspaces/app');
     });
 
     it('fails the look when it could not run, which is not the same as finding nothing', async () => {
@@ -132,8 +178,8 @@ describe('insideExec', () => {
             const exec = await insideExec({ ...rig().deps, fsOf: () => fs }, 'p1', '/workspaces/app');
 
             expect([...(await exec.find([sql, own]))]).toEqual(counted ? ['sql-native', 'custom:1'] : ['custom:1']);
-            expect(fs.spawned).toHaveLength(2);
-            expect(fs.spawned[1]!.argv.slice(-3)).toEqual([PLACEMENT.path, 'sql-language-server', '--version']);
+            expect(fs.ran).toHaveLength(2);
+            expect(fs.ran[1]!.argv.slice(-3)).toEqual([PLACEMENT.path, 'sql-language-server', '--version']);
         }
     });
 

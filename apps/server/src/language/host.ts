@@ -60,6 +60,7 @@ import type {
 import { bestEffort } from '../best-effort.ts';
 import { ClientSinks } from '../client-sinks.ts';
 import type { FileDownload } from '../disk/download.ts';
+import type { PlaceKey } from '../disk/place-key.ts';
 import { errorText } from '../error-text.ts';
 import { realTimers, type Timers } from '../timers.ts';
 import type { SessionEvent, SessionSink } from '../wire.ts';
@@ -1405,7 +1406,7 @@ export class LanguageHost {
     }
 
     /* An instance became ready or stopped being so, which every project open in it follows. */
-    private insideReadyChanged(key: string): void {
+    private insideReadyChanged(key: PlaceKey): void {
         for (const project of this.projects.values()) {
             if (project.inside !== null && project.inside.key === key) {
                 void bestEffort(

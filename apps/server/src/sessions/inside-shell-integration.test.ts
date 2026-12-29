@@ -1,6 +1,7 @@
 import { afterEach, expect, jest, test } from 'bun:test';
-import { bootArgs, hostPath, integrationArgs, type BootRun } from '../environments/boot.ts';
+import { bootArgs, hostPath, integrationArgs, type BootRun, type Mount } from '../environments/boot.ts';
 import type { TerminalPlace } from '../environments/environments.ts';
+import type { TerminalEnvironments } from './manager.ts';
 import { INSIDE_SHELL_INTEGRATION } from './shell-integration.ts';
 import { Recorder, makeHarness, type Harness } from './test-helpers.ts';
 
@@ -15,9 +16,10 @@ afterEach(async () => {
  * Environments that place every terminal inside and keep the run each one asked for; with `mounts`, as a folder of the
  * machine bound there, whose paths inside map back through them.
  */
-function insideEverywhere(runs: BootRun[], mounts: { host: string; inside: string }[] | null = null) {
+function insideEverywhere(runs: BootRun[], mounts: Mount[] | null = null): TerminalEnvironments {
     return {
-        placeTerminal: (_cwd: string, _sessionId: string, _env: unknown, run: BootRun): Promise<TerminalPlace> => {
+        ownerOf: () => ({ kind: 'project', projectId: 'p1' }),
+        placeTerminal: ({ run }): Promise<TerminalPlace> => {
             runs.push(run);
 
             return Promise.resolve({
@@ -25,9 +27,13 @@ function insideEverywhere(runs: BootRun[], mounts: { host: string; inside: strin
                 terminal: {
                     shell: 'exec-client',
                     args: ['boot'],
-                    ...(mounts === null ? {} : { hostPath: (path: string) => hostPath(path, mounts) }),
-                    stop: () => undefined,
-                    ended: () => undefined,
+                    hostCwd: null,
+                    hostPath: mounts === null ? null : (path: string) => hostPath(path, mounts),
+                    hostFile: () => null,
+                    pidFile: '/tmp/pid',
+                    signal: () => undefined,
+                    stop: () => Promise.resolve('gone'),
+                    ended: () => Promise.resolve('gone'),
                     discard: () => undefined
                 }
             });

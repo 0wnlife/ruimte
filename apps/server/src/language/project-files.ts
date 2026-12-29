@@ -1,20 +1,22 @@
 import { readFile } from 'node:fs/promises';
-import machinePaths, { posix, type win32 } from 'node:path';
+import machinePaths, { posix } from 'node:path';
 import { SYSTEM_WATCH, type WatchSeams } from '@adecore/agents';
 import { fileExists } from '@adecore/utils/fs';
 import { isWithin } from '@adecore/utils/path';
-import { isPathBelow, LANGUAGE_ERROR_CODES } from '@ruimte/contracts';
+import { LANGUAGE_ERROR_CODES } from '@ruimte/contracts';
+import { orUnseen } from '../disk/fs-error.ts';
+import { directoryWatcherOf } from '../disk/fs-watcher.ts';
 import { isDirectory } from '../disk/is-directory.ts';
+import { isInside, type PathFlavor } from '../disk/paths.ts';
+import type { PlaceKey } from '../disk/place-key.ts';
 import { readAll, type ProjectFs } from '../disk/project-fs.ts';
 import { realOfNearest } from '../disk/real-path.ts';
 import { errorText } from '../error-text.ts';
+import { forgetInsideListings, listInsideFiles } from '../fs/inside-search.ts';
 import type { ProjectFileWatcher, StatPath } from './file-watch.ts';
 import type { InsideHome, LanguageInside } from './inside.ts';
 import { LanguageError } from './language-error.ts';
 import { readDirectory, type ReadDirectory } from './manifests.ts';
-
-/* How paths are taken apart where a project's files are: the machine's own way, or POSIX inside on every machine. */
-export type PathFlavor = typeof posix | typeof win32;
 
 /* The main checkout of a repository and the worktrees made for the nodes of agents there. */
 export interface AgentWorktrees {
@@ -23,7 +25,7 @@ export interface AgentWorktrees {
 }
 
 /* What a project's files are watched through. */
-export type FileWatching = Pick<ConstructorParameters<typeof ProjectFileWatcher>[0], 'platform' | 'seams' | 'stat' | 'recursive' | 'join'>;
+export type FileWatching = Pick<ConstructorParameters<typeof ProjectFileWatcher>[0], 'platform' | 'seams' | 'stat' | 'recursive' | 'join' | 'everyFile'>;
 
 /* The files of a project as its language servers need them, wherever they are: the machine's disk, or an instance's. */
 export interface ProjectFiles {
@@ -61,9 +63,9 @@ export interface MachineFilesOptions {
     watch?: { platform?: NodeJS.Platform; seams?: WatchSeams; stat?: StatPath };
     /*
      * Whether a path lies in a folder made from another machine's work, where no server runs the code it holds; none by
-     * default. `instance` is the key of the one a path inside is in (`<environment>/<instance>`), null for a path on the machine.
+     * default. `instance` is the key of the one a path inside is in, null for a path on the machine.
      */
-    untrusted?: (path: string, instance: string | null) => boolean;
+    untrusted?: (path: string, instance: PlaceKey | null) => boolean;
     /* The main checkout of the repository a folder is in and the worktrees the daemon made for the nodes of agents there; null outside a repository. None by default. */
     agentWorktrees?: (folder: string) => Promise<AgentWorktrees | null>;
 }
@@ -175,23 +177,17 @@ export class InsideFiles implements ProjectFiles {
         return (await this.kindOf(path)) === 'directory';
     }
 
-    list: ReadDirectory = async (folder) =>
-        (await this.fs().list(folder, { depth: 1, hidden: true })).map((entry) => ({ name: entry.name, directory: entry.kind === 'directory' }));
+    list: ReadDirectory = async (folder) => (await this.fs().names(folder)).map(({ name, kind }) => ({ name, directory: kind === 'directory' }));
 
     async real(path: string): Promise<string> {
-        const fs = this.fs();
+        const real = await orUnseen(this.fs().realpath(path));
+        const parent = posix.dirname(path);
 
-        try {
-            return await fs.realpath(path);
-        } catch {
-            const parent = posix.dirname(path);
-
-            return parent === path ? path : posix.join(await this.real(parent), posix.basename(path));
-        }
+        return real ?? (parent === path ? path : posix.join(await this.real(parent), posix.basename(path)));
     }
 
     within(root: string, path: string): boolean {
-        return root === path || isPathBelow(root, path);
+        return isInside(posix, root, path);
     }
 
     async refuse(): Promise<void> {
@@ -223,27 +219,39 @@ export class InsideFiles implements ProjectFiles {
             join: posix.join,
             seams: {
                 schedule: (this.options.watch?.seams ?? SYSTEM_WATCH).schedule,
-                watch: (directory, options, listener) => {
-                    const stop = fs.watch(directory, options, (paths) => {
-                        for (const path of paths) {
-                            listener('change', posix.relative(directory, path));
-                        }
-                    });
+                watch: (directory, options, listener) =>
+                    directoryWatcherOf(fs, directory, options, (burst) => {
+                        if (burst.kind === 'overflow') {
+                            listener('change', null);
 
-                    return { on: () => undefined, close: stop };
-                }
+                            return;
+                        }
+                        for (const { path, kind } of burst.changes) {
+                            listener(kind === 'changed' ? 'change' : 'rename', posix.relative(directory, path));
+                        }
+                    })
             },
-            stat: (path) => this.kindOf(path)
+            stat: (path) => kindIn(fs, path),
+            everyFile: async (folder) => {
+                forgetInsideListings(fs.place);
+
+                return (await listInsideFiles(fs, folder)).files.map((file) => posix.join(folder, file));
+            }
         };
     }
 
     private async kindOf(path: string): Promise<'file' | 'directory' | null> {
         try {
-            const { kind } = await this.fs().stat(path);
-
-            return kind === 'directory' ? 'directory' : 'file';
+            return await kindIn(this.fs(), path);
         } catch {
             return null;
         }
     }
+}
+
+/* What stands at a path, or null for nothing; a file system that cannot say so rejects. */
+async function kindIn(fs: ProjectFs, path: string): Promise<'file' | 'directory' | null> {
+    const stat = await orUnseen(fs.stat(path));
+
+    return stat === null ? null : stat.kind === 'directory' ? 'directory' : 'file';
 }

@@ -1,6 +1,6 @@
 import { mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
-import { MACHINE_PLACE, type UntrustedFolders } from '../../projects/untrusted.ts';
+import type { UntrustedFolders } from '../../projects/untrusted.ts';
 
 /*
  * Where a one-shot CLI run (commit message, conflict help, chat title) has its working directory. A
@@ -20,8 +20,8 @@ export class OneShotPlace {
      * `place` is where the folder lies (`PlacedFolder.place`). A one-shot CLI runs on the machine, and a folder inside an
      * environment is no folder here: the same path on the machine is another one, whose hooks are nobody's choice.
      */
-    async cwdFor(folder: string, place: string = MACHINE_PLACE): Promise<string> {
-        if (place === MACHINE_PLACE && !this.untrusted.inFolder(folder, place)) {
+    async cwdFor(folder: string, place: string | null = null): Promise<string> {
+        if (place === null && !this.untrusted.inFolder(folder, place)) {
             return folder;
         }
         await mkdir(this.empty, { recursive: true });

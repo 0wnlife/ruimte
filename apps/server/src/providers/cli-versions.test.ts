@@ -189,6 +189,22 @@ function versions(
 }
 
 describe('CliVersions', () => {
+    test('names the npm package a CLI came from, none for Homebrew or an unknown route, and reads the disk for it once', () => {
+        let looked = 0;
+        const { cli } = versions({
+            real: () => {
+                looked += 1;
+
+                return undefined;
+            }
+        });
+
+        expect([cli.npmPackageOf('codex'), cli.npmPackageOf('claude'), cli.npmPackageOf('antigravity')]).toEqual([null, null, null]);
+        looked = 0;
+        expect([cli.npmPackageOf('copilot'), cli.npmPackageOf('copilot')]).toEqual(['@github/copilot', '@github/copilot']);
+        expect(looked).toBe(1);
+    });
+
     test('reads each CLI without starting it, and asks its route for the newest version', async () => {
         const { cli, ran } = versions();
         const list = await cli.list();
@@ -326,6 +342,10 @@ describe('a CLI its maker installed with a script', () => {
 
         return { cli, ran, asked };
     }
+
+    test.each(PLACES)('%s at %s names the npm package of its maker, for an install elsewhere', (kind, real, name) => {
+        expect(scripted(kind, real).cli.npmPackageOf(kind)).toBe(name);
+    });
 
     test.each(PLACES)('%s at %s is offered the newer version of its maker', async (kind, real, name) => {
         const { cli, ran, asked } = scripted(kind, real);

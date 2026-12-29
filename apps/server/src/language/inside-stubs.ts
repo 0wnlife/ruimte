@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import { readdir, readFile } from 'node:fs/promises';
 import { join, relative, sep } from 'node:path';
 import { bestEffort } from '../best-effort.ts';
+import { cacheKey } from '../disk/fs-place.ts';
 import type { ProjectFs } from '../disk/project-fs.ts';
 import { stubsComplete } from './native.ts';
 
@@ -100,7 +101,7 @@ export class InsideStubs {
 
         const cache = fs.path.join(home, '.cache', 'ruimte');
         const paths = { storagePath: fs.path.join(cache, 'php-language-server'), stubsPath: fs.path.join(cache, 'php-stubs', stubs.hash) };
-        const key = `${fs.key}\0${paths.stubsPath}`;
+        const key = cacheKey(fs.place, paths.stubsPath);
         let copy = this.copies.get(key);
 
         if (copy === undefined) {

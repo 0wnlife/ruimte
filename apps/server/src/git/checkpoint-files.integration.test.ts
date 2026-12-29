@@ -1,9 +1,10 @@
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, setDefaultTimeout, test } from 'bun:test';
+import { describe, expect, setDefaultTimeout } from 'bun:test';
 import { mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { fileExists } from '@adecore/utils/fs';
 import { MachineHome } from '../disk/machine-home.ts';
+import { afterAll, afterEach, beforeAll, beforeEach, test } from '../testing/machine-test.ts';
 import { BundleStore, makeBundle } from './bundles.ts';
 import { checkpointIndexFile, Checkpoints } from './checkpoints.ts';
 import { diffCheckout, diffCommit } from './diff.ts';

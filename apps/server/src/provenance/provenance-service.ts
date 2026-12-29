@@ -16,9 +16,13 @@ import {
     type ProvenanceRun
 } from '@ruimte/contracts';
 import { ClientSinks } from '../client-sinks.ts';
-import { ProjectFsError, readAll, type ProjectFs } from '../disk/project-fs.ts';
+import { ProjectFsError } from '../disk/fs-error.ts';
+import { samePlace } from '../disk/fs-place.ts';
+import { hostFs } from '../disk/host-fs.ts';
+import { readAll, type ProjectFs } from '../disk/project-fs.ts';
 import { errorText } from '../error-text.ts';
-import { currentGit, gitExecutorOn, gitInside, gitPaths, gitWithin, onGit, repositoryRoot } from '../git/run.ts';
+import { currentGit, gitExecutorOn, gitInside, gitPaths, gitWithin, onGit } from '../git/executor.ts';
+import { repositoryRoot } from '../git/run.ts';
 import { mapLimited } from '../map-limited.ts';
 import type { SessionSink } from '../wire.ts';
 import { filesBetweenCommits, linesAtHead, linesInTree, MAX_TEXT_BYTES, pathInRepository, realOfNearestOnGit, realOrSelfOnGit } from './file-versions.ts';
@@ -101,9 +105,9 @@ interface ProvenanceOptions {
     repositoryOf?: (directory: string) => Promise<string | null>;
     /*
      * The files a project inside an environment lives on, null for one on the machine; throws while its environment is
-     * not ready. Such a project has its files read and its git run there, in POSIX paths. Absent, every project is on the machine.
+     * not ready. Such a project has its files read and its git run there, in POSIX paths.
      */
-    fsOf?: (projectId: string) => ProjectFs | null;
+    fsOf(projectId: string): ProjectFs | null;
 }
 
 interface Job {
@@ -363,14 +367,15 @@ export class ProvenanceService {
 
     /* Runs `work` with git and the file reads where the project lives; a project on the machine as always. */
     private on<T>(projectId: string, work: () => T): T {
-        const fs = this.options.fsOf?.(projectId);
-        return fs === undefined || fs === null || fs.key === 'machine' ? work() : onGit(gitExecutorOn(fs), work);
+        return onGit(gitExecutorOn(this.options.fsOf(projectId) ?? hostFs), work);
     }
 
     /* Whether a project lies on the file system git runs on in this call; one whose environment is not ready lies nowhere to read. */
     private livesWhereGitRuns(projectId: string): boolean {
+        const here = currentGit().fs.place;
+
         try {
-            return (this.options.fsOf?.(projectId)?.key ?? 'machine') === currentGit().fs.key;
+            return samePlace((this.options.fsOf(projectId) ?? hostFs).place, here);
         } catch {
             return false;
         }

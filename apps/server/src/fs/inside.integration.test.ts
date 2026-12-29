@@ -3,9 +3,11 @@ import { mkdir, mkdtemp, realpath, rm, symlink, writeFile } from 'node:fs/promis
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { spawnChatProcess } from '@adecore/agents/chat';
+import { insideTrashOf } from '../disk/inside-trash.ts';
 import { startGuestFs, type GuestFs } from '../environments/guest-client.ts';
 import { insideWorktreeRoot } from '../environments/location.ts';
-import { insideTrashOf, listInside, planCreateInside, planDeleteInside, planRenameInside, readInside, writeInside } from './inside-files.ts';
+import { listInside, planCreateInside, planDeleteInside, planRenameInside, readInside, writeInside } from './inside-files.ts';
+import { placeInside } from '../testing/fake-instance.ts';
 import { insidePlaces, type InsidePlace } from './inside-place.ts';
 import { grepInside, searchInside } from './inside-search.ts';
 import { InsideWatcher } from './inside-watch.ts';
@@ -36,7 +38,7 @@ beforeAll(async () => {
         }
     }
     guest = await startGuestFs({
-        key: 'test/inside',
+        place: placeInside({ environment: 'test', instance: 'inside' }),
         prefix: [],
         joinsArguments: false,
         roots: [folder, join(base, 'worktree', 'app')],
@@ -107,7 +109,7 @@ describe.skipIf(process.platform === 'win32')('the files of a project inside, th
         await (await planDeleteInside(place, join(folder, 'docs', 'moved.md'))).run();
         await expect(readInside(place, join(folder, 'docs', 'moved.md'))).rejects.toMatchObject({ code: 'not-found' });
 
-        const trashed = await guest.list(insideTrashOf(folder), { depth: 2 });
+        const { entries: trashed } = await guest.list(insideTrashOf(folder), { depth: 2 });
 
         expect(trashed.filter((entry) => entry.kind === 'file').map((entry) => entry.name)).toEqual(['moved.md']);
     });

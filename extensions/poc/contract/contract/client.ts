@@ -971,7 +971,7 @@ export function clientContract(open: OpenClientWorld): void {
             expect(await machine.api.environments.bind('box')).toStrictEqual({ ok: true, value: undefined });
         });
 
-        test('rebuilds, installs in and unbinds an environment of its own', async () => {
+        test('asks before a rebuild, installs in and unbinds an environment of its own', async () => {
             const provide = { 'environments.provide': 'Runs projects in a box' };
             const own = await open(provide, { environment: { environment: 'poc.contract/box', state: 'running', ready: true } });
 

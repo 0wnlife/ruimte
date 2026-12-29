@@ -8547,13 +8547,13 @@ public struct ProjectSummaryLocation: Codable, Sendable, Equatable {
     public let `environment`: String
     public let `instance`: String
     public let `title`: String
-    public let `worktreeRoot`: String?
+    public let `worktreeRoots`: [String]?
 
-    public init(`environment`: String, `instance`: String, `title`: String, `worktreeRoot`: String? = nil) {
+    public init(`environment`: String, `instance`: String, `title`: String, `worktreeRoots`: [String]? = nil) {
         self.`environment` = `environment`
         self.`instance` = `instance`
         self.`title` = `title`
-        self.`worktreeRoot` = `worktreeRoot`
+        self.`worktreeRoots` = `worktreeRoots`
     }
 
     public init(from decoder: Decoder) throws {
@@ -8561,7 +8561,7 @@ public struct ProjectSummaryLocation: Codable, Sendable, Equatable {
         `environment` = try container.decode(String.self, forKey: .`environment`)
         `instance` = try container.decode(String.self, forKey: .`instance`)
         `title` = try container.decode(String.self, forKey: .`title`)
-        `worktreeRoot` = try container.decodeIfPresent(String.self, forKey: .`worktreeRoot`)
+        `worktreeRoots` = try container.decodeIfPresent([String].self, forKey: .`worktreeRoots`)
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -8569,14 +8569,14 @@ public struct ProjectSummaryLocation: Codable, Sendable, Equatable {
         try container.encode(`environment`, forKey: .`environment`)
         try container.encode(`instance`, forKey: .`instance`)
         try container.encode(`title`, forKey: .`title`)
-        try container.encodeIfPresent(`worktreeRoot`, forKey: .`worktreeRoot`)
+        try container.encodeIfPresent(`worktreeRoots`, forKey: .`worktreeRoots`)
     }
 
     private enum CodingKeys: String, CodingKey {
         case `environment` = "environment"
         case `instance` = "instance"
         case `title` = "title"
-        case `worktreeRoot` = "worktreeRoot"
+        case `worktreeRoots` = "worktreeRoots"
     }
 }
 
@@ -20375,9 +20375,8 @@ public struct StoredNode: Codable, Sendable, Equatable {
     public let `artifact`: StoredNodeArtifact?
     public let `routine`: String?
     public let `chats`: [[String: JSONValue]]?
-    public let `runsIn`: Presence<StoredNodeRunsIn>
 
-    public init(`id`: String, `kind`: StoredNodeKind, `title`: String, `titleSource`: StoredNodeTitleSource? = nil, `x`: Double, `y`: Double, `w`: Double, `h`: Double, `accent`: String? = nil, `cwd`: String? = nil, `command`: String? = nil, `resume`: String? = nil, `provider`: String? = nil, `account`: String? = nil, `providerFixed`: Bool? = nil, `runtimeMode`: String? = nil, `url`: String? = nil, `browserOwner`: String? = nil, `device`: StoredNodeDevice? = nil, `collapsed`: Bool? = nil, `memberIds`: [String]? = nil, `membersListed`: Bool? = nil, `expandedHeight`: Double? = nil, `worktree`: StoredNodeWorktree? = nil, `body`: String? = nil, `color`: String? = nil, `viewId`: String? = nil, `path`: String? = nil, `raw`: [String: JSONValue]? = nil, `machine`: String? = nil, `artifact`: StoredNodeArtifact? = nil, `routine`: String? = nil, `chats`: [[String: JSONValue]]? = nil, `runsIn`: Presence<StoredNodeRunsIn> = .missing) {
+    public init(`id`: String, `kind`: StoredNodeKind, `title`: String, `titleSource`: StoredNodeTitleSource? = nil, `x`: Double, `y`: Double, `w`: Double, `h`: Double, `accent`: String? = nil, `cwd`: String? = nil, `command`: String? = nil, `resume`: String? = nil, `provider`: String? = nil, `account`: String? = nil, `providerFixed`: Bool? = nil, `runtimeMode`: String? = nil, `url`: String? = nil, `browserOwner`: String? = nil, `device`: StoredNodeDevice? = nil, `collapsed`: Bool? = nil, `memberIds`: [String]? = nil, `membersListed`: Bool? = nil, `expandedHeight`: Double? = nil, `worktree`: StoredNodeWorktree? = nil, `body`: String? = nil, `color`: String? = nil, `viewId`: String? = nil, `path`: String? = nil, `raw`: [String: JSONValue]? = nil, `machine`: String? = nil, `artifact`: StoredNodeArtifact? = nil, `routine`: String? = nil, `chats`: [[String: JSONValue]]? = nil) {
         self.`id` = `id`
         self.`kind` = `kind`
         self.`title` = `title`
@@ -20411,7 +20410,6 @@ public struct StoredNode: Codable, Sendable, Equatable {
         self.`artifact` = `artifact`
         self.`routine` = `routine`
         self.`chats` = `chats`
-        self.`runsIn` = `runsIn`
     }
 
     public init(from decoder: Decoder) throws {
@@ -20449,7 +20447,6 @@ public struct StoredNode: Codable, Sendable, Equatable {
         `artifact` = try container.decodeIfPresent(StoredNodeArtifact.self, forKey: .`artifact`)
         `routine` = try container.decodeIfPresent(String.self, forKey: .`routine`)
         `chats` = try container.decodeIfPresent([[String: JSONValue]].self, forKey: .`chats`)
-        `runsIn` = try container.contains(.`runsIn`) ? (container.decodeNil(forKey: .`runsIn`) ? .null : .value(container.decode(StoredNodeRunsIn.self, forKey: .`runsIn`))) : .missing
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -20487,11 +20484,6 @@ public struct StoredNode: Codable, Sendable, Equatable {
         try container.encodeIfPresent(`artifact`, forKey: .`artifact`)
         try container.encodeIfPresent(`routine`, forKey: .`routine`)
         try container.encodeIfPresent(`chats`, forKey: .`chats`)
-        switch `runsIn` {
-        case .missing: break
-        case .null: try container.encodeNil(forKey: .`runsIn`)
-        case .value(let value): try container.encode(value, forKey: .`runsIn`)
-        }
     }
 
     private enum CodingKeys: String, CodingKey {
@@ -20528,7 +20520,6 @@ public struct StoredNode: Codable, Sendable, Equatable {
         case `artifact` = "artifact"
         case `routine` = "routine"
         case `chats` = "chats"
-        case `runsIn` = "runsIn"
     }
 }
 
@@ -20668,38 +20659,6 @@ public struct StoredNodeArtifact: Codable, Sendable, Equatable {
     private enum CodingKeys: String, CodingKey {
         case `id` = "id"
         case `version` = "version"
-    }
-}
-
-public struct StoredNodeRunsIn: Codable, Sendable, Equatable {
-    public let `projectId`: String
-    public let `name`: String?
-    public let `folder`: String?
-
-    public init(`projectId`: String, `name`: String? = nil, `folder`: String? = nil) {
-        self.`projectId` = `projectId`
-        self.`name` = `name`
-        self.`folder` = `folder`
-    }
-
-    public init(from decoder: Decoder) throws {
-        let container = try decoder.container(keyedBy: CodingKeys.self)
-        `projectId` = try container.decode(String.self, forKey: .`projectId`)
-        `name` = try container.decodeIfPresent(String.self, forKey: .`name`)
-        `folder` = try container.decodeIfPresent(String.self, forKey: .`folder`)
-    }
-
-    public func encode(to encoder: Encoder) throws {
-        var container = encoder.container(keyedBy: CodingKeys.self)
-        try container.encode(`projectId`, forKey: .`projectId`)
-        try container.encodeIfPresent(`name`, forKey: .`name`)
-        try container.encodeIfPresent(`folder`, forKey: .`folder`)
-    }
-
-    private enum CodingKeys: String, CodingKey {
-        case `projectId` = "projectId"
-        case `name` = "name"
-        case `folder` = "folder"
     }
 }
 
