@@ -130,7 +130,8 @@ export class WorktreeSets {
             const standing = await this.standing(folder, want.branch, found.joining);
 
             if (standing !== null) {
-                return { set: standing, created: false };
+                // What it was made without may have a commit or be gone by now.
+                return { set: { ...standing, skipped: found.skipped }, created: false };
             }
 
             await this.refuseCheckedOut(found.joining, want.branch);
