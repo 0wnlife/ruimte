@@ -154,6 +154,10 @@ export function wireGit(
         'claim',
         'remove'
     ]);
+    worktrees.provideInside({
+        rootsOf: (project) => environments.work.worktreeRootsOf(project),
+        open: (project, listed) => environments.work.openWorktrees(project, listed)
+    });
     const ignoredCopies = new IgnoredCopies({
         path: join(home, 'worktree-files.json'),
         folderOf,

@@ -30,7 +30,7 @@ type InsideErrorCode = 'outside-project' | 'project-not-found' | 'environment-no
 export class InsideError extends CodedError<InsideErrorCode> {}
 
 export interface InsidePlacesDeps {
-    work: Pick<WorkPlaces, 'ownerOf' | 'of' | 'now' | 'worktreeRootsOf'>;
+    work: Pick<WorkPlaces, 'ownerOf' | 'of' | 'now' | 'worktreeFoldersOf'>;
     /* The project's folder on the machine. */
     folderOf(projectId: string): string | null;
     projectOfFolder(folder: string): string | null;
@@ -55,7 +55,7 @@ export interface InsidePlaces {
 }
 
 export function insidePlaces({ work, folderOf, projectOfFolder, holdersOf }: InsidePlacesDeps): InsidePlaces {
-    const rootsOf = (projectId: string): string[] => work.worktreeRootsOf(projectId).map(({ root }) => root);
+    const rootsOf = (projectId: string): readonly string[] => work.worktreeFoldersOf(projectId);
     const placeOf = async (path: string): Promise<InsidePlace | null> => {
         const only = readInsideOnly(path);
 
