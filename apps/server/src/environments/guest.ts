@@ -247,6 +247,30 @@ function files() {
         child.stdin.end(args.stdin ? bytesOf(args.stdin) : undefined);
     }
 
+    // A person's command: no clock and no cap here, its output told as it comes in frames { o, d } of the call's id, so
+    // the machine keeps what it keeps of it, as it does for a command on its own disk.
+    function run(args, q, done) {
+        const cwd = real(args.cwd);
+        const argv = Array.isArray(args.argv) ? args.argv.map(String) : [];
+        if (argv.length === 0) throw fail('failed', 'nothing to run');
+        const group = process.platform !== 'win32';
+        const child = childProcess.spawn(argv[0], argv.slice(1), { cwd, env: { ...process.env, ...(args.env || {}) }, stdio: ['ignore', 'pipe', 'pipe'], detached: group });
+        children.add(child);
+        let finished = false;
+        const tell = (chunk) => {
+            for (let at = 0; at < chunk.length; at += READ_CHUNK) send({ o: q, d: chunk.subarray(at, at + READ_CHUNK).toString('base64') });
+        };
+        child.stdout.on('data', tell);
+        child.stderr.on('data', tell);
+        child.on('error', (error) => { if (!finished) { finished = true; children.delete(child); done(null, error); } });
+        child.on('close', (code, signal) => {
+            if (finished) return;
+            finished = true;
+            children.delete(child);
+            done({ code: code === null ? (signal ? 128 : -1) : code });
+        });
+    }
+
     function watch(args) {
         const id = Number(args.id);
         const recursive = args.recursive !== false;
@@ -340,6 +364,7 @@ function files() {
             : send({ a: q, ok: true, r: result === undefined ? null : result });
         try {
             if (frame.op === 'spawn') { spawn(frame.args || {}, answer); return; }
+            if (frame.op === 'run') { run(frame.args || {}, q, answer); return; }
             const op = Object.prototype.hasOwnProperty.call(OPS, frame.op) ? OPS[frame.op] : null;
             if (!op) throw fail('failed', 'no operation ' + String(frame.op));
             answer(op(frame.args || {}));

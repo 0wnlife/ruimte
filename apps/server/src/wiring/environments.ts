@@ -25,7 +25,7 @@ export function wireEnvironments(
     home: string,
     providers: EnvironmentProviders,
     seams: Pick<DaemonSeams, 'chatSpawn' | 'env'>,
-    later: Later<Pick<DaemonBundles, 'projects'>>
+    later: Later<Pick<DaemonBundles, 'projects' | 'launches'>>
 ): EnvironmentsBundle {
     const projectsWired = (): boolean => {
         try {
@@ -34,6 +34,14 @@ export function wireEnvironments(
             return true;
         } catch {
             return false;
+        }
+    };
+    // Launches are wired after the environments; a session placed before then is no launch's.
+    const launchProjectOf = (sessionId: string): string | null => {
+        try {
+            return later.launches().runner.projectOfSession(sessionId);
+        } catch {
+            return null;
         }
     };
     const environments = new Environments({
@@ -54,10 +62,11 @@ export function wireEnvironments(
                           folder
                       }))
                 : [],
+        // A launch's session is no node: it runs where the project of its launch lives.
         projectOfNode: (nodeId) => {
             const store = later.projects().store;
 
-            return store.placementOf(nodeId)?.projectId ?? store.index.locate(nodeId)?.projectId ?? null;
+            return store.placementOf(nodeId)?.projectId ?? store.index.locate(nodeId)?.projectId ?? launchProjectOf(nodeId);
         },
         spawn: seams.chatSpawn,
         connect: (port) => connect(port, '127.0.0.1'),

@@ -146,6 +146,19 @@ for (const runtime of runtimes) {
             expect(await codeOf(guest.spawn(['sh', '-c', 'sleep 5'], { cwd: root, timeoutMs: 200 }))).toBe('timeout');
         });
 
+        test('streams a command it runs with no cap on what it prints', async () => {
+            let printed = 0;
+            const code = await guest.run(['sh', '-c', 'i=0; while [ $i -lt 3000 ]; do printf "%01000d" 0; i=$((i + 1)); done; echo oops >&2; exit 5'], {
+                cwd: root,
+                onOutput: (chunk) => {
+                    printed += chunk.byteLength;
+                }
+            });
+
+            expect(code).toBe(5);
+            expect(printed).toBe(3_000_000 + 'oops\n'.length);
+        });
+
         test('tells a watch what changed', async () => {
             const seen: string[] = [];
             const unwatch = guest.watch(root, { recursive: true }, (paths) => seen.push(...paths));

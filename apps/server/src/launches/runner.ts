@@ -37,7 +37,8 @@ export interface LaunchClock {
 
 export const realClock: LaunchClock = { now: () => Date.now(), ...realTimers };
 
-type LaunchProbe = (host: string, port: number) => Promise<boolean>;
+// With the project, so a service of a project inside an environment is asked for there, where it listens.
+export type LaunchProbe = (host: string, port: number, projectId: string) => Promise<boolean>;
 
 // A server that binds 0.0.0.0, :: or only one of the two loopbacks answers on one of these.
 const LOOPBACKS = ['127.0.0.1', '::1'];
@@ -130,7 +131,8 @@ function isLive(run: Run): boolean {
 export class LaunchRunner {
     private readonly store: LaunchStore;
     private readonly sessions: LaunchSessions;
-    private readonly checkCwd: (folder: string, cwd: string) => Promise<unknown>;
+    // With the project, whose file system the folder is on: the machine's, or the instance's of a project inside one.
+    private readonly checkCwd: (folder: string, cwd: string, projectId: string) => Promise<unknown>;
     private readonly clock: LaunchClock;
     private readonly probe: LaunchProbe;
     private readonly resolveEnv: LaunchEnvResolver;
@@ -143,6 +145,8 @@ export class LaunchRunner {
     // Closing joins the queue behind a restart, so it must be able to interrupt the restart's wait.
     private readonly waitingForExit = new Map<string, () => void>();
     private readonly closing = new Map<string, symbol>();
+    // Opened projects whose environment was not ready, whose autostart runs once it is (`readyAgain`); Ruimte never starts one for it.
+    private readonly waitingForEnvironment = new Set<string>();
     // A close and reopen while loading the launches belongs to a different opening.
     private readonly autostarted = new Map<string, symbol>();
     private readonly stopExit: () => void;
@@ -151,7 +155,7 @@ export class LaunchRunner {
     constructor(options: {
         store: LaunchStore;
         sessions: LaunchSessions;
-        checkCwd: (folder: string, cwd: string) => Promise<unknown>;
+        checkCwd: (folder: string, cwd: string, projectId: string) => Promise<unknown>;
         clock?: LaunchClock;
         probe?: LaunchProbe;
         resolveEnv?: LaunchEnvResolver;
@@ -260,7 +264,7 @@ export class LaunchRunner {
     startIn(resolved: ResolvedLaunch, worktree: string): Promise<WorktreeRun> {
         return this.queueStart(resolved.projectId, async () => {
             this.requireOpen(resolved.projectId);
-            await this.checkCwd(resolved.folder, resolved.cwd);
+            await this.checkCwd(resolved.folder, resolved.cwd, resolved.projectId);
 
             if (this.liveRun(resolved.projectId, resolved.launch.id) !== undefined) {
                 return { outcome: 'running' };
@@ -310,6 +314,7 @@ export class LaunchRunner {
 
         const opening = Symbol();
         this.autostarted.set(projectId, opening);
+        this.waitingForEnvironment.delete(projectId);
 
         return this.starts.run(projectId, () => this.autostart(projectId, opening));
     }
@@ -324,6 +329,15 @@ export class LaunchRunner {
         try {
             launches = await this.store.resolveAll(projectId);
         } catch (e) {
+            if (this.autostarted.get(projectId) !== opening) {
+                return;
+            }
+
+            if (e instanceof LaunchError && e.code === 'environment-not-ready') {
+                this.autostarted.delete(projectId);
+                this.waitingForEnvironment.add(projectId);
+                return;
+            }
             console.error(`Reading the launches of ${projectId} failed:`, errorText(e));
 
             return;
@@ -347,6 +361,21 @@ export class LaunchRunner {
         }
     }
 
+    /*
+     * The environment of these projects became ready: the ones opened while it was not start their autostart launches
+     * now, once, as their opening would have.
+     */
+    async readyAgain(projectIds: readonly string[]): Promise<void> {
+        for (const projectId of projectIds.filter((candidate) => this.waitingForEnvironment.has(candidate))) {
+            await this.opened(projectId);
+        }
+    }
+
+    /* The project a launch's session belongs to while it runs, so it is placed where that project lives. */
+    projectOfSession(sessionId: string): string | null {
+        return this.runs.get(sessionId)?.projectId ?? null;
+    }
+
     /* How many launches of a project run now, for the confirmation before closing it. */
     running(projectId: string): number {
         return [...this.runs.values()].filter((run) => run.projectId === projectId && run.state !== 'exited').length;
@@ -355,6 +384,7 @@ export class LaunchRunner {
     /* The last client closed the project: its launches end with its sessions. */
     end(projectId: string): Promise<number> {
         this.autostarted.delete(projectId);
+        this.waitingForEnvironment.delete(projectId);
         this.holds?.ended(projectId);
         const closing = Symbol();
         this.closing.set(projectId, closing);
@@ -410,6 +440,7 @@ export class LaunchRunner {
         this.closed = true;
         this.stopExit();
         this.autostarted.clear();
+        this.waitingForEnvironment.clear();
 
         for (const cancel of this.waitingForExit.values()) {
             cancel();
@@ -450,7 +481,7 @@ export class LaunchRunner {
         const { launch, members } = await this.launchAndMembers(projectId, launchId, options.place);
 
         for (const member of members) {
-            await this.checkCwd(member.folder, member.cwd);
+            await this.checkCwd(member.folder, member.cwd, member.projectId);
         }
         const unapproved = members.filter((member) => !member.approved);
 
@@ -681,7 +712,7 @@ export class LaunchRunner {
         if (run.state !== 'starting' || this.runs.get(run.sessionId) !== run) {
             return;
         }
-        const open = await this.probe(run.host ?? 'localhost', run.port!).catch(() => false);
+        const open = await this.probe(run.host ?? 'localhost', run.port!, run.projectId).catch(() => false);
         if (run.state !== 'starting' || this.runs.get(run.sessionId) !== run) {
             return;
         }

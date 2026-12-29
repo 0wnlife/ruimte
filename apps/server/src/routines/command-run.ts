@@ -1,4 +1,5 @@
 import { spawn } from 'node:child_process';
+import type { ProjectFs } from '../disk/project-fs.ts';
 import type { CommandResult } from './routines.ts';
 
 /*
@@ -20,27 +21,48 @@ export function runCommand(cwd: string, command: string, capBytes: number): Prom
     return new Promise((resolve, reject) => {
         const { file, args, verbatim } = shellCall(command, process.platform, process.env);
         const child = spawn(file, args, { cwd, env: process.env, stdio: ['ignore', 'pipe', 'pipe'], windowsVerbatimArguments: verbatim });
-        const pieces: Buffer[] = [];
-        let size = 0;
-        let cut = false;
-        const take = (chunk: Buffer): void => {
+        const kept = keptOutput(capBytes);
+        child.stdout.on('data', kept.take);
+        child.stderr.on('data', kept.take);
+        child.on('error', reject);
+        child.on('close', (code, signal) => {
+            resolve({ exitCode: code ?? (signal === null ? 1 : 128), output: kept.output() });
+        });
+    });
+}
+
+/* What a command printed, up to the cap, with a line that says where it was cut. */
+function keptOutput(capBytes: number): { take(chunk: Uint8Array): void; output(): Uint8Array } {
+    const pieces: Uint8Array[] = [];
+    let size = 0;
+    let cut = false;
+    return {
+        take: (chunk) => {
             if (size >= capBytes) {
-                cut = true;
+                cut ||= chunk.byteLength > 0;
                 return;
             }
             const room = capBytes - size;
             pieces.push(chunk.byteLength > room ? chunk.subarray(0, room) : chunk);
             size += Math.min(room, chunk.byteLength);
             cut ||= chunk.byteLength > room;
-        };
-        child.stdout.on('data', take);
-        child.stderr.on('data', take);
-        child.on('error', reject);
-        child.on('close', (code, signal) => {
+        },
+        output: () => {
             if (cut) {
                 pieces.push(Buffer.from(`\n[Output cut at ${capBytes} bytes]\n`));
             }
-            resolve({ exitCode: code ?? (signal === null ? 1 : 128), output: new Uint8Array(Buffer.concat(pieces)) });
-        });
-    });
+            return new Uint8Array(Buffer.concat(pieces));
+        }
+    };
+}
+
+/*
+ * Runs a routine's command in a login shell inside the environment a project lives in, through its file guest, in the
+ * project's path there. As on the machine it is never stopped on a clock and keeps what it printed to the same cap,
+ * so a stuck command keeps its routine busy until it ends or a person pauses it.
+ */
+export async function runCommandInside(fs: ProjectFs, cwd: string, command: string, capBytes: number): Promise<CommandResult> {
+    const kept = keptOutput(capBytes);
+    const exitCode = await fs.run(['sh', '-lc', command], { cwd, onOutput: kept.take });
+    return { exitCode, output: kept.output() };
 }

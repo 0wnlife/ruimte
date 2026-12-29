@@ -7,6 +7,7 @@ import {
     type FsStat,
     type ListOptions,
     type ProjectFs,
+    type RunOptions,
     type SpawnOptions,
     type SpawnResult,
     type Unwatch,
@@ -44,6 +45,8 @@ export class FakeProjectFs implements ProjectFs {
     readonly path = posix;
     /* Every spawn asked, in order. */
     readonly spawned: Array<{ argv: string[]; options: SpawnOptions }> = [];
+    /* Every streamed run asked, in order; the same runner answers it, its stdout and stderr told in turn. */
+    readonly ran: Array<{ argv: string[]; options: RunOptions }> = [];
     private readonly nodes = new Map<string, Node>([['/', { kind: 'directory', bytes: new Uint8Array(), mode: 0o755, mtimeMs: 0 }]]);
     private readonly watches = new Set<Watch>();
     private readonly runner: FakeSpawn | undefined;
@@ -227,6 +230,23 @@ export class FakeProjectFs implements ProjectFs {
         }
 
         return await this.runner(argv, options);
+    }
+
+    async run(argv: readonly string[], options: RunOptions): Promise<number> {
+        this.ran.push({ argv: [...argv], options });
+        if (this.node(options.cwd).kind !== 'directory') {
+            throw new ProjectFsError('not-a-directory', `${options.cwd} is not a folder`);
+        }
+        if (this.runner === undefined) {
+            throw new ProjectFsError('failed', `nothing answers ${argv.join(' ')} in this fake`);
+        }
+
+        const result = await this.runner(argv, { cwd: options.cwd, env: options.env });
+
+        options.onOutput(result.stdout);
+        options.onOutput(new TextEncoder().encode(result.stderr));
+
+        return result.code;
     }
 
     private holds(watch: Watch, path: string): boolean {

@@ -1,15 +1,13 @@
-import { join } from 'node:path';
 import { type ChatCore, runningInBackground } from '@adecore/agents/chat';
 import type { OutboxOutcome } from '@adecore/agents/coordination';
 import type { AgentEvent } from '@adecore/agents/host';
-import { isWithin } from '@adecore/utils/path';
 import { chatActivity, type ChatItem, type ChatTurnItem, type LaunchStatus } from '@ruimte/contracts';
 import { z } from 'zod';
 import { errorText } from '../error-text.ts';
 import type { TestLaunch, WorktreeFiles, WorktreeTestStore } from '../git/worktree-tests.ts';
 import type { OutboxWork, RunAfterSettleEntry } from '../outbox/outbox.ts';
 import type { LaunchRunner, WorktreeRun } from './runner.ts';
-import { LaunchError, type LaunchStore, type ResolvedLaunch } from './store.ts';
+import { LaunchError, pathsOf, within, type LaunchStore, type ResolvedLaunch } from './store.ts';
 import { loadStoredChat } from './stored-chat.ts';
 import { WorktreeChoicesSchema, WorktreeChoiceStore } from './worktree-choices.ts';
 
@@ -62,16 +60,17 @@ export interface AfterSettleDeps {
     chats: Pick<ChatCore, 'get' | 'isLoading' | 'loaded' | 'hasStored' | 'create' | 'deliverNote'>;
     launches: Pick<LaunchStore, 'inWorktree'>;
     runner: Pick<LaunchRunner, 'startIn' | 'ended'>;
-    /* How the runs went, per worktree, for who decides about a merge. */
+    /* How the runs went, per worktree, for who decides about a merge; asked with git where the project of the worktree lives. */
     tests: Pick<WorktreeTestStore, 'filesOf' | 'running' | 'waiting' | 'held' | 'ended' | 'lapsed'>;
     projectOf(chatId: string): string | null;
     /* Whether another machine gave this chat its task, which never starts a command of this machine's project on its own. */
     isPeerChat(chatId: string): boolean;
+    /* The folder of a project: on the machine, or its path inside the environment it lives in. */
     folderOf(projectId: string): string | null;
-    /* The worktrees of the repository the folder is in, without the main checkout and without one that is gone. */
-    worktreesOf(folder: string): Promise<string[]>;
+    /* The worktrees of the repository the folder is in, without the main checkout and without one that is gone, asked with git where the project lives. */
+    worktreesOf(folder: string, projectId: string): Promise<string[]>;
     /* The project folder within its repository, which is the same in each of its worktrees. */
-    pathInRepo(folder: string): Promise<string>;
+    pathInRepo(folder: string, projectId: string): Promise<string>;
     ofKind(kind: 'run-after-settle'): readonly RunAfterSettleEntry[];
     enqueue(projectId: string, target: string, work: OutboxWork): Promise<void>;
     /* Has the outbox look again at what waits for this chat. */
@@ -138,7 +137,7 @@ export class AfterSettleLaunches {
             return;
         }
         const folder = this.deps.folderOf(entry.projectId);
-        const worktrees = folder === null ? [] : await this.deps.worktreesOf(folder);
+        const worktrees = folder === null ? [] : await this.deps.worktreesOf(folder, entry.projectId);
         if (folder === null || !worktrees.includes(worktree)) {
             return;
         }
@@ -155,7 +154,8 @@ export class AfterSettleLaunches {
         let launch: TestLaunch;
         let tested: WorktreeFiles | null;
         try {
-            resolved = await this.deps.launches.inWorktree(entry.projectId, launchId, join(worktree, await this.deps.pathInRepo(folder)));
+            const projectFolder = pathsOf(folder).join(worktree, await this.deps.pathInRepo(folder, entry.projectId));
+            resolved = await this.deps.launches.inWorktree(entry.projectId, launchId, projectFolder);
             launch = { projectId: entry.projectId, launchId, name: resolved.launch.name };
             if (!resolved.approved) {
                 tests.held(worktree, launch);
@@ -250,7 +250,7 @@ export class AfterSettleLaunches {
         if (folder === null || cwd === undefined) {
             return null;
         }
-        const worktrees = await this.deps.worktreesOf(folder);
-        return worktrees.find((path) => isWithin(path, cwd)) ?? null;
+        const worktrees = await this.deps.worktreesOf(folder, projectId);
+        return worktrees.find((path) => within(path, cwd)) ?? null;
     }
 }

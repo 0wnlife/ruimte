@@ -2,6 +2,8 @@
 
 The tools: `apps/server/src/tools/launch-tools.ts`.
 
+- A project that lives inside an environment keeps its launch files there, read and written through its `ProjectFs` (`LaunchProjects.placeOf`), and its approvals under `approvalPlace`, so a yes for a folder here never holds for the same path inside. A launch runs as a terminal placed by its project (`projectOfSession`), its cwd held to the project and its worktrees through the guest, and a service is probed on the loopback inside (`inside-probe.ts`). Detection reads the files inside (`detectDiskOf`), in the folder and every checkout it holds there, listed with git inside as the git panel lists them (`cachedRepos` under `onGit`). While the instance is not ready everything refuses with `environment-not-ready`; an opened project autostarts once it is (`readyAgain`), never by starting the environment.
+
 ## Product rules
 
 Decisions the code cannot show. Do not reverse one without asking Bas.

@@ -1,4 +1,4 @@
-import { join } from 'node:path';
+import nodePath, { posix } from 'node:path';
 import { CodedError, SYSTEM_WATCH, type DirectoryWatcher, type Settled, type WatchSeams } from '@adecore/agents';
 import { Serializer } from '@adecore/utils/async';
 import {
@@ -15,6 +15,8 @@ import {
     type RoutinesPrivateFile,
     type RoutinesSharedFile
 } from '@ruimte/contracts';
+import { hostFs, type ProjectFs } from '../disk/project-fs.ts';
+import { watchSeamsOf } from '../projects/project-disk.ts';
 import {
     PROJECT_FILE,
     rawOf,
@@ -44,7 +46,8 @@ type RoutineErrorCode =
     | 'routine-held'
     | 'routine-busy'
     | 'too-many-routines'
-    | 'digest-stale';
+    | 'digest-stale'
+    | 'environment-not-ready';
 
 export class RoutineError extends CodedError<RoutineErrorCode> {}
 
@@ -56,7 +59,10 @@ export interface StoredRoutine {
 }
 
 export interface RoutinesDocument {
+    /* The project folder: on the machine, or for a project inside an environment its path there. */
     folder: string;
+    /* What the approvals of these routines are kept under (`approvalPlace`): the folder, or the instance and the path inside. */
+    approvals: string;
     rev: number;
     routines: StoredRoutine[];
 }
@@ -67,7 +73,9 @@ export interface FreshRoutines extends RoutinesDocument {
 }
 
 interface LoadedRoutines {
+    projectId: string;
     folder: string;
+    approvals: string;
     rev: number;
     // The exact text last read or written, so the watcher tells our own write from someone else's.
     sharedText: string;
@@ -86,6 +94,19 @@ interface LoadedRoutines {
 const SHARED_KEYS = ['version', 'routines'];
 
 const PRIVATE_KEYS = ['version', 'rev', 'order', 'routines', 'local'];
+
+/* The path flavor of a folder: one inside an environment is POSIX on every machine, one here is the machine's own. */
+export function routinePathsOf(folder: string): typeof posix {
+    return folder.startsWith('/') ? posix : nodePath;
+}
+
+/* Where a project's routine files are and what their approvals are kept under; a project on the machine without a seam for it. */
+export interface RoutinePlace {
+    fs: ProjectFs;
+    approvals: string;
+}
+
+const ON_MACHINE = (_projectId: string, folder: string): RoutinePlace => ({ fs: hostFs, approvals: folder });
 
 const ROUTINE_SIDES: TwoSidedFile<RoutinesSharedFile, RoutinesPrivateFile> = {
     file: ROUTINES_FILE,
@@ -117,14 +138,24 @@ function withoutEmpty(local: Record<string, RoutineLocal>): Record<string, Routi
  */
 export class RoutineStore {
     private readonly folderOf: (projectId: string) => string | null;
+    private readonly placeOf: (projectId: string, folder: string) => RoutinePlace;
     private readonly seams: WatchSeams;
     private readonly loaded = new Map<string, LoadedRoutines>();
     private readonly writes = new Serializer();
     /* Hears a change of a project's routines that came from outside this store: a pull, a hand edit, an agent with a shell. */
     onOutsideChange: ((projectId: string) => void) | null = null;
 
-    constructor(options: { folderOf(projectId: string): string | null; seams?: WatchSeams }) {
+    constructor(options: {
+        folderOf(projectId: string): string | null;
+        /*
+         * The file system a project's routine files are on, the machine's or its instance's, which throws with the reason
+         * while that is not ready, and its approval place. Without one every project is a folder on the machine.
+         */
+        placeOf?(projectId: string, folder: string): RoutinePlace;
+        seams?: WatchSeams;
+    }) {
         this.folderOf = options.folderOf;
+        this.placeOf = options.placeOf ?? ON_MACHINE;
         this.seams = options.seams ?? SYSTEM_WATCH;
     }
 
@@ -248,7 +279,7 @@ export class RoutineStore {
             if (text === state.sharedText || (state.sharedText === '' && sharedFile.routines.length === 0)) {
                 return;
             }
-            state.sharedText = await writeJsonDocument(sidePathsIn(state.folder, ROUTINES_FILE).shared, sharedFile, serialize);
+            state.sharedText = await writeJsonDocument(sidePathsIn(state.folder, ROUTINES_FILE).shared, sharedFile, serialize, this.fsOf(state));
             state.shared = readRoutineEntries(sharedFile.routines);
         };
         const wasShared = new Set(routinesOf(state.shared).map((routine) => routine.id));
@@ -272,8 +303,9 @@ export class RoutineStore {
             routines: [...next.own, ...rawOf(state.own)],
             local
         };
-        await writeGitignoreIfMissing(join(state.folder, PROJECT_DIR, PROJECT_FILE));
-        state.privateText = await writeJsonDocument(sidePathsIn(state.folder, ROUTINES_FILE).own, file, serialize);
+        const fs = this.fsOf(state);
+        await writeGitignoreIfMissing(routinePathsOf(state.folder).join(state.folder, PROJECT_DIR, PROJECT_FILE), fs);
+        state.privateText = await writeJsonDocument(sidePathsIn(state.folder, ROUTINES_FILE).own, file, serialize, fs);
         state.rev = file.rev;
         state.own = readRoutineEntries(file.routines);
         state.order = file.order;
@@ -289,8 +321,11 @@ export class RoutineStore {
         if (folder === null) {
             throw new RoutineError('project-not-found', `No project ${projectId} on this machine`);
         }
+        const { fs, approvals } = this.placeOf(projectId, folder);
         const state: LoadedRoutines = {
+            projectId,
             folder,
+            approvals,
             rev: 0,
             sharedText: '',
             privateText: '',
@@ -303,17 +338,17 @@ export class RoutineStore {
             watchers: [],
             settle: null
         };
-        const [shared, own] = await readSides(folder, ROUTINE_SIDES, { setAside: 'unless-conflicted' });
+        const [shared, own] = await readSides(folder, ROUTINE_SIDES, { setAside: 'unless-conflicted', fs });
         takeShared(state, shared);
         takePrivate(state, own);
         this.loaded.set(projectId, state);
-        this.watch(projectId, state);
+        this.watch(projectId, state, fs);
         return state;
     }
 
     /* Takes in a write the watcher has not reported yet, and says which side does not parse, whatever the other one held. */
     private async takeOutsideEdits(projectId: string, state: LoadedRoutines): Promise<{ taken: boolean; unreadable: { shared: boolean; own: boolean } }> {
-        const [shared, own] = await readSides(state.folder, ROUTINE_SIDES, { setAside: false });
+        const [shared, own] = await readSides(state.folder, ROUTINE_SIDES, { setAside: false, fs: this.fsOf(state) });
         const taken = takeMovedFiles(state, shared, own, takeShared, takePrivate);
         if (taken) {
             this.onOutsideChange?.(projectId);
@@ -321,9 +356,14 @@ export class RoutineStore {
         return { taken, unreadable: { shared: readTextOf(shared) === null, own: readTextOf(own) === null } };
     }
 
-    private watch(projectId: string, state: LoadedRoutines): void {
+    /* The file system the files of a loaded project are on now, asked at every use: an instance's guest changes when it restarts. */
+    private fsOf(state: LoadedRoutines): ProjectFs {
+        return this.placeOf(state.projectId, state.folder).fs;
+    }
+
+    private watch(projectId: string, state: LoadedRoutines, fs: ProjectFs): void {
         const { settle, watchers } = watchOutsideEdits({
-            seams: this.seams,
+            seams: watchSeamsOf(fs, this.seams),
             writes: this.writes,
             folder: state.folder,
             file: ROUTINES_FILE,
@@ -347,6 +387,7 @@ function documentOf(state: LoadedRoutines): RoutinesDocument {
     const sharedIds = new Set(routinesOf(state.shared).map((routine) => routine.id));
     return {
         folder: state.folder,
+        approvals: state.approvals,
         rev: state.rev,
         routines: ordered(state).map((routine) => ({ routine, shared: sharedIds.has(routine.id), local: state.local[routine.id] ?? {} }))
     };

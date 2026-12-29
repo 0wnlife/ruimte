@@ -17,6 +17,8 @@ The `routine-run` entry is in `apps/server/src/outbox/CLAUDE.md`.
 - The node draws from the client's routine list. Beside it the canvas draws its newest runs and Output (`apps/client/src/routines/RoutineBeside.tsx`), never written to a project, so a run's chat stays off every canvas.
 - `context_read` of the node and `routine_list` with `routine` print the routine and its newest runs (`routine-report.ts`), with every field `routine_edit` replaces, so an agent reads it before it changes it. `node_new` with kind `routine` and `routine` approves nothing.
 
+- A project inside an environment keeps its routine files there (`RoutineStore` `placeOf`) and its approvals under `approvalPlace`. A command runs in a login shell inside through the instance's file guest (`runCommandInside`, the guest's streaming `run`), kept to the same cap and never stopped on a clock, as on the machine; its skills are read inside (`inside-skills.ts`), the person's and plugins' from the machine; a launch routine runs its launch inside. When the instance turns ready its routines are owed again (`wiring/routines.ts`).
+
 ## Product rules
 
 Decisions the code cannot show. Do not reverse one without asking Bas.

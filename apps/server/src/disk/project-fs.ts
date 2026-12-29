@@ -68,6 +68,13 @@ export interface SpawnResult {
     stderr: string;
 }
 
+export interface RunOptions {
+    cwd: string;
+    env?: Record<string, string>;
+    /* What it printed, stdout and stderr together, as it comes. */
+    onOutput(chunk: Uint8Array): void;
+}
+
 /* Stops a watch; calling it twice is fine. */
 export type Unwatch = () => void;
 
@@ -89,7 +96,13 @@ export interface ProjectFs {
     deleteTree(path: string): Promise<void>;
     /* `onChange` gets the paths of one burst at once, at most `MAX_WATCH_PATHS`. */
     watch(root: string, options: { recursive: boolean }, onChange: (paths: string[]) => void): Unwatch;
+    /* A short internal call: ended past `timeoutMs`, refused past `maxBytes` of stdout. */
     spawn(argv: readonly string[], options: SpawnOptions): Promise<SpawnResult>;
+    /*
+     * A person's own command, such as a routine's: never stopped on a clock and never cut, its output streamed to
+     * `onOutput`, so whoever keeps it decides how much. Settles with its exit code once it ends.
+     */
+    run(argv: readonly string[], options: RunOptions): Promise<number>;
 }
 
 export const READ_CHUNK = 1024 * 1024;
@@ -341,8 +354,25 @@ export function createHostFs(seams: HostFsSeams): ProjectFs {
         delete: (path) => guarded(async () => ((await lstat(path)).isDirectory() ? rmdir(path) : unlink(path))),
         deleteTree: (path) => guarded(() => rm(path, { recursive: true })),
         watch,
-        spawn: (argv, options) => guarded(() => spawnOnHost(argv, options))
+        spawn: (argv, options) => guarded(() => spawnOnHost(argv, options)),
+        run: (argv, options) => guarded(() => runOnHost(argv, options))
     };
+}
+
+async function runOnHost(argv: readonly string[], options: RunOptions): Promise<number> {
+    if (argv.length === 0) {
+        throw new ProjectFsError('failed', 'nothing to run');
+    }
+
+    const child = Bun.spawn([...argv], { cwd: options.cwd, env: { ...process.env, ...options.env }, stdin: 'ignore', stdout: 'pipe', stderr: 'pipe' });
+    const pass = async (stream: ReadableStream<Uint8Array>): Promise<void> => {
+        for await (const chunk of stream) {
+            options.onOutput(chunk);
+        }
+    };
+    const [code] = await Promise.all([child.exited, pass(child.stdout), pass(child.stderr)]);
+
+    return code;
 }
 
 async function spawnOnHost(argv: readonly string[], options: SpawnOptions): Promise<SpawnResult> {

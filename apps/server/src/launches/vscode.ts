@@ -1,11 +1,9 @@
 import { homedir } from 'node:os';
-import { isAbsolute, relative, resolve } from 'node:path';
-import { isWithin } from '@adecore/utils/path';
+import machinePath from 'node:path';
 import { isRecord } from '@adecore/utils/record';
 import type { LaunchConfigEnv } from '@ruimte/contracts';
-import { toPosix } from '../disk/posix-path.ts';
 import { shellQuote } from '../shell-quote.ts';
-import { kindOfScript, unsupported, type Built } from './detect.ts';
+import { detectPathsOf, kindOfScript, portable, unsupported, type Built, type DetectPaths } from './detect.ts';
 
 /*
  * The node launch configurations of a `.vscode/launch.json`. Only what a launch can say is read: a
@@ -88,7 +86,7 @@ function scriptOf(runtimeArgs: readonly string[]): string | undefined {
     return at === -1 ? undefined : runtimeArgs[at + 1];
 }
 
-function build(configuration: Record<string, unknown>, name: string, root: string, folder: string): Built {
+function build(configuration: Record<string, unknown>, name: string, root: string, folder: string, paths: DetectPaths): Built {
     const type = String(configuration.type);
     if (!NODE_TYPES.has(type)) {
         throw new Unsupported(type);
@@ -116,7 +114,7 @@ function build(configuration: Record<string, unknown>, name: string, root: strin
     if (configuration.cwd !== undefined && typeof configuration.cwd !== 'string') {
         throw new Unsupported('cwd');
     }
-    const cwd = resolve(root, variables.expand(configuration.cwd ?? '${workspaceFolder}'));
+    const cwd = paths.resolve(root, variables.expand(configuration.cwd ?? '${workspaceFolder}'));
     // An absolute path inside the project is written relative to where the command runs, the way a run file's paths are.
     const part = (value: string, executable = false): string => {
         const expanded = variables.expand(value);
@@ -124,8 +122,8 @@ function build(configuration: Record<string, unknown>, name: string, root: strin
             return shellQuote(expanded);
         }
         // Only a path a variable made absolute is the project's to place; an argument that happens to start with a slash is not.
-        if (isAbsolute(expanded) && isWithin(folder, expanded)) {
-            const below = toPosix(relative(cwd, expanded)) || '.';
+        if (paths.isAbsolute(expanded) && paths.within(folder, expanded)) {
+            const below = portable(paths.relative(cwd, expanded), paths.sep) || '.';
             // A bare name would be looked up on the PATH instead of in the working folder.
             return shellQuote(executable && !below.includes('/') ? `./${below}` : below);
         }
@@ -151,7 +149,7 @@ function build(configuration: Record<string, unknown>, name: string, root: strin
             ...(env === undefined ? {} : { env })
         },
         detail: type,
-        outside: variables.outside || !isWithin(folder, cwd)
+        outside: variables.outside || !paths.within(folder, cwd)
     };
 }
 
@@ -165,7 +163,7 @@ function parseJsonc(text: string): unknown {
 }
 
 /* Every configuration and compound in one launch.json; one this import cannot read comes back with the reason. */
-export function readVscodeLaunch(text: string, root: string, folder: string): Built[] {
+export function readVscodeLaunch(text: string, root: string, folder: string, paths: DetectPaths = detectPathsOf(machinePath)): Built[] {
     const document = parseJsonc(text);
     if (!isRecord(document)) {
         return [];
@@ -175,7 +173,7 @@ export function readVscodeLaunch(text: string, root: string, folder: string): Bu
     const read = configurations.filter(isRecord).map((configuration): Built => {
         const name = typeof configuration.name === 'string' && configuration.name.trim() !== '' ? configuration.name : 'Launch';
         try {
-            return build(configuration, name, root, folder);
+            return build(configuration, name, root, folder, paths);
         } catch (error) {
             if (error instanceof Unsupported) {
                 return unsupported(name, typeof configuration.type === 'string' ? configuration.type : 'launch', error.message);

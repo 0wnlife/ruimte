@@ -1,9 +1,7 @@
-import { join } from 'node:path';
 import type { ChatCore, ChatSession } from '@adecore/agents/chat';
 import type { OutboxOutcome } from '@adecore/agents/coordination';
 import type { AgentEvent } from '@adecore/agents/host';
 import { KeyedSerializer } from '@adecore/utils/async';
-import { isWithin } from '@adecore/utils/path';
 import type { LaunchStatus, Worktree } from '@ruimte/contracts';
 import { z } from 'zod';
 import { bestEffort } from '../best-effort.ts';
@@ -11,7 +9,7 @@ import { errorText } from '../error-text.ts';
 import type { OutboxWork, RunBeforeStartEntry } from '../outbox/outbox.ts';
 import { endedText } from './after-settle.ts';
 import type { LaunchClock, LaunchRunner } from './runner.ts';
-import { LaunchError, type LaunchStore, type ResolvedLaunch } from './store.ts';
+import { LaunchError, pathsOf, within, type LaunchStore, type ResolvedLaunch } from './store.ts';
 import { loadStoredChat } from './stored-chat.ts';
 import { WorktreeChoicesSchema, WorktreeChoiceStore } from './worktree-choices.ts';
 
@@ -83,10 +81,10 @@ export interface BeforeStartDeps {
     /* Whether another machine gave this chat its task, which never starts a command of this machine's project on its own. */
     isPeerChat(chatId: string): boolean;
     folderOf(projectId: string): string | null;
-    /* The worktrees of the repository the folder is in, without the main checkout and without one that is gone. */
-    worktreesOf(folder: string): Promise<Pick<Worktree, 'path' | 'projectId' | 'madeAt'>[]>;
+    /* The worktrees of the repository the folder is in, without the main checkout and without one that is gone, asked with git where the project lives. */
+    worktreesOf(folder: string, projectId: string): Promise<Pick<Worktree, 'path' | 'projectId' | 'madeAt'>[]>;
     /* The project folder within its repository, which is the same in each of its worktrees. */
-    pathInRepo(folder: string): Promise<string>;
+    pathInRepo(folder: string, projectId: string): Promise<string>;
     /* Queues the prompt an agent's node was made with, ahead of what was sent since. It stays stored until then, since the queue of a chat loses the brief beside it in a restart. */
     sendFirstPrompt(chatId: string): Promise<void>;
     /* Whether the chat's `run-before-start` entry still stands. */
@@ -281,7 +279,7 @@ export class BeforeStartLaunches {
                 continue;
             }
 
-            const worktree = (await this.deps.worktreesOf(folder)).find(({ path }) => isWithin(path, chat.info.cwd));
+            const worktree = (await this.deps.worktreesOf(folder, projectId)).find(({ path }) => within(path, chat.info.cwd));
 
             // Only the register says when a worktree was made, so one made outside Ruimte is not known to be new.
             if (worktree?.madeAt === undefined || worktree.madeAt < choice.chosenAt || store.isPrepared(worktree.path, worktree.madeAt)) {
@@ -335,7 +333,7 @@ export class BeforeStartLaunches {
         let worktrees: Awaited<ReturnType<BeforeStartDeps['worktreesOf']>>;
 
         try {
-            worktrees = folder === null ? [] : await this.deps.worktreesOf(folder);
+            worktrees = folder === null ? [] : await this.deps.worktreesOf(folder, projectId);
         } catch (e) {
             // Thrown on, the chat would start and the outbox would then prepare the worktree under it.
             mark();
@@ -353,7 +351,7 @@ export class BeforeStartLaunches {
         let resolved: ResolvedLaunch;
 
         try {
-            resolved = await this.deps.launches.inWorktree(projectId, launchId, join(worktree, await this.deps.pathInRepo(folder)));
+            resolved = await this.deps.launches.inWorktree(projectId, launchId, pathsOf(folder).join(worktree, await this.deps.pathInRepo(folder, projectId)));
         } catch (e) {
             // The menu shows no launch that is gone, so a person could not turn this off there.
             if (e instanceof LaunchError && e.code === 'launch-not-found') {

@@ -171,6 +171,31 @@ test('a spawn waits for its own timeout plus a margin', async () => {
     expect(new TextDecoder().decode(result.stdout)).toBe('git version 2');
 });
 
+test('a run streams its output, waits on no clock and holds no place among the calls in flight', async () => {
+    const { guest, say, settle, sent, clock } = await readyGuest();
+    const chunks: string[] = [];
+    const run = guest.run(['sh', '-lc', 'make report'], { cwd: '/work', onOutput: (chunk) => chunks.push(new TextDecoder().decode(chunk)) });
+
+    await settle();
+    expect(sent[0]).toEqual({ q: 1, op: 'run', args: { argv: ['sh', '-lc', 'make report'], cwd: '/work' } });
+    say({ o: 1, d: Buffer.from('one ').toString('base64') });
+    clock.advance(24 * 60 * 60 * 1000);
+    say({ o: 1, d: Buffer.from('two').toString('base64') });
+
+    // A full set of calls still goes out beside it.
+    const calls = Array.from({ length: GUEST_MAX_IN_FLIGHT }, (_, i) => guest.stat(`/work/${i}`));
+
+    await settle();
+    expect(sent).toHaveLength(GUEST_MAX_IN_FLIGHT + 1);
+    say({ a: 1, ok: true, r: { code: 4 } });
+    expect(await run).toBe(4);
+    expect(chunks).toEqual(['one ', 'two']);
+    for (const [i] of calls.entries()) {
+        say({ a: i + 2, ok: true, r: null });
+    }
+    await Promise.all(calls);
+});
+
 test('holds calls past the cap until an answer makes room', async () => {
     const { guest, say, settle, sent } = await readyGuest();
     const calls = Array.from({ length: GUEST_MAX_IN_FLIGHT + 2 }, (_, i) => guest.stat(`/work/${i}`));

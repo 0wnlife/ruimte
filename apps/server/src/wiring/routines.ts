@@ -1,20 +1,28 @@
+import { homedir } from 'node:os';
 import { ChatError, chatOpener } from '@adecore/agents/chat';
 import { WatchedSinks } from '@adecore/agents/host';
 import { AccountError } from '@adecore/agents/providers';
 import type { AgentRoutine, ChatConfigurePayload, ChatInfo, RoutinePicked, RoutineSkillsPayload, RoutineSkillsResult } from '@ruimte/contracts';
+import { hostFs, type ProjectFs } from '../disk/project-fs.ts';
+import { locationKey } from '../environments/location.ts';
 import { errorText } from '../error-text.ts';
 import type { LaunchRunner } from '../launches/runner.ts';
 import { startsApproved, type LaunchStore } from '../launches/store.ts';
 import { routineOpener } from '../opener.ts';
+import { ProjectError } from '../projects/project-error.ts';
 import { attachedReferences, type Reference } from '../projects/references.ts';
-import { runCommand } from '../routines/command-run.ts';
+import { runCommand, runCommandInside } from '../routines/command-run.ts';
+import { insideSkills } from '../routines/inside-skills.ts';
 import { machineTimeZone } from '../routines/machine-time-zone.ts';
 import { RoutineAuthorStore, RoutineRunStore } from '../routines/routine-runs.ts';
 import { RoutineError, RoutineStore } from '../routines/routine-store.ts';
 import { Routines, type CommandResult, type RoutineLaunches } from '../routines/routines.ts';
+import { approvalPlace } from '../sessions/command-approvals.ts';
 import type { SessionEvent } from '../wire.ts';
 import type { AgentStores, AgentsBundle } from './agents.ts';
 import type { ArtifactsBundle } from './artifacts.ts';
+import type { DaemonBundles } from './bundles.ts';
+import type { Later } from './later.ts';
 import type { LaunchesBundle } from './launches.ts';
 import type { ProjectsBundle } from './projects.ts';
 
@@ -155,24 +163,37 @@ interface RoutinesInput {
     projects: ProjectsBundle;
     launches: LaunchesBundle;
     artifacts: ArtifactsBundle;
+    later: Later<Pick<DaemonBundles, 'environments'>>;
 }
 
 /* Routines on this machine: their files in each project, what ran and the clock the outbox keeps for them. */
-export async function wireRoutines({ home, machineId, stores, agents, projects, launches, artifacts }: RoutinesInput): Promise<RoutinesBundle> {
+export async function wireRoutines({ home, machineId, stores, agents, projects, launches, artifacts, later }: RoutinesInput): Promise<RoutinesBundle> {
     const project = projects.store;
     const { chats, outboxLink } = agents;
     const runs = new RoutineRunStore(home);
     const authors = new RoutineAuthorStore(home);
     await Promise.all([runs.load(), authors.load()]);
-    const store = new RoutineStore({
-        // Routines read their files on the machine, so a project inside an environment has none yet; its path there is no folder here.
-        folderOf: (projectId) => {
-            const location = project.locationOf(projectId);
-            if (location !== null) {
-                throw new RoutineError('project-not-found', `This project lives in ${location.title}, where routines do not run yet`);
-            }
-            return project.index.folderOf(projectId);
+    /*
+     * The file system a project lives on: the machine's, or its instance's, refused with the reason while that is not
+     * ready. A path inside is never read on the machine instead, and nothing starts the environment for it.
+     */
+    const fsOf = (projectId: string): ProjectFs => {
+        if (project.locationOf(projectId) === null) {
+            return hostFs;
         }
+        try {
+            return project.fsOf(projectId);
+        } catch (e) {
+            if (e instanceof ProjectError && e.code === 'environment-not-ready') {
+                throw new RoutineError('environment-not-ready', e.message);
+            }
+            throw e;
+        }
+    };
+    const store = new RoutineStore({
+        // For a project inside an environment, its path there, whose files are read through its instance.
+        folderOf: (projectId) => project.index.folderOf(projectId),
+        placeOf: (projectId, folder) => ({ fs: fsOf(projectId), approvals: approvalPlace(folder, project.locationOf(projectId)) })
     });
     const watchers = new RoutineWatchers();
     const placed = (nodeId: string): boolean => project.index.locate(nodeId) !== null;
@@ -237,7 +258,10 @@ export async function wireRoutines({ home, machineId, stores, agents, projects, 
             adapt: (chatId, routine, account) => adaptRunChat(chats, chatId, routine, account)
         },
         accountsOf: (projectId) => project.index.accountsOf(projectId),
-        commands: { run: runCommand },
+        commands: {
+            run: (cwd, command, capBytes, projectId) =>
+                project.locationOf(projectId) === null ? runCommand(cwd, command, capBytes) : runCommandInside(fsOf(projectId), cwd, command, capBytes)
+        },
         launches: routineLaunches(launches.store, launches.runner, async (sessionId) => (await agents.sessions.get(sessionId)?.plainText()) ?? ''),
         output: {
             latest: (projectId, key) => {
@@ -289,6 +313,22 @@ export async function wireRoutines({ home, machineId, stores, agents, projects, 
             .then(() => watchers.changed(projectId))
             .catch((e: unknown) => console.error('Scheduling routines after an outside edit failed:', errorText(e)));
     };
+    /*
+     * An instance that became ready or stopped being so: the routine files of its projects are read again through its
+     * guest of now, and their next times owed again, since a run that found it not ready owed none. Nothing starts it.
+     */
+    later.environments().environments.onReadyChange((key) => {
+        for (const located of project.locatedProjects().filter((candidate) => locationKey(candidate.location) === key)) {
+            store.forget(located.projectId);
+            if (!later.environments().environments.readyAt(located.location)) {
+                continue;
+            }
+            void routines
+                .schedule(located.projectId)
+                .then(() => watchers.changed(located.projectId))
+                .catch((e: unknown) => console.warn(`Scheduling the routines of ${located.folder} failed:`, errorText(e)));
+        }
+    });
     // An observer hears a chat's thread and never `chat.status`, which goes to clients only; its info events carry the same.
     chats.observe((event) => {
         if (event.event !== 'chat.event') {
@@ -304,7 +344,19 @@ export async function wireRoutines({ home, machineId, stores, agents, projects, 
         if (folder === null) {
             throw new RoutineError('project-not-found', `No project ${projectId} on this machine`);
         }
-        return { skills: await chats.skillsIn(provider, folder, account) };
+        if (project.locationOf(projectId) === null) {
+            return { skills: await chats.skillsIn(provider, folder, account) };
+        }
+        // Inside, the project's own skills are read there; the person's and the plugins' are the machine's, which reach
+        // inside through the shared account folder. Asked at the home folder, the machine adds none of a project's.
+        const [own, machine] = await Promise.all([insideSkills(fsOf(projectId), provider, folder), chats.skillsIn(provider, homedir(), account)]);
+        const byName = new Map(machine.map((skill) => [skill.name, skill]));
+        for (const skill of own) {
+            if (!byName.has(skill.name)) {
+                byName.set(skill.name, skill);
+            }
+        }
+        return { skills: [...byName.values()].sort((a, b) => a.name.localeCompare(b.name)) };
     };
     return { routines, watchers, skills };
 }

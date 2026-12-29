@@ -1,7 +1,6 @@
 import { createHash } from 'node:crypto';
-import { isAbsolute, resolve } from 'node:path';
+import { isAbsolute } from 'node:path';
 import { narrowerMode } from '@adecore/agents/providers';
-import { isWithin } from '@adecore/utils/path';
 import {
     chatActivity,
     dueTimesBetween,
@@ -33,7 +32,7 @@ import { errorText } from '../error-text.ts';
 import type { OutboxWork, RoutineRunEntry } from '../outbox/outbox.ts';
 import { freshId } from '../projects/ids.ts';
 import type { RoutineAuthorStore, RoutineRunStore } from './routine-runs.ts';
-import { RoutineError, type RoutinesDocument, type RoutineStore, type StoredRoutine } from './routine-store.ts';
+import { RoutineError, routinePathsOf, type RoutinesDocument, type RoutineStore, type StoredRoutine } from './routine-store.ts';
 
 /* A run that comes this much after its time made up for a time the machine slept or was off through. */
 const CATCH_UP_AFTER_MS = 5 * 60_000;
@@ -98,7 +97,8 @@ interface RoutineDeps {
     };
     /* The accounts the project prefers and turns off, as its private file has them. */
     accountsOf(projectId: string): ProjectAccounts | undefined;
-    commands: { run(cwd: string, command: string, capBytes: number): Promise<CommandResult> };
+    /* With the project, so a command of a project inside an environment runs there. */
+    commands: { run(cwd: string, command: string, capBytes: number, projectId: string): Promise<CommandResult> };
     launches: RoutineLaunches;
     output: {
         latest(projectId: string, key: string): { artifactId: string; versionId: string; number: number } | null;
@@ -324,7 +324,7 @@ export class Routines {
             }
 
             for (const stored of document.routines) {
-                routines.push(this.entryOf(project.projectId, project.name, document.folder, stored, since));
+                routines.push(this.entryOf(project.projectId, project.name, document.approvals, stored, since));
             }
         }
         return { routines, revs, timeZone: this.deps.timeZone(), accounts };
@@ -334,7 +334,7 @@ export class Routines {
         const project = await this.projectOf(projectId);
         const document = await this.deps.store.read(projectId);
         const stored = this.find(document, routineId);
-        return { routine: this.entryOf(projectId, project.name, document.folder, stored, 0), rev: document.rev, timeZone: this.deps.timeZone() };
+        return { routine: this.entryOf(projectId, project.name, document.approvals, stored, 0), rev: document.rev, timeZone: this.deps.timeZone() };
     }
 
     /* A person's save: what it sets is approved on this machine as it stands, the way a save that sets a terminal's command is. */
@@ -344,7 +344,7 @@ export class Routines {
         this.check(routine, before.routines.find((candidate) => candidate.routine.id === routine.id)?.routine);
         const local: Partial<RoutineLocal> = account === undefined ? {} : { account: account ?? undefined };
         const document = await this.deps.store.put(projectId, baseRev, routine, shared, local);
-        await this.deps.approvals.approve(document.folder, approvalKey(routine.id), digestOf(routine));
+        await this.deps.approvals.approve(document.approvals, approvalKey(routine.id), digestOf(routine));
         await this.changed(projectId);
         return { rev: document.rev, routineId: routine.id };
     }
@@ -377,7 +377,7 @@ export class Routines {
         if (digestOf(stored.routine) !== digest) {
             throw new RoutineError('digest-stale', 'This routine changed while you looked at it. Check it again before you approve');
         }
-        await this.deps.approvals.approve(document.folder, approvalKey(routineId), digest);
+        await this.deps.approvals.approve(document.approvals, approvalKey(routineId), digest);
         if (stored.local.declined !== undefined) {
             await this.deps.store.setLocal(projectId, routineId, { declined: undefined });
         }
@@ -412,7 +412,7 @@ export class Routines {
         const project = await this.projectOf(projectId);
         const document = await this.deps.store.toRun(projectId, routineId);
         const stored = this.find(document, routineId);
-        if (!this.approved(document.folder, stored)) {
+        if (!this.approved(document.approvals, stored)) {
             return { outcome: 'held' };
         }
         if (this.busy(projectId, routineId)) {
@@ -457,7 +457,7 @@ export class Routines {
         const runId = runIdFor(entry.target, due);
         // A restart between the run and the removal of its entry handles it again.
         if (this.deps.runs.get(runId) !== undefined) {
-            await this.owe(entry.projectId, document.folder, stored, entry.id);
+            await this.owe(entry.projectId, document.approvals, stored, entry.id);
             return;
         }
         const now = this.deps.now();
@@ -465,14 +465,14 @@ export class Routines {
         const here = dueHere(entry.payload, this.deps.timeZone());
 
         if (here > now || !this.hasTime(stored, entry.payload)) {
-            await this.owe(entry.projectId, document.folder, stored, entry.id);
+            await this.owe(entry.projectId, document.approvals, stored, entry.id);
             this.deps.onChanged(entry.projectId);
             return;
         }
 
         const missed = late ? [due, ...dueTimesBetween(stored.routine.schedule, Math.max(due, here), now, this.deps.timeZone(), 20)] : [];
         const kind: RoutineRunKind = late ? 'caught-up' : 'scheduled';
-        const skip: RoutineSkip | null = !this.approved(document.folder, stored) ? 'held' : this.busy(entry.projectId, routineId) ? 'overlap' : null;
+        const skip: RoutineSkip | null = !this.approved(document.approvals, stored) ? 'held' : this.busy(entry.projectId, routineId) ? 'overlap' : null;
         if (skip !== null) {
             await this.deps.runs.put({
                 runId,
@@ -488,7 +488,7 @@ export class Routines {
         } else {
             await this.begin(project, document.folder, stored, { runId, kind, due, ...(missed.length > 0 ? { missed } : {}) });
         }
-        await this.owe(entry.projectId, document.folder, stored, entry.id);
+        await this.owe(entry.projectId, document.approvals, stored, entry.id);
         this.deps.onChanged(entry.projectId);
     }
 
@@ -548,7 +548,7 @@ export class Routines {
             }
         }
         for (const stored of document.routines) {
-            await this.owe(projectId, document.folder, stored);
+            await this.owe(projectId, document.approvals, stored);
         }
     }
 
@@ -558,12 +558,13 @@ export class Routines {
     }
 
     /* Puts the one entry a routine is owed in place: none while it does not run here, its next time otherwise. `handled` is the entry that runs now, which the worker removes. */
-    private async owe(projectId: string, folder: string, stored: StoredRoutine, handled?: string): Promise<void> {
+    /* `place` is where the project's approvals are kept (`RoutinesDocument.approvals`), as in every check below. */
+    private async owe(projectId: string, place: string, stored: StoredRoutine, handled?: string): Promise<void> {
         const target = routineTarget(projectId, stored.routine.id);
         const now = this.deps.now();
         const owed = this.owedOf(target).filter((entry) => entry.id !== handled);
-        const next = this.nextOf(folder, stored, now);
-        const kept = this.standing(folder, stored, owed, now) ?? owed.find((entry) => entry.payload.due === next);
+        const next = this.nextOf(place, stored, now);
+        const kept = this.standing(place, stored, owed, now) ?? owed.find((entry) => entry.payload.due === next);
 
         for (const entry of owed) {
             if (entry !== kept) {
@@ -585,8 +586,8 @@ export class Routines {
      * The entry that runs although the schedule no longer names its time as the next: one that came due while the
      * machine was off or asleep, or one owed in another time zone whose time has already passed in this one.
      */
-    private standing(folder: string, stored: StoredRoutine, owed: readonly RoutineRunEntry[], now: number): RoutineRunEntry | undefined {
-        if (!this.runsHere(folder, stored)) {
+    private standing(place: string, stored: StoredRoutine, owed: readonly RoutineRunEntry[], now: number): RoutineRunEntry | undefined {
+        if (!this.runsHere(place, stored)) {
             return undefined;
         }
 
@@ -606,25 +607,25 @@ export class Routines {
     }
 
     /* The next time a person is shown: the one owed from before a move, else the next one of the schedule. */
-    private nextShown(projectId: string, folder: string, stored: StoredRoutine, now: number): number | null {
-        const standing = this.standing(folder, stored, this.owedOf(routineTarget(projectId, stored.routine.id)), now);
+    private nextShown(projectId: string, place: string, stored: StoredRoutine, now: number): number | null {
+        const standing = this.standing(place, stored, this.owedOf(routineTarget(projectId, stored.routine.id)), now);
 
-        return standing !== undefined && standing.payload.due > now ? standing.payload.due : this.nextOf(folder, stored, now);
+        return standing !== undefined && standing.payload.due > now ? standing.payload.due : this.nextOf(place, stored, now);
     }
 
-    private nextOf(folder: string, stored: StoredRoutine, now: number): number | null {
-        if (!this.runsHere(folder, stored)) {
+    private nextOf(place: string, stored: StoredRoutine, now: number): number | null {
+        if (!this.runsHere(place, stored)) {
             return null;
         }
         return nextDue(stored.routine.schedule, now, this.deps.timeZone());
     }
 
-    private runsHere(folder: string, stored: StoredRoutine): boolean {
-        return this.approved(folder, stored) && stored.local.pausedAt === undefined;
+    private runsHere(place: string, stored: StoredRoutine): boolean {
+        return this.approved(place, stored) && stored.local.pausedAt === undefined;
     }
 
-    private approved(folder: string, stored: StoredRoutine): boolean {
-        return this.deps.approvals.has(folder, approvalKey(stored.routine.id), digestOf(stored.routine));
+    private approved(place: string, stored: StoredRoutine): boolean {
+        return this.deps.approvals.has(place, approvalKey(stored.routine.id), digestOf(stored.routine));
     }
 
     private busy(projectId: string, routineId: string): boolean {
@@ -663,11 +664,15 @@ export class Routines {
                 return await this.beginAgent(project.projectId, folder, stored, routine, base);
             }
             if (routine.kind === 'command') {
-                const cwd = resolve(folder, routine.cwd ?? '.');
-                if (isAbsolute(routine.cwd ?? '.') || !isWithin(folder, cwd)) {
+                const paths = routinePathsOf(folder);
+                const cwd = paths.resolve(folder, routine.cwd ?? '.');
+                const below = paths.relative(folder, cwd);
+                if (paths.isAbsolute(routine.cwd ?? '.') || below === '..' || below.startsWith(`..${paths.sep}`) || paths.isAbsolute(below)) {
                     throw new RoutineError('routines-invalid', 'The folder of this command is outside the project');
                 }
-                return await this.beginCommand(base, routine.title, routine.outputKey, () => this.deps.commands.run(cwd, routine.command, OUTPUT_CAP_BYTES));
+                return await this.beginCommand(base, routine.title, routine.outputKey, () =>
+                    this.deps.commands.run(cwd, routine.command, OUTPUT_CAP_BYTES, project.projectId)
+                );
             }
             if (routine.kind === 'launch') {
                 const { launches } = this.deps;
@@ -763,10 +768,10 @@ export class Routines {
         return run;
     }
 
-    private entryOf(projectId: string, projectName: string, folder: string, stored: StoredRoutine, since: number): RoutineEntry {
+    private entryOf(projectId: string, projectName: string, place: string, stored: StoredRoutine, since: number): RoutineEntry {
         const { routine, shared, local } = stored;
         const digest = digestOf(routine);
-        const approved = this.approved(folder, stored);
+        const approved = this.approved(place, stored);
         const madeBy = approved ? undefined : this.deps.authors.of(projectId, routine.id, digest);
         const versions = this.deps.output.byRun(projectId, routine.outputKey);
         const runs = this.deps.runs
@@ -792,7 +797,7 @@ export class Routines {
             approved,
             ...(approved || isDeclined({ local, digest }) ? {} : { held: madeBy === undefined ? ('outside' as const) : ('agent' as const) }),
             ...(madeBy === undefined ? {} : { madeBy }),
-            next: this.nextShown(projectId, folder, stored, this.deps.now()),
+            next: this.nextShown(projectId, place, stored, this.deps.now()),
             runs,
             ...(latest === null ? {} : { artifactId: latest.artifactId })
         };

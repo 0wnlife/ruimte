@@ -128,11 +128,9 @@ export async function wireProjects({ home, machineId, machineHome, stores, agent
             }
         },
         launches: {
-            // A project inside an environment has no launches yet, so opening it autostarts none.
+            // A project inside an environment that is not ready autostarts once it is (`readyAgain`).
             opened: (projectId) => {
-                if (store.locationOf(projectId) === null) {
-                    void later.launches().runner.opened(projectId);
-                }
+                void later.launches().runner.opened(projectId);
             },
             running: (projectId) => later.launches().runner.running(projectId),
             end: (projectId) => later.launches().runner.end(projectId)

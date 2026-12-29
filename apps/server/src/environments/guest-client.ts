@@ -10,6 +10,7 @@ import {
     type FsStat,
     type ListOptions,
     type ProjectFs,
+    type RunOptions,
     type SpawnOptions,
     type SpawnResult,
     type Unwatch,
@@ -62,6 +63,9 @@ interface Pending {
     cancelTimer: () => void;
     sent: boolean;
     done: boolean;
+    /* False for a person's command, which may run for days and so holds no place among the calls in flight. */
+    counted: boolean;
+    onOutput?: (chunk: Uint8Array) => void;
 }
 
 const CODES = new Set<FsErrorCode>(['not-found', 'outside-root', 'exists', 'not-a-directory', 'timeout', 'failed', 'ended']);
@@ -280,13 +284,25 @@ export class GuestFs implements ProjectFs {
         return { code: result.code, stdout: new Uint8Array(Buffer.from(result.stdout, 'base64')), stderr: result.stderr };
     }
 
+    /* No timer on this side either: the command ends when it ends, and only the guest ending ends the wait. */
+    async run(argv: readonly string[], options: RunOptions): Promise<number> {
+        const result = (await this.call('run', { argv: [...argv], cwd: options.cwd, env: options.env }, null, options.onOutput)) as { code: number };
+
+        return result.code;
+    }
+
     private unwatch(id: number): void {
         this.call('unwatch', { id }).catch(() => {
             // A guest that ended took its watch with it.
         });
     }
 
-    private call(op: string, args: Record<string, unknown>, timeoutMs = GUEST_OP_TIMEOUT_MS): Promise<unknown> {
+    private call(
+        op: string,
+        args: Record<string, unknown>,
+        timeoutMs: number | null = GUEST_OP_TIMEOUT_MS,
+        onOutput?: (chunk: Uint8Array) => void
+    ): Promise<unknown> {
         if (this.reason !== null) {
             return Promise.reject(new ProjectFsError('ended', this.reason));
         }
@@ -299,13 +315,15 @@ export class GuestFs implements ProjectFs {
         }
 
         const { promise, resolve, reject } = Promise.withResolvers<unknown>();
-        const pending: Pending = { id, line, resolve, reject, cancelTimer: () => undefined, sent: false, done: false };
+        const pending: Pending = { id, line, resolve, reject, cancelTimer: () => undefined, sent: false, done: false, counted: timeoutMs !== null, onOutput };
 
         // The wait counts from the call, so time in the queue is part of it.
-        pending.cancelTimer = this.schedule(
-            () => this.settle(pending, new ProjectFsError('timeout', `the file guest did not answer ${op} in time`)),
-            timeoutMs
-        );
+        if (timeoutMs !== null) {
+            pending.cancelTimer = this.schedule(
+                () => this.settle(pending, new ProjectFsError('timeout', `the file guest did not answer ${op} in time`)),
+                timeoutMs
+            );
+        }
         this.pending.set(id, pending);
         this.queue.push(pending);
         this.pump();
@@ -314,14 +332,22 @@ export class GuestFs implements ProjectFs {
     }
 
     private pump(): void {
-        while (this.isReady && this.reason === null && this.inFlight < GUEST_MAX_IN_FLIGHT && this.queue.length > 0) {
-            const next = this.queue.shift()!;
+        while (this.isReady && this.reason === null && this.queue.length > 0) {
+            const index = this.inFlight < GUEST_MAX_IN_FLIGHT ? 0 : this.queue.findIndex((candidate) => !candidate.counted || candidate.done);
+
+            if (index < 0) {
+                return;
+            }
+
+            const [next] = this.queue.splice(index, 1);
 
             if (next.done) {
                 continue;
             }
             next.sent = true;
-            this.inFlight++;
+            if (next.counted) {
+                this.inFlight++;
+            }
             this.process?.stdin.write(next.line);
         }
     }
@@ -350,7 +376,7 @@ export class GuestFs implements ProjectFs {
             return;
         }
         this.pending.delete(reply.a);
-        if (pending.sent) {
+        if (pending.sent && pending.counted) {
             this.inFlight--;
         }
         if (reply.ok) {
@@ -379,6 +405,15 @@ export class GuestFs implements ProjectFs {
         }
         if (typeof frame.a === 'number' && typeof frame.ok === 'boolean') {
             this.answer(frame as unknown as Reply);
+
+            return;
+        }
+        if (typeof frame.o === 'number' && typeof frame.d === 'string') {
+            const pending = this.pending.get(frame.o);
+
+            if (pending !== undefined && !pending.done) {
+                pending.onOutput?.(new Uint8Array(Buffer.from(frame.d, 'base64')));
+            }
 
             return;
         }

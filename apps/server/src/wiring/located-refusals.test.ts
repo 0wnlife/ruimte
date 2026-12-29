@@ -32,20 +32,6 @@ afterAll(async () => {
 });
 
 describe('a project inside an environment', () => {
-    test('has no launches yet', async () => {
-        expect(await daemon.request('launches.read', { projectId })).toMatchObject({
-            ok: false,
-            error: { code: 'project-not-found', message: 'This project lives in Dev box, where launches do not run yet' }
-        });
-    });
-
-    test('has no routines yet', async () => {
-        await expect(daemon.bundles.routines.routines.get(projectId, 'morning')).rejects.toMatchObject({
-            code: 'project-not-found',
-            message: 'This project lives in Dev box, where routines do not run yet'
-        });
-    });
-
     test('gives no task to another machine', () => {
         expect(() => resolveMachine(daemon.host, projectId, 'MacBook Pro')).toThrow('This project lives inside an environment');
     });
