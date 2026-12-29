@@ -2,7 +2,7 @@ import { useEffect } from 'react';
 import { create } from 'zustand';
 import { currentEndpointId, useEndpointId } from '@/state/current-endpoint';
 import { dropEndpoint, endpointKey, isOfEndpoint, patchIn, splitKey } from '@/state/keys';
-import { useProject } from '@/state/project';
+import { defaultProjectStore, useProject } from '@/state/project';
 import { isConnectionError, readOnEveryOpen, TransportError, type Transport } from '@/transport-api/transport';
 import { transportFor } from '@/transport/index';
 import { windowWorkspace } from '@/workspace/window';
@@ -54,7 +54,8 @@ export function createViewMirror<TSnapshot>(kind: ViewMirrorKind<TSnapshot>): Vi
         useMirrors.setState((state) => ({ byKey: patchIn(state.byKey, key, empty, patch) }));
     };
 
-    const watchers = new Map<string, number>();
+    /* How many nodes show a view, and the project it is in. */
+    const watchers = new Map<string, { count: number; projectId: string | null }>();
     const refresh = (key: string, snapshot: TSnapshot): void => {
         if (watchers.has(key)) {
             put(key, { snapshot, gone: false, failed: false, loading: false });
@@ -70,8 +71,8 @@ export function createViewMirror<TSnapshot>(kind: ViewMirrorKind<TSnapshot>): Vi
         }
         wiredStores = true;
         kind.subscribeSnapshots((viewId, snapshot) => refresh(endpointKey(currentEndpointId(), viewId), snapshot));
-        useProject.subscribe((state, previous) => {
-            // Another project has other views; whatever was mirrored belongs to the one that left.
+        defaultProjectStore.subscribe((state, previous) => {
+            // The window's other project has other views; whatever was mirrored belongs to the one that left.
             if (state.current?.projectId !== previous.current?.projectId) {
                 const endpointId = currentEndpointId();
                 useMirrors.setState((mirrors) => ({ byKey: dropEndpoint(mirrors.byKey, endpointId) }));
@@ -93,10 +94,9 @@ export function createViewMirror<TSnapshot>(kind: ViewMirrorKind<TSnapshot>): Vi
         });
     };
 
-    const load = (endpointId: string, viewId: string): void => {
-        const projectId = useProject.getState().current?.projectId;
+    const load = (endpointId: string, viewId: string, projectId: string | null): void => {
         const link = transportFor(endpointId);
-        if (!projectId || !link) {
+        if (projectId === null || !link) {
             return;
         }
         const key = endpointKey(endpointId, viewId);
@@ -132,9 +132,9 @@ export function createViewMirror<TSnapshot>(kind: ViewMirrorKind<TSnapshot>): Vi
             await connection.projects.whenOpen();
         }
 
-        for (const key of watchers.keys()) {
+        for (const [key, { projectId }] of watchers) {
             if (isOfEndpoint(key, endpointId)) {
-                load(endpointId, splitKey(key).id);
+                load(endpointId, splitKey(key).id, projectId);
             }
         }
     };
@@ -142,6 +142,7 @@ export function createViewMirror<TSnapshot>(kind: ViewMirrorKind<TSnapshot>): Vi
     /* What one node shows, kept while the node is on screen. Nothing is closed: the editor owns that. */
     return (viewId) => {
         const endpointId = useEndpointId();
+        const projectId = useProject((state) => state.current?.projectId ?? null);
         const key = viewId ? endpointKey(endpointId, viewId) : null;
 
         useEffect(() => {
@@ -150,21 +151,21 @@ export function createViewMirror<TSnapshot>(kind: ViewMirrorKind<TSnapshot>): Vi
             }
             wireStores();
             wireEndpoint(endpointId);
-            const others = watchers.get(key) ?? 0;
-            watchers.set(key, others + 1);
+            const others = watchers.get(key)?.count ?? 0;
+            watchers.set(key, { count: others + 1, projectId });
             // A row nobody watched missed every change since.
             if (others === 0 || !useMirrors.getState().byKey[key]) {
-                load(endpointId, viewId);
+                load(endpointId, viewId, projectId);
             }
             return () => {
-                const left = (watchers.get(key) ?? 1) - 1;
+                const left = (watchers.get(key)?.count ?? 1) - 1;
                 if (left > 0) {
-                    watchers.set(key, left);
+                    watchers.set(key, { count: left, projectId });
                     return;
                 }
                 watchers.delete(key);
             };
-        }, [endpointId, key, viewId]);
+        }, [endpointId, key, projectId, viewId]);
 
         return useMirrors((state) => (key ? (state.byKey[key] ?? null) : null));
     };

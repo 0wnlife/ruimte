@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef } from 'react';
+import type { StoreApi } from 'zustand';
 import { BrowserContextMenu } from '@/browser/BrowserContextMenu';
 import { createGuestCanvasInput } from '@/browser/guest-canvas-input';
 import { oncePerFrame } from '@/browser/once-per-frame';
@@ -10,9 +11,9 @@ import { RENDER_DISTANCE_ZOOM, rendersAtZoom } from '@/canvas-model/render-dista
 import { browserRegistry, useBrowser } from '@/clients/browser/registry';
 import { isDesktop } from '@/desktop/bridge';
 import { cellElement, subscribeCells } from '@/layout/cell-rects';
-import { defaultCanvases, GROUP_HEADER_PX, isNodeActive, liveCanvas, maximizedNodeOf, subscribeCanvases, type CanvasState } from '@/state/canvas';
-import { shownViewIds, useDocument } from '@/state/document';
+import { GROUP_HEADER_PX, isNodeActive, maximizedNodeOf, type CanvasState } from '@/state/canvas';
 import { splitKey } from '@/state/keys';
+import { followPlaces, viewsOnPage, type PlacedView } from '@/state/places';
 import { useSettings } from '@/state/settings';
 import { isSpaceDown, subscribeSpacePan } from '@/surface/canvas/space-pan';
 import { nodesOverBrowsers } from '@/surface/canvas/stacking';
@@ -23,14 +24,23 @@ import { focusCellOfView, watchGuestFocus } from '@/surface/guest-focus';
  * first: a new node is on its canvas before the project's views, which only change when a view opens
  * or the project saves.
  */
-function pageViewOf(nodeId: string, open: readonly string[]): { viewId: string; onCanvas: boolean } | null {
-    for (const viewId of open) {
-        if (liveCanvas(viewId)?.nodes[nodeId] !== undefined) {
-            return { viewId, onCanvas: true };
+function pageViewOf(nodeId: string, open: readonly PlacedView[]): (PlacedView & { canvas: StoreApi<CanvasState> | null }) | null {
+    for (const placed of open) {
+        const canvas = placed.stores.canvases.peek(placed.viewId);
+        if (canvas?.getState().nodes[nodeId] !== undefined) {
+            return { ...placed, canvas };
         }
     }
     // A browser of its own is one page over a whole cell, and the node is the view.
-    return open.includes(nodeId) ? { viewId: nodeId, onCanvas: false } : null;
+    const own = open.find(({ viewId }) => viewId === nodeId);
+    return own === undefined ? null : { ...own, canvas: null };
+}
+
+/* The canvas a page gives the keyboard back to. On a main canvas every canvas has the same cell. */
+function focusSurfaceOf({ cellId }: PlacedView): void {
+    const cell = cellElement(cellId);
+    const canvas = cell?.querySelector(`[data-cell-id="${CSS.escape(cellId)}"]`) ?? cell;
+    canvas?.querySelector<HTMLElement>('[data-canvas-surface]')?.focus({ preventScroll: true });
 }
 
 interface Covering {
@@ -64,9 +74,9 @@ function cellBoxOf(measured: Map<HTMLElement, CellBox>, cell: HTMLElement | null
 const coveringCache = new Map<string, Covering>();
 const MAX_COVERINGS = 16;
 
-function coveringIn(viewId: string, canvas: CanvasState): Record<string, PageHole[]> {
+function coveringIn(cellId: string, canvas: CanvasState): Record<string, PageHole[]> {
     const aimed = canvas.linkDraft?.over ?? null;
-    const cached = coveringCache.get(viewId);
+    const cached = coveringCache.get(cellId);
     if (
         cached &&
         cached.nodes === canvas.nodes &&
@@ -80,10 +90,10 @@ function coveringIn(viewId: string, canvas: CanvasState): Record<string, PageHol
     const ringed = new Set(aimed === null ? canvas.selection : [...canvas.selection, aimed]);
     const over = nodesOverBrowsers(canvas.nodes, canvas.order, canvas.hidden, ringed);
     // Each entry holds a whole canvas, so the views a person left do not stay for the life of the window.
-    if (coveringCache.size >= MAX_COVERINGS && !coveringCache.has(viewId)) {
+    if (coveringCache.size >= MAX_COVERINGS && !coveringCache.has(cellId)) {
         coveringCache.clear();
     }
-    coveringCache.set(viewId, { nodes: canvas.nodes, order: canvas.order, hidden: canvas.hidden, selection: canvas.selection, aimed, over });
+    coveringCache.set(cellId, { nodes: canvas.nodes, order: canvas.order, hidden: canvas.hidden, selection: canvas.selection, aimed, over });
     return over;
 }
 
@@ -142,13 +152,13 @@ function DesktopWebviewParking() {
         }
         pageSnapshots.judge((key) => wantsFar.get(key) === true);
         /* A page that goes far while it still had the keyboard hands it back to the canvas of its own cell. */
-        const releaseFocus = (key: string, viewId: string): void => {
+        const releaseFocus = (key: string, placed: PlacedView): void => {
             const element = browserRegistry.get(key);
             if (element === undefined || document.activeElement !== element) {
                 return;
             }
             element.blur();
-            cellElement(viewId)?.querySelector<HTMLElement>('[data-canvas-surface]')?.focus({ preventScroll: true });
+            focusSurfaceOf(placed);
         };
         const tellCanvas = (key: string, enabled: boolean, pan: boolean): void => {
             const configuration = { enabled, pan };
@@ -174,7 +184,7 @@ function DesktopWebviewParking() {
             if (!box) {
                 return;
             }
-            const open = shownViewIds(useDocument.getState());
+            const open = viewsOnPage();
             const distance = useSettings.getState().canvasRenderDistance;
             const now = performance.now();
             let nextWake: number | null = null;
@@ -185,7 +195,7 @@ function DesktopWebviewParking() {
                     return [];
                 }
                 const view = pageViewOf(nodeId, open);
-                const element = view === null ? null : cellElement(view.viewId);
+                const element = view === null ? null : cellElement(view.cellId);
                 return [{ key, host, clip, nodeId, view, cell: cellBoxOf(cellBoxes, element) }];
             });
             for (const { key, host, clip, nodeId, view, cell } of pages) {
@@ -209,7 +219,7 @@ function DesktopWebviewParking() {
                 clip.style.borderRadius = cell.radius;
 
                 // A view of its own is one page over the whole cell; there is no canvas under it.
-                if (!view.onCanvas) {
+                if (view.canvas === null) {
                     pageSnapshots.placed(key, { width: rect.width, height: rect.height });
                     inputs.get(key)?.end();
                     tellCanvas(key, false, false);
@@ -224,12 +234,11 @@ function DesktopWebviewParking() {
                     continue;
                 }
                 delete host.dataset.square;
-                const canvas = liveCanvas(view.viewId);
+                const canvas = view.canvas.getState();
                 const node = canvas?.nodes[nodeId];
-                const maximized = canvas === null ? null : maximizedNodeOf(canvas);
+                const maximized = maximizedNodeOf(canvas);
                 // A page is always over the canvas, so the node maximized in front of it would sit under it.
                 const shown =
-                    canvas !== null &&
                     node !== undefined &&
                     node.kind === 'browser' &&
                     !canvas.hidden.has(nodeId) &&
@@ -241,7 +250,7 @@ function DesktopWebviewParking() {
                    already hides one goes first; the host, its parent and the guest stay as they are. */
                 let far = false;
                 if (shown) {
-                    const lens = canvas!.camera;
+                    const lens = canvas.camera;
 
                     // In sight of its cell at all, which is what a recording of the view or the window keeps live.
                     const inSight =
@@ -250,7 +259,7 @@ function DesktopWebviewParking() {
                             lens.x + (node!.x + node!.w) * lens.zoom > 0 &&
                             lens.y + node!.y * lens.zoom < rect.height &&
                             lens.y + (node!.y + node!.h) * lens.zoom > 0);
-                    const below = maximized === null && !rendersAtZoom(distance, canvas!.camera.zoom);
+                    const below = maximized === null && !rendersAtZoom(distance, canvas.camera.zoom);
                     const since = belowSinceOf(belowSince.get(key) ?? null, below, now);
                     if (since === null) {
                         belowSince.delete(key);
@@ -258,12 +267,12 @@ function DesktopWebviewParking() {
                         belowSince.set(key, since);
                     }
                     const wants = pageFar({
-                        zoom: canvas!.camera.zoom,
+                        zoom: canvas.camera.zoom,
                         distance,
                         maximized: maximized === nodeId,
-                        active: isNodeActive(canvas!.bodyFocusId, nodeId),
-                        recording: pageSnapshots.recording(key, view.viewId, inSight),
-                        gesturing: canvas!.gesturing || canvas!.panning,
+                        active: isNodeActive(canvas.bodyFocusId, nodeId),
+                        recording: pageSnapshots.recording(key, view.cellId, inSight),
+                        gesturing: canvas.gesturing || canvas.panning,
                         wasFar: pageSnapshots.goingFar(key),
                         belowSince: since,
                         now
@@ -276,7 +285,7 @@ function DesktopWebviewParking() {
                         nextWake = Math.min(nextWake ?? Infinity, at);
                     }
                     if (far) {
-                        releaseFocus(key, view.viewId);
+                        releaseFocus(key, view);
                     }
                 }
                 const drawn = shown && !far;
@@ -287,12 +296,12 @@ function DesktopWebviewParking() {
                 if (!drawn) {
                     inputs.get(key)?.end();
                 }
-                tellCanvas(key, drawn, drawn && !canvas!.locks.pan && maximized === null);
+                tellCanvas(key, drawn, drawn && !canvas.locks.pan && maximized === null);
                 /* Only the active node hands the pointer to its page, and never while a gesture runs.
                    A page that always took it would swallow the wheel, and panning over it would stop. */
                 host.style.pointerEvents =
                     drawn &&
-                    (inputs.get(key)?.isPanning() || (isNodeActive(canvas!.bodyFocusId, nodeId) && !canvas!.gesturing && !canvas!.panning && !isSpaceDown()))
+                    (inputs.get(key)?.isPanning() || (isNodeActive(canvas.bodyFocusId, nodeId) && !canvas.gesturing && !canvas.panning && !isSpaceDown()))
                         ? 'auto'
                         : 'none';
                 if (!shown) {
@@ -309,7 +318,7 @@ function DesktopWebviewParking() {
                     host.style.clipPath = '';
                     continue;
                 }
-                const { camera } = canvas!;
+                const { camera } = canvas;
                 // The parked page sits above the frame, so it must leave its border uncovered.
                 const { pageLeft, pageTop, left, top, width, height } = canvasPagePlace(node!, camera);
                 host.style.width = `${width}px`;
@@ -320,7 +329,7 @@ function DesktopWebviewParking() {
                 /* A page cannot go under a node, so it cuts a hole for every node standing on it and
                    the canvas under the layer shows through. The hole is in the page's own pixels,
                    which the camera's scale is applied to afterwards. */
-                const covering = coveringIn(view.viewId, canvas!)[nodeId] ?? [];
+                const covering = coveringIn(view.cellId, canvas)[nodeId] ?? [];
                 const holes = covering.map((hole) => ({ ...hole, x: hole.x - pageLeft, y: hole.y - pageTop }));
                 host.style.clipPath = pageClipPath(width, height, holes) ?? '';
             }
@@ -345,14 +354,13 @@ function DesktopWebviewParking() {
             const input = createGuestCanvasInput(
                 nodeId,
                 () => {
-                    const view = pageViewOf(nodeId, shownViewIds(useDocument.getState()));
-                    return view?.onCanvas ? (defaultCanvases.peek(view.viewId) ?? null) : null;
+                    return pageViewOf(nodeId, viewsOnPage())?.canvas ?? null;
                 },
                 () => {
                     element.blur();
-                    const view = pageViewOf(nodeId, shownViewIds(useDocument.getState()));
+                    const view = pageViewOf(nodeId, viewsOnPage());
                     if (view !== null) {
-                        cellElement(view.viewId)?.querySelector<HTMLElement>('[data-canvas-surface]')?.focus({ preventScroll: true });
+                        focusSurfaceOf(view);
                     }
                 }
             );
@@ -381,8 +389,15 @@ function DesktopWebviewParking() {
             forgetBoxes();
             schedule();
         };
-        const offCanvas = subscribeCanvases(schedule);
-        const offDocument = useDocument.subscribe(relayout);
+        const offPlaces = followPlaces((stores) => {
+            const offCanvas = stores.canvases.subscribe(schedule);
+            const offDocument = stores.document.subscribe(relayout);
+
+            return () => {
+                offCanvas();
+                offDocument();
+            };
+        }, relayout);
         const offCells = subscribeCells(relayout);
         const offSpace = subscribeSpacePan(schedule);
         const offDistance = useSettings.subscribe((state, previous) => {
@@ -407,8 +422,7 @@ function DesktopWebviewParking() {
         return () => {
             frame.dispose();
             rootObserver.disconnect();
-            offCanvas();
-            offDocument();
+            offPlaces();
             offCells();
             offSpace();
             offDistance();
@@ -437,9 +451,9 @@ function DesktopWebviewParking() {
             }
             offs.push(
                 watchGuestFocus(element, () => {
-                    const view = pageViewOf(splitKey(key).id, shownViewIds(useDocument.getState()));
+                    const view = pageViewOf(splitKey(key).id, viewsOnPage());
                     if (view !== null) {
-                        focusCellOfView(view.viewId);
+                        focusCellOfView(view.viewId, view.stores.document);
                     }
                 })
             );

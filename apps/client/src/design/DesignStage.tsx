@@ -32,6 +32,7 @@ import { DesignTweaks } from '@/design/DesignTweaks';
 import { useEndpointId } from '@/state/current-endpoint';
 import { designPageKey, useDesignChat, type PageFollow } from '@/state/design-chat';
 import { useToasts } from '@/state/toasts';
+import { useProjectStores } from '@/state/workspace';
 import { CellViewContext } from '@/state/workspace-stores';
 import { isSpaceDown, subscribeSpacePan } from '@/surface/canvas/space-pan';
 import { focusCellOfView } from '@/surface/guest-focus';
@@ -101,6 +102,7 @@ export function DesignStage({ designId, chatId, folder, watched, pinned, follow 
     const { t } = useTranslation('shell');
     const endpointId = useEndpointId();
     const cellView = useContext(CellViewContext);
+    const { document: cells } = useProjectStores();
     const { listing, retry } = useDesignListing(endpointId, folder, watched);
     const { entries, problem } = listing ?? { entries: null, problem: null };
     const listed = listing !== null;
@@ -264,7 +266,7 @@ export function DesignStage({ designId, chatId, folder, watched, pinned, follow 
             case DESIGN_METHODS.press:
                 if (cellView !== null) {
                     // The composer beside the page takes the keyboard as its cell gains the focus, and the press meant the page.
-                    flushSync(() => focusCellOfView(cellView));
+                    flushSync(() => focusCellOfView(cellView, cells));
                     frameBox.current?.querySelector('iframe')?.focus();
                 }
 

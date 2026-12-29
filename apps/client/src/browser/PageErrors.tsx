@@ -12,7 +12,7 @@ import { usePageErrors } from '@/clients/browser/page-errors';
 import { useBrowser, useBrowserRow } from '@/clients/browser/registry';
 import { useEndpointId } from '@/state/current-endpoint';
 import { endpointKey } from '@/state/keys';
-import { useProject } from '@/state/project';
+import { projectOfNode } from '@/state/places';
 import { browserClientFor } from '@/workspace/connections';
 
 const LEVEL: Record<PageError['level'], { icon: LucideIcon; className: string }> = {
@@ -45,7 +45,7 @@ function countOf(entries: readonly PageError[], level: PageError['level']): numb
 }
 
 function offerPageErrors(endpointId: string, id: string, since: number, entries: readonly PageError[], at: { x: number; y: number }): void {
-    const folder = useProject.getState().current?.folder;
+    const folder = projectOfNode(id)?.folder;
 
     if (folder === undefined) {
         return;

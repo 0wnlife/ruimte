@@ -28,7 +28,7 @@ import { PROMPTS_IN_NODES } from '@/prompts/placement';
 import { DEFAULT_CHAT_TEXT_SIZE, useChatTextSizes } from '@/state/chat-text-size';
 import { useEndpointId } from '@/state/current-endpoint';
 import { endpointKey } from '@/state/keys';
-import { useProject } from '@/state/project';
+import { useProjectStores } from '@/state/workspace';
 import { bringPromptToFront } from '@/surface/canvas/prompt-stack';
 import { ChatOnCanvasContext } from '@/surface/nodes/chat-on-canvas';
 import { readNodeHost, renameHost, useNodeHost, useSuggestedTitle } from '@/surface/nodes/node-host';
@@ -64,6 +64,7 @@ export function ChatBody({
     useSuggestedTitle(id, info?.suggestedTitle);
     const status = useTransportStatus();
     const endpointId = useEndpointId();
+    const { project } = useProjectStores();
     const textSize = useChatTextSizes((state) => state.byKey[endpointKey(endpointId, id)] ?? DEFAULT_CHAT_TEXT_SIZE);
     const [failure, setFailure] = useState<string | null>(null);
     const [generation, setGeneration] = useState(0);
@@ -95,7 +96,7 @@ export function ChatBody({
             .open(id, {
                 provider,
                 account: host?.account,
-                cwd: host?.cwd ?? useProject.getState().current?.folder ?? undefined,
+                cwd: host?.cwd ?? project.getState().current?.folder ?? undefined,
                 resume: host?.resume,
                 selection: given ?? (catalog === undefined ? selectionFor(preferences, provider) : startingSelection(preferences, catalog)) ?? undefined,
                 runtimeMode: opening?.runtimeMode ?? preferences.runtimeMode
@@ -115,7 +116,7 @@ export function ChatBody({
             cancelled = true;
             void chats.detach(id);
         };
-    }, [endpointId, id, generation]);
+    }, [endpointId, id, generation, project]);
 
     // The chat is gone on the machine until it opened again on the other CLI, so a send or another switch meanwhile waits for that.
     const retarget = (provider: AgentKind, selection: ModelSelection): Promise<void> => {

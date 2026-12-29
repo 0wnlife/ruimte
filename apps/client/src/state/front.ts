@@ -17,6 +17,11 @@ const listeners = createListeners();
 /* Fires when another project came to the front, after every reader that names none already means that one. */
 export const subscribeFront = listeners.subscribe;
 
+const arrivals = createListeners();
+
+/* Fires when a guest came or went. */
+export const subscribeGuests = arrivals.subscribe;
+
 /* The project a subtree draws; null outside a canvas of a main canvas, where a reader means the project in front. */
 export const ProjectStoresContext = createContext<WorkspaceStores | null>(null);
 
@@ -31,6 +36,7 @@ export function guestStores(): readonly WorkspaceStores[] {
 
 export function addGuest(stores: WorkspaceStores): void {
     guests = [...guests, stores];
+    arrivals.notify();
 }
 
 export function removeGuest(stores: WorkspaceStores): void {
@@ -39,6 +45,8 @@ export function removeGuest(stores: WorkspaceStores): void {
     if (front === stores) {
         bringToFront(null);
     }
+
+    arrivals.notify();
 }
 
 export function bringToFront(stores: WorkspaceStores | null): void {

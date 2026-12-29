@@ -4,9 +4,9 @@ import { runMenuCommand } from '@/commands/run';
 import { desktop } from '@/desktop/bridge';
 import { locateView } from '@/layout/split';
 import { offerViewUndo } from '@/project/view-trash';
-import { useDocument } from '@/state/document';
+import { defaultDocumentStore } from '@/state/document';
 import { splitKey } from '@/state/keys';
-import { currentProjectKey, useProject } from '@/state/project';
+import { windowProjectKey, defaultProjectStore } from '@/state/project';
 import { browserStorage } from '@/state/stored-json';
 import { provideViewHomes, viewHomesChanged } from '@/state/view-homes';
 import { fireAndForget } from '@/transport-api/transport';
@@ -42,10 +42,10 @@ function awayWindowOf(viewId: string): string | null {
 /* The list is right and this grid is not: a view an auxiliary window has leaves this one. */
 function heal(): void {
     for (const viewId of state.away.keys()) {
-        const { layout } = useDocument.getState();
+        const { layout } = defaultDocumentStore.getState();
 
         if (!isGranted(viewId) && layout !== null && locateView(layout, viewId) !== null) {
-            useDocument.getState().closeViewTab(viewId);
+            defaultDocumentStore.getState().closeViewTab(viewId);
         }
     }
 }
@@ -54,7 +54,7 @@ function recompute(): void {
     state.away = state.project === null ? new Map() : awayViewsOf(state.project, state.alive);
 
     // A grant only bridges the moment before the list agrees that a view is this window's.
-    const settled = useDocument
+    const settled = defaultDocumentStore
         .getState()
         .views.map((view) => view.id)
         .filter((viewId) => isGranted(viewId) && !state.away.has(viewId));
@@ -121,7 +121,7 @@ function takeDeletions(opened: boolean): void {
     }
 
     for (const { viewId, aux } of readHandedDeletions(project)) {
-        const view = useDocument.getState().views.find((candidate) => candidate.id === viewId);
+        const view = defaultDocumentStore.getState().views.find((candidate) => candidate.id === viewId);
 
         if (view === undefined) {
             if (opened) {
@@ -132,15 +132,15 @@ function takeDeletions(opened: boolean): void {
         }
 
         reopenIn.set(viewId, aux);
-        useDocument.getState().trashView(viewId);
+        defaultDocumentStore.getState().trashView(viewId);
         dropHandedDeletion(project, viewId);
-        offerViewUndo(useDocument, viewId, view.name ?? viewId);
+        offerViewUndo(defaultDocumentStore, viewId, view.name ?? viewId);
     }
 }
 
 /* A view an Undo brought back is in the list again, and goes to a window of its own as it had one. */
 function reopenRestored(): void {
-    const { trashed, views } = useDocument.getState();
+    const { trashed, views } = defaultDocumentStore.getState();
 
     for (const [viewId, aux] of reopenIn) {
         if (trashed.some((entry) => entry.view.id === viewId)) {
@@ -156,7 +156,7 @@ function reopenRestored(): void {
 }
 
 function follow(): void {
-    const project = currentProjectKey();
+    const project = windowProjectKey();
 
     if (project === state.project) {
         return;
@@ -261,11 +261,11 @@ export function startMainWindow(): () => void {
     takeHeld();
 
     const stops = [
-        useProject.subscribe(() => {
+        defaultProjectStore.subscribe(() => {
             follow();
             takeHeld();
         }),
-        useDocument.subscribe((document, before) => {
+        defaultDocumentStore.subscribe((document, before) => {
             if (document.trashed !== before.trashed) {
                 reopenRestored();
             }

@@ -1,8 +1,8 @@
 import { z } from 'zod';
 import type { WindowPoint } from '@/desktop/bridge';
 import { locateView } from '@/layout/split';
-import { useDocument } from '@/state/document';
-import { currentProjectKey } from '@/state/project';
+import { defaultDocumentStore } from '@/state/document';
+import { windowProjectKey } from '@/state/project';
 import { isElsewhere } from '@/state/view-homes';
 import { auxWindowId } from '@/state/window-target';
 import type { TabDragKind } from '@/surface/tab-drags';
@@ -31,7 +31,7 @@ let outgoing: { ids: string[]; items: WindowItem[] } | null = null;
 
 /* A view another window has is that window's to drag, also when its row in this window's sidebar is what moves. */
 function isOurs(viewId: string): boolean {
-    const { layout } = useDocument.getState();
+    const { layout } = defaultDocumentStore.getState();
 
     return (layout !== null && locateView(layout, viewId) !== null) || !isElsewhere(viewId);
 }
@@ -40,7 +40,7 @@ function isOurs(viewId: string): boolean {
 export function carryToWindows(transfer: DataTransfer, viewId: string, whole: boolean): void {
     outgoing = null;
 
-    const project = currentProjectKey();
+    const project = windowProjectKey();
     const from = ownWindowKey();
 
     if (project === null || from === null || !canMoveViews()) {
@@ -60,7 +60,7 @@ export function carryToWindows(transfer: DataTransfer, viewId: string, whole: bo
 }
 
 function carriesWindowDrag(transfer: Pick<DataTransfer, 'types'>): boolean {
-    const project = currentProjectKey();
+    const project = windowProjectKey();
 
     // While `dragging()` names a view the drag started here, and this window's own grid handles it.
     return project !== null && dragging() === null && transfer.types.includes(windowDragType(project));
@@ -70,7 +70,7 @@ export const WINDOW_VIEW_TAB_DRAG: TabDragKind = {
     id: 'window-views',
     carries: carriesWindowDrag,
     drop(transfer, at, zone, index) {
-        const project = currentProjectKey();
+        const project = windowProjectKey();
 
         if (project === null) {
             return false;

@@ -2,15 +2,15 @@ import { isOpenableView, type ProjectShowViewEvent } from '@ruimte/contracts';
 import { desktop } from '@/desktop/bridge';
 import { callerName, showViewNotice } from '@/project/show-view';
 import { showViewOnceThere } from '@/project/show-view-once';
-import { canStandInCell, useDocument } from '@/state/document';
-import { useProject } from '@/state/project';
+import { canStandInCell, defaultDocumentStore } from '@/state/document';
+import { defaultProjectStore } from '@/state/project';
 import { useSettings } from '@/state/settings';
 import { backOffer, goOffer, showMoveToast } from '@/state/show-toast';
 import { watchPool } from '@/transport/pool-watch';
 import { windowWorkspace } from '@/workspace/window';
 
 function showInWorkspace(payload: ProjectShowViewEvent): void {
-    const state = useDocument.getState();
+    const state = defaultDocumentStore.getState();
     const view = state.views.find((candidate) => candidate.id === payload.viewId);
     if (!view || !isOpenableView(view)) {
         return;
@@ -28,7 +28,7 @@ function showInWorkspace(payload: ProjectShowViewEvent): void {
     });
     /* The grid moves first, so the way back is recorded against the grid as it stands after the move
        and a second `view_open` undoes the second one rather than the first. */
-    const shown = notice.action === 'back' ? useDocument.getState().showView(payload.viewId) : null;
+    const shown = notice.action === 'back' ? defaultDocumentStore.getState().showView(payload.viewId) : null;
     /* One toast, so three views in a row leave the last on screen. An empty grid has nothing to go
        back to, so that one only reports. */
     showMoveToast(notice.message, notice.action === 'go' ? goOffer(payload.viewId) : shown === null ? null : backOffer(shown));
@@ -36,7 +36,7 @@ function showInWorkspace(payload: ProjectShowViewEvent): void {
 
 function onShowView(endpointId: string, payload: ProjectShowViewEvent): void {
     // The same project id may be open on another machine, so the machine has to match as well.
-    if (windowWorkspace()?.connection.endpointId === endpointId && useProject.getState().current?.projectId === payload.projectId) {
+    if (windowWorkspace()?.connection.endpointId === endpointId && defaultProjectStore.getState().current?.projectId === payload.projectId) {
         showInWorkspace(payload);
     }
 }

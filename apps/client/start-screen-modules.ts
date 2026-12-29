@@ -411,6 +411,7 @@ export const START_SCREEN_MODULES: readonly string[] = [
     'state/palette.ts',
     'state/panel-state.ts',
     'state/panel-traits.ts',
+    'state/places.ts',
     'state/processes.ts',
     'state/project-list.ts',
     'state/project.ts',

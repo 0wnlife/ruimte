@@ -5,6 +5,7 @@ import { useEffect } from 'react';
 import { create } from 'zustand';
 import { openUiLink } from '@/chat/ui-links';
 import { useEndpointId } from '@/state/current-endpoint';
+import { placesOnPage } from '@/state/places';
 import { currentProjectKey, useProject } from '@/state/project';
 import { useToasts } from '@/state/toasts';
 import { machineTransport } from '@/transport';
@@ -28,9 +29,19 @@ function keyOf(endpointId: string, cwd: string, hash: string): string {
     return `${endpointId}\n${cwd}\n${hash}`;
 }
 
+/* The folder of the project a chat in `cwd` is of. A chat of another project on the main canvas asks while that one is not in front. */
+function projectFolderOf(cwd: string): string | undefined {
+    const folders = placesOnPage().flatMap((stores) => stores.project.getState().current?.folder ?? []);
+
+    return (
+        folders.filter((folder) => cwd === folder || cwd.startsWith(`${folder}/`)).toSorted((one, other) => other.length - one.length)[0] ??
+        useProject.getState().current?.folder
+    );
+}
+
 /* The commits the machine has among these hashes, or null when it did not answer. */
 async function findOn(endpointId: string, cwd: string, hashes: string[]): Promise<GitFoundCommit[] | null> {
-    const folder = useProject.getState().current?.folder;
+    const folder = projectFolderOf(cwd);
     const answer = await orNull(
         'git.findCommits',
         machineTransport(endpointId).request('git.findCommits', { cwd, hashes, ...(folder === undefined ? {} : { folder }) })

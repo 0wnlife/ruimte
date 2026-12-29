@@ -20,11 +20,11 @@ import { MissingProviderNote } from '@/nodes/MissingProviderNote';
 import { canvasOfNode, useCanvas } from '@/state/canvas';
 import { useEndpointId } from '@/state/current-endpoint';
 import { useDocument } from '@/state/document';
-import { useProject } from '@/state/project';
 import { serverInfoOf } from '@/state/server';
 import { useSessionRestarts, useSessionRow } from '@/state/sessions';
 import { useSettings } from '@/state/settings';
 import { useToasts } from '@/state/toasts';
+import { useProjectStores } from '@/state/workspace';
 import { carriesFiles } from '@/surface/canvas/drop';
 import { finderPaths } from '@/surface/canvas/finder-drop';
 import { closeHost, readNodeHost, useNodeHost, useSuggestedTitle } from '@/surface/nodes/node-host';
@@ -84,6 +84,7 @@ export function TerminalBody({ id, focused }: { id: string; focused: boolean }) 
     };
     const status = useTransportStatus();
     const endpointId = useEndpointId();
+    const { project } = useProjectStores();
     const exited = useSessionRow(id, (row) => row?.exited);
     const attached = useSessionRow(id, (row) => row?.attached);
     const agentRecord = useSessionRow(id, (row) => row?.agent);
@@ -169,7 +170,7 @@ export function TerminalBody({ id, focused }: { id: string; focused: boolean }) 
 
     const addToChat = (text: string, at: { x: number; y: number }): void => {
         const host = readNodeHost(id);
-        const folder = host?.cwd ?? useProject.getState().current?.folder;
+        const folder = host?.cwd ?? project.getState().current?.folder;
 
         if (host === null || folder === undefined) {
             return;
@@ -337,8 +338,9 @@ interface TerminalSessionProps {
 function TerminalSession({ id, endpointId, viewRef, onFileLinkHover, onFailure }: TerminalSessionProps) {
     // Taken once, so a node that leaves after the window moved to another machine still detaches from its own.
     const [sessions] = useState(() => sessionClientFor(endpointId));
+    const { project } = useProjectStores();
     const [spec] = useState(() => readNodeHost(id));
-    const [cwd] = useState(() => spec?.cwd ?? useProject.getState().current?.folder ?? undefined);
+    const [cwd] = useState(() => spec?.cwd ?? project.getState().current?.folder ?? undefined);
     const fontSize = useSettings((s) => s.fontSize);
     const lineHeight = useSettings((s) => s.terminalLineHeight);
 

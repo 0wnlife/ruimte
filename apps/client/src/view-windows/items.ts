@@ -1,8 +1,8 @@
 import { isOpenableView } from '@ruimte/contracts';
 import { cellAt, cellViewIds, locateView } from '@/layout/split';
-import { useDocument } from '@/state/document';
+import { defaultDocumentStore } from '@/state/document';
 import { placeTab, useFiles, type Tab } from '@/state/files';
-import { useProject } from '@/state/project';
+import { defaultProjectStore } from '@/state/project';
 import { useSettings } from '@/state/settings';
 import type { WindowItem, WindowPlace } from './messages';
 
@@ -15,7 +15,7 @@ export interface TakenItems {
 
 /* The views with these ids as another window can take them. An id that is nothing here is left out. */
 export function itemsOf(ids: readonly string[]): TakenItems {
-    const { views } = useDocument.getState();
+    const { views } = defaultDocumentStore.getState();
     const files = useFiles.getState();
     const items: WindowItem[] = [];
     const held: Tab[] = [];
@@ -50,7 +50,7 @@ export function itemsOf(ids: readonly string[]): TakenItems {
 
 /* Every tab of the cell a view stands in, which is what the bar of a tab host drags. */
 export function cellIdsOf(viewId: string): string[] {
-    const { layout } = useDocument.getState();
+    const { layout } = defaultDocumentStore.getState();
     const at = layout === null ? null : locateView(layout, viewId);
     const cell = layout === null || at === null ? null : cellAt(layout, at);
 
@@ -64,22 +64,22 @@ export function idOf(item: WindowItem): string {
 /* Another window has the views now, so they leave this grid without the questions a close asks. */
 export function letGo(ids: readonly string[]): void {
     for (const id of ids) {
-        if (!useDocument.getState().views.some((view) => view.id === id)) {
+        if (!defaultDocumentStore.getState().views.some((view) => view.id === id)) {
             useFiles.getState().release(id);
         }
 
-        useDocument.getState().closeViewTab(id);
+        defaultDocumentStore.getState().closeViewTab(id);
     }
 }
 
 export function stands(id: string): boolean {
-    const { layout } = useDocument.getState();
+    const { layout } = defaultDocumentStore.getState();
 
     return layout !== null && locateView(layout, id) !== null;
 }
 
 function placeView(id: string, place: WindowPlace | null): boolean {
-    const document = useDocument.getState();
+    const document = defaultDocumentStore.getState();
 
     if (document.layout === null) {
         document.showView(id);
@@ -100,7 +100,7 @@ function placeLoose(tab: Tab, place: WindowPlace | null): boolean {
     // The same file may be open here already, and then that tab comes to the front.
     const next = files.tabs.some((entry) => entry.key === tab.key) ? { tabs: files.tabs, active: tab.key } : placeTab(files, tab);
 
-    if (place === null || useDocument.getState().layout === null || !files.dropTab(next, limit, place.at, place.zone, place.index)) {
+    if (place === null || defaultDocumentStore.getState().layout === null || !files.dropTab(next, limit, place.at, place.zone, place.index)) {
         useFiles.getState().show(next, limit);
     }
 
@@ -112,7 +112,7 @@ function placeLoose(tab: Tab, place: WindowPlace | null): boolean {
  * the document has it. A switch to another project ends the wait.
  */
 function onceThere(id: string, run: () => void): void {
-    const there = (): boolean => useDocument.getState().views.some((view) => view.id === id);
+    const there = (): boolean => defaultDocumentStore.getState().views.some((view) => view.id === id);
 
     if (there()) {
         run();
@@ -120,10 +120,10 @@ function onceThere(id: string, run: () => void): void {
         return;
     }
 
-    const projectId = useProject.getState().current?.projectId ?? null;
+    const projectId = defaultProjectStore.getState().current?.projectId ?? null;
 
-    const stop = useDocument.subscribe(() => {
-        if (useProject.getState().current?.projectId !== projectId) {
+    const stop = defaultDocumentStore.subscribe(() => {
+        if (defaultProjectStore.getState().current?.projectId !== projectId) {
             stop();
         } else if (there()) {
             stop();
@@ -137,7 +137,7 @@ export function placeItems(items: readonly WindowItem[], place: WindowPlace | nu
     let next = place;
 
     const beside = (id: string): void => {
-        const { layout } = useDocument.getState();
+        const { layout } = defaultDocumentStore.getState();
         const at = layout === null ? null : locateView(layout, id);
 
         if (at !== null) {

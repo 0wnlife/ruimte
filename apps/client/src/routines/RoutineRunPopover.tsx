@@ -13,10 +13,9 @@ import { LookIcon } from '@/routines/look';
 import { runRoutineNow } from '@/routines/routine-commands';
 import { useSeesFailure } from '@/routines/sees-failure';
 import { dayWords, runWords } from '@/routines/words';
-import { useDocument } from '@/state/document';
 import { useProject } from '@/state/project';
 import { showRoutine } from '@/state/routines-stage';
-import { nodesOfView } from '@/state/view-nodes';
+import { useViewNodes } from '@/state/view-nodes';
 import { useMachineAnswers } from '@/transport/features';
 
 // The lines of a result the card shows; the rest is a click away in Routines.
@@ -69,12 +68,12 @@ function RunCard({
     const { t } = useTranslation('routines');
     useSeesFailure(endpointId, entry, run.runId);
     const projectId = useProject((s) => s.current?.projectId ?? null);
-    const nodeId = useDocument((s) => {
+    const nodeId = useViewNodes((views, nodesOf) => {
         if (entry.projectId !== projectId) {
             return null;
         }
-        for (const view of s.views) {
-            const node = nodesOfView(view).find((candidate) => candidate.kind === 'routine' && candidate.routine === entry.routine.id);
+        for (const view of views) {
+            const node = nodesOf(view).find((candidate) => candidate.kind === 'routine' && candidate.routine === entry.routine.id);
             if (node !== undefined) {
                 return node.id;
             }

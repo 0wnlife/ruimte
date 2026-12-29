@@ -13,7 +13,7 @@ import { showViewOnceThere } from '@/project/show-view-once';
 import { LOCAL_ENDPOINT_ID, useEndpoints } from '@/state/endpoints';
 import { endpointKey } from '@/state/keys';
 import { hasLocalMachine, isRealMachine } from '@/state/local-machine';
-import { useProject } from '@/state/project';
+import { defaultProjectStore } from '@/state/project';
 import { useProjectList } from '@/state/project-list';
 import { browserStorage, type KeyValueStorage } from '@/state/stored-json';
 import { textDrafts } from '@/state/text-drafts';
@@ -49,7 +49,7 @@ export interface SwitchDeps {
 const REAL_DEPS: SwitchDeps = {
     ensure: ensureMachine,
     current: () => {
-        const { current, currentEndpointId } = useProject.getState();
+        const { current, currentEndpointId } = defaultProjectStore.getState();
         return windowWorkspace() && current && currentEndpointId ? { endpointId: currentEndpointId, projectId: current.projectId } : null;
     },
     live: workspaceIsLive,
@@ -211,7 +211,7 @@ export async function closeProject(): Promise<void> {
 }
 
 export function isOpenHere(endpointId: string, projectId: string): boolean {
-    const { current, currentEndpointId } = useProject.getState();
+    const { current, currentEndpointId } = defaultProjectStore.getState();
     return windowWorkspace() !== null && current?.projectId === projectId && currentEndpointId === endpointId;
 }
 

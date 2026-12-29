@@ -1,15 +1,15 @@
 import { create } from 'zustand';
-import { useProject } from '@/state/project';
+import { placesOnPage } from '@/state/places';
 
 export const useLeaveConflict = create<{ answer: ((leave: boolean) => void) | null }>(() => ({ answer: null }));
 
 /*
- * Asked before the project on screen is switched away from or closed. While the conflict dialog is
+ * Asked before the project on screen is switched away from or closed, those of a main canvas included. While the conflict dialog is
  * open nothing saves, so leaving then drops every edit made since. Without a conflict the answer is
  * yes at once.
  */
 export function confirmLeavingConflict(): Promise<boolean> {
-    if (useProject.getState().conflict === null) {
+    if (placesOnPage().every((stores) => stores.project.getState().conflict === null)) {
         return Promise.resolve(true);
     }
     // A second question replaces the first, which counts as staying.

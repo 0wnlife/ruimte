@@ -5,7 +5,7 @@ import { desktop, type DesktopBridge } from '@/desktop/bridge';
 import { openProject, projectSwitch } from '@/project/open';
 import { endpointKey, splitKey } from '@/state/keys';
 import { isRealMachine } from '@/state/local-machine';
-import { isScratchProject, useProject } from '@/state/project';
+import { isScratchProject, defaultProjectStore } from '@/state/project';
 import { useProjectList } from '@/state/project-list';
 import { useSettings } from '@/state/settings';
 import { fireAndForget } from '@/transport-api/transport';
@@ -196,7 +196,7 @@ function shownKey(): string | null {
     if (useWindow.getState().content.kind !== 'workspace') {
         return null;
     }
-    const { current, currentEndpointId } = useProject.getState();
+    const { current, currentEndpointId } = defaultProjectStore.getState();
     if (current === null || currentEndpointId === null || isScratchProject(current)) {
         return null;
     }
@@ -403,7 +403,7 @@ export function startWindowTabs(deps: WindowTabsDeps = REAL_DEPS): () => void {
 
         offs = [
             deps.switches.subscribe(follow),
-            useProject.subscribe(follow),
+            defaultProjectStore.subscribe(follow),
             useWindow.subscribe(follow),
             useProjectList.subscribe(follow),
             shell?.onShowProject?.((key) => deps.open(key)) ?? (() => undefined),

@@ -1,14 +1,18 @@
 import { defineBehaviors } from '@/commands/behavior';
 import { useDocument } from '@/state/document';
+import { frontStores } from '@/state/front';
 import { isElsewhere } from '@/state/view-homes';
 import { auxWindowId } from '@/state/window-target';
 import { fireAndForget } from '@/transport-api/transport';
 import { canMoveViews } from './messages';
 import { isWholeWindow, moveToMainWindow, moveToNewWindow } from './windows';
 
-/* The only view of an auxiliary window has a window of its own already, and so has a view another window holds. */
+/*
+ * The only view of an auxiliary window has a window of its own already, and so has a view another window holds. The windows
+ * are of the project this one has open, so a canvas of another project on the main canvas goes to none.
+ */
 export function canMoveToNewWindow(viewId: string | null): viewId is string {
-    return viewId !== null && canMoveViews() && !isElsewhere(viewId) && !(auxWindowId() !== null && isWholeWindow([viewId]));
+    return viewId !== null && frontStores() === null && canMoveViews() && !isElsewhere(viewId) && !(auxWindowId() !== null && isWholeWindow([viewId]));
 }
 
 export function canMoveToMainWindow(viewId: string | null): viewId is string {

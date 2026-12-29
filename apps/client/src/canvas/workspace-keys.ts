@@ -12,6 +12,7 @@ import { cellElement } from '@/layout/cell-rects';
 import { focusedPlane } from '@/main-canvas/camera';
 import { focusedCanvas, type CanvasState } from '@/state/canvas';
 import { activeViewOf, useDocument } from '@/state/document';
+import { cellIdOf } from '@/state/places';
 import { setGapModifierDown } from '@/surface/canvas/gap-modifier';
 import { isInNodeBody } from '@/surface/canvas/node-body';
 import { isInPromptStack, leavePromptStack } from '@/surface/canvas/prompt-stack';
@@ -55,7 +56,7 @@ function pasteOnCanvas(target: EventTarget | null): boolean {
 /* Whether Space pans what has the keyboard. Anywhere else the browser pages with it through what scrolls. */
 function spacePans(target: EventTarget | null): boolean {
     const state = useDocument.getState();
-    const cell = state.activeViewId === null ? null : cellElement(state.activeViewId);
+    const cell = state.activeViewId === null ? null : cellElement(cellIdOf(state.activeViewId));
 
     if (cell === null || (target !== document.body && !(target instanceof Node && cell.contains(target)))) {
         return false;

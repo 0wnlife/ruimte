@@ -1,5 +1,6 @@
 import { cellElement } from '@/layout/cell-rects';
 import { useDocument } from '@/state/document';
+import { cellIdOf } from '@/state/places';
 
 interface Entry<T> {
     value: T;
@@ -54,7 +55,7 @@ export function createFocusRegistry<T>(focus?: (value: T) => void): FocusRegistr
     const availableForCommand = (): T | null => {
         const { activeViewId } = useDocument.getState();
 
-        return focused() ?? (activeViewId === null ? null : recentIn(cellElement(activeViewId)));
+        return focused() ?? (activeViewId === null ? null : recentIn(cellElement(cellIdOf(activeViewId))));
     };
 
     return {

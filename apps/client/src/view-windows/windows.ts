@@ -2,9 +2,9 @@ import { auxWindowKey, splitAuxWindowKey } from '@ruimte/desktop-bridge';
 import i18next from 'i18next';
 import { desktop, type WindowPoint } from '@/desktop/bridge';
 import { locateView, viewIdsIn } from '@/layout/split';
-import { useDocument } from '@/state/document';
+import { defaultDocumentStore } from '@/state/document';
 import { useFiles } from '@/state/files';
-import { currentProjectKey } from '@/state/project';
+import { windowProjectKey } from '@/state/project';
 import { useToasts } from '@/state/toasts';
 import { auxWindowId } from '@/state/window-target';
 import { looseTabLabel } from '@/surface/panels/tab-label';
@@ -91,7 +91,7 @@ function flushProject(): void {
  * The `aux` of a window that closed puts it where that one stood, since the shell keeps the bounds by key.
  */
 export async function moveToNewWindow(ids: readonly string[], at?: WindowPoint, aux: string = crypto.randomUUID()): Promise<void> {
-    const project = currentProjectKey();
+    const project = windowProjectKey();
 
     if (project === null || !canMoveViews()) {
         return;
@@ -123,7 +123,7 @@ export function isFollowing(): boolean {
  * end of the drag with it.
  */
 export function startFollowing(ids: readonly string[], items: WindowItem[]): void {
-    const project = currentProjectKey();
+    const project = windowProjectKey();
     const drag = desktop()?.viewDrag;
 
     if (project === null || drag === undefined || following !== null) {
@@ -177,7 +177,7 @@ export async function endFollowing(keep: boolean): Promise<void> {
 
 /* The views stay here until the window that has the project says it took them. */
 export async function moveToMainWindow(ids: readonly string[]): Promise<void> {
-    const project = currentProjectKey();
+    const project = windowProjectKey();
 
     if (project === null || auxWindowId() === null || !canMoveViews()) {
         return;
@@ -203,7 +203,7 @@ export async function moveToMainWindow(ids: readonly string[]): Promise<void> {
 }
 
 export function runInMainWindow(command: string): void {
-    const project = currentProjectKey();
+    const project = windowProjectKey();
 
     if (project === null) {
         return;
@@ -231,7 +231,7 @@ function askAgain(project: string): void {
 
 /* Whether the views are all this window shows. An auxiliary window that gives those away is no window any more. */
 export function isWholeWindow(ids: readonly string[]): boolean {
-    const { layout } = useDocument.getState();
+    const { layout } = defaultDocumentStore.getState();
 
     return layout !== null && viewIdsIn(layout).every((id) => ids.includes(id));
 }
@@ -246,13 +246,13 @@ export function takeFromWindow(from: string, items: readonly WindowItem[], place
 }
 
 function gaveAway(ids: readonly string[]): void {
-    const { views } = useDocument.getState();
+    const { views } = defaultDocumentStore.getState();
 
     for (const id of ids) {
         unanswered.ids.delete(id);
 
         if (views.some((view) => view.id === id)) {
-            useDocument.getState().closeViewTab(id);
+            defaultDocumentStore.getState().closeViewTab(id);
         } else {
             // Through its own close, which saves unsaved text first. The other window read the file before that.
             void fireAndForget('closeGuarded', useFiles.getState().closeGuarded(id));
@@ -263,10 +263,10 @@ function gaveAway(ids: readonly string[]): void {
 }
 
 function showHere(viewId: string): void {
-    const { layout } = useDocument.getState();
+    const { layout } = defaultDocumentStore.getState();
 
     if (layout !== null && locateView(layout, viewId) !== null) {
-        useDocument.getState().activateTab(viewId);
+        defaultDocumentStore.getState().activateTab(viewId);
     }
 }
 
@@ -281,7 +281,7 @@ export function answerWindow(from: string, message: WindowMessage): boolean {
                 return true;
             }
 
-            if (from === currentProjectKey()) {
+            if (from === windowProjectKey()) {
                 askAgain(from);
 
                 return true;
@@ -322,6 +322,6 @@ export function answerWindow(from: string, message: WindowMessage): boolean {
 }
 
 /* Whether `from` is another window of the project on screen. */
-export function isOfProject(from: string, project: string | null = currentProjectKey()): boolean {
+export function isOfProject(from: string, project: string | null = windowProjectKey()): boolean {
     return project !== null && from !== ownWindowKey() && (from === project || splitAuxWindowKey(from)?.project === project);
 }

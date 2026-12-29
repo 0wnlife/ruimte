@@ -1,5 +1,5 @@
-import { useDocument } from '@/state/document';
-import { useProject } from '@/state/project';
+import { defaultDocumentStore } from '@/state/document';
+import { defaultProjectStore } from '@/state/project';
 
 /*
  * Puts a view of the open project in front once the document has it: the change that adds a view may
@@ -7,7 +7,7 @@ import { useProject } from '@/state/project';
  */
 export function showViewOnceThere(viewId: string): void {
     const show = (): boolean => {
-        const state = useDocument.getState();
+        const state = defaultDocumentStore.getState();
         if (!state.views.some((view) => view.id === viewId)) {
             return false;
         }
@@ -17,9 +17,9 @@ export function showViewOnceThere(viewId: string): void {
     if (show()) {
         return;
     }
-    const projectId = useProject.getState().current?.projectId ?? null;
-    const stop = useDocument.subscribe(() => {
-        if (useProject.getState().current?.projectId !== projectId || show()) {
+    const projectId = defaultProjectStore.getState().current?.projectId ?? null;
+    const stop = defaultDocumentStore.subscribe(() => {
+        if (defaultProjectStore.getState().current?.projectId !== projectId || show()) {
             stop();
         }
     });

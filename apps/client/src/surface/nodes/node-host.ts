@@ -20,7 +20,8 @@ import { deleteNodesAction, deleteViewAction } from '@/action-port/person-action
 import { canvasOfNode, DEFAULT_TITLES, useCanvas } from '@/state/canvas';
 import { currentEndpointId } from '@/state/current-endpoint';
 import { useDocument } from '@/state/document';
-import { nodesOfView, useViewNodes } from '@/state/view-nodes';
+import { placesOnPage } from '@/state/places';
+import { nodesOfView, nodesOfViewIn, useViewNodes } from '@/state/view-nodes';
 
 /*
  * What a body needs to run, wherever it is drawn. A node on a canvas and a view of its own are the
@@ -164,9 +165,8 @@ export function renameHost(id: string, title: string, source: NodeTitleSource | 
 }
 
 function designNodeOwning(id: string): ProjectNode | undefined {
-    return useDocument
-        .getState()
-        .views.flatMap((view) => nodesOfView(view))
+    return placesOnPage()
+        .flatMap((stores) => stores.document.getState().views.flatMap(nodesOfViewIn(stores)))
         .find((candidate) => ownsChat(candidate, id));
 }
 

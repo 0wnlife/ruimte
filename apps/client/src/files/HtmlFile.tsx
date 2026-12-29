@@ -23,6 +23,7 @@ import { useEndpointId } from '@/state/current-endpoint';
 import { useEndpoints } from '@/state/endpoints';
 import { endpointKey } from '@/state/keys';
 import { useSettings } from '@/state/settings';
+import { useProjectStores } from '@/state/workspace';
 import { CellViewContext } from '@/state/workspace-stores';
 import { focusCellOfView, watchGuestFocus } from '@/surface/guest-focus';
 import { fireAndForget } from '@/transport-api/transport';
@@ -72,6 +73,7 @@ export function HtmlFile({ path, name, read }: { path: string; name: string; rea
     const host = useRef<HTMLDivElement>(null);
     const page = useRef<PreviewWebview | null>(null);
     const cell = useContext(CellViewContext);
+    const { document: cells } = useProjectStores();
     const url = localFileUrl(path);
     const surface = useRef<HTMLDivElement>(null);
     // The source is the editor's to search.
@@ -148,7 +150,7 @@ export function HtmlFile({ path, name, read }: { path: string; name: string; rea
             page.current = element;
         };
         const cancel = onNode ? startCanvasPreview(start) : start();
-        const offFocus = cell === null ? null : watchGuestFocus(element, () => focusCellOfView(cell));
+        const offFocus = cell === null ? null : watchGuestFocus(element, () => focusCellOfView(cell, cells));
         const offMenu = registerPreviewGuest(element);
         return () => {
             cancel?.();
@@ -157,7 +159,7 @@ export function HtmlFile({ path, name, read }: { path: string; name: string; rea
             page.current = null;
             element.remove();
         };
-    }, [nativePreview, url, path, cell, onNode]);
+    }, [nativePreview, url, path, cell, cells, onNode]);
 
     useEffect(() => {
         if (!nativePreview) {
@@ -231,7 +233,7 @@ export function HtmlFile({ path, name, read }: { path: string; name: string; rea
                         srcDoc={htmlPreviewDocument(read.text)}
                         onFocus={() => {
                             if (cell !== null) {
-                                focusCellOfView(cell);
+                                focusCellOfView(cell, cells);
                             }
                         }}
                     />

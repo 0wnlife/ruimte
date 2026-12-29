@@ -30,6 +30,7 @@ import { useDocument } from '@/state/document';
 import { useEndpointLabel } from '@/state/endpoints';
 import { endpointKey } from '@/state/keys';
 import { endpointOfNodeId } from '@/state/node-endpoint';
+import { projectOfNode } from '@/state/places';
 import { isScratchProject, useProject } from '@/state/project';
 import { useProjectList } from '@/state/project-list';
 import { useServers } from '@/state/server';
@@ -191,7 +192,7 @@ export const CHAT_HOST: ChatHostLayer = {
         subscribe: (endpointId, chatId, changed) => {
             // The transport that outlives its link, so a subscription made before the first socket or kept past an idle close still hears.
             const transport = machineTransport(endpointId);
-            const project = (): { projectId: string; folder: string } | null => (endpointId === currentEndpointId() ? useProject.getState().current : null);
+            const project = (): { projectId: string; folder: string } | null => (endpointId === currentEndpointId() ? projectOfNode(chatId) : null);
             const off = [
                 transport.on('git.status', ({ cwd }) => {
                     const chatCwd = useChats.getState().statusByKey[endpointKey(endpointId, chatId)]?.info.cwd ?? null;

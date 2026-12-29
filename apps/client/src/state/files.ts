@@ -2,7 +2,7 @@ import type { TableKind } from '@adecore/database/protocol';
 import { isPathBelow, type FileLocation, type GitCompareMode, type GitDiffScope, type ProjectConsoleBinding, type ProjectFileTabView } from '@ruimte/contracts';
 import { create } from 'zustand';
 import { canDropAsTab, canSplit, cellAt, cellViewIds, locateView, viewIdsIn, type CellAt, type SplitZone } from '@/layout/split';
-import { useDocument } from '@/state/document';
+import { defaultDocumentStore, useDocument } from '@/state/document';
 import { provideHeldInCell } from '@/state/document-model';
 import { textDrafts } from '@/state/text-drafts';
 import { useUi } from '@/state/ui';
@@ -484,7 +484,7 @@ export const useFiles = create<FilesStore>((set, get) => {
         caret: null,
         createRequest: null,
         load(state) {
-            const { layout } = useDocument.getState();
+            const { layout } = defaultDocumentStore.getState();
             const placed = new Set(layout === null ? [] : viewIdsIn(layout));
             const asked = [...waiting.keys()];
             set({
@@ -675,10 +675,10 @@ export const useFiles = create<FilesStore>((set, get) => {
 
 /*
  * A loose view that left the layout is closed: a cell that closed, a view that took its place, a
- * project that went.
+ * project that went. The pool is of the window's own project, whichever is in front.
  */
 function pruneLoose(): void {
-    const { layout } = useDocument.getState();
+    const { layout } = defaultDocumentStore.getState();
     const placed = new Set(layout === null ? [] : viewIdsIn(layout));
     const { tabs, unsubmitted, discarding } = useFiles.getState();
     const gone = tabs.filter((tab) => !placed.has(tab.key));
@@ -701,7 +701,7 @@ provideHeldInCell((viewId) => {
 });
 
 // A project that loads is no close: its pool comes with it (`load`), which drops the stale one.
-useDocument.subscribe((state, previous) => {
+defaultDocumentStore.subscribe((state, previous) => {
     if (state.layout !== previous.layout && !state.loading) {
         pruneLoose();
     }

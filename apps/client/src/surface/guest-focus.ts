@@ -1,7 +1,8 @@
 import { isCanvasView } from '@ruimte/contracts';
+import type { StoreApi } from 'zustand';
 import { desktop } from '@/desktop/bridge';
 import { locateView } from '@/layout/split';
-import { useDocument } from '@/state/document';
+import { useDocument, type DocumentState } from '@/state/document';
 import { webContentsIdOf } from '../clients/browser/preview-guests';
 
 const watched = new Map<HTMLElement, () => void>();
@@ -43,8 +44,8 @@ export function watchGuestFocus(element: HTMLElement, onFocus: () => void): () =
  * A page in a view taking the focus is a press in that view's cell. A view of its own also puts the
  * keyboard in its body, the way a press in it would; a page on a canvas leaves the canvas as it is.
  */
-export function focusCellOfView(viewId: string): void {
-    const document = useDocument.getState();
+export function focusCellOfView(viewId: string, store: StoreApi<DocumentState> = useDocument): void {
+    const document = store.getState();
     if (document.plane !== null) {
         document.focusMember(viewId);
         return;
@@ -57,6 +58,6 @@ export function focusCellOfView(viewId: string): void {
     // A loose view stands in a cell without being a view of the document, and it is no canvas either.
     const view = document.views.find((candidate) => candidate.id === viewId);
     if (view === undefined || !isCanvasView(view)) {
-        useDocument.getState().setBodyFocused(true);
+        store.getState().setBodyFocused(true);
     }
 }

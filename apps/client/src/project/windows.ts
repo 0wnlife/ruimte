@@ -6,7 +6,7 @@ import { confirmLeavingConflict } from '@/project/leave-conflict';
 import { closeProject, isOpenHere, openProject } from '@/project/open';
 import { detachWindowTab, dropWindowTab, isOnlyTab, restoreWindowTabs, tabAfterClosing, useWindowTabs } from '@/project/window-tabs';
 import { endpointKey, splitKey } from '@/state/keys';
-import { currentProjectKey } from '@/state/project';
+import { windowProjectKey } from '@/state/project';
 import { useSettings } from '@/state/settings';
 import { transportFor } from '@/transport';
 import { fireAndForget } from '@/transport-api/transport';
@@ -132,7 +132,7 @@ const REAL_MOVE: MoveDeps = {
     flush: flushWorkspace,
     leave: leaveWorkspace,
     toStart: showStart,
-    shownKey: currentProjectKey,
+    shownKey: windowProjectKey,
     showTab: async (key) => {
         const { endpointId, id } = splitKey(key);
         await openProject(endpointId, id);

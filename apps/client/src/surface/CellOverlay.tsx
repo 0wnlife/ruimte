@@ -1,9 +1,13 @@
-import { useContext, useLayoutEffect, useMemo, useRef, useSyncExternalStore, type ReactNode } from 'react';
+import { useLayoutEffect, useRef, useSyncExternalStore, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
+import { useStore } from 'zustand';
 import { cellElement, subscribeCells } from '@/layout/cell-rects';
 import { createListeners } from '@/listeners';
-import { shownViewIds, useDocument } from '@/state/document';
-import { CellViewContext } from '@/state/workspace-stores';
+import { shownViewIds } from '@/state/document';
+import { guestStores, subscribeGuests } from '@/state/front';
+import { cellIdOf, useCellId } from '@/state/places';
+import { defaultWorkspaceStores } from '@/state/workspace';
+import type { WorkspaceStores } from '@/state/workspace-stores';
 import { DropPreview } from '@/surface/DropPreview';
 import { focusCellOfView } from '@/surface/guest-focus';
 
@@ -23,23 +27,24 @@ const { subscribe: subscribeHosts, notify: announce } = createListeners();
 
 /* Draws its children over the pages, in the cell around it. Outside a cell they stay where they are. */
 export function CellOverlay({ slot, children }: { readonly slot: Slot; readonly children: ReactNode }) {
-    const viewId = useContext(CellViewContext);
-    const host = useSyncExternalStore(subscribeHosts, () => (viewId === null ? null : (hosts.get(viewId)?.[slot] ?? null)));
+    const cellId = useCellId();
+    const host = useSyncExternalStore(subscribeHosts, () => (cellId === null ? null : (hosts.get(cellId)?.[slot] ?? null)));
     return host === null ? <>{children}</> : createPortal(children, host);
 }
 
-function OverlayBox({ viewId }: { readonly viewId: string }) {
+function OverlayBox({ viewId, stores }: { readonly viewId: string; readonly stores: WorkspaceStores }) {
+    const cellId = cellIdOf(viewId, stores);
     const view = useRef<HTMLDivElement>(null);
     const cell = useRef<HTMLDivElement>(null);
 
     useLayoutEffect(() => {
-        hosts.set(viewId, { view: view.current!, cell: cell.current! });
+        hosts.set(cellId, { view: view.current!, cell: cell.current! });
         announce();
         return () => {
-            hosts.delete(viewId);
+            hosts.delete(cellId);
             announce();
         };
-    }, [viewId]);
+    }, [cellId]);
 
     return (
         <div
@@ -49,8 +54,8 @@ function OverlayBox({ viewId }: { readonly viewId: string }) {
             style={{ visibility: 'hidden' }}
             /* The cell under this box never sees the press, so chrome outside the focused cell says
                for itself which cell the keyboard goes to. */
-            onPointerDownCapture={() => focusCellOfView(viewId)}
-            onFocusCapture={() => focusCellOfView(viewId)}
+            onPointerDownCapture={() => focusCellOfView(viewId, stores.document)}
+            onFocusCapture={() => focusCellOfView(viewId, stores.document)}
         >
             {/* Isolated, so a z-index inside one slot never reaches past it. */}
             <div ref={view} className="pointer-events-none absolute inset-0 isolate" />
@@ -59,20 +64,26 @@ function OverlayBox({ viewId }: { readonly viewId: string }) {
     );
 }
 
+/* The boxes of one project. */
+function OverlayBoxes({ stores }: { readonly stores: WorkspaceStores }) {
+    const layout = useStore(stores.document, (s) => s.layout);
+    const plane = useStore(stores.document, (s) => s.plane);
+
+    return shownViewIds({ layout, plane }).map((viewId) => <OverlayBox key={viewId} viewId={viewId} stores={stores} />);
+}
+
 export function CellOverlayLayer() {
-    const layout = useDocument((s) => s.layout);
-    const plane = useDocument((s) => s.plane);
-    // Kept by hand: an effect depends on it.
-    // A main canvas has a box of its own over those of its canvases, for what belongs to no one canvas.
-    const ids = useMemo(() => [...shownViewIds({ layout, plane }), ...(plane === null ? [] : [plane.id])], [layout, plane]);
+    const layout = useStore(defaultWorkspaceStores.document, (s) => s.layout);
+    const plane = useStore(defaultWorkspaceStores.document, (s) => s.plane);
+    const guests = useSyncExternalStore(subscribeGuests, guestStores);
     const root = useRef<HTMLDivElement>(null);
 
     useLayoutEffect(() => {
         const place = (): void => {
             const box = root.current?.getBoundingClientRect();
-            for (const [viewId, slots] of hosts) {
+            for (const [cellId, slots] of hosts) {
                 const element = slots.view.parentElement;
-                const cell = box === undefined ? null : cellElement(viewId);
+                const cell = box === undefined ? null : cellElement(cellId);
                 if (element === null) {
                     continue;
                 }
@@ -115,13 +126,16 @@ export function CellOverlayLayer() {
             offCells();
             window.removeEventListener('resize', place);
         };
-    }, [ids]);
+    }, [layout, plane]);
 
     return (
         <div ref={root} className="pointer-events-none absolute inset-0 overflow-hidden">
-            {ids.map((viewId) => (
-                <OverlayBox key={viewId} viewId={viewId} />
+            <OverlayBoxes stores={defaultWorkspaceStores} />
+            {guests.map((stores) => (
+                <OverlayBoxes key={cellIdOf('', stores)} stores={stores} />
             ))}
+            {/* A main canvas has a box of its own over those of its canvases, for what belongs to no one canvas. */}
+            {plane !== null && <OverlayBox key={plane.id} viewId={plane.id} stores={defaultWorkspaceStores} />}
             {/* Mounted with the grid's layer, though it draws on the body: the tab of a lone cell reaches into the top row. */}
             <DropPreview />
         </div>

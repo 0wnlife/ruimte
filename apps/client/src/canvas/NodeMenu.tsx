@@ -69,6 +69,7 @@ import { setRunsHidden, useRunsHidden } from '@/routines/runs-hidden';
 import { canvasOfNode, maximizedNodeOf, useCanvas, useCanvasStore, type CanvasNode } from '@/state/canvas';
 import { useEndpointId } from '@/state/current-endpoint';
 import { useFiles } from '@/state/files';
+import { cellIdOf } from '@/state/places';
 import { isScratchProject, useProject } from '@/state/project';
 import { fileManagerName, useServer } from '@/state/server';
 import { useSessionRow } from '@/state/sessions';
@@ -431,7 +432,9 @@ function NodeMenuContent({ id, viewId: targetViewId, node, onRename, snooze, cre
                 </ContextMenu.Popup>
             </ContextMenu.SubmenuRoot>
             {/* A group is a frame under nodes that are not in it, and a folded node only a header. */}
-            {viewId !== null && node.kind !== 'group' && node.collapsed !== true && <CaptureMenuItems aim={{ kind: 'node', viewId, nodeId: id }} />}
+            {viewId !== null && node.kind !== 'group' && node.collapsed !== true && (
+                <CaptureMenuItems aim={{ kind: 'node', viewId: cellIdOf(viewId), nodeId: id }} />
+            )}
             {movable === true && <MoveToSubmenu clickedId={id} />}
             {(node.kind === 'terminal' || node.kind === 'chat') && <BringBackItem node={node} />}
             {waitingTask !== null && (

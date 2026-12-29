@@ -76,6 +76,11 @@ export function currentProjectKey(): string | null {
     return projectKeyOf(useProject.getState());
 }
 
+/* The project the window itself has open, also while a canvas of another one has the focus. */
+export function windowProjectKey(): string | null {
+    return projectKeyOf(defaultProjectStore.getState());
+}
+
 export function useCurrentProjectKey(): string | null {
     return useProject(projectKeyOf);
 }

@@ -3,11 +3,11 @@ import { browserDisplayTitle } from '@/browser/title';
 import type { CaptureAim } from '@/capture/types';
 import { useBrowser } from '@/clients/browser/registry';
 import { cellElement } from '@/layout/cell-rects';
-import { liveCanvas, maximizedNodeOf, type CanvasState } from '@/state/canvas';
+import { maximizedNodeOf, type CanvasState } from '@/state/canvas';
 import { currentEndpointId } from '@/state/current-endpoint';
-import { shownViewIds, useDocument } from '@/state/document';
 import { useFiles } from '@/state/files';
 import { endpointKey } from '@/state/keys';
+import { cellIdOf, placesOnPage, viewsOnPage } from '@/state/places';
 import { useProject } from '@/state/project';
 import { stackingOrder } from '@/surface/canvas/stacking';
 import { looseTabLabel } from '@/surface/panels/tab-label';
@@ -31,7 +31,7 @@ type AimCanvas = Pick<CanvasState, 'nodes' | 'order' | 'hidden' | 'maximizedId' 
 export interface AimWorld {
     windowSize(): { width: number; height: number };
 
-    /* The views in front of each cell, with where the cell's body stands in the window. */
+    /* The views in front of each cell, by what `cellIdOf` calls the cell, with where the cell's body stands in the window. */
     cells(): { viewId: string; box: Box }[];
 
     canvas(viewId: string): AimCanvas | null;
@@ -48,8 +48,8 @@ export interface AimWorld {
 export const liveWorld: AimWorld = {
     windowSize: () => ({ width: window.innerWidth, height: window.innerHeight }),
     cells: () => {
-        return shownViewIds(useDocument.getState()).flatMap((viewId) => {
-            const element = cellElement(viewId);
+        return viewsOnPage().flatMap(({ cellId }) => {
+            const element = cellElement(cellId);
 
             if (element === null) {
                 return [];
@@ -57,11 +57,18 @@ export const liveWorld: AimWorld = {
 
             const rect = element.getBoundingClientRect();
 
-            return [{ viewId, box: { x: rect.left, y: rect.top, width: rect.width, height: rect.height } }];
+            return [{ viewId: cellId, box: { x: rect.left, y: rect.top, width: rect.width, height: rect.height } }];
         });
     },
-    canvas: (viewId) => liveCanvas(viewId),
-    view: (viewId) => useDocument.getState().views.find((view) => view.id === viewId),
+    canvas: (cellId) => {
+        const placed = viewsOnPage().find((view) => view.cellId === cellId);
+
+        return placed?.stores.canvases.peek(placed.viewId)?.getState() ?? null;
+    },
+    view: (cellId) =>
+        placesOnPage()
+            .flatMap((stores) => stores.document.getState().views.map((view) => ({ view, cellId: cellIdOf(view.id, stores) })))
+            .find((placed) => placed.cellId === cellId)?.view,
     looseLabel: (viewId) => {
         const tab = useFiles.getState().tabs.find((entry) => entry.key === viewId);
 
@@ -150,16 +157,19 @@ function nodeAt(canvas: AimCanvas, cell: Box, x: number, y: number): string | nu
 
 /* What lies under a point of the window: a node on a canvas, else the view of the cell, else the window. */
 export function aimAtPoint(x: number, y: number, world: AimWorld = liveWorld): CaptureAim {
-    const cell = world.cells().find((candidate) => contains(candidate.box, x, y));
+    // The canvases of a main canvas all have the same cell, so the one with a node at the point answers for them.
+    const cells = world.cells().filter((candidate) => contains(candidate.box, x, y));
 
-    if (cell === undefined) {
-        return { kind: 'window' };
+    for (const { viewId, box } of cells) {
+        const canvas = world.canvas(viewId);
+        const nodeId = canvas === null ? null : nodeAt(canvas, box, x, y);
+
+        if (nodeId !== null) {
+            return { kind: 'node', viewId, nodeId };
+        }
     }
 
-    const canvas = world.canvas(cell.viewId);
-    const nodeId = canvas === null ? null : nodeAt(canvas, cell.box, x, y);
-
-    return nodeId === null ? { kind: 'view', viewId: cell.viewId } : { kind: 'node', viewId: cell.viewId, nodeId };
+    return cells[0] === undefined ? { kind: 'window' } : { kind: 'view', viewId: cells[0].viewId };
 }
 
 /*

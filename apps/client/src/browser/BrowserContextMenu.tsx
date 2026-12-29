@@ -14,7 +14,7 @@ import { desktop, type BrowserContextAction } from '@/desktop/bridge';
 import { SlotMenuItems } from '@/extensions/SlotSurfaces';
 import { currentEndpointId } from '@/state/current-endpoint';
 import { splitKey } from '@/state/keys';
-import { useProject } from '@/state/project';
+import { projectOfNode } from '@/state/places';
 
 interface MenuTarget {
     webContentsId: number;
@@ -26,8 +26,8 @@ interface MenuTarget {
 }
 
 function addPageTextToChat({ key, url }: MenuTarget, text: string, at: { x: number; y: number }): void {
-    const folder = useProject.getState().current?.folder;
     const page = key === null ? null : splitKey(key);
+    const folder = page === null ? undefined : projectOfNode(page.id)?.folder;
 
     if (page === null || page.endpointId !== currentEndpointId() || folder === undefined) {
         return;

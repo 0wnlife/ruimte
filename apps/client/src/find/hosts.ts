@@ -2,6 +2,7 @@ import { isCanvasView } from '@ruimte/contracts';
 import { cellElement } from '@/layout/cell-rects';
 import { focusedCanvas } from '@/state/canvas';
 import { activeViewOf, useDocument } from '@/state/document';
+import { cellIdOf } from '@/state/places';
 
 interface FindHost {
     element: HTMLElement;
@@ -60,7 +61,7 @@ function focusedFindHost(): FindHost | null {
         }
     }
     const state = useDocument.getState();
-    const cell = state.activeViewId === null ? null : cellElement(state.activeViewId);
+    const cell = state.activeViewId === null ? null : cellElement(cellIdOf(state.activeViewId));
     if (cell === null) {
         return null;
     }
