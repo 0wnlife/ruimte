@@ -156,7 +156,7 @@ function hereOf(): PlaceKey | null {
 }
 
 /* A path as git wrote it down, whichever project's environment it goes by here. */
-export function pathInside(path: string): string {
+function pathInside(path: string): string {
     return readInsideOnly(path)?.path ?? path;
 }
 

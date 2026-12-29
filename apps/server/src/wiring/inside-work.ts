@@ -60,6 +60,9 @@ export function insideWork(later: Later<Pick<DaemonBundles, 'projects' | 'git' |
                 };
             });
         },
+        async forgetGone(projectId, repository, paths) {
+            await onGit(gitAt(await environments().work.of(projectId)), () => later.git().placed.worktrees.forgetGone(repository, paths));
+        },
         hasAgentInTurn(projectId) {
             const { index } = later.projects().store;
             const folder = index.folderOf(projectId);

@@ -4,6 +4,7 @@ import { gitFolderOf } from '../disk/machine-start.ts';
 import { mapLimited } from '../map-limited.ts';
 import { currentGit, gitNative, gitReaches, notStarted } from './executor.ts';
 import { GitError, gitOrThrow, READ_ONLY_GIT, runGit } from './run.ts';
+import { heldLock } from './worktree-lock.ts';
 import type { LocatedWorktree } from './worktree-places.ts';
 import { countOwnSubmoduleCommits, populatedSubmodules } from './worktree-submodules.ts';
 import { changesIn, type Worktrees } from './worktrees.ts';
@@ -32,10 +33,12 @@ export async function worktreeLosses(
 ): Promise<{ looked: string[]; withWork: WorktreeLoss[] }> {
     const { main, entries } = await worktrees.located(repo);
     const gone = entries.filter((entry) => !entry.prunable && (readInsideOnly(entry.path) !== null || isCopy(entry.path)));
-    const unseen = gone.find((entry) => entry.standing.kind === 'hidden');
 
-    if (unseen !== undefined) {
-        throw new GitError('worktree-elsewhere', `git does not reach the worktree ${readInsideOnly(unseen.path)?.path ?? unseen.path}.`);
+    // Of one that is locked git does not say whether it finds it. It counts when the environment said it stands, which is remembered.
+    for (const entry of gone.filter(({ standing }) => standing.kind === 'hidden')) {
+        if ((await heldLock(main, entry)) === null) {
+            throw new GitError('worktree-elsewhere', `git does not reach the worktree ${readInsideOnly(entry.path)?.path ?? entry.path}.`);
+        }
     }
 
     const there = gone.filter((entry) => entry.standing.kind === 'there');

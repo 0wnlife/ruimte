@@ -31,9 +31,7 @@ function worktreesWith(remembered: RememberedElsewhere): Worktrees {
 
     worktrees.provideInside({
         rootsOf: () => [],
-        listed: async () => [],
-        gone: async () => [],
-        taken: async () => false,
+        listed: async () => new Map(),
         remembered,
         sharesEnvironment: () => false,
         writesTo: () => true

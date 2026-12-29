@@ -9,6 +9,7 @@ import { insideOnlyFrom } from '../disk/inside-path.ts';
 import { provideInsideFolders, startRefusal } from '../disk/machine-start.ts';
 import { projectKey, type PlaceKey } from '../disk/place-key.ts';
 import type { FsLookup } from '../disk/project-fs.ts';
+import type { StandingInside } from '../disk/standing-inside.ts';
 import { settle } from '../testing/settle.ts';
 import type { Mount } from './boot.ts';
 import { Environments } from './environments.ts';
@@ -29,6 +30,8 @@ let environments: Environments;
 let bindings: string;
 // What the provider says of the machine's worktree folder, `trees`.
 let treesAs: Mount['as'];
+// What the container says of the paths it is asked about.
+let inside: { standing: StandingInside };
 let minding: () => void;
 
 /* `mounted` is the folder of the machine the environment shows for a project's own. */
@@ -38,7 +41,7 @@ function makeEnvironments(mounted = (folder: string): string => folder): Environ
     const started = guests;
     const made = new Environments({
         path: bindings,
-        spawn: fakeSpawn(insideAnswers()).spawn,
+        spawn: fakeSpawn((argv) => insideAnswers('', inside)(argv)).spawn,
         connect: () => new Socket(),
         folderOf: (projectId) => folders[projectId] ?? null,
         projectsHolding: () => [],
@@ -89,6 +92,7 @@ beforeEach(async () => {
     guests = [];
     failing = null;
     treesAs = undefined;
+    inside = { standing: 'stands' };
     await Promise.all([app, other, join(root, 'trees')].map((folder) => mkdir(folder, { recursive: true })));
     environments = makeEnvironments();
     minding = provideInsideFolders({ folders: () => environments.insideFolders(), worktreeFolders: () => [] });
@@ -346,6 +350,7 @@ describe('worktrees that exist only inside', () => {
 
         // One listing of all of them ends the doubt.
         await bound('app');
+        inside.standing = 'gone';
         await environments.work.listedWorktrees(projectKey('app'), app, many.slice(0, 2));
         expect(await past()).toBeNull();
     });
