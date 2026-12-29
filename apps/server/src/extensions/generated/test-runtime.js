@@ -8131,9 +8131,10 @@ function removeTitle(count) {
 function removeBody(count, name) {
   return count === 1 ? `${name} asks to remove it.` : `${name} asks to remove them.`;
 }
-function manageBody(action, name) {
+function manageBody(action, name, accountsCopied) {
+  const conversations = accountsCopied ? " Agents may also lose the conversations they keep inside." : "";
   const lost = "The terminals and agents running inside end, and everything inside the environment goes, such as installed tools and files outside the project folder.";
-  return action === "rebuild" ? `${name} asks to rebuild it. ${lost} The environment is then built again from its configuration. The project folder stays.` : `${name} asks to remove it. ${lost} The project folder and the environment's configuration stay, so a start creates it again.`;
+  return action === "rebuild" ? `${name} asks to rebuild it. ${lost} The environment is then built again from its configuration. The project folder stays.${conversations}` : `${name} asks to remove it. ${lost} The project folder and the environment's configuration stay, so a start creates it again.${conversations}`;
 }
 async function serverCall(host, method, args) {
   const server = host.answers.server;
@@ -8848,7 +8849,7 @@ function clientApi(host) {
         const environment = host.ownEnvironment();
         if (action === "rebuild" || action === "remove") {
           const title = `${action === "rebuild" ? "Rebuild" : "Remove"} ${environment}?`;
-          const body = manageBody(action, host.name);
+          const body = manageBody(action, host.name, host.answers["environments.status"]?.accountsCopied === true);
           if (!host.ask("confirm", title, ask(host.answers.confirm, { title, body }, true), body)) {
             throw new TestRefusal("refused", "The person kept the environment as it is");
           }

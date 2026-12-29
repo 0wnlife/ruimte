@@ -1,4 +1,5 @@
 import type { EnvironmentInfo, EnvironmentManageAction, EnvironmentStatus } from '@ruimte/contracts';
+import i18next from 'i18next';
 import { create } from 'zustand';
 import { dropEndpoint, endpointKey } from '@/state/keys';
 
@@ -37,6 +38,13 @@ export function environmentStatusOf(endpointId: string, projectId: string): Envi
 /* The name a person reads: the title its provider gave, or its id where the machine did not list it. */
 export function environmentTitle(endpointId: string, environment: string): string {
     return useEnvironments.getState().listed[endpointId]?.find((each) => each.id === environment)?.title ?? environment;
+}
+
+/* What a rebuild or removal costs, for the question before it; `accountsCopied` as the machine said it of the environment. */
+export function manageWarning(action: EnvironmentManageAction, accountsCopied: boolean): string {
+    const lost = i18next.t(`shell:environment.${action}.description`);
+
+    return accountsCopied ? `${lost} ${i18next.t('shell:environment.conversations')}` : lost;
 }
 
 export type EnvironmentControlAction = 'start' | 'stop' | 'restart';
