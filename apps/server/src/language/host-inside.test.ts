@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it } from 'bun:test';
+import { beforeEach, describe, expect, it, spyOn } from 'bun:test';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { pathToFileUri } from '@adecore/lsp';
@@ -6,6 +6,7 @@ import type { LanguageServerStatus } from '@ruimte/contracts';
 import { provideInsideFolders } from '../disk/machine-start.ts';
 import { projectKey } from '../disk/place-key.ts';
 import { MountedFs } from '../environments/mounted-fs.ts';
+import * as reporter from '../telemetry/reporter.ts';
 import { tempHomes } from '../temp-home-test-helpers.ts';
 import { FakeProjectFs } from '../testing/fake-project-fs.ts';
 import { CustomLanguageServers } from './custom.ts';
@@ -492,6 +493,57 @@ describe('the servers of a project linked to an environment', () => {
         expect(spawner.processes).toHaveLength(2);
         expect(spawner.processes[1]!.server.documents.has(pathToFileUri(join(app, 'src', 'a.ts')))).toBe(true);
         expect(heard.at(-1)).toMatchObject({ server: 'typescript', state: 'ready' });
+    });
+
+    it('reports no exit of a server of the environment as a crash of Ruimte', async () => {
+        const reported = spyOn(reporter, 'reportHelperExit').mockImplementation(() => undefined);
+
+        try {
+            const { host, spawner, heard, ready } = insideRig();
+            await host.open('client-1', { projectId: 'p1', path: 'src/a.ts', languageId: 'typescript', text: 'let a = 1;\n' });
+            await ready();
+            await spawner.processes[0]!.crash(137);
+            await settle();
+
+            expect(heard.at(-1)).toMatchObject({ server: 'typescript', state: 'crashed' });
+            expect(reported).not.toHaveBeenCalled();
+        } finally {
+            reported.mockRestore();
+        }
+    });
+
+    it('tells a server that ran on what its SQL is read against now, once its environment is back', async () => {
+        const sql: ProjectSqlSettings = { sql: { dialect: 'mysql', overrides: [] }, unbound: [] };
+        const { host, spawner, ready, turn } = insideRig({ programs: ['sql-language-server'], sql });
+        await host.open('client-1', { projectId: 'p1', path: 'q.sql', languageId: 'sql', text: 'select 1;\n' });
+        await ready('sql-native');
+        const { server } = spawner.processes[0]!;
+        const told = () => server.paramsOf('workspace/didChangeConfiguration');
+        const before = told().length;
+
+        await turn(false);
+        sql.sql = { dialect: 'sqlite', overrides: [] };
+        await host.sqlChanged('p1');
+        expect(told()).toHaveLength(before);
+        await turn(true);
+
+        expect(told()).toHaveLength(before + 1);
+        expect(JSON.stringify(told().at(-1))).toContain('sqlite');
+    });
+
+    it('hears of no file outside the project that changed on this machine, which its environment does not have', async () => {
+        const { host, spawner, ready } = insideRig({ programs: ['sql-language-server'] });
+        await host.open('client-1', { projectId: 'p1', path: 'q.sql', languageId: 'sql', text: 'select 1;\n' });
+        await ready('sql-native');
+        const { server } = spawner.processes[0]!;
+        await server.request('client/registerCapability', {
+            registrations: [{ id: 'any', method: 'workspace/didChangeWatchedFiles', registerOptions: { watchers: [{ globPattern: '/snapshots/*.json' }] } }]
+        });
+
+        await host.outsideFilesChanged([{ path: '/snapshots/shop.json', type: 2 }]);
+        await settle();
+
+        expect(server.paramsOf('workspace/didChangeWatchedFiles')).toEqual([]);
     });
 
     it('says why a server that ran for a while does not come back, when its environment went before anyone was told', async () => {
