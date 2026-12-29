@@ -176,6 +176,25 @@ test('nothing of a checkout inside an environment is read or bundled for another
     expect(guest.ran).toEqual([]);
 });
 
+test('nothing of a project bound to an environment is bundled with the git of the machine', async () => {
+    const mounted = new FakeProjectFs({ place: { kind: 'mounted', id: projectKey('bound'), life: 1 } }).seed({ '/work/app/a.ts': '' });
+    const dispatcher = new Dispatcher();
+    gitArea(gitDepsWith({ placeOf: async () => ({ kind: 'ready', fs: mounted }) })).handlers?.(dispatcher);
+    const frames: ServerFrame[] = [];
+    const client = { id: 'phone', closed: false, send: (frame: ServerFrame) => frames.push(frame) };
+
+    for (const [type, payload] of Object.entries({
+        'git.bundle': { path: '/work/app', from: 'files', haves: [], name: 'handoff' },
+        'git.fetchBundle': { projectId: 'bound', bundleId: 'bundle-back-1', sha256: 'a'.repeat(64), branch: 'fix', into: 'worktree' }
+    })) {
+        await dispatcher.handle(client, JSON.stringify({ id: type, type, payload }));
+    }
+
+    const refused = { ok: false, error: { code: 'git-failed', message: expect.stringContaining('work runs inside an environment') } };
+    expect(frames).toMatchObject([refused, refused]);
+    expect(mounted.ran).toEqual([]);
+});
+
 test('no git request falls back to the machine while the environment of its checkout is not ready', async () => {
     const dispatcher = new Dispatcher();
     gitArea(gitDepsWith({ placeOf: async () => ({ kind: 'not-ready', reason: 'The environment is still starting.' }) })).handlers?.(dispatcher);

@@ -492,6 +492,15 @@ export class ProjectStore {
         return lookup.fs;
     }
 
+    /* Whether the commands of a project run on the machine itself; false as well while that cannot be told. */
+    worksOnMachine(projectId: string): boolean {
+        if (this.locationOf(projectId) !== null) {
+            return false;
+        }
+        const lookup = this.work?.now(projectId) ?? { kind: 'ready', fs: hostFs };
+        return lookup.kind === 'ready' && lookup.fs.place.kind === 'machine';
+    }
+
     /* The instance a project lives in, from the registry as last read; null for a folder on the machine or one it does not know. */
     locationOf(projectId: string): (InsideLocation & { title: string }) | null {
         const location = this.registry.cached().find((entry) => entry.projectId === projectId)?.location;

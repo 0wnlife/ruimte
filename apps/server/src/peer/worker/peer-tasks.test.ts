@@ -52,7 +52,7 @@ function deps(): PeerTasksDeps {
             untrustFolder: (cwd) => peerLinks.untrustFolder(cwd)
         },
         projects: {
-            locationOf: () => null,
+            worksOnMachine: () => true,
             mutate: async (_projectId: string, apply: (current: ProjectContent) => unknown) => {
                 const mutation = (await apply(structuredClone(content))) as { content: ProjectContent | null; result: unknown };
                 if (mutation.content !== null) {
@@ -372,13 +372,30 @@ describe('starting a task for another machine', () => {
         });
     });
 
-    test('a project that lives inside an environment takes no task, since its path here is another folder', async () => {
+    test('a project whose work runs inside an environment takes no task', async () => {
         const inside = deps();
-        inside.projects.locationOf = () => ({ environment: 'dev/containers', instance: 'box', title: 'box' }) as never;
+        inside.projects.worksOnMachine = () => false;
 
         await expect(new PeerTasks(inside).start(MACHINE, 'client-1', start())).rejects.toMatchObject({ code: 'peer-project-inside' });
         expect(tasks.all()).toEqual([]);
         expect(enqueued).toEqual([]);
+    });
+
+    test('the work of a task whose project was bound to an environment since stays where it is, and the machine hears where', async () => {
+        const bound = deps();
+        const peerTasks = new PeerTasks(bound);
+        await peerTasks.start(MACHINE, 'client-1', start());
+        await peerLinks.recordTask(MACHINE, 'chat-one', { projectId: PROJECT, cwd: '/trees/fix', worktree: true });
+        const [task] = tasks.all();
+        await tasks.settle(task!.id, 'done', { text: 'Fixed', source: 'turn', at: 1 }, 1);
+        bound.projects.worksOnMachine = () => false;
+
+        // This test has no git, so anything that still made a bundle would fail over that.
+        expect(await peerTasks.result(MACHINE, 'client-1', { nodeId: 'chat-one' })).toMatchObject({
+            status: 'done',
+            result: { text: expect.stringContaining('bound to an environment now. It is in /trees/fix there.') },
+            bundle: null
+        });
     });
 
     test('a CLI that cannot be kept from loading the configuration of the folder, and a terminal, are refused before anything is made', async () => {

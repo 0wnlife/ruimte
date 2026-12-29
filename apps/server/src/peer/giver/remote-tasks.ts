@@ -30,6 +30,8 @@ export interface RemoteTasksDeps {
     git(): { bundles: BundleStore; checkpoints: Pick<CheckpointService, 'take' | 'head'>; worktrees: Worktrees };
     /* The folder of a project and what a project calls the machine it is linked to, for the branch that comes back. */
     folderOf(projectId: string): string | null;
+    /* Whether the work of a project runs on this machine: a checkout is sent and taken in with the git here. */
+    worksOnMachine(projectId: string): boolean;
     labelOf(projectId: string, machineId: string): string;
     /* Writes down the folder of work that came back as one this machine never vouched for, before git makes it. */
     untrustFolder(path: string, branch: string): Promise<void>;
@@ -226,6 +228,10 @@ export class RemoteTasks {
 
     /* Writes the checkout as a bundle and sends it a piece at a time; a transfer that stops starts over, since offset 0 starts a bundle anew. */
     private async send(link: PeerLink, entry: StartRemoteAgentEntry, name: string): Promise<{ bundleId: string; sha256: string }> {
+        // Bound to an environment while the task waited for the link.
+        if (!this.deps.worksOnMachine(entry.projectId)) {
+            throw new CodedError('project-inside', 'the work of this project runs inside an environment now, so its checkout is not sent.');
+        }
         const { bundles, checkpoints } = this.deps.git();
         // Under the id of the task, so a second try replaces the copy the machine still holds of the first.
         const made = await makeBundle(
@@ -397,6 +403,9 @@ export class RemoteTasks {
         const folder = deps.folderOf(projectId);
         if (folder === null) {
             return 'The work stayed on the other machine: this project is not on this machine any more.';
+        }
+        if (!deps.worksOnMachine(projectId)) {
+            return 'The work stayed on the other machine: the work of this project runs inside an environment now.';
         }
         const { bundles, worktrees } = deps.git();
         for (let offset = 0; offset < bundle.size;) {

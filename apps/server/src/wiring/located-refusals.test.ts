@@ -95,7 +95,7 @@ describe('a project inside an environment', () => {
     });
 
     test('gives no task to another machine', () => {
-        expect(() => resolveMachine(daemon.host, projectId, 'MacBook Pro')).toThrow('This project lives inside an environment');
+        expect(() => resolveMachine(daemon.host, projectId, 'MacBook Pro')).toThrow('The work of this project runs inside an environment');
     });
 });
 

@@ -129,6 +129,7 @@ export function wireAgentWork({ home, identity, stores, agents, projects, remote
         placed: (nodeId) => projects.index.locate(nodeId) !== null,
         git: () => later.git(),
         folderOf: (projectId) => projects.machineFolderOf(projectId),
+        worksOnMachine: (projectId) => projects.worksOnMachine(projectId),
         labelOf: (projectId, machineId) => projects.remote.linksOf(projectId).find((link) => link.machineId === machineId)?.label ?? 'machine',
         untrustFolder: (path, branch) => projects.peers.untrustFolder(path, branch),
         outbox,

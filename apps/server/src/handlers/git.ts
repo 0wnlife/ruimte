@@ -27,7 +27,7 @@ import { cloneRepository } from '../git/clone.ts';
 import { compareBranches, compareCommits, readSnapshot } from '../git/compare.ts';
 import { abortOperation, readConflict, readConflicts, resolveConflict, runOperation } from '../git/conflict.ts';
 import { diffCheckout, diffCommit, diffFile } from '../git/diff.ts';
-import { currentGit, gitExecutorOn, gitInside, gitPaths, MACHINE_GIT, onGit, onMachine } from '../git/executor.ts';
+import { currentGit, gitExecutorOn, gitInside, gitOnMachine, gitPaths, MACHINE_GIT, onGit, onMachine } from '../git/executor.ts';
 import { findCommits } from '../git/find-commits.ts';
 import { IdentityReader } from '../git/identity.ts';
 import type { IgnoredCopies } from '../git/ignored-copies.ts';
@@ -226,6 +226,13 @@ function onTheMachineOnly(what: string): void {
     }
 }
 
+/* Refuses a request that runs git on the machine for a checkout whose work runs inside an environment, also when its files are here. */
+function refuseWorkInside(what: string): void {
+    if (!gitOnMachine()) {
+        throw new GitError('git-failed', `${what} is not available for a project whose work runs inside an environment.`);
+    }
+}
+
 function registerRequests(dispatcher: Pick<Dispatcher, 'register'>, deps: GitDeps): void {
     const {
         worktrees,
@@ -398,7 +405,7 @@ function registerRequests(dispatcher: Pick<Dispatcher, 'register'>, deps: GitDep
 
     // A person's handoff is theirs to vouch for, except for work this machine never vouched for itself: that stays so where it goes.
     dispatcher.register('git.bundle', async (payload, client) => {
-        onTheMachineOnly('Handing work to another machine');
+        refuseWorkInside('Handing work to another machine');
         await machineHome.refuse(payload.path);
         const id = crypto.randomUUID();
         bundles.admit(client.id, id);
@@ -418,7 +425,7 @@ function registerRequests(dispatcher: Pick<Dispatcher, 'register'>, deps: GitDep
     }));
 
     dispatcher.register('git.fetchBundle', async (payload) => {
-        onTheMachineOnly('Taking work from another machine');
+        refuseWorkInside('Taking work from another machine');
         const folder = await folderOf(payload.projectId);
         if (folder === null) {
             throw new CodedError('project-not-found', `No project ${payload.projectId} is on this machine`);

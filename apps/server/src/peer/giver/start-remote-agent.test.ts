@@ -123,6 +123,43 @@ describe('agent --machine', () => {
         expect(daemon.tasks.all()).toHaveLength(0);
     });
 
+    test('a project whose work runs inside an environment gives no task to another machine', async () => {
+        store.worksOnMachine = () => false;
+        expect((await give())[0]).toStartWith('refused\tproject-inside\t');
+        expect(daemon.tasks.all()).toHaveLength(0);
+    });
+
+    test('a checkout is not sent once its project is bound to an environment, and the task says why', async () => {
+        const [line] = await give();
+        const [nodeId, , , , , taskId] = line!.split('\t');
+        await daemon.worker.settled();
+        // The folder of this test is no repository, so the checkout to send is written on the entry.
+        const [entry] = daemon.outbox.ofKind('start-remote-agent');
+        entry!.payload.source = folder;
+        await daemon.outbox.update(entry!);
+        store.worksOnMachine = () => false;
+        open = fakeLink();
+        daemon.worker.wake(nodeId!);
+        await daemon.worker.settled();
+
+        expect(requests).toEqual([]);
+        expect(daemon.tasks.get(taskId!)).toMatchObject({ status: 'failed', result: { text: expect.stringContaining('its checkout is not sent') } });
+    });
+
+    test('work that comes back after its project was bound to an environment stays on the other machine', async () => {
+        open = fakeLink();
+        const [line] = await give();
+        const [nodeId, , , , , taskId] = line!.split('\t');
+        await daemon.worker.settled();
+        store.worksOnMachine = () => false;
+        const bundle = { bundleId: 'bundle-one', size: 10, sha256: 'a'.repeat(64), commit: 'b'.repeat(40), base: null, branch: 'fix' };
+        answer = (type) => (type === 'peer.result' ? { status: 'done', result: { text: 'Fixed', source: 'turn', at: 5 }, bundle } : {});
+        daemon.worker.wake(nodeId!);
+        await daemon.worker.settled();
+
+        expect(daemon.tasks.get(taskId!)!.result!.text).toStartWith('Fixed\n\nThe work stayed on the other machine');
+    });
+
     test('a task is not given to an agent that runs on another machine', async () => {
         const [line] = await give();
         const nodeId = line!.split('\t')[0]!;
