@@ -32,6 +32,10 @@ describe('a worktree set', () => {
         });
     });
 
+    test('carries the port of its folder', () => {
+        expect(setAsWorktree({ ...SET, port: 4310 }).port).toBe(4310);
+    });
+
     test('is missing only once every member is', () => {
         const gone = { ...SET, members: SET.members.map((member) => ({ ...member, missing: true })) };
 

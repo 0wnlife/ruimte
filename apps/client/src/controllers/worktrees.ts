@@ -315,3 +315,19 @@ export function useGroupWorktrees(groupId: string | null): readonly Worktree[] {
 
     return found.length === 0 ? NONE : found;
 }
+
+/* The worktree sets a group carries: the one it is bound to, and every set one of its members works in. */
+export function useGroupWorktreeSets(groupId: string | null): readonly WorktreeSet[] {
+    const connection = useOptionalConnection();
+    const endpointId = useEndpointId();
+    const folder = useProject((s) => s.current?.folder ?? null);
+    const key = useCanvas((s) => groupWorktreeKey(s.nodes, groupId));
+    const wanted = key !== null && folder !== null;
+    const sets = useWorktreeSets(wanted ? (connection?.transport ?? null) : null, endpointId, wanted ? folder : null);
+
+    if (!wanted || sets.length === 0) {
+        return NO_SETS;
+    }
+
+    return [...new Set(key.split('\0').flatMap((path) => setOfPath(sets, path) ?? []))];
+}

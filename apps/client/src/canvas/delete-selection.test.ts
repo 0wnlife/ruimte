@@ -132,12 +132,15 @@ test('only the worktrees left behind are counted', async () => {
 test('a worktree of a set is not offered, since the set goes only as a whole', async () => {
     const store = canvasWith({ ...node('lexer', 'chat', 0), cwd: '/wt/set' });
     store.getState().select(['lexer']);
+    const asked: unknown[] = [];
     const transport = {
         connection: { features: ['git.worktreeSets'] },
-        request: async (type: string) => {
+        request: async (type: string, payload: unknown) => {
             if (type === 'agent.children') {
                 return { nodeIds: [] };
             }
+
+            asked.push(payload);
 
             return type === 'git.worktreeSets'
                 ? { sets: [{ path: '/wt/set', branch: 'both', members: [{ label: 'app', main: '/project', path: '/wt/set' }], skipped: [] }] }
@@ -149,4 +152,6 @@ test('a worktree of a set is not offered, since the set goes only as a whole', a
 
     expect(useEndingAgents.getState().pending).toBeNull();
     expect(store.getState().nodes.lexer).toBeUndefined();
+    // Nothing is left behind to count, so no work is read of any worktree.
+    expect(asked).toEqual([{ repo: '/project' }, { folder: '/project', inspect: false }]);
 });
