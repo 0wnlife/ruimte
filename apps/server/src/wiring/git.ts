@@ -124,8 +124,10 @@ export function wireGit(
         chats: () => agents.chats.list(),
         sessions: () => agents.sessions.list()
     };
+    const sharesEnvironment = (left: string, right: string): boolean => environments.work.sharesEnvironment(left, right);
     const agentsInWorktrees = worktreeAgents({
         ...everyone,
+        sharesEnvironment,
         stopNode: (nodeId, reason) => work.endChildren.stopNode(nodeId, reason)
     });
     const worktrees = seams.git.worktrees({
@@ -151,7 +153,10 @@ export function wireGit(
     ]);
     worktrees.provideInside({
         rootsOf: (project) => environments.work.worktreeRootsOf(project),
-        listed: (project, repository, listed) => environments.work.listedWorktrees(project, repository, listed)
+        listed: (project, repository, listed) => environments.work.listedWorktrees(project, repository, listed),
+        remembered: (repository, inside, here) => environments.work.worktreeElsewhere(repository, inside, here),
+        sharesEnvironment,
+        writesTo: (project, folder) => environments.work.writesTo(project, folder)
     });
     const ignoredCopies = new IgnoredCopies({
         path: join(home, 'worktree-files.json'),

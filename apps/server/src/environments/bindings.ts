@@ -11,10 +11,25 @@ const BindingsSchema = z.record(
         folders: z.array(z.string()).optional(),
         accountsCopiedIn: z.array(z.string()).optional(),
         // By the environment they are in and the repository they are of.
-        worktreesIn: z.record(z.string(), z.record(z.string(), z.array(z.string()))).optional()
+        worktreesIn: z.record(z.string(), z.record(z.string(), z.array(z.string()))).optional(),
+        // The repositories, by environment, of which git listed more there than are kept above.
+        moreWorktreesIn: z.record(z.string(), z.array(z.string())).optional()
     })
 );
 type Bindings = z.infer<typeof BindingsSchema>;
+
+/* The worktrees of a repository that exist only in an environment, as git last listed them there for a project. */
+export interface RememberedWorktrees {
+    projectId: string;
+    environment: string;
+    repository: string;
+    paths: readonly string[];
+    /* Git listed more than these. */
+    more: boolean;
+}
+
+// Repositories in one project folder. Git inside says which one it lists, so their number is not left to it.
+const MAX_REPOSITORIES = 200;
 
 /*
  * Which project runs in which environment, a person's choice kept under `$RUIMTE_HOME`; without a path it stays in memory.
@@ -94,32 +109,67 @@ export class EnvironmentBindings {
         return [...new Set(Object.values(this.bindings[projectId]?.worktreesIn?.[environment] ?? {}).flat())];
     }
 
-    /* What git listed for one repository, kept for the same question as the accounts. Whoever calls this calls `save` after it. */
-    listedWorktrees(projectId: string, environment: string, repository: string, worktrees: readonly string[]): void {
-        const { [repository]: before = [], ...others } = this.bindings[projectId]?.worktreesIn?.[environment] ?? {};
+    /* The same of every project and environment, by repository. */
+    everyWorktreeInside(): RememberedWorktrees[] {
+        return Object.entries(this.bindings).flatMap(([projectId, { worktreesIn = {}, moreWorktreesIn = {} }]) =>
+            Object.entries(worktreesIn).flatMap(([environment, repositories]) =>
+                Object.entries(repositories).map(([repository, paths]) => ({
+                    projectId,
+                    environment,
+                    repository,
+                    paths,
+                    more: moreWorktreesIn[environment]?.includes(repository) === true
+                }))
+            )
+        );
+    }
 
-        if (before.length !== worktrees.length || before.some((path, i) => path !== worktrees[i])) {
-            this.keepWorktrees(projectId, environment, worktrees.length === 0 ? others : { ...others, [repository]: [...worktrees] });
+    /*
+     * What git listed for one repository, kept for the same question as the accounts; `more` says these are not all. Whoever
+     * calls this calls `save` after it.
+     */
+    listedWorktrees(projectId: string, environment: string, repository: string, worktrees: readonly string[], more: boolean): void {
+        const binding = this.bindings[projectId];
+        const { [repository]: before = [], ...others } = binding?.worktreesIn?.[environment] ?? {};
+        const largest = binding?.moreWorktreesIn?.[environment] ?? [];
+
+        if (before.length === worktrees.length && before.every((path, i) => path === worktrees[i]) && largest.includes(repository) === more) {
+            return;
         }
+
+        const listed =
+            worktrees.length === 0 ? others : { ...Object.fromEntries(Object.entries(others).slice(1 - MAX_REPOSITORIES)), [repository]: [...worktrees] };
+
+        this.keepWorktrees(
+            projectId,
+            environment,
+            listed,
+            [...largest.filter((other) => other !== repository), ...(more ? [repository] : [])].filter((other) => other in listed)
+        );
     }
 
     /* A rebuild or a removal took them. Whoever calls this calls `save` after it. */
     lostWorktrees(projectId: string, environment: string): void {
         if (this.worktreesInside(projectId, environment).length > 0) {
-            this.keepWorktrees(projectId, environment, {});
+            this.keepWorktrees(projectId, environment, {}, []);
         }
     }
 
-    private keepWorktrees(projectId: string, environment: string, listed: Record<string, string[]>): void {
+    private keepWorktrees(projectId: string, environment: string, listed: Record<string, string[]>, largest: readonly string[]): void {
         if (this.unreadable !== null) {
             return;
         }
         const binding = this.bindings[projectId] ?? { environment: null };
         const { [environment]: _before, ...others } = binding.worktreesIn ?? {};
+        const { [environment]: _largest, ...othersMore } = binding.moreWorktreesIn ?? {};
 
         this.bindings = {
             ...this.bindings,
-            [projectId]: { ...binding, worktreesIn: Object.keys(listed).length === 0 ? others : { ...others, [environment]: listed } }
+            [projectId]: {
+                ...binding,
+                worktreesIn: Object.keys(listed).length === 0 ? others : { ...others, [environment]: listed },
+                moreWorktreesIn: largest.length === 0 ? othersMore : { ...othersMore, [environment]: [...largest] }
+            }
         };
         this.unwritten = true;
     }
@@ -145,10 +195,10 @@ export class EnvironmentBindings {
         if (environment !== null) {
             this.write({ ...others, [projectId]: { ...before, environment } });
         } else {
-            const { accountsCopiedIn = [], worktreesIn = {} } = before ?? {};
+            const { accountsCopiedIn = [], worktreesIn = {}, moreWorktreesIn = {} } = before ?? {};
             const known = accountsCopiedIn.length > 0 || Object.keys(worktreesIn).length > 0;
 
-            this.write(known ? { ...others, [projectId]: { environment, accountsCopiedIn, worktreesIn } } : others);
+            this.write(known ? { ...others, [projectId]: { environment, accountsCopiedIn, worktreesIn, moreWorktreesIn } } : others);
         }
     }
 

@@ -121,7 +121,10 @@ export class Environments {
             writing: () => this.writing(),
             files: (projectId) => this.prepared.get(projectId)?.files,
             notReady: (projectId) => this.places.notReady(projectId),
-            keepWorktrees: (projectId, repository, worktrees) => this.keepWorktrees(projectId, repository, worktrees),
+            keepWorktrees: (projectId, repository, worktrees, more) => this.keepWorktrees(projectId, repository, worktrees, more),
+            environmentOf: (projectId) => this.bindings.of(projectId),
+            remembered: () => this.bindings.everyWorktreeInside(),
+            titleOf: (environment) => this.provider(environment)?.title ?? environment,
             settled: async (projectId) => await this.refreshing.get(projectId)?.done
         });
         this.installs = new EnvironmentInstalls(runner, this.agents, {
@@ -644,11 +647,11 @@ export class Environments {
         };
     }
 
-    private keepWorktrees(projectId: string, repository: string, worktrees: readonly string[]): void {
+    private keepWorktrees(projectId: string, repository: string, worktrees: readonly string[], more: boolean): void {
         const environment = this.bindingOf(projectId);
 
         if (environment !== null) {
-            this.bindings.listedWorktrees(projectId, environment, repository, worktrees);
+            this.bindings.listedWorktrees(projectId, environment, repository, worktrees, more);
             this.saveSeen();
         }
     }
