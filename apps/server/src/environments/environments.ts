@@ -387,14 +387,16 @@ export class Environments {
      * The real path is taken once, now, and kept beside the given one: the environment goes on with the folder it mounted,
      * while a process inside can point a link on the way there elsewhere.
      */
-    private showed({ projectId, shares }: EnvironmentTarget, mounts: readonly Mount[]): void {
+    private showed({ projectId, shares }: EnvironmentTarget, environment: string, mounts: readonly Mount[]): void {
         const writable = mounts.filter((mount) => mount.as === undefined).flatMap(({ host }) => [host, realOf(host)]);
 
         if (this.bindings.showed(projectId, writable)) {
             this.insideGrew();
         }
+        // Of the one that was asked: its answer may land after the project was bound elsewhere.
         this.bindings.showedAccounts(
             projectId,
+            environment,
             mounts.some((mount) => mount.as === 'copy' && shares.some((share) => isWithin(mount.host, share.host)))
         );
         // After the news: a write that fails ends the preparation, and what runs in a new folder has to stop all the same.
@@ -489,7 +491,7 @@ export class Environments {
             const prepared = await this.preparer.prepare(
                 provider,
                 target,
-                (mounts) => this.showed(target, mounts),
+                (mounts) => this.showed(target, provider.id, mounts),
                 (lease, reason) => {
                     if (this.prepared.get(projectId)?.relay !== lease) {
                         return;
@@ -553,7 +555,7 @@ export class Environments {
     /* With what a person has to know before the environment is rebuilt or removed, in any state. */
     private withCopies(status: EnvironmentStatus): EnvironmentStatus {
         const { projectId, environment } = status;
-        const copied = environment !== null && environment === this.bindingOf(projectId) && this.bindings.accountsCopied(projectId);
+        const copied = environment !== null && this.bindings.accountsCopied(projectId, environment);
 
         return copied ? { ...status, accountsCopied: true } : status;
     }
@@ -582,8 +584,9 @@ export class Environments {
         };
     }
 
-    private controllingStatus(projectId: string, environment: string, action: EnvironmentAction): EnvironmentStatus {
-        return { projectId, environment, state: controlState(action), ready: false, busy: true };
+    /* What a control under way is announced as, and what its request answers. */
+    controllingStatus(projectId: string, environment: string, action: EnvironmentAction): EnvironmentStatus {
+        return this.withCopies({ projectId, environment, state: controlState(action), ready: false, busy: true });
     }
 
     /* The placements of providers that are gone or were defined again, which may run a different exec than the one prepared. */
