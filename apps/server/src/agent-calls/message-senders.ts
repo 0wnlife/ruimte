@@ -1,7 +1,7 @@
 import { join } from 'node:path';
 import { RecordDirectory } from '@adecore/agents';
 import { z } from 'zod';
-import type { ProjectIndex } from '../projects/project-index.ts';
+import type { ProjectStore } from '../projects/project-store.ts';
 
 const SendersSchema = z.object({
     receiverId: z.string().min(1),
@@ -22,12 +22,15 @@ interface Standing {
 /* Where the agents of this machine stand now. */
 interface Places {
     projectOf(id: string): string | null;
-    /* Whether the project was read since the start; one that was not may still hold an agent nobody finds. */
+    /* False only for a project of this machine that was not read since the start, which may still hold an agent nobody finds. */
     knows(projectId: string): boolean;
 }
 
-export function placesIn(index: Pick<ProjectIndex, 'locate' | 'has'>): Places {
-    return { projectOf: (id) => index.locate(id)?.projectId ?? null, knows: (projectId) => index.has(projectId) };
+export function placesIn(projects: Pick<ProjectStore, 'index' | 'isListed'>): Places {
+    return {
+        projectOf: (id) => projects.index.locate(id)?.projectId ?? null,
+        knows: (projectId) => projects.index.has(projectId) || !projects.isListed(projectId)
+    };
 }
 
 function left(senders: Senders['senders'], places: Places): Senders['senders'] {

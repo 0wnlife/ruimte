@@ -79,8 +79,8 @@ test('a # with the switch off opens a message to a chat of another project, whic
     expect((await invokeTool(again, 'their-chat', 'notify', { id: 'chat-left', text: 'hi' }))[0]).toStartWith('refused\tunknown-node\t');
 });
 
-test('a # to a chat two checkouts hold opens the open one, though the closed one is known first', async () => {
-    const checkout: ProjectContent = { name: 'api', color: '#654321', views: [board('work', 'chat-work', 'Builder')] };
+/* Closes the other project, puts `checkout` in it and in an open copy of it, and answers the copy. */
+async function closedWithOpenCopy(checkout: ProjectContent): Promise<string> {
     await place.store.mutate(otherId, () => ({ content: checkout, result: null }));
     await place.store.closeProject(otherId, 'client-1');
     const folder = join(place.root, 'api-copy');
@@ -89,23 +89,50 @@ test('a # to a chat two checkouts hold opens the open one, though the closed one
     await place.store.save(summary.projectId, document.rev, checkout);
     place.store.release(summary.projectId);
 
-    const daemon = await boot();
-    expect(place.store.index.projectsPlacing('chat-work')).toEqual([otherId, summary.projectId]);
+    return summary.projectId;
+}
+
+function onMainCanvas(daemon: TestDaemon, canvases: Array<{ projectId: string; viewId: string }>): void {
     daemon.bundles.projects.mainCanvases.save([
-        {
-            id: 'm',
-            baseRev: null,
-            content: {
-                members: [
-                    { projectId: place.projectId, viewId: 'left', x: 0, y: 0 },
-                    { projectId: summary.projectId, viewId: 'work', x: 900, y: 0 }
-                ]
-            }
-        }
+        { id: 'm', baseRev: null, content: { members: canvases.map((canvas, i) => ({ ...canvas, x: i * 900, y: 0 })) } }
+    ]);
+}
+
+test('a # to a chat two checkouts hold opens the open one, though the closed one is known first', async () => {
+    const copyId = await closedWithOpenCopy({ name: 'api', color: '#654321', views: [board('work', 'chat-work', 'Builder')] });
+    const daemon = await boot();
+    expect(place.store.index.projectsPlacing('chat-work')).toEqual([otherId, copyId]);
+    onMainCanvas(daemon, [
+        { projectId: place.projectId, viewId: 'left' },
+        { projectId: copyId, viewId: 'work' }
     ]);
 
     expect(await pointedAt(daemon, 'chat-left', 'chat-work')).toBe(true);
     expect((await invokeTool(daemon, 'chat-left', 'notify', { id: 'chat-work', text: 'hi' }))[0]).toStartWith('notified\tchat-work\t');
+});
+
+test('a chat two checkouts hold sends from the open one, though the closed one is known first', async () => {
+    const copyId = await closedWithOpenCopy({
+        name: 'api',
+        color: '#654321',
+        views: [board('work', 'chat-work', 'Builder'), board('review', 'chat-review', 'Reviewer')]
+    });
+    const daemon = await boot();
+    expect(place.store.index.locate('chat-work')?.projectId).toBe(otherId);
+    onMainCanvas(daemon, [
+        { projectId: copyId, viewId: 'work' },
+        { projectId: copyId, viewId: 'review' },
+        { projectId: place.projectId, viewId: 'left' }
+    ]);
+
+    for (const id of ['chat-review', 'chat-left']) {
+        expect(await pointedAt(daemon, 'chat-work', id)).toBe(true);
+        expect((await invokeTool(daemon, 'chat-work', 'notify', { id, text: 'hi' }))[0]).toStartWith(`notified\t${id}\t`);
+    }
+
+    await daemon.bundles.machine.identity.setSwitches({ reachOpenProjects: true });
+    const listed = (await invokeTool(daemon, 'chat-work', 'view_list', {})).filter((line) => line.startsWith('on_main_canvas\t'));
+    expect(listed.map((line) => line.split('\t')[1])).toEqual(['chat-review', 'chat-left']);
 });
 
 test('a chat on a canvas keeps a # to another project only where it opens something', async () => {

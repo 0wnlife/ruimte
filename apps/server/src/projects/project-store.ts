@@ -1424,6 +1424,11 @@ export class ProjectStore {
         return entry?.closedAt != null;
     }
 
+    /* Whether this machine has the project in its list, one it could not read included. */
+    isListed(projectId: string): boolean {
+        return this.registry.peek(projectId) !== undefined;
+    }
+
     /* Whether this project is outside Recent, for whoever words something without waiting. */
     isOutsideRecent(projectId: string): boolean {
         return this.registry.peek(projectId)?.closedAt == null;

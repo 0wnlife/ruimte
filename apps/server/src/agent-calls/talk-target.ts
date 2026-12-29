@@ -1,10 +1,10 @@
 import { ToolRefusal } from '@adecore/agents/context';
 import { isAgentKind, isCanvasView, nodeChats, viewChats, type CanvasNodeKind, type ProjectContent, type ProjectView } from '@ruimte/contracts';
 import { placesOf } from '../projects/project-index.ts';
-import { locatedPlace, type AgentHost } from './host.ts';
+import type { AgentHost } from './host.ts';
 import { reachableLines, reachedPlace, SETTING_LINE } from './reach.ts';
 import { mayMessage, onOneMainCanvas, type TalkPlace, type TalkTies } from './talk-rule.ts';
-import { isTied, messageBlock, standingAt, talkPlace, tiesOf } from './talk.ts';
+import { isTied, messageBlock, ownPlace, standingAt, talkPlace, tiesOf } from './talk.ts';
 
 type TargetHost = Pick<AgentHost, 'projects' | 'lineage' | 'hiddenAgents' | 'reach' | 'talk'>;
 
@@ -105,7 +105,7 @@ function outOfTalk(from: TalkPlace, to: TalkPlace, nodeId: string): ToolRefusal 
  * of that name, which picks one where two projects hold the id.
  */
 export async function messageReach(host: TargetHost, caller: string, nodeId: string, project: string | undefined): Promise<MessageTarget> {
-    const own = locatedPlace(host.projects, caller).projectId;
+    const own = ownPlace(host, caller).projectId;
     const from = talkPlace(host, caller);
     const reachesAll = host.reach?.enabled() === true;
     const known = await host.talk.projects();
@@ -161,12 +161,12 @@ export async function messageReach(host: TargetHost, caller: string, nodeId: str
         throw refusal;
     }
 
-    const inReach = found.filter(({ projectId }) => {
-        const open = known.some((candidate) => candidate.projectId === projectId && candidate.open);
-
-        return messageBlock(host, nodeId, { own: projectId === own, open }, ties) !== 'closed';
-    });
-    const [first, ...others] = inReach;
+    const isOpen = (projectId: string): boolean => projectId === own || known.some((candidate) => candidate.projectId === projectId && candidate.open);
+    const inReach = found.filter(({ projectId }) => messageBlock(host, nodeId, { own: projectId === own, open: isOpen(projectId) }, ties) !== 'closed');
+    const open = inReach.filter(({ projectId }) => isOpen(projectId));
+    // An answer also reaches a copy under Recent, which is meant only where no open one is left.
+    const meant = open.length > 0 ? open : inReach;
+    const [first, ...others] = meant;
 
     if (first === undefined) {
         throw new ToolRefusal('project-not-open', `${nodeId} is in a project that is not open on this machine; a person opens it first`);
@@ -176,7 +176,7 @@ export async function messageReach(host: TargetHost, caller: string, nodeId: str
         throw new ToolRefusal(
             'project-required',
             `${nodeId} stands in more than one project; name the one you mean with project`,
-            reachableLines(known.filter((candidate) => inReach.some(({ projectId }) => projectId === candidate.projectId)))
+            reachableLines(known.filter((candidate) => meant.some(({ projectId }) => projectId === candidate.projectId)))
         );
     }
 

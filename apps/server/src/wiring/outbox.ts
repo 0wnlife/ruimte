@@ -361,7 +361,7 @@ export function wireOutbox(deps: OutboxWiringDeps): OutboxWiring {
         }
         void lineage.prune(projectId, ids).catch((e) => failed('Pruning agent lineage failed', e));
         void notices.prune(projectId, ids).catch((e) => failed('Pruning waiting messages failed', e));
-        void messageSenders.prune(projectId, ids, placesIn(projects.index)).catch((e) => failed('Pruning who wrote to a gone node failed', e));
+        void messageSenders.prune(projectId, ids, placesIn(projects)).catch((e) => failed('Pruning who wrote to a gone node failed', e));
         // A parent in another project, which gave its task here with `project`, is not gone from this one.
         const kept = new Set([...ids, ...parentsElsewhere(projectId)]);
         void outbox.prune(projectId, kept).catch((e) => failed('Pruning the outbox failed', e));

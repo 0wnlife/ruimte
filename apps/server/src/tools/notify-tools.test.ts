@@ -352,6 +352,16 @@ describe('reaching another open project', () => {
         expect(fx.notified.map(({ projectId }) => projectId)).toEqual([copyId]);
     });
 
+    test('an answer goes to the open copy, and to one under Recent only when that is all there is', async () => {
+        const copyId = await openCopy();
+        await fx.wrote('chat-b', { id: 'chat-1', projectId: fx.projectId });
+        await fx.store.closeProject(otherId, 'client-1');
+        expect((await fx.invoke('notify', { id: 'chat-b', text: 'done' }, 'chat')).status).toBe(200);
+        await fx.store.closeProject(copyId, 'client-1');
+        expect((await fx.invoke('notify', { id: 'chat-b', text: 'done' }, 'chat')).lines[0]).toStartWith('refused\tproject-required\t');
+        expect(fx.notified.map(({ projectId }) => projectId)).toEqual([copyId]);
+    });
+
     test('with none that can be read, only an agent that may message it hears that it is there', async () => {
         await unreadable(otherId);
         expect((await fx.invoke('notify', { id: 'chat-b', text: 'hi' }, 'chat')).lines[0]).toStartWith('refused\tunknown-node\t');

@@ -16,7 +16,7 @@ interface AgentMessageDeps {
     senders: Pick<MessageSenders, 'add'>;
     sessions: Pick<SessionManager, 'get'>;
     chats: ChatCore;
-    projects: Pick<ProjectStore, 'index'>;
+    projects: Pick<ProjectStore, 'index' | 'isListed'>;
     enqueue(projectId: string, nodeId: string, work: OutboxWork): Promise<void>;
     push(): Pick<PushService, 'notify'>;
     /* The node whose open task this chat works on; its messages correct that task. */
@@ -92,7 +92,7 @@ export function agentMessages(deps: AgentMessageDeps): MessageHost {
                 const receiver = { id: notice.targetId, projectId: notice.projectId };
                 const sender = { id: notice.from, projectId: from.projectId };
 
-                await bestEffort(`Keeping who wrote to ${notice.targetId}`, deps.senders.add(receiver, sender, placesIn(projects.index)));
+                await bestEffort(`Keeping who wrote to ${notice.targetId}`, deps.senders.add(receiver, sender, placesIn(projects)));
             }
             /* A chat shows it to a person the moment it lands. Never in the way of the answer to the
                sender: the message is in the queue by now, so the model hears it whatever a thread does. */

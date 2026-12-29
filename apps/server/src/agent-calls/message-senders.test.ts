@@ -2,7 +2,7 @@ import { afterEach, beforeEach, expect, test } from 'bun:test';
 import { mkdtemp, readdir, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { MessageSenders } from './message-senders.ts';
+import { MessageSenders, placesIn } from './message-senders.ts';
 
 let home: string;
 /* The project each agent stands in now. */
@@ -88,4 +88,13 @@ test('a write drops the senders that are gone, and keeps one of a project that w
     await add(senders, 'p', 'chat-b', 'term-1');
 
     expect(['chat-a', 'chat-away', 'term-1'].map((id) => senders.has('chat-b', id))).toEqual([false, true, true]);
+});
+
+test('only a project the machine still lists may hold a sender nobody finds', () => {
+    const { knows } = placesIn({
+        index: { locate: () => null, has: (projectId: string) => projectId === 'read' },
+        isListed: (projectId: string) => projectId !== 'removed'
+    } as unknown as Parameters<typeof placesIn>[0]);
+
+    expect(['read', 'unread', 'removed'].map(knows)).toEqual([true, false, true]);
 });

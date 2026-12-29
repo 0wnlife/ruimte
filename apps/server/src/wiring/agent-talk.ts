@@ -12,10 +12,17 @@ interface AgentTalkDeps {
 
 /* What the rule about who may message whom asks of this machine. */
 export function agentTalk({ projects, referencedIds, senders }: AgentTalkDeps): TalkHost {
+    const isOpen = (projectId: string): boolean => projects().store.isOutsideRecent(projectId);
+
     return {
         projects: async () =>
             (await projects().store.list()).map(({ projectId, name, folder, closedAt }) => ({ projectId, name, folder, open: closedAt == null })),
-        isOpen: (projectId) => projects().store.isOutsideRecent(projectId),
+        isOpen,
+        standing: (nodeId) => {
+            const places = projects().store.index.placesFor(nodeId);
+
+            return places.find(({ projectId }) => isOpen(projectId)) ?? places[0] ?? null;
+        },
         placing: (nodeId) => projects().store.index.projectsPlacing(nodeId),
         wroteTo: (senderId, receiverId) => senders.has(receiverId, senderId),
         pointedAt: (callerId, nodeId) => referencedIds(callerId).includes(nodeId),

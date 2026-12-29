@@ -115,7 +115,7 @@
             "not-an-agent": "That runs no agent",
             "unknown-node": "No terminal or chat it can message",
             "node-on-other-machine": "That is on another machine",
-            "not-on-your-canvas": "That is on another canvas"
+            "not-on-your-canvas": "That is not on this chat's canvas"
         }
     },
     "drafts": {

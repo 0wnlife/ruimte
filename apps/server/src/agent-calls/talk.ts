@@ -1,4 +1,5 @@
 import type { MainCanvas } from '@ruimte/contracts';
+import type { IndexedPlace } from '../projects/project-index.ts';
 import { locatedPlace, type AgentHost } from './host.ts';
 import type { ReachableProject } from './reach.ts';
 import type { TalkPlace, TalkTies } from './talk-rule.ts';
@@ -14,6 +15,11 @@ export interface TalkHost {
     projects(): Promise<TalkProject[]>;
     /* `open` of one project, for the note in front of a message, which is worded without waiting. */
     isOpen(projectId: string): boolean;
+    /*
+     * Where an agent stands, in the open project of those that place it: a copy under Recent may be known first and
+     * stands on no main canvas. Null for an id nothing places.
+     */
+    standing(nodeId: string): IndexedPlace | null;
     /* Every project that places this id; two checkouts of one repository place the same ones. */
     placing(nodeId: string): string[];
     /* Whether `senderId` ever sent `receiverId` a message. */
@@ -25,12 +31,17 @@ export interface TalkHost {
 }
 
 export type RuleHost = {
-    projects: Pick<AgentHost['projects'], 'locate' | 'machineOfNode'>;
+    projects: Pick<AgentHost['projects'], 'machineOfNode'>;
     lineage: Pick<AgentHost['lineage'], 'startedBy'>;
-    talk: Pick<TalkHost, 'wroteTo' | 'pointedAt' | 'mainCanvasOf'>;
+    talk: Pick<TalkHost, 'standing' | 'wroteTo' | 'pointedAt' | 'mainCanvasOf'>;
 };
 
-export function standingAt(host: Pick<RuleHost, 'talk'>, projectId: string, canvasId: string | null): TalkPlace {
+/* The caller's own place, for everything the rule asks; refused for one no project places. */
+export function ownPlace(host: { talk: Pick<TalkHost, 'standing'> }, caller: string): IndexedPlace {
+    return locatedPlace({ locate: (nodeId) => host.talk.standing(nodeId) }, caller);
+}
+
+export function standingAt(host: { talk: Pick<TalkHost, 'mainCanvasOf'> }, projectId: string, canvasId: string | null): TalkPlace {
     return { projectId, canvasId, mainCanvasId: canvasId === null ? null : (host.talk.mainCanvasOf(projectId, canvasId)?.id ?? null) };
 }
 
@@ -40,13 +51,13 @@ export function standingAt(host: Pick<RuleHost, 'talk'>, projectId: string, canv
  */
 export function talkPlace(host: RuleHost, nodeId: string): TalkPlace {
     const seen = new Set<string>();
-    let place = locatedPlace(host.projects, nodeId);
+    let place = ownPlace(host, nodeId);
     let current = nodeId;
 
     while (place.standing === 'hidden' && !seen.has(current)) {
         seen.add(current);
         const opener = host.lineage.startedBy(current);
-        const above = opener === null ? null : host.projects.locate(opener);
+        const above = opener === null ? null : host.talk.standing(opener);
 
         if (opener === null || above === null) {
             break;

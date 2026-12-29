@@ -317,7 +317,7 @@ class CanvasFixture {
         const from = this.store.index.locate(senderId);
 
         if (from !== null) {
-            await this.messageSenders.add(receiver, { id: senderId, projectId: from.projectId }, placesIn(this.store.index));
+            await this.messageSenders.add(receiver, { id: senderId, projectId: from.projectId }, placesIn(this.store));
         }
     }
 

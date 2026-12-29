@@ -25,7 +25,7 @@ export function talkReference(
     reachesAll: boolean,
     reads: (projectId: string) => boolean
 ): Reference | null {
-    const own = host.projects.locate(chatId)?.projectId ?? null;
+    const own = host.talk.standing(chatId)?.projectId ?? null;
     const isOpen = ({ project }: Reference): boolean => project === undefined || host.talk.isOpen(project);
 
     const judged = found.map((reference): Judged => {

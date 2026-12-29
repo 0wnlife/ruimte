@@ -339,16 +339,14 @@ export async function wireAgents({ runtime, identity, stores, providers, compute
         senders: stores.messageSenders
     });
     const referenceOf = (chatId: string, id: string): Reference | null => {
-        const beside = index().referenceBeside(chatId, id);
+        const own = talk.standing(chatId)?.projectId;
+        const beside = index().referenceBeside(chatId, id, own);
         const reaches = identity.reachOpenProjects;
         // Chats is no project an agent reads in, whatever the switch says.
         const reads = (projectId: string): boolean => reaches && index().folderOf(projectId) !== scratchFolderOf(config.home);
-        const projects = {
-            locate: (nodeId: string) => index().locate(nodeId),
-            machineOfNode: (nodeId: string) => later.projects().store.machineOfNode(nodeId)
-        };
+        const found = beside === null ? index().referencesElsewhere(chatId, id, own) : [beside];
 
-        return talkReference({ projects, lineage, talk }, chatId, beside === null ? index().referencesElsewhere(chatId, id) : [beside], reaches, reads);
+        return talkReference({ projects: later.projects().store, lineage, talk }, chatId, found, reaches, reads);
     };
     const chatManager: ChatManager = new ChatManager({
         providers: providers.providers,

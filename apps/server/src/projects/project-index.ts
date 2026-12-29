@@ -264,10 +264,12 @@ export class ProjectIndex {
         return null;
     }
 
-    /* The view, node or text under `id` in the project of `fromId`, never `fromId` itself; null for an id that project does not hold. */
-    referenceBeside(fromId: string, id: string): Reference | null {
-        const place = id === fromId ? null : this.locate(fromId);
-        const project = place === null ? undefined : this.projects.get(place.projectId);
+    /*
+     * The view, node or text under `id` in the project of `fromId`, never `fromId` itself; null for an id that project
+     * does not hold. `own` names that project where more than one places `fromId`.
+     */
+    referenceBeside(fromId: string, id: string, own = this.locate(fromId)?.projectId): Reference | null {
+        const project = id === fromId || own === undefined ? undefined : this.projects.get(own);
         return project === undefined ? null : resolveReference(project.content.views, id, project.folder);
     }
 
@@ -277,9 +279,7 @@ export class ProjectIndex {
      * `talkReference` is kept in the thread, which opens a message to that terminal or chat. It opens no
      * reading, since the `project` of every command there checks the reach again.
      */
-    referencesElsewhere(fromId: string, id: string): Reference[] {
-        const own = this.locate(fromId)?.projectId;
-
+    referencesElsewhere(fromId: string, id: string, own = this.locate(fromId)?.projectId): Reference[] {
         return [...this.projects].flatMap(([projectId, project]) => {
             const found = projectId === own ? null : resolveReference(project.content.views, id, project.folder);
 
@@ -370,19 +370,34 @@ export class ProjectIndex {
     }
 
     locate(id: string): IndexedPlace | null {
-        for (const [projectId, project] of this.projects) {
+        return this.placesFor(id)[0] ?? null;
+    }
+
+    /* Where every project that places this id has it; more than one only when two copies of one project are known here. */
+    placesFor(id: string): IndexedPlace[] {
+        const places = [...this.projects].flatMap(([projectId, project]): IndexedPlace[] => {
             const canvasId = project.places.get(id);
-            if (canvasId !== undefined) {
-                return canvasId === null
-                    ? { projectId, folder: project.folder, standing: 'view', canvasId }
-                    : { projectId, folder: project.folder, standing: 'node', canvasId };
+
+            if (canvasId === undefined) {
+                return [];
             }
+
+            return [
+                canvasId === null
+                    ? { projectId, folder: project.folder, standing: 'view', canvasId }
+                    : { projectId, folder: project.folder, standing: 'node', canvasId }
+            ];
+        });
+
+        if (places.length > 0) {
+            return places;
         }
+
         const hidden = this.hiddenAgents.get(id);
         const project = hidden === undefined ? undefined : this.projects.get(hidden.projectId);
         if (hidden && project) {
-            return { projectId: hidden.projectId, folder: project.folder, standing: 'hidden', canvasId: null };
+            return [{ projectId: hidden.projectId, folder: project.folder, standing: 'hidden', canvasId: null }];
         }
-        return null;
+        return [];
     }
 }

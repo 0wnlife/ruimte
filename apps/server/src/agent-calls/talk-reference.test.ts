@@ -10,11 +10,11 @@ function talk(asker: IndexedPlace, found: readonly Reference[], reads = false): 
     return talkReference(
         {
             projects: {
-                locate: () => asker,
                 machineOfNode: (id) => (id === 'remote' ? 'machine-2' : null)
             },
             lineage: { startedBy: () => null },
             talk: {
+                standing: () => asker,
                 wroteTo: () => false,
                 pointedAt: () => false,
                 isOpen: (projectId) => OPEN.includes(projectId),

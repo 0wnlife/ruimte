@@ -4,6 +4,7 @@ import type { ActionHandlers } from '@ruimte/actions';
 import { externalActorTitle } from '../agent-calls/external-caller.ts';
 import { field } from '../agent-calls/host.ts';
 import { messageReach, targetInProject } from '../agent-calls/talk-target.ts';
+import { ownPlace } from '../agent-calls/talk.ts';
 import { refuseOtherMachine } from '../canvas/remote-node.ts';
 import { titleIn } from '../projects/project-index.ts';
 import { hostService, type ServerActionContext } from './context.ts';
@@ -48,7 +49,8 @@ export const agentActions: ActionHandlers<ServerActionContext> = {
 
         const hiddenTitle = host.hiddenAgents?.get(caller)?.node.title;
         // A caller of another project is named with its project, so a person reading along knows where the message came from.
-        const own = context.external === undefined && place.projectId !== projectId ? await host.projects.read(place.projectId) : null;
+        const home = actor.kind === 'agent' ? ownPlace(host, caller).projectId : place.projectId;
+        const own = context.external === undefined && home !== projectId ? await host.projects.read(home) : null;
         const fromTitle =
             context.external !== undefined
                 ? externalActorTitle(context.external)
