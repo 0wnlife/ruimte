@@ -45,7 +45,8 @@ export function createDocumentGridSlice({
     return {
         setActiveView(id) {
             const state = get();
-            if (state.activeViewId === id) {
+            // A canvas that has the focus on a main canvas still has a cell to open in.
+            if (state.activeViewId === id && state.plane === null) {
                 return;
             }
             // Only a person calls this, so the window that has the view may take the front.
@@ -66,8 +67,8 @@ export function createDocumentGridSlice({
                 return null;
             }
             const shown = showViewIn(state.layout, id, { newTab: options?.newTab === true || isHeldInCell(focusedViewId(state.layout)) });
-            if (shown !== null) {
-                commit(shown.layout);
+            if (shown !== null || state.plane !== null) {
+                commit(shown?.layout ?? state.layout);
             }
             return shown;
         },
@@ -132,6 +133,9 @@ export function createDocumentGridSlice({
 
         toggleMaximized() {
             const state = get();
+            if (state.plane !== null) {
+                return;
+            }
             if (state.maximized !== null) {
                 set({ maximized: null });
                 return;
@@ -143,7 +147,7 @@ export function createDocumentGridSlice({
 
         focusTowards(direction) {
             const state = get();
-            if (state.layout !== null) {
+            if (state.layout !== null && state.plane === null) {
                 commit(focusDirection(state.layout, direction));
             }
         },

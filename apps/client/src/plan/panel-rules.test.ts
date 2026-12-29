@@ -154,6 +154,7 @@ describe('what counts as in sight for the plan panel', () => {
     const workspace = (patch: Partial<SightWorkspace> = {}, sightCanvas: SightCanvas = canvas()): SightWorkspace => ({
         views: [canvasView, chatView],
         layout: layout('canvas', 'chat-view'),
+        plane: null,
         canvasOf: (viewId) => (viewId === 'canvas' ? sightCanvas : null),
         ...patch
     });

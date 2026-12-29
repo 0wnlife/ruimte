@@ -1,9 +1,8 @@
 import { isCanvasView, isChatHostView, isDesignView, isSessionView, type ProjectNode, type ProjectView, type SplitLayout } from '@ruimte/contracts';
 import { intersects, isMeasured, visibleRect, type Camera, type Rect } from '@/canvas-model/math';
-import { shownViewIdsIn } from '@/layout/split';
 import { liveCanvas, maximizedNodeOf, type CanvasNode, type CanvasState } from '@/state/canvas';
 import { activeDesignChat, placeOfView, shownChatOfNode, useDesignChat } from '@/state/design-chat';
-import { useDocument } from '@/state/document';
+import { shownViewIds, useDocument, type Plane } from '@/state/document';
 
 /*
  * What a person has in front of them, as one answer the marks, the counters and the notifications
@@ -81,6 +80,7 @@ export interface SightCanvas extends CanvasSight {
 export interface SightWorkspace {
     views: readonly ProjectView[];
     layout: SplitLayout | null;
+    plane: Plane | null;
     canvasOf(viewId: string): SightCanvas | null;
 }
 
@@ -92,7 +92,7 @@ type SightedView = { kind: 'design'; chat: string } | { kind: 'session'; view: P
  * is in front and its siblings behind the picker are not.
  */
 function sightedViews(workspace: SightWorkspace): SightedView[] {
-    const onScreen = new Set(workspace.layout === null ? [] : shownViewIdsIn(workspace.layout));
+    const onScreen = new Set(shownViewIds(workspace));
     return workspace.views.flatMap((view): SightedView[] => {
         if (!onScreen.has(view.id)) {
             return [];
@@ -156,10 +156,11 @@ export function chatsInSight(workspace: SightWorkspace, { planWidth }: { planWid
 }
 
 export function liveSight(): SightWorkspace {
-    const { views, layout } = useDocument.getState();
+    const { views, layout, plane } = useDocument.getState();
     return {
         views,
         layout,
+        plane,
         canvasOf: (viewId) => {
             const canvas = liveCanvas(viewId);
             return canvas === null ? null : sightOf(canvas);

@@ -45,6 +45,10 @@ export function watchGuestFocus(element: HTMLElement, onFocus: () => void): () =
  */
 export function focusCellOfView(viewId: string): void {
     const document = useDocument.getState();
+    if (document.plane !== null) {
+        document.focusMember(viewId);
+        return;
+    }
     const at = document.layout === null ? null : locateView(document.layout, viewId);
     if (at === null) {
         return;

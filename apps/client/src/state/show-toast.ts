@@ -18,7 +18,7 @@ let stopWatch: (() => void) | null = null;
 
 /* What the grid shows, without the sizes: dragging a divider leaves a way back as true as it was. */
 function gridOf(state: DocumentState): string {
-    return `${state.activeViewId}|${state.layout === null ? '' : viewIdsIn(state.layout).join(',')}`;
+    return `${state.plane?.id ?? ''}|${state.activeViewId}|${state.layout === null ? '' : viewIdsIn(state.layout).join(',')}`;
 }
 
 /* A way back out of a show describes the grid right after it, so moving a view by hand makes it stale. */

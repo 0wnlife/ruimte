@@ -14,9 +14,10 @@ function fixture(views: ProjectView[], shown: SplitLayout | null, tabs: Tab[] = 
         currentEndpointId: 'machine',
         switching: false
     }));
-    const document = createStore<{ views: ProjectView[]; layout: SplitLayout | null; maximized: string | null }>(() => ({
+    const document = createStore<{ views: ProjectView[]; layout: SplitLayout | null; plane: null; maximized: string | null }>(() => ({
         views,
         layout: shown,
+        plane: null,
         maximized: null
     }));
     const loose = createStore<{ tabs: Tab[] }>(() => ({ tabs }));

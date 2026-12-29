@@ -28,8 +28,9 @@ import { defaultCanvases } from '@/state/canvas';
 import { defaultDiagrams } from '@/state/diagram';
 import { createDocumentContentSlice } from '@/state/document-content-slice';
 import { createDocumentGridSlice } from '@/state/document-grid-slice';
-import { cellViewOf, createDocumentKit, type DocumentPeers, type StandaloneRequest, type TrashedView } from '@/state/document-model';
+import { cellViewOf, createDocumentKit, type DocumentPeers, type Plane, type StandaloneRequest, type TrashedView } from '@/state/document-model';
 import { createDocumentNodesSlice } from '@/state/document-nodes-slice';
+import { createDocumentPlaneSlice } from '@/state/document-plane-slice';
 import { createDocumentTabsSlice } from '@/state/document-tabs-slice';
 import { createDocumentViewsSlice } from '@/state/document-views-slice';
 import { defaultDrawings } from '@/state/drawing';
@@ -37,7 +38,7 @@ import type { CrossMove, MovedItems } from '@/state/moved-items';
 import { CellViewContext, storeHook } from '@/state/workspace-stores';
 import type { CanvasPatch } from './canvas-model';
 
-export { canStandInCell, cellViewOf } from '@/state/document-model';
+export { canStandInCell, cellViewOf, openViewIds, shownViewIds, type Plane } from '@/state/document-model';
 
 export interface DocumentState {
     /* In sidebar order. A canvas on screen is stale here, since its editor holds the edits until `exportViews`. */
@@ -46,6 +47,8 @@ export interface DocumentState {
     activeViewId: string | null;
     /* How the views stand beside each other on this machine. Null while no view is open at all. */
     layout: SplitLayout | null;
+    /* The main canvas over the grid, or null while the grid is in front. */
+    plane: Plane | null;
     /* A deliberate empty screen must not trigger the Chats project's automatic first chat. */
     emptyLayout: boolean;
     /* The view filling the whole grid for a while, the layout under it untouched. Never saved, and
@@ -105,7 +108,15 @@ export interface DocumentState {
     /* Puts a view in the cell that has the focus, or moves the focus to the cell it already stands in. A held
        view there (`isHeldInCell`) keeps its place, here and in every show or drop below, and gets the new one as a tab. */
     setActiveView(id: string): void;
-    /* The same, for a view someone else asked for: it answers what moved, so a toast can put it back.
+    /*
+     * Puts a main canvas over the grid with these canvases of the project on it, or takes in which ones stand on the one
+     * that is up. Opening a view, whoever does it, brings the grid back.
+     */
+    showPlane(id: string, members: readonly string[]): void;
+    /* The canvas of the main canvas a person works in; null is the main canvas itself. The one left behind keeps no selection. */
+    focusMember(viewId: string | null): void;
+    leavePlane(): void;
+    /* The same as `setActiveView`, for a view someone else asked for: it answers what moved, so a toast can put it back.
        Null when nothing moved, which is a view this document does not have or the one already in front. */
     showView(id: string, options?: { newTab?: boolean }): ShownView | null;
     /* The way back out of that toast, run against the grid as it stands when the button is pressed. */
@@ -232,6 +243,7 @@ export function createDocumentStore(peers: DocumentPeers): StoreApi<DocumentStat
             views: [],
             activeViewId: null,
             layout: null,
+            plane: null,
             emptyLayout: false,
             maximized: null,
             lastCanvasViewId: null,
@@ -249,6 +261,7 @@ export function createDocumentStore(peers: DocumentPeers): StoreApi<DocumentStat
 
             ...createDocumentContentSlice(kit),
             ...createDocumentGridSlice(kit),
+            ...createDocumentPlaneSlice(kit),
             ...createDocumentTabsSlice(kit),
             ...createDocumentViewsSlice(kit),
             ...createDocumentNodesSlice(kit)
