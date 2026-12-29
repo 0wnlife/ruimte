@@ -979,7 +979,6 @@ export class LanguageServer {
                 if (component === null) {
                     return;
                 }
-                this.components.push(component);
                 if (profile.name === 'vue') {
                     const typescript = this.components.find((candidate) => candidate.profile.name === 'typescript');
                     if (typescript) {
@@ -1086,14 +1085,18 @@ export class LanguageServer {
             component = await this.spawnComponent(profile, context, generation);
         } catch (error) {
             if (generation === this.generation) {
-                await this.fail(errorText(error));
+                // A folder nothing may start in is no place for the native server either; any other failure is the sidecar's own.
+                if (error instanceof RunsInsideError) {
+                    await this.fail(error.message);
+                } else {
+                    this.sidecarFailed(`The ${titleOf(profile)} process did not start: ${errorText(error)}`);
+                }
             }
             return null;
         }
         if (component === null) {
             return null;
         }
-        this.components.push(component);
         this.notify();
         try {
             await this.withinHandshake(component.session.initialize(), profile);
@@ -1122,6 +1125,10 @@ export class LanguageServer {
         component.documents.clear();
         this.release(component);
         void this.end(component);
+        this.sidecarFailed(message);
+    }
+
+    private sidecarFailed(message: string): void {
         this.sidecarFailure = message;
         this.log.push('host', message);
         this.notify();
@@ -1224,6 +1231,8 @@ export class LanguageServer {
             }),
             session.onCapabilitiesChanged(() => this.refreshed())
         );
+        // In the same step as the spawn, so a stop finds every process that runs.
+        this.components.push(component);
         this.children++;
         void child.exited.then((exit) => {
             this.children--;

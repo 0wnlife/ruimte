@@ -14,7 +14,9 @@ type Bindings = z.infer<typeof BindingsSchema>;
 export class EnvironmentBindings {
     readonly unreadable: string | null;
     private readonly store: JsonFileStore<Bindings>;
-    private readonly bindings: Bindings;
+    private bindings: Bindings;
+    /* The file lacks folders that were seen since, as after a write that failed. */
+    private unwritten = false;
 
     constructor(path: string | undefined) {
         this.store = new JsonFileStore(path, BindingsSchema, 'no project starts anything until it does');
@@ -39,7 +41,10 @@ export class EnvironmentBindings {
         return this.bindings[projectId]?.folders ?? [];
     }
 
-    /* Answers whether one of them is new. */
+    /*
+     * Answers whether one of them is new. They count from here on, written down or not: a process inside can write them
+     * already, so a disk that is full must not have git start there. Whoever calls this calls `save` after it.
+     */
     showed(projectId: string, folders: readonly string[]): boolean {
         const binding = this.bindings[projectId];
         const all = new Set([...(binding?.folders ?? []), ...folders]);
@@ -48,26 +53,36 @@ export class EnvironmentBindings {
             return false;
         }
 
-        this.bindings[projectId] = { ...binding, folders: [...all] };
-        this.store.write(this.bindings);
+        this.bindings = { ...this.bindings, [projectId]: { ...binding, folders: [...all] } };
+        this.unwritten = true;
 
         return true;
+    }
+
+    /* Writes the folders the file does not have yet, also those an earlier write failed on. */
+    save(): void {
+        if (this.unwritten) {
+            this.write(this.bindings);
+        }
     }
 
     projects(): string[] {
         return Object.keys(this.bindings);
     }
 
-    /* Null runs the project on the machine again. */
+    /* Null runs the project on the machine again. A choice that cannot be written down is not made. */
     set(projectId: string, environment: string | null): void {
         if (this.unreadable !== null) {
             throw new Error(this.unreadable);
         }
-        if (environment === null) {
-            delete this.bindings[projectId];
-        } else {
-            this.bindings[projectId] = { ...this.bindings[projectId], environment };
-        }
-        this.store.write(this.bindings);
+        const { [projectId]: before, ...others } = this.bindings;
+
+        this.write(environment === null ? others : { ...others, [projectId]: { ...before, environment } });
+    }
+
+    private write(bindings: Bindings): void {
+        this.store.write(bindings);
+        this.bindings = bindings;
+        this.unwritten = false;
     }
 }

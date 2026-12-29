@@ -749,6 +749,16 @@ describe('the sidecar of code actions beside the native TypeScript server', () =
         return { ...result, main };
     }
 
+    /* The same with a spawn of the test's own, which gets the fake one. */
+    async function startedWith(spawn: (spec: Parameters<FakeSpawner['spawn']>[0], fake: FakeSpawner['spawn']) => ReturnType<FakeSpawner['spawn']>) {
+        const spawner = fakeSpawner(capabilities, [], { typescript: { 'textDocument/codeAction': () => [] } });
+        const result = rig('typescript', spawner, { spawn: (spec) => spawn(spec, spawner.spawn) });
+        const main = document('/work/src/a.ts', 'typescript', 'let a = 1;\n');
+        result.server.attach(main);
+        await settle();
+        return { ...result, main };
+    }
+
     it('does not start with the kind, only with the first code action asked for', async () => {
         const { server, spawner, main } = await started({ 'textDocument/codeAction': () => [], 'textDocument/hover': () => ({ contents: 'native' }) });
         expect(spawner.processes.map((process) => process.name)).toEqual(['typescript']);
@@ -781,6 +791,44 @@ describe('the sidecar of code actions beside the native TypeScript server', () =
         } finally {
             inside();
         }
+    });
+
+    it('goes on with the native server when the process of the sidecar does not start', async () => {
+        const { server, spawner, main } = await startedWith((spec, spawn) => {
+            if (spec.args.some((arg) => arg.includes('typescript-language-server'))) {
+                throw new Error('no such program');
+            }
+
+            return spawn(spec);
+        });
+        const answer = await server.request(main, 'textDocument/codeAction', params);
+
+        expect(answer.result).toEqual([]);
+        expect(server.state).toBe('ready');
+        expect(server.sidecars[0]).toMatchObject({ state: 'crashed', message: 'The TypeScript 6 process did not start: no such program' });
+        expect(spawner.processes.map((process) => process.kills)).toEqual([[]]);
+    });
+
+    it('ends a process that a stop meets right after its start', async () => {
+        let stopping: Promise<void> | undefined;
+        const spawner = fakeSpawner(capabilities);
+        const { server } = rig('typescript', spawner, {
+            spawn: (spec) => {
+                const child = spawner.spawn(spec);
+                // The first step after the start, before whoever asked for the process has it.
+                queueMicrotask(() => {
+                    stopping = server.stop();
+                });
+
+                return child;
+            }
+        });
+        server.attach(document('/work/src/a.ts', 'typescript', 'let a = 1;\n'));
+        await settle();
+        await stopping;
+
+        expect(server.state).toBe('stopped');
+        expect(spawner.processes.map((process) => process.kills)).toEqual([['SIGTERM']]);
     });
 
     it('does not start the sidecar in a folder that went into an environment while the native server ran', async () => {

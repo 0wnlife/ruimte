@@ -1,10 +1,11 @@
 import { afterEach, beforeEach, describe, expect, jest, test } from 'bun:test';
-import { mkdir, mkdtemp, rm, stat, symlink } from 'node:fs/promises';
+import { mkdir, mkdtemp, realpath, rm, stat, symlink } from 'node:fs/promises';
 import { Socket } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { BackendLaunch, ChatSpawnOptions, SpawnChatProcess } from '@adecore/agents/chat';
 import { ANSWER_TIMEOUT_MS, MAX_ENVIRONMENT_DETAIL } from '@ruimte/contracts';
+import { provideInsideFolders, startRefusal } from '../disk/machine-start.ts';
 import { projectKey } from '../disk/place-key.ts';
 import { EnvironmentBindings } from './bindings.ts';
 import { shareInside, WRITE_HOOKS_SCRIPT } from './boot.ts';
@@ -145,9 +146,10 @@ function withProviders(...providers: EnvironmentProvider[]): void {
     environments.attach({ environments: () => providers, onEnvironmentsChanged: () => () => undefined });
 }
 
-function setUp(reply: (argv: string[]) => Answer): void {
+function setUp(reply: (argv: string[]) => Answer, path?: string): void {
     fake = fakeSpawn(reply);
     environments = new Environments({
+        path,
         spawn: fake.spawn,
         connect: () => new Socket(),
         folderOf: (projectId) => folders.get(projectId) ?? null,
@@ -564,6 +566,84 @@ describe('a bound project', () => {
         expect(grew[1]).toContain(beside);
     });
 
+    test('a folder mounted through a link of the project stays refused once that link leads elsewhere', async () => {
+        const root = await realpath(folder);
+        const [project, first, second] = [join(root, 'project'), join(root, 'first'), join(root, 'second')];
+        const link = join(project, 'shared');
+        await Promise.all([project, first, second].map((path) => mkdir(path)));
+        await symlink(first, link);
+        folders.set('p1', project);
+        // Never gets ready, so nothing after the answer about the mounts has a say in it.
+        setUp(insideAnswers('base64'));
+        withProviders(
+            provider(state, {
+                mounts: () =>
+                    Promise.resolve([
+                        { host: project, inside: '/workspaces/app' },
+                        { host: link, inside: '/workspaces/shared' }
+                    ])
+            })
+        );
+        await environments.bind('p1', 'docker/container');
+        await rm(link);
+        await symlink(second, link);
+        const minded = provideInsideFolders({ folders: () => environments.insideFolders(), worktreeFolders: () => [] });
+
+        try {
+            expect(await startRefusal(first)).toContain(first);
+            // What a next start of the environment would mount.
+            expect(await startRefusal(second)).toContain(second);
+        } finally {
+            minded();
+        }
+    });
+
+    test('a folder that could not be written down counts all the same, and is written at the next try', async () => {
+        const path = join(folder, 'environments.json');
+        const beside = join(folder, 'beside');
+        await mkdir(beside);
+        setUp(insideAnswers(), path);
+        let grew = 0;
+        environments.onInsideGrew(() => grew++);
+        let asked = 0;
+        withProviders(
+            provider(state, {
+                mounts: async () => {
+                    // A folder in the place of the file fails the write on every system.
+                    await rm(path, { recursive: true });
+                    if (++asked === 1) {
+                        await mkdir(path);
+                    }
+
+                    return [
+                        { host: folder, inside: '/workspaces/app' },
+                        { host: beside, inside: '/workspaces/beside' }
+                    ];
+                }
+            })
+        );
+
+        expect(await environments.bind('p1', 'docker/container')).toMatchObject({ state: 'failed' });
+        expect(environments.insideFolders()).toContain(beside);
+        // Once for the binding and once for the folders it showed.
+        expect(grew).toBe(2);
+
+        expect(await environments.refresh('p1')).toMatchObject({ ready: true });
+        expect(new EnvironmentBindings(path).foldersOf('p1')).toContain(beside);
+    });
+
+    test('a binding that cannot be written down is not made', async () => {
+        const path = join(folder, 'environments.json');
+        const bindings = new EnvironmentBindings(path);
+        bindings.set('p1', 'docker/container');
+        await rm(path);
+        await mkdir(path);
+
+        expect(() => bindings.set('p1', null)).toThrow();
+        expect(() => bindings.set('p2', 'docker/container')).toThrow();
+        expect([bindings.of('p1'), bindings.of('p2')]).toEqual(['docker/container', null]);
+    });
+
     test('keeps the folders of the environment before when a project moves to another', async () => {
         const [first, second] = [join(folder, 'first'), join(folder, 'second')];
         await mkdir(first);
@@ -609,12 +689,14 @@ describe('a bound project', () => {
         const bindings = new EnvironmentBindings(path);
         bindings.set('p1', 'docker/container');
         bindings.showed('p1', ['/work/app', '/work/beside']);
+        bindings.save();
         expect(new EnvironmentBindings(path).foldersOf('p1')).toEqual(['/work/app', '/work/beside']);
 
         bindings.set('p1', null);
         expect(new EnvironmentBindings(path).foldersOf('p1')).toEqual([]);
         // What a late answer of the environment says of a project that left it binds nothing again.
         bindings.showed('p1', ['/work/app']);
+        bindings.save();
         expect(new EnvironmentBindings(path).projects()).toEqual([]);
     });
 

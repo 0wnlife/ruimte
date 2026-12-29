@@ -57,7 +57,7 @@ async function conflict(): Promise<void> {
 }
 
 function untrusted(): OneShotPlace {
-    return new OneShotPlace(home, async () => true);
+    return new OneShotPlace(home, () => true);
 }
 
 describe.skipIf(process.platform === 'win32')('outside a checkout that came from another machine', () => {

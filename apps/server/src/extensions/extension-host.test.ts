@@ -294,6 +294,32 @@ describe('ExtensionHost', () => {
         await stopping;
     });
 
+    test('a mount says how it is there in a word this machine knows, and any other word says nothing', async () => {
+        const hosted = hostWith({ permissions: { 'environments.provide': 'Runs projects in a box' } });
+        const child = await runningChild(hosted, (ready) => {
+            ready.say({ type: 'environment', name: 'box', title: 'Box', description: '', network: 'isolated', joinsArguments: false });
+        });
+
+        await until(() => hosted.host.environments().length === 1);
+
+        const reading = hosted.host.environments()[0]!.mounts({ projectId: 'p1', folder: '/work/app', shares: [] });
+
+        await until(() => child.told.some((message) => message.type === 'environment'));
+
+        const asked = child.told.find((message) => message.type === 'environment') as unknown as { id: number };
+        const mount = (host: string, as?: string) => ({ host, inside: '/there', ...(as === undefined ? {} : { as }) });
+
+        child.say({ type: 'result', id: asked.id, result: [mount('/copy', 'copy'), mount('/read', 'read-only'), mount('/new', 'overlay'), mount('/plain')] });
+
+        // Without a word a folder counts as one that can be written inside (`Environments.insideFolders`).
+        expect((await reading).map(({ host, as }) => [host, as])).toEqual([
+            ['/copy', 'copy'],
+            ['/read', 'read-only'],
+            ['/new', undefined],
+            ['/plain', undefined]
+        ]);
+    });
+
     test('turning it off takes its language servers away, and turning it on starts it to add them again', async () => {
         const removed: string[] = [];
         const { host, children } = hostWith(

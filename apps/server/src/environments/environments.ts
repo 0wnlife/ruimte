@@ -312,7 +312,7 @@ export class Environments {
         return this.bindings.projects().flatMap((projectId) => {
             const folder = this.options.folderOf(projectId);
 
-            return [...(folder === null ? [] : [realOf(folder)]), ...this.bindings.foldersOf(projectId).map(realOf)];
+            return [...new Set([...(folder === null ? [] : [folder]), ...this.bindings.foldersOf(projectId)].map(realOf))];
         });
     }
 
@@ -331,15 +331,18 @@ export class Environments {
         }
     }
 
+    /*
+     * The real path is taken once, now, and kept beside the given one: the environment goes on with the folder it mounted,
+     * while a process inside can point a link on the way there elsewhere.
+     */
     private showed(projectId: string, mounts: readonly Mount[]): void {
-        if (
-            this.bindings.showed(
-                projectId,
-                mounts.filter((mount) => mount.as === undefined).map(({ host }) => host)
-            )
-        ) {
+        const writable = mounts.filter((mount) => mount.as === undefined).flatMap(({ host }) => [host, realOf(host)]);
+
+        if (this.bindings.showed(projectId, writable)) {
             this.insideGrew();
         }
+        // After the news: a write that fails ends the preparation, and what runs in a new folder has to stop all the same.
+        this.bindings.save();
     }
 
     /* What to run once the daemon lets go of the environments. */

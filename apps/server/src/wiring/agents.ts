@@ -20,7 +20,6 @@ import { MESSAGE_WORDS, renderNotice } from '../context/notices.ts';
 import { openedChildSource } from '../context/opened-child.ts';
 import { hasDatabaseConnections } from '../database/connection-store.ts';
 import type { MachineHome } from '../disk/machine-home.ts';
-import { startRefusal } from '../disk/machine-start.ts';
 import type { EndpointIdentity } from '../endpoint-id.ts';
 import type { Environments } from '../environments/environments.ts';
 import { withoutChatId } from '../environments/start-owner.ts';
@@ -222,7 +221,7 @@ export async function wireAgents({
 
         return folder === null || folder === scratchFolderOf(config.home) || untrusted.node(nodeId) ? undefined : defaultClaudeMemoryFolder(folder, seams.env);
     };
-    const oneShot = new OneShotPlace(config.home, async (folder) => untrusted.inFolder(folder) || (await startRefusal(folder, 'An agent')) !== null);
+    const oneShot = new OneShotPlace(config.home, (folder) => untrusted.inFolder(folder));
     const textModels = new ShortTextModels({
         choice: () => identity.textModel,
         registry: providers.providers,
