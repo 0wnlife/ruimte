@@ -15,7 +15,7 @@ import {
 import { z } from 'zod';
 import { bestEffort } from '../best-effort.ts';
 import { ClientSinks } from '../client-sinks.ts';
-import type { EnvironmentProvider, EnvironmentProviders, EnvironmentTarget } from '../environments/environments.ts';
+import type { EnvironmentProvider, EnvironmentProviders, EnvironmentTarget } from '../environments/provider.ts';
 import { errorText } from '../error-text.ts';
 import { bunRuntime } from '../language/runtime.ts';
 import type { SessionSink } from '../wire.ts';

@@ -14,7 +14,8 @@ import { bestEffort } from '../best-effort.ts';
 import { ClientSinks } from '../client-sinks.ts';
 import { contextHint, toolsNote } from '../context/context-note.ts';
 import type { BootRun } from '../environments/boot.ts';
-import type { InsideTerminal, TerminalPlace } from '../environments/environments.ts';
+import type { TerminalPlace } from '../environments/environments.ts';
+import type { InsideTerminal } from '../environments/inside-starts.ts';
 import { errorText } from '../error-text.ts';
 import {
     DEFAULT_RUNTIME_MODE,

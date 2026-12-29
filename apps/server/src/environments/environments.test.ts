@@ -5,7 +5,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { BackendLaunch, ChatSpawnOptions, SpawnChatProcess } from '@adecore/agents/chat';
 import { shareInside } from './boot.ts';
-import { Environments, type EnvironmentAgents, type EnvironmentProvider, type EnvironmentState, type EnvironmentStatus } from './environments.ts';
+import { Environments } from './environments.ts';
+import type { EnvironmentAgents, EnvironmentProvider, EnvironmentState, EnvironmentStatus } from './provider.ts';
 
 type ChatProcess = ReturnType<SpawnChatProcess>;
 
