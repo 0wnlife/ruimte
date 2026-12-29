@@ -66,6 +66,9 @@ export async function moveToInsideTrash(fs: ProjectFs, root: string, path: strin
         throw new ProjectFsError('not-a-directory', `${insideTrashOf(fs, root)} is not a plain folder, so nothing is moved into it`);
     }
 
+    // A root may be a checkout itself, whose git would list the trash as work that is not committed.
+    await fs.write(fs.path.join(trash, '.gitignore'), new TextEncoder().encode('*\n'), { atomic: false });
+
     const holder = fs.path.join(trash, holderName(now));
 
     await fs.mkdir(holder, { recursive: false });

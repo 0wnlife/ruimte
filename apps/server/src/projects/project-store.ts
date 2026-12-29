@@ -256,6 +256,12 @@ type SessionEnder = (kind: 'terminal' | 'chat', nodeId: string, closing?: boolea
 /* Told what a person's save changed, with the views as they were before it and as it wrote them. */
 type SaveListener = (folder: string, before: readonly ProjectView[], after: readonly ProjectView[]) => Promise<void>;
 
+/* The environments projects are bound to. */
+interface ProjectEnvironments {
+    /* A person deleted the project; one whose folder is only missing keeps its binding. */
+    forget(projectId: string): void;
+}
+
 export interface ProjectLinks {
     tracked: TrackedProbe;
     /* The store knows which sessions a project holds; the managers know how to stop one. */
@@ -268,6 +274,9 @@ export interface ProjectLinks {
     databases: ProjectDatabases;
     templates: ProjectTemplates;
     bindings: ProjectBindings;
+    environments: ProjectEnvironments;
+    /* Whether the work of a project runs on this machine, and not inside an environment. */
+    worksOnMachine(projectId: string): boolean;
     /* The stores of drawing and diagram files, which are made from this one and so are asked for when a write or a release reaches them. */
     viewFiles(): readonly ProjectViewFiles[];
     /* Whether a chat is in a turn or runs work beside it, and so may still write to a design folder that moved; nothing is without it. */
@@ -954,6 +963,11 @@ export class ProjectStore {
         return null;
     }
 
+    /* Whether the work of a project runs on this machine, which is the only kind another machine takes part in. */
+    worksOnMachine(projectId: string): boolean {
+        return this.links.worksOnMachine(projectId);
+    }
+
     /* The document as it stands, open or not, in its daemon-side form; a copy, so a caller may change it. */
     read(projectId: string): Promise<ProjectContent> {
         return this.locked(projectId, async () => structuredClone((await this.currentOf(projectId)).content));
@@ -1515,13 +1529,23 @@ export class ProjectStore {
         return { ended: ended + launches, kept };
     }
 
+    /* A person's delete. */
     delete(projectId: string, removeFiles: boolean): Promise<void> {
-        return this.locked(projectId, () => this.deleteUnlocked(projectId, removeFiles));
+        return this.locked(projectId, async () => {
+            await this.deleteUnlocked(projectId, removeFiles);
+
+            // The last step: kept by a write that fails, a binding of no project holds nothing up.
+            try {
+                this.links.environments.forget(projectId);
+            } catch (e) {
+                console.warn(`Forgetting the environment of project ${projectId} failed:`, errorText(e));
+            }
+        });
     }
 
     /*
      * Drops every project whose folder is gone, by Bas's choice also one on a drive that is not
-     * mounted: opening that folder again brings it back. The Chats project is left to its own code.
+     * mounted: opening that folder again brings it back, in the environment it was bound to. The Chats project is left to its own code.
      */
     async forgetMissingFolders(): Promise<string[]> {
         const entries = await this.registry.load();
@@ -1532,7 +1556,7 @@ export class ProjectStore {
                 continue;
             }
 
-            await this.delete(entry.projectId, false);
+            await this.locked(entry.projectId, () => this.deleteUnlocked(entry.projectId, false));
             forgotten.push(entry.projectId);
         }
 

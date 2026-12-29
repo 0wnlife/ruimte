@@ -2,6 +2,7 @@ import { isWithin } from '@adecore/utils/path';
 import { isAbsent, orAbsent, ProjectFsError } from '../disk/fs-error.ts';
 import { hostFs } from '../disk/host-fs.ts';
 import { readInsideOnly } from '../disk/inside-path.ts';
+import type { MachineHome } from '../disk/machine-home.ts';
 import type { FsStat } from '../disk/project-fs.ts';
 import { realOfNearest, realOrNull } from '../disk/real-path.ts';
 import { InsideError, judgeRead, type InsidePlace, type InsidePlaces, type NamedPath } from './inside-place.ts';
@@ -137,5 +138,19 @@ export async function isGone(path: string): Promise<boolean> {
         return false;
     } catch (e) {
         return isAbsent(e);
+    }
+}
+
+/*
+ * Refuses what no request may be handed by its path: the machine's own state, or for a path that exists only inside what
+ * lies outside its project there.
+ */
+export async function refuseClosed(machineHome: Pick<MachineHome, 'refuse'>, path: string): Promise<void> {
+    const place = await insidePlaceAt(path);
+
+    if (place === null) {
+        await machineHome.refuse(path);
+    } else {
+        await judgeRead(place, path);
     }
 }

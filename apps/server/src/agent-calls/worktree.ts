@@ -1,15 +1,21 @@
-import { mkdir } from 'node:fs/promises';
-import { join, relative, resolve } from 'node:path';
+import { relative, resolve } from 'node:path';
 import { ToolRefusal } from '@adecore/agents/context';
 import { slugOf, type GitRepo, type UncopiedFile } from '@ruimte/contracts';
-import { realOfNearest, realOrNull } from '../disk/real-path.ts';
+import { hostFs } from '../disk/host-fs.ts';
+import { realOfNearest } from '../disk/real-path.ts';
 import { errorText } from '../error-text.ts';
+import { findAt, insidePlaceAt } from '../fs/inside-lookup.ts';
 import { worktreePlaceOf } from '../git/machine.ts';
 import type { WorktreeWant } from '../git/worktree-host.ts';
 import { type WorktreePlace } from '../git/worktree-place.ts';
 import { makesSet } from '../git/worktree-sets.ts';
 import { field, type AgentCall, type AgentHost } from './host.ts';
 import { storedCwd } from './project-paths.ts';
+
+/* The real path of what stands at a path, on the machine or only inside an environment; null when nothing does. */
+async function realOf(path: string): Promise<string | null> {
+    return (await findAt(path))?.real ?? null;
+}
 
 export function branchSlug(title: string): string {
     return slugOf(title, 'agent');
@@ -45,7 +51,7 @@ export async function worktreeSource(call: AgentCall, folder: string, cwd: strin
         return { kind: 'repo', repo: folder, inner: '' };
     }
 
-    const [checkout, real] = await Promise.all([call.host.checkouts.checkoutOf(cwd), realOrNull(cwd)]);
+    const [checkout, real] = await Promise.all([call.host.checkouts.checkoutOf(cwd), realOf(cwd)]);
 
     if (checkout === null || real === null) {
         throw new ToolRefusal(
@@ -55,14 +61,14 @@ export async function worktreeSource(call: AgentCall, folder: string, cwd: strin
         );
     }
 
-    if ((await realOrNull(checkout.root)) !== (await realOrNull(checkout.main))) {
+    if ((await realOf(checkout.root)) !== (await realOf(checkout.main))) {
         throw new ToolRefusal('worktree-in-worktree', `cwd ${cwd} is in a worktree; give a folder in the main checkout ${checkout.main} instead`, [
             `main\t${checkout.main}`
         ]);
     }
 
-    const root = await realOrNull(checkout.root);
-    const roots = await Promise.all(repos.map((repo) => realOrNull(repo.path)));
+    const root = await realOf(checkout.root);
+    const roots = await Promise.all(repos.map((repo) => realOf(repo.path)));
 
     if (root === null || !roots.includes(root)) {
         throw new ToolRefusal('not-a-repository', `cwd ${cwd} is in ${checkout.root}, which is none of the project's repositories`, repoLines(repos));
@@ -144,10 +150,10 @@ async function callerCheckouts(call: AgentCall, place: { folder: string; project
 /* The caller's checkout of the repository `repo` is in, if it works in that repository. */
 async function callerCheckoutOf(call: AgentCall, checkouts: Readonly<Record<string, string>>, repo: string): Promise<string | undefined> {
     const checkout = await call.host.checkouts.checkoutOf(repo);
-    const main = checkout === null ? null : await realOrNull(checkout.main);
+    const main = checkout === null ? null : await realOf(checkout.main);
 
     for (const [candidate, path] of Object.entries(checkouts)) {
-        if (main !== null && (await realOrNull(candidate)) === main) {
+        if (main !== null && (await realOf(candidate)) === main) {
             return path;
         }
     }
@@ -225,11 +231,13 @@ async function makeOne(
         undos.push(() => checkouts.remove(source.repo, worktree.path));
     }
 
-    const cwd = source.inner === '' ? worktree.path : join(worktree.path, source.inner);
+    // A worktree of a project that runs in an environment may exist only there.
+    const { fs } = (await insidePlaceAt(worktree.path)) ?? { fs: hostFs };
+    const cwd = source.inner === '' ? worktree.path : fs.path.join(worktree.path, source.inner);
 
     // A folder git does not track, such as one only build output fills, is not in a new checkout.
     if (source.inner !== '') {
-        await mkdir(cwd, { recursive: true });
+        await fs.mkdir(cwd, { recursive: true });
     }
 
     return { path: worktree.path, branch: worktree.branch, cwd, uncopied, claim: (nodeId) => checkouts.claim(source.repo, worktree.path, nodeId) };

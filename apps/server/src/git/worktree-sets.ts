@@ -2,9 +2,8 @@ import type { GitRepo, UncopiedFile, WorktreeSet } from '@ruimte/contracts';
 import { orAbsent } from '../disk/fs-error.ts';
 import type { FsName } from '../disk/project-fs.ts';
 import { errorText } from '../error-text.ts';
-import { folderKey } from './checkpoints.ts';
-import { currentGit, gitInside, gitPaths, gitWithin } from './executor.ts';
-import { makeNewRepoFolder, makeRepoFolder, removeEmptyRepoFolder, removeRepoTree } from './repo-files.ts';
+import { currentGit, gitPaths, gitWithin } from './executor.ts';
+import { makeNewRepoFolder, makeRepoFolder, refuseHoldingMachine, removeEmptyRepoFolder, removeRepoTree, worktreeFolderMode } from './repo-files.ts';
 import { MAX_REPOS } from './repos.ts';
 import { GitError, verifyRev, whenGitFails } from './run.ts';
 import type { WorktreeAgents } from './worktree-merge.ts';
@@ -120,13 +119,10 @@ export class WorktreeSets {
 
         const branch = 'branch' in want ? want.branch : freeBranch(want.fresh, await this.takenBranches(folder, joining));
         await this.refuseCheckedOut(joining, branch);
-        const { basename, dirname, join, relative } = gitPaths();
-        const place = this.worktrees.checkoutFolder(folder);
-        // Inside an environment that folder is the project folder's own already.
-        const container = gitInside() ? join(place, safeName(branch)) : join(place, folderKey(folder), safeName(branch));
-        await makeRepoFolder(dirname(container), 0o700);
+        const { basename, join, relative } = gitPaths();
+        const container = join(await this.worktrees.roomFor(folder), safeName(branch));
         // Not recursive, so a folder already there (another set, or a worktree of the same repository) refuses before anything is made.
-        if (!(await makeNewRepoFolder(container, 0o700))) {
+        if (!(await makeNewRepoFolder(container, worktreeFolderMode()))) {
             throw new GitError('worktree-taken', `${container} already exists; name another branch.`);
         }
 
@@ -242,6 +238,10 @@ export class WorktreeSets {
                         if (e instanceof GitError && e.code === 'worktree-not-found') {
                             return { ...member, missing: true };
                         }
+                        // It stands elsewhere, so without its work it says that nobody could look.
+                        if (e instanceof GitError && e.code === 'worktree-elsewhere') {
+                            return member;
+                        }
 
                         console.warn(`Reading the worktree ${member.path} of a set failed:`, errorText(e));
 
@@ -275,6 +275,14 @@ export class WorktreeSets {
         if (record === undefined) {
             throw new GitError('worktree-not-found', `${path} is not a worktree set of ${folder}`);
         }
+
+        const container = gitPaths().dirname(setTop(record, path));
+
+        // Before anyone is stopped: `force` covers the work that is counted, never a member nobody sees from here.
+        for (const member of record.members) {
+            await this.worktrees.refuseElsewhere(member.main, member.path);
+        }
+        refuseHoldingMachine(container);
 
         // A repository a person added goes beside the set's folder, and an agent may stand in it.
         const found = [path, ...record.members.map((member) => member.path)].flatMap((place) => this.agents.in(place, record.nodeId));
@@ -328,7 +336,6 @@ export class WorktreeSets {
 
         const top = setTop(record, path);
         const { dirname, join } = gitPaths();
-        const container = dirname(top);
         await removeRepoTree(top);
         await removeEmptyRepoFolder(join(container, '.outside'));
         await removeEmptyRepoFolder(container);

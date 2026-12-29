@@ -50848,6 +50848,18 @@
       },
       "accountsCopied": {
         "type": "boolean"
+      },
+      "worktreesInside": {
+        "maxItems": 200,
+        "type": "array",
+        "items": {
+          "type": "string",
+          "maxLength": 4096
+        }
+      },
+      "discardRefused": {
+        "type": "string",
+        "maxLength": 4000
       }
     },
     "required": [
@@ -50979,6 +50991,18 @@
       },
       "accountsCopied": {
         "type": "boolean"
+      },
+      "worktreesInside": {
+        "maxItems": 200,
+        "type": "array",
+        "items": {
+          "type": "string",
+          "maxLength": 4096
+        }
+      },
+      "discardRefused": {
+        "type": "string",
+        "maxLength": 4000
       }
     },
     "required": [
@@ -51113,6 +51137,18 @@
       },
       "accountsCopied": {
         "type": "boolean"
+      },
+      "worktreesInside": {
+        "maxItems": 200,
+        "type": "array",
+        "items": {
+          "type": "string",
+          "maxLength": 4096
+        }
+      },
+      "discardRefused": {
+        "type": "string",
+        "maxLength": 4000
       }
     },
     "required": [
@@ -51320,6 +51356,18 @@
       },
       "accountsCopied": {
         "type": "boolean"
+      },
+      "worktreesInside": {
+        "maxItems": 200,
+        "type": "array",
+        "items": {
+          "type": "string",
+          "maxLength": 4096
+        }
+      },
+      "discardRefused": {
+        "type": "string",
+        "maxLength": 4000
       }
     },
     "required": [
@@ -51337,6 +51385,9 @@
         "type": "string",
         "minLength": 1,
         "maxLength": 256
+      },
+      "worktrees": {
+        "type": "boolean"
       }
     },
     "required": [
@@ -51442,6 +51493,18 @@
       },
       "accountsCopied": {
         "type": "boolean"
+      },
+      "worktreesInside": {
+        "maxItems": 200,
+        "type": "array",
+        "items": {
+          "type": "string",
+          "maxLength": 4096
+        }
+      },
+      "discardRefused": {
+        "type": "string",
+        "maxLength": 4000
       }
     },
     "required": [
@@ -59346,6 +59409,9 @@
           "gh-unauthenticated",
           "gh-failed"
         ]
+      },
+      "unreachableInside": {
+        "type": "boolean"
       }
     },
     "required": [
@@ -113444,6 +113510,18 @@
       },
       "accountsCopied": {
         "type": "boolean"
+      },
+      "worktreesInside": {
+        "maxItems": 200,
+        "type": "array",
+        "items": {
+          "type": "string",
+          "maxLength": 4096
+        }
+      },
+      "discardRefused": {
+        "type": "string",
+        "maxLength": 4000
       }
     },
     "required": [

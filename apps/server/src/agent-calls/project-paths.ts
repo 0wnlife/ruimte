@@ -142,11 +142,12 @@ const FILE_RULE: InsideRule = { flag: 'the path', badCode: 'bad-path', outsideCo
 const DEVICE_PATH_RULE: InsideRule = { flag: 'path', badCode: 'device-path-refused', outsideCode: 'device-path-refused' };
 
 export async function checkCwd(folder: string, cwd: string, worktreePaths: (folder: string) => Promise<string[]>): Promise<string> {
-    const { resolved, stat } = await checkInsideProject(folder, CWD_RULE, cwd, worktreePaths);
+    const { resolved, real, stat, inside } = await checkInsideProject(folder, CWD_RULE, cwd, worktreePaths);
     if (stat.kind !== 'directory') {
         throw new ToolRefusal('bad-cwd', `${resolved} is not a folder; cwd is resolved against the project folder unless it is absolute`);
     }
-    return resolved;
+    // Whether a folder holds work of another machine is asked by its path alone, and the machine cannot follow a link inside.
+    return inside === null ? resolved : real;
 }
 
 /*

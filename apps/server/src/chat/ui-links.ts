@@ -18,7 +18,7 @@ import type { UiSourceHosts } from './ui-sources.ts';
 
 async function repositoryOf(directory: string): Promise<string | null> {
     try {
-        return await realpath(await toplevel(directory));
+        return await realAt(await toplevel(directory));
     } catch (e) {
         return nullUnlessInside(e);
     }

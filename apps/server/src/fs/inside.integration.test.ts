@@ -148,7 +148,7 @@ describe.skipIf(process.platform === 'win32')('a worktree that exists only insid
 
         const { entries: trashed } = await guest.list(insideTrashOf(guest, trees), { depth: 2 });
 
-        expect(trashed.filter((entry) => entry.kind === 'file').map((entry) => entry.name)).toEqual(['moved.md']);
+        expect(trashed.filter((entry) => entry.kind === 'file').map((entry) => entry.name)).toEqual(['.gitignore', 'moved.md']);
     });
 
     test('a check that passed changes nothing until it runs, and looks again then', async () => {

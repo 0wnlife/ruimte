@@ -41,9 +41,30 @@ export async function removeRepoFile(path: string): Promise<void> {
     await orAbsent(currentGit().fs.delete(path));
 }
 
+/*
+ * Refuses the removal of a folder in which an environment shows one of this machine: it would go through there, whatever
+ * the folder of the machine holds.
+ */
+export function refuseHoldingMachine(path: string): void {
+    const [shown] = currentGit().fs.machineFoldersIn(path);
+
+    if (shown !== undefined) {
+        throw new ProjectFsError('failed', `${path} holds a folder of this machine at ${shown.at}, so it is not removed from inside an environment`);
+    }
+}
+
 /* A folder with everything in it, or a file; one that is not there is no failure. */
 export async function removeRepoTree(path: string): Promise<void> {
+    refuseHoldingMachine(path);
     await orAbsent(currentGit().fs.deleteTree(path));
+}
+
+/*
+ * The mode of a folder that holds worktrees. Another user may run in an environment that shows a folder of the machine, and
+ * a folder only that one may read is closed to the machine.
+ */
+export function worktreeFolderMode(): number | undefined {
+    return currentGit().fs.place.kind === 'mounted' ? undefined : 0o700;
 }
 
 export async function makeRepoFolder(path: string, mode?: number): Promise<void> {

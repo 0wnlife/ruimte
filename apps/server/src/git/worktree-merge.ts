@@ -3,7 +3,6 @@ import { errorText } from '../error-text.ts';
 import { countUsage } from '../stats/usage-stats.ts';
 import { Job, type ProgressSink } from './actions.ts';
 import { abortOperation, conflictedFiles, dropSquashMessage, existingGitPaths, hasStaged, operationOf, squashWaits } from './conflict.ts';
-import { gitInside } from './executor.ts';
 import { mergeHookEvents, readMergeHooks, type MergeHooks } from './merge-hooks.ts';
 import { GitError, git, gitOrThrow, readGit, runGit, streamGit, verifyRev } from './run.ts';
 import { resolveBase } from './status.ts';
@@ -139,11 +138,6 @@ export class WorktreeMerge {
     /* Says who hears of every merge. */
     provideNotes(notes: MergeNotes): void {
         this.notes = notes;
-    }
-
-    /* Which chat a commit came from is kept by the path of a checkout on the machine, where the same path may be another repository. */
-    private noted(): MergeNotes | null {
-        return gitInside() ? null : this.notes;
     }
 
     /* Ends the git that runs now, and no step after it starts. */
@@ -425,7 +419,7 @@ export class WorktreeMerge {
                     conflicts
                 };
                 if (merge !== null) {
-                    this.noted()?.waits(merge);
+                    this.notes?.waits(merge);
                 }
                 sink('failed', result.summary);
                 this.worktrees.announce(main);
@@ -450,7 +444,7 @@ export class WorktreeMerge {
         }
 
         if (merge !== null && ahead > 0) {
-            await this.noted()?.done(merge);
+            await this.notes?.done(merge);
         }
 
         let removal: Pick<WorktreeMergeResult, 'removed' | 'branchDeleted' | 'kept'> = {};

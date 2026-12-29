@@ -50,6 +50,7 @@ export function noInsideFiles(): InsideFiles {
 /* The git handlers over what a test names; a service it names nothing for fails the test that reaches it. */
 export function gitDepsWith(overrides: Partial<GitDeps> = {}): GitDeps {
     return {
+        places: { ownPathOf: async (path) => path },
         placeOf: async () => ({ kind: 'ready', fs: hostFs }),
         worktrees: {} as never,
         sets: {} as never,

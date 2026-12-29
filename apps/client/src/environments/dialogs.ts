@@ -1,19 +1,20 @@
 import { lazyDialog } from '@adecore/ui';
 import type { EnvironmentManageAction } from '@ruimte/contracts';
 import type { EnvironmentOwner } from '@/environments/actions';
+import type { EnvironmentLosses } from '@/environments/state';
 import { createDialogState, createFlagState } from '@/registry/dialog-state';
 import type { DialogContribution } from '@/registry/dialogs';
 
 /* "Choose Environment…" for the project on screen. */
 export const environmentDialog = createFlagState();
 
-/* The question before an environment is rebuilt or removed: which one it was asked about, the name a person reads and whether it has the accounts as a copy. */
+/* The question before an environment is rebuilt or removed: which one it was asked about, the name a person reads and what goes with it. */
 export const manageEnvironmentDialog = createDialogState<{
     owner: EnvironmentOwner;
     environment: string;
     title: string;
     action: EnvironmentManageAction;
-    accountsCopied: boolean;
+    losses: EnvironmentLosses;
 }>();
 
 const EnvironmentDialog = lazyDialog(

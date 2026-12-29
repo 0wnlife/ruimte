@@ -24,6 +24,7 @@ import type { EndpointIdentity } from '../endpoint-id.ts';
 import type { Environments } from '../environments/environments.ts';
 import { withoutChatId } from '../environments/start-owner.ts';
 import type { Checkpoints } from '../git/checkpoints.ts';
+import { folderService } from '../git/folder-place.ts';
 import { machineService, fileChange, readLog, worktreePlaceOf } from '../git/machine.ts';
 import { NodeLifecycle } from '../node-lifecycle.ts';
 import { OutboxStore } from '../outbox/outbox.ts';
@@ -322,7 +323,7 @@ export async function wireAgents({
         observers: seams.observers
     });
     const attachments = new AttachmentStore(config.home);
-    const checkpoints = machineService(seams.git.checkpoints(config.home, machineHome));
+    const checkpoints = folderService(seams.git.checkpoints(config.home, machineHome), { byFolder: ['take', 'diff', 'settle', 'head', 'exists', 'restore'] });
     const plans = new PlanStore(config.home, { now: () => clock.now() });
     const bookmarks = new BookmarkStore(config.home);
     const visuals = new VisualStore(config.home, attachments);

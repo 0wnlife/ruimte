@@ -2,7 +2,10 @@ import { createHash } from 'node:crypto';
 import { posix } from 'node:path';
 import { z } from 'zod';
 import type { PlaceKey } from '../disk/place-key.ts';
+import type { Standings } from '../disk/standing-inside.ts';
 import { JsonFileStore } from '../json-file-store.ts';
+import type { InsideRunner } from './inside-runner.ts';
+import type { InsideExec } from './placement.ts';
 
 /*
  * Prints, for each `<folder> <default root>` pair, whether the folder is there (`missing` when not), whether its
@@ -15,6 +18,23 @@ export const WORKTREE_PROBE_SCRIPT =
     'if [ -d "$r" ] && [ -n "$(ls -A -- "$r" 2>/dev/null)" ]; then echo holds; continue; fi; ' +
     'p="$r"; while [ ! -e "$p" ]; do p=$(dirname -- "$p"); done; ' +
     'if [ -d "$p" ] && [ -w "$p" ]; then echo writable; else echo refused; fi; done';
+
+/*
+ * Reads a path a line and prints a `StandingInside` for each. A `.git` that leads nowhere still stands. Without one it is
+ * `gone` only when the nearest folder that is there on the way up may be entered, since a closed one hides what is in it.
+ */
+const STANDING_SCRIPT =
+    'while IFS= read -r p; do if [ -e "$p/.git" ] || [ -L "$p/.git" ]; then echo stands; continue; fi; ' +
+    'while [ ! -e "$p" ] && [ ! -L "$p" ]; do p=$(dirname -- "$p"); done; ' +
+    'if [ -d "$p" ] && [ ! -x "$p" ]; then echo unknown; elif [ -e "$p" ]; then echo gone; else echo unknown; fi; done; exit 0';
+
+/* What stands at each of these paths inside, which git printed a line each. */
+export async function standingWorktrees(runner: Pick<InsideRunner, 'run'>, exec: InsideExec, paths: readonly string[]): Promise<Standings> {
+    const printed = await runner.run(exec, ['sh', '-c', STANDING_SCRIPT, 'ruimte-standing'], paths.map((path) => `${path}\n`).join(''));
+    const answers = printed.split('\n').map((line) => line.trim());
+
+    return new Map(paths.map((path, index) => [path, answers[index] === 'stands' || answers[index] === 'gone' ? answers[index] : 'unknown']));
+}
 
 /* Where the worktrees of a folder inside go when nothing speaks against it: beside the folder, never in it. */
 export function besideFolder(folder: string): string {

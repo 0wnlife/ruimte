@@ -3,6 +3,7 @@ import { chatIsWorking } from '@ruimte/contracts';
 import { StartClaims } from '../agent-calls/start-claims.ts';
 import { bestEffort } from '../best-effort.ts';
 import type { MachineHome } from '../disk/machine-home.ts';
+import type { Environments } from '../environments/environments.ts';
 import { errorText } from '../error-text.ts';
 import { HeldDesignPages } from '../fs/held-design-pages.ts';
 import { isTrackedPath } from '../git/machine.ts';
@@ -46,11 +47,12 @@ interface ProjectsInput {
     machineHome: MachineHome;
     stores: AgentStores;
     agents: AgentsBundle;
+    environments: Pick<Environments, 'work' | 'forget'>;
     seams: Pick<DaemonSeams, 'projectStore' | 'clock'>;
     later: Later<Pick<DaemonBundles, 'launches' | 'work' | 'databases' | 'language' | 'templates'>>;
 }
 
-export async function wireProjects({ home, machineId, machineHome, stores, agents, seams, later }: ProjectsInput): Promise<ProjectsBundle> {
+export async function wireProjects({ home, machineId, machineHome, stores, agents, environments, seams, later }: ProjectsInput): Promise<ProjectsBundle> {
     const { sessions, chats } = agents;
     const endChat = async (nodeId: string, closing: boolean): Promise<void> => {
         if (!closing) {
@@ -125,6 +127,8 @@ export async function wireProjects({ home, machineId, machineHome, stores, agent
             machineId,
             started: async (nodeId) => sessions.get(nodeId) !== undefined || stores.lineage.madeBy(nodeId) !== null || (await chats.readChat(nodeId)) !== null
         },
+        environments: { forget: (projectId) => environments.forget(projectId) },
+        worksOnMachine: (projectId) => environments.work.onMachine(projectId),
         viewFiles: () => [drawings, diagrams],
         closing: (name, nodeIds) =>
             failTasksOfClosedProject(

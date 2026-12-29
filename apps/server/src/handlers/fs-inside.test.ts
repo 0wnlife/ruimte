@@ -115,7 +115,7 @@ function setUp(ripgrep = true, language: FsDeps['language'] = NO_LANGUAGE_SERVER
             ownerOf: (path) => PROJECTS.find((projectId) => readInsideOnly(path)?.owner === insideOwnerOf(projectKey(projectId))) ?? null,
             of: async (projectId) => (refusal === null ? { kind: 'ready', fs: mounted(projectId) } : { kind: 'not-ready', reason: refusal }),
             now: (projectId) => (refusal === null ? { kind: 'ready', fs: mounted(projectId) } : { kind: 'not-ready', reason: refusal }),
-            worktreeRootsOf: (projectId) => [{ repository: machineFolder, root: insideOnlyFrom(projectKey(projectId), ['workspaces', 'app.worktrees']) }]
+            worktreeFoldersOf: (projectId) => [insideOnlyFrom(projectKey(projectId), ['workspaces', 'app.worktrees'])]
         },
         folderOf: () => machineFolder,
         projectOfFolder: (folder) => (folder === machineFolder ? 'app' : null),
@@ -508,7 +508,7 @@ describe('a folder that exists only inside an environment', () => {
         expect(await ask('fs.delete', { path: at('src/main.ts') })).toMatchObject({ ok: true });
         expect(guest.exists(`${INSIDE}/src/main.ts`)).toBe(false);
         const trashed = (await guest.list(trash, { depth: 2 })).entries.filter((entry) => entry.kind === 'file');
-        expect(trashed.map((entry) => entry.name).sort()).toEqual(['README.md', 'main.ts']);
+        expect(trashed.map((entry) => entry.name).sort()).toEqual(['.gitignore', 'README.md', 'main.ts']);
     });
 
     test('keeps a list, a read, a save and a new file to the folder the request names', async () => {

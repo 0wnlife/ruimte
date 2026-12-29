@@ -34,7 +34,7 @@ export function fakeInsideProject(projectId: string, folder: string, files: Reco
             ownerOf: (path) => (readInsideOnly(path)?.owner === insideOwnerOf(key) ? projectId : null),
             of: async () => lookup(),
             now: lookup,
-            worktreeRootsOf: () => [{ repository: folder, root: at('/workspaces/app.worktrees') }]
+            worktreeFoldersOf: () => [at('/workspaces/app.worktrees')]
         },
         folderOf: (asked) => (asked === projectId ? folder : null),
         projectOfFolder: (asked) => (asked === folder ? projectId : null),

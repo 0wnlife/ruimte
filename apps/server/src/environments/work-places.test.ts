@@ -1,18 +1,21 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
-import { mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, realpath, rm, symlink, writeFile } from 'node:fs/promises';
 import { Socket } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { MAX_ENVIRONMENT_PATH, MAX_WORKTREES_INSIDE } from '@ruimte/contracts';
 import { hostFs } from '../disk/host-fs.ts';
 import { insideOnlyFrom } from '../disk/inside-path.ts';
 import { provideInsideFolders, startRefusal } from '../disk/machine-start.ts';
 import { projectKey, type PlaceKey } from '../disk/place-key.ts';
 import type { FsLookup } from '../disk/project-fs.ts';
+import type { StandingInside } from '../disk/standing-inside.ts';
 import { settle } from '../testing/settle.ts';
+import type { Mount } from './boot.ts';
 import { Environments } from './environments.ts';
 import type { StartGuestFsOptions } from './guest-client.ts';
 import type { EnvironmentAgents, EnvironmentState } from './provider.ts';
-import { FakeGuest, fakeSpawn, insideAnswers, provider } from './test-helpers.ts';
+import { FakeGuest, fakeSpawn, insideAnswers, noWork, provider } from './test-helpers.ts';
 
 const ENVIRONMENT = 'docker/container';
 
@@ -25,6 +28,10 @@ let guests: { options: StartGuestFsOptions; fs: FakeGuest }[];
 let failing: string | null;
 let environments: Environments;
 let bindings: string;
+// What the provider says of the machine's worktree folder, `trees`.
+let treesAs: Mount['as'];
+// What the container says of the paths it is asked about.
+let inside: { standing: StandingInside };
 let minding: () => void;
 
 /* `mounted` is the folder of the machine the environment shows for a project's own. */
@@ -34,11 +41,11 @@ function makeEnvironments(mounted = (folder: string): string => folder): Environ
     const started = guests;
     const made = new Environments({
         path: bindings,
-        spawn: fakeSpawn(insideAnswers()).spawn,
+        spawn: fakeSpawn((argv) => insideAnswers('', inside)(argv)).spawn,
         connect: () => new Socket(),
         folderOf: (projectId) => folders[projectId] ?? null,
-        hasProjectsInside: () => false,
         projectsHolding: () => [],
+        insideWork: noWork(),
         startFs: async (options) => {
             if (failing !== null) {
                 throw new Error(failing);
@@ -59,7 +66,7 @@ function makeEnvironments(mounted = (folder: string): string => folder): Environ
                 mounts: (target) =>
                     Promise.resolve([
                         { host: mounted(target.folder), inside: '/workspace' },
-                        { host: join(root, 'trees'), inside: '/trees' },
+                        { host: join(root, 'trees'), inside: '/trees', as: treesAs },
                         ...target.shares.map(({ host, inside }) => ({ host, inside }))
                     ])
             })
@@ -84,6 +91,8 @@ beforeEach(async () => {
     state = { value: 'running' };
     guests = [];
     failing = null;
+    treesAs = undefined;
+    inside = { standing: 'stands' };
     await Promise.all([app, other, join(root, 'trees')].map((folder) => mkdir(folder, { recursive: true })));
     environments = makeEnvironments();
     minding = provideInsideFolders({ folders: () => environments.insideFolders(), worktreeFolders: () => [] });
@@ -183,6 +192,7 @@ describe('the work of a project', () => {
         await environments.bind('app', ENVIRONMENT);
         await environments.work.of('app');
         expect(guests.at(-1)!.options.roots).toEqual(['/workspace', '/trees', '/workspace.worktrees']);
+        expect(guests.at(-1)!.options.closed).toEqual([expect.stringMatching(/^\/ruimte\/accounts\/claude-/)]);
     });
 });
 
@@ -218,7 +228,9 @@ describe('a folder that exists only inside', () => {
                 [projectKey('other') as string, await read('other')]
             ])
         );
-        expect(environments.work.worktreeRootsOf('app')).toEqual([{ repository: app, root: insideOnlyFrom(projectKey('app'), ['workspace.worktrees']) }]);
+        expect(environments.work.worktreeRootsOf(projectKey('app'))).toEqual([
+            { repository: app, root: insideOnlyFrom(projectKey('app'), ['workspace.worktrees']) }
+        ]);
 
         const lookup = await environments.work.at(onlyInside('app'));
 
@@ -247,6 +259,26 @@ describe('a folder that exists only inside', () => {
         expect(environments.placeNow({ owner: { kind: 'none' }, cwd: onlyInside('app') }).kind).toBe('blocked');
     });
 
+    test('is reached wherever a person made a worktree there, but not when that would open the sign-in or everything', async () => {
+        const account = join(root, 'account');
+
+        await mkdir(account);
+        environments.useAgents({ clis: () => [], installLine: () => null, accountFolders: () => [{ kind: 'claude', folder: account }] });
+        await environments.bind('app', ENVIRONMENT);
+        await environments.work.of('app');
+
+        const key = projectKey('app');
+        const at = (...names: string[]): string => insideOnlyFrom(key, names);
+        const elsewhere = at('trees-of-mine', 'a', 'fix');
+
+        await environments.work.listedWorktrees(key, app, [elsewhere, at('workspace.worktrees', 'side'), at(), join(app, 'nested')]);
+        await environments.work.listedWorktrees(key, app, [elsewhere]);
+
+        expect(guests.at(-1)!.fs.allowed).toEqual([['/trees-of-mine/a/fix']]);
+        expect(environments.work.worktreeFoldersOf('app')).toEqual([at('workspace.worktrees'), elsewhere]);
+        expect(environments.work.worktreeFoldersOf('other')).toEqual([]);
+    });
+
     test('lies in the root of the repository a project is a part of, too', async () => {
         await mkdir(join(app, '.git'));
         await mkdir(join(app, 'packages'));
@@ -259,6 +291,116 @@ describe('a folder that exists only inside', () => {
         await environments.work.of('app');
 
         expect(guests.at(-1)!.options.roots).toEqual(['/workspace', '/trees', '/workspace/packages.worktrees', '/workspace.worktrees']);
+    });
+});
+
+describe('worktrees that exist only inside', () => {
+    const at = (projectId: string, name: string): string => insideOnlyFrom(projectKey(projectId), ['workspace.worktrees', name]);
+    const FIX = '/workspace.worktrees/fix';
+
+    async function bound(...projectIds: string[]): Promise<void> {
+        for (const projectId of projectIds) {
+            await environments.bind(projectId, ENVIRONMENT);
+            await environments.work.of(projectId);
+        }
+    }
+
+    test('are found from anywhere but the environment they are in, also after the project left it and a restart', async () => {
+        await bound('app');
+        await environments.work.listedWorktrees(projectKey('app'), app, [at('app', 'fix')]);
+
+        const found = { path: at('app', 'fix'), title: 'Docker', isRemembered: true };
+
+        expect(await environments.work.worktreeElsewhere(app, FIX, projectKey('app'))).toBeNull();
+        expect(await environments.work.worktreeElsewhere(app, FIX, null)).toEqual(found);
+        expect(await environments.work.worktreeElsewhere(app, FIX, projectKey('other'))).toEqual(found);
+        expect(await environments.work.worktreeElsewhere(app, '/workspace.worktrees/none', null)).toBeNull();
+        expect(await environments.work.worktreeElsewhere(other, FIX, null)).toBeNull();
+
+        await environments.bind('app', null);
+        environments.dispose();
+        environments = makeEnvironments();
+        expect(await environments.work.worktreeElsewhere(app, FIX, projectKey('app'))).toEqual(found);
+    });
+
+    test('are found by the real path of the repository', async () => {
+        const link = join(root, 'link');
+
+        await symlink(app, link);
+        await bound('app');
+        await environments.work.listedWorktrees(projectKey('app'), link, [at('app', 'fix')]);
+        expect(await environments.work.worktreeElsewhere(app, FIX, null)).toMatchObject({ path: at('app', 'fix') });
+    });
+
+    test('are kept and opened up to a limit, past which any path of the repository may be one', async () => {
+        await bound('app');
+        const many = Array.from({ length: MAX_WORKTREES_INSIDE + 5 }, (_, index) => insideOnlyFrom(projectKey('app'), ['made', `fix-${index}`]));
+
+        await environments.work.listedWorktrees(projectKey('app'), app, many);
+        expect(guests.at(-1)!.fs.allowed.flat()).toHaveLength(MAX_WORKTREES_INSIDE);
+        expect((await environments.status('app')).worktreesInside).toHaveLength(MAX_WORKTREES_INSIDE);
+
+        const past = (): Promise<unknown> => environments.work.worktreeElsewhere(app, `/made/fix-${MAX_WORKTREES_INSIDE + 1}`, null);
+
+        expect(await past()).toEqual({ path: many[MAX_WORKTREES_INSIDE + 1], title: 'Docker', isRemembered: false });
+        await environments.bind('app', null);
+        environments.dispose();
+        environments = makeEnvironments();
+        expect(await past()).toEqual({ path: many[MAX_WORKTREES_INSIDE + 1], title: 'Docker', isRemembered: false });
+
+        // One listing of all of them ends the doubt.
+        await bound('app');
+        inside.standing = 'gone';
+        await environments.work.listedWorktrees(projectKey('app'), app, many.slice(0, 2));
+        expect(await past()).toBeNull();
+    });
+
+    test('are told by the environment that remembers the path before one that only had too many', async () => {
+        const many = Array.from({ length: MAX_WORKTREES_INSIDE + 1 }, (_, index) => insideOnlyFrom(projectKey('app'), ['made', `fix-${index}`]));
+
+        await bound('app', 'other');
+        await environments.work.listedWorktrees(projectKey('app'), app, many);
+        await environments.work.listedWorktrees(projectKey('other'), app, [at('other', 'fix')]);
+        expect(await environments.work.worktreeElsewhere(app, FIX, null)).toEqual({ path: at('other', 'fix'), title: 'Docker', isRemembered: true });
+    });
+
+    test('leave out a path longer than a status carries, and still say there are more', async () => {
+        await bound('app');
+        await environments.work.listedWorktrees(projectKey('app'), app, [at('app', 'x'.repeat(MAX_ENVIRONMENT_PATH)), at('app', 'fix')]);
+        expect((await environments.status('app')).worktreesInside).toEqual([at('app', 'fix')]);
+        expect(await environments.work.worktreeElsewhere(app, '/anything', null)).not.toBeNull();
+    });
+
+    test('are of one environment for two projects only when it shows both folders at the same place', async () => {
+        const shares = (): boolean => environments.work.sharesEnvironment(at('app', 'fix'), at('other', 'fix'));
+
+        // Each project has a container of its own here, with its folder at the same path.
+        await bound('app', 'other');
+        await environments.work.listedWorktrees(projectKey('app'), app, [at('app', 'fix')]);
+        expect(environments.work.sharesEnvironment(at('app', 'fix'), at('app', 'fix'))).toBe(true);
+        expect(shares()).toBe(false);
+        expect(await environments.work.worktreeElsewhere(app, FIX, projectKey('other'))).not.toBeNull();
+
+        // One container that shows the folder around both.
+        environments.dispose();
+        minding();
+        environments = makeEnvironments(() => root);
+        minding = provideInsideFolders({ folders: () => environments.insideFolders(), worktreeFolders: () => [] });
+        await Promise.all(['app', 'other'].map((projectId) => environments.refresh(projectId)));
+        await Promise.all(['app', 'other'].map((projectId) => environments.work.of(projectId)));
+        expect(shares()).toBe(true);
+        expect(await environments.work.worktreeElsewhere(app, FIX, projectKey('other'))).toBeNull();
+
+        await environments.bind('other', null);
+        expect(shares()).toBe(false);
+    });
+
+    test.each([undefined, 'copy', 'read-only'] as const)('go in the folder of the machine only when it is no copy and can be written (%p)', async (as) => {
+        treesAs = as;
+        await bound('app');
+        expect(environments.work.writesTo(projectKey('app'), join(root, 'trees', 'one'))).toBe(as === undefined);
+        expect(environments.work.writesTo(projectKey('app'), other)).toBe(false);
+        expect(environments.work.writesTo(projectKey('other'), join(root, 'trees'))).toBe(false);
     });
 });
 

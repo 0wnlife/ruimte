@@ -12,6 +12,40 @@ const ANSWER_MARGIN_MS = 10_000;
 /* How long the machine itself waits on something a request is waiting on: under the client's wait, so a person reads the machine's reason. */
 export const ANSWER_TIMEOUT_MS = REQUEST_TIMEOUT_MS - ANSWER_MARGIN_MS;
 
+/* Requests whose answer waits on a network, a model, a database or a large transfer, and that a caller ends itself: neither end puts a limit on them. */
+export const UNBOUNDED_REQUESTS: ReadonlySet<string> = new Set([
+    'archive.extract',
+    'artifact.importFrom',
+    'chat.continueOn',
+    'extension.agentRun',
+    'extension.action',
+    'extension.agentStart',
+    'extension.clientFiles',
+    'extension.agentStream',
+    'extension.databaseQuery',
+    'extension.call',
+    'chat.summarize',
+    'database.request',
+    'device.boot',
+    'git.action',
+    'git.bundle',
+    'git.clone',
+    'git.fetchBundle',
+    'git.operation',
+    'git.resolveAi',
+    'git.suggestMessage',
+    'git.worktree-add',
+    'git.worktree-merge',
+    'language.install',
+    'language.rollback',
+    'language.workspaceProblems',
+    'editor.generate',
+    'provider.installAgent',
+    'provider.installServer',
+    'provider.update',
+    'usage.refreshLimits'
+]);
+
 /* How long a page is given to come to rest before the client answers with wherever it got to. */
 export const BROWSER_LOAD_TIMEOUT_MS = 10_000;
 

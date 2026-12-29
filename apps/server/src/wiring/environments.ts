@@ -9,10 +9,12 @@ import type { EnvironmentAgents, EnvironmentProviders } from '../environments/pr
 import { InsideCopies } from '../fs/inside-copies.ts';
 import { provideInsidePlaces } from '../fs/inside-lookup.ts';
 import { insidePlaces, type InsidePlaces } from '../fs/inside-place.ts';
+import { provideFolderPlaces } from '../git/folder-place.ts';
 import type { ChatPlaces } from '../providers/chat-places.ts';
 import { installLineInside } from '../providers/install-line.ts';
 import { withRuimteMcp } from '../ruimte-mcp.ts';
 import type { DaemonBundles } from './bundles.ts';
+import { insideWork } from './inside-work.ts';
 import type { Later } from './later.ts';
 import { CLI_EXECUTABLES, type ProvidersBundle } from './providers.ts';
 import type { DaemonSeams } from './seams.ts';
@@ -35,7 +37,7 @@ export function wireEnvironments(
     home: string,
     providers: EnvironmentProviders,
     seams: Pick<DaemonSeams, 'chatSpawn' | 'env'>,
-    later: Later<Pick<DaemonBundles, 'projects' | 'git'>>
+    later: Later<Pick<DaemonBundles, 'projects' | 'git' | 'agents' | 'environments'>>
 ): EnvironmentsBundle {
     const environments = new Environments({
         path: join(home, 'environments.json'),
@@ -43,8 +45,7 @@ export function wireEnvironments(
         // Asked at every lookup, so a moved project is found where it is now, never by the folder it had when it was bound.
         folderOf: (projectId) => later.projects().store.index.folderOf(projectId),
         projectsHolding: (nodeId) => later.projects().store.index.projectsPlacing(nodeId),
-        // Every project of this machine is a folder on it.
-        hasProjectsInside: () => false,
+        insideWork: insideWork(later),
         spawn: seams.chatSpawn,
         connect: (port) => connect(port, '127.0.0.1'),
         machineEnv: seams.env,
@@ -53,6 +54,7 @@ export function wireEnvironments(
 
     environments.attach(providers);
     // From the first git on: a project bound before a restart has its repository read long before a client asks.
+    environments.onDispose(provideFolderPlaces((folder) => environments.work.at(folder)));
     environments.onDispose(
         provideInsideFolders({
             folders: () => (environments.hasBound() ? whileWiring(() => environments.insideFolders(), null) : []),

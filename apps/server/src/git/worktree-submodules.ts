@@ -1,4 +1,4 @@
-import { gitNative, gitPaths } from './executor.ts';
+import { gitNative, gitPath, gitPaths } from './executor.ts';
 import { makeRepoFolder, removeRepoTree, repoFileExists, repoKind } from './repo-files.ts';
 import { git, GitError, gitOrThrow, READ_ONLY_GIT, runGit } from './run.ts';
 
@@ -63,7 +63,7 @@ export async function initSubmodules(from: string, worktree: string, branch: str
             continue;
         }
 
-        const cloned = await runGit(['-c', `submodule.${name}.url=${source}`, 'submodule', 'update', '--init', '--', path], worktree, {
+        const cloned = await runGit(['-c', `submodule.${name}.url=${gitPath(source)}`, 'submodule', 'update', '--init', '--', path], worktree, {
             env: LOCAL_ONLY_ENV
         });
 
@@ -131,7 +131,7 @@ export async function initializedSubmodules(checkout: string): Promise<string[]>
  * The same with every submodule that holds a checkout, also one `.gitmodules` no longer names: its commits go with the
  * worktree too. A checkout git cannot list throws, since an empty answer would say there is nothing to lose.
  */
-async function populatedSubmodules(checkout: string): Promise<string[]> {
+export async function populatedSubmodules(checkout: string): Promise<string[]> {
     const found: string[] = [];
 
     for (const path of submodulePathsIn(await gitOrThrow(['ls-files', '--stage', '-z'], checkout))) {

@@ -1,14 +1,39 @@
 import { existsSync } from 'node:fs';
+import { MAX_WORKTREES_INSIDE } from '@ruimte/contracts';
 import { z } from 'zod';
+import type { Standings } from '../disk/standing-inside.ts';
 import { JsonFileStore } from '../json-file-store.ts';
 
 // Only the environment per project: the folder is the project index's at every lookup, so a moved project is never matched by an old path.
 const BindingsSchema = z.record(
     z.string(),
     // Null for a project on the machine, kept only for what is still known of the environments it was in.
-    z.object({ environment: z.string().nullable(), folders: z.array(z.string()).optional(), accountsCopiedIn: z.array(z.string()).optional() })
+    z.object({
+        environment: z.string().nullable(),
+        // The container it was last ready in there, for whoever asks while it is not ready.
+        container: z.string().optional(),
+        folders: z.array(z.string()).optional(),
+        accountsCopiedIn: z.array(z.string()).optional(),
+        // By the environment they are in and the repository they are of.
+        worktreesIn: z.record(z.string(), z.record(z.string(), z.array(z.string()))).optional(),
+        // The repositories, by environment, that have or had more there than are kept above.
+        moreWorktreesIn: z.record(z.string(), z.array(z.string())).optional()
+    })
 );
 type Bindings = z.infer<typeof BindingsSchema>;
+
+/* The worktrees of a repository that exist only in an environment, from when the container said they stand there until it says they are gone. */
+export interface RememberedWorktrees {
+    projectId: string;
+    environment: string;
+    repository: string;
+    paths: readonly string[];
+    /* These are not all: there were more than are kept. */
+    more: boolean;
+}
+
+// Repositories in one project folder. Git inside says which one it lists, so their number is not left to it.
+const MAX_REPOSITORIES = 200;
 
 /*
  * Which project runs in which environment, a person's choice kept under `$RUIMTE_HOME`; without a path it stays in memory.
@@ -35,6 +60,24 @@ export class EnvironmentBindings {
 
     of(projectId: string): string | null {
         return this.bindings[projectId]?.environment ?? null;
+    }
+
+    /* The container a project was last ready in, in the environment it has now; null when that could not be told. */
+    containerOf(projectId: string): string | null {
+        return this.bindings[projectId]?.container ?? null;
+    }
+
+    /* Whoever calls this calls `save` after it. */
+    ranIn(projectId: string, container: string | null): void {
+        const binding = this.bindings[projectId];
+
+        if (this.unreadable !== null || binding === undefined || container === this.containerOf(projectId)) {
+            return;
+        }
+        const { container: _before, ...rest } = binding;
+
+        this.bindings = { ...this.bindings, [projectId]: container === null ? rest : { ...rest, container } };
+        this.unwritten = true;
     }
 
     /*
@@ -83,6 +126,93 @@ export class EnvironmentBindings {
         this.unwritten = true;
     }
 
+    /* The worktrees that exist only in that environment, as far as is known. */
+    worktreesInside(projectId: string, environment: string): string[] {
+        return [...new Set(Object.values(this.bindings[projectId]?.worktreesIn?.[environment] ?? {}).flat())];
+    }
+
+    /* The same of every project and environment, by repository. */
+    everyWorktreeInside(): RememberedWorktrees[] {
+        return Object.entries(this.bindings).flatMap(([projectId, { worktreesIn = {}, moreWorktreesIn = {} }]) =>
+            Object.entries(worktreesIn).flatMap(([environment, repositories]) =>
+                Object.entries(repositories).map(([repository, paths]) => ({
+                    projectId,
+                    environment,
+                    repository,
+                    paths,
+                    more: moreWorktreesIn[environment]?.includes(repository) === true
+                }))
+            )
+        );
+    }
+
+    worktreesOf(projectId: string, environment: string, repository: string): readonly string[] {
+        return this.bindings[projectId]?.worktreesIn?.[environment]?.[repository] ?? [];
+    }
+
+    /*
+     * Takes in what git listed for one repository, by what the container says of it and of those remembered: one that stands is
+     * remembered until it is gone. What git lists is no word about that, since it forgets one whose folder still holds work.
+     * `more` says git listed more than these. Whoever calls this calls `save` after it.
+     */
+    listedWorktrees(
+        projectId: string,
+        environment: string,
+        repository: string,
+        { worktrees, standing, more }: { worktrees: readonly string[]; standing: Standings; more: boolean }
+    ): void {
+        const { [repository]: before = [], ...others } = this.bindings[projectId]?.worktreesIn?.[environment] ?? {};
+        const largest = this.bindings[projectId]?.moreWorktreesIn?.[environment] ?? [];
+        const left = before.filter((path) => standing.get(path) !== 'gone');
+        const all = [...new Set([...left, ...worktrees.filter((path) => standing.get(path) === 'stands')])];
+        const kept = all.slice(0, MAX_WORKTREES_INSIDE);
+        const isMore = more || kept.length < all.length || (largest.includes(repository) && left.some((path) => !worktrees.includes(path)));
+
+        if (before.length === kept.length && before.every((path) => kept.includes(path)) && largest.includes(repository) === isMore) {
+            return;
+        }
+
+        const listed =
+            kept.length === 0 && !isMore ? others : { ...Object.fromEntries(Object.entries(others).slice(1 - MAX_REPOSITORIES)), [repository]: kept };
+
+        this.keepWorktrees(
+            projectId,
+            environment,
+            listed,
+            [...largest.filter((other) => other !== repository), ...(isMore ? [repository] : [])].filter((other) => other in listed)
+        );
+    }
+
+    /* Forgets those a rebuild or a removal took, and answers them. Whoever calls this calls `save` after it. */
+    lostWorktrees({ projectId, environment }: { projectId: string; environment: string }): RememberedWorktrees[] {
+        const lost = this.everyWorktreeInside().filter((each) => each.projectId === projectId && each.environment === environment);
+
+        if (lost.length > 0) {
+            this.keepWorktrees(projectId, environment, {}, []);
+        }
+
+        return lost;
+    }
+
+    private keepWorktrees(projectId: string, environment: string, listed: Readonly<Record<string, string[]>>, largest: readonly string[]): void {
+        if (this.unreadable !== null) {
+            return;
+        }
+        const binding = this.bindings[projectId] ?? { environment: null };
+        const { [environment]: _before, ...others } = binding.worktreesIn ?? {};
+        const { [environment]: _largest, ...othersMore } = binding.moreWorktreesIn ?? {};
+
+        this.bindings = {
+            ...this.bindings,
+            [projectId]: {
+                ...binding,
+                worktreesIn: Object.keys(listed).length === 0 ? others : { ...others, [environment]: listed },
+                moreWorktreesIn: largest.length === 0 ? othersMore : { ...othersMore, [environment]: [...largest] }
+            }
+        };
+        this.unwritten = true;
+    }
+
     /* Writes what the file does not have yet, also what an earlier write failed on. */
     save(): void {
         if (this.unwritten) {
@@ -102,11 +232,26 @@ export class EnvironmentBindings {
         const { [projectId]: before, ...others } = this.bindings;
 
         if (environment !== null) {
-            this.write({ ...others, [projectId]: { ...before, environment } });
-        } else {
-            const { accountsCopiedIn = [] } = before ?? {};
+            const { container, ...rest } = before ?? {};
 
-            this.write(accountsCopiedIn.length === 0 ? others : { ...others, [projectId]: { environment, accountsCopiedIn } });
+            this.write({
+                ...others,
+                [projectId]: { ...rest, environment, ...(container !== undefined && environment === before?.environment ? { container } : {}) }
+            });
+        } else {
+            const { accountsCopiedIn = [], worktreesIn = {}, moreWorktreesIn = {} } = before ?? {};
+            const known = accountsCopiedIn.length > 0 || Object.keys(worktreesIn).length > 0;
+
+            this.write(known ? { ...others, [projectId]: { environment, accountsCopiedIn, worktreesIn, moreWorktreesIn } } : others);
+        }
+    }
+
+    /* Everything of a project a person deleted. One whose folder is only missing keeps it, or it would come back on the machine. */
+    forget(projectId: string): void {
+        if (this.unreadable === null && projectId in this.bindings) {
+            const { [projectId]: _gone, ...others } = this.bindings;
+
+            this.write(others);
         }
     }
 

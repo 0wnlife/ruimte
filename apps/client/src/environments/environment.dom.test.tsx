@@ -271,6 +271,51 @@ test.each([
     }
 );
 
+test('names the worktrees that exist only inside before a removal, as the machine reads them then', async () => {
+    const inside = (name: string) => `/.ruimte-inside/0123456789ab/workspaces/app.worktrees/${name}`;
+    status = { projectId: PROJECT, environment: 'docker/container', state: 'running', ready: true };
+    machine.answer('environment.list', () => ({
+        environments: [{ id: 'docker/container', title: 'Docker container', description: '', actions: ['remove' as const] }],
+        fitting: []
+    }));
+    await open();
+    await until(() => machine.requests('environment.list').length > 0);
+    await searchPalette();
+    await until(() => labels().some((label) => label.startsWith('Environment: Remove…')));
+
+    // Made with git inside since the status this client has.
+    status = { ...status, worktreesInside: ['a', 'b', 'c', 'd', 'e', 'f', 'g'].map(inside) };
+    await clickOn(option('Environment: Remove…'));
+    await until(() => buttonWithText('Remove') !== null);
+
+    expect(machine.requests('environment.status').at(-1)).toEqual({ projectId: PROJECT, worktrees: true });
+    expect(document.body.textContent).toContain('exist only inside and go too: /workspaces/app.worktrees/a, /workspaces/app.worktrees/b');
+    expect(document.body.textContent).toContain('/workspaces/app.worktrees/e and 2 more.');
+    expect(document.body.textContent).not.toContain('.ruimte-inside');
+});
+
+test('says why instead of asking when the machine refuses a removal', async () => {
+    status = { projectId: PROJECT, environment: 'docker/container', state: 'running', ready: true };
+    machine.answer('environment.list', () => ({
+        environments: [{ id: 'docker/container', title: 'Docker container', description: '', actions: ['remove' as const] }],
+        fitting: []
+    }));
+    await open();
+    await until(() => machine.requests('environment.list').length > 0);
+    await searchPalette();
+    await until(() => labels().some((label) => label.startsWith('Environment: Remove…')));
+
+    status = { ...status, discardRefused: 'Work inside would be lost.' };
+    await clickOn(option('Environment: Remove…'));
+    await until(() => useToasts.getState().toasts.length > 0);
+
+    expect(useToasts.getState().toasts.map(({ title, description }) => [title, description])).toEqual([
+        ['The environment could not be removed.', 'Work inside would be lost.']
+    ]);
+    expect(buttonWithText('Remove')).toBeNull();
+    expect(machine.requests('environment.manage')).toEqual([]);
+});
+
 test('a provider without a rebuild or removal offers neither', async () => {
     status = { projectId: PROJECT, environment: 'docker/container', state: 'running', ready: true };
     await open();

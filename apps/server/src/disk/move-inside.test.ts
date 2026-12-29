@@ -122,7 +122,7 @@ describe('a move between two mounts inside an environment', () => {
         await moveToInsideTrash(fs, ROOT, `${MOUNT}/set`);
 
         expect(fs.exists(`${MOUNT}/set`)).toBe(false);
-        const [holder] = await fs.names(insideTrashOf(fs, ROOT));
+        const holder = (await fs.names(insideTrashOf(fs, ROOT))).find((entry) => entry.kind === 'directory');
         expect(fs.text(`${insideTrashOf(fs, ROOT)}/${holder!.name}/set/deep/b.txt`)).toBe('two');
     });
 });

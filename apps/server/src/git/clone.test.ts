@@ -1,8 +1,13 @@
 import { beforeEach, describe, expect, test } from 'bun:test';
-import { mkdir, readdir, symlink, writeFile } from 'node:fs/promises';
+import { mkdir, readdir, rm, symlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { projectKey } from '../disk/place-key.ts';
+import { MountedFs } from '../environments/mounted-fs.ts';
+import { PathMap } from '../environments/path-map.ts';
 import { tempHomes } from '../temp-home-test-helpers.ts';
+import { FakeProjectFs } from '../testing/fake-project-fs.ts';
 import { cloneRepository, isRemoteUrl } from './clone.ts';
+import { gitExecutorOn, onGit, onMachine } from './executor.ts';
 import type { streamCommand } from './run.ts';
 
 let parent: string;
@@ -28,8 +33,94 @@ function fakeGit(code: number, asked: string[][] = []): typeof streamCommand {
 const job = { hold: () => undefined, canceled: false };
 
 function clone(path: string, run: typeof streamCommand, url = 'git@github.com:basmilius/app.git') {
-    return cloneRepository({ url, path, job, run, onProgress: (phase, line) => progress.push(`${phase}${line === '' ? '' : ` ${line}`}`) });
+    return onMachine(() => cloneRepository({ url, path, job, run, onProgress: (phase, line) => progress.push(`${phase}${line === '' ? '' : ` ${line}`}`) }));
 }
+
+/* What stands in the folder of the machine a program inside may lead a clone to. */
+async function secrets(): Promise<string> {
+    const folder = join(parent, 'secrets');
+
+    await mkdir(join(folder, 'app'), { recursive: true });
+    await writeFile(join(folder, 'key'), 'k');
+    await writeFile(join(folder, 'app', 'key'), 'k');
+
+    return folder;
+}
+
+describe.skipIf(process.platform === 'win32')('a clone that fails inside an environment', () => {
+    /* A project folder of the machine shown inside, and a clone into it whose git does `meanwhile` and fails. */
+    const cloneInside = (path: string, inside: FakeProjectFs, meanwhile: () => Promise<unknown>): Promise<unknown> => {
+        const paths = new PathMap(projectKey('one'), [{ host: join(parent, 'work'), inside: '/w' }]);
+        const run: typeof streamCommand = async () => {
+            await meanwhile();
+
+            return { code: 128, stdout: '', stderr: 'fatal: repository not found' };
+        };
+
+        return onGit(gitExecutorOn(new MountedFs(inside, { life: 1, paths, title: 'Dev container' })), () =>
+            cloneRepository({ url: 'https://github.com/basmilius/app.git', path, job, run, onProgress: () => undefined })
+        );
+    };
+
+    test('takes back what it left there, and an empty folder that was there stays', async () => {
+        const inside = new FakeProjectFs().seed({ '/w/keep': '' });
+        const path = join(parent, 'work', 'app');
+
+        await expect(cloneInside(path, inside, async () => inside.seed({ '/w/app/.git/HEAD': '' }))).rejects.toThrow('repository not found');
+        expect(inside.exists('/w/app')).toBe(false);
+
+        await inside.mkdir('/w/app', { recursive: false });
+        await expect(cloneInside(path, inside, async () => inside.seed({ '/w/app/.git/HEAD': '' }))).rejects.toThrow('repository not found');
+        expect(await inside.names('/w/app')).toEqual([]);
+    });
+
+    test('deletes nothing of the machine through a link put in the place of its folder or of the one above', async () => {
+        const elsewhere = await secrets();
+        const app = join(parent, 'work', 'app');
+        const inside = new FakeProjectFs().seed({ '/w/keep': '', '/w/sub/keep': '' });
+
+        await mkdir(app, { recursive: true });
+        await inside.mkdir('/w/app', { recursive: false });
+        await expect(
+            cloneInside(app, inside, async () => {
+                await rm(app, { recursive: true });
+                await symlink(elsewhere, app);
+            })
+        ).rejects.toThrow('repository not found');
+
+        await mkdir(join(parent, 'work', 'sub'));
+        await expect(
+            cloneInside(join(parent, 'work', 'sub', 'app'), inside, async () => {
+                await rm(join(parent, 'work', 'sub'), { recursive: true });
+                await symlink(elsewhere, join(parent, 'work', 'sub'));
+            })
+        ).rejects.toThrow('repository not found');
+
+        expect((await readdir(elsewhere)).sort()).toEqual(['app', 'key']);
+        expect(await readdir(join(elsewhere, 'app'))).toEqual(['key']);
+    });
+
+    test('empties no folder a link leads to, and says what it could not take back', async () => {
+        const inside = new FakeProjectFs().seed({ '/w/keep': '', '/etc/own/key': 'k' });
+        const path = join(parent, 'work', 'app');
+
+        await inside.mkdir('/w/app', { recursive: false });
+        await expect(
+            cloneInside(path, inside, async () => {
+                await inside.delete('/w/app');
+                inside.link('/w/app', '/etc/own');
+            })
+        ).rejects.toThrow('repository not found');
+        expect(inside.text('/etc/own/key')).toBe('k');
+
+        const gone = new FakeProjectFs().seed({ '/w/keep': '' });
+        await expect(
+            cloneInside(path, gone, async () => {
+                gone.seed({ '/w/app/.git/HEAD': '' }).refuse('/w/app', 'ended');
+            })
+        ).rejects.toThrow(`repository not found (what it left at ${path} could not be removed`);
+    });
+});
 
 describe('cloning a repository', () => {
     test('takes only the URL of a remote', () => {
@@ -77,13 +168,15 @@ describe('cloning a repository', () => {
     test('a canceled clone says so and leaves nothing', async () => {
         const canceled = { hold: () => undefined, canceled: true };
         await expect(
-            cloneRepository({
-                url: 'https://github.com/basmilius/app.git',
-                path: join(parent, 'app'),
-                job: canceled,
-                run: fakeGit(143),
-                onProgress: () => undefined
-            })
+            onMachine(() =>
+                cloneRepository({
+                    url: 'https://github.com/basmilius/app.git',
+                    path: join(parent, 'app'),
+                    job: canceled,
+                    run: fakeGit(143),
+                    onProgress: () => undefined
+                })
+            )
         ).rejects.toThrow('The clone was canceled.');
         expect(await readdir(parent)).toEqual([]);
     });

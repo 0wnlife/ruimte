@@ -1,5 +1,7 @@
 import type { ChatSpawnOptions, SpawnChatProcess } from '@adecore/agents/chat';
+import type { StandingInside } from '../disk/standing-inside.ts';
 import { FakeProjectFs } from '../testing/fake-project-fs.ts';
+import type { InsideWork } from './discard-check.ts';
 import type { EnvironmentProvider, EnvironmentState } from './provider.ts';
 
 type ChatProcess = ReturnType<SpawnChatProcess>;
@@ -101,7 +103,14 @@ export function scriptOf(argv: string[]): string {
 
 export function insideAnswers(
     missing = '',
-    inside: { path?: string; found?: string; afterInstall?: { path?: string; found: string }; network?: string } = {}
+    inside: {
+        path?: string;
+        found?: string;
+        afterInstall?: { path?: string; found: string };
+        network?: string;
+        container?: string;
+        standing?: StandingInside;
+    } = {}
 ): (argv: string[]) => Answer {
     let installed = false;
 
@@ -112,11 +121,15 @@ export function insideAnswers(
         if (script.includes('ruimte-relay')) {
             return 'relay';
         }
+        // One answer for as many worktrees as may be asked about.
+        if (script.includes('ruimte-standing')) {
+            return { stdout: `${inside.standing ?? 'stands'}\n`.repeat(500) };
+        }
         if (script.includes('ruimte-stop')) {
             return { stdout: 'gone' };
         }
         if (script.includes('missing=')) {
-            return { stdout: `/home/dev\n${missing}\n${inside.path ?? ''}\n${inside.found ?? ''}\n${inside.network ?? ''}` };
+            return { stdout: `/home/dev\n${missing}\n${inside.path ?? ''}\n${inside.found ?? ''}\n${inside.network ?? ''}\n${inside.container ?? ''}` };
         }
         if (script.includes(INSTALL_LINE)) {
             installed = true;
@@ -133,6 +146,17 @@ export function insideAnswers(
     };
 }
 
+/* Projects that hold no work inside, but for what a test says. */
+export function noWork(overrides: Partial<InsideWork> = {}): InsideWork {
+    return {
+        nameOf: async (projectId) => projectId,
+        worktreesInside: async () => ({ looked: [], withWork: [] }),
+        forgetGone: async () => undefined,
+        hasAgentInTurn: () => false,
+        ...overrides
+    };
+}
+
 /* A file guest over a file system in memory, which a test ends. */
 export class FakeGuest extends FakeProjectFs {
     private readonly ending = Promise.withResolvers<string>();
@@ -145,8 +169,10 @@ export class FakeGuest extends FakeProjectFs {
         this.ending.resolve('it was ended');
     }
 
-    async allow(roots: readonly string[]): Promise<void> {
+    async allow(roots: readonly string[]): Promise<readonly string[]> {
         this.allowed.push([...roots]);
+
+        return roots;
     }
 
     endBy(reason: string): void {

@@ -4,6 +4,7 @@ import { gitNative, gitPaths } from './executor.ts';
 import { readRepoText, repoKind } from './repo-files.ts';
 import { FIELD, GitError, git, toplevel, verifyRev } from './run.ts';
 import { resolveBase } from './status.ts';
+import { lockOf } from './worktree-lock.ts';
 
 // A branch menu nobody scrolls past this. Counted per kind, so many local branches never push every remote one out.
 const MAX_REFS_PER_KIND = 200;
@@ -13,11 +14,17 @@ const REF_FORMAT = `%(refname:short)${FIELD}%(committerdate:unix)${FIELD}%(HEAD)
 /* One entry of `git worktree list --porcelain`. */
 export interface Listed {
     path: string;
+    /* The path as git wrote it, which it takes back as an argument wherever the worktree stands. */
+    printed: string;
     /* Null on a detached HEAD; `withOperationBranches` fills in the branch a rebase or a bisect left. */
     branch: string | null;
     head: string | null;
-    locked: boolean;
+    /* Who locked it, which keeps git from forgetting it: Ruimte, or a person or program whose reason stands. */
+    lock: 'ruimte' | 'other' | null;
+    /* Git finds no folder of it from where it runs. Git says so of none that is locked, for which `Worktrees` looks. */
     prunable: boolean;
+    /* The environment git runs in did not say whether it stands there, or was not asked, as with those past the limit. */
+    unanswered: boolean;
 }
 
 /* `worktree list --porcelain` writes a paragraph per checkout, opened by `worktree <path>`. */
@@ -26,7 +33,8 @@ export function parseWorktreeList(output: string): Listed[] {
     let current: Listed | null = null;
     for (const line of output.split('\n')) {
         if (line.startsWith('worktree ')) {
-            current = { path: gitNative(line.slice('worktree '.length)), branch: null, head: null, locked: false, prunable: false };
+            const printed = line.slice('worktree '.length);
+            current = { path: gitNative(printed), printed, branch: null, head: null, lock: null, prunable: false, unanswered: false };
             entries.push(current);
         } else if (current === null) {
             continue;
@@ -35,7 +43,7 @@ export function parseWorktreeList(output: string): Listed[] {
         } else if (line.startsWith('branch ')) {
             current.branch = line.slice('branch '.length).replace(/^refs\/heads\//, '');
         } else if (line === 'locked' || line.startsWith('locked ')) {
-            current.locked = true;
+            current.lock = lockOf(line.slice('locked '.length));
         } else if (line === 'prunable' || line.startsWith('prunable ')) {
             current.prunable = true;
         }
@@ -54,7 +62,7 @@ async function ownGitDir(checkout: string): Promise<string | null> {
 
     const named = /^gitdir: (.+)$/m.exec(pointer)?.[1]?.trim();
 
-    return named === undefined ? dotGit : gitPaths().resolve(checkout, named);
+    return named === undefined ? dotGit : gitPaths().resolve(checkout, gitNative(named));
 }
 
 /*

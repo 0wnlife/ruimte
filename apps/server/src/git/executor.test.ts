@@ -5,9 +5,9 @@ import { projectKey } from '../disk/place-key.ts';
 import { FakeProjectFs, type FakeSpawn } from '../testing/fake-project-fs.ts';
 import { answer, gitArgs, scriptedGit } from '../testing/scripted-git.ts';
 import { GIT } from './bare-repository.ts';
-import { currentGit, gitExecutorOn, gitInside, MACHINE_GIT, onGit } from './executor.ts';
+import { currentGit, gitExecutorOn, MACHINE_GIT, onGit } from './executor.ts';
 import { machineService } from './machine.ts';
-import { machineStateIn, repositoryRoot, runGit, streamGit } from './run.ts';
+import { repositoryRoot, runGit, streamGit } from './run.ts';
 
 const PLACE: FsPlace = { kind: 'environment', id: projectKey('one'), life: 1 };
 
@@ -29,8 +29,8 @@ describe('the place git runs in', () => {
     test('is the machine for every method of a service handed out as one of the machine', async () => {
         class Service {
             readonly name = 'service';
-            place(): boolean {
-                return gitInside();
+            now(): unknown {
+                return currentGit();
             }
             async later(): Promise<unknown> {
                 await Promise.resolve();
@@ -41,7 +41,7 @@ describe('the place git runs in', () => {
         const inside = gitExecutorOn(insideFs(scriptedGit({})));
 
         expect(service.name).toBe('service');
-        expect(service.place()).toBe(false);
+        expect(onGit(inside, () => service.now())).toBe(MACHINE_GIT);
         expect(await onGit(inside, () => service.later())).toBe(MACHINE_GIT);
     });
 });
@@ -170,21 +170,6 @@ describe('git inside an environment', () => {
         // Undefined leaves it to the port, which kills after a while.
         expect(await killAfter(PLACE)).toBeUndefined();
         expect(await killAfter(MACHINE_PLACE)).toBeNull();
-    });
-
-    test('never looks for the state of the machine under a path from inside', async () => {
-        const asked: string[] = [];
-        const leftOut = machineStateIn({
-            stateWithin: async (folder) => {
-                asked.push(folder);
-
-                return ['.ruimte-home'];
-            }
-        });
-
-        expect(await onGit(gitExecutorOn(insideFs(scriptedGit({}))), () => leftOut('/work/app'))).toEqual([]);
-        expect(asked).toEqual([]);
-        expect(await onGit(MACHINE_GIT, () => leftOut('/work/app'))).toEqual(['.ruimte-home']);
     });
 
     test('answers paths as git printed them', async () => {

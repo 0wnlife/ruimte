@@ -310,6 +310,16 @@ describe('a host out of reach', () => {
         expect(everything()).not.toContain('Sign in to the GitHub CLI');
     });
 
+    test('names the environment where the CLI that is signed out runs', async () => {
+        machine.answer('host.branches', ({ cwds }) => ({
+            branches: cwds.map((cwd) => ({ cwd })),
+            unreachable: 'gh-unauthenticated' as const,
+            unreachableInside: true
+        }));
+        await open([tree('totals')]);
+        await until(() => everything().includes("Sign in to the GitHub CLI inside this project's environment"));
+    });
+
     test('keeps what it showed when a later read fails', async () => {
         answerBranches({ [FOLDER]: change() });
         await open();

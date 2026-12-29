@@ -28,6 +28,9 @@ export type EnvironmentInfo = z.infer<typeof EnvironmentInfoSchema>;
 // How long the reason of a state may be; a machine keeps the end of a longer one, where a failed command says why.
 export const MAX_ENVIRONMENT_DETAIL = 4000;
 
+export const MAX_ENVIRONMENT_PATH = 4096;
+export const MAX_WORKTREES_INSIDE = 200;
+
 const CliKindSchema = z.string().min(1).max(64);
 
 // An agent CLI as a ready environment has it inside.
@@ -62,11 +65,21 @@ export const EnvironmentStatusSchema = z.object({
     clis: z.array(EnvironmentCliSchema).max(64).optional(),
     install: EnvironmentInstallSchema.optional(),
     // The agent accounts are inside as a copy, so a rebuild or a removal takes the conversations the CLIs keep there. In every state, as last seen.
-    accountsCopied: z.boolean().optional()
+    accountsCopied: z.boolean().optional(),
+    // The worktrees that exist only inside, which a rebuild or a removal takes. In every state, as git last listed them.
+    worktreesInside: z.array(z.string().max(MAX_ENVIRONMENT_PATH)).max(MAX_WORKTREES_INSIDE).optional(),
+    // Why the machine refuses a rebuild or a removal now: work inside would be lost, or that cannot be checked. Only for who asked with `worktrees`.
+    discardRefused: z.string().max(MAX_ENVIRONMENT_DETAIL).optional()
 });
 export type EnvironmentStatus = z.infer<typeof EnvironmentStatusSchema>;
 
 const ProjectPayloadSchema = z.object({ projectId: ProjectIdSchema });
+
+export const EnvironmentStatusPayloadSchema = z.object({
+    projectId: ProjectIdSchema,
+    // For a person about to rebuild or remove the environment: names the worktrees of every project in it, and says whether that is refused now.
+    worktrees: z.boolean().optional()
+});
 
 export const EnvironmentListResultSchema = z.object({
     environments: z.array(EnvironmentInfoSchema).max(200),
@@ -82,13 +95,14 @@ export const EnvironmentInstallPayloadSchema = z.object({ projectId: ProjectIdSc
 
 export const ENVIRONMENT_REQUEST_SCHEMAS = {
     'environment.list': { payload: ProjectPayloadSchema, result: EnvironmentListResultSchema },
-    'environment.status': { payload: ProjectPayloadSchema, result: EnvironmentStatusSchema },
+    'environment.status': { payload: EnvironmentStatusPayloadSchema, result: EnvironmentStatusSchema },
     // A person's choice; terminals and agents that already run stay where they are.
     'environment.bind': { payload: EnvironmentBindPayloadSchema, result: EnvironmentStatusSchema },
     // Answers at once with `starting` or `stopping`; how it ends comes as `environment.changed`, since a start may build an image first.
     'environment.control': { payload: EnvironmentControlPayloadSchema, result: EnvironmentStatusSchema },
     // Rebuilds the environment from its configuration, or removes what its start created, only where its provider lists
-    // the action, and refuses with `environment-changed` once the project is bound to another. Answers at once with `starting` or `stopping`, as `environment.control` does; the end comes as `environment.changed`.
+    // the action, and refuses with `environment-changed` once the project is bound to another, with `environment-holds-work` while work inside would be lost and with
+    // `environment-unchecked` when that cannot be told. Answers at once with `starting` or `stopping`, as `environment.control` does; the end comes as `environment.changed`.
     'environment.manage': { payload: EnvironmentManagePayloadSchema, result: EnvironmentStatusSchema },
     // Installs an agent CLI inside a ready environment with the CLI's own installer, refusing as `environment.manage` does. Answers at once with `install`
     // set; how it ends comes as `environment.changed`.
