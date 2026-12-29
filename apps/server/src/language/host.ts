@@ -65,6 +65,7 @@ import { bestEffort } from '../best-effort.ts';
 import { ClientSinks } from '../client-sinks.ts';
 import type { FileDownload } from '../disk/download.ts';
 import { isDirectory } from '../disk/is-directory.ts';
+import { ifInside } from '../disk/machine-start.ts';
 import { realOfNearest } from '../disk/real-path.ts';
 import { errorText } from '../error-text.ts';
 import { realTimers, type Timers } from '../timers.ts';
@@ -483,7 +484,7 @@ export class LanguageHost {
         await this.buildSwitches.run(worktrees.main, async () => {
             await this.worktreeBuild.set(worktrees.main, on);
             for (const project of this.projects.values()) {
-                if ((await this.options.agentWorktrees?.(project.folder))?.main === worktrees.main) {
+                if ((await this.worktreesOf(project.folder))?.main === worktrees.main) {
                     await this.applyBuildHold(project);
                 }
             }
@@ -965,6 +966,21 @@ export class LanguageHost {
         }
     }
 
+    /*
+     * Ends every server in a folder where nothing may start on this machine anymore, since a project went into an
+     * environment or that one shows another folder. A server reads its folder for as long as it runs, not only at its start.
+     */
+    async stopRefused(): Promise<void> {
+        const projects = [...this.projects.values(), ...this.ending];
+
+        await Promise.all(projects.flatMap((project) => [...project.servers.values()].map((server) => server.stopIfRefused())));
+    }
+
+    /* The worktrees of agents in the repository of a folder. None where git may not start: no server runs there either, and says so itself. */
+    private async worktreesOf(folder: string): Promise<{ main: string; paths: string[] } | null> {
+        return (await this.options.agentWorktrees?.(folder).catch(ifInside(null))) ?? null;
+    }
+
     async close(): Promise<void> {
         await Promise.all([...this.projects.keys()].map((projectId) => this.end(projectId)));
     }
@@ -1077,9 +1093,9 @@ export class LanguageHost {
      * a person turned building on for it, which is what lets them turn it off again.
      */
     private async standingOf(projectFolder: string, path: string): Promise<{ held: boolean; allowed: boolean }> {
-        const worktrees = await this.options.agentWorktrees?.(projectFolder);
+        const worktrees = await this.worktreesOf(projectFolder);
 
-        if (worktrees === undefined || worktrees === null || worktrees.paths.length === 0) {
+        if (worktrees === null || worktrees.paths.length === 0) {
             return { held: false, allowed: false };
         }
 

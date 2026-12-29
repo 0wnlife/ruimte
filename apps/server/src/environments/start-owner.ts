@@ -13,8 +13,14 @@ export type StartOwner =
 
 export class StartOwnerError extends CodedError<'wrong-project'> {}
 
-/* Carries a chat's id to where its CLI starts (`Environments.ofProcess`), which takes it out again: the CLI never gets it. */
+/* Carries a chat's id to where its CLI starts (`Environments.ofProcess`). Whoever starts a CLI takes it out again: none gets it. */
 export const CHAT_ID_VARIABLE = 'RUIMTE_CHAT_ID';
+
+export function withoutChatId(env: Readonly<Record<string, string>>): Record<string, string> {
+    const { [CHAT_ID_VARIABLE]: _chatId, ...rest } = env;
+
+    return rest;
+}
 
 /*
  * Who owns the start of a node: the project that holds it (`saved`), else the one the client named for a node no save has

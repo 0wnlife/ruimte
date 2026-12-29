@@ -71,7 +71,7 @@ export const SIGNAL_SCRIPT = [
 
 /*
  * One life of a process inside, under a pid file of its own whatever `id` was used before, so a cleanup of the life before
- * never takes the next one's. `leftovers` are files inside that go with it. What is asked of it runs one after another.
+ * never takes the next one's. `leftovers` are files inside that go with it, read when it ends, so one written later counts. What is asked of it runs one after another.
  */
 export function insideProcess(id: string, run: RunInside, leftovers: readonly string[] = []): InsideProcess {
     const pidFile = pidFileOf(`${id}-${randomBytes(4).toString('hex')}`);

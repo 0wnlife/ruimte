@@ -1,4 +1,4 @@
-import { afterAll, describe, expect, test } from 'bun:test';
+import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import { mkdir, mkdtemp, readdir, realpath, rm, writeFile } from 'node:fs/promises';
 import { Socket } from 'node:net';
 import { tmpdir } from 'node:os';
@@ -44,18 +44,31 @@ function provider(id: string, mounts: { host: string; inside: string }[]): Envir
     };
 }
 
-const bound = new Environments({
-    connect: () => new Socket(),
-    folderOf: (projectId) => (projectId === 'b1' ? hostFolder : null),
-    projectsHolding: () => [],
-    hasProjectsInside: () => false,
-    machineEnv: { PATH, HOME: insideHome, SHELL: '/bin/sh' },
-    log: () => undefined
-});
-bound.attach({
-    environments: () => [provider('test/mounted', [{ host: hostFolder, inside: mountedFolder }])],
-    onEnvironmentsChanged: () => () => undefined
-});
+const environments: Environments[] = [];
+
+/*
+ * The environments of a machine with this shell. The exec client gets the machine's own variables, and since `env` hands
+ * them on, the boot script finds the login shell inside in the machine's `SHELL`.
+ */
+async function boundWith(shell: string): Promise<Environments> {
+    const bound = new Environments({
+        connect: () => new Socket(),
+        folderOf: (projectId) => (projectId === 'b1' ? hostFolder : null),
+        projectsHolding: () => [],
+        hasProjectsInside: () => false,
+        machineEnv: { PATH, HOME: insideHome, SHELL: shell },
+        log: () => undefined
+    });
+
+    environments.push(bound);
+    bound.attach({
+        environments: () => [provider('test/mounted', [{ host: hostFolder, inside: mountedFolder }])],
+        onEnvironmentsChanged: () => () => undefined
+    });
+    expect(await bound.bind('b1', 'test/mounted')).toMatchObject({ ready: true });
+
+    return bound;
+}
 
 const managers: SessionManager[] = [];
 
@@ -63,7 +76,7 @@ afterAll(async () => {
     for (const manager of managers) {
         manager.killAll();
     }
-    bound.dispose();
+    environments.forEach((bound) => bound.dispose());
     await rm(base, { recursive: true, force: true });
 });
 
@@ -72,7 +85,7 @@ async function managerWith(shell: string): Promise<{ manager: SessionManager; ou
         ...OPEN_BOUNDS,
         adapter: new BunPtyAdapter(),
         shellEnvironment: await prepareShellIntegration(join(base, 'machine-ruimte')),
-        environments: bound,
+        environments: await boundWith(shell),
         env: { PATH, HOME: insideHome, SHELL: shell }
     });
     managers.push(manager);
@@ -92,14 +105,12 @@ function hostMarker(path: string): string {
 }
 
 describe.skipIf(process.platform === 'win32' || Bun.which('node') === null)('the shell integration of a terminal inside an environment', () => {
-    test('the bound folder gets ready', async () => {
+    beforeAll(async () => {
         await mkdir(join(hostFolder, 'sub'), { recursive: true });
         await mkdir(join(mountedFolder, 'sub'), { recursive: true });
         await mkdir(insideHome, { recursive: true });
         // A home without startup files would have zsh ask its first-run questions.
         await writeFile(join(insideHome, '.zshrc'), 'PS1="inside> "\n');
-
-        expect(await bound.bind('b1', 'test/mounted')).toMatchObject({ ready: true });
     });
 
     test.skipIf(zsh === null)('a zsh inside loads the integration from its home there and its cwd reaches the client as the folder here', async () => {

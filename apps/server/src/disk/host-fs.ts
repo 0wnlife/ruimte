@@ -8,6 +8,7 @@ import { fsErrorOf, isAbsent, isHidden, orAbsent, ProjectFsError } from './fs-er
 import { MACHINE_PLACE } from './fs-place.ts';
 import { runOnHost } from './host-run.ts';
 import { watchHost } from './host-watch.ts';
+import { refuseStartInside } from './machine-start.ts';
 import type { PathFlavor } from './paths.ts';
 import {
     collectRun,
@@ -222,13 +223,23 @@ function connects(host: string, port: number, timeoutMs: number): Promise<boolea
     });
 }
 
+/* What a refused start calls the program; nothing for git, and for `gh`, which runs git itself in the folder it starts in. */
+function nameOf(paths: PathFlavor, program = ''): string | undefined {
+    return program === 'git' || program === 'gh' ? undefined : paths.basename(program);
+}
+
 /*
  * The machine's own disk. It has no jail of its own: the callers on the machine keep their own rules
  * (`disk/machine-home.ts`), as they did before the port.
  */
 export function createHostFs(seams: HostFsSeams): ProjectFs {
     const paths = seams.platform === 'win32' ? win32 : posix;
-    const run: ProjectFs['run'] = (argv, options) => guarded(() => runOnHost(argv, options));
+    const run: ProjectFs['run'] = async (argv, options) => {
+        // Outside `guarded`: a refused start is no failure of the disk, and keeps its own error.
+        const cwd = await refuseStartInside(options.cwd, nameOf(paths, argv[0]));
+
+        return await guarded(() => runOnHost(argv, { ...options, cwd }));
+    };
 
     return {
         place: MACHINE_PLACE,

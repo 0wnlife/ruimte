@@ -224,6 +224,8 @@ describe('a NanoGPT chat', () => {
         const places: ChatPlaces = {
             ofProcess: (launch) => launch,
             ofProtocol: (launch) => launch,
+            ofMachine: (launch) => launch,
+            startedInside: () => false,
             inDaemon: (launch) => ({
                 launch,
                 check: () => {
@@ -258,7 +260,7 @@ describe('a NanoGPT chat', () => {
             expect(chat.bodies).toHaveLength(1);
         });
 
-        test('during a turn stops at its next round of tools', async () => {
+        test('during an answer runs none of the tools it asks for', async () => {
             const chat = await rig(
                 [
                     () => {
@@ -275,6 +277,7 @@ describe('a NanoGPT chat', () => {
 
             expect(await chat.until(isDone)).toMatchObject({ state: 'error', error: expect.stringContaining(REASON) });
             expect(chat.bodies).toHaveLength(1);
+            expect(chat.events.filter((event) => event.type.startsWith('tool.'))).toEqual([]);
         });
 
         test('while an approval waits runs nothing when it is given', async () => {

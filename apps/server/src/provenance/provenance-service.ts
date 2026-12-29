@@ -18,6 +18,7 @@ import {
     type ProvenanceRun
 } from '@ruimte/contracts';
 import { ClientSinks } from '../client-sinks.ts';
+import { ifInside } from '../disk/machine-start.ts';
 import { realOfNearest, realOrSelf } from '../disk/real-path.ts';
 import { errorText } from '../error-text.ts';
 import { repositoryRoot } from '../git/machine.ts';
@@ -221,7 +222,7 @@ export class ProvenanceService {
                 return { mtime: current.mtime, lines: current.lines.length, runs: [] };
             }
             const hashes = hashLines(current.lines);
-            const runs = await this.refreshed(stored, hashes, path, await this.repositoryOf(dirname(path)));
+            const runs = await this.refreshed(stored, hashes, path, await this.topOf(path));
             if (!sameLines(stored.lineHashes, hashes) || runs.length !== stored.runs.length || JSON.stringify(runs) !== JSON.stringify(stored.runs)) {
                 await this.persist(projectId, { version: 1, path, lineHashes: hashes, mtime: current.mtime, runs });
             }
@@ -497,6 +498,11 @@ export class ProvenanceService {
         return working !== null && committed !== null && sameLines(working.lines, committed);
     }
 
+    /* Where git may not start the record goes on without it, as outside a repository: only the lines a commit took over stay marked. */
+    private topOf(path: string): Promise<string | null> {
+        return this.repositoryOf(dirname(path)).catch(ifInside(null));
+    }
+
     /* The runs of a record once the file changed, the old ones are cut and a commit may have taken lines over. */
     private async refreshed(stored: FileRecord, hashes: string[], path: string, top: string | null): Promise<ProvenanceRun[]> {
         const horizon = this.now() - MAX_AGE_MS;
@@ -518,7 +524,7 @@ export class ProvenanceService {
         }
         const hashes = hashLines(current.lines);
         const stored = await this.store.read(projectId, path);
-        const top = await this.repositoryOf(dirname(path));
+        const top = await this.topOf(path);
         const existing = stored === null ? [] : await this.refreshed(stored, hashes, path, top);
         const tree = chat.checkpointOf(job.turnId);
         const previousLines = top !== null && tree !== undefined ? await linesInTree(top, tree, await pathInRepository(top, path)) : null;

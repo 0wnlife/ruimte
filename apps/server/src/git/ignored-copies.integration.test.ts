@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileExists } from '@adecore/utils/fs';
 import { MachineHome } from '../disk/machine-home.ts';
+import { provideInsideFolders } from '../disk/machine-start.ts';
 import { afterAll, beforeAll, beforeEach, test } from '../testing/machine-test.ts';
 import { IgnoredCopies } from './ignored-copies.ts';
 import { gitIn, initRepo, NO_WORKTREE_AGENTS, testWorktrees } from './test-repo.ts';
@@ -176,4 +177,17 @@ test('each member of a worktree set gets the files of its own repository', async
     expect(set.uncopied).toBeUndefined();
     expect(await readFile(join(set.path, 'api', '.env'), 'utf8')).toBe('API=1\n');
     expect(await readFile(join(set.path, 'web', '.env'), 'utf8')).toBe('WEB=1\n');
+});
+
+test('a repository an environment can write is left out beside others, and alone it says why there is no list', async () => {
+    let inside = [join(several, 'api')];
+    const stop = provideInsideFolders({ folders: () => inside, worktreeFolders: () => [] });
+
+    try {
+        expect((await copies.read('several')).files.map((file) => file.path)).toEqual(['web/.env']);
+        inside = [join(several, 'api'), join(several, 'web')];
+        await expect(copies.read('several')).rejects.toMatchObject({ code: 'runs-inside' });
+    } finally {
+        stop();
+    }
 });
