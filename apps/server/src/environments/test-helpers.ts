@@ -145,8 +145,10 @@ export class FakeGuest extends FakeProjectFs {
         this.ending.resolve('it was ended');
     }
 
-    async allow(roots: readonly string[]): Promise<void> {
+    async allow(roots: readonly string[]): Promise<readonly string[]> {
         this.allowed.push([...roots]);
+
+        return roots;
     }
 
     endBy(reason: string): void {

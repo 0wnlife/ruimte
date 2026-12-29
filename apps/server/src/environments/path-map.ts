@@ -3,7 +3,7 @@ import { insideOnlyFrom, insideOwnerOf, readInsideOnly } from '../disk/inside-pa
 import { isBelow, isSegment, type PathFlavor } from '../disk/paths.ts';
 import type { PlaceKey } from '../disk/place-key.ts';
 import type { ShownFolder } from '../disk/project-fs.ts';
-import { hostPath, insidePath, type Mount } from './boot.ts';
+import { hostPath, insidePath, mountOf, type Mount } from './boot.ts';
 
 /* The machine's own flavor, since every path a project goes by here is the machine's. */
 export const NATIVE: PathFlavor = sep === '\\' ? win32 : posix;
@@ -32,6 +32,13 @@ export class PathMap {
         }
 
         return insidePath(path, this.mounts);
+    }
+
+    /* Whether what is changed inside in a folder of the machine changes that folder itself. */
+    writesTo(folder: string): boolean {
+        const shown = mountOf(folder, this.mounts);
+
+        return shown !== null && shown.mount.as === undefined;
     }
 
     /* The folders of the machine shown below a path inside. */

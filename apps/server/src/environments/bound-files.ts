@@ -20,8 +20,8 @@ export interface FileGuest extends ProjectFs {
     /* Settles with the reason once it ended. */
     readonly ended: Promise<string>;
     end(): void;
-    /* Widens the folders it may touch. */
-    allow(roots: readonly string[]): Promise<void>;
+    /* Widens the folders it may touch, and answers the ones it opened: none that is a link, now or later. */
+    allow(roots: readonly string[]): Promise<readonly string[]>;
 }
 
 export type StartFileGuest = (options: StartGuestFsOptions) => Promise<FileGuest>;
@@ -34,11 +34,15 @@ export interface WorktreeRoot {
 
 interface OpenFiles {
     fs: MountedFs;
+    paths: PathMap;
     guest: FileGuest;
     worktreeRoots: readonly WorktreeRoot[];
     /* Whether the guest may be let into a folder, as it is named inside. */
     mayReach(folder: string): boolean;
 }
+
+// Worktrees a person made all over the environment, which stay open for as long as its guest runs.
+const MAX_OPENED = 1000;
 
 type Reached = { kind: 'opening' } | ({ kind: 'open' } & OpenFiles) | { kind: 'closed'; reason: string };
 
@@ -112,12 +116,23 @@ export class BoundFiles {
                 readInsideOnly(path) !== null && !this.worktreeFolders.some((open) => isWithin(open, path)) && reached.mayReach(reached.fs.toProgram(path))
         );
 
-        if (closed.length === 0) {
+        if (closed.length === 0 || this.elsewhere.size >= MAX_OPENED) {
             return;
         }
 
-        await reached.guest.allow(closed.map((path) => reached.fs.toProgram(path)));
-        closed.forEach((path) => this.elsewhere.add(path));
+        const opened = new Set(await reached.guest.allow(closed.slice(0, MAX_OPENED - this.elsewhere.size).map((path) => reached.fs.toProgram(path))));
+
+        closed.filter((path) => opened.has(reached.fs.toProgram(path))).forEach((path) => this.elsewhere.add(path));
+    }
+
+    /* Where a folder of the machine is inside; null while that cannot be told, and for one it does not show. */
+    insidePathOf(folder: string): string | null {
+        return this.reached.kind === 'open' ? this.reached.paths.toInside(folder) : null;
+    }
+
+    /* Whether a process inside changes a folder of the machine itself; false for one shown as a copy or read-only. */
+    writesTo(folder: string): boolean {
+        return this.reached.kind === 'open' && this.reached.paths.writesTo(folder);
     }
 
     /* Whether it ended or never opened, so only another one reaches inside. */
@@ -201,6 +216,7 @@ export class BoundGuests {
                     ...repositories.map((repository) => this.roots.rootOf(place, repository))
                 ])
             ],
+            closed: [...signIn],
             spawn: this.runner.spawn,
             env: this.runner.env,
             cwd: folder
@@ -209,6 +225,7 @@ export class BoundGuests {
 
         return {
             fs,
+            paths,
             guest,
             // Around the sign-in or the project it would open those as well, and in the sign-in only that.
             mayReach: (worktree) =>

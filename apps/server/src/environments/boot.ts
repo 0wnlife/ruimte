@@ -328,6 +328,17 @@ export function stdinLine(env: Readonly<Record<string, string>>): string {
 
 /* A host path inside the environment, by the longest mount that holds it; null for a path no mount shows. */
 export function insidePath(path: string, mounts: readonly Mount[]): string | null {
+    const best = mountOf(path, mounts);
+
+    if (best === null) {
+        return null;
+    }
+
+    return best.rest === '' ? best.mount.inside : posix.join(best.mount.inside, ...best.rest.split(sep));
+}
+
+/* The mount that shows a path of the machine, the longest that holds it, and what comes after it. */
+export function mountOf(path: string, mounts: readonly Mount[]): { mount: Mount; rest: string } | null {
     let best: { mount: Mount; rest: string } | null = null;
 
     for (const mount of mounts) {
@@ -341,11 +352,7 @@ export function insidePath(path: string, mounts: readonly Mount[]): string | nul
         }
     }
 
-    if (best === null) {
-        return null;
-    }
-
-    return best.rest === '' ? best.mount.inside : posix.join(best.mount.inside, ...best.rest.split(sep));
+    return best;
 }
 
 /*
