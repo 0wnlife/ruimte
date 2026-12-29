@@ -187,11 +187,11 @@ describe.skipIf(process.platform === 'win32')('a worktree that exists only insid
 
     test('copies a file larger than one read out to the machine, and a folder without its links', async () => {
         const copies = new InsideCopies({ temp });
-        const file = await revealInside(place, join(folder, 'big.bin'), true, copies);
+        const file = await revealInside(place, join(folder, 'big.bin'), { copyOnly: true }, copies);
         expect(new Uint8Array(await readFile(file.copy!))).toEqual(big);
 
-        const docs = await revealInside(place, join(folder, 'docs'), true, copies);
+        const docs = await revealInside(place, join(folder, 'docs'), { copyOnly: true }, copies);
         expect(await readdir(docs.copy!)).toEqual(['readme.md']);
-        await expect(revealInside(place, shown('machine-temp'), true, copies)).rejects.toMatchObject({ code: 'outside-project' });
+        await expect(revealInside(place, shown('machine-temp'), { copyOnly: true }, copies)).rejects.toMatchObject({ code: 'outside-project' });
     });
 });

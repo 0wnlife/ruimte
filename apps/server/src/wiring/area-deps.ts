@@ -10,7 +10,6 @@ import { ChatImageFiles } from '../chat/image-files.ts';
 import { chatsLocatedIn, chatsOfViews, chatThreadsOf, ProjectChatSearch } from '../chat/project-search.ts';
 import { storedHiddenChats } from '../chat/stored-hidden-chats.ts';
 import { hostFs } from '../disk/host-fs.ts';
-import { InsideCopies } from '../fs/inside-copies.ts';
 import { InsideWatcher } from '../fs/inside-watch.ts';
 import { readServedFile } from '../fs/read.ts';
 import { worktreeListsOnce, type WriteBoundary } from '../fs/write.ts';
@@ -299,7 +298,7 @@ export function fsDeps(input: AreaInput): FsDeps {
         inside: {
             places: input.environments.inside,
             watcher: new InsideWatcher({ places: input.environments.inside, work: input.environments.environments.work }),
-            copies: new InsideCopies()
+            copies: input.environments.copies
         },
         boundaryOf: boundaryOf(input),
         machineHome: input.machine.machineHome,

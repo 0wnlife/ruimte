@@ -101,7 +101,9 @@ describe('the work of a project', () => {
         await environments.bind('app', ENVIRONMENT);
         expect(whereOf(await environments.work.of('app'))).toBe('mounted');
         expect(whereOf(await environments.work.of('other'))).toBe('machine');
+        expect([environments.work.holds(projectKey('app')), environments.work.holds(projectKey('other'))]).toEqual([true, false]);
         await environments.bind('app', null);
+        expect(environments.work.holds(projectKey('app'))).toBe(false);
         expect(whereOf(await environments.work.of('app'))).toBe('machine');
         expect(guests.map(({ fs }) => fs.ends)).toEqual([1]);
     });
@@ -119,6 +121,7 @@ describe('the work of a project', () => {
         const unreadable = makeEnvironments();
 
         expect(whereOf(unreadable.work.now('other'))).toContain('cannot be read');
+        expect(unreadable.work.holds(projectKey('other'))).toBe(true);
         expect(whereOf(await unreadable.work.at(other))).toContain('cannot be read');
         unreadable.dispose();
     });

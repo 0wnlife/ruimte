@@ -6,6 +6,7 @@ import { MachineHome } from '../disk/machine-home.ts';
 import { provideInsideFolders } from '../disk/machine-start.ts';
 import { Environments } from '../environments/environments.ts';
 import type { EnvironmentAgents, EnvironmentProviders } from '../environments/provider.ts';
+import { InsideCopies } from '../fs/inside-copies.ts';
 import { provideInsidePlaces } from '../fs/inside-lookup.ts';
 import { insidePlaces, type InsidePlaces } from '../fs/inside-place.ts';
 import type { ChatPlaces } from '../providers/chat-places.ts';
@@ -22,6 +23,8 @@ export interface EnvironmentsBundle {
     places: ChatPlaces;
     /* How a request and a check reach the files that exist only inside the environment of a project. */
     inside: InsidePlaces;
+    /* The copies on the machine of files in there, for what reads only its disk. */
+    copies: InsideCopies;
 }
 
 /*
@@ -71,9 +74,14 @@ export function wireEnvironments(
 
     environments.onDispose(provideInsidePlaces(inside));
 
+    const copies = new InsideCopies();
+
+    environments.onDispose(copies.follow(environments.work));
+
     return {
         environments,
         inside,
+        copies,
         places: {
             ofProcess: (launch) => environments.chats.ofProcess(withRuimteMcp(launch)),
             ofProtocol: (launch) => environments.chats.ofProtocol(withRuimteMcp(launch)),

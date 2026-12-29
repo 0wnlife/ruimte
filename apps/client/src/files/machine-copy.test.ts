@@ -17,4 +17,7 @@ test('only a file that exists only inside an environment is copied out', async (
     expect(asked).toEqual([]);
     expect(await machinePathOf(transport, inside)).toBe('/tmp/ruimte-inside-1/a.png');
     expect(asked).toEqual([['fs.reveal', { path: inside, copyOnly: true }]]);
+
+    await machinePathOf(transport, inside, 1024);
+    expect(asked[1]).toEqual(['fs.reveal', { path: inside, copyOnly: true, maxBytes: 1024 }]);
 });

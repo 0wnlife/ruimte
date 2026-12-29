@@ -5,7 +5,7 @@ import { ToolRefusal } from '@adecore/agents/context';
 import { isWithin } from '@adecore/utils/path';
 import { checkInsideOnlyFile, outsidePath } from '../agent-calls/project-paths.ts';
 import { tempFolders } from '../disk/agent-folders.ts';
-import { copyOut, type CopyOutRules } from '../disk/copy-out.ts';
+import { AGENT_FILE_PREFIX, copyOut, type CopyOutRules } from '../disk/copy-out.ts';
 import { readInsideOnly } from '../disk/inside-path.ts';
 import { realOrNull } from '../disk/real-path.ts';
 import { namedInside } from '../fs/inside-lookup.ts';
@@ -16,7 +16,7 @@ const COPY_RULES: CopyOutRules = {
     maxEntries: 1,
     links: 'refuse',
     refuse: (message) => new ToolRefusal('bad-path', message),
-    prefix: 'ruimte-agent-file-'
+    prefix: AGENT_FILE_PREFIX
 };
 
 /* A file the caller may hand a tool, open, which its user reads from and closes. */

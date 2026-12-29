@@ -483,7 +483,7 @@ function registerRequests(
         const place = await inside.places.heldPlaceOf(client.id, payload.path);
 
         if (place !== null) {
-            return await revealInside(place, payload.path, payload.copyOnly === true, inside.copies);
+            return await revealInside(place, payload.path, payload, inside.copies);
         }
 
         await machineHome.refuse(payload.path);
