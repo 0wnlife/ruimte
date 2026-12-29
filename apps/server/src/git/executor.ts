@@ -231,9 +231,21 @@ export function realOfGit(path: string): Promise<string | null> {
     return orAbsent(currentGit().fs.realpath(path));
 }
 
-/* A path git printed, in the executor's flavor: on Windows git writes `C:/x/y`. */
-export function gitNative(path: string): string {
+/* A path in the separators of the executor's flavor, whoever wrote it. */
+export function gitFlavored(path: string): string {
     return nativePath(path, gitPaths().sep === '\\' ? 'win32' : 'linux');
+}
+
+/* A path git printed or keeps in a file, as the executor has it: on Windows git writes `C:/x/y`, and inside an environment the path there. */
+export function gitNative(path: string): string {
+    return gitFlavored(currentGit().fs.fromProgram(path));
+}
+
+/* A path for an argument or a variable of git; a relative one stays as it is. */
+export function gitPath(path: string): string {
+    const { fs } = currentGit();
+
+    return fs.path.isAbsolute(path) ? fs.toProgram(path) : path;
 }
 
 /* What a cache of something about a path keys on, in the place git runs in. */
@@ -241,7 +253,15 @@ export function gitCacheKey(path: string): string {
     return cacheKey(currentGit().fs.place, path);
 }
 
-/* Whether git runs inside an environment right now, where the machine's own files and tools are out of reach. */
+/*
+ * Whether the repository lies inside an environment, where the machine's own files are out of reach. False for a folder of
+ * the machine whose git runs inside: its paths, registers and checks are the machine's (`gitOnMachine`).
+ */
 export function gitInside(): boolean {
     return currentGit().fs.place.kind === 'environment';
+}
+
+/* Whether git runs on the machine itself, so what it is given and leaves behind may lie anywhere here. */
+export function gitOnMachine(): boolean {
+    return currentGit().fs.place.kind === 'machine';
 }

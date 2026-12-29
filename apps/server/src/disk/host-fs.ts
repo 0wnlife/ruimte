@@ -233,6 +233,8 @@ export function createHostFs(seams: HostFsSeams): ProjectFs {
     return {
         place: MACHINE_PLACE,
         path: paths,
+        toProgram: (path) => path,
+        fromProgram: (path) => path,
         stat: (path) => guarded(async () => statOf(await stat(path))),
         lstat: (path) => guarded(async () => statOf(await lstat(path))),
         realpath: (path) => guarded(() => realpath(path)),

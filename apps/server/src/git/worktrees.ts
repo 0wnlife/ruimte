@@ -14,7 +14,7 @@ import type { SessionSink } from '../wire.ts';
 import { trustGitFolder } from './bare-repository.ts';
 import { checkpointIndexFile, folderKey } from './checkpoints.ts';
 import { existingGitPaths } from './conflict.ts';
-import { currentGit, gitInside, gitPaths, gitWithin, gitCacheKey } from './executor.ts';
+import { currentGit, gitInside, gitPath, gitPaths, gitWithin, gitCacheKey } from './executor.ts';
 import type { NewWorktree } from './ignored-copies.ts';
 import { localBranch, parseWorktreeList, withOperationBranches, type Listed } from './refs.ts';
 import { cachedRepos } from './repo-cache.ts';
@@ -534,11 +534,12 @@ export class Worktrees {
         }
         await options.beforeAdd?.(path, branch);
         // Run in the main checkout, so a new branch names its start: HEAD of the checkout it was made from.
+        const target = gitPath(path);
         const added = await runGit(
             [
                 ...hooks,
                 ...(await checkoutWorkers(main)),
-                ...(branchExists ? ['worktree', 'add', path, branch] : ['worktree', 'add', '-b', branch, path, ...(head ? [head] : [])])
+                ...(branchExists ? ['worktree', 'add', target, branch] : ['worktree', 'add', '-b', branch, target, ...(head ? [head] : [])])
             ],
             main
         );
@@ -999,7 +1000,7 @@ export class Worktrees {
         }
         // Without a person's force git does the last check itself, which closes the gap between the count and the removal.
         const flags = !force ? [] : entry.locked ? ['--force', '--force'] : ['--force'];
-        const removed = await runGit(['worktree', 'remove', ...flags, entry.path], main);
+        const removed = await runGit(['worktree', 'remove', ...flags, gitPath(entry.path)], main);
         if (removed.code === 0) {
             return;
         }
