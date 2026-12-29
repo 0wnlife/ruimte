@@ -79,6 +79,7 @@ describe('wireDaemon', () => {
                 'launches',
                 'lineage',
                 'machine',
+                'mainCanvases',
                 'messages',
                 'planLimits',
                 'plans',
