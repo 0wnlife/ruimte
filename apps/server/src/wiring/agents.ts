@@ -4,7 +4,6 @@ import { AttachmentStore, BookmarkStore, ChatCore, ChatStore, ClaudeTitleReader,
 import { AgentLineageStore, NoticeNotes, NoticeStore, TaskStore, restartBackgroundLimits, unshownNotes, type Clock } from '@adecore/agents/coordination';
 import { homeFolder } from '@ruimte/service/home';
 import { PendingPromptStore } from '../agent-calls/pending-prompts.ts';
-import { onProjectFs } from '../agent-calls/project-place.ts';
 import { AgentStore } from '../agents/agent-store.ts';
 import { CodexTitleReader } from '../agents/codex-title.ts';
 import type { Area } from '../area.ts';
@@ -28,10 +27,8 @@ import type { PlacedStart } from '../environments/place-resolver.ts';
 import { withoutChatId } from '../environments/start-owner.ts';
 import type { Checkpoints } from '../git/checkpoints.ts';
 import { fileChange } from '../git/diff.ts';
-import { currentGit } from '../git/executor.ts';
-import { gitInside } from '../git/executor.ts';
+import { currentGit, gitExecutorOn, gitInside, onGit } from '../git/executor.ts';
 import { readLog } from '../git/log.ts';
-import { machineService } from '../git/machine.ts';
 import { worktreePlaceOf } from '../git/worktree-place.ts';
 import { NodeLifecycle } from '../node-lifecycle.ts';
 import { OutboxStore } from '../outbox/outbox.ts';
@@ -405,6 +402,7 @@ export async function wireAgents({
                       };
             },
             fsOf: (projectId) => later.projects().store.fsOf(projectId),
+            workFsOf: (projectId) => later.projects().store.workFsOf(projectId),
             worktreePaths: (folder) => later.git().placed.checkouts.paths(folder),
             worktreeAt: (folder, cwd) => worktreePlaceOf(later.git().placed.checkouts, folder, cwd),
             gitStatus: (cwd) => later.git().placed.statuses.status(cwd),
@@ -428,7 +426,7 @@ export async function wireAgents({
         // A chat on screen keeps its thread and lets go of an idle CLI, or a canvas of chats holds a process each for as long as it is open.
         releaseProcessAfterMs: CHAT_PROCESS_IDLE_MS,
         attachments,
-        checkpoints: turnCheckpoints(machineService(checkpoints), { chats: () => chats.list(), environments }),
+        checkpoints: turnCheckpoints(checkpoints, { chats: () => chats.list(), environments }),
         contextUrl: runtime.contextUrl,
         spawn: seams.chatSpawn,
         env: seams.env,
@@ -482,7 +480,7 @@ export async function wireAgents({
 
                 const inside = environments.locationOf(place.projectId) !== null;
                 // A set is kept by where it lies, so an agent inside never gets one of the machine's at the same path.
-                const set = onProjectFs(later.projects().store.fsOf(place.projectId), () => git.worktrees.sets.holdingKnown(cwd));
+                const set = onGit(gitExecutorOn(later.projects().store.fsOf(place.projectId)), () => git.placed.worktrees.sets.holdingKnown(cwd));
 
                 return grantedFolders(
                     // The folders a person added are the machine's, which an agent inside cannot reach.

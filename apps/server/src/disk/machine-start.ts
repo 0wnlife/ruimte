@@ -144,6 +144,11 @@ async function checkoutOf(folder: string): Promise<Checkout | null> {
     }
 }
 
+/* The git folder of the repository a folder is in, told without starting git; null outside one, and where it cannot be told. */
+export async function gitFolderOf(folder: string): Promise<string | null> {
+    return await sharedGitFolder(await realOfNearest(folder));
+}
+
 /* The git folder a folder that can be written inside shares with its other worktrees, which are then no safer than it is. */
 async function sharedGitFolder(folder: string): Promise<string | null> {
     try {
@@ -221,9 +226,16 @@ async function reaches(inside: InsideFolders, folders: readonly string[], folder
     return folders[shared.indexOf(checkout.common)] ?? null;
 }
 
-type Judged = { folder: string; refusal: null } | { refusal: string };
+/* Where a program may start that was asked for in a folder. */
+export type StartPlace =
+    // On this machine, in the folder that was judged, by its real path.
+    | { kind: 'here'; folder: string }
+    // Inside an environment, since a process there can write `written`.
+    | { kind: 'inside'; written: string; refusal: string }
+    | { kind: 'unknown'; refusal: string };
 
-async function judge(folder: string, program: string | undefined): Promise<Judged> {
+/* Where git, or the program called `program`, may start for a folder. Whoever can run it inside asks this and adds which environment that is. */
+export async function startPlaceOf(folder: string, program?: string): Promise<StartPlace> {
     const what = program ?? 'Git';
     let judged = folder;
 
@@ -247,22 +259,27 @@ async function judge(folder: string, program: string | undefined): Promise<Judge
 
             if (reached !== null) {
                 return {
-                    refusal: `${what} does not start here, since a process inside an environment can write ${reached}. It has to run inside, which is not built yet, so use a terminal of the project.`
+                    kind: 'inside',
+                    written: reached,
+                    refusal: `${what} does not start here, since a process inside an environment can write ${reached}. It has to run inside, so use a terminal of the project.`
                 };
             }
         } catch {
             return {
+                kind: 'unknown',
                 refusal: `${what} does not start in ${folder}: Ruimte cannot tell whether a process inside an environment can write there. Use a terminal of the project.`
             };
         }
     }
 
-    return { folder: judged, refusal: null };
+    return { kind: 'here', folder: judged };
 }
 
 /* Why git, or the program called `program`, may not start on this machine in a folder; null when it may. */
 export async function startRefusal(folder: string, program?: string): Promise<string | null> {
-    return (await judge(folder, program)).refusal;
+    const place = await startPlaceOf(folder, program);
+
+    return place.kind === 'here' ? null : place.refusal;
 }
 
 /*
@@ -270,11 +287,11 @@ export async function startRefusal(folder: string, program?: string): Promise<st
  * judged, by its real path, so a link that changes between the two leads nowhere else.
  */
 export async function refuseStartInside(folder: string, program?: string): Promise<string> {
-    const judged = await judge(folder, program);
+    const place = await startPlaceOf(folder, program);
 
-    if (judged.refusal !== null) {
-        throw new RunsInsideError('runs-inside', judged.refusal);
+    if (place.kind !== 'here') {
+        throw new RunsInsideError('runs-inside', place.refusal);
     }
 
-    return judged.folder;
+    return place.folder;
 }

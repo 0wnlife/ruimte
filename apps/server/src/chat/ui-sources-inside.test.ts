@@ -1,7 +1,7 @@
 import { expect, test } from 'bun:test';
 import type { ChatInfo, GitStatus } from '@ruimte/contracts';
 import { storedPlace } from '../disk/fs-place.ts';
-import { instanceKey } from '../disk/place-key.ts';
+import { instanceKey, projectKey } from '../disk/place-key.ts';
 import { currentGit } from '../git/executor.ts';
 import { placeInside } from '../testing/fake-instance.ts';
 import { FakeProjectFs } from '../testing/fake-project-fs.ts';
@@ -97,4 +97,39 @@ test('an environment that is not ready refuses with its reason', async () => {
     });
 
     await expect(host.capture(info())).rejects.toMatchObject({ reason: 'access-unavailable', message: expect.stringContaining('not ready') });
+});
+
+test('a folder of the machine bound to an environment reads its files here and runs its git there', async () => {
+    const { fs, hosts, reads } = inside();
+    const works = new FakeProjectFs({ place: { kind: 'mounted', id: projectKey('p'), life: 1 } });
+    const host = ruimteUiSources({
+        ...hosts,
+        fsOf: () => fs,
+        workFsOf: () => works,
+        gitStatus: async (cwd) => {
+            reads.push({ cwd, on: currentGit().fs.place.kind });
+            return statusOf();
+        }
+    });
+    const access = await host.capture(info());
+
+    await host.sources['git.status']!.read(info(), { repo: '.' }, new AbortController().signal, access);
+    expect(reads).toEqual([{ cwd: FOLDER, on: 'mounted' }]);
+});
+
+test('while the environment of a bound folder is not ready its files still open, and what needs git says why', async () => {
+    const { hosts } = inside();
+    const host = ruimteUiSources({
+        ...hosts,
+        workFsOf: () => {
+            throw new Error('Box is stopped');
+        }
+    });
+    const access = await host.capture(info());
+
+    expect(await host.link!(info(), access, { type: 'File', path: 'README.md' })).toMatchObject({ state: 'chip' });
+    await expect(host.link!(info(), access, { type: 'Diff', path: 'src/a.ts' })).rejects.toMatchObject({
+        reason: 'access-unavailable',
+        message: 'Box is stopped'
+    });
 });

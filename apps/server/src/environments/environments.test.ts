@@ -11,6 +11,7 @@ import { EnvironmentBindings } from './bindings.ts';
 import { shareInside, WRITE_HOOKS_SCRIPT } from './boot.ts';
 import { Environments, type TerminalPlace } from './environments.ts';
 import { INSTALL_TIMEOUT_MS } from './installs.ts';
+import type { StartFileGuest } from './instance-files.ts';
 import type { PlaceLookup } from './placement.ts';
 import type { EnvironmentAgents, EnvironmentProvider, EnvironmentState, EnvironmentStatus } from './provider.ts';
 import { CHAT_ID_VARIABLE } from './start-owner.ts';
@@ -32,6 +33,8 @@ let holders: Map<string, string[]>;
 let located: LocatedProject[];
 let logged: string[];
 let environments: Environments;
+// Never opens, so only what a test asks of the files inside meets one.
+let startFs: StartFileGuest;
 let fake: ReturnType<typeof fakeSpawn>;
 const state = { value: 'running' as EnvironmentState };
 
@@ -40,6 +43,7 @@ function withProviders(...providers: EnvironmentProvider[]): void {
 }
 
 function setUp(reply: (argv: string[]) => Answer, path?: string): void {
+    startFs = () => new Promise<never>(() => undefined);
     fake = fakeSpawn(reply);
     environments = new Environments({
         path,
@@ -48,6 +52,7 @@ function setUp(reply: (argv: string[]) => Answer, path?: string): void {
         folderOf: (projectId) => folders.get(projectId) ?? null,
         projectsHolding: (nodeId) => holders.get(nodeId) ?? [],
         located: () => located,
+        startFs: (started) => startFs(started),
         machineEnv: { PATH: '/usr/bin', HOME: '/home/me' },
         log: (message) => logged.push(message)
     });

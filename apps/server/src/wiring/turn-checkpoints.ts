@@ -1,18 +1,21 @@
 import type { ChatInfo } from '@ruimte/contracts';
 import type { Environments } from '../environments/environments.ts';
+import type { WorkPlaces } from '../environments/work-places.ts';
 import type { CheckpointService } from '../git/checkpoints.ts';
+import { gitExecutorOn, onGit } from '../git/executor.ts';
 
 interface TurnPlaces {
     chats(): Pick<ChatInfo, 'chatId' | 'cwd'>[];
-    environments: Pick<Environments, 'folderAt' | 'ownerOf'>;
+    environments: Pick<Environments, 'folderAt' | 'ownerOf'> & { work: Pick<WorkPlaces, 'at'> };
 }
 
 /*
- * The checkpoints of the turns, which name only the folder of the chat. They are taken on the machine, so a folder a
- * chat inside an environment works in, or one whose place cannot be told, has none: the same path here is other files.
+ * The checkpoints of the turns, which name only the folder of the chat. Git runs for them where the work in that folder
+ * runs, and there is none while that is not ready. A chat whose project lives in an instance, or whose place cannot be told,
+ * has none either: the same path here is other files.
  */
 export function turnCheckpoints(checkpoints: CheckpointService, { chats, environments }: TurnPlaces): CheckpointService {
-    const isHere = (cwd: string): boolean =>
+    const isOfMachine = (cwd: string): boolean =>
         chats()
             .filter((chat) => chat.cwd === cwd)
             .every((chat) => {
@@ -20,11 +23,20 @@ export function turnCheckpoints(checkpoints: CheckpointService, { chats, environ
 
                 return seen.kind === 'at' && seen.path === cwd;
             });
+    const inPlace = async <T>(cwd: string, work: () => Promise<T | null>): Promise<T | null> => {
+        if (!isOfMachine(cwd)) {
+            return null;
+        }
+
+        const place = await environments.work.at(cwd);
+
+        return place.kind === 'ready' ? await onGit(gitExecutorOn(place.fs), work) : null;
+    };
 
     return {
-        take: async (cwd) => (isHere(cwd) ? await checkpoints.take(cwd) : null),
-        diff: async (cwd, tree) => (isHere(cwd) ? await checkpoints.diff(cwd, tree) : null),
-        settle: async (cwd, tree) => (isHere(cwd) ? await checkpoints.settle(cwd, tree) : null),
-        head: async (cwd) => (isHere(cwd) ? await checkpoints.head(cwd) : null)
+        take: (cwd) => inPlace(cwd, () => checkpoints.take(cwd)),
+        diff: (cwd, tree) => inPlace(cwd, () => checkpoints.diff(cwd, tree)),
+        settle: (cwd, tree) => inPlace(cwd, () => checkpoints.settle(cwd, tree)),
+        head: (cwd) => inPlace(cwd, () => checkpoints.head(cwd))
     };
 }

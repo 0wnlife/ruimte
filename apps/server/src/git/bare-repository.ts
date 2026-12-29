@@ -79,7 +79,7 @@ async function namedIn(fs: ProjectFs, file: string, pattern: RegExp): Promise<st
     try {
         const named = pattern.exec(new TextDecoder().decode(await readAll(fs, file, MAX_POINTER)))?.[1]?.trim();
 
-        return named ? await fs.realpath(fs.path.resolve(fs.path.dirname(file), named)) : null;
+        return named ? await fs.realpath(fs.path.resolve(fs.path.dirname(file), fs.fromProgram(named))) : null;
     } catch {
         return null;
     }

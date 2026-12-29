@@ -3,6 +3,7 @@ import { join } from 'node:path';
 import type { WorktreeMergePayload, WorktreeSet } from '@ruimte/contracts';
 import type { AgentHost } from '../agent-calls/host.ts';
 import type { FsPlace } from '../disk/fs-place.ts';
+import { projectKey } from '../disk/place-key.ts';
 import { currentGit } from '../git/executor.ts';
 import type { AgentMerge, RepoWorktree } from '../git/worktree-host.ts';
 import { placeInside } from '../testing/fake-instance.ts';
@@ -116,6 +117,25 @@ describe('worktree tools over several repositories', () => {
         life = 2;
         await confirm();
         expect(places).toEqual([1, 2].map((each) => placeInside({ environment: 'dev/box', instance: 'one' }, each)));
+    });
+
+    test('a project bound to an environment has its worktrees listed there, though its files are here', async () => {
+        const places: string[] = [];
+        const host = hostWith([worktreeOf('api', 'lexer')]);
+
+        host.projects = Object.assign(Object.create(host.projects) as AgentHost['projects'], {
+            workFsOf: () => new FakeProjectFs({ place: { kind: 'mounted', id: projectKey('bound'), life: 1 } })
+        });
+        host.worktrees = {
+            ...host.worktrees!,
+            list: async () => {
+                places.push(currentGit().fs.place.kind);
+                return [worktreeOf('api', 'lexer')];
+            }
+        };
+        await fx.invoke('worktree_list', {}, 'term', host);
+
+        expect(places).toEqual(['mounted']);
     });
 
     test('a merge found without repo runs in the main checkout of its own repository', async () => {

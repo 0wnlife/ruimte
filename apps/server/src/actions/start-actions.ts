@@ -30,7 +30,7 @@ import { modeForOpening } from '../agent-calls/mode.ts';
 import { EFFORT_REFUSALS, selectionForOpening } from '../agent-calls/model.ts';
 import type { FirstPrompt } from '../agent-calls/pending-prompts.ts';
 import { checkCwd } from '../agent-calls/project-paths.ts';
-import { onProjectFs, projectFsOf, workPlaceOf, type WorkPlace } from '../agent-calls/project-place.ts';
+import { checkoutPathsOf, projectFsOf, workPlaceOf, type WorkPlace } from '../agent-calls/project-place.ts';
 import { reachedPlace } from '../agent-calls/reach.ts';
 import { refuseRemoteStart, resolveMachine, sourceCheckout } from '../agent-calls/remote-agent.ts';
 import { startInputHash } from '../agent-calls/start-claims.ts';
@@ -304,7 +304,7 @@ async function startWorktrees(
     cwd: string | undefined,
     wants: () => WorktreeWant[]
 ): Promise<{ source: string | undefined; made: StartWorktree[]; undo(): Promise<void> }> {
-    const from = await worktreeSource(caller, place.folder, cwd, place.fs);
+    const from = await worktreeSource(caller, place, cwd);
     refuseSetFields(from, { machine: remote, base: wants().some((want) => want.base !== undefined) });
     const source = remote ? await sourceCheckout(caller.host, place, caller.caller) : undefined;
     if (remote || dryRun) {
@@ -398,7 +398,7 @@ async function startDesignChat(input: StartInput, call: Parameters<StartHandler>
     const ceiling = modeForOpening(caller, input.mode ?? undefined);
     const selection = selectionForOpening(provider, true, input.model ?? undefined, input.effort ?? undefined, host.starts.preferredSelection(kind));
     requireInstalled(host.starts, await host.starts.installedAgents(), kind);
-    const prompt = await startPrompt(input.prompt ?? null, input.promptFile ?? null, host, place.folder, false);
+    const prompt = await startPrompt(input.prompt ?? null, input.promptFile ?? null, host, workPlaceOf(host.projects, place), false);
     requireTaskPrompt(input.task ?? null, prompt, false);
     refuseUntrustedStart(host, caller.caller, false, [{ provider: kind, chat: true }]);
     const runtimeMode = input.mode ?? undefined;
@@ -484,7 +484,7 @@ async function startDesignChat(input: StartInput, call: Parameters<StartHandler>
 
 /* A cwd a caller gave, judged on the file system its project lives on, git there listing the worktrees. */
 function checkWorkCwd(host: AgentHost, work: WorkPlace, cwd: string): Promise<string> {
-    return onProjectFs(work.fs, () => checkCwd(work.folder, cwd, (folder) => host.checkouts.paths(folder), work.fs));
+    return checkCwd(work.folder, cwd, checkoutPathsOf(host, work.projectId), work.fs);
 }
 
 const startAgent: StartHandler = (input, call) => callerStarts.run(call.actor.id, async () => await startAgentNow(input, call));
@@ -578,7 +578,7 @@ const startAgentNow: StartHandler = async (input, call) => {
 
     // Everything that touches the disk or git runs before the lock, so a slow repository holds up no save.
     const onLine = !chat || input.machine != null;
-    const prompt = await startPrompt(input.prompt ?? null, input.promptFile ?? null, host, work.folder, onLine, work.fs);
+    const prompt = await startPrompt(input.prompt ?? null, input.promptFile ?? null, host, work, onLine);
     requireTaskPrompt(input.task ?? null, prompt, onLine);
     const checkedCwd = input.cwd == null ? undefined : await checkWorkCwd(host, work, input.cwd);
     // A bounded opener gives no cwd, and an agent of another project stands in none of this one's folders, so the project's own folder is judged for both.

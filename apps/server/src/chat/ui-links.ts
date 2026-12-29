@@ -15,6 +15,11 @@ async function repositoryOf(disk: UiDisk, directory: string): Promise<string | n
     try {
         return await disk.real(await toplevel(directory));
     } catch (e) {
+        // Git that cannot run says nothing about the folder, and its reason is what the person reads.
+        if (e instanceof ChatUiRefusal) {
+            throw e;
+        }
+
         return nullUnlessInside(e);
     }
 }

@@ -83,7 +83,7 @@ beforeEach(async () => {
             }
         },
         projects: {
-            locationOf: () => null,
+            worksOnMachine: () => true,
             mutate: async (_id: string, apply: (current: ProjectContent) => unknown) => {
                 const mutation = (await apply(structuredClone(content))) as { content: ProjectContent | null; result: unknown };
                 content = mutation.content ?? content;

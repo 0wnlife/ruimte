@@ -16,6 +16,7 @@ import { CommitOrigins } from '../provenance/commit-origins.ts';
 import { ProvenanceService } from '../provenance/provenance-service.ts';
 import type { AgentsBundle } from './agents.ts';
 import type { GitBundle } from './git.ts';
+import { projectGitOf } from './inside-places.ts';
 import type { ProvidersBundle } from './providers.ts';
 import type { DaemonSeams } from './seams.ts';
 
@@ -92,7 +93,7 @@ export async function wireLanguage({
         repositoryOf: seams.git.repositoryOf,
         locate: (chatId) => projects.index.locate(chatId),
         folderOf: (projectId) => projects.index.folderOf(projectId),
-        fsOf: (projectId) => (projects.locationOf(projectId) === null ? null : projects.fsOf(projectId)),
+        gitOf: (projectId) => projectGitOf(projects, projectId),
         projectIds: () => projects.index.projectIds(),
         holders: (projectId) => projects.holdersOf(projectId),
         chat: (chatId) => provenanceChat(agents.chats, chatId)

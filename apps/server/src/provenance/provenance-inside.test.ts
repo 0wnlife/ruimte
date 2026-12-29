@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { AgentEvent } from '@adecore/agents/host';
 import type { ChatToolItem } from '@ruimte/contracts';
+import { gitExecutorOn } from '../git/executor.ts';
 import { placeInside } from '../testing/fake-instance.ts';
 import { FakeProjectFs } from '../testing/fake-project-fs.ts';
 import { ProvenanceService, type ProvenanceChat } from './provenance-service.ts';
@@ -42,7 +43,7 @@ function writeItem(path: string, content: string): ChatToolItem {
     };
 }
 
-async function serviceOn(fsOf: (projectId: string) => FakeProjectFs | null): Promise<ProvenanceService> {
+async function serviceOn(fsOf: (projectId: string) => FakeProjectFs): Promise<ProvenanceService> {
     const home = await mkdtemp(join(tmpdir(), 'provenance-inside-'));
     homes.push(home);
     return new ProvenanceService({
@@ -54,7 +55,7 @@ async function serviceOn(fsOf: (projectId: string) => FakeProjectFs | null): Pro
         chat: () => chatIn(FOLDER),
         // The machine's own answer must never be asked for a project inside.
         repositoryOf: () => Promise.reject(new Error('asked the machine')),
-        fsOf,
+        gitOf: (projectId) => gitExecutorOn(fsOf(projectId)),
         now: () => 1_800_000_000_000
     });
 }

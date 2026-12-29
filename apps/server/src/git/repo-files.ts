@@ -46,6 +46,14 @@ export async function removeRepoTree(path: string): Promise<void> {
     await orAbsent(currentGit().fs.deleteTree(path));
 }
 
+/*
+ * The mode of a folder that holds worktrees. Another user may run in an environment that shows a folder of the machine, and
+ * a folder only that one may read is closed to the machine.
+ */
+export function worktreeFolderMode(): number | undefined {
+    return currentGit().fs.place.kind === 'mounted' ? undefined : 0o700;
+}
+
 export async function makeRepoFolder(path: string, mode?: number): Promise<void> {
     await currentGit().fs.mkdir(path, { recursive: true, mode });
 }

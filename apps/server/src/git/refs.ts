@@ -54,7 +54,7 @@ async function ownGitDir(checkout: string): Promise<string | null> {
 
     const named = /^gitdir: (.+)$/m.exec(pointer)?.[1]?.trim();
 
-    return named === undefined ? dotGit : gitPaths().resolve(checkout, named);
+    return named === undefined ? dotGit : gitPaths().resolve(checkout, gitNative(named));
 }
 
 /*

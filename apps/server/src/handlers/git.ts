@@ -14,7 +14,7 @@ import type { Area } from '../area.ts';
 import { bestEffort } from '../best-effort.ts';
 import { storedPlace } from '../disk/fs-place.ts';
 import type { MachineHome } from '../disk/machine-home.ts';
-import { readyFs, type FsLookup } from '../disk/project-fs.ts';
+import type { FsLookup } from '../disk/project-fs.ts';
 import { type Dispatcher, type UsageCount } from '../dispatcher.ts';
 import { judgeChange, type InsidePlaces } from '../fs/inside-place.ts';
 import { GitActions } from '../git/actions.ts';
@@ -27,8 +27,9 @@ import { cloneRepository } from '../git/clone.ts';
 import { compareBranches, compareCommits, readSnapshot } from '../git/compare.ts';
 import { abortOperation, readConflict, readConflicts, resolveConflict, runOperation } from '../git/conflict.ts';
 import { diffCheckout, diffCommit, diffFile } from '../git/diff.ts';
-import { currentGit, gitExecutorOn, gitInside, gitPaths, onGit } from '../git/executor.ts';
+import { currentGit, gitExecutorOn, gitInside, gitOnMachine, gitPaths, MACHINE_GIT, onGit, onMachine } from '../git/executor.ts';
 import { findCommits } from '../git/find-commits.ts';
+import { gitAt } from '../git/folder-place.ts';
 import { IdentityReader } from '../git/identity.ts';
 import type { IgnoredCopies } from '../git/ignored-copies.ts';
 import { listIgnoredFiles } from '../git/ignored.ts';
@@ -124,8 +125,78 @@ export function gitArea(deps: GitDeps): Area {
         holders: [statuses],
         // A transfer that broke off starts over on a new bundle, so nobody reads the old one again.
         closed: (clientId) => bestEffort('Removing the bundles of a client that went', deps.bundles.letGo(clientId)),
-        handlers: (dispatcher) => registerRequests(placed(dispatcher, deps.placeOf), deps)
+        handlers: (dispatcher) => {
+            registerUnplaced(dispatcher, deps);
+            registerRequests(placed(dispatcher, deps.placeOf), deps);
+        }
     };
+}
+
+/* The requests that decide themselves where git runs: they name folders of several projects, or stand while git cannot run. */
+function registerUnplaced(dispatcher: Dispatcher, { statuses, machineHome, placeOf }: GitDeps): void {
+    const identities = new IdentityReader();
+
+    dispatcher.register('git.watch', async (payload, client) => {
+        const ofMachine = payload.projectId === undefined;
+        // Noted before anything is awaited: the client may leave meanwhile, and one that is refused for now hears once git can run.
+        if (ofMachine) {
+            statuses.expect(client.id, payload.cwd);
+        }
+
+        const access = async (): Promise<void> => {
+            if (!gitInside()) {
+                await machineHome.refuse(payload.cwd);
+            }
+        };
+        const watching = async () => {
+            const place = await placeOf(payload);
+
+            if (place.kind === 'not-ready' && ofMachine) {
+                await machineHome.refuse(payload.cwd).catch((error: unknown) => {
+                    onMachine(() => statuses.unwatch(client.id, payload.cwd));
+                    throw error;
+                });
+            }
+
+            return await onGit(gitAt(place), async () => {
+                if (ofMachine && !statuses.expects(client.id, payload.cwd)) {
+                    return {};
+                }
+                await statuses.watch(client.id, payload.cwd, access());
+                if (client.closed) {
+                    statuses.detachAll(client.id);
+                    return {};
+                }
+                // Read after the watch is up, so a write in between is in this status or reported after it.
+                return payload.status === true ? { status: await statuses.status(payload.cwd) } : {};
+            });
+        };
+
+        return await inTime(watching());
+    });
+
+    // A folder of the machine is let go whatever became of its environment, or its client would hear of it until it disconnects.
+    dispatcher.register('git.unwatch', async (payload, client) => {
+        const executor = payload.projectId === undefined ? MACHINE_GIT : gitAt(await placeOf(payload));
+
+        onGit(executor, () => statuses.unwatch(client.id, payload.cwd));
+
+        return {};
+    });
+
+    dispatcher.register('git.identity', async ({ paths, projectId }) => {
+        await Promise.all(paths.map((path) => machineHome.refuse(path)));
+
+        return await identities.read(paths, async (path) => {
+            const place = await placeOf({ cwd: path, ...(projectId === undefined ? {} : { projectId }) });
+
+            if (place.kind === 'ready') {
+                onGit(gitExecutorOn(place.fs), () => onTheMachineOnly('Reading the author identity'));
+            }
+
+            return place;
+        });
+    });
 }
 
 /* The dispatcher with every handler run in the place its payload names, so the git modules need no word of it. */
@@ -139,7 +210,7 @@ function placed(dispatcher: Dispatcher, placeOf: GitDeps['placeOf']): Pick<Dispa
             dispatcher.register(
                 type,
                 async (payload, client) => {
-                    const executor = gitExecutorOn(readyFs(await placeOf(payload)));
+                    const executor = gitAt(await placeOf(payload));
 
                     return await onGit(executor, () => handler(payload, client));
                 },
@@ -153,6 +224,13 @@ function placed(dispatcher: Dispatcher, placeOf: GitDeps['placeOf']): Pick<Dispa
 function onTheMachineOnly(what: string): void {
     if (gitInside()) {
         throw new GitError('git-failed', `${what} is not available for a checkout inside an environment.`);
+    }
+}
+
+/* Refuses a request that runs git on the machine for a checkout whose work runs inside an environment, also when its files are here. */
+function refuseWorkInside(what: string): void {
+    if (!gitOnMachine()) {
+        throw new GitError('git-failed', `${what} is not available for a project whose work runs inside an environment.`);
     }
 }
 
@@ -180,7 +258,6 @@ function registerRequests(dispatcher: Pick<Dispatcher, 'register'>, deps: GitDep
     // Inside an environment there is no state of the machine to leave out.
     const leftOut: LeftOut = async (top) => (gitInside() ? [] : await machineHome.stateWithin(top));
     const actions = new GitActions(leftOut);
-    const identities = new IdentityReader();
 
     // Judged before any git runs, like the file requests: a client asks about folders, never about the machine's own state.
     // Inside an environment the paths are not the machine's, and the environment's file guest keeps its own jail.
@@ -283,25 +360,6 @@ function registerRequests(dispatcher: Pick<Dispatcher, 'register'>, deps: GitDep
         return { agents: await deps.workingAgents(payload.paths) };
     });
 
-    dispatcher.register('git.watch', async (payload, client) => {
-        const watching = async () => {
-            await statuses.watch(client.id, payload.cwd, refuse(payload.cwd));
-            if (client.closed) {
-                statuses.detachAll(client.id);
-                return {};
-            }
-            // Read after the watch is up, so a write in between is in this status or reported after it.
-            return payload.status === true ? { status: await statuses.status(payload.cwd) } : {};
-        };
-
-        return await inTime(watching());
-    });
-
-    dispatcher.register('git.unwatch', (payload, client) => {
-        statuses.unwatch(client.id, payload.cwd);
-        return {};
-    });
-
     dispatcher.register('git.diff', async (payload) => {
         await refuseFiles(payload.cwd, payload.path === undefined ? [] : [payload.path]);
 
@@ -346,15 +404,9 @@ function registerRequests(dispatcher: Pick<Dispatcher, 'register'>, deps: GitDep
         return await blameFile(payload.cwd, payload.path);
     });
 
-    dispatcher.register('git.identity', async (payload) => {
-        onTheMachineOnly('Reading the author identity');
-        await refuse(...payload.paths);
-        return identities.read(payload.paths);
-    });
-
     // A person's handoff is theirs to vouch for, except for work this machine never vouched for itself: that stays so where it goes.
     dispatcher.register('git.bundle', async (payload, client) => {
-        onTheMachineOnly('Handing work to another machine');
+        refuseWorkInside('Handing work to another machine');
         await machineHome.refuse(payload.path);
         const id = crypto.randomUUID();
         bundles.admit(client.id, id);
@@ -374,7 +426,7 @@ function registerRequests(dispatcher: Pick<Dispatcher, 'register'>, deps: GitDep
     }));
 
     dispatcher.register('git.fetchBundle', async (payload) => {
-        onTheMachineOnly('Taking work from another machine');
+        refuseWorkInside('Taking work from another machine');
         const folder = await folderOf(payload.projectId);
         if (folder === null) {
             throw new CodedError('project-not-found', `No project ${payload.projectId} is on this machine`);

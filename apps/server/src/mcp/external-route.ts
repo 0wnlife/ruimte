@@ -9,7 +9,7 @@ import { projectFsOf } from '../agent-calls/project-place.ts';
 import { AgentFiles } from '../agent-files/files.ts';
 import type { ArtifactUploads } from '../agent-files/uploads.ts';
 import { ifInside } from '../disk/machine-start.ts';
-import { onMachine } from '../git/executor.ts';
+import { inFolder } from '../git/folder-place.ts';
 import { externalPlace } from '../tools/external-reach.ts';
 import type { Tool as KitTool } from '../tools/tool.ts';
 import { VERSION } from '../version.ts';
@@ -107,7 +107,7 @@ export async function callExternalTool(
 
                 return AgentFiles.of(
                     reached.folder,
-                    await onMachine(() => deps.host.checkouts.paths(reached.folder)).catch(ifInside([])),
+                    await inFolder(reached.folder, () => deps.host.checkouts.paths(reached.folder)).catch(ifInside([])),
                     deps.callerFolders?.(caller.id) ?? [],
                     deps.shotFolders
                 );

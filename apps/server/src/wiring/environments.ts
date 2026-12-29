@@ -5,6 +5,7 @@ import { homeFolder } from '@ruimte/service/home';
 import { provideInsideFolders } from '../disk/machine-start.ts';
 import { Environments } from '../environments/environments.ts';
 import type { EnvironmentAgents, EnvironmentProviders } from '../environments/provider.ts';
+import { provideFolderPlaces } from '../git/folder-place.ts';
 import type { ChatPlaces } from '../providers/chat-places.ts';
 import { installLineInside } from '../providers/install-line.ts';
 import { withRuimteMcp } from '../ruimte-mcp.ts';
@@ -56,6 +57,7 @@ export function wireEnvironments(
 
     environments.attach(providers);
     // From the first git on: a project bound before a restart has its repository read long before a client asks.
+    environments.onDispose(provideFolderPlaces((folder) => environments.work.at(folder)));
     environments.onDispose(
         provideInsideFolders({
             // Without the projects nobody knows which of them live in an instance, so nothing is said until they are wired.

@@ -1,7 +1,9 @@
+import { lstat } from 'node:fs/promises';
+import { dirname } from 'node:path';
 import type { GitDiffResult, GitRepo, UncopiedFile, Worktree, WorktreeMergePayload, WorktreeMergeResult, WorktreeSet } from '@ruimte/contracts';
 import { orUnseen } from '../disk/fs-error.ts';
 import { diffCheckout } from './diff.ts';
-import { currentGit, gitInside, gitPaths, gitWithin, realOfGit } from './executor.ts';
+import { currentGit, gitInside, gitOnMachine, gitPaths, gitReaches, gitWithin, realOfGit } from './executor.ts';
 import type { MergeProposalAnswer, MergeProposalAsk, MergeProposals } from './merge-proposals.ts';
 import { GitError, whenGitFails } from './run.ts';
 import { mergeBaseWith } from './status.ts';
@@ -201,6 +203,34 @@ async function insideWorktreeRoot(worktrees: Worktrees, folder: string): Promise
 }
 
 /*
+ * Where a worktree really is, or null in a folder the environment does not show, which is no reason to hide the others.
+ * A folder of the machine shown inside is read there and here, and a program inside may have put a link in its place that
+ * leads elsewhere here: only one that leads to the same folder on both sides counts.
+ */
+async function seenAt(path: string): Promise<string | null> {
+    const real = await orUnseen(currentGit().fs.realpath(path));
+
+    return real === null || gitOnMachine() || gitInside() || (await isPlainHere(real)) ? real : null;
+}
+
+/* Whether a path is there on the machine with no link in the part of it a program inside can write, which ends where the environment shows no more. */
+async function isPlainHere(path: string): Promise<boolean> {
+    for (let current = path; ; current = dirname(current)) {
+        const parent = dirname(current);
+
+        if (parent === current || !gitReaches(parent)) {
+            return true;
+        }
+
+        const found = await lstat(current).catch(() => null);
+
+        if (found === null || found.isSymbolicLink()) {
+            return false;
+        }
+    }
+}
+
+/*
  * The worktrees git lists that sit under the machine's worktree folder or that the daemon made, the rule a
  * save follows (`fs/write.ts`). Git takes a worktree's path from `.git/worktrees/<id>/gitdir`, a plain file in
  * the project, so a path only git names could point anywhere.
@@ -209,14 +239,12 @@ async function madeWorktreePaths(worktrees: Worktrees, folder: string): Promise<
     const [{ listed, made: registered }, root] = await Promise.all([
         worktrees.listedAndMade(folder),
         // Inside an environment the worktrees of a repository have a folder of their own there.
-        gitInside() ? insideWorktreeRoot(worktrees, folder) : realOfGit(worktrees.root)
+        gitInside() ? insideWorktreeRoot(worktrees, folder) : seenAt(worktrees.root)
     ]);
-    // A worktree in a folder the environment does not show is no reason to hide the others.
-    const seen = (path: string): Promise<string | null> => orUnseen(currentGit().fs.realpath(path));
-    const made = new Set(await Promise.all(registered.map(seen)));
+    const made = new Set(await Promise.all(registered.map(seenAt)));
     const kept = await Promise.all(
         listed.map(async (path) => {
-            const real = await seen(path);
+            const real = await seenAt(path);
 
             return real !== null && ((root !== null && gitWithin(root, real)) || made.has(real)) ? path : null;
         })

@@ -192,7 +192,12 @@ export class ProjectIndex {
 
     /* The folders of the projects on the machine, without the paths of projects inside an environment. */
     folders(): string[] {
-        return [...this.projects.values()].filter((project) => !project.inside).map((project) => project.folder);
+        return this.onMachine().map((project) => project.folder);
+    }
+
+    /* The projects whose folder is on the machine. */
+    onMachine(): { projectId: string; folder: string }[] {
+        return [...this.projects].flatMap(([projectId, { folder, inside }]) => (inside ? [] : [{ projectId, folder }]));
     }
 
     viewsOf(projectId: string): readonly ProjectView[] | null {

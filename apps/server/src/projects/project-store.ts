@@ -52,7 +52,7 @@ import { hostFs } from '../disk/host-fs.ts';
 import { INSIDE_TRASH, sweepInsideTrash } from '../disk/inside-trash.ts';
 import type { MachineHome } from '../disk/machine-home.ts';
 import { pathsOf } from '../disk/paths.ts';
-import type { ProjectFs } from '../disk/project-fs.ts';
+import type { FsLookup, ProjectFs } from '../disk/project-fs.ts';
 import {
     insideWorktreeRoot,
     insideWorktreeRootsOf,
@@ -139,6 +139,11 @@ function asProjectError(e: unknown): unknown {
 async function keptOverlayOf(path: string, fs: ProjectFs): Promise<Record<string, ProjectNodeOverlay>> {
     const read = await readPrivateFile(privatePathOf(path), { setAside: false, fs }).catch(() => null);
     return read?.kind === 'ok' ? read.document.overlay : {};
+}
+
+/* Where the commands of each project run (`WorkPlaces`). */
+export interface ProjectWorkSource {
+    now(projectId: string): FsLookup;
 }
 
 /* Before an environment is wired, or in a test of folder projects: only the machine's own disk. */
@@ -379,6 +384,8 @@ export class ProjectStore {
     private readonly writeIO: ProjectWriteIO;
     // Where a project's files are: the machine's disk, or the file guest of the environment it lives in.
     private files: ProjectFsSource = MACHINE_ONLY;
+    // Null on a machine without environments, where every project's work runs where its files are.
+    private work: ProjectWorkSource | null = null;
 
     constructor(home: string, links: ProjectLinks, overlays: ProjectOverlays, seams: WatchSeams = SYSTEM_WATCH, writeIO: ProjectWriteIO = PROJECT_WRITE_IO) {
         this.home = home;
@@ -395,6 +402,11 @@ export class ProjectStore {
         this.links = links;
         this.seams = seams;
         this.writeIO = writeIO;
+    }
+
+    /* Where the work of each project runs, once the environments are wired. */
+    useWork(work: ProjectWorkSource): void {
+        this.work = work;
     }
 
     /*
@@ -471,6 +483,27 @@ export class ProjectStore {
             throw new ProjectError('project-not-found', `No project ${projectId}`);
         }
         return this.fsOfEntry(entry);
+    }
+
+    /*
+     * The file system git runs through for a project. It differs from `fsOf` for a project on the machine whose folder is
+     * bound to an environment: its files are the machine's and its commands run inside.
+     */
+    workFsOf(projectId: string): ProjectFs {
+        const lookup = this.work?.now(projectId) ?? { kind: 'ready', fs: this.fsOf(projectId) };
+        if (lookup.kind === 'not-ready') {
+            throw new ProjectError('environment-not-ready', lookup.reason);
+        }
+        return lookup.fs;
+    }
+
+    /* Whether the commands of a project run on the machine itself; false as well while that cannot be told. */
+    worksOnMachine(projectId: string): boolean {
+        if (this.locationOf(projectId) !== null) {
+            return false;
+        }
+        const lookup = this.work?.now(projectId) ?? { kind: 'ready', fs: hostFs };
+        return lookup.kind === 'ready' && lookup.fs.place.kind === 'machine';
     }
 
     /* The instance a project lives in, from the registry as last read; null for a folder on the machine or one it does not know. */

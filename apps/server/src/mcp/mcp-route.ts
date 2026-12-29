@@ -8,7 +8,7 @@ import { AgentFiles } from '../agent-files/files.ts';
 import type { ArtifactUploads } from '../agent-files/uploads.ts';
 import { ifInside } from '../disk/machine-start.ts';
 import { errorText } from '../error-text.ts';
-import { onMachine } from '../git/executor.ts';
+import { inFolder } from '../git/folder-place.ts';
 import { ProjectError } from '../projects/project-error.ts';
 import { MCP_MAX_IMAGE_BYTES } from '../ruimte-mcp.ts';
 import { VERSION } from '../version.ts';
@@ -109,7 +109,7 @@ function toolContext(caller: string, deps: McpDeps): ToolContext {
 
         return AgentFiles.of(
             place.folder,
-            await onMachine(() => deps.host.checkouts.paths(place.folder)).catch(ifInside([])),
+            await inFolder(place.folder, () => deps.host.checkouts.paths(place.folder)).catch(ifInside([])),
             deps.callerFolders?.(caller) ?? [],
             deps.shotFolders
         );

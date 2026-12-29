@@ -900,6 +900,7 @@
             "addCheck": "{{name}} aan chat toevoegen",
             "logFailed": "Kon de log van {{name}} niet lezen",
             "signIn": "Log in bij de GitHub CLI op {{machine}} om pull requests te zien.",
+            "signInInside": "Log in bij de GitHub CLI in de omgeving van dit project om pull requests te zien.",
             "unreachable": "Kon geen pull requests van GitHub lezen.",
             "toChat": {
                 "check": "Check \"{{name}}\" van pull request #{{number}} is mislukt, {{lines}}.",

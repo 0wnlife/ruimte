@@ -4,9 +4,13 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { FakeWatch } from '@adecore/agents/testing';
 import { emptyCanvasView, type ProjectContent } from '@ruimte/contracts';
+import { hostFs } from '../disk/host-fs.ts';
 import { insideTrashOf } from '../disk/inside-trash.ts';
+import { projectKey } from '../disk/place-key.ts';
+import type { FsLookup } from '../disk/project-fs.ts';
 import { insideWorktreeRoot, locationKey } from '../environments/location.ts';
 import { FakeInstance } from '../testing/fake-instance.ts';
+import { FakeProjectFs } from '../testing/fake-project-fs.ts';
 import { settle } from '../testing/settle.ts';
 import type { SessionEvent } from '../wire.ts';
 import { DrawingStore } from './drawing-store.ts';
@@ -327,4 +331,31 @@ describe('a project that lives in an environment', () => {
         expect(made.summary.folder).toBe('/workspaces/new');
         expect(source.inside.exists('/workspaces/new/.ruimte/project.json')).toBe(true);
     });
+});
+
+test('the work of a project runs where its source says, apart from its files', async () => {
+    const { summary } = await store.openProject({ folder: PATH, location: LOCATION });
+    const inside = new FakeProjectFs({ place: { kind: 'mounted', id: projectKey(summary.projectId), life: 1 } });
+    let lookup: FsLookup = { kind: 'ready', fs: inside };
+
+    expect(store.workFsOf(summary.projectId)).toBe(store.fsOf(summary.projectId));
+    store.useWork({ now: () => lookup });
+    expect(store.workFsOf(summary.projectId)).toBe(inside);
+    lookup = { kind: 'not-ready', reason: 'the container is stopped' };
+    expect(() => store.workFsOf(summary.projectId)).toThrow('the container is stopped');
+    expect(store.worksOnMachine(summary.projectId)).toBe(false);
+});
+
+test('a project on the machine works there only while its source says so', async () => {
+    const folder = join(root, 'here');
+    await mkdir(folder);
+    const { summary } = await store.openProject({ folder });
+    let lookup: FsLookup = { kind: 'ready', fs: hostFs };
+
+    store.useWork({ now: () => lookup });
+    expect(store.worksOnMachine(summary.projectId)).toBe(true);
+    lookup = { kind: 'ready', fs: new FakeProjectFs({ place: { kind: 'mounted', id: projectKey(summary.projectId), life: 1 } }) };
+    expect(store.worksOnMachine(summary.projectId)).toBe(false);
+    lookup = { kind: 'not-ready', reason: 'the container is stopped' };
+    expect(store.worksOnMachine(summary.projectId)).toBe(false);
 });

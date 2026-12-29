@@ -8,7 +8,7 @@ import type { MachineHome } from '../disk/machine-home.ts';
 import { withScratch } from '../disk/project-fs.ts';
 import { addAll } from './add-all.ts';
 import { diffTrees } from './diff.ts';
-import { currentGit, gitCacheKey, gitInside, gitPaths } from './executor.ts';
+import { currentGit, gitCacheKey, gitInside, gitOnMachine, gitPath, gitPaths } from './executor.ts';
 import { copyRepoFile, gitPrinted, removeRepoFile, repoFileExists, repoKind } from './repo-files.ts';
 import { git, GitError, gitOrThrow, leavingOut, repositoryRoot, runGit, toplevel, verifyRev } from './run.ts';
 
@@ -94,15 +94,16 @@ async function writeTree(top: string, index: string, leftOut: readonly string[])
     }
 
     if (ignored.length === 0 && offDisk.length === 0) {
-        return await git(['write-tree'], top, { GIT_INDEX_FILE: index });
+        return await git(['write-tree'], top, { GIT_INDEX_FILE: gitPath(index) });
     }
 
     return await withScratch(currentGit().fs, async (scratch) => {
-        const env = { GIT_INDEX_FILE: gitPaths().join(scratch, 'index') };
+        const copy = gitPaths().join(scratch, 'index');
+        const env = { GIT_INDEX_FILE: gitPath(copy) };
 
         // Git writes no index for a checkout with nothing on disk to add.
         if (await repoFileExists(index)) {
-            await copyRepoFile(index, env.GIT_INDEX_FILE);
+            await copyRepoFile(index, copy);
         }
 
         if (!(await addIgnored(top, env, ignored))) {
@@ -234,11 +235,11 @@ export class Checkpoints implements CheckpointService {
     }
 
     /*
-     * The index a checkout's turns are written through: under the machine's own folder, or inside an environment
+     * The index a checkout's turns are written through: under the machine's own folder, or where git runs inside an environment
      * beside the checkout's git files, the one place there git can write that is the checkout's and not the person's.
      */
     private async indexFor(top: string): Promise<string | null> {
-        if (gitInside()) {
+        if (!gitOnMachine()) {
             const printed = (await git(['rev-parse', '--git-path', 'ruimte-checkpoint.index'], top))?.trim();
             return printed ? gitPrinted(top, printed) : null;
         }
@@ -257,7 +258,7 @@ export class Checkpoints implements CheckpointService {
         }
         const leftOut = await this.leftOut(top);
         return await queue.run(gitCacheKey(index), async () => {
-            const env = { GIT_INDEX_FILE: index };
+            const env = { GIT_INDEX_FILE: gitPath(index) };
             // Only this queue writes the index, so a lock here is one a stopped daemon left behind.
             await removeRepoFile(`${index}.lock`);
 

@@ -1,7 +1,7 @@
 import { ToolRefusal } from '@adecore/agents/context';
 import { field, type AgentHost } from './host.ts';
 import { checkCwd, storedCwd } from './project-paths.ts';
-import { onProjectFs, projectFsOf } from './project-place.ts';
+import { checkoutPathsOf, projectFsOf } from './project-place.ts';
 
 interface RemoteTarget {
     machineId: string;
@@ -20,12 +20,16 @@ function machineLines(machines: ReturnType<NonNullable<AgentHost['remote']>['mac
  * that this machine can work in (a person linked the two machines) is one, so an agent never reaches
  * a machine nobody opened to it.
  */
-export function resolveMachine(host: Pick<AgentHost, 'remote' | 'projects'>, projectId: string, name: string): RemoteTarget {
-    // The checkout that goes along is made with git on this machine, where the path of a project inside an environment is another folder.
-    if (projectFsOf(host.projects, projectId).place.kind !== 'machine') {
+export function resolveMachine(
+    host: { remote?: AgentHost['remote']; projects: Pick<AgentHost['projects'], 'worksOnMachine'> },
+    projectId: string,
+    name: string
+): RemoteTarget {
+    // The checkout that goes along is made with git on this machine, which never runs in a folder an environment can write.
+    if (host.projects.worksOnMachine?.(projectId) === false) {
         throw new ToolRefusal(
             'project-inside',
-            'This project lives inside an environment, and an agent on another machine works only for a project on this machine; leave out machine'
+            'The work of this project runs inside an environment, and only a project whose work runs on this machine gives a task to another one; leave out machine'
         );
     }
 
@@ -96,5 +100,5 @@ export async function sourceCheckout(
         return place.folder;
     }
     const fs = projectFsOf(host.projects, place.projectId);
-    return await onProjectFs(fs, () => checkCwd(place.folder, cwd, (folder) => host.checkouts.paths(folder), fs)).catch(() => place.folder);
+    return await checkCwd(place.folder, cwd, checkoutPathsOf(host, place.projectId), fs).catch(() => place.folder);
 }

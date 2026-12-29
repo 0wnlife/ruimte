@@ -1,7 +1,10 @@
 import { describe, expect } from 'bun:test';
 import { join, resolve } from 'node:path';
 import type { GitReposResult } from '@ruimte/contracts';
+import { projectKey } from '../disk/place-key.ts';
+import { FakeProjectFs } from '../testing/fake-project-fs.ts';
 import { beforeEach, test } from '../testing/machine-test.ts';
+import { gitExecutorOn, onGit } from './executor.ts';
 import { REPO_CACHE_TTL_MS, RepoListCache } from './repo-cache.ts';
 
 const folder = resolve('/work/apps');
@@ -47,6 +50,16 @@ describe('RepoListCache', () => {
         expect(await first).toEqual(await second);
         expect(await cache.get(folder)).toEqual(await first);
         expect(listed).toEqual([folder]);
+    });
+
+    test('a folder whose git runs inside an environment is dropped by a change on this machine too', async () => {
+        const shown = new FakeProjectFs({ place: { kind: 'mounted', id: projectKey('app'), life: 1 } });
+        await onGit(gitExecutorOn(shown), async () => {
+            await listedOnce();
+            cache.forget([alpha]);
+            void cache.get(folder);
+        });
+        expect(listed).toHaveLength(2);
     });
 
     test('a fresh ask lists again within the time and leaves its list for the next ask', async () => {

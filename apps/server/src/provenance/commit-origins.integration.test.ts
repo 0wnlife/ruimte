@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import type { AgentEvent } from '@adecore/agents/host';
 import type { GitActionPayload, ProvenanceCommit, ServerFrame, WorktreeMergePayload } from '@ruimte/contracts';
 import { Dispatcher } from '../dispatcher.ts';
+import { MACHINE_GIT } from '../git/executor.ts';
 import { machineService } from '../git/machine.ts';
 import { gitIn, initRepo, NO_WORKTREE_AGENTS, repoSnapshots, testWorktrees, type RepoSnapshots } from '../git/test-repo.ts';
 import { WorktreeMerge } from '../git/worktree-merge.ts';
@@ -67,7 +68,7 @@ beforeEach(async () => {
     });
 
     provenance = new ProvenanceService({
-        fsOf: () => null,
+        gitOf: () => MACHINE_GIT,
         home,
         locate: () => ({ projectId: 'p1', folder: repo }),
         folderOf: () => repo,

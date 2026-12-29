@@ -2,6 +2,7 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 import { orAbsent, ProjectFsError } from '../disk/fs-error.ts';
 import { cacheKey } from '../disk/fs-place.ts';
 import { hostFs } from '../disk/host-fs.ts';
+import { gitFolderOf, RunsInsideError } from '../disk/machine-start.ts';
 import { isBelow, isInside, type PathFlavor } from '../disk/paths.ts';
 import type { OutputStream, ProjectFs } from '../disk/project-fs.ts';
 import { GIT, isTrustedGitFolder, refusedAsBare } from './bare-repository.ts';
@@ -56,6 +57,13 @@ const KILLED_CODE = 137;
 
 // Far past what git prints about the largest checkout. An environment decides what its git prints, and the daemon holds it whole.
 const INSIDE_MAX_OUTPUT = 256 * 1024 * 1024;
+
+/*
+ * A folder of the machine shown inside belongs to the user of the machine, who often is another one than the user inside, and
+ * git refuses a repository of another user. The project was bound to the environment for its work to run there, so there it is
+ * trusted. Set for the run alone, never in a configuration file.
+ */
+const OWNED_BY_ANOTHER: Record<string, string> = { GIT_CONFIG_COUNT: '1', GIT_CONFIG_KEY_0: 'safe.directory', GIT_CONFIG_VALUE_0: '*' };
 
 /*
  * A run git had no part in. A program that cannot start reads as code 128, the same code git itself uses for "this is
@@ -118,12 +126,35 @@ class LineReader {
     }
 }
 
+/*
+ * Throws when git found no repository inside while the folder is in one whose git folder the environment does not show, as
+ * for a worktree of a repository elsewhere. It would read as a folder in no repository, which the person knows is not so.
+ */
+async function refuseUnshown(fs: ProjectFs, cwd: string): Promise<void> {
+    const gitFolder = fs.place.kind === 'mounted' ? await gitFolderOf(cwd) : null;
+
+    if (gitFolder === null) {
+        return;
+    }
+
+    try {
+        fs.toProgram(gitFolder);
+    } catch (error) {
+        if (error instanceof ProjectFsError && error.code === 'outside-root') {
+            throw new RunsInsideError('runs-inside', `Git runs inside the environment of this project, and its repository is not there: ${error.message}.`);
+        }
+
+        throw error;
+    }
+}
+
 /* Git through a `ProjectFs`. No run has a deadline but one the caller gave, since a git that writes is never ended on a clock. */
 export function gitExecutorOn(fs: ProjectFs): GitExecutor {
+    const always = fs.place.kind === 'mounted' ? OWNED_BY_ANOTHER : {};
     const maxBytes = fs.place.kind === 'machine' ? null : INSIDE_MAX_OUTPUT;
     const spawn = async (command: readonly string[], cwd: string, { env, stdin, timeoutMs }: GitOptions): Promise<GitResult<Uint8Array>> => {
         try {
-            return await fs.spawn(command, { cwd, env, stdin, timeoutMs: timeoutMs ?? null, maxBytes });
+            return await fs.spawn(command, { cwd, env: { ...always, ...env }, stdin, timeoutMs: timeoutMs ?? null, maxBytes });
         } catch (error) {
             return withoutGit(error, 'git', timeoutMs);
         }
@@ -147,6 +178,10 @@ export function gitExecutorOn(fs: ProjectFs): GitExecutor {
             if (refusedAsBare(result.code, result.stderr) && (await isTrustedGitFolder(fs, cwd))) {
                 return await spawn(['git', ...args], cwd, options);
             }
+            // What git says when it finds no repository, among other things.
+            if (result.code === 128) {
+                await refuseUnshown(fs, cwd);
+            }
 
             return result;
         },
@@ -163,7 +198,7 @@ export function gitExecutorOn(fs: ProjectFs): GitExecutor {
             try {
                 const { code } = await fs.run([...started, ...args], {
                     cwd,
-                    env: { GIT_TERMINAL_PROMPT: '0', LC_ALL: 'C', ...options.env },
+                    env: { ...always, GIT_TERMINAL_PROMPT: '0', LC_ALL: 'C', ...options.env },
                     stdin: options.stdin,
                     timeoutMs: null,
                     signal: canceled.signal,
@@ -182,6 +217,15 @@ export function gitExecutorOn(fs: ProjectFs): GitExecutor {
                 return { ...withoutGit(error, command, undefined), stdout: '' };
             }
         }
+    };
+}
+
+/* Git that cannot run now, for work on files at `fs` that may need no git at all: each run throws why. */
+export function refusedGit(fs: ProjectFs, reason: unknown): GitExecutor {
+    return {
+        fs,
+        run: () => Promise.reject(reason),
+        stream: () => Promise.reject(reason)
     };
 }
 
@@ -231,9 +275,36 @@ export function realOfGit(path: string): Promise<string | null> {
     return orAbsent(currentGit().fs.realpath(path));
 }
 
-/* A path git printed, in the executor's flavor: on Windows git writes `C:/x/y`. */
-export function gitNative(path: string): string {
+/* A path in the separators of the executor's flavor, whoever wrote it. */
+export function gitFlavored(path: string): string {
     return nativePath(path, gitPaths().sep === '\\' ? 'win32' : 'linux');
+}
+
+/* A path git printed or keeps in a file, as the executor has it: on Windows git writes `C:/x/y`, and inside an environment the path there. */
+export function gitNative(path: string): string {
+    return gitFlavored(currentGit().fs.fromProgram(path));
+}
+
+/* A path for an argument or a variable of git; a relative one stays as it is. */
+export function gitPath(path: string): string {
+    const { fs } = currentGit();
+
+    return fs.path.isAbsolute(path) ? fs.toProgram(path) : path;
+}
+
+/* Whether git finds a folder where it runs, which it does not for one the environment does not show. */
+export function gitReaches(folder: string): boolean {
+    try {
+        currentGit().fs.toProgram(folder);
+
+        return true;
+    } catch (error) {
+        if (error instanceof ProjectFsError && error.code === 'outside-root') {
+            return false;
+        }
+
+        throw error;
+    }
 }
 
 /* What a cache of something about a path keys on, in the place git runs in. */
@@ -241,7 +312,15 @@ export function gitCacheKey(path: string): string {
     return cacheKey(currentGit().fs.place, path);
 }
 
-/* Whether git runs inside an environment right now, where the machine's own files and tools are out of reach. */
+/*
+ * Whether the repository lies inside an environment, where the machine's own files are out of reach. False for a folder of
+ * the machine whose git runs inside: its paths, registers and checks are the machine's (`gitOnMachine`).
+ */
 export function gitInside(): boolean {
     return currentGit().fs.place.kind === 'environment';
+}
+
+/* Whether git runs on the machine itself, so what it is given and leaves behind may lie anywhere here. */
+export function gitOnMachine(): boolean {
+    return currentGit().fs.place.kind === 'machine';
 }

@@ -8,6 +8,7 @@ import type { ChatToolItem, ChatTurnItem, ProvenanceRun } from '@ruimte/contract
 import { MachineHome } from '../disk/machine-home.ts';
 import { provideInsideFolders } from '../disk/machine-start.ts';
 import { Checkpoints } from '../git/checkpoints.ts';
+import { MACHINE_GIT } from '../git/executor.ts';
 import { machineService } from '../git/machine.ts';
 import { gitIn, repoTemplate, type RepoTemplate } from '../git/test-repo.ts';
 import type { SessionEvent } from '../wire.ts';
@@ -82,7 +83,7 @@ async function setup(options: { project?: boolean; git?: boolean; open?: (repo: 
         promptOf: (turnId) => prompts.get(turnId) ?? null
     };
     const service = new ProvenanceService({
-        fsOf: () => null,
+        gitOf: () => MACHINE_GIT,
         home,
         locate: () => (options.project === false ? null : { projectId: 'p1', folder: repo }),
         folderOf: (projectId) => (projectId === 'p1' ? repo : null),

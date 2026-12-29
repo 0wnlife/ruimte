@@ -346,44 +346,47 @@ describe('changesOfBranches', () => {
 
     test('reads every branch in two calls, counts the checks and the unresolved threads, and leaves out a branch without a pull request', async () => {
         const calls: string[][] = [];
-        const provider = new GitHubProvider(async (args) => {
-            calls.push(args);
-            const answer =
-                calls.length === 1
-                    ? answerOf({ p0: { nodes: [node(3, 'OPEN', 'fork'), node(7, 'OPEN')] }, p1: { nodes: [] } })
-                    : answerOf({
-                          p0: {
-                              number: 7,
-                              title: 'Fix the lexer',
-                              state: 'OPEN',
-                              isDraft: true,
-                              url: 'https://github.com/owner/app/pull/7',
-                              reviewDecision: 'APPROVED',
-                              commits: {
-                                  nodes: [
-                                      {
-                                          commit: {
-                                              statusCheckRollup: {
-                                                  contexts: {
-                                                      checkRunCountsByState: [
-                                                          { state: 'SUCCESS', count: 4 },
-                                                          { state: 'IN_PROGRESS', count: 1 },
-                                                          { state: 'TIMED_OUT', count: 1 },
-                                                          { state: 'STALE', count: 0 }
-                                                      ],
-                                                      statusContextCountsByState: [{ state: 'SUCCESS', count: 1 }]
+        const provider = new GitHubProvider(
+            async (args) => {
+                calls.push(args);
+                const answer =
+                    calls.length === 1
+                        ? answerOf({ p0: { nodes: [node(3, 'OPEN', 'fork'), node(7, 'OPEN')] }, p1: { nodes: [] } })
+                        : answerOf({
+                              p0: {
+                                  number: 7,
+                                  title: 'Fix the lexer',
+                                  state: 'OPEN',
+                                  isDraft: true,
+                                  url: 'https://github.com/owner/app/pull/7',
+                                  reviewDecision: 'APPROVED',
+                                  commits: {
+                                      nodes: [
+                                          {
+                                              commit: {
+                                                  statusCheckRollup: {
+                                                      contexts: {
+                                                          checkRunCountsByState: [
+                                                              { state: 'SUCCESS', count: 4 },
+                                                              { state: 'IN_PROGRESS', count: 1 },
+                                                              { state: 'TIMED_OUT', count: 1 },
+                                                              { state: 'STALE', count: 0 }
+                                                          ],
+                                                          statusContextCountsByState: [{ state: 'SUCCESS', count: 1 }]
+                                                      }
                                                   }
                                               }
                                           }
-                                      }
-                                  ]
-                              },
-                              reviewThreads: { nodes: [{ isResolved: true }, { isResolved: false }] }
-                          }
-                      });
+                                      ]
+                                  },
+                                  reviewThreads: { nodes: [{ isResolved: true }, { isResolved: false }] }
+                              }
+                          });
 
-            return { code: 0, stderr: '', stdout: answer.stdout ?? '' };
-        });
+                return { code: 0, stderr: '', stdout: answer.stdout ?? '' };
+            },
+            async () => false
+        );
 
         expect([...(await provider.changesOfBranches(REPO, ['lexer', 'no "quotes"']))]).toEqual([
             [
@@ -437,13 +440,16 @@ describe('checkLog', () => {
 
     test('reads the log from a gh that does not know the flag for colors', async () => {
         const calls: string[][] = [];
-        const provider = new GitHubProvider(async (args) => {
-            calls.push(args);
+        const provider = new GitHubProvider(
+            async (args) => {
+                calls.push(args);
 
-            return args.includes('--allow-escape-sequences')
-                ? { code: 1, stdout: '', stderr: 'unknown flag: --allow-escape-sequences\n\nUsage:  gh api <endpoint> [flags]\n' }
-                : { code: 0, stdout: 'one\ntwo\n', stderr: '' };
-        });
+                return args.includes('--allow-escape-sequences')
+                    ? { code: 1, stdout: '', stderr: 'unknown flag: --allow-escape-sequences\n\nUsage:  gh api <endpoint> [flags]\n' }
+                    : { code: 0, stdout: 'one\ntwo\n', stderr: '' };
+            },
+            async () => false
+        );
 
         expect(await provider.checkLog(REPO, check)).toEqual({ log: 'one\ntwo', cut: false });
         expect(calls).toHaveLength(2);
@@ -452,11 +458,14 @@ describe('checkLog', () => {
     test('asks gh to keep only the end of a long log while it streams, and reads a full end as cut', async () => {
         let kept: number | undefined;
         const end = `${'x'.repeat(HOST_LIMITS.checkLog * 2 - 10)}\nlast line`;
-        const provider = new GitHubProvider(async (_args, _cwd, options) => {
-            kept = options?.keepTail;
+        const provider = new GitHubProvider(
+            async (_args, _cwd, options) => {
+                kept = options?.keepTail;
 
-            return { code: 0, stdout: end.slice(-HOST_LIMITS.checkLog * 2), stderr: '' };
-        });
+                return { code: 0, stdout: end.slice(-HOST_LIMITS.checkLog * 2), stderr: '' };
+            },
+            async () => false
+        );
         const read = await provider.checkLog(REPO, check, 1);
 
         expect(kept).toBe(HOST_LIMITS.checkLog * 2);

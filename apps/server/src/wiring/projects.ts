@@ -148,6 +148,7 @@ export async function wireProjects({ home, machineId, machineHome, stores, agent
     const store = seams.projectStore({ home, links, overlays });
     // Built before the projects, so a project that lives in an environment reaches its files through it from the first read.
     store.useFiles(later.environments().environments.files);
+    store.useWork(later.environments().environments.work);
     await store.hiddenAgents.load();
     await store.remote.load();
     await store.peers.load();
