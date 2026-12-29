@@ -105,6 +105,18 @@ export function countStatus(output: string): { changed: number; untracked: numbe
     return { changed: entries.length - untracked, untracked };
 }
 
+/* The changes in a checkout. `nested` are the other members of a worktree set inside it, which are checkouts of their own and not files of it. */
+export async function changesIn(checkout: string, nested: readonly string[]): Promise<{ changed: number; untracked: number }> {
+    // A submodule with changes, or with commits its pointer does not hold yet, is work too, whatever its `ignore` setting hides.
+    const status = await run(
+        ['status', '--porcelain=v2', '-z', '-uall', '--ignore-submodules=none', '--', '.', ...nested.map((path) => `:(exclude)${path}`)],
+        checkout,
+        READ_ONLY_GIT
+    );
+
+    return countStatus(status);
+}
+
 export function workSentence(branch: string, work: WorktreeWork, target: string | null): string {
     const parts = [
         `${work.changed} uncommitted ${work.changed === 1 ? 'file' : 'files'}`,
@@ -863,6 +875,13 @@ export class Worktrees {
         return { main, records, remembered, sharesEnvironment };
     }
 
+    /* The main checkout of a repository, and every other worktree git lists with where it stands. */
+    async located(repo: string): Promise<{ main: string; entries: LocatedWorktree[] }> {
+        const { main, entries } = await this.read(repo);
+
+        return { main, entries: (await this.locate(main, entries)).entries };
+    }
+
     /* What git lists with where each stands, and the register that says so. */
     private async locate(main: string, entries: readonly Listed[]): Promise<{ entries: LocatedWorktree[]; records: Map<string, WorktreeRecord> }> {
         const records = await this.registerOf(main).read();
@@ -1054,22 +1073,14 @@ export class Worktrees {
         if (missing || entry === null) {
             return { work: { changed: 0, untracked: 0, ahead, ...moved }, target };
         }
-        // The other members of a worktree set inside this one are checkouts of their own, not files of it.
-        const nested = await this.sets.nestedIn(entry.path);
-        const [status, operation, inSubmodules] = await Promise.all([
-            // A submodule with changes, or with commits its pointer does not hold yet, is work too, whatever its `ignore` setting hides.
-            run(
-                ['status', '--porcelain=v2', '-z', '-uall', '--ignore-submodules=none', '--', '.', ...nested.map((path) => `:(exclude)${path}`)],
-                entry.path,
-                READ_ONLY_GIT
-            ),
+        const [{ changed, untracked }, operation, inSubmodules] = await Promise.all([
+            changesIn(entry.path, await this.sets.nestedIn(entry.path)),
             this.operationIn(entry.path),
             countOwnSubmoduleCommits(entry.path, [
                 main,
                 ...entries.flatMap((other) => (other.standing.kind === 'there' && other.path !== entry.path ? [other.path] : []))
             ])
         ]);
-        const { changed, untracked } = countStatus(status);
         return { work: { changed, untracked, ahead: ahead + inSubmodules, ...(operation === null ? {} : { operation }), ...moved }, target };
     }
 

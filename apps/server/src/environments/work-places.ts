@@ -203,6 +203,11 @@ export class WorkPlaces {
         return this.filesOf(key)?.writesTo(folder) ?? false;
     }
 
+    /* Whether a process of a bound project changes only a copy of a folder of this machine. */
+    isCopy(key: PlaceKey, folder: string): boolean {
+        return this.filesOf(key)?.isCopy(folder) ?? false;
+    }
+
     /* The bound project a path that exists only inside belongs to; null for a path of the machine and one of no project bound now. */
     ownerOf(path: string): string | null {
         const owner = readInsideOnly(path)?.owner;

@@ -155,6 +155,7 @@ export function wireGit(
             'claim',
             'describe',
             'refuseElsewhere',
+            'located',
             'operationIn',
             'exclusive',
             'remove',

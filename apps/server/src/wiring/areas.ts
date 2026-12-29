@@ -140,8 +140,7 @@ export function daemonAreas(input: AreaInput, later: AreaLater): Area[] {
         environmentArea({
             environments: input.environments.environments,
             folderOf: (projectId) => store.index.folderOf(projectId),
-            holdersOf: (projectId) => store.holdersOf(projectId),
-            listWorktrees: (folder) => input.git.checkouts.paths(folder)
+            holdersOf: (projectId) => store.holdersOf(projectId)
         }),
         draftArea({ drafts: work.drafts, deviceOf: deviceNames(input) }),
         skillArea({ skills: () => agents.skills.list() }),

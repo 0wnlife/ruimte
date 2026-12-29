@@ -93,6 +93,7 @@ test.skipIf(process.platform === 'win32')('prepare finds the home, the login PAT
     // Linux names its network by the boot id and namespace; a system without /proc tells none.
     if (process.platform === 'linux') {
         expect(printed.network).toMatch(/^[0-9a-f-]+\/(net:\[\d+\]|uts:.+)$/);
+        expect(printed.container).toMatch(/^[0-9a-f-]+\/(mnt:\[\d+\]|uts:.+)$/);
     }
 });
 

@@ -202,13 +202,14 @@ const FIND_CLIS = [
 export const FIND_CLIS_SCRIPT = [...FIND_CLIS, 'exit 0'].join('\n');
 
 /*
- * Run once an environment runs, as `sh -c PREPARE_SCRIPT ruimte <relay|host> [cli executable...]`. It prints five lines:
- * the home folder; what Ruimte needs there and does not find; the two of `FIND_CLIS`; and which network it runs in
- * (`networkOf`). `$1` is `relay` when Ruimte has to reach the machine through a JavaScript runtime inside.
+ * Run once an environment runs, as `sh -c PREPARE_SCRIPT ruimte <relay|host> [cli executable...]`. It prints six lines:
+ * the home folder; what Ruimte needs there and does not find; the two of `FIND_CLIS`; which network it runs in;
+ * and which container. `$1` is `relay` when Ruimte has to reach the machine through a JavaScript runtime inside.
  *
  * The network is the kernel's boot id with the network namespace, or with the host name where the namespace cannot be
  * read, so two placements that reach one container through different execs know they share its loopback. Without a
- * boot id it is empty: a namespace number alone repeats on every other kernel.
+ * boot id it is empty: a namespace number alone repeats on every other kernel. The container is told the same way, by the
+ * mount namespace, since two containers may share a network and every one on the host network does.
  */
 export const PREPARE_SCRIPT = [
     'printf "%s\\n" "$HOME"',
@@ -220,9 +221,12 @@ export const PREPARE_SCRIPT = [
     'shift',
     ...FIND_CLIS,
     'ruimte_boot=$(cat /proc/sys/kernel/random/boot_id 2>/dev/null)',
-    'ruimte_net=$(readlink /proc/self/ns/net 2>/dev/null)',
-    '[ -z "$ruimte_net" ] && ruimte_name=$(uname -n 2>/dev/null) && [ -n "$ruimte_name" ] && ruimte_net="uts:$ruimte_name"',
-    'if [ -n "$ruimte_boot" ] && [ -n "$ruimte_net" ]; then printf "%s/%s" "$ruimte_boot" "$ruimte_net"; fi',
+    'ruimte_name=$(uname -n 2>/dev/null)',
+    'for ruimte_kind in net mnt; do',
+    'ruimte_ns=$(readlink "/proc/self/ns/$ruimte_kind" 2>/dev/null)',
+    '[ -z "$ruimte_ns" ] && [ -n "$ruimte_name" ] && ruimte_ns="uts:$ruimte_name"',
+    'if [ -n "$ruimte_boot" ] && [ -n "$ruimte_ns" ]; then printf "%s/%s\\n" "$ruimte_boot" "$ruimte_ns"; else echo; fi',
+    'done',
     'exit 0'
 ].join('\n');
 
@@ -240,11 +244,18 @@ function words(line: string): string[] {
         .filter((word) => word !== '');
 }
 
-/* What `PREPARE_SCRIPT` printed, line by line; a line it did not print reads as empty, and an empty network as none. */
-export function preparedOf(printed: string): { home: string; missing: string[]; path: string; found: string[]; network: string | null } {
-    const [home = '', missing = '', path = '', found = '', network = ''] = printed.split('\n');
+/* What `PREPARE_SCRIPT` printed, line by line; a line it did not print reads as empty, and an empty network or container as none. */
+export function preparedOf(printed: string): {
+    home: string;
+    missing: string[];
+    path: string;
+    found: string[];
+    network: string | null;
+    container: string | null;
+} {
+    const [home = '', missing = '', path = '', found = '', network = '', container = ''] = printed.split('\n').map((line) => line.trim());
 
-    return { home: home.trim(), missing: words(missing), path: path.trim(), found: words(found), network: network.trim() === '' ? null : network.trim() };
+    return { home, missing: words(missing), path, found: words(found), network: network || null, container: container || null };
 }
 
 // Where the account folders the machine shares go inside, one folder of Ruimte's own on any POSIX system.

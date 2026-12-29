@@ -67,7 +67,9 @@ export const EnvironmentStatusSchema = z.object({
     // The agent accounts are inside as a copy, so a rebuild or a removal takes the conversations the CLIs keep there. In every state, as last seen.
     accountsCopied: z.boolean().optional(),
     // The worktrees that exist only inside, which a rebuild or a removal takes. In every state, as git last listed them.
-    worktreesInside: z.array(z.string().max(MAX_ENVIRONMENT_PATH)).max(MAX_WORKTREES_INSIDE).optional()
+    worktreesInside: z.array(z.string().max(MAX_ENVIRONMENT_PATH)).max(MAX_WORKTREES_INSIDE).optional(),
+    // Why the machine refuses a rebuild or a removal now: work inside would be lost, or that cannot be checked. Only for who asked with `worktrees`.
+    discardRefused: z.string().max(MAX_ENVIRONMENT_DETAIL).optional()
 });
 export type EnvironmentStatus = z.infer<typeof EnvironmentStatusSchema>;
 
@@ -75,7 +77,7 @@ const ProjectPayloadSchema = z.object({ projectId: ProjectIdSchema });
 
 export const EnvironmentStatusPayloadSchema = z.object({
     projectId: ProjectIdSchema,
-    // Has git list the worktrees again first, for a person about to rebuild or remove the environment.
+    // For a person about to rebuild or remove the environment: names the worktrees of every project in it, and says whether that is refused now.
     worktrees: z.boolean().optional()
 });
 
@@ -99,7 +101,8 @@ export const ENVIRONMENT_REQUEST_SCHEMAS = {
     // Answers at once with `starting` or `stopping`; how it ends comes as `environment.changed`, since a start may build an image first.
     'environment.control': { payload: EnvironmentControlPayloadSchema, result: EnvironmentStatusSchema },
     // Rebuilds the environment from its configuration, or removes what its start created, only where its provider lists
-    // the action, and refuses with `environment-changed` once the project is bound to another. Answers at once with `starting` or `stopping`, as `environment.control` does; the end comes as `environment.changed`.
+    // the action, and refuses with `environment-changed` once the project is bound to another, with `environment-holds-work` while work inside would be lost and with
+    // `environment-unchecked` when that cannot be told. Answers at once with `starting` or `stopping`, as `environment.control` does; the end comes as `environment.changed`.
     'environment.manage': { payload: EnvironmentManagePayloadSchema, result: EnvironmentStatusSchema },
     // Installs an agent CLI inside a ready environment with the CLI's own installer, refusing as `environment.manage` does. Answers at once with `install`
     // set; how it ends comes as `environment.changed`.

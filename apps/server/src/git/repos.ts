@@ -162,7 +162,7 @@ async function addSubmodules(folder: string, checkouts: readonly string[], add: 
  * apps is. Only the root may lie above the project folder; everything else has to sit inside it, so
  * a project that is one corner of a large repository does not inherit that repository's submodules.
  */
-export async function listRepos(folder: string, outside: readonly string[] = []): Promise<GitReposResult> {
+export async function listRepos(folder: string, outside: readonly string[] = [], limit = MAX_REPOS): Promise<GitReposResult> {
     const found = await repositoryRoot(folder);
     const root = found === null ? null : await rootAsAsked(folder, found);
     const repos: GitRepo[] = [];
@@ -188,7 +188,7 @@ export async function listRepos(folder: string, outside: readonly string[] = [])
 
     const ordered = inOrder(repos);
     const named = await Promise.all(
-        ordered.slice(0, MAX_REPOS).map(async (repo) => {
+        ordered.slice(0, limit).map(async (repo) => {
             const name = await declaredName(repo.path);
             return name === undefined ? repo : { ...repo, name };
         })
@@ -209,5 +209,5 @@ export async function listRepos(folder: string, outside: readonly string[] = [])
             added.push({ path, label: gitPaths().basename(path), kind: 'nested', outside: true, ...(name === undefined ? {} : { name }) });
         }
     }
-    return { repos: [...named, ...added], truncated: ordered.length > MAX_REPOS };
+    return { repos: [...named, ...added], truncated: ordered.length > limit };
 }

@@ -135,6 +135,11 @@ export class BoundFiles {
         return this.reached.kind === 'open' && this.reached.paths.writesTo(folder);
     }
 
+    /* Whether what is changed inside in a folder of the machine stays inside. */
+    isCopy(folder: string): boolean {
+        return this.reached.kind === 'open' && this.reached.paths.isCopy(folder);
+    }
+
     /* Whether it ended or never opened, so only another one reaches inside. */
     get isClosed(): boolean {
         return this.reached.kind === 'closed';

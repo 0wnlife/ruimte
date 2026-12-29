@@ -41,6 +41,11 @@ export class PathMap {
         return shown !== null && shown.mount.as === undefined;
     }
 
+    /* Whether the environment has a copy of a folder of the machine, whose changes stay inside. */
+    isCopy(folder: string): boolean {
+        return mountOf(folder, this.mounts)?.mount.as === 'copy';
+    }
+
     /* The folders of the machine shown below a path inside. */
     shownIn(inside: string): ShownFolder[] {
         return this.mounts

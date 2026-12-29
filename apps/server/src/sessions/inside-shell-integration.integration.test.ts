@@ -8,6 +8,7 @@ import { insideOnlyFrom } from '../disk/inside-path.ts';
 import { projectKey } from '../disk/place-key.ts';
 import { Environments } from '../environments/environments.ts';
 import type { EnvironmentProvider } from '../environments/provider.ts';
+import { noWork } from '../environments/test-helpers.ts';
 import { BunPtyAdapter } from '../pty/bun-pty.ts';
 import { SessionManager } from './manager.ts';
 import { OPEN_BOUNDS } from './open-bounds-test-helpers.ts';
@@ -59,6 +60,7 @@ async function boundWith(shell: string): Promise<Environments> {
         connect: () => new Socket(),
         folderOf: (projectId) => (projectId === 'b1' ? hostFolder : null),
         projectsHolding: () => [],
+        insideWork: noWork(),
         machineEnv: { PATH, HOME: insideHome, SHELL: shell },
         log: () => undefined
     });

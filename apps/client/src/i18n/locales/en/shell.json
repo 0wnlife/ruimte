@@ -1656,8 +1656,8 @@
             "confirm": "Remove",
             "failed": "The environment could not be removed."
         },
-        "worktrees": "Work that is not committed is lost in the worktrees that exist only inside: {{names}}.",
-        "worktreesAndMore": "Work that is not committed is lost in the worktrees that exist only inside: {{names}} and {{rest}} more.",
+        "worktrees": "These worktrees exist only inside and go too: {{names}}. Their commits stay in the repository.",
+        "worktreesAndMore": "These worktrees exist only inside and go too: {{names}} and {{rest}} more. Their commits stay in the repository.",
         "conversations": "Agents may also lose the conversations they keep inside.",
         "clis": "Agent CLIs inside",
         "installed": "Installed",

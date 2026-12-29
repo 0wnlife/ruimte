@@ -104,6 +104,7 @@ export class EnvironmentPreparer {
         const placement: Placement = {
             ...exec,
             environment: provider.id,
+            container: printed.container,
             tty,
             // Every folder both as the provider named it and as its real path, since a lookup compares real paths.
             paths: new PathMap(projectKey(target.projectId), shared),

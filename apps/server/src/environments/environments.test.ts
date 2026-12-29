@@ -14,12 +14,13 @@ import { askOnce, OWNER } from '../handlers/test-helpers.ts';
 import { EnvironmentBindings } from './bindings.ts';
 import { shareInside, WRITE_HOOKS_SCRIPT } from './boot.ts';
 import type { StartFileGuest } from './bound-files.ts';
+import type { WorktreeWithWork } from './discard-check.ts';
 import { Environments, type TerminalPlace } from './environments.ts';
 import { INSTALL_TIMEOUT_MS } from './installs.ts';
 import type { PlaceLookup } from './placement.ts';
 import type { EnvironmentAgents, EnvironmentProvider, EnvironmentState, EnvironmentStatus } from './provider.ts';
 import { CHAT_ID_VARIABLE } from './start-owner.ts';
-import { fakeSpawn, insideAnswers, INSTALL_LINE, PREFIX, provider, scriptOf, type Answer, type Spawned } from './test-helpers.ts';
+import { fakeSpawn, insideAnswers, INSTALL_LINE, noWork, PREFIX, provider, scriptOf, type Answer, type Spawned } from './test-helpers.ts';
 
 type ChatProcess = ReturnType<SpawnChatProcess>;
 
@@ -41,7 +42,7 @@ function withProviders(...providers: EnvironmentProvider[]): void {
     environments.attach({ environments: () => providers, onEnvironmentsChanged: () => () => undefined });
 }
 
-function setUp(reply: (argv: string[]) => Answer, path?: string): void {
+function setUp(reply: (argv: string[]) => Answer, path?: string, insideWork = noWork()): void {
     startFs = () => new Promise<never>(() => undefined);
     fake = fakeSpawn(reply);
     environments = new Environments({
@@ -50,6 +51,7 @@ function setUp(reply: (argv: string[]) => Answer, path?: string): void {
         connect: () => new Socket(),
         folderOf: (projectId) => folders.get(projectId) ?? null,
         projectsHolding: (nodeId) => holders.get(nodeId) ?? [],
+        insideWork,
         startFs: (started) => startFs(started),
         machineEnv: { PATH: '/usr/bin', HOME: '/home/me' },
         log: (message) => logged.push(message)
@@ -85,6 +87,10 @@ function chatLaunch(cwd: string, chatId = 'chat-1'): BackendLaunch {
 
 function startChat(launch: BackendLaunch, options: Partial<ChatSpawnOptions> = {}): ChatProcess {
     return launch.spawn!({ command: ['claude'], cwd: launch.cwd, env: {}, onExit: () => undefined, ...options });
+}
+
+async function discard(action: 'rebuild' | 'remove'): Promise<EnvironmentStatus> {
+    return await environments.discard(await environments.checkDiscard('p1'), action);
 }
 
 function placeTerminal(
@@ -403,7 +409,7 @@ describe('a bound project', () => {
         withProviders(provider(state, { control }));
         await environments.bind('p1', 'docker/container');
 
-        await expect(environments.control('p1', 'rebuild')).rejects.toThrow('Docker cannot rebuild itself');
+        await expect(discard('rebuild')).rejects.toThrow('Docker cannot rebuild itself');
         expect(environments.offers('p1', 'remove')).toBe(false);
         expect(environments.list()[0]?.actions).toEqual([]);
 
@@ -413,12 +419,14 @@ describe('a bound project', () => {
         const changes: string[] = [];
         environments.onChange((status) => changes.push(status.state));
 
-        expect(await environments.control('p1', 'remove')).toMatchObject({ state: 'stopped', ready: false });
-        expect(changes[0]).toBe('stopping');
+        expect(await discard('remove')).toMatchObject({ state: 'stopped', ready: false });
+        expect(changes).toContain('stopping');
         expect(placeOf().kind).toBe('blocked');
-        expect(await environments.control('p1', 'rebuild')).toMatchObject({ state: 'running', ready: true });
+        await expect(discard('rebuild')).rejects.toMatchObject({ code: 'environment-unchecked', message: expect.stringContaining('Start it first') });
+        await environments.control('p1', 'start');
+        expect(await discard('rebuild')).toMatchObject({ state: 'running', ready: true });
         expect(changes).toContain('starting');
-        expect(asked).toEqual(['remove', 'rebuild']);
+        expect(asked).toEqual(['remove', 'start', 'rebuild']);
     });
 
     test('never turns ready from a refresh that began before a rebuild', async () => {
@@ -433,7 +441,7 @@ describe('a bound project', () => {
             })
         );
         const binding = environments.bind('p1', 'docker/container');
-        const rebuilding = environments.control('p1', 'rebuild');
+        const rebuilding = environments.discard({ projectId: 'p1', environment: 'docker/container', together: ['p1'] }, 'rebuild');
 
         status.resolve({ state: 'running' });
         expect(await binding).toMatchObject({ ready: false });
@@ -1181,7 +1189,7 @@ describe('the agent CLIs inside', () => {
             const announced: EnvironmentStatus[] = [];
             const dispatcher = new Dispatcher();
 
-            environmentArea({ environments, folderOf: () => folder, holdersOf: () => [], listWorktrees: async () => [] }).handlers?.(dispatcher);
+            environmentArea({ environments, folderOf: () => folder, holdersOf: () => [] }).handlers?.(dispatcher);
             environments.onChange((status) => announced.push(status));
             const reply = await askOnce(dispatcher, { id: 'a', access: OWNER }, 'environment.manage', {
                 projectId: 'p1',
@@ -1189,8 +1197,10 @@ describe('the agent CLIs inside', () => {
                 action: 'rebuild'
             });
 
-            expect(announced[0]).toMatchObject({ busy: true, accountsCopied: true });
-            expect(reply).toMatchObject({ ok: true, result: announced[0] });
+            const busy = announced.find((status) => status.busy === true);
+
+            expect(busy).toMatchObject({ accountsCopied: true });
+            expect(reply).toMatchObject({ ok: true, result: busy });
             await environments.status('p1');
         });
     });
@@ -1236,14 +1246,63 @@ describe('the agent CLIs inside', () => {
             start(true);
             await environments.bind('p1', 'docker/container');
             await environments.work.listedWorktrees(key, folder, [fix]);
-            await environments.control('p1', 'rebuild').catch(() => null);
+            await discard('rebuild').catch(() => null);
             expect((await environments.status('p1')).worktreesInside).toEqual([fix]);
 
             start();
             await environments.status('p1');
-            await environments.control('p1', 'rebuild');
+            await discard('rebuild');
             expect((await environments.status('p1')).worktreesInside).toBeUndefined();
         });
+    });
+
+    test('is not rebuilt or removed while work inside would be lost, whoever checked before, and says so before a person is asked', async () => {
+        let work: WorktreeWithWork[] = [];
+        let inTurn = false;
+        const asked: string[] = [];
+
+        environments.dispose();
+        setUp(insideAnswers(), undefined, noWork({ worktreesWithWork: async () => work, hasAgentInTurn: () => inTurn }));
+        withProviders(
+            provider(state, {
+                actions: ['rebuild'],
+                control: async (_target, action) => {
+                    asked.push(action);
+                }
+            })
+        );
+        await environments.bind('p1', 'docker/container');
+        expect((await environments.beforeDiscard('p1')).discardRefused).toBeUndefined();
+
+        const checked = await environments.checkDiscard('p1');
+
+        // Started after the check.
+        inTurn = true;
+        expect(() => environments.discard(checked, 'rebuild')).toThrow('middle of a turn');
+        inTurn = false;
+        work = [{ path: '/w/fix', changed: 1, untracked: 0, commits: 0, operation: null }];
+        await expect(discard('rebuild')).rejects.toMatchObject({ code: 'environment-holds-work' });
+        expect((await environments.beforeDiscard('p1')).discardRefused).toContain('/w/fix (1 uncommitted file)');
+        expect(asked).toEqual([]);
+        work = [];
+        await discard('rebuild');
+        expect(asked).toEqual(['rebuild']);
+    });
+
+    test('takes the worktrees of every project in the container along, by name before and from what is known after', async () => {
+        const second = await mkdtemp(join(tmpdir(), 'ruimte-environments-'));
+        const at = (projectId: string): string => insideOnlyFrom(projectKey(projectId), ['w', projectId]);
+
+        folders.set('p2', second);
+        withProviders(provider(state, { actions: ['rebuild'], mounts: async (target) => [{ host: target.folder, inside: `/w/${target.projectId}` }] }));
+        for (const projectId of ['p1', 'p2']) {
+            await environments.bind(projectId, 'docker/container');
+            await environments.work.listedWorktrees(projectKey(projectId), folders.get(projectId)!, [at(projectId)]);
+        }
+        expect((await environments.beforeDiscard('p1')).worktreesInside).toEqual([at('p1'), at('p2')]);
+        await discard('rebuild');
+        expect((await environments.status('p2')).worktreesInside).toBeUndefined();
+        await rm(second, { recursive: true, force: true });
     });
 
     test('says when the environment does not show the account folders, so the CLIs inside use their own sign-in', async () => {

@@ -14,7 +14,7 @@ import type { Mount } from './boot.ts';
 import { Environments } from './environments.ts';
 import type { StartGuestFsOptions } from './guest-client.ts';
 import type { EnvironmentAgents, EnvironmentState } from './provider.ts';
-import { FakeGuest, fakeSpawn, insideAnswers, provider } from './test-helpers.ts';
+import { FakeGuest, fakeSpawn, insideAnswers, noWork, provider } from './test-helpers.ts';
 
 const ENVIRONMENT = 'docker/container';
 
@@ -42,6 +42,7 @@ function makeEnvironments(mounted = (folder: string): string => folder): Environ
         connect: () => new Socket(),
         folderOf: (projectId) => folders[projectId] ?? null,
         projectsHolding: () => [],
+        insideWork: noWork(),
         startFs: async (options) => {
             if (failing !== null) {
                 throw new Error(failing);

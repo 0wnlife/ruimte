@@ -10,6 +10,8 @@ export interface InsideExec {
 /* What a process started inside needs, settled once the environment is ready. */
 export interface Placement extends InsideExec {
     readonly environment: string;
+    // Which container it is, the same for every project that runs in it, whatever each one's exec is; null when it cannot be told.
+    readonly container: string | null;
     readonly tty: readonly string[];
     readonly paths: PathMap;
     // The PATH of a login shell inside, which a program Ruimte starts there without a shell gets too.

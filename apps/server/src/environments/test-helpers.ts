@@ -1,5 +1,6 @@
 import type { ChatSpawnOptions, SpawnChatProcess } from '@adecore/agents/chat';
 import { FakeProjectFs } from '../testing/fake-project-fs.ts';
+import type { InsideWork } from './discard-check.ts';
 import type { EnvironmentProvider, EnvironmentState } from './provider.ts';
 
 type ChatProcess = ReturnType<SpawnChatProcess>;
@@ -131,6 +132,11 @@ export function insideAnswers(
         }
         return { stdout: '' };
     };
+}
+
+/* Projects that hold no work inside, but for what a test says. */
+export function noWork(overrides: Partial<InsideWork> = {}): InsideWork {
+    return { nameOf: async (projectId) => projectId, worktreesWithWork: async () => [], hasAgentInTurn: () => false, ...overrides };
 }
 
 /* A file guest over a file system in memory, which a test ends. */

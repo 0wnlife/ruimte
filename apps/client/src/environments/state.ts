@@ -41,7 +41,7 @@ export function environmentTitle(endpointId: string, environment: string): strin
 }
 
 /* What an environment holds that goes with it, as the machine said it. */
-export type EnvironmentLosses = Pick<EnvironmentStatus, 'accountsCopied' | 'worktreesInside'>;
+export type EnvironmentLosses = Pick<EnvironmentStatus, 'accountsCopied' | 'worktreesInside' | 'discardRefused'>;
 
 // More than these make the question too long to read.
 const NAMED_WORKTREES = 5;

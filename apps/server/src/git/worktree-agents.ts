@@ -71,6 +71,11 @@ export function worktreeAgents(sources: WorktreeAgentSources): WorktreeAgents {
     };
 }
 
+/* Every agent in a turn, one that waits for the person included. */
+export function agentsInTurn(sources: AgentLists): { nodeId: string; cwd: string }[] {
+    return everyAgent(sources).filter((agent) => agent.working || agent.waiting);
+}
+
 /*
  * The nodes of the agents in a turn on the files of these checkouts, one that waits for an approval included.
  * An agent works in every repository of its folder, so one in a folder of several counts for each. One in a
@@ -90,7 +95,7 @@ export async function agentsWorkingIn(
         return new Set(paths.map((path, index) => (found[index]?.status === 'fulfilled' ? (found[index].value ?? path) : path)));
     };
 
-    const working = everyAgent(sources).filter((agent) => agent.working || agent.waiting);
+    const working = agentsInTurn(sources);
     const [asked, ...lists] = await Promise.all([
         sameSpelling(checkouts),
         ...working.map(async ({ cwd }) => {
