@@ -7,6 +7,7 @@ import { cellsMoved, registerCell } from '@/layout/cell-rects';
 import { pinScroll } from '@/layout/pin-scroll';
 import { canDropAsTab, canMoveCell, canSplit, cellAt, cellViewIds, locateView, MIN_SHARE, splitTree, type CellAt, type SplitZone } from '@/layout/split';
 import { clampTabLeft, DEFAULT_TAB_WIDTH, gapLeft } from '@/layout/tab-drop';
+import { canCombine, combineCanvases, type CanvasDrop } from '@/main-canvas/actions';
 import { CellToolbar } from '@/shell/CellToolbar';
 import { Dock } from '@/shell/Dock';
 import { useCellView } from '@/shell/use-cell-view';
@@ -61,6 +62,22 @@ function takesDrop(target: EventTarget | null, fromFileManager: boolean): string
 function boxInGrid(element: Element, grid: DOMRect): SplitRect {
     const box = element.getBoundingClientRect();
     return { x: Math.round(box.left - grid.left), y: Math.round(box.top - grid.top), width: Math.round(box.width), height: Math.round(box.height) };
+}
+
+/* A canvas dropped on the middle of another one goes on a main canvas with it, where any other view takes the cell. */
+function combinesOn(viewId: string, dragged: string | null, zone: SplitZone): dragged is string {
+    return zone === 'center' && dragged !== null && !draggingWholeCell() && canCombine(viewId, dragged);
+}
+
+/* Where a canvas was dropped, against the grid, whose place the main canvas takes. */
+function dropAt(event: ReactDragEvent<HTMLElement>): CanvasDrop {
+    const grid = event.currentTarget.closest('[data-split-grid]')!.getBoundingClientRect();
+    const cell = event.currentTarget.querySelector('.split-cell-body')!.getBoundingClientRect();
+    return {
+        pointer: { x: event.clientX - grid.left, y: event.clientY - grid.top },
+        cell: { x: cell.left - grid.left, y: cell.top - grid.top },
+        area: { w: grid.width, h: grid.height }
+    };
 }
 
 /*
@@ -214,6 +231,9 @@ function Cell({
         if (here === 'center' && carriesTabDrag(event.dataTransfer)) {
             return here;
         }
+        if (combinesOn(viewId, moving, here)) {
+            return here;
+        }
         // The bar of a host carries every tab, so the question is whether the whole cell fits there.
         const from = moving === null ? null : locateView(layout, moving);
         if (draggingWholeCell()) {
@@ -287,6 +307,10 @@ function Cell({
             return;
         }
         const dragged = draggedViewId(event.dataTransfer);
+        if (combinesOn(viewId, dragged, here)) {
+            void combineCanvases(viewId, dragged, dropAt(event));
+            return;
+        }
         const layout = useDocument.getState().layout;
         const from = dragged === null || layout === null ? null : locateView(layout, dragged);
         if (draggingWholeCell() && from !== null) {
