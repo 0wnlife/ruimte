@@ -15,7 +15,7 @@ import { BeforeStartLaunches } from '../launches/before-start.ts';
 import { probeFrom } from '../launches/probe.ts';
 import { LaunchRunner, realClock } from '../launches/runner.ts';
 import { managerSessions } from '../launches/sessions.ts';
-import { spellingAt } from '../launches/spelling.ts';
+import { describedAt } from '../launches/spelling.ts';
 import { LaunchError, LaunchStore } from '../launches/store.ts';
 import { foregroundGroup } from '../processes/foreground.ts';
 import type { ProjectStore } from '../projects/project-store.ts';
@@ -62,7 +62,7 @@ export function wireLaunches({ home, stores, agents, work, projects, environment
         projects: {
             folderOf: (projectId) => projects.index.folderOf(projectId),
             worktreePaths: (folder) => later.git().checkouts.paths(folder),
-            spellingOf: async (projectId) => spellingAt(await environments.surroundingsOf(projectId), await environments.work.of(projectId))
+            describedIn: async (projectId) => describedAt(await environments.surroundingsOf(projectId), await environments.work.of(projectId))
         },
         approvals: stores.commandApprovals,
         secrets: secretStore,

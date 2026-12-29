@@ -17,6 +17,7 @@ import { TEST_GIT_BASH } from '../sessions/test-helpers.ts';
 import { LaunchApprovalRequests, type HeldStart } from './approval-requests.ts';
 import { launchSessionIdOf, LaunchRunner, PROBE_INTERVAL_MS, STOP_GRACE_MS, STOP_WAIT_MS, type LaunchPlace } from './runner.ts';
 import { managerSessions } from './sessions.ts';
+import { DESCRIBED_ON_MACHINE } from './spelling.ts';
 import { launchDigest, type LaunchStore } from './store.ts';
 import { editLaunchOnDisk, launchStoreFor } from './test-helpers.ts';
 
@@ -849,7 +850,9 @@ describe('a project whose work runs in an environment', () => {
         asked = [];
         const approvals = new CommandApprovals(join(root, 'home'));
         await approvals.load();
-        storeOfTwo = launchStoreFor(folder, approvals, fake, { projects: { folderOf: () => folder, worktreePaths: () => Promise.resolve([]) } });
+        storeOfTwo = launchStoreFor(folder, approvals, fake, {
+            projects: { folderOf: () => folder, worktreePaths: () => Promise.resolve([]), describedIn: () => Promise.resolve(DESCRIBED_ON_MACHINE) }
+        });
     });
 
     test('has its service asked for as one of that project', async () => {
