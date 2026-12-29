@@ -2,12 +2,12 @@ import { afterEach, describe, expect, jest, test } from 'bun:test';
 import { ANSWER_TIMEOUT_MS } from '@ruimte/contracts';
 import { insideOnlyFrom } from '../disk/inside-path.ts';
 import { projectKey } from '../disk/place-key.ts';
+import type { StandingInside } from '../disk/standing-inside.ts';
 import { DISCARD_LIMITS_MS, DiscardCheck, type DiscardHost, type WorktreeWithWork } from './discard-check.ts';
 import { PathMap } from './path-map.ts';
 import type { Placement } from './placement.ts';
 import type { EnvironmentStatus } from './provider.ts';
 import { noWork } from './test-helpers.ts';
-import type { StandingInside } from './worktree-roots.ts';
 
 const BOX = 'docker/container';
 const ONLY_ONE = [{ projectId: 'one', environment: BOX }];

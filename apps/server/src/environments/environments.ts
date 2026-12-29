@@ -7,6 +7,7 @@ import { ANSWER_TIMEOUT_MS, MAX_ENVIRONMENT_PATH, MAX_WORKTREES_INSIDE, type Env
 import { bestEffort } from '../best-effort.ts';
 import { readInsideOnly } from '../disk/inside-path.ts';
 import { projectKey } from '../disk/place-key.ts';
+import type { Standings } from '../disk/standing-inside.ts';
 import { errorText } from '../error-text.ts';
 import { AgentsInside } from './agents-inside.ts';
 import { EnvironmentBindings, type RememberedWorktrees } from './bindings.ts';
@@ -101,8 +102,6 @@ export class Environments {
     private readonly runner: InsideRunner;
     // By project and environment: a project bound elsewhere meanwhile has nothing to do with the control of the one before.
     private readonly controlling = new Map<string, EnvironmentAction>();
-    // Git forgets these where it runs next. After a restart a person removes them from the list.
-    private readonly taken: RememberedWorktrees[] = [];
     private readonly listeners = new Set<(status: EnvironmentStatus) => void>();
     // Why a bound project is not ready, for the reason a refused start gives.
     private readonly failures = new Map<string, string>();
@@ -132,9 +131,7 @@ export class Environments {
             writing: () => this.writing(),
             files: (projectId) => this.prepared.get(projectId)?.files,
             notReady: (projectId) => this.places.notReady(projectId),
-            keepWorktrees: (projectId, repository, worktrees, more) => this.keepWorktrees(projectId, repository, worktrees, more),
-            goneInside: (projectId, paths) => this.goneInside(projectId, paths),
-            taken: () => this.taken,
+            listedWorktrees: (projectId, repository, worktrees, more) => this.listedWorktrees(projectId, repository, worktrees, more),
             environmentOf: (projectId) => this.bindings.of(projectId),
             remembered: () => this.bindings.everyWorktreeInside(),
             titleOf: (environment) => this.provider(environment)?.title ?? environment,
@@ -337,10 +334,10 @@ export class Environments {
     }
 
     /*
-     * `taken` are the projects it is done to, the one that asks included, each with the environment it is in now, since one may be
+     * `together` are the projects it is done to, the one that asks included, each with the environment it is in now, since one may be
      * bound elsewhere by the time it ended. All of them are under the control for as long as it runs.
      */
-    private async run(projectId: string, action: EnvironmentAction, taken: readonly BoundProject[]): Promise<EnvironmentStatus> {
+    private async run(projectId: string, action: EnvironmentAction, together: readonly BoundProject[]): Promise<EnvironmentStatus> {
         const provider = this.boundProvider(projectId);
         const target = this.targetOf(projectId);
 
@@ -350,10 +347,10 @@ export class Environments {
         if ((action === 'rebuild' || action === 'remove') && !provider.actions.includes(action)) {
             throw new Error(`${provider.title} cannot ${action} itself`);
         }
-        if (taken.some((each) => this.controlling.has(controlKey(each.projectId, each.environment)))) {
+        if (together.some((each) => this.controlling.has(controlKey(each.projectId, each.environment)))) {
             throw new Error(`${provider.title} is already starting or stopping`);
         }
-        for (const each of taken) {
+        for (const each of together) {
             this.installs.stop(each.projectId);
             this.invalidate(each.projectId);
             this.controlling.set(controlKey(each.projectId, each.environment), action);
@@ -366,22 +363,16 @@ export class Environments {
         } catch (e) {
             failure = failed(projectId, provider.id, e);
         }
-        for (const each of taken) {
+        for (const each of together) {
             this.controlling.delete(controlKey(each.projectId, each.environment));
         }
-        if (failure === null && (action === 'rebuild' || action === 'remove')) {
-            for (const gone of taken) {
-                this.taken.push(
-                    ...this.bindings.everyWorktreeInside().filter((each) => each.projectId === gone.projectId && each.environment === gone.environment)
-                );
-                this.bindings.lostWorktrees(gone.projectId, gone.environment);
-            }
-            this.saveSeen();
-        }
-        for (const each of taken) {
+        const lost = failure === null && (action === 'rebuild' || action === 'remove') ? together.flatMap((each) => this.bindings.lostWorktrees(each)) : [];
+
+        this.saveSeen();
+        for (const each of together) {
             if (each.projectId !== projectId && this.bindingOf(each.projectId) === each.environment) {
                 this.invalidate(each.projectId);
-                void bestEffort(`Refreshing the environment of ${each.projectId}`, this.refresh(each.projectId));
+                void bestEffort(`Refreshing the environment of ${each.projectId}`, this.refreshWithout(each.projectId, lost));
             }
         }
 
@@ -395,7 +386,20 @@ export class Environments {
             }
         }
 
-        return await this.refresh(projectId);
+        return await this.refreshWithout(projectId, lost);
+    }
+
+    /* Makes it ready again, and has git there forget the worktrees of the project that went with the environment before. */
+    private async refreshWithout(projectId: string, lost: readonly RememberedWorktrees[]): Promise<EnvironmentStatus> {
+        const status = await this.refresh(projectId);
+
+        if (status.ready) {
+            for (const { repository, paths, environment } of lost.filter((each) => each.projectId === projectId && each.environment === status.environment)) {
+                await bestEffort(`Forgetting the worktrees that went with ${environment}`, this.options.insideWork.forgetGone(projectId, repository, paths));
+            }
+        }
+
+        return status;
     }
 
     /*
@@ -778,43 +782,30 @@ export class Environments {
         };
     }
 
-    private async keepWorktrees(projectId: string, repository: string, worktrees: readonly string[], more: boolean): Promise<readonly string[]> {
+    /* Asks the container about the worktrees git listed and those remembered, and remembers what it says. */
+    private async listedWorktrees(projectId: string, repository: string, worktrees: readonly string[], more: boolean): Promise<Standings> {
         const environment = this.bindingOf(projectId);
-
-        if (environment === null) {
-            return [];
-        }
-
-        const { unlisted, fresh } = this.bindings.listedWorktrees(projectId, environment, repository, worktrees, more);
-
-        this.saveSeen();
-
-        const gone = await this.goneInside(projectId, unlisted);
-
-        if (gone.length > 0) {
-            this.bindings.forgetWorktrees(projectId, environment, gone);
-            // Whether these are all is told again, without the ones that are gone.
-            this.bindings.listedWorktrees(projectId, environment, repository, worktrees, more);
-            this.saveSeen();
-        }
-
-        return fresh;
-    }
-
-    /* Which of these paths the container of a project says hold no checkout; none when it does not answer or was replaced meanwhile. */
-    private async goneInside(projectId: string, paths: readonly string[]): Promise<readonly string[]> {
         const placement = this.prepared.get(projectId)?.placement;
 
-        if (placement === undefined || paths.length === 0) {
-            return [];
+        if (environment === null || placement === undefined) {
+            return new Map();
         }
 
+        const paths = [...new Set([...this.bindings.worktreesOf(projectId, environment, repository), ...worktrees])];
         const inside = paths.map((path) => readInsideOnly(path)?.path ?? path);
-        const standing = await standingWorktrees(this.runner, placement, inside).catch(() => null);
+        const answers = paths.length === 0 ? null : await standingWorktrees(this.runner, placement, inside).catch(() => null);
 
-        return standing === null || this.prepared.get(projectId)?.placement !== placement
-            ? []
-            : paths.filter((_, index) => standing.get(inside[index]!) === 'gone');
+        // Of the container before, when it was replaced meanwhile.
+        if (this.prepared.get(projectId)?.placement !== placement) {
+            return new Map();
+        }
+
+        const standing: Standings = answers === null ? new Map() : new Map(paths.map((path, index) => [path, answers.get(inside[index]!) ?? 'unknown']));
+
+        this.bindings.listedWorktrees(projectId, environment, repository, { worktrees, standing, more });
+        this.saveSeen();
+
+        return standing;
     }
 
     /* What was only seen costs no answer when it cannot be written: it counts until a restart, and the next write takes it along. */

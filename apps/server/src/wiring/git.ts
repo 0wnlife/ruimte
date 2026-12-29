@@ -160,15 +160,14 @@ export function wireGit(
             'operationIn',
             'exclusive',
             'remove',
-            'removeHeld'
+            'removeHeld',
+            'forgetGone'
         ],
         onMachine: ['givePort']
     });
     worktrees.provideInside({
         rootsOf: (project) => environments.work.worktreeRootsOf(project),
         listed: (project, repository, listed) => environments.work.listedWorktrees(project, repository, listed),
-        gone: (project, paths) => environments.work.goneWorktrees(project, paths),
-        taken: (repository, inside) => environments.work.wasTaken(repository, inside),
         remembered: (repository, inside, here) => environments.work.worktreeElsewhere(repository, inside, here),
         sharesEnvironment,
         writesTo: (project, folder) => environments.work.writesTo(project, folder)

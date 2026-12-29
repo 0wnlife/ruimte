@@ -96,9 +96,7 @@ describe.skipIf(process.platform === 'win32')('worktrees of a folder of the mach
     /* Where the worktrees of the project `one` go in an environment that shows only its folder. */
     const beside = (app: string): WorktreesInside => ({
         rootsOf: (project) => (project === projectKey('one') ? [{ repository: app, root: insideOnlyFrom(project, ['w', 'app.worktrees']) }] : []),
-        listed: async () => [],
-        gone: async () => [],
-        taken: async () => false,
+        listed: async () => new Map(),
         remembered: async () => null,
         sharesEnvironment: () => false,
         writesTo: () => true
@@ -199,7 +197,7 @@ describe.skipIf(process.platform === 'win32')('worktrees of a folder of the mach
         });
         const { executor } = shown([{ host: app, inside: '/w/app' }], listed, { '/w/worktree/a/b/fix/a.ts': 'a' });
         const heard: string[] = [];
-        const worktrees = worktreesOf({ ...beside(app), listed: async (_project, repository, paths) => (heard.push(repository, ...paths), []) });
+        const worktrees = worktreesOf({ ...beside(app), listed: async (_project, repository, paths) => (heard.push(repository, ...paths), new Map()) });
         const host = checkoutHost(worktrees, new WorktreeSets(worktrees, NO_WORKTREE_AGENTS));
         const fix = insideOnlyFrom(projectKey('one'), ['w', 'worktree', 'a', 'b', 'fix']);
 
@@ -252,7 +250,10 @@ describe.skipIf(process.platform === 'win32')('worktrees of a folder of the mach
         const fix = insideOnlyFrom(projectKey('one'), ['w', 'app.worktrees', 'fix']);
         const { inside, executor } = shown([{ host: app, inside: '/w/app' }], prunable('/w/app.worktrees/fix'));
         const asked: unknown[] = [];
-        const worktrees = worktreesOf({ ...beside(app), remembered: async (...args) => (asked.push(args), { path: fix, title: 'First box' }) });
+        const worktrees = worktreesOf({
+            ...beside(app),
+            remembered: async (...args) => (asked.push(args), { path: fix, title: 'First box', isRemembered: true })
+        });
 
         expect(await onGit(executor, () => worktrees.list(app, { inspect: true }))).toEqual([{ path: fix, branch: 'fix' }]);
         expect(asked[0]).toEqual([app, '/w/app.worktrees/fix', projectKey('one')]);
@@ -283,9 +284,7 @@ describe.skipIf(process.platform === 'win32')('worktrees of a folder of the mach
     test('of two projects with one path inside stay apart', async () => {
         const worktrees = worktreesOf({
             rootsOf: () => [],
-            listed: async () => [],
-            gone: async () => [],
-            taken: async () => false,
+            listed: async () => new Map(),
             remembered: async () => null,
             sharesEnvironment: () => false,
             writesTo: () => true

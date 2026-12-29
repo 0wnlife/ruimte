@@ -17,7 +17,13 @@ import type { WorktreeRecord } from './worktree-register.ts';
  * git's administration of a worktree that still holds work.
  */
 
-export type Standing = { kind: 'there' } | { kind: 'missing' } | { kind: 'hidden'; where: string };
+/*
+ * What is known of one that is hidden: that it stands on the machine or in another environment, that nobody may look where it
+ * is, or nothing, since the environment git runs in did not answer or was not asked.
+ */
+type Hidden = 'machine' | 'environment' | 'closed' | 'unanswered';
+
+export type Standing = { kind: 'there' } | { kind: 'missing' } | { kind: 'hidden'; known: Hidden; where: string };
 
 /* An entry of git under the one path its worktree goes by here, which is the register's where it has the worktree. */
 export interface LocatedWorktree extends Listed {
@@ -27,7 +33,14 @@ export interface LocatedWorktree extends Listed {
 }
 
 /* Which environment, other than the one the project `here` runs in, still has a worktree of a repository at a path inside. */
-export type RememberedElsewhere = (repository: string, inside: string, here: PlaceKey | null) => Promise<{ path: string; title: string } | null>;
+export type RememberedElsewhere = (repository: string, inside: string, here: PlaceKey | null) => Promise<FoundElsewhere | null>;
+
+interface FoundElsewhere {
+    path: string;
+    title: string;
+    /* Whether this very path is remembered there. Else it may be among the ones that were too many to remember. */
+    isRemembered: boolean;
+}
 
 export interface Repository {
     main: string;
@@ -45,12 +58,12 @@ const MAX_NAMES = 24;
 const MAX_SOUGHT = 100;
 const MAX_AT_ONCE = 8;
 // What a `.git` file of a worktree holds is one path.
-const MAX_POINTER = 16 * 1024;
+export const MAX_POINTER = 16 * 1024;
 
 const THERE: Standing = { kind: 'there' };
 const MISSING: Standing = { kind: 'missing' };
 // Never missing, or a limit would have git forget a worktree that is there.
-const NOT_SOUGHT: Standing = { kind: 'hidden', where: 'in a place Ruimte did not look, since git lists too many worktrees it does not find' };
+const NOT_SOUGHT: Standing = { kind: 'hidden', known: 'closed', where: 'in a place Ruimte did not look, since git lists too many worktrees it does not find' };
 
 /* Whether something stands at a path, or `hidden` when that cannot be seen from where git runs. */
 export async function standingOf(path: string): Promise<Standing['kind']> {
@@ -98,7 +111,7 @@ export async function standingOfRecord({ main, remembered }: Repository, path: s
     const elsewhere = await remembered(main, pathInside(path), hereOf());
 
     if (elsewhere !== null) {
-        return { kind: 'hidden', where: `inside ${elsewhere.title}` };
+        return { kind: 'hidden', known: elsewhere.isRemembered ? 'environment' : 'closed', where: `inside ${elsewhere.title}` };
     }
 
     return !gitReaches(path) && readInsideOnly(path) === null && (await pointerOf(path)) !== null ? onMachine(path) : MISSING;
@@ -110,7 +123,7 @@ export function elsewhere(label: string, where: string): GitError {
 }
 
 function onMachine(path: string): Standing {
-    return { kind: 'hidden', where: `on this machine at ${path}` };
+    return { kind: 'hidden', known: 'machine', where: `on this machine at ${path}` };
 }
 
 async function locate(
@@ -137,14 +150,26 @@ async function locate(
         const found = await remembered(main, path, hereOf());
 
         if (found !== null) {
-            return { ...entry, path: recorded ?? found.path, standing: { kind: 'hidden', where: `inside ${found.title}` } };
+            // By the path of the register it may be another worktree, one of the same name or branch from before.
+            const isElsewhere = found.isRemembered && path === inside;
+
+            return {
+                ...entry,
+                path: recorded ?? found.path,
+                standing: { kind: 'hidden', known: entry.unanswered ? 'unanswered' : isElsewhere ? 'environment' : 'closed', where: `inside ${found.title}` }
+            };
         }
     }
 
     return {
         ...entry,
         path: recorded ?? entry.path,
-        standing: seen === 'missing' ? (isWhole ? MISSING : NOT_SOUGHT) : { kind: 'hidden', where: 'in a folder that is not shared with the environment' }
+        standing:
+            seen === 'missing'
+                ? isWhole
+                    ? MISSING
+                    : NOT_SOUGHT
+                : { kind: 'hidden', known: entry.unanswered ? 'unanswered' : 'closed', where: 'in a folder that is not shared with the environment' }
     };
 }
 
@@ -156,7 +181,7 @@ function hereOf(): PlaceKey | null {
 }
 
 /* A path as git wrote it down, whichever project's environment it goes by here. */
-export function pathInside(path: string): string {
+function pathInside(path: string): string {
     return readInsideOnly(path)?.path ?? path;
 }
 

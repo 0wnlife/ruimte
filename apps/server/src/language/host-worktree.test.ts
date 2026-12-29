@@ -433,7 +433,8 @@ describe('the language servers of a worktree that exists only inside an environm
                 'rev-parse --abbrev-ref HEAD': answer('main\n'),
                 'rev-parse HEAD': answer('abc\n'),
                 'config --get checkout.workers': answer('1\n'),
-                'worktree add': answer()
+                'worktree add': answer(),
+                'worktree lock': answer()
             })
         }).seed({ '/workspaces/app/a.ts': TEXT });
         const git = gitExecutorOn(
@@ -442,9 +443,7 @@ describe('the language servers of a worktree that exists only inside an environm
         const worktrees = new Worktrees(join(root, 'home'), { in: () => [], stop: async () => undefined });
         worktrees.provideInside({
             rootsOf: (key) => [{ repository: app, root: insideOnlyFrom(key, ['workspaces', 'app.worktrees']) }],
-            listed: async () => [],
-            gone: async () => [],
-            taken: async () => false,
+            listed: async () => new Map(),
             remembered: async () => null,
             sharesEnvironment: () => false,
             writesTo: () => true
