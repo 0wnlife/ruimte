@@ -23,8 +23,8 @@ export async function openMainCanvas(mainCanvas: MainCanvas): Promise<void> {
     const before = stored.read();
     stored.write(before?.id === mainCanvas.id ? before : { id: mainCanvas.id, camera: null });
 
-    // The project may be in another window, and it keeps what it has open there.
-    if (!(await showSidebarProject(endpointId, projectId))) {
+    // The project may be in another window, and it keeps what it has open there. A later pick of another main canvas stays.
+    if (!(await showSidebarProject(endpointId, projectId)) && stored.read()?.id === mainCanvas.id) {
         if (before === null) {
             stored.remove();
         } else {

@@ -14,6 +14,14 @@ export interface MadeStep {
     shown: { id: string; camera: Camera } | null;
 }
 
+/* Whether a step changed this main canvas. */
+export function touches(step: MadeStep, id: string): boolean {
+    return step.changes.some((change) => change.id === id);
+}
+
+/* The step a move takes: the newest one that changed the main canvas `on`, or the one a toast names. */
+export type StepChoice = { on: string } | { step: MadeStep };
+
 /* What a move through the history saves, or that something else changed since, which leaves nothing to take back. */
 type Taken = { kind: 'changes'; step: MadeStep; changes: MainCanvasChange[] } | { kind: 'overtaken' } | { kind: 'nothing' };
 
@@ -27,10 +35,10 @@ export class MainCanvasHistory {
         this.future = [];
     }
 
-    /* The newest step this way, or one step by itself, as a toast offers it. A step that was overtaken is let go. */
-    take(move: HistoryMove, mainCanvases: readonly MainCanvas[], only?: MadeStep): Taken {
+    /* A step that was overtaken is let go. */
+    take(move: HistoryMove, mainCanvases: readonly MainCanvas[], choice: StepChoice): Taken {
         const steps = move === 'undo' ? this.past : this.future;
-        const step = only === undefined ? steps.at(-1) : steps.find((candidate) => candidate === only);
+        const step = steps.findLast((candidate) => ('step' in choice ? candidate === choice.step : touches(candidate, choice.on)));
 
         if (step === undefined) {
             return { kind: 'nothing' };

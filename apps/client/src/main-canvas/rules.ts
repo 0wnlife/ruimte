@@ -65,18 +65,22 @@ export function join(mainCanvases: MainCanvases, id: string, member: MainCanvasM
     return [...leaving(mainCanvases, [member]), changeOf(target, { ...contentOf(target), members: [...target.members, member] })];
 }
 
-export function leave(mainCanvases: MainCanvases, canvas: CanvasRef): MainCanvasChange[] | null {
-    const changes = leaving(mainCanvases, [canvas]);
+/* A canvas off this main canvas; null when it is not on it, so one that moved to another meanwhile stays there. */
+export function leave(mainCanvases: MainCanvases, id: string, canvas: CanvasRef): MainCanvasChange[] | null {
+    const changes = leaving(
+        mainCanvases.filter((mainCanvas) => mainCanvas.id === id),
+        [canvas]
+    );
 
     return changes.length === 0 ? null : changes;
 }
 
-/* Where the canvas stands on its main canvas; null when it stands there already. */
-export function place(mainCanvases: MainCanvases, canvas: CanvasRef, at: Point): MainCanvasChange[] | null {
-    const mainCanvas = mainCanvasHolding(mainCanvases, canvas.projectId, canvas.viewId);
+/* Where the canvas stands on this main canvas; null when it stands there already or is no longer on it. */
+export function place(mainCanvases: MainCanvases, id: string, canvas: CanvasRef, at: Point): MainCanvasChange[] | null {
+    const mainCanvas = mainCanvases.find((candidate) => candidate.id === id);
     const member = mainCanvas?.members.find((held) => isMember(held, canvas.projectId, canvas.viewId));
 
-    if (mainCanvas === null || member === undefined || (member.x === at.x && member.y === at.y)) {
+    if (mainCanvas === undefined || member === undefined || (member.x === at.x && member.y === at.y)) {
         return null;
     }
 

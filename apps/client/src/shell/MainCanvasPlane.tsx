@@ -192,9 +192,9 @@ function Plane({ mainCanvas }: { mainCanvas: MainCanvas }) {
                         <AbsentCanvas key={key} member={member} name={name} stand={stand} plane={plane} />
                     );
                 })}
-                {focused === null && <PlaneDock plane={plane} onHiddenChange={setDockHidden} />}
                 <CellViewContext.Provider value={mainCanvas.id}>
                     <CellOverlay slot="cell">
+                        {focused === null && <PlaneDock plane={plane} onHiddenChange={setDockHidden} />}
                         <PromptStack stackId={mainCanvas.id} viewIds={drawn ?? []} dockShown={!dockHidden} />
                     </CellOverlay>
                 </CellViewContext.Provider>
@@ -304,7 +304,9 @@ function Member({
         return canvas === null ? undefined : linkCamera(plane, canvas, { x, y });
     }, [viewId, plane, x, y]);
 
-    const focus = (): void => useDocument.getState().focusMember(viewId);
+    const focus = (): void => {
+        useDocument.getState().focusMember(viewId);
+    };
 
     return (
         <CellViewContext.Provider value={viewId}>
