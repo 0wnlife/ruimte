@@ -12,6 +12,7 @@ import {
     type FsReadResult
 } from '@ruimte/contracts';
 import { languageOf } from '../disk/language-of.ts';
+import { mtimeOf } from '../disk/mtime.ts';
 import { looksLikeSvg, sniffMime } from '../disk/sniff.ts';
 
 type ReadErrorCode = 'not-found' | 'not-a-file' | 'bad-path';
@@ -103,7 +104,7 @@ async function statFile(path: string): Promise<FileStat> {
     return {
         path: resolved,
         size: stats.size,
-        mtime: Math.round(stats.mtimeMs),
+        mtime: mtimeOf(stats),
         dev: stats.dev,
         ino: stats.ino,
         touched: Math.max(stats.mtimeMs, stats.ctimeMs),

@@ -489,6 +489,50 @@ describe('text that did not reach the disk', () => {
             ]);
         });
 
+        test('keeps being that edit when a save of what was typed starts and lands while it still runs', async () => {
+            const planned = Promise.withResolvers<void>();
+            const created = Promise.withResolvers<void>();
+
+            drafts.edit(MACHINE, PATH, 'mine');
+            const edit = drafts.asEditOf(MACHINE, [PATH], 'p1', async () => {
+                await planned.promise;
+                drafts.edit(MACHINE, PATH, EDITED);
+                await created.promise;
+            });
+            // The pause after typing ends while the edit still reads its files.
+            jest.advanceTimersByTime(AUTOSAVE_DELAY_MS);
+            await turnOver();
+            planned.resolve();
+            await turnOver();
+            await link.land(2);
+            expect(saved()).toEqual([
+                ['mine', null],
+                [EDITED, 'p1']
+            ]);
+
+            await link.land(3);
+            created.resolve();
+            await edit;
+            drafts.edit(MACHINE, PATH, 'typed');
+            void drafts.save(MACHINE, PATH);
+            await turnOver();
+            expect(saved().at(-1)).toEqual(['typed', null]);
+        });
+
+        test('is that edit too in a file under a folder it moves, whose editor opens while it runs', async () => {
+            const moved = '/repo/new/b.ts';
+
+            await drafts.asEditOf(MACHINE, ['/repo/old', '/repo/new'], 'p1', async () => {
+                drafts.hold(MACHINE, moved);
+                drafts.open(MACHINE, moved, { text: 'b', mtime: 1 });
+                drafts.edit(MACHINE, moved, 'b, edited');
+            });
+            void drafts.save(MACHINE, moved);
+            await turnOver();
+
+            expect(saved()).toEqual([['b, edited', 'p1']]);
+        });
+
         test('is read again as that edit, and is the own text once it was let go or undone', async () => {
             await serverEdits(EDITED);
             void drafts.overwrite(MACHINE, PATH);

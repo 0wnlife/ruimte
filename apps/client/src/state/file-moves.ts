@@ -57,7 +57,7 @@ export function followMove(endpointId: string, from: string, to: string, focus =
 /*
  * Moves a file or folder on the machine and takes what is open on it along. What is unsaved in it is saved first,
  * so the move carries it. `edits: false` says the caller made the edits a move brings, so the servers only hear
- * that it moved. Throws the reason it could not.
+ * that it moved, and `serverEdit` that a language server of the project asked for the move. Throws the reason it could not.
  */
 export async function moveFile(
     transport: Pick<Transport, 'request'>,
@@ -65,7 +65,7 @@ export async function moveFile(
     projectId: string | null,
     from: string,
     to: string,
-    options: { edits: boolean; focus?: boolean; overwrite?: boolean },
+    options: { edits: boolean; serverEdit?: boolean; focus?: boolean; overwrite?: boolean },
     drafts: TextDrafts = textDrafts
 ): Promise<void> {
     const unsaved = await saveBeforeMove(endpointId, from, drafts);
@@ -75,7 +75,7 @@ export async function moveFile(
     await transport.request('fs.rename', {
         path: from,
         to,
-        ...(projectId === null ? {} : { projectId, edits: options.edits }),
+        ...(projectId === null ? {} : { projectId, edits: options.edits, ...(options.serverEdit ? { editOf: projectId } : {}) }),
         ...(options.overwrite ? { overwrite: true } : {})
     });
     if (options.overwrite) {

@@ -1,9 +1,12 @@
 import { lstat } from 'node:fs/promises';
 import { join } from 'node:path';
 import { settled, supportsRecursive, SYSTEM_WATCH, type DirectoryWatcher, type Settled, type WatchSeams } from '@adecore/agents';
+import { MatchBurst } from './inside-glob.ts';
 
 // A save, a checkout and an install all touch many files at once; one batch per burst is enough.
 const SETTLE_MS = 200;
+// How long the names that come in share what matching them may cost. By time and not until it is quiet, since names no server asked about never end in a batch.
+const MATCH_BURST_MS = 1_000;
 // A checkout can touch thousands of files. Leave room for other projects' disk work.
 const STAT_CONCURRENCY = 32;
 
@@ -27,8 +30,8 @@ export async function statPath(path: string): Promise<'file' | 'directory' | nul
 interface ProjectFileWatcherOptions {
     folder: string;
     /* Whether a path is worth reporting; a build writing into a folder no server asked about never reaches the batch. */
-    wants(path: string): boolean;
-    onChanges(changes: FileChange[]): void;
+    wants(path: string, burst: MatchBurst): boolean;
+    onChanges(changes: FileChange[], burst: MatchBurst): void;
     platform?: NodeJS.Platform;
     seams?: WatchSeams;
     stat?: StatPath;
@@ -53,6 +56,9 @@ export class ProjectFileWatcher {
     /* The paths that moved in the burst, and whether the platform called one of its events a rename. */
     private readonly touched = new Map<string, boolean>();
     private readonly settle: Settled;
+    /* What matching may still cost, and the end of the second it is for. */
+    private burst = new MatchBurst();
+    private stopBurst: (() => void) | null = null;
     private flushing = false;
     private queued = false;
     private closed = false;
@@ -79,6 +85,7 @@ export class ProjectFileWatcher {
     close(): void {
         this.closed = true;
         this.settle.stop();
+        this.stopBurst?.();
         for (const watcher of this.watchers.values()) {
             watcher.close();
         }
@@ -117,11 +124,25 @@ export class ProjectFileWatcher {
         }
         const path = join(directory, filename);
         // A file that is written again within a burst was already asked about.
-        if (!this.touched.has(path) && !this.options.wants(path)) {
+        const wanted = this.touched.has(path) || this.options.wants(path, this.burst);
+
+        this.timeBurst();
+        if (!wanted) {
             return;
         }
         this.touched.set(path, (this.touched.get(path) ?? false) || event === 'rename');
         this.settle.nudge();
+    }
+
+    /* A second after what matching may cost was first drawn on, it may cost as much again. */
+    private timeBurst(): void {
+        if (!this.burst.used || this.stopBurst !== null) {
+            return;
+        }
+        this.stopBurst = this.seams.schedule(() => {
+            this.burst = new MatchBurst();
+            this.stopBurst = null;
+        }, MATCH_BURST_MS);
     }
 
     private async flush(): Promise<void> {
@@ -166,7 +187,11 @@ export class ProjectFileWatcher {
         }
 
         if (!this.closed && changes.length > 0) {
-            this.options.onChanges(changes.sort((a, b) => a.path.localeCompare(b.path)));
+            this.options.onChanges(
+                changes.sort((a, b) => a.path.localeCompare(b.path)),
+                this.burst
+            );
+            this.timeBurst();
         }
     }
 }

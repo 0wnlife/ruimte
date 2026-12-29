@@ -96,6 +96,23 @@ export interface InsidePlaces {
     rootsOf(folder: string): readonly string[];
 }
 
+/*
+ * Where a request lands that carries out an edit of a project's servers. A server inside an environment chose the path, so
+ * the machine never opens it by its name here: whatever runs inside could put a link there after it was judged. A request
+ * without `editOf` is a person's own and goes by its path.
+ */
+export async function placeFor(
+    places: Pick<InsidePlaces, 'heldPlaceOf' | 'projectPlaceOf'>,
+    clientId: string,
+    editOf: string | undefined,
+    path: string,
+    within?: string
+): Promise<InsidePlace | null> {
+    const place = editOf === undefined ? null : await places.projectPlaceOf(clientId, editOf, within);
+
+    return place ?? (await places.heldPlaceOf(clientId, path, within));
+}
+
 export function insidePlaces({ work, folderOf, projectOfFolder, holdersOf, worktreesOf, home }: InsidePlacesDeps): InsidePlaces {
     const rootsOf = (projectId: string): readonly string[] => work.worktreeFoldersOf(projectId);
     const heldBy = async (clientId: string, place: InsidePlace, within?: string): Promise<InsidePlace> => {

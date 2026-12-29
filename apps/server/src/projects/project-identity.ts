@@ -2,6 +2,7 @@ import { readFile, realpath, stat } from 'node:fs/promises';
 import { extname, isAbsolute, resolve } from 'node:path';
 import { isBelow } from '@adecore/utils/path';
 import { ICON_MAX_BYTES, PROJECT_DIR, clipText } from '@ruimte/contracts';
+import { mtimeOf } from '../disk/mtime.ts';
 import { looksLikeSvg, sniffMime } from '../disk/sniff.ts';
 import { ICON_EXTENSION_BY_MIME } from './project-files.ts';
 
@@ -173,7 +174,7 @@ function darkVariantOf(candidate: string): string {
 }
 
 function versionOf(light: StampedFile, dark: StampedFile | null): string {
-    const stamp = (file: StampedFile): string => `${Math.round(file.mtimeMs)}-${file.size}`;
+    const stamp = (file: StampedFile): string => `${mtimeOf(file)}-${file.size}`;
     return dark ? `${stamp(light)}.${stamp(dark)}` : stamp(light);
 }
 

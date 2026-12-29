@@ -102,7 +102,15 @@ export function draftFiles(endpointId: string, transport: Transport, projectId: 
                 }
             });
             try {
-                await moveFile(transport, endpointId, projectId, from, to, { edits: false, focus: true, overwrite: options?.overwrite }, drafts);
+                await moveFile(
+                    transport,
+                    endpointId,
+                    projectId,
+                    from,
+                    to,
+                    { edits: false, serverEdit: true, focus: true, overwrite: options?.overwrite },
+                    drafts
+                );
                 // From the saves and not from a read of the new place, where somebody else may have written since.
                 for (const [path, disk] of saved) {
                     savedByMove.set(path, disk);
@@ -121,6 +129,7 @@ export function draftFiles(endpointId: string, transport: Transport, projectId: 
                     kind: 'file',
                     text,
                     ...(projectId === null ? {} : { projectId, edits: false }),
+                    ...editOf,
                     ...(options?.overwrite ? { overwrite: true } : {})
                 });
                 if (options?.overwrite) {
@@ -134,7 +143,7 @@ export function draftFiles(endpointId: string, transport: Transport, projectId: 
         },
         delete: async (path) => {
             try {
-                await transport.request('fs.delete', { path, ...(projectId === null ? {} : { projectId, edits: false }) });
+                await transport.request('fs.delete', { path, ...(projectId === null ? {} : { projectId, edits: false }), ...editOf });
                 forgetDeleted(endpointId, path);
                 return null;
             } catch (error) {
@@ -182,7 +191,14 @@ export function draftFiles(endpointId: string, transport: Transport, projectId: 
             dismissOnceSaved(id, () => unsaved.some((file) => drafts.isUnsaved(endpointId, file.path)));
         },
         asServerEdit: (edit, run) => {
-            const changed = (edit.documentChanges ?? []).flatMap((change) => ('textDocument' in change ? [change.textDocument.uri] : []));
+            // A file that moves counts by both its names: what is open on it is changed under the one it has at that moment.
+            const changed = (edit.documentChanges ?? []).flatMap((change) => {
+                if ('textDocument' in change) {
+                    return [change.textDocument.uri];
+                }
+
+                return change.kind === 'rename' ? [change.oldUri, change.newUri] : [change.uri];
+            });
             const uris = new Set([...Object.keys(edit.changes ?? {}), ...changed]);
             const paths = [...uris].map(fileUriToPath).filter((path) => path !== null);
 

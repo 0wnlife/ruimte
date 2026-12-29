@@ -15,7 +15,7 @@ export async function readLargeText(
     path: string,
     read: FsReadTooLarge,
     previous: FsReadText | null,
-    { limit = TEXT_MAX_BYTES, signal }: { limit?: number; signal?: AbortSignal } = {}
+    { limit = TEXT_MAX_BYTES, signal, editOf }: { limit?: number; signal?: AbortSignal; editOf?: string } = {}
 ): Promise<FsReadContent> {
     const { mtime, size } = read;
     if (mtime === undefined || size > limit) {
@@ -24,7 +24,7 @@ export async function readLargeText(
     if (previous !== null && previous.mtime === mtime && previous.size === size) {
         return previous;
     }
-    const bytes = await readMachineFile(endpointId, { path, mtime, size }, limit, signal);
+    const bytes = await readMachineFile(endpointId, { path, mtime, size, editOf }, limit, signal);
     // The bytes are pinned to this mtime and size, so they are the version the machine named.
     const stat = { size, mtime, ...(read.version === undefined ? {} : { version: read.version }) };
     try {

@@ -47,6 +47,7 @@ import { errorText } from '../error-text.ts';
 import { reportHelperExit } from '../telemetry/reporter.ts';
 import { realTimers, type Timers } from '../timers.ts';
 import type { FileChange } from './file-watch.ts';
+import type { MatchBurst } from './inside-glob.ts';
 import { LanguageLog } from './log.ts';
 import { findManifests, topmostManifests } from './manifests.ts';
 import { mergeCodeActions, mergeProviders } from './merge.ts';
@@ -132,7 +133,7 @@ export interface LanguageServerHooks {
 export interface ServerPatterns {
     session(transport: LspTransport, options: LspSessionOptions): LspSession;
     /* Whether a change of a file is one the server asked to hear about. */
-    watches: typeof watchesFile;
+    watches(watchers: readonly FileSystemWatcher[], root: string, changed: string, type: 1 | 2 | 3, burst: MatchBurst): boolean;
 }
 
 /* The library's own, which makes a regular expression of a pattern: for a server this machine runs. */
@@ -415,10 +416,10 @@ export class LanguageServer {
     }
 
     /* Whether a process asked to hear about any change of this file. */
-    watches(path: string): boolean {
+    watches(path: string, burst: MatchBurst): boolean {
         const watchers = this.watchers();
 
-        return ([1, 2, 3] as const).some((type) => this.options.patterns.watches(watchers, this.options.folder, path, type));
+        return ([1, 2, 3] as const).some((type) => this.options.patterns.watches(watchers, this.options.folder, path, type, burst));
     }
 
     private watchers(): FileSystemWatcher[] {
@@ -426,14 +427,14 @@ export class LanguageServer {
     }
 
     /* Tells each process the changes its own patterns name. */
-    async filesChanged(changes: readonly FileChange[]): Promise<void> {
+    async filesChanged(changes: readonly FileChange[], burst: MatchBurst): Promise<void> {
         await Promise.all(
             this.components.map(async (component) => {
                 if (component.session.state !== 'ready') {
                     return;
                 }
                 const watchers = component.session.watchedFiles();
-                const named = changes.filter((change) => this.options.patterns.watches(watchers, this.options.folder, change.path, change.type));
+                const named = changes.filter(({ path, type }) => this.options.patterns.watches(watchers, this.options.folder, path, type, burst));
                 if (named.length === 0) {
                     return;
                 }
