@@ -22,7 +22,8 @@ function lineOf(folder: string | null, target: CopyTarget, kind: CopyTextKind): 
         case 'path':
             return shownPath(target.absolute);
         case 'relative':
-            return target.relative;
+            // Whole for a file outside the folder it would be relative to, such as one only an environment has.
+            return target.relative === null ? null : shownPath(target.relative);
         case 'mention':
             return target.gone === true ? null : mentionOf(folder, target.absolute);
     }

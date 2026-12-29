@@ -24,6 +24,7 @@ import {
     type FsReadResult,
     type FsWriteResult
 } from '@ruimte/contracts';
+import { bestEffort } from '../best-effort.ts';
 import type { GuestFile } from '../bytes/read-bytes.ts';
 import { isAbsent, isUnanswered, orAbsent, orUnread, orUnseen } from '../disk/fs-error.ts';
 import { cacheKey } from '../disk/fs-place.ts';
@@ -471,7 +472,7 @@ async function makeInside(fs: ProjectFs, real: string, bytes: Uint8Array | null,
             await fs.write(aside, bytes, { atomic: false, mode: payload.mode ?? 0o644 });
             await fs.rename(aside, real, { noReplace: true });
         } catch (e) {
-            await fs.delete(aside).catch(() => undefined);
+            await bestEffort('file written aside inside an environment', fs.delete(aside));
             throw e;
         }
     }
