@@ -20,6 +20,8 @@ export interface WorktreeScopeChoice {
     setScope(scope: WorktreeScope | null): void;
     /* The repositories a set takes, a submodule left to the one that holds it. */
     repos: readonly GitRepo[];
+    /* The folder holds more repositories than the machine lists, so it refuses a set of them. */
+    tooMany: boolean;
 }
 
 /*
@@ -29,14 +31,16 @@ export interface WorktreeScopeChoice {
  */
 export function useWorktreeScope(folder: string | null, isOwn: (repo: GitRepo) => boolean, sets = true): WorktreeScopeChoice {
     const makesSets = useMachineAnswers(useEndpointId(), 'git.worktreeSetAdd');
-    const { repos } = useProjectRepos(folder);
+    const { repos, truncated } = useProjectRepos(folder);
     const [picked, setScope] = useState<WorktreeScope | null>(null);
-    const scopes = worktreeScopes({ repository: repos.length === 0 || repos.some(isOwn), set: sets && makesSets && makesSet(repos) });
+    const offersSets = sets && makesSets;
+    const scopes = worktreeScopes({ repository: repos.length === 0 || repos.some(isOwn), set: offersSets && !truncated && makesSet(repos) });
 
     return {
         scopes,
         scope: picked !== null && scopes.includes(picked) ? picked : (scopes[0] ?? null),
         setScope,
-        repos: repos.filter((repo) => repo.kind !== 'submodule')
+        repos: repos.filter((repo) => repo.kind !== 'submodule'),
+        tooMany: offersSets && truncated
     };
 }

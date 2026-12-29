@@ -282,7 +282,11 @@
         "own": "Only {{name}}",
         "every_one": "{{count}} repository",
         "every_other": "All {{count}} repositories",
-        "everyHint": "You get one folder with a worktree of each repository, all on this branch. Each repository starts at its own HEAD."
+        "everyHint": "You get one folder with a worktree of each repository, all on this branch. Each repository starts at its own HEAD.",
+        "skipped_one": "{{repos}} is not in this worktree, since git finds no commit in it.",
+        "skipped_other": "{{repos}} are not in this worktree, since git finds no commit in them.",
+        "skippedToast": "The new worktree lacks a repository",
+        "tooMany": "This folder holds too many repositories for a worktree of all of them."
     },
     "newWorktreeChat": {
         "title": "New chat in worktree",
@@ -292,7 +296,6 @@
         "baseCommit": "Base: {{commit}} {{subject}}",
         "baseMissing": "This repository has no such branch, tag or commit.",
         "reusesWorktree": "This branch already has a worktree. The chat opens in it.",
-        "reusesSet": "This branch already has a worktree of every repository. The chat opens in it.",
         "baseLooking": "Looking up the base…",
         "baseEmpty": "Type a branch, tag or commit to start from.",
         "noProvider": "Install an agent such as Claude Code or Codex on this machine first.",
@@ -301,6 +304,7 @@
         "accountOf": "{{provider}} account",
         "defaultAccount": "Default",
         "start": "Start",
+        "startAnyway": "Start anyway",
         "starting": "Starting…",
         "failed": "Could not start the chat",
         "noCanvas": "Open a canvas to put the chat on.",

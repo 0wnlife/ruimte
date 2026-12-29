@@ -9,6 +9,7 @@ import { useTransport } from '@/workspace/context';
 import { worktreeBindDialog } from '@/worktrees/dialogs';
 import { makeWorktree } from '@/worktrees/make-worktree';
 import { branchFromTitle } from '@/worktrees/new-worktree-chat';
+import { toastSkipped } from '@/worktrees/skipped-repos';
 import { useWorktreeScope } from '@/worktrees/worktree-scope';
 import { WorktreeScopeField } from '@/worktrees/WorktreeScopeField';
 
@@ -39,6 +40,7 @@ export function WorktreeDialog() {
         const result = await makeWorktree({ scope: scope.scope ?? 'repository', branch }, { transport, folder, projectId: project.projectId });
         focusedCanvas().getState().setGroupWorktree(groupId, result.worktree);
         toastUncopied(result.uncopied);
+        toastSkipped(result.skipped);
         close();
     };
 

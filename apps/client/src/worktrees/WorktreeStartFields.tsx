@@ -26,7 +26,7 @@ export function WorktreeStartFields({ start, idPrefix, onSubmit }: { start: Work
             : t(baseEmpty ? 'newWorktreeChat.baseEmpty' : 'newWorktreeChat.baseLooking');
 
     if (start.scope.scope === null) {
-        return <Dialog.Text className="mt-3">{t('newWorktreeChat.severalRepos')}</Dialog.Text>;
+        return <Dialog.Text className="mt-3">{t(start.scope.tooMany ? 'worktreeScope.tooMany' : 'newWorktreeChat.severalRepos')}</Dialog.Text>;
     }
 
     return (
@@ -37,7 +37,7 @@ export function WorktreeStartFields({ start, idPrefix, onSubmit }: { start: Work
             <Field
                 label={t('newWorktreeChat.branchLabel')}
                 error={start.branchProblem}
-                hint={start.reuses ? t(start.scope.scope === 'set' ? 'newWorktreeChat.reusesSet' : 'newWorktreeChat.reusesWorktree') : undefined}
+                hint={start.reuses ? t('newWorktreeChat.reusesWorktree') : undefined}
                 className="mt-3"
             >
                 <Input mono value={start.branch} spellCheck={false} onChange={(e) => start.setBranch(e.target.value)} onKeyDown={keys} />

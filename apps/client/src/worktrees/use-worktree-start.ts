@@ -46,15 +46,18 @@ async function readRefs(transport: Transport, checkouts: readonly string[]): Pro
     return read;
 }
 
-/* The worktrees a start can open instead of making one: those of the repository, or the sets with every repository in place. */
+/*
+ * The worktrees a start can open instead of making one: those of the repository, or the sets. Only the machine knows
+ * whether a set still holds every repository, and refuses it by name when it does not.
+ */
 async function readReusable(transport: Transport, folder: string, scope: WorktreeScope): Promise<readonly Worktree[]> {
     if (scope === 'repository') {
         return (await transport.request('git.worktree-list', { repo: folder })).worktrees;
     }
 
-    const { sets } = await transport.request('git.worktreeSets', { folder });
+    const { sets } = await transport.request('git.worktreeSets', { folder, inspect: false });
 
-    return sets.filter((set) => set.members.every((member) => member.missing !== true)).map(setAsWorktree);
+    return sets.map(setAsWorktree);
 }
 
 /* A chat starts at the top of its worktree, so only a repository whose top is the project folder gives it the folder it expects. */

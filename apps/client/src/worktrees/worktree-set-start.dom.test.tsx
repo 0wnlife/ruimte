@@ -21,6 +21,7 @@ const MAIN: ProjectCanvasView = { kind: 'canvas', id: 'main', name: 'Main', node
 let machine: FakeMachine;
 let canvas: CanvasPage | null = null;
 let sets: WorktreeSet[];
+let truncated: boolean;
 
 function setOn(branch: string): WorktreeSet {
     return { path: SET_PATH, branch, members: [{ label: 'api', main: API.path, path: `${SET_PATH}/api` }], skipped: [] };
@@ -42,9 +43,9 @@ async function typeBranch(branch: string): Promise<void> {
     });
 }
 
-async function open(repos: GitRepo[], node: ProjectNode = GROUP): Promise<CanvasPage> {
-    machine.answer('git.repos', () => ({ repos, truncated: false }));
-    canvas = await openCanvasPage(machine, [{ ...MAIN, nodes: [node] }], node.id);
+async function open(repos: GitRepo[], node: ProjectNode = GROUP, inside: ProjectNode[] = []): Promise<CanvasPage> {
+    machine.answer('git.repos', () => ({ repos, truncated }));
+    canvas = await openCanvasPage(machine, [{ ...MAIN, nodes: [node, ...inside] }], node.id);
 
     return canvas;
 }
@@ -66,6 +67,7 @@ function chatIn(cwd: string): boolean {
 beforeEach(() => {
     localStorage.clear();
     sets = [];
+    truncated = false;
     machine = new FakeMachine();
     machine.answer('provider.list', () => ({
         providers: [
@@ -141,7 +143,7 @@ describe('a new chat in a worktree of several repositories', () => {
     });
 
     test('refuses a branch one of the repositories has, and opens the set a branch already has', async () => {
-        sets = [setOn('standing')];
+        sets = [{ ...setOn('standing'), port: 4310 }];
         await openChatDialog([API, WEB]);
         await startReady();
 
@@ -151,7 +153,30 @@ describe('a new chat in a worktree of several repositories', () => {
         await typeBranch('standing');
         await startReady();
 
-        expect(text()).toContain('This branch already has a worktree of every repository.');
+        expect(text()).toContain('This branch already has a worktree. The chat opens in it.');
+        expect(text()).toContain('4310');
+    });
+
+    test('names a repository the worktree was made without before the chat starts', async () => {
+        machine.answer('git.worktreeSetAdd', ({ branch }) => ({ set: { ...setOn(branch), skipped: ['web'] }, created: true }));
+        await openChatDialog([API, WEB]);
+        await startReady();
+        await typeBranch('try');
+        await clickOn(buttonWithText('Start', dialog()!));
+        await until(() => text().includes('web is not in this worktree'));
+
+        expect(chatIn(SET_PATH)).toBe(false);
+
+        await clickOn(buttonWithText('Start anyway', dialog()!));
+        await until(() => chatIn(SET_PATH));
+    });
+
+    test('says that a folder holds too many repositories instead of offering them all', async () => {
+        truncated = true;
+        await openChatDialog([API, WEB]);
+        await until(() => text().includes('This folder holds too many repositories'));
+
+        expect(buttonWithText('Start', dialog()!)?.disabled).toBe(true);
     });
 
     test('offers no choice for one repository, or on a machine that makes no set for a person', async () => {
@@ -182,6 +207,17 @@ describe('a group', () => {
         expect(machine.requests('git.worktree-add')).toEqual([]);
     });
 
+    test('is bound with a word about a repository the worktree was made without', async () => {
+        machine.answer('git.worktreeSetAdd', ({ branch }) => ({ set: { ...setOn(branch), skipped: ['web'] }, created: true }));
+        await open([API, WEB]);
+        await act(async () => worktreeBindDialog.set(GROUP.id));
+        await until(() => text().includes('Each repository starts at its own HEAD.'));
+        await clickOn(buttonWithText('Bind', dialog()!));
+        await until(() => dialog() === null);
+
+        expect(document.body.textContent).toContain('web is not in this worktree');
+    });
+
     test('is bound to the repository of the folder by default', async () => {
         await open([ROOT, API]);
         await act(async () => worktreeBindDialog.set(GROUP.id));
@@ -202,6 +238,30 @@ describe('a group', () => {
         await until(() => menuItem('Worktree') !== null);
         await openSubmenu('Worktree');
         await clickOn(menuItem('Remove worktree…'));
+
+        expect(worktreeSetRemovalDialog.get()).toEqual({ folder: FOLDER, path: SET_PATH });
+    });
+
+    test('without a worktree of its own offers the set its chats work in as a whole, beside their plain worktrees', async () => {
+        const both = setOn('both');
+        sets = [{ ...both, members: [{ label: 'atlas', main: FOLDER, path: SET_PATH }, ...both.members] }];
+        machine.answer('git.worktree-list', () => ({
+            worktrees: [
+                { path: SET_PATH, branch: 'both' },
+                { path: '/worktrees/alone', branch: 'alone' }
+            ]
+        }));
+        const chat = (id: string, cwd: string): ProjectNode => ({ id, kind: 'chat', title: id, x: 40, y: 80, w: 300, h: 200, cwd }) as ProjectNode;
+        const page = await open([ROOT, API], GROUP, [chat('in-set', SET_PATH), chat('in-one', '/worktrees/alone')]);
+
+        await openContextMenu(frameOf(page, GROUP.id));
+        await until(() => menuItem('Worktree') !== null);
+        await openSubmenu('Worktree');
+        const removals = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].filter((item) => item.textContent!.startsWith('Remove worktree…'));
+
+        expect(removals.map((item) => item.textContent)).toEqual(['Remove worktree…both', 'Remove worktree…alone']);
+
+        await clickOn(removals[0]!);
 
         expect(worktreeSetRemovalDialog.get()).toEqual({ folder: FOLDER, path: SET_PATH });
     });

@@ -10,6 +10,7 @@ import { useProject } from '@/state/project';
 import { useTransport } from '@/workspace/context';
 import { newWorktreeChatDialog } from '@/worktrees/dialogs';
 import { makeWorktree, type MadeWorktree } from '@/worktrees/make-worktree';
+import { skippedSentence } from '@/worktrees/skipped-repos';
 import { copyWorktreeFilesAgain, useWorktreeFiles } from '@/worktrees/use-worktree-files';
 import { useWorktreePort } from '@/worktrees/use-worktree-port';
 import { useWorktreeStart, wantedWorktree } from '@/worktrees/use-worktree-start';
@@ -50,7 +51,7 @@ function NewWorktreeChatForm({ onDone }: { onDone(): void }) {
     const start = useWorktreeStart(folder, { rule, sets: true });
     const files = useWorktreeFiles(endpointId, project?.projectId ?? null);
     const port = useWorktreePort(endpointId, project?.projectId ?? null);
-    // The worktree stands and misses files, so the person decides whether the chat starts without them.
+    // The worktree stands and misses files or repositories, so the person decides whether the chat starts without them.
     const [held, setHeld] = useState<MadeWorktree | null>(null);
     const [busy, setBusy] = useState(false);
     const [failure, setFailure] = useState<string | null>(null);
@@ -89,7 +90,7 @@ function NewWorktreeChatForm({ onDone }: { onDone(): void }) {
 
         const made = await makeWorktree(wantedWorktree(start, port?.chosen ?? null), { transport, folder, projectId: project.projectId });
 
-        if (made.uncopied.length > 0) {
+        if (made.uncopied.length > 0 || made.skipped.length > 0) {
             setHeld(made);
             return;
         }
@@ -129,24 +130,35 @@ function NewWorktreeChatForm({ onDone }: { onDone(): void }) {
 
         return (
             <>
-                <Dialog.Text className="mt-1 break-words" role="alert">
-                    {t('worktreeFiles.missed', { count, path: held.uncopied[0]!.path })}
-                </Dialog.Text>
-                <ul className="mt-3 flex max-h-48 flex-col gap-1 overflow-y-auto text-xs text-text-muted">
-                    {held.uncopied.map((file) => (
-                        <li key={file.path} className="break-words">
-                            <span className="font-mono">{file.path}</span> {file.message}
-                        </li>
-                    ))}
-                </ul>
+                {held.skipped.length > 0 && (
+                    <Dialog.Text className="mt-1 break-words" role="alert">
+                        {skippedSentence(held.skipped)}
+                    </Dialog.Text>
+                )}
+                {count > 0 && (
+                    <>
+                        <Dialog.Text className="mt-1 break-words" role="alert">
+                            {t('worktreeFiles.missed', { count, path: held.uncopied[0]!.path })}
+                        </Dialog.Text>
+                        <ul className="mt-3 flex max-h-48 flex-col gap-1 overflow-y-auto text-xs text-text-muted">
+                            {held.uncopied.map((file) => (
+                                <li key={file.path} className="break-words">
+                                    <span className="font-mono">{file.path}</span> {file.message}
+                                </li>
+                            ))}
+                        </ul>
+                    </>
+                )}
                 {failure && <FormError className="mt-2">{failure}</FormError>}
                 <Dialog.Footer>
-                    <Button disabled={busy} onClick={() => void submit(() => openChat(held.worktree))}>
-                        {t('worktreeFiles.startWithout', { count })}
+                    <Button variant={count > 0 ? 'ghost' : 'primary'} disabled={busy} onClick={() => void submit(() => openChat(held.worktree))}>
+                        {count > 0 ? t('worktreeFiles.startWithout', { count }) : t('newWorktreeChat.startAnyway')}
                     </Button>
-                    <Button variant="primary" disabled={busy} onClick={() => void submit(tryAgain)}>
-                        {t('common:action.retry')}
-                    </Button>
+                    {count > 0 && (
+                        <Button variant="primary" disabled={busy} onClick={() => void submit(tryAgain)}>
+                            {t('common:action.retry')}
+                        </Button>
+                    )}
                 </Dialog.Footer>
             </>
         );
