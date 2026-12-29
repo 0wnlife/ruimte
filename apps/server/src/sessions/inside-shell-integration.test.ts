@@ -24,6 +24,7 @@ function insideEverywhere(runs: BootRun[], mounts: { host: string; inside: strin
     const paths = new PathMap(projectKey('p1'), mounts);
 
     return {
+        environmentOfOwner: () => 'docker/container',
         ownerOf: () => ({ kind: 'project', projectId: 'p1' }),
         placeTerminal: ({ run, sessionId }): Promise<TerminalPlace> => {
             runs.push(run);

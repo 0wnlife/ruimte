@@ -145,6 +145,83 @@ test('runs the command of a routine where its project runs, one that a person ma
     }
 });
 
+test('runs no command of a routine whose project left the environment it was approved in while that got ready', async () => {
+    const { environments } = daemon.bundles.environments;
+    const { routines } = daemon.bundles.routines;
+    const environment = spyOn(environments, 'environmentOf').mockReturnValue('docker/box');
+    const ran: string[][] = [];
+    const fs = new FakeProjectFs({ spawn: (argv) => (ran.push([...argv]), { code: 0, stdout: new Uint8Array(), stderr: '' }) });
+    spyOn(environments, 'readyWorkOf').mockImplementation(async () => {
+        environment.mockReturnValue(null);
+
+        return { kind: 'ready', surroundings: { kind: 'machine', network: MACHINE_NETWORK }, fs };
+    });
+    await routines.save(projectId, 0, nightly, false);
+    expect((await routines.get(projectId, 'nightly')).routine.next).not.toBeNull();
+
+    expect(await routines.runNow(projectId, 'nightly')).toMatchObject({ outcome: 'started' });
+    while ((await routines.get(projectId, 'nightly')).routine.runs.some((run) => run.state === 'running')) {
+        await turnOver();
+    }
+    expect((await routines.get(projectId, 'nightly')).routine.runs).toMatchObject([{ state: 'failed', error: expect.stringContaining('somewhere else') }]);
+    expect(ran).toEqual([]);
+
+    // The news of the move takes what it was owed.
+    const owed = () => daemon.bundles.stores.outbox.ofKind('routine-run');
+    expect(owed()).toHaveLength(1);
+    environments.work.moved(projectKey(projectId));
+    while (owed().length > 0) {
+        await turnOver();
+    }
+});
+
+test("types a terminal's command only in the place a person's save approved it for", async () => {
+    const { environments } = daemon.bundles.environments;
+    const { sessions } = daemon.bundles.agents;
+    const folder = store.index.folderOf(projectId)!;
+    const environment = spyOn(environments, 'environmentOf').mockReturnValue('docker/box');
+    const placed = spyOn(environments, 'placeTerminal').mockResolvedValue({ kind: 'machine' });
+    const saved = async (id: string, command: string) => {
+        const { document } = await store.openProject({ folder });
+        const [main] = document.views;
+        const node = { id, kind: 'terminal', title: id, x: 0, y: 0, w: 480, h: 320, command };
+        await store.save(projectId, document.rev, {
+            ...CONTENT,
+            views: [{ ...main, nodes: [...(main as { nodes: unknown[] }).nodes, node] }]
+        } as unknown as ProjectContent);
+        await daemon.links.personSaved({ projectId, folder }, document.views, (await store.openProject({ folder })).document.views);
+    };
+    const start = async (sessionId: string, command: string) => {
+        const { heldCommand } = await sessions.create({ sessionId, projectId, cols: 80, rows: 24, cwd: folder, command });
+        await sessions.kill(sessionId);
+
+        return heldCommand;
+    };
+    await saved('inside', 'bun dev');
+    environment.mockReturnValue(null);
+    await saved('here', 'bun test');
+
+    expect(await start('inside', 'bun dev')).toBe('bun dev');
+    expect(await start('here', 'bun test')).toBeUndefined();
+    environment.mockReturnValue('docker/box');
+    expect(await start('inside', 'bun dev')).toBeUndefined();
+    expect(await start('here', 'bun test')).toBe('bun test');
+    expect(placed.mock.calls.map(([{ onlyIn }]) => onlyIn)).toEqual([null, null, 'docker/box', 'docker/box']);
+
+    // One that waits inside takes no yes for the machine, and its own yes is for where it waits, also once the project left.
+    await saved('later', 'bun lint');
+    environment.mockReturnValue('docker/other');
+    await sessions.create({ sessionId: 'later', projectId, cols: 80, rows: 24, cwd: folder, command: 'bun lint' });
+    environment.mockReturnValue(null);
+    sessions.runApproved('later', 'bun lint', folder, null);
+    expect(sessions.get('later')?.heldCommand).toBe('bun lint');
+    await sessions.runHeld('later');
+    await sessions.kill('later');
+    expect(await start('later', 'bun lint')).toBe('bun lint');
+    environment.mockReturnValue('docker/other');
+    expect(await start('later', 'bun lint')).toBeUndefined();
+});
+
 describe('the task after a worktree chat', () => {
     const NOT_READY = { kind: 'not-ready', reason: 'Box is not ready' } as const;
     const READY = { kind: 'inside', network: 'net:[42]', home: '/home/dev' } as const;

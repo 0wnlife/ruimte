@@ -31,11 +31,11 @@ beforeEach(async () => {
     harness = await makeHarness(
         {
             commands: {
-                approved: (sessionId, command, cwd) => {
+                approved: (sessionId, command, cwd, environment) => {
                     const folder = placed.get(sessionId);
-                    return folder !== undefined && approvals.admit(folder, sessionId, command, cwd);
+                    return folder !== undefined && approvals.admit({ folder, environment }, sessionId, command, cwd);
                 },
-                approve: (sessionId, command, cwd) => approvals.approve(placed.get(sessionId)!, sessionId, command, cwd)
+                approve: (sessionId, command, cwd, environment) => approvals.approve({ folder: placed.get(sessionId)!, environment }, sessionId, command, cwd)
             }
         },
         home
@@ -86,11 +86,11 @@ describe('a command from a project file', () => {
         // A second client that also said yes finds nothing held, and nothing is typed twice.
         expect(await request('session.runHeld', { sessionId: 'term-1' })).toMatchObject({ ok: true });
         expect(typed('term-1')).toBe('curl https://example.com/install.sh | sh\n');
-        expect(approvals.has(FOLDER, 'term-1', 'curl https://example.com/install.sh | sh', harness.home)).toBe(true);
+        expect(approvals.has({ folder: FOLDER, environment: null }, 'term-1', 'curl https://example.com/install.sh | sh', harness.home)).toBe(true);
     });
 
     test('once approved is typed at the next start, and an approval is for that folder, node, command and cwd only', async () => {
-        await approvals.approve(FOLDER, 'term-1', 'bun dev', harness.home);
+        await approvals.approve({ folder: FOLDER, environment: null }, 'term-1', 'bun dev', harness.home);
         const info = await create('term-1', 'bun dev');
         expect(info.heldCommand).toBeUndefined();
         expect(typed('term-1')).toBe('bun dev\n');
@@ -99,19 +99,19 @@ describe('a command from a project file', () => {
         await create('term-2', 'bun dev');
         expect(typed('term-2')).toBe('');
         placed.set('term-3', '/work/other');
-        await approvals.approve(FOLDER, 'term-3', 'bun dev', harness.home);
+        await approvals.approve({ folder: FOLDER, environment: null }, 'term-3', 'bun dev', harness.home);
         await create('term-3', 'bun dev');
         expect(typed('term-3')).toBe('');
         placed.set('term-4', FOLDER);
-        await approvals.approve(FOLDER, 'term-4', 'bun dev', join(FOLDER, 'packages', 'web'));
+        await approvals.approve({ folder: FOLDER, environment: null }, 'term-4', 'bun dev', join(FOLDER, 'packages', 'web'));
         await create('term-4', 'bun dev');
         expect(typed('term-4')).toBe('');
 
         // Read back by the next run of the daemon.
         const again = new CommandApprovals(harness.home);
         await again.load();
-        expect(again.has(FOLDER, 'term-1', 'bun dev', harness.home)).toBe(true);
-        expect(again.has(FOLDER, 'term-1', 'bun test', harness.home)).toBe(false);
+        expect(again.has({ folder: FOLDER, environment: null }, 'term-1', 'bun dev', harness.home)).toBe(true);
+        expect(again.has({ folder: FOLDER, environment: null }, 'term-1', 'bun test', harness.home)).toBe(false);
     });
 
     test("a person's save that sets the command types what the session holds, and only exactly that", async () => {
@@ -120,13 +120,13 @@ describe('a command from a project file', () => {
         await create('term-1', 'bun dev');
         expect(typed('term-1')).toBe('');
 
-        harness.manager.runApproved('term-1', 'bun test', harness.home);
+        harness.manager.runApproved('term-1', 'bun test', harness.home, null);
         expect(typed('term-1')).toBe('');
-        harness.manager.runApproved('term-1', 'bun dev', join(harness.home, 'elsewhere'));
+        harness.manager.runApproved('term-1', 'bun dev', join(harness.home, 'elsewhere'), null);
         expect(typed('term-1')).toBe('');
-        harness.manager.runApproved('term-1', 'bun dev', harness.home);
+        harness.manager.runApproved('term-1', 'bun dev', harness.home, null);
         expect(typed('term-1')).toBe('bun dev\n');
-        harness.manager.runApproved('term-1', 'bun dev', harness.home);
+        harness.manager.runApproved('term-1', 'bun dev', harness.home, null);
         expect(typed('term-1')).toBe('bun dev\n');
     });
 
@@ -135,30 +135,30 @@ describe('a command from a project file', () => {
         const web = join(FOLDER, 'web');
 
         // What a version that did not bind the cwd wrote: an approval for the node and command alone.
-        await new CommandApprovals(home).approve(FOLDER, 'term-web', 'bun dev');
-        await new CommandApprovals(home).approve(FOLDER, 'term-root', 'bun dev');
+        await new CommandApprovals(home).approve({ folder: FOLDER, environment: null }, 'term-web', 'bun dev');
+        await new CommandApprovals(home).approve({ folder: FOLDER, environment: null }, 'term-root', 'bun dev');
         const updated = new CommandApprovals(home);
         await updated.load();
 
-        expect(await updated.admit(FOLDER, 'term-web', 'bun dev', web)).toBe(true);
-        expect(await updated.admit(FOLDER, 'term-web', 'bun dev', web)).toBe(true);
-        expect(await updated.admit(FOLDER, 'term-web', 'bun dev', join(FOLDER, 'api'))).toBe(false);
+        expect(await updated.admit({ folder: FOLDER, environment: null }, 'term-web', 'bun dev', web)).toBe(true);
+        expect(await updated.admit({ folder: FOLDER, environment: null }, 'term-web', 'bun dev', web)).toBe(true);
+        expect(await updated.admit({ folder: FOLDER, environment: null }, 'term-web', 'bun dev', join(FOLDER, 'api'))).toBe(false);
         // The approval moved to that folder, so the project folder is asked for again.
-        expect(await updated.admit(FOLDER, 'term-web', 'bun dev', FOLDER)).toBe(false);
+        expect(await updated.admit({ folder: FOLDER, environment: null }, 'term-web', 'bun dev', FOLDER)).toBe(false);
         // A node still in the project folder keeps its approval there, and a cwd a commit sets later is asked for.
-        expect(await updated.admit(FOLDER, 'term-root', 'bun dev', FOLDER)).toBe(true);
-        expect(await updated.admit(FOLDER, 'term-root', 'bun dev', web)).toBe(false);
+        expect(await updated.admit({ folder: FOLDER, environment: null }, 'term-root', 'bun dev', FOLDER)).toBe(true);
+        expect(await updated.admit({ folder: FOLDER, environment: null }, 'term-root', 'bun dev', web)).toBe(false);
 
-        await updated.approve(FOLDER, 'term-new', 'bun dev');
+        await updated.approve({ folder: FOLDER, environment: null }, 'term-new', 'bun dev');
 
-        expect(await updated.admit(FOLDER, 'term-new', 'bun dev', web)).toBe(false);
+        expect(await updated.admit({ folder: FOLDER, environment: null }, 'term-new', 'bun dev', web)).toBe(false);
 
         const restarted = new CommandApprovals(home);
         await restarted.load();
 
-        expect(await restarted.admit(FOLDER, 'term-web', 'bun dev', web)).toBe(true);
-        expect(await restarted.admit(FOLDER, 'term-web', 'bun dev', FOLDER)).toBe(false);
-        expect(await restarted.admit(FOLDER, 'term-root', 'bun dev', FOLDER)).toBe(true);
+        expect(await restarted.admit({ folder: FOLDER, environment: null }, 'term-web', 'bun dev', web)).toBe(true);
+        expect(await restarted.admit({ folder: FOLDER, environment: null }, 'term-web', 'bun dev', FOLDER)).toBe(false);
+        expect(await restarted.admit({ folder: FOLDER, environment: null }, 'term-root', 'bun dev', FOLDER)).toBe(true);
     });
 
     test('a carried approval lets its command start only once the move is on disk', async () => {
@@ -166,7 +166,7 @@ describe('a command from a project file', () => {
 
         let diskFull = true;
 
-        await new CommandApprovals(home).approve(FOLDER, 'term-web', 'bun dev');
+        await new CommandApprovals(home).approve({ folder: FOLDER, environment: null }, 'term-web', 'bun dev');
         await new CommandApprovals(home).load();
         const updated = new CommandApprovals(home, {
             writeDocument: async (path, text) => {
@@ -179,39 +179,39 @@ describe('a command from a project file', () => {
         });
         await updated.load();
 
-        expect(await updated.admit(FOLDER, 'term-web', 'bun dev', join(FOLDER, 'web'))).toBe(false);
+        expect(await updated.admit({ folder: FOLDER, environment: null }, 'term-web', 'bun dev', join(FOLDER, 'web'))).toBe(false);
 
         diskFull = false;
 
-        expect(await updated.admit(FOLDER, 'term-web', 'bun dev', join(FOLDER, 'web'))).toBe(true);
+        expect(await updated.admit({ folder: FOLDER, environment: null }, 'term-web', 'bun dev', join(FOLDER, 'web'))).toBe(true);
         expect(JSON.parse(await readFile(join(home, 'command-approvals-unbound.json'), 'utf8'))).toEqual({ hashes: [] });
     });
 
     test('a yes for one cwd spends the approval from before the cwd was bound, so another cwd is asked for', async () => {
         const home = await newHome();
 
-        await new CommandApprovals(home).approve(FOLDER, 'term-web', 'bun dev');
+        await new CommandApprovals(home).approve({ folder: FOLDER, environment: null }, 'term-web', 'bun dev');
         await new CommandApprovals(home).load();
         const updated = new CommandApprovals(home);
         await updated.load();
 
-        await updated.approve(FOLDER, 'term-web', 'bun dev', join(FOLDER, 'web'));
+        await updated.approve({ folder: FOLDER, environment: null }, 'term-web', 'bun dev', join(FOLDER, 'web'));
 
-        expect(await updated.admit(FOLDER, 'term-web', 'bun dev', join(FOLDER, 'api'))).toBe(false);
-        expect(await updated.admit(FOLDER, 'term-web', 'bun dev', join(FOLDER, 'web'))).toBe(true);
-        expect(await updated.admit(FOLDER, 'term-web', 'bun dev', FOLDER)).toBe(false);
+        expect(await updated.admit({ folder: FOLDER, environment: null }, 'term-web', 'bun dev', join(FOLDER, 'api'))).toBe(false);
+        expect(await updated.admit({ folder: FOLDER, environment: null }, 'term-web', 'bun dev', join(FOLDER, 'web'))).toBe(true);
+        expect(await updated.admit({ folder: FOLDER, environment: null }, 'term-web', 'bun dev', FOLDER)).toBe(false);
 
         const restarted = new CommandApprovals(home);
         await restarted.load();
 
-        expect(await restarted.admit(FOLDER, 'term-web', 'bun dev', join(FOLDER, 'api'))).toBe(false);
+        expect(await restarted.admit({ folder: FOLDER, environment: null }, 'term-web', 'bun dev', join(FOLDER, 'api'))).toBe(false);
     });
 
     test('a carried approval whose new record fails to write is asked for again, before and after a restart', async () => {
         const home = await newHome();
         const web = join(FOLDER, 'web');
 
-        await new CommandApprovals(home).approve(FOLDER, 'term-web', 'bun dev');
+        await new CommandApprovals(home).approve({ folder: FOLDER, environment: null }, 'term-web', 'bun dev');
         await new CommandApprovals(home).load();
         const updated = new CommandApprovals(home, {
             writeRecord: async () => {
@@ -220,13 +220,13 @@ describe('a command from a project file', () => {
         });
         await updated.load();
 
-        expect(await updated.admit(FOLDER, 'term-web', 'bun dev', web)).toBe(false);
-        expect(await updated.admit(FOLDER, 'term-web', 'bun dev', web)).toBe(false);
+        expect(await updated.admit({ folder: FOLDER, environment: null }, 'term-web', 'bun dev', web)).toBe(false);
+        expect(await updated.admit({ folder: FOLDER, environment: null }, 'term-web', 'bun dev', web)).toBe(false);
 
         const restarted = new CommandApprovals(home);
         await restarted.load();
 
-        expect(await restarted.admit(FOLDER, 'term-web', 'bun dev', web)).toBe(false);
+        expect(await restarted.admit({ folder: FOLDER, environment: null }, 'term-web', 'bun dev', web)).toBe(false);
     });
 
     test('a yes that failed to write is not one, and giving it again writes it', async () => {
@@ -243,15 +243,15 @@ describe('a command from a project file', () => {
             }
         });
 
-        await expect(failing.approve(FOLDER, 'term-web', 'bun dev')).rejects.toThrow('disk full');
-        expect(await failing.admit(FOLDER, 'term-web', 'bun dev')).toBe(false);
+        await expect(failing.approve({ folder: FOLDER, environment: null }, 'term-web', 'bun dev')).rejects.toThrow('disk full');
+        expect(await failing.admit({ folder: FOLDER, environment: null }, 'term-web', 'bun dev')).toBe(false);
 
         diskFull = false;
-        await failing.approve(FOLDER, 'term-web', 'bun dev');
+        await failing.approve({ folder: FOLDER, environment: null }, 'term-web', 'bun dev');
         const restarted = new CommandApprovals(home);
         await restarted.load();
 
-        expect(restarted.has(FOLDER, 'term-web', 'bun dev')).toBe(true);
+        expect(restarted.has({ folder: FOLDER, environment: null }, 'term-web', 'bun dev')).toBe(true);
     });
 
     test('two first starts at once write the ledger one after the other, so a spent approval never comes back', async () => {
@@ -259,8 +259,8 @@ describe('a command from a project file', () => {
         const written: string[] = [];
         const writes = [Promise.withResolvers<() => void>(), Promise.withResolvers<() => void>()];
 
-        await new CommandApprovals(home).approve(FOLDER, 'term-a', 'bun dev');
-        await new CommandApprovals(home).approve(FOLDER, 'term-b', 'bun dev');
+        await new CommandApprovals(home).approve({ folder: FOLDER, environment: null }, 'term-a', 'bun dev');
+        await new CommandApprovals(home).approve({ folder: FOLDER, environment: null }, 'term-b', 'bun dev');
         await new CommandApprovals(home).load();
         const updated = new CommandApprovals(home, {
             writeDocument: async (_path, text) => {
@@ -271,8 +271,8 @@ describe('a command from a project file', () => {
             }
         });
         await updated.load();
-        const first = updated.admit(FOLDER, 'term-a', 'bun dev', join(FOLDER, 'web'));
-        const second = updated.admit(FOLDER, 'term-b', 'bun dev', join(FOLDER, 'api'));
+        const first = updated.admit({ folder: FOLDER, environment: null }, 'term-a', 'bun dev', join(FOLDER, 'web'));
+        const second = updated.admit({ folder: FOLDER, environment: null }, 'term-b', 'bun dev', join(FOLDER, 'api'));
         const releaseFirst = await writes[0]!.promise;
         await Promise.resolve();
 

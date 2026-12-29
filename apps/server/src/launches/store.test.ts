@@ -639,8 +639,8 @@ describe('an approval and the place it was given for', () => {
 
     test('keeps the key it had on the machine, so nobody is asked again there', async () => {
         const cwd = join(folder, 'backend');
-        await approvals.approve(folder, 'launch:run-tests', JSON.stringify([task.command, cwd, []]));
-        await approvals.approve(folder, 'launch-worktrees:run-tests', JSON.stringify(['worktrees', task.command, 'backend', []]));
+        await approvals.approve({ folder, environment: null }, 'launch:run-tests', JSON.stringify([task.command, cwd, []]));
+        await approvals.approve({ folder, environment: null }, 'launch-worktrees:run-tests', JSON.stringify(['worktrees', task.command, 'backend', []]));
         environment = null;
         await store.saveByAgent('p1', task, false);
 

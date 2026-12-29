@@ -24,6 +24,16 @@ export function approvalHash(...parts: string[]): string {
     return createHash('sha256').update(JSON.stringify(parts)).digest('hex');
 }
 
+/*
+ * Where a yes counts. The same folder is on the machine and in an environment, and a yes to a command inside says nothing
+ * about the machine or another environment.
+ */
+export interface ApprovalPlace {
+    folder: string;
+    /* The environment by its id (`Environments.environmentOf`); null for the machine. */
+    environment: string | null;
+}
+
 /* Every terminal of these views, on a canvas or a view of its own, by the id its session runs under. */
 export function terminalsOf(views: readonly ProjectView[]): Array<{ id: string; node: StandaloneNode }> {
     return views.flatMap((view) => {
@@ -36,7 +46,7 @@ export function terminalsOf(views: readonly ProjectView[]): Array<{ id: string; 
 }
 
 /*
- * The commands a person on this machine let a terminal type, per project folder and node. Under
+ * The commands a person on this machine let a terminal type, a launch start or a routine run, per place and node. Under
  * `$RUIMTE_HOME`, never in the project: a committed project file or an agent with a shell can put
  * any command on a node, and only a person's yes here makes the daemon type it.
  */
@@ -83,8 +93,8 @@ export class CommandApprovals {
     }
 
     /* `cwd` is where a terminal types the command; a launch or a routine binds its own in the digest it passes as `command`. */
-    has(folder: string, nodeId: string, command: string, cwd?: string): boolean {
-        return this.approvals.has(hashOf(folder, nodeId, command, cwd));
+    has(place: ApprovalPlace, nodeId: string, command: string, cwd?: string): boolean {
+        return this.approvals.has(hashOf(place, nodeId, command, cwd));
     }
 
     /*
@@ -92,12 +102,13 @@ export class CommandApprovals {
      * at the first start after the update, to the cwd the node has then, and from then on holds only there,
      * so a cwd a commit sets later is asked for again. It answers only once that move is on disk.
      */
-    admit(folder: string, nodeId: string, command: string, cwd?: string): Promise<boolean> {
+    admit(place: ApprovalPlace, nodeId: string, command: string, cwd?: string): Promise<boolean> {
         return this.ledger.run(async () => {
-            const hash = hashOf(folder, nodeId, command, cwd);
-            const unbound = approvalHash(folder, nodeId, command);
+            const hash = hashOf(place, nodeId, command, cwd);
+            const unbound = approvalHash(place.folder, nodeId, command);
 
-            if (!this.unbound.has(unbound)) {
+            // Those were all given for the machine.
+            if (place.environment !== null || !this.unbound.has(unbound)) {
                 return this.approvals.has(hash);
             }
 
@@ -132,12 +143,12 @@ export class CommandApprovals {
     }
 
     /* A person's yes for this cwd also spends an approval from before the cwd was bound, so it never carries over to another one. */
-    approve(folder: string, nodeId: string, command: string, cwd?: string): Promise<void> {
+    approve(place: ApprovalPlace, nodeId: string, command: string, cwd?: string): Promise<void> {
         return this.ledger.run(async () => {
-            const hash = hashOf(folder, nodeId, command, cwd);
-            const unbound = approvalHash(folder, nodeId, command);
+            const hash = hashOf(place, nodeId, command, cwd);
+            const unbound = approvalHash(place.folder, nodeId, command);
 
-            if (this.unbound.has(unbound)) {
+            if (place.environment === null && this.unbound.has(unbound)) {
                 this.unbound.delete(unbound);
 
                 try {
@@ -181,8 +192,14 @@ export class CommandApprovals {
     }
 }
 
-// A terminal in its project folder hashes as it did before the cwd was bound, so the approvals made then still hold.
-function hashOf(folder: string, nodeId: string, command: string, cwd: string | undefined): string {
+/*
+ * On the machine a command in its project folder hashes as it did before the cwd and the environment were bound, so the
+ * approvals made then still hold. One inside has more parts than any on the machine, whatever a project file names its nodes.
+ */
+function hashOf({ folder, environment }: ApprovalPlace, nodeId: string, command: string, cwd: string | undefined): string {
+    if (environment !== null) {
+        return approvalHash('inside', environment, folder, nodeId, command, resolve(cwd ?? folder));
+    }
     if (cwd === undefined || resolve(cwd) === resolve(folder)) {
         return approvalHash(folder, nodeId, command);
     }

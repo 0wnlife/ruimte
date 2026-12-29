@@ -264,6 +264,11 @@ export class Environments {
         return this.bindings.unreadable === null ? this.bindingOf(projectId) : UNREADABLE;
     }
 
+    /* The same for whoever owns a start; one of no project has its place decided when it starts. */
+    environmentOfOwner(owner: StartOwner): string | null {
+        return owner.kind === 'project' ? this.environmentOf(owner.projectId) : null;
+    }
+
     /* The environment the agent of a node was started in, which stays the same when its project moves; null for the machine. */
     environmentOfAgent(nodeId: string): string | null {
         return this.agentsIn.get(nodeId) ?? null;

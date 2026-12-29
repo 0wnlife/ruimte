@@ -3,6 +3,7 @@ import { chmod, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { FakeWatch } from '@adecore/agents/testing';
 import { zonedTime, type AgentRoutine, type ChatInfo, type ProjectAccounts, type Routine } from '@ruimte/contracts';
+import { projectKey } from '../disk/place-key.ts';
 import { OutboxStore, type RoutineRunEntry } from '../outbox/outbox.ts';
 import { CommandApprovals } from '../sessions/command-approvals.ts';
 import { tempHomes } from '../temp-home-test-helpers.ts';
@@ -22,7 +23,9 @@ let outbox: OutboxStore;
 let started: AgentRunStart[];
 let continued: Array<{ chatId: string; message: RunMessage }>;
 let chats: Map<string, Pick<ChatInfo, 'status'> & Partial<ChatInfo>>;
-let commands: Array<{ resolve: (result: CommandResult) => void }>;
+let commands: Array<{ environment: string | null; resolve: (result: CommandResult) => void }>;
+// The environment the project belongs to; null is the machine.
+let environment: string | null;
 let launches: RoutineLaunches;
 let delivered: string[];
 let adapted: Array<{ chatId: string; provider: string; model: string | undefined; account: string | undefined }>;
@@ -58,6 +61,7 @@ async function build(): Promise<{ routines: Routines; store: RoutineStore; runs:
         runs,
         authors,
         approvals,
+        environmentOf: () => environment,
         projects: () => Promise.resolve([{ projectId: PROJECT, name: 'ruimte', folder }]),
         outbox: {
             enqueue: async (projectId, target, work, notBefore) => {
@@ -88,9 +92,9 @@ async function build(): Promise<{ routines: Routines; store: RoutineStore; runs:
         },
         accountsOf: () => projectAccounts,
         commands: {
-            run: () =>
+            run: ({ environment }) =>
                 new Promise((resolve) => {
-                    commands.push({ resolve });
+                    commands.push({ environment, resolve });
                 })
         },
         launches,
@@ -137,6 +141,7 @@ beforeEach(async () => {
     // Monday 19 Oct 2026, 08:00 in Amsterdam.
     now = zonedTime(2026, 10, 19, 8, 0, ZONE);
     zone = ZONE;
+    environment = null;
     logged = [];
     heardChange = () => undefined;
     started = [];
@@ -823,6 +828,58 @@ describe('approval', () => {
         expect(listed[0]?.held).toBe('outside');
         await expect(routines.approve(PROJECT, 'morning', digestOf(morning))).rejects.toMatchObject({ code: 'digest-stale' });
         expect((await routines.runNow(PROJECT, 'morning')).outcome).toBe('held');
+    });
+
+    test('a command approved inside never runs on this machine once its project left, and counts there again when it is back', async () => {
+        const { routines, runs } = await build();
+        environment = 'docker/box';
+        await routines.save(PROJECT, 0, nightly, false);
+        const [entry] = owed();
+        const { digest } = (await routines.list(PROJECT)).routines[0]!;
+
+        environment = null;
+        // The clock may be ahead of the news that the project moved.
+        now = entry!.payload.due;
+        await fire(routines, entry!);
+        expect(runs.of(PROJECT, 'e2e')).toMatchObject([{ state: 'skipped', skipped: 'held' }]);
+        await routines.placeMoved(projectKey(PROJECT));
+        expect(owed()).toEqual([]);
+        expect((await routines.runNow(PROJECT, 'e2e')).outcome).toBe('held');
+        expect(commands).toEqual([]);
+        expect((await routines.list(PROJECT)).routines[0]).toMatchObject({ approved: false, held: 'outside', next: null });
+        // A yes to what was shown inside is no yes to this machine.
+        await expect(routines.approve(PROJECT, 'e2e', digest)).rejects.toMatchObject({ code: 'digest-stale' });
+
+        environment = 'docker/box';
+        await routines.placeMoved(projectKey(PROJECT));
+        expect(owed()).toHaveLength(1);
+        expect((await routines.runNow(PROJECT, 'e2e')).outcome).toBe('started');
+        expect(commands).toMatchObject([{ environment: 'docker/box' }]);
+    });
+
+    test('a command approved on this machine asks again inside, and still counts here after', async () => {
+        const { routines, approvals } = await build();
+        // As a Ruimte from before the environments wrote it down.
+        await approvals.approve({ folder, environment: null }, 'routine:e2e', digestOf(nightly));
+        await routines.saveByAgent(PROJECT, nightly, 'supervised', { chatId: 'chat-1', title: 'Chat', at: now });
+        expect(owed()).toHaveLength(1);
+
+        environment = 'docker/box';
+        await routines.placeMoved(projectKey(PROJECT));
+        expect(owed()).toEqual([]);
+        const { digest, held } = (await routines.list(PROJECT)).routines[0]!;
+        expect(held).toBe('agent');
+        await routines.decline(PROJECT, 'e2e', digest);
+        expect((await routines.list(PROJECT)).routines[0]!.held).toBeUndefined();
+        await routines.approve(PROJECT, 'e2e', digest);
+        expect((await routines.list(PROJECT)).routines[0]!.approved).toBe(true);
+
+        environment = null;
+        await routines.placeMoved(projectKey(PROJECT));
+        expect((await routines.list(PROJECT)).routines[0]).toMatchObject({ approved: true, digest: digestOf(nightly) });
+        expect(owed()).toHaveLength(1);
+        expect((await routines.runNow(PROJECT, 'e2e')).outcome).toBe('started');
+        expect(commands).toMatchObject([{ environment: null }]);
     });
 
     test('an agent never approves, and never sets a mode wider than its own', async () => {

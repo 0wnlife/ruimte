@@ -17,6 +17,8 @@ let starts: Started[];
 let prompts: string[];
 let reached: string[];
 let refusal: string | null;
+// The environment the project belongs to now.
+let environment: string | null;
 let holders: Map<string, string[]>;
 let transcripts: string[];
 // What each stop inside waits for; a test ends one when the process there is gone.
@@ -27,6 +29,7 @@ function environments(): TerminalEnvironments {
     const mounts = () => [{ host: harness.home, inside: '/app' }];
 
     return {
+        environmentOfOwner: (owner) => (owner.kind === 'project' ? environment : null),
         ownerOf: (nodeId, named) => ownerOfNode(holders.get(nodeId) ?? [], named, () => true),
         placeTerminal: (start) => {
             starts.push(start);
@@ -81,6 +84,7 @@ beforeEach(async () => {
     reached = [];
     stops = [];
     refusal = null;
+    environment = 'docker/container';
     transcripts = [];
     holders = new Map();
     harness = await makeHarness({

@@ -19,7 +19,7 @@ import type { PeerTasks } from '../peer/worker/peer-tasks.ts';
 import type { PlanStore } from '../plans/plan-store.ts';
 import { projectOverlays } from '../projects/overlays.ts';
 import { projectLinks } from '../projects/project-file-test-helpers.ts';
-import { ProjectStore } from '../projects/project-store.ts';
+import { ProjectStore, type ProjectLinks } from '../projects/project-store.ts';
 import type { SessionManager } from '../sessions/manager.ts';
 import type { SkillDisk } from '../skills/skill-disk.ts';
 import type { TaskWiring } from '../tasks/wiring.ts';
@@ -58,6 +58,8 @@ export interface TestDaemon extends Pick<TestFakes, 'adapter' | 'claude' | 'code
     bundles: DaemonBundles;
     /* A request over the wire from one client, answered by the same handlers a socket reaches. */
     request(type: string, payload: unknown): Promise<ServerFrame>;
+    /* What the daemon does for its project store. The store a test hands over has links of its own, so a test that needs one of these calls it. */
+    links: ProjectLinks;
     /* Resolves once what a deleted node took along (an unused fork's record) is gone. */
     pruned(): Promise<void>;
     /* Resolves once `check` holds, looked at again on every event and every task written. */
@@ -106,9 +108,14 @@ interface TestDaemonOptions extends TestSeamChoices {
 export async function bootTestDaemon(options: TestDaemonOptions): Promise<TestDaemon> {
     const { home, store, worktrees, checkpoints, machine = { resumeAtReset: false }, accounts, onLimits, visualRender, remote, peer, providers = [] } = options;
     const base = testSeams(options);
+    const links = Promise.withResolvers<ProjectLinks>();
     const seams: TestSeams = {
         ...base,
-        projectStore: () => store,
+        projectStore: (input) => {
+            links.resolve(input.links);
+
+            return store;
+        },
         providers: { ...base.providers, added: providers },
         git: {
             ...base.git,
@@ -175,6 +182,7 @@ export async function bootTestDaemon(options: TestDaemonOptions): Promise<TestDa
         remoteTasks: work.remoteTasks,
         host,
         bundles: wired.bundles,
+        links: await links.promise,
         alerts: fakes.alerts,
         enqueued: fakes.enqueued,
         request: async (type, payload) => {
