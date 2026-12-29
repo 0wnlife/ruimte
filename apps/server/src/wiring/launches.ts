@@ -1,5 +1,8 @@
 import { join } from 'node:path';
 import { checkCwd } from '../agent-calls/project-paths.ts';
+import type { PlaceKey } from '../disk/place-key.ts';
+import type { Environments } from '../environments/environments.ts';
+import { errorText } from '../error-text.ts';
 import { machineService, pathInRepo } from '../git/machine.ts';
 import { GitError } from '../git/run.ts';
 import { WorktreeTestStore, gitWorktreeFiles } from '../git/worktree-tests.ts';
@@ -8,8 +11,10 @@ import type { LaunchHost } from '../launches/agent-host.ts';
 import { agentLaunches } from '../launches/agent-host.ts';
 import { LaunchApprovalRequests } from '../launches/approval-requests.ts';
 import { BeforeStartLaunches } from '../launches/before-start.ts';
+import { probeFrom } from '../launches/probe.ts';
 import { LaunchRunner, realClock } from '../launches/runner.ts';
 import { managerSessions } from '../launches/sessions.ts';
+import { spellingAt } from '../launches/spelling.ts';
 import { LaunchStore } from '../launches/store.ts';
 import { foregroundGroup } from '../processes/foreground.ts';
 import type { ProjectStore } from '../projects/project-store.ts';
@@ -45,14 +50,19 @@ interface LaunchesInput {
     agents: AgentsBundle;
     work: AgentWorkBundle;
     projects: ProjectStore;
+    environments: Environments;
     later: Later<Pick<DaemonBundles, 'git'>>;
 }
 
-export function wireLaunches({ home, stores, agents, work, projects, later }: LaunchesInput): LaunchesBundle {
+export function wireLaunches({ home, stores, agents, work, projects, environments, later }: LaunchesInput): LaunchesBundle {
     const { sessions, chats } = agents;
     const secretStore = new SecretStore(home);
     const store = new LaunchStore({
-        projects: { folderOf: (projectId) => projects.index.folderOf(projectId), worktreePaths: (folder) => later.git().checkouts.paths(folder) },
+        projects: {
+            folderOf: (projectId) => projects.index.folderOf(projectId),
+            worktreePaths: (folder) => later.git().checkouts.paths(folder),
+            spellingOf: async (projectId) => spellingAt(await environments.surroundingsOf(projectId), await environments.work.of(projectId))
+        },
         approvals: stores.commandApprovals,
         secrets: secretStore,
         afterSettle: work.afterSettleStore,
@@ -79,9 +89,29 @@ export function wireLaunches({ home, stores, agents, work, projects, later }: La
         holds: approvals,
         sessions: managerSessions(sessions, foregroundGroup),
         checkCwd: (folder, cwd) => checkCwd(folder, cwd, (inside) => later.git().checkouts.paths(inside)),
+        placeOf: async (projectId) => {
+            const around = await environments.surroundingsOf(projectId);
+
+            return around.kind === 'not-ready' ? { notReady: around.reason } : { network: around.network };
+        },
+        probe: async (host, port, projectId) => {
+            const reach = environments.work.reachOf(projectId);
+
+            return reach !== null && (await probeFrom(reach, host, port));
+        },
         resolveEnv: (projectId, launchId, env) => secretStore.resolveEnv(projectId, launchId, env),
         worktreePort: (projectId, worktree) => later.git().ports.portFor(projectId, worktree)
     });
+    // A project bound to nothing again runs on the machine, which no environment that got ready says.
+    const placeMoved = (key: PlaceKey): void => {
+        runner.placeMoved(key).catch((e: unknown) => console.error('Starting the launches of an opened project failed:', errorText(e)));
+    };
+    environments.ready.onReadyChange((key, ready) => {
+        if (ready) {
+            placeMoved(key);
+        }
+    });
+    environments.work.onMove(placeMoved);
     const agentHost = agentLaunches(store, runner, (sessionId) => sessions.get(sessionId)?.plainText() ?? Promise.resolve(null), approvals);
     // A chat closed for good (`chats.kill`) leaves no exit to observe, and a card it stood under must not wait on it.
     stores.lifecycle.on('closed', (nodeId) => approvals.forget(nodeId));

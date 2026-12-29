@@ -123,6 +123,15 @@ export function kindOfScript(name: string): LaunchConfigKind {
     return SERVICE_NAME.test(name) ? 'service' : 'task';
 }
 
+/*
+ * A path of this machine as a program of the project reads it, where the launch runs. Throws `PlaceUnknown` while nobody
+ * can tell.
+ */
+export type SpellPath = (path: string) => string;
+
+/* A launch names a path outside what it can say by itself, and the environment that would read it is not ready. */
+export class PlaceUnknown extends Error {}
+
 class PathScope {
     /* A path in the launch points outside the project, so it cannot travel with it. */
     outside = false;
@@ -130,11 +139,13 @@ class PathScope {
     private readonly folder: string;
     private readonly projectDir: string;
     private readonly cwd: string;
+    private readonly spell: SpellPath;
 
-    constructor(folder: string, projectDir: string, cwd: string) {
+    constructor({ folder, projectDir, spell }: RunFileContext, cwd: string) {
         this.folder = folder;
         this.projectDir = projectDir;
         this.cwd = cwd;
+        this.spell = spell;
     }
 
     /* The macros a run configuration writes paths with, as absolute paths. */
@@ -147,7 +158,7 @@ class PathScope {
         const absolute = resolve(this.cwd, this.expand(value));
         if (!isWithin(this.folder, absolute)) {
             this.outside = true;
-            return absolute;
+            return this.spell(absolute);
         }
         return toPosix(relative(this.cwd, absolute)) || '.';
     }
@@ -160,7 +171,9 @@ class PathScope {
 
     /* An environment value or an inline script, whose paths stay absolute, so one that names a path stays on this machine. */
     text(value: string): string {
-        const expanded = this.expand(value);
+        // Only what is named, since neither may be known where the launch runs.
+        const expanded = value.replace(/\$PROJECT_DIR\$/g, () => this.spell(this.projectDir)).replace(/\$USER_HOME\$/g, () => this.spell(homedir()));
+
         this.outside ||= expanded !== value;
         return expanded;
     }
@@ -176,6 +189,7 @@ class PathScope {
 interface RunFileContext {
     folder: string;
     projectDir: string;
+    spell: SpellPath;
 }
 
 export type Built = { launch: LaunchConfig; detail: string; outside: boolean; unsupported?: string };
@@ -193,7 +207,7 @@ function envOf(configuration: XmlElement, scope: PathScope): LaunchConfigEnv | u
 
 function phpServer(configuration: XmlElement, context: RunFileContext): Built {
     const attributes = configuration.attributes;
-    const scope = new PathScope(context.folder, context.projectDir, context.projectDir);
+    const scope = new PathScope(context, context.projectDir);
     const host = filled(attributes.host) ? attributes.host : 'localhost';
     const port = filled(attributes.port) ? attributes.port : '80';
     const parameters = scope.line(childOf(configuration, 'CommandLine')?.attributes.parameters ?? '');
@@ -222,7 +236,7 @@ function phpServer(configuration: XmlElement, context: RunFileContext): Built {
 
 function pestTests(configuration: XmlElement, context: RunFileContext): Built {
     const runner = childOf(configuration, 'PestRunner')?.attributes ?? {};
-    const scope = new PathScope(context.folder, context.projectDir, context.projectDir);
+    const scope = new PathScope(context, context.projectDir);
     const parts = ['vendor/bin/pest'];
     if (runner.parallel_testing_enabled === 'true') {
         parts.push('--parallel');
@@ -242,10 +256,10 @@ function pestTests(configuration: XmlElement, context: RunFileContext): Built {
 }
 
 function npmScript(configuration: XmlElement, context: RunFileContext): Built {
-    const scope = new PathScope(context.folder, context.projectDir, context.projectDir);
+    const scope = new PathScope(context, context.projectDir);
     const packageJson = childOf(configuration, 'package-json')?.attributes.value;
     const cwd = packageJson === undefined ? context.projectDir : dirname(resolve(context.projectDir, scope.expand(packageJson)));
-    const inCwd = new PathScope(context.folder, context.projectDir, cwd);
+    const inCwd = new PathScope(context, cwd);
     const command = childOf(configuration, 'command')?.attributes.value ?? 'run';
     const scripts = descendantsOf(configuration, 'script').flatMap((script) => script.attributes.value ?? []);
     const argumentsLine = inCwd.line(childOf(configuration, 'arguments')?.attributes.value ?? '');
@@ -265,7 +279,7 @@ function npmScript(configuration: XmlElement, context: RunFileContext): Built {
 }
 
 function shellScript(configuration: XmlElement, context: RunFileContext): Built {
-    const scope = new PathScope(context.folder, context.projectDir, context.projectDir);
+    const scope = new PathScope(context, context.projectDir);
     const workingDirectory = optionOf(configuration, 'SCRIPT_WORKING_DIRECTORY');
     const scriptPath = optionOf(configuration, 'SCRIPT_PATH') ?? '';
     const cwd =
@@ -274,7 +288,7 @@ function shellScript(configuration: XmlElement, context: RunFileContext): Built 
             : scriptPath === ''
               ? context.projectDir
               : dirname(resolve(context.projectDir, scope.expand(scriptPath)));
-    const inCwd = new PathScope(context.folder, context.projectDir, cwd);
+    const inCwd = new PathScope(context, cwd);
     let command: string;
     if (optionOf(configuration, 'EXECUTE_SCRIPT_FILE') === 'false') {
         command = inCwd.text(optionOf(configuration, 'SCRIPT_TEXT') ?? '').trim();
@@ -308,10 +322,17 @@ function readRunFile(text: string, context: RunFileContext): Built[] {
         .map((configuration) => {
             const type = configuration.attributes.type!;
             const read = RUN_TYPES[type];
-            if (read !== undefined) {
-                return read(configuration, context);
-            }
             const described = configuration.attributes.factoryName ?? type;
+            if (read !== undefined) {
+                try {
+                    return read(configuration, context);
+                } catch (error) {
+                    if (error instanceof PlaceUnknown) {
+                        return unsupported(configuration.attributes.name ?? described, described, error.message);
+                    }
+                    throw error;
+                }
+            }
             return unsupported(configuration.attributes.name ?? described, described, described);
         });
 }
@@ -486,10 +507,15 @@ async function projectDirOf(file: string, root: string): Promise<string> {
  * the client makes them unique against the launches the project already has. A source newer than the
  * client that asks only answers when `sources` names it, since a client validates every reply whole.
  */
-export async function detectLaunches(folder: string, checkouts: readonly string[], options: { sources?: readonly string[] } = {}): Promise<LaunchSuggestion[]> {
+export async function detectLaunches(
+    folder: string,
+    checkouts: readonly string[],
+    options: { sources?: readonly string[]; spell?: SpellPath } = {}
+): Promise<LaunchSuggestion[]> {
     const roots = [folder, ...checkouts.filter((path) => path !== folder && isWithin(folder, path))];
     const rootSet = new Set(roots);
     const budget = { directories: MAX_DIRECTORIES };
+    const spell = options.spell ?? ((path) => path);
     const found: { built: Built; source: LaunchSuggestion['source']; path: string }[] = [];
     for (const root of roots) {
         for (const file of await runFilesUnder(root, rootSet, budget)) {
@@ -497,7 +523,7 @@ export async function detectLaunches(folder: string, checkouts: readonly string[
             if (text === null) {
                 continue;
             }
-            const context = { folder, projectDir: await projectDirOf(file, root) };
+            const context = { folder, projectDir: await projectDirOf(file, root), spell };
             for (const built of readRunFile(text, context)) {
                 found.push({ built: { ...built, launch: { cwd: context.projectDir, ...built.launch } }, source: 'run-xml', path: file });
             }
@@ -505,7 +531,7 @@ export async function detectLaunches(folder: string, checkouts: readonly string[
         if (options.sources?.includes('vscode-launch')) {
             const launchFile = join(root, '.vscode', 'launch.json');
             const text = await readFile(launchFile, 'utf8').catch(() => null);
-            for (const built of text === null ? [] : readVscodeLaunch(text, root, folder)) {
+            for (const built of text === null ? [] : readVscodeLaunch(text, root, folder, spell)) {
                 found.push({ built, source: 'vscode-launch', path: launchFile });
             }
         }

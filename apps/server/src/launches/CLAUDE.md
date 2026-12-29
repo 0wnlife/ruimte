@@ -2,6 +2,13 @@
 
 The tools: `apps/server/src/tools/launch-tools.ts`.
 
+A launch of a project bound to an environment runs inside as its terminals do, and its files, approvals and cards stay on the machine:
+
+- Its service is asked for from inside (`probe.ts`, `WorkPlaces.reachOf`). Without the file guest nobody can ask, so it stays `starting`.
+- A port is taken only by a launch on the same network (`Run.network`), since each isolated environment has a loopback of its own.
+- A start while the environment is not ready fails with the reason, before anything it would replace is stopped. The launches that start with an opened project wait until it is ready, or until the project is bound to nothing again, and start then (`placeMoved`). Ruimte never starts an environment for them.
+- A path that an imported launch names goes by its path inside, and one under the home folder by the home folder there (`spelling.ts`). While nobody can tell, only the launches that need one are offered as unsupported.
+
 ## Product rules
 
 Decisions the code cannot show. Do not reverse one without asking Bas.

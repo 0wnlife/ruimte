@@ -70,10 +70,12 @@ A program that already runs when a project is bound was started before anything 
 | Fork of a chat | works in the same folder; a worktree or the files of a turn are not offered, and asking for one is refused |
 | Move of a chat or its work to another machine | the part that needs git is refused with the reason |
 | Language servers | those of a bound project run inside (`language/CLAUDE.md`); those of a project that is not bound do not start, and show the reason as their failure; one that ran here when the folder came to be shown is stopped |
-| Command of a routine | every run asks, and fails with the reason; one under way when the project was bound runs to its end |
+| Command of a routine | that of a bound project runs inside (`routines/CLAUDE.md`); that of one that is not bound fails with the reason; one under way when the project was bound runs to its end |
 | Launch before or after an agent in a worktree | refused, since the worktree needs git |
 | One-shot CLIs: commit message, conflict help, titles, an extension's `agents.run` and `agents.stream` | start in the empty folder `$RUIMTE_HOME/oneshot` |
 | MCP tools of an agent inside | work; the project's worktrees are not among the folders they reach |
+
+What a program of a project finds around it comes from `Environments.surroundingsOf`: its home folder inside and the network its servers listen on, which is the machine's for an environment that shares it. It asks an environment nobody knows to be ready, and never starts one. Whether a server listens is asked from where the project runs (`WorkPlaces.reachOf`, `disk/port-reach.ts`), through the file guest inside, since the loopback in there is another one than the machine's.
 
 Not refused, on purpose: terminals, chats and launches start where their own project runs, so those of an unbound project on the same folder start on the machine. Editor assist and `ripgrep` run nothing from the folder. The `server/` of an extension linked for development is code a person chose to run here.
 

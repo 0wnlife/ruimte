@@ -52,7 +52,7 @@ import {
 } from '../projects/project-files.ts';
 import type { ProjectWriteIO } from '../projects/project-write.ts';
 import type { SessionSink } from '../wire.ts';
-import { detectLaunches } from './detect.ts';
+import { detectLaunches, type SpellPath } from './detect.ts';
 
 const LAUNCHES_FILE = 'launches.json';
 const PENDING_FILE = 'pending-launches.json';
@@ -66,7 +66,8 @@ type LaunchErrorCode =
     | 'launch-closed'
     | 'launch-stuck'
     | 'launch-not-a-task'
-    | 'launch-changed';
+    | 'launch-changed'
+    | 'environment-not-ready';
 
 export class LaunchError extends CodedError<LaunchErrorCode> {}
 
@@ -76,6 +77,8 @@ interface LaunchProjects {
     folderOf(projectId: string): string | null;
     /* The worktrees of the repository the folder is in, which a launch may run in as an agent's cwd may. */
     worktreePaths(folder: string): Promise<string[]>;
+    /* How a path in the project's files reads where its launches run; absent where that is this machine. */
+    spellingOf?(projectId: string): Promise<SpellPath>;
 }
 
 /* What the store needs of the approvals: `CommandApprovals`, keyed on a launch instead of a node. */
@@ -731,7 +734,7 @@ export class LaunchStore {
         return detectLaunches(
             folder,
             repos.map((repo) => repo.path),
-            { sources }
+            { sources, spell: await this.projects.spellingOf?.(projectId) }
         );
     }
 
