@@ -211,11 +211,14 @@ function registerRequests(dispatcher: Dispatcher, deps: GitDeps): void {
         await refuse(folder);
         await requireFreePort(projectId, port);
 
-        return await sets.addOrOpen(
+        const added = await sets.addOrOpen(
             folder,
             { branch, ...(port === undefined ? {} : { port }) },
             { madeBy: 'client', ...(projectId === undefined ? {} : { projectId }) }
         );
+        const [set = added.set] = ports.describeAll([added.set]);
+
+        return { ...added, set };
     });
 
     dispatcher.register('git.worktreeSetRemove', async (payload) => {
