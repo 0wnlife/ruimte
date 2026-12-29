@@ -139,6 +139,24 @@ export const WorktreeSetsResultSchema = z.object({
     sets: z.array(WorktreeSetSchema)
 });
 
+// Made for a person; a set the branch already has in this folder, with every repository in place, is answered as it stands.
+export const WorktreeSetAddPayloadSchema = z.object({
+    folder: z.string().min(1),
+    // Made in every repository of the folder at the HEAD of its own checkout.
+    branch: z.string().min(1),
+    projectId: z.string().optional(),
+    // As for `git.worktree-add`, for the whole folder of the set.
+    port: z.number().int().min(1).max(65_535).optional()
+});
+
+export const WorktreeSetAddResultSchema = z.object({
+    set: WorktreeSetSchema,
+    // False when the branch already had a set and that one was answered.
+    created: z.boolean(),
+    uncopied: z.array(UncopiedFileSchema).optional()
+});
+export type WorktreeSetAddResult = z.infer<typeof WorktreeSetAddResultSchema>;
+
 export const WorktreeSetRemovePayloadSchema = z.object({
     folder: z.string().min(1),
     // The folder of the set, as `git.worktreeSets` answers it.
@@ -672,7 +690,7 @@ export type WorktreeFilesResult = z.infer<typeof WorktreeFilesResultSchema>;
 
 export const WorktreeFilesSavePayloadSchema = WorktreeFilesChoiceSchema.extend({ projectId: z.string().min(1) });
 
-// Tries the files of a worktree that missed some again.
+// Tries the files of a worktree, or of every repository of a worktree set, that missed some again.
 export const WorktreeFilesCopyPayloadSchema = z.object({ projectId: z.string().min(1), path: z.string().min(1) });
 export const WorktreeFilesCopyResultSchema = z.object({ uncopied: z.array(UncopiedFileSchema) });
 
@@ -1093,6 +1111,7 @@ export const GIT_REQUEST_SCHEMAS = {
     'git.worktree-merge': { payload: WorktreeMergePayloadSchema, result: WorktreeMergeResultSchema },
     'git.worktree-abort': { payload: GitCwdPayloadSchema, result: EmptySchema },
     'git.worktreeSets': { payload: WorktreeSetsPayloadSchema, result: WorktreeSetsResultSchema },
+    'git.worktreeSetAdd': { payload: WorktreeSetAddPayloadSchema, result: WorktreeSetAddResultSchema },
     'git.worktreeSetRemove': { payload: WorktreeSetRemovePayloadSchema, result: EmptySchema },
     'git.status': { payload: GitCwdPayloadSchema, result: GitStatusSchema },
     'git.workingAgents': { payload: GitWorkingAgentsPayloadSchema, result: GitWorkingAgentsResultSchema },

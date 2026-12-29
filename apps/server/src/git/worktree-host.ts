@@ -145,7 +145,7 @@ export function checkoutHost(worktrees: Worktrees, sets: WorktreeSets): Checkout
         add: (folder, want, projectId) => addWanted(worktrees, folder, want, projectId),
         claim: (folder, path, nodeId) => worktrees.claim(folder, path, nodeId),
         remove: (folder, path) => worktrees.remove(folder, path),
-        addSet: (folder, want, projectId) => sets.add(folder, want, { projectId }),
+        addSet: (folder, want, projectId) => sets.add(folder, want, { madeBy: 'verb', projectId }),
         claimSet: (folder, path, nodeId) => sets.claim(folder, path, nodeId),
         removeSet: (folder, path) => sets.remove(folder, path, { force: true }),
         setOf: (path) => sets.holding(path)

@@ -113,3 +113,48 @@ test('git.worktree-list reads the tests of a worktree only for a client that has
     expect(replies).toMatchObject([{ result: { worktrees: [worktree] } }, { result: { worktrees: [{ ...worktree, tests: {} }] } }]);
     expect(JSON.stringify(replies[0])).not.toContain('tests');
 });
+
+test('git.worktreeSetAdd makes a set for the person, after the folder and the port they typed are judged', async () => {
+    const added: unknown[] = [];
+    const dispatcher = new Dispatcher();
+    gitArea(
+        gitDepsWith({
+            sets: {
+                addOrOpen: async (folder: string, want: object, origin: object) => {
+                    added.push({ folder, want, origin });
+
+                    return { set: { path: '/wt/try/app', branch: 'try', members: [], skipped: [] }, created: true };
+                }
+            } as never,
+            ports: {
+                requireFree: async (_projectId: string, port: number) => {
+                    if (port === 4310) {
+                        throw new CodedError('port-taken', 'Port 4310 is in use.');
+                    }
+                }
+            } as never,
+            machineHome: {
+                ...HOME_WITHOUT_STATE,
+                refuse: async (path) => {
+                    if (path === '/home/auth') {
+                        throw new CodedError('machine-state', 'That is the state of this machine.');
+                    }
+                }
+            }
+        })
+    ).handlers?.(dispatcher);
+    const replies: ServerFrame[] = [];
+    const client = { id: 'desktop', closed: false, send: (frame: ServerFrame) => replies.push(frame) };
+    const ask = (payload: object): Promise<void> => dispatcher.handle(client, JSON.stringify({ id: 'a', type: 'git.worktreeSetAdd', payload }));
+
+    await ask({ folder: '/home/auth', branch: 'try' });
+    await ask({ folder: '/app', branch: 'try', projectId: 'app', port: 4310 });
+    await ask({ folder: '/app', branch: 'try', projectId: 'app', port: 4311 });
+
+    expect(replies).toMatchObject([
+        { ok: false, error: { code: 'machine-state' } },
+        { ok: false, error: { code: 'port-taken' } },
+        { ok: true, result: { created: true, set: { path: '/wt/try/app' } } }
+    ]);
+    expect(added).toEqual([{ folder: '/app', want: { branch: 'try', port: 4311 }, origin: { madeBy: 'client', projectId: 'app' } }]);
+});
