@@ -5,6 +5,7 @@ import { createNodeAction, createViewAction } from '@/action-port/person-actions
 import type { Command } from '@/commands/behavior';
 import type { CommandMoment } from '@/commands/moment';
 import { availableAgents, type AgentTarget } from '@/state/agent-availability';
+import { placeInFront } from '@/state/places';
 
 /*
  * One command per agent CLI per kind of node, from the daemon's catalog. A CLI that is not installed is
@@ -18,7 +19,7 @@ function agentCommands(target: AgentTarget, providers: ProviderInfo[], takesNode
                       id: `agent-${target}-${provider.kind}`,
                       label: i18next.t(`shell:palette.newAgent.${target}`, { name: provider.name }),
                       agent: provider.kind,
-                      run: () => void createNodeAction(target, { provider: provider.kind })
+                      run: () => void createNodeAction(target, { provider: provider.kind }, placeInFront())
                   }
               ]
             : []),
@@ -27,7 +28,7 @@ function agentCommands(target: AgentTarget, providers: ProviderInfo[], takesNode
             label: i18next.t(`shell:palette.newAgentView.${target}`, { name: provider.name }),
             hint: i18next.t('shell:palette.hints.withoutCanvas'),
             agent: provider.kind,
-            run: () => void createViewAction(target, { provider: provider.kind })
+            run: () => void createViewAction(target, { provider: provider.kind }, placeInFront())
         }
     ]);
 }

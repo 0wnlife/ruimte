@@ -19,7 +19,7 @@ import { useMountCount } from '@/measure/mounts';
 import { MissingProviderNote } from '@/nodes/MissingProviderNote';
 import { canvasOfNode, useCanvas } from '@/state/canvas';
 import { useEndpointId } from '@/state/current-endpoint';
-import { useCellPlace } from '@/state/places';
+import { settledPlace, useCellPlace } from '@/state/places';
 import { serverInfoOf } from '@/state/server';
 import { useSessionRestarts, useSessionRow } from '@/state/sessions';
 import { useSettings } from '@/state/settings';
@@ -84,7 +84,8 @@ export function TerminalBody({ id, focused }: { id: string; focused: boolean }) 
     };
     const status = useTransportStatus();
     const endpointId = useEndpointId();
-    const { document, project } = useProjectStores();
+    const stores = useProjectStores();
+    const { document, project } = stores;
     const place = useCellPlace();
     const exited = useSessionRow(id, (row) => row?.exited);
     const attached = useSessionRow(id, (row) => row?.attached);
@@ -187,7 +188,8 @@ export function TerminalBody({ id, focused }: { id: string; focused: boolean }) 
                 source: sourceOfHost(id, folder),
                 returnFocus: () => viewRef.current?.focus()
             },
-            at
+            at,
+            settledPlace(stores)
         );
     };
 
@@ -253,7 +255,7 @@ export function TerminalBody({ id, focused }: { id: string; focused: boolean }) 
             <ContextMenu.Popup>
                 {menuLink !== null && (
                     <>
-                        <ContextMenu.Item onClick={() => void openFileLink(null, menuLink.ref)}>
+                        <ContextMenu.Item onClick={() => void openFileLink(null, menuLink.ref, settledPlace(stores))}>
                             <Icon icon={Eye} size={14} /> {t('terminal.links.previewFile')}
                         </ContextMenu.Item>
                         <ContextMenu.Separator />

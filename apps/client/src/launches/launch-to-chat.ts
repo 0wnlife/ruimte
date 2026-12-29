@@ -37,10 +37,11 @@ function launchOffer(name: string, status: LaunchStatus, folder: string, text: s
 
 /* The selected output of a launch of a project on screen, for the draft of a chat. */
 export function offerLaunchSelection(owner: LaunchOwner, status: LaunchStatus, text: string, at: { x: number; y: number }, returnFocus: () => void): void {
-    const folder = placeOf(owner.projectId)?.project.getState().current?.folder;
+    const place = placeOf(owner.projectId);
+    const folder = place?.project.getState().current?.folder;
 
-    if (folder !== undefined && isOnScreen(owner)) {
-        offerSelection({ ...launchOffer(oneLine(nameOfLaunch(owner, status.launchId)), status, folder, text, linesLabel(text)), returnFocus }, at);
+    if (place !== null && folder !== undefined && isOnScreen(owner)) {
+        offerSelection({ ...launchOffer(oneLine(nameOfLaunch(owner, status.launchId)), status, folder, text, linesLabel(text)), returnFocus }, at, place);
     }
 }
 
@@ -66,15 +67,16 @@ export async function offerFailedLaunch(owner: LaunchOwner, status: LaunchStatus
 
     try {
         const lines = await lastLinesOfScreen(await sessions.readEnded(status.sessionId), FAILED_LINES);
-        const folder = placeOf(owner.projectId)?.project.getState().current?.folder;
+        const place = placeOf(owner.projectId);
+        const folder = place?.project.getState().current?.folder;
 
-        if (folder === undefined || !stillThatRun()) {
+        if (place === null || folder === undefined || !stillThatRun()) {
             return;
         }
 
         const label = i18next.t('launches:toChat.lastLines', { count: lines.length, formatted: formatNumber(lines.length) });
 
-        offerSelection(launchOffer(name, status, folder, lines.join('\n'), label), at);
+        offerSelection(launchOffer(name, status, folder, lines.join('\n'), label), at, place);
     } catch (error) {
         toastFailure(i18next.t('launches:toChat.failed', { name }), error);
     }

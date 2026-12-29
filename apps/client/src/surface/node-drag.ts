@@ -1,5 +1,5 @@
 import { rectDropPreview } from '@adecore/ui';
-import { cellIdOf } from '@/state/places';
+import { placeInFront, cellIdOf } from '@/state/places';
 import { hideDropPreview, showDropPreview } from '@/surface/drop-preview';
 
 /*
@@ -90,7 +90,7 @@ export function spotUnder(element: Closest | null): NodeDropSpot | null {
 
         if (found !== null && viewId !== undefined && viewId !== '') {
             // On a main canvas the canvas of another project lies beside this one, and nothing moves from project to project.
-            const beside = found.dataset.cellId !== undefined && found.dataset.cellId !== cellIdOf(viewId);
+            const beside = found.dataset.cellId !== undefined && found.dataset.cellId !== cellIdOf(viewId, placeInFront());
 
             return beside ? null : { viewId, place, element: found };
         }

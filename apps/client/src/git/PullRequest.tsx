@@ -32,6 +32,7 @@ import { openInSystemBrowser } from '@/desktop/bridge';
 import { offerFailedCheck, offerThreads, threadPlace } from '@/git/pull-request-to-chat';
 import { useEndpointId } from '@/state/current-endpoint';
 import { useEndpointLabel } from '@/state/endpoints';
+import { placeInFront } from '@/state/places';
 import { useProject } from '@/state/project';
 import { toastFailure } from '@/state/toasts';
 import { knownWord } from '@/transport-api/known-word';
@@ -192,7 +193,7 @@ function PullRequestDetails({ change, cwd, close }: PullRequestProps & { close: 
     function addThreads(chosen: readonly HostThread[], event: { clientX: number; clientY: number }): void {
         const at = { x: event.clientX, y: event.clientY };
         close();
-        offerThreads(cwd, change, chosen, at);
+        offerThreads(cwd, change, chosen, at, placeInFront());
     }
 
     return (
@@ -265,6 +266,7 @@ function CheckRow({ change, cwd, check, close }: PullRequestProps & { check: Hos
         }
 
         const at = { x: event.clientX, y: event.clientY };
+        const place = placeInFront();
         setReading(true);
 
         try {
@@ -282,7 +284,7 @@ function CheckRow({ change, cwd, check, close }: PullRequestProps & { check: Hos
             }
 
             close();
-            offerFailedCheck(cwd, change.number, check, log, at);
+            offerFailedCheck(cwd, change.number, check, log, at, place);
         } catch (error) {
             toastFailure(t('git.pullRequest.logFailed', { name: check.name }), error);
         }

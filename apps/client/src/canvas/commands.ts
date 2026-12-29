@@ -29,9 +29,10 @@ import { groupArrangeable } from '@/state/arrange-group';
 import { focusedCanvas, maximizedNodeOf, maximizeTargetOf, zoomNodeTargetOf } from '@/state/canvas';
 import { cameraHistoryStep } from '@/state/canvas-camera-history';
 import { focusedDiagram } from '@/state/diagram';
-import { activeViewOf, useDocument } from '@/state/document';
+import { activeViewId, activeViewOf, useDocument } from '@/state/document';
 import { focusedDrawing } from '@/state/drawing';
 import { addsToGround } from '@/state/ground';
+import { placeInFront } from '@/state/places';
 import { useUi } from '@/state/ui';
 import { isTypingTarget } from '@/surface/canvas/typing-target';
 
@@ -61,7 +62,7 @@ function step(way: 'undo' | 'redo'): void {
 function fitFocused(): void {
     const plane = focusedPlane();
     if (plane === null) {
-        fitAction();
+        fitAction(activeViewId());
     } else {
         plane.getState().fitAll();
     }
@@ -100,12 +101,12 @@ function onCanvasKey(canvasRun: () => void, diagramRun?: () => void, mainCanvasR
 function addingNode(kind: Parameters<typeof createNodeAction>[0]): CommandBehavior {
     return {
         keyTier: 'canvas',
-        run: () => void createNodeAction(kind),
+        run: () => void createNodeAction(kind, {}, placeInFront()),
         offered: (moment) => moment.takesNodes,
         key: onCanvasKey(
-            () => void createNodeAction(kind),
+            () => void createNodeAction(kind, {}, placeInFront()),
             undefined,
-            () => addsToGround() && void createNodeAction(kind)
+            () => addsToGround() && void createNodeAction(kind, {}, placeInFront())
         )
     };
 }
@@ -268,7 +269,7 @@ export const CANVAS_BEHAVIORS = defineBehaviors({
     'group-arrange': {
         run: () => {
             const { viewId, selection } = focusedCanvas().getState();
-            arrangeGroupAction(viewId, selection[0]!);
+            arrangeGroupAction(viewId, selection[0]!, placeInFront());
         },
         offered: (moment) =>
             moment.onCanvas && moment.canvas.selection.length === 1 && groupArrangeable(moment.canvas.nodes[moment.canvas.selection[0]!], moment.canvas.locks)
@@ -278,7 +279,7 @@ export const CANVAS_BEHAVIORS = defineBehaviors({
             const selected = focusedCanvas().getState();
             const node = selected.selection.length === 1 ? selected.nodes[selected.selection[0]!] : undefined;
             if (node !== undefined) {
-                askOpenAsView(node.id);
+                askOpenAsView(node.id, placeInFront());
             }
         },
         offered: (moment) => moment.inWorkspace && moment.selected !== undefined && canOpenAsView(moment.selected.kind) && { hint: moment.selected.title }
@@ -303,7 +304,7 @@ export function nodeMovePaletteRows(moment: CommandMoment): Command[] {
     if (!moment.onCanvas) {
         return [];
     }
-    const pick = pickOf(focusedCanvas());
+    const pick = pickOf(focusedCanvas(), placeInFront());
     if (pick.ids.length === 0) {
         return [];
     }

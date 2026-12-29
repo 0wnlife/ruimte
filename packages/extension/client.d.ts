@@ -65,7 +65,8 @@ export function defineSidebarCard(card: { id: string; title: string; component: 
 export function defineView<Params = Json>(
     view: { id: string; title: string; icon?: string } & Surface<{ params: Params | undefined }>
 ): {
-    open(params?: Params): void;
+    /** Opens it in `project`, or without one in the project a call that names none works on. */
+    open(params?: Params, options?: { project?: ProjectRef }): void;
 };
 export function defineNode<Data = Json>(
     node: {
@@ -357,7 +358,7 @@ export type SlotName = keyof SlotContexts;
 export type Slots<Place extends SlotName = SlotName> = { [Key in Place]: Slot<SlotContexts[Key]> };
 export type ContextOf<Place extends SlotName> = { [Key in Place]: BaseContext & SlotContexts[Key] }[Place];
 
-/** Runs the action from code, with what its `run` reads beside the context of the window in front. */
+/** Runs the action from code, with what its `run` reads beside the context of its project: the one in `context.project`, else that of the nodes in it. */
 export interface ActionHandle<Context extends object = object> {
     run(context?: Partial<BaseContext> & Partial<Context>): Promise<void>;
     useRunning(): boolean;
@@ -1018,7 +1019,7 @@ export const agents: {
     /** Needs `agents.run`. The same, in pieces as the CLI writes them. A failure is the last piece. */
     stream(options: { prompt: string; context?: string[]; provider?: string; signal?: AbortSignal }): AsyncIterable<Result<{ text: string }>>;
     /**
-     * Needs `agents.start`. A chat a person sees and can stop: on the canvas in front, or a view of its own in the sidebar with none there.
+     * Needs `agents.start`. A chat a person sees and can stop: beside `near`, on the canvas in front, or a view of its own in the sidebar with none there.
      * It starts in `mode`, or without one in the mode the person picked for new chats, and the person changes it from there.
      * With `folder` it works in the project this machine knows in that folder, as a view of that project, or answers `not-found`. With `hidden` it stays out of the sidebar, a chat of the project in front you draw yourself with {@link Chat}.
      * While such a chat waits on the person it does stand under "Needs you", and opening it there calls {@link agents.onShow}.
@@ -1059,11 +1060,15 @@ export type NodeColor =
     | 'pink'
     | 'rose';
 
-/** Needs `canvas.write`, except `reveal` and `select`. What makes a node answers `no-canvas` without a canvas in front. */
+/**
+ * Needs `canvas.write`, except `reveal` and `select`. What makes a node puts it on the canvas of the first node of `near`,
+ * else on the one in use or last used, and answers `no-canvas` when the project shows none. The others work on the canvas that
+ * holds the nodes.
+ */
 export const canvas: {
     createNote(note: { title?: string; text: string; near?: NodeRef[]; color?: NodeColor }): Result<NodeRef>;
     arrange(nodes: NodeRef[], layout: 'row' | 'column' | 'grid'): Result<void>;
-    /** A person confirms first; `refused` when they did not. `not-found` when none of the nodes is on the canvas in front. */
+    /** A person confirms first; `refused` when they did not. `not-found` when none of the nodes is on a canvas on screen. */
     remove(nodes: NodeRef[]): Promise<Result<void>>;
     createFile(path: string, options?: { near?: NodeRef[] }): Result<NodeRef>;
     createBrowser(url: string, options?: { near?: NodeRef[] }): Result<NodeRef>;
@@ -1101,7 +1106,8 @@ export interface ProjectApi {
 /**
  * The same calls, for one project whatever is in front when they run. A window can show canvases of several projects at
  * once, so a node, a view or an action that calls after an `await`, in a timer or in an effect uses
- * `forProject(useProject())` or `forProject(context.project)`. A call made without it while the extension is at work in
+ * `forProject(useProject())` or `forProject(context.project)`. What a handler of your component calls before its first
+ * `await` works in the project it is drawn in. Any other call made without it while the extension is at work in
  * another project than the one in front answers `unavailable`, unless it names a node or view.
  * Every call answers `unavailable` once that project is no longer open in this window.
  */

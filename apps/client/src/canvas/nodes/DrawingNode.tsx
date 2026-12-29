@@ -9,6 +9,7 @@ import { useDrawingMirror } from '@/drawing/mirror';
 import { applyCamera, paintElements, paintOptions, paintedBounds } from '@/drawing/paint';
 import { showView } from '@/project/views';
 import { useCanvas } from '@/state/canvas';
+import { usePressPlace } from '@/state/places';
 import { usePaletteKey } from '@/state/theme';
 
 /* World units of air around a mirrored drawing, so nothing touches the frame. */
@@ -23,6 +24,7 @@ const NO_ELEMENTS: DrawingElement[] = [];
 export function DrawingNode({ id }: { id: string }) {
     const { t } = useTranslation('canvas');
     const viewId = useCanvas((s) => s.nodes[id]?.viewId ?? null);
+    const placeOfPress = usePressPlace();
     const mirror = useDrawingMirror(viewId);
     const canvasRef = useRef<HTMLCanvasElement>(null);
     const [boxRef, { width, height }] = useContentSize();
@@ -51,7 +53,7 @@ export function DrawingNode({ id }: { id: string }) {
     }, [elements, bounds, width, height, paletteKey, fontReady]);
 
     return (
-        <div ref={boxRef} className="h-full w-full" data-opens-view onDoubleClick={() => viewId && showView(viewId)}>
+        <div ref={boxRef} className="h-full w-full" data-opens-view onDoubleClick={() => viewId && showView(viewId, {}, placeOfPress())}>
             {mirror?.gone && (
                 <EmptyState icon={PenTool} className="h-full">
                     {t('drawing.gone')}

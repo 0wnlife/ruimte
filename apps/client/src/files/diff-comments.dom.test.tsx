@@ -10,6 +10,7 @@ import { useGit } from '@/state/git';
 import { endpointKey } from '@/state/keys';
 import { useSettings } from '@/state/settings';
 import { useTasks } from '@/state/tasks';
+import { defaultWorkspaceStores } from '@/state/workspace';
 import { agentChatDialog } from '@/surface/agent-chat-dialog';
 import { chatInfoOf } from '../../testing/chat-info';
 import { clickOn, mount, pressKey, until, type Mounted } from '../../testing/dom';
@@ -59,7 +60,7 @@ function card(label: string): HTMLTextAreaElement | null {
 }
 
 async function open(path: string, view: FileTabView): Promise<void> {
-    await act(async () => useFiles.getState().open(path, 8, view));
+    await act(async () => useFiles.getState().open(defaultWorkspaceStores, path, 8, view));
     await until(() => panes().length > 0);
 }
 
@@ -68,7 +69,7 @@ async function openBoth(): Promise<void> {
     await act(async () => useGit.getState().setCommitFile(`checkout:${TREE}`, 'src/cart.ts'));
     await open(`${TREE}/src/cart.ts`, { ...FILE_DIFF, cwd: TREE });
     await act(async () => useFiles.setState((state) => ({ tabs: state.tabs.map((tab) => ({ ...tab, pinned: true })) })));
-    await act(async () => useFiles.getState().open(TREE, 8, { kind: 'diff', cwd: TREE, scope: 'base', staged: false, base: 'main' }));
+    await act(async () => useFiles.getState().open(defaultWorkspaceStores, TREE, 8, { kind: 'diff', cwd: TREE, scope: 'base', staged: false, base: 'main' }));
     await until(() => panes().length === 2);
 }
 

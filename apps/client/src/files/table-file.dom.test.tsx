@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import { act } from 'react';
 import { useFiles } from '@/state/files';
+import { defaultWorkspaceStores } from '@/state/workspace';
 import { clickOn, mount, until, type Mounted } from '../../testing/dom';
 import { buttonNamed } from '../../testing/dom-helpers';
 import { FakeMachine } from '../../testing/fake-machine';
@@ -29,7 +30,7 @@ beforeEach(async () => {
     workspace = await openFakeWorkspace(machine, { views: [CANVAS] }, { activeViewId: CANVAS.id, views: {} });
     page = mount();
     await page.renderApp();
-    await act(async () => useFiles.getState().open(FILE, 10));
+    await act(async () => useFiles.getState().open(defaultWorkspaceStores, FILE, 10));
     await until(() => texts('gridcell').length > 0);
 });
 

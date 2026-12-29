@@ -1,6 +1,7 @@
 import { afterAll, beforeEach, describe, expect, spyOn, test } from 'bun:test';
 import { cellAt, viewIdsIn, type CellAt } from '@/layout/split';
 import { closeWithoutSaving, dismissClose, useUnsavedClose } from '@/state/unsaved-close';
+import { defaultWorkspaceStores } from '@/state/workspace';
 import { tabsOfCells } from '../../testing/document-layout';
 import { canvasOf } from '../../testing/project-fixtures';
 import { settleAll } from '../../testing/settle';
@@ -127,7 +128,7 @@ afterAll(() => {
 
 /* The first path takes the focused cell's place, the rest join it as tabs the way a drag would. */
 function hostOf(limit: number, first: string, ...rest: string[]): void {
-    useFiles.getState().open(first, limit);
+    useFiles.getState().open(defaultWorkspaceStores, first, limit);
     for (const path of rest) {
         dropAsTab(path, limit, useDocument.getState().layout!.focus);
     }
@@ -153,27 +154,27 @@ describe('the store and the tab hosts', () => {
     });
 
     test('opening a file takes the place of the focused cell view, as a view of its own', () => {
-        useFiles.getState().open('/p/a.ts', 5);
+        useFiles.getState().open(defaultWorkspaceStores, '/p/a.ts', 5);
         expect(useDocument.getState().activeViewId).toBe('/p/a.ts');
         expect(useDocument.getState().layout!.columns[0]!.cells[0]).toEqual({ viewId: '/p/a.ts', size: 1 });
         expect(viewIdsIn(useDocument.getState().layout!)).toEqual(['/p/a.ts']);
     });
 
     test('a second file in a plain cell takes the place of the first, which closes', () => {
-        useFiles.getState().open('/p/a.ts', 5);
-        useFiles.getState().open('/p/b.ts', 5);
+        useFiles.getState().open(defaultWorkspaceStores, '/p/a.ts', 5);
+        useFiles.getState().open(defaultWorkspaceStores, '/p/b.ts', 5);
         expect(tabsOfCells()).toEqual([['/p/b.ts']]);
         expect(useFiles.getState().tabs.map(nameOf)).toEqual(['/p/b.ts']);
     });
 
     test('a file that is pinned or holds unsaved changes is not replaced, and grows a host with the new one', () => {
-        useFiles.getState().open('/p/a.ts', 5);
+        useFiles.getState().open(defaultWorkspaceStores, '/p/a.ts', 5);
         useFiles.getState().setPinned('/p/a.ts', true);
-        useFiles.getState().open('/p/b.ts', 5);
+        useFiles.getState().open(defaultWorkspaceStores, '/p/b.ts', 5);
         expect(tabsOfCells()).toEqual([['/p/a.ts', '/p/b.ts']]);
         useFiles.getState().close('/p/a.ts');
         leaveUnsaved('/p/b.ts');
-        useFiles.getState().open('/p/c.ts', 5);
+        useFiles.getState().open(defaultWorkspaceStores, '/p/c.ts', 5);
         expect(tabsOfCells()).toEqual([['/p/b.ts', '/p/c.ts']]);
     });
 
@@ -184,7 +185,11 @@ describe('the store and the tab hosts', () => {
         beforeEach(() => {
             useFiles
                 .getState()
-                .show({ tabs: [{ key: TABLE, kind: 'table', pinned: false, connectionId: 'c', schema: 's', table: 'orders' }], active: TABLE }, 5);
+                .show(
+                    defaultWorkspaceStores,
+                    { tabs: [{ key: TABLE, kind: 'table', pinned: false, connectionId: 'c', schema: 's', table: 'orders' }], active: TABLE },
+                    5
+                );
             useFiles.getState().setUnsubmitted(TABLE, true);
         });
 
@@ -210,7 +215,7 @@ describe('the store and the tab hosts', () => {
 
     test('with other cells around it takes the place of the focused one only', () => {
         useDocument.getState().splitFocused('right', 'b');
-        useFiles.getState().open('/p/a.ts', 5);
+        useFiles.getState().open(defaultWorkspaceStores, '/p/a.ts', 5);
         expect(viewIdsIn(useDocument.getState().layout!)).toEqual(['a', '/p/a.ts']);
     });
 
@@ -218,14 +223,14 @@ describe('the store and the tab hosts', () => {
         hostOf(5, '/p/a.ts', '/p/b.ts', '/p/c.ts');
         expect(tabsOfCells()).toEqual([['/p/a.ts', '/p/b.ts', '/p/c.ts']]);
         useDocument.getState().activateTab('/p/a.ts');
-        useFiles.getState().open('/p/d.ts', 5);
+        useFiles.getState().open(defaultWorkspaceStores, '/p/d.ts', 5);
         expect(tabsOfCells()).toEqual([['/p/a.ts', '/p/d.ts', '/p/b.ts', '/p/c.ts']]);
         expect(useDocument.getState().activeViewId).toBe('/p/d.ts');
     });
 
     test('a file already open comes to the front instead of opening twice', () => {
         hostOf(5, '/p/a.ts', '/p/b.ts');
-        useFiles.getState().open('/p/a.ts', 5);
+        useFiles.getState().open(defaultWorkspaceStores, '/p/a.ts', 5);
         expect(useFiles.getState().tabs.map(nameOf)).toEqual(['/p/a.ts', '/p/b.ts']);
         expect(useDocument.getState().activeViewId).toBe('/p/a.ts');
     });
@@ -239,22 +244,22 @@ describe('the store and the tab hosts', () => {
 
         test('a file takes the place of the focused view and leaves the host alone', () => {
             expect(useDocument.getState().activeViewId).toBe('a');
-            useFiles.getState().open('/p/b.ts', 5);
+            useFiles.getState().open(defaultWorkspaceStores, '/p/b.ts', 5);
             expect(tabsOfCells()).toEqual([['/p/b.ts'], ['/p/a.ts', '/p/x.ts']]);
             expect(useDocument.getState().activeViewId).toBe('/p/b.ts');
         });
     });
 
     test('a file opened by hand asks the cell for the keyboard, a restored project does not', () => {
-        useFiles.getState().open('/p/a.ts', 5);
-        useFiles.getState().open('/p/b.ts', 5);
+        useFiles.getState().open(defaultWorkspaceStores, '/p/a.ts', 5);
+        useFiles.getState().open(defaultWorkspaceStores, '/p/b.ts', 5);
         expect(useFiles.getState().focusRequest).toEqual({ key: '/p/b.ts', nonce: 2 });
         useFiles.getState().load({ tabs: [], expandedDirs: [] });
         expect(useFiles.getState().focusRequest).toEqual({ key: '/p/b.ts', nonce: 2 });
     });
 
     test('a row a tree opens shows the file and leaves the keyboard in the tree', () => {
-        useFiles.getState().open('/p/a.ts', 5, undefined, undefined, { focus: false });
+        useFiles.getState().open(defaultWorkspaceStores, '/p/a.ts', 5, undefined, undefined, { focus: false });
         expect(useDocument.getState().activeViewId).toBe('/p/a.ts');
         expect(useFiles.getState().focusRequest).toBeNull();
     });
@@ -263,8 +268,8 @@ describe('the store and the tab hosts', () => {
         const view = { kind: 'diff', cwd: '/p', scope: 'worktree', staged: false } as const;
         hostOf(5, '/p/a.ts', '/p/b.ts');
         useDocument.getState().activateTab('/p/a.ts');
-        useFiles.getState().open('/p/a.ts', 5, view);
-        useFiles.getState().open('/p/c.ts', 5, view);
+        useFiles.getState().open(defaultWorkspaceStores, '/p/a.ts', 5, view);
+        useFiles.getState().open(defaultWorkspaceStores, '/p/c.ts', 5, view);
         expect(tabsOfCells()).toEqual([['/p/a.ts', 'diff:/p/c.ts', '/p/b.ts']]);
         expect(
             useFiles
@@ -284,28 +289,28 @@ describe('the store and the tab hosts', () => {
         test('a pin and unsaved changes hold a tab', () => {
             hostOf(2, '/p/a.ts', '/p/b.ts');
             leaveUnsaved('/p/a.ts');
-            useFiles.getState().open('/p/c.ts', 2);
+            useFiles.getState().open(defaultWorkspaceStores, '/p/c.ts', 2);
             expect(tabsOfCells()).toEqual([['/p/a.ts', '/p/c.ts']]);
             useFiles.getState().setPinned('/p/c.ts', true);
-            useFiles.getState().open('/p/d.ts', 2);
+            useFiles.getState().open(defaultWorkspaceStores, '/p/d.ts', 2);
             expect(tabsOfCells()).toEqual([['/p/a.ts', '/p/c.ts', '/p/d.ts']]);
         });
 
         test('only the loose tabs count, and a view of the project is never the one that goes', () => {
-            useFiles.getState().open('/p/a.ts', 2);
+            useFiles.getState().open(defaultWorkspaceStores, '/p/a.ts', 2);
             useDocument.getState().showView('b', { newTab: true });
-            useFiles.getState().open('/p/b.ts', 2);
-            useFiles.getState().open('/p/c.ts', 2);
+            useFiles.getState().open(defaultWorkspaceStores, '/p/b.ts', 2);
+            useFiles.getState().open(defaultWorkspaceStores, '/p/c.ts', 2);
             expect(tabsOfCells()).toEqual([['b', '/p/b.ts', '/p/c.ts']]);
         });
 
         test('belongs to a host, so the tabs of another one stay', () => {
             useDocument.getState().splitFocused('right', 'b');
-            useFiles.getState().open('/p/a.ts', 2);
+            useFiles.getState().open(defaultWorkspaceStores, '/p/a.ts', 2);
             useFiles.getState().dropDiff('/p/x.ts', { kind: 'diff', cwd: '/p', scope: 'worktree', staged: false }, 2, { column: 0, cell: 0 }, 'center');
             useDocument.getState().focusCellAt({ column: 1, cell: 0 });
             dropAsTab('/p/b.ts', 2, { column: 1, cell: 0 });
-            useFiles.getState().open('/p/c.ts', 2);
+            useFiles.getState().open(defaultWorkspaceStores, '/p/c.ts', 2);
             expect(tabsOfCells()).toEqual([
                 ['a', 'diff:/p/x.ts'],
                 ['/p/b.ts', '/p/c.ts']
@@ -327,7 +332,7 @@ describe('the store and the tab hosts', () => {
 
         test('keeps a file that would not save, which a dialog asks about', async () => {
             saves.mockResolvedValue(false);
-            useFiles.getState().open('/p/a.ts', 5);
+            useFiles.getState().open(defaultWorkspaceStores, '/p/a.ts', 5);
             leaveUnsaved('/p/a.ts');
             useFiles.getState().close('/p/a.ts');
             await settleAll();
@@ -359,7 +364,7 @@ describe('the store and the tab hosts', () => {
 
         test('the host goes with its last tab and the cells beside it grow', () => {
             useDocument.getState().splitFocused('right', 'b');
-            useFiles.getState().open('/p/a.ts', 5);
+            useFiles.getState().open(defaultWorkspaceStores, '/p/a.ts', 5);
             useFiles.getState().close('/p/a.ts');
             expect(shape()).toEqual([['a']]);
             expect(useFiles.getState().tabs).toEqual([]);
@@ -367,7 +372,7 @@ describe('the store and the tab hosts', () => {
 
         test('with no view in the project it leaves an empty grid', () => {
             useDocument.getState().load({ version: 3, rev: 1, name: 'p', color: '#000', views: [] }, null);
-            useFiles.getState().open('/p/a.ts', 5);
+            useFiles.getState().open(defaultWorkspaceStores, '/p/a.ts', 5);
             expect(shape()).toEqual([['/p/a.ts']]);
             useFiles.getState().close('/p/a.ts');
             expect(useDocument.getState().layout).toBeNull();
@@ -376,7 +381,7 @@ describe('the store and the tab hosts', () => {
 
     test('a loose view that leaves the grid leaves the pool, as a closed tab does', () => {
         useDocument.getState().splitFocused('right', 'b');
-        useFiles.getState().open('/p/a.ts', 5);
+        useFiles.getState().open(defaultWorkspaceStores, '/p/a.ts', 5);
         useDocument.getState().closeCellAt({ column: 1, cell: 0 });
         expect(useFiles.getState().tabs).toEqual([]);
     });
@@ -408,7 +413,7 @@ describe('the store and the tab hosts', () => {
         });
 
         test('a file open already moves instead of appearing twice', () => {
-            useFiles.getState().open('/p/a.ts', 5);
+            useFiles.getState().open(defaultWorkspaceStores, '/p/a.ts', 5);
             useFiles.getState().dropFile('/p/a.ts', 5, { column: 0, cell: 0 }, 'right');
             expect(viewIdsIn(useDocument.getState().layout!).filter((id) => id === '/p/a.ts')).toHaveLength(1);
             expect(useFiles.getState().tabs).toHaveLength(1);
@@ -440,7 +445,7 @@ describe('the store and the tab hosts', () => {
 
     describe('a close that waits at its question', () => {
         const asked = (): Promise<boolean> => {
-            useFiles.getState().show({ tabs: [...useFiles.getState().tabs, ORDERS], active: ORDERS.key }, 5);
+            useFiles.getState().show(defaultWorkspaceStores, { tabs: [...useFiles.getState().tabs, ORDERS], active: ORDERS.key }, 5);
             useFiles.getState().setUnsubmitted(ORDERS.key, true);
             const closing = useFiles.getState().closeGuarded(ORDERS.key);
             expect(useFiles.getState().discarding).toBe(ORDERS.key);

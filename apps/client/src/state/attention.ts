@@ -15,7 +15,7 @@ import { awaitsRead, keepsTurns, seePushNotifications, subscribePushAttention, u
 import { nodeStatus, useSessions, type SessionsByKey, type StatusOf } from '@/state/sessions';
 import { snoozeOf, useSnoozes, type Snoozes } from '@/state/snooze';
 import { useTasks, type TasksById } from '@/state/tasks';
-import { nodeRefsOfView, nodesOfRow, projectNodes, projectNodesOf, useViewNodes } from '@/state/view-nodes';
+import { projectNodesIn, nodeRefsOfView, nodesOfRow, projectNodesOf, useViewNodes } from '@/state/view-nodes';
 import { currentEndpointId, useEndpointId } from './current-endpoint';
 
 export { readableNodes, seenNodes, sightOf, visibleNodes } from '@/state/in-sight';
@@ -146,9 +146,9 @@ export function useWaitingCount(viewId?: string): number {
     const snoozes = useSnoozes((state) => state.byKey);
     const tasks = useTasks((state) => state.byEndpoint);
 
-    return useViewNodes((views) => {
+    return useViewNodes((views, nodesOf) => {
         const view = views.find((entry) => entry.id === viewId);
-        const nodes = viewId === undefined ? projectNodes() : view === undefined ? [] : nodeRefsOfView(view);
+        const nodes = viewId === undefined ? projectNodesIn(views, nodesOf) : view === undefined ? [] : nodeRefsOfView(view, nodesOf);
 
         return groupAttention(nodes, sessions, chats, endpointId, {}, snoozes, tasks).needsYou.length;
     });

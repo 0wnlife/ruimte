@@ -99,6 +99,7 @@ export const START_SCREEN_MODULES: readonly string[] = [
     'clients/project/client-local.ts',
     'clients/project/deleted-views.ts',
     'clients/project/design-folder-refusal.ts',
+    'clients/project/guest-ids.ts',
     'clients/project/icon-appearance.ts',
     'clients/project/kept-panels.ts',
     'clients/project/last-project.ts',

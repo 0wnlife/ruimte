@@ -145,7 +145,7 @@ test('the undo of an image goes to the project of the view, though another one i
     const image = { mime: 'image/png', path: 'views/main.png' };
     machine.answer('project.setViewImage', ({ rev }) => ({ rev: rev + 1, image: { light: image }, replaced: null }) as never);
     bringToFront(guest);
-    await setViewImageAction('main', { mime: 'image/png', base64: 'AA==' });
+    await setViewImageAction('main', { mime: 'image/png', base64: 'AA==' }, guest);
 
     bringToFront(null);
     const asked = machine.requests('project.setViewImage').length;

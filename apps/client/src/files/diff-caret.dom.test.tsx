@@ -3,6 +3,7 @@ import { textCheck } from '@ruimte/contracts';
 import { act } from 'react';
 import { useFiles } from '@/state/files';
 import { useSettings } from '@/state/settings';
+import { defaultWorkspaceStores } from '@/state/workspace';
 import { MOD, clickOn, mount, pressKey, until, type Mounted } from '../../testing/dom';
 import { menuItem } from '../../testing/dom-helpers';
 import { FakeMachine } from '../../testing/fake-machine';
@@ -35,7 +36,7 @@ async function openMenu(): Promise<void> {
 }
 
 async function caretAt(down: number, right: number): Promise<HTMLTextAreaElement> {
-    await act(async () => useFiles.getState().open(FILE, 8, { kind: 'diff', cwd: CWD, scope: 'worktree', staged: false }));
+    await act(async () => useFiles.getState().open(defaultWorkspaceStores, FILE, 8, { kind: 'diff', cwd: CWD, scope: 'worktree', staged: false }));
     await until(() => diffInput() !== null);
     const input = diffInput()!;
     await act(async () => input.focus());
@@ -124,7 +125,7 @@ describe('a diff opens its file at the line of the caret', () => {
             deleted: 0,
             binary: false
         }));
-        await act(async () => useFiles.getState().open(FILE, 8, { kind: 'diff', cwd: CWD, scope: 'worktree', staged: true }));
+        await act(async () => useFiles.getState().open(defaultWorkspaceStores, FILE, 8, { kind: 'diff', cwd: CWD, scope: 'worktree', staged: true }));
         await until(() => document.body.textContent?.includes('Moved from lib/cart.ts, nothing else changed.') === true);
     });
 

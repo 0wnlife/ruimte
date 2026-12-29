@@ -3,6 +3,7 @@ import { clientRegistry } from '@/action-port/perform';
 import { viewIdsIn } from '@/layout/split';
 import { useDocument } from '@/state/document';
 import { useFiles, type DatabaseTab } from '@/state/files';
+import { defaultWorkspaceStores } from '@/state/workspace';
 import { useDatabasePanel } from '../clients/database/state.ts';
 import { actOnDatabase } from './open.ts';
 
@@ -11,7 +12,7 @@ const ORDERS = { connectionId: 'shop', schema: 'shop', table: 'orders' };
 describe('a database view as a loose view', () => {
     // The workspace loads its registry before drawing these controls.
     beforeAll(async () => {
-        await clientRegistry();
+        await clientRegistry(defaultWorkspaceStores);
     });
 
     beforeEach(() => {

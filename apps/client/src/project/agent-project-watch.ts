@@ -9,6 +9,7 @@ import { placeOf } from '@/state/places';
 import { useProjectList } from '@/state/project-list';
 import { useSettings } from '@/state/settings';
 import { showMoveToast } from '@/state/show-toast';
+import { nodesOfViewIn } from '@/state/view-nodes';
 import { watchPool } from '@/transport/pool-watch';
 
 export interface AgentProjectDeps {
@@ -33,7 +34,9 @@ const LIVE: AgentProjectDeps = {
 function agentOf(endpointId: string, payload: Pick<ProjectAgentAskEvent, 'by' | 'fromProjectId'>): string {
     const place = placeOf(payload.fromProjectId, endpointId);
 
-    return callerName(place?.document.getState().views ?? [], payload.by) ?? i18next.t('project:showView.someone');
+    const name = place === null ? null : callerName(place.document.getState().views, payload.by, nodesOfViewIn(place));
+
+    return name ?? i18next.t('project:showView.someone');
 }
 
 /*

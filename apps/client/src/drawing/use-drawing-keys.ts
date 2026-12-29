@@ -16,6 +16,7 @@ import {
 import { DRAWING_SHORTCUTS, DRAWING_TOOL_KEYS } from '@/drawing/shortcuts';
 import { anyDialogOpen } from '@/registry/dialog-state';
 import type { DrawingState, DrawingTool } from '@/state/drawing';
+import { placeInFront } from '@/state/places';
 import { useUi } from '@/state/ui';
 import { isTypingTarget } from '@/surface/canvas/typing-target';
 
@@ -119,7 +120,7 @@ export function useDrawingKeys(store: StoreApi<DrawingState>, active: boolean): 
             }
             if (e.key === 'Delete' || e.key === 'Backspace') {
                 e.preventDefault();
-                void deleteSelection(store);
+                void deleteSelection(store, placeInFront());
                 return;
             }
             if (e.key.startsWith('Arrow')) {

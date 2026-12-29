@@ -8,6 +8,7 @@ import { defaultCanvases } from '@/state/canvas';
 import { useDocument } from '@/state/document';
 import { useToasts } from '@/state/toasts';
 import { provideViewHomes } from '@/state/view-homes';
+import { defaultWorkspaceStores } from '@/state/workspace';
 import { windowWorkspace } from '@/workspace/window';
 import { frameOf, menuItem, openCanvasPage, openContextMenu, savedNodes, type CanvasPage } from '../../testing/canvas-page';
 import { chatInfoOf } from '../../testing/chat-info';
@@ -359,7 +360,7 @@ describe('the undo key after a move', () => {
         await select(['a']);
         await moveTo('a', 'Other');
         await until(() => toast('Moved 1 item to "Other"') !== undefined);
-        await act(async () => deleteViewAction('spare'));
+        await act(async () => deleteViewAction('spare', defaultWorkspaceStores));
         await until(() => toast('Deleted view "Spare"') !== undefined);
 
         await undoKey();

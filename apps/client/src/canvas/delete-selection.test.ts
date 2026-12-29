@@ -1,7 +1,9 @@
-import { beforeEach, expect, test } from 'bun:test';
+import { afterEach, beforeEach, expect, test } from 'bun:test';
 import { useEndingAgents } from '@/agents/end-children';
 import { deleteSelectionAsking } from '@/canvas/delete-selection';
 import type { CanvasNode } from '@/state/canvas';
+import { useProject } from '@/state/project';
+import { defaultWorkspaceStores } from '@/state/workspace';
 import { canvasWith } from '../../testing/canvas-store';
 
 function node(id: string, kind: CanvasNode['kind'], x: number): CanvasNode {
@@ -15,13 +17,18 @@ function machine(children: Record<string, string[]>) {
 }
 
 beforeEach(() => {
+    useProject.setState({ current: { projectId: 'p', folder: '/project' } as never });
     useEndingAgents.setState({ pending: null });
+});
+
+afterEach(() => {
+    useProject.setState({ current: null });
 });
 
 test('a node whose agents would end waits for the answer, and the delete takes what was picked then', async () => {
     const store = canvasWith(node('lead', 'chat', 0), node('note', 'note', 900));
     store.getState().select(['lead']);
-    await deleteSelectionAsking(store, machine({ lead: ['child-a', 'child-b'] }));
+    await deleteSelectionAsking(store, machine({ lead: ['child-a', 'child-b'] }), defaultWorkspaceStores);
 
     expect(useEndingAgents.getState().pending).toMatchObject({ what: 'Lead', agents: 2 });
     expect(store.getState().nodes.lead).toBeDefined();
@@ -36,7 +43,7 @@ test('a design node asks about the agents of every chat it holds, its later ones
     const design = { ...node('design', 'design', 0), chats: [{ id: 'later', name: 'Second pass', node: {} }] };
     const store = canvasWith(design);
     store.getState().select(['design']);
-    await deleteSelectionAsking(store, machine({ later: ['child-a'] }));
+    await deleteSelectionAsking(store, machine({ later: ['child-a'] }), defaultWorkspaceStores);
 
     expect(useEndingAgents.getState().pending).toMatchObject({ what: 'design', agents: 1 });
     expect(store.getState().nodes.design).toBeDefined();
@@ -51,7 +58,7 @@ test('a design node leaves behind the worktree a later chat of it works in', asy
             type === 'agent.children' ? { nodeIds: [] } : { worktrees: [{ path: '/wt/later', branch: 'later', work: { changed: 0, untracked: 0, ahead: 0 } }] }
     } as never;
 
-    await deleteSelectionAsking(store, transport, '/project');
+    await deleteSelectionAsking(store, transport, defaultWorkspaceStores);
 
     expect(useEndingAgents.getState().pending).toMatchObject({ agents: 0, worktrees: { folder: '/project', worktrees: [{ branch: 'later' }] } });
 });
@@ -59,7 +66,7 @@ test('a design node leaves behind the worktree a later chat of it works in', asy
 test('a node that opened nothing goes at once', async () => {
     const store = canvasWith(node('shell', 'terminal', 0));
     store.getState().select(['shell']);
-    await deleteSelectionAsking(store, machine({}));
+    await deleteSelectionAsking(store, machine({}), defaultWorkspaceStores);
     expect(useEndingAgents.getState().pending).toBeNull();
     expect(store.getState().nodes.shell).toBeUndefined();
 });
@@ -75,7 +82,7 @@ test('a node outside every worktree goes without counting the work in them', asy
         }
     } as never;
 
-    await deleteSelectionAsking(store, transport, '/project');
+    await deleteSelectionAsking(store, transport, defaultWorkspaceStores);
 
     expect(store.getState().nodes.lead).toBeUndefined();
     expect(asked).not.toContainEqual(expect.objectContaining({ inspect: true }));
@@ -99,7 +106,7 @@ test('a node that works in a worktree asks even when it opened nothing, and offe
                   }
     } as never;
 
-    await deleteSelectionAsking(store, transport, '/project');
+    await deleteSelectionAsking(store, transport, defaultWorkspaceStores);
 
     expect(useEndingAgents.getState().pending).toMatchObject({ agents: 0, worktrees: { folder: '/project', worktrees: [{ branch: 'lexer' }] } });
     expect(store.getState().nodes.lexer).toBeDefined();
@@ -123,7 +130,7 @@ test('only the worktrees left behind are counted', async () => {
         }
     } as never;
 
-    await deleteSelectionAsking(store, transport, '/project');
+    await deleteSelectionAsking(store, transport, defaultWorkspaceStores);
 
     expect(asked).toEqual([{ repo: '/project' }, { repo: '/project', inspect: true, paths: ['/wt/lexer'] }]);
     expect(useEndingAgents.getState().pending?.worktrees?.worktrees).toEqual([{ path: '/wt/lexer', branch: 'lexer', work }]);
@@ -148,7 +155,7 @@ test('a worktree of a set is not offered, since the set goes only as a whole', a
         }
     } as never;
 
-    await deleteSelectionAsking(store, transport, '/project');
+    await deleteSelectionAsking(store, transport, defaultWorkspaceStores);
 
     expect(useEndingAgents.getState().pending).toBeNull();
     expect(store.getState().nodes.lexer).toBeUndefined();

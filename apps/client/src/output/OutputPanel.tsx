@@ -57,6 +57,7 @@ import { openArtifact, useOutputRequest } from '@/output/open';
 import { RemoveArtifactDialog, RemoveArtifactsDialog, type RemoveArtifactRequest, type RemoveArtifactsRequest } from '@/output/RemoveArtifactDialog';
 import { useEndpointId } from '@/state/current-endpoint';
 import { useEndpointIdOfMachine, useEndpointLabel } from '@/state/endpoints';
+import { placeInFront } from '@/state/places';
 import { useProject } from '@/state/project';
 import { useUi } from '@/state/ui';
 import { PanelHeaderActions, PanelHeaderSlot } from '@/surface/PanelHeaderSlot';
@@ -143,7 +144,7 @@ function ProjectOutput({ endpointId, projectId }: { endpointId: string; projectI
         }
 
         if (!toggle) {
-            openArtifact(artifactId, artifact.title);
+            openArtifact(placeInFront(), artifactId, artifact.title);
 
             return;
         }
@@ -376,7 +377,7 @@ function ArtifactRow({
                         className="flex min-w-0 items-start gap-2.5 rounded-md px-2 py-2 text-left select-none hover:bg-surface-hover aria-pressed:bg-surface-active data-popup-open:bg-surface-hover"
                         onClick={(event) =>
                             actions === undefined
-                                ? openArtifact(artifact.artifactId, artifact.title, null, machineId)
+                                ? openArtifact(placeInFront(), artifact.artifactId, artifact.title, null, machineId)
                                 : actions.pick(artifact, event.nativeEvent)
                         }
                         draggable={draggable}
@@ -408,7 +409,7 @@ function ArtifactRow({
                     artifact={artifact}
                     version={artifact.latest}
                     pinVersion={null}
-                    onOpen={() => openArtifact(artifact.artifactId, artifact.title, null, machineId)}
+                    onOpen={() => openArtifact(placeInFront(), artifact.artifactId, artifact.title, null, machineId)}
                     onCopy={actions === undefined ? undefined : () => actions.copy(artifact)}
                     onRemove={actions === undefined ? undefined : () => actions.remove(artifact)}
                 />

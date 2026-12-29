@@ -25,8 +25,8 @@ import { deviceStateText, unavailableNotes } from '@/devices/device-text';
 import { DeviceControls, DeviceSurface } from '@/devices/DeviceBody';
 import { createOnCanvas } from '@/project/on-canvas';
 import { useEndpointId } from '@/state/current-endpoint';
-import { useDocument } from '@/state/document';
 import { useEndpointLabel } from '@/state/endpoints';
+import { placeInFront } from '@/state/places';
 import { useServer } from '@/state/server';
 import { FoldChevron } from '@/surface/FoldChevron';
 import { PanelHeaderActions, PanelHeaderLeadingSlot, PanelHeaderSlot, PanelHeaderTitleHidden } from '@/surface/PanelHeaderSlot';
@@ -76,13 +76,14 @@ function groupDevices(devices: DeviceInfo[]): DeviceGroup[] {
 }
 
 function openDeviceView(device: DeviceInfo): void {
-    const document = useDocument.getState();
+    const place = placeInFront();
+    const document = place.document.getState();
     const existing = document.views.find((view) => view.kind === 'device' && deviceMatches(device, view.device));
     if (existing) {
         document.setActiveView(existing.id);
         return;
     }
-    void createViewAction('device', { device: deviceReferenceOf(device) });
+    void createViewAction('device', { device: deviceReferenceOf(device) }, place);
 }
 
 async function addDeviceToCanvas(device: DeviceInfo): Promise<void> {

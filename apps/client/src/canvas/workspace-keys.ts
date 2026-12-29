@@ -12,6 +12,7 @@ import { cellElement } from '@/layout/cell-rects';
 import { focusedPlane } from '@/main-canvas/camera';
 import { focusedCanvas, type CanvasState } from '@/state/canvas';
 import { activeViewOf, useDocument } from '@/state/document';
+import { placeInFront } from '@/state/places';
 import { cellIdOf, workInProject } from '@/state/places';
 import { defaultWorkspaceStores } from '@/state/workspace';
 import { setGapModifierDown } from '@/surface/canvas/gap-modifier';
@@ -57,7 +58,7 @@ function pasteOnCanvas(target: EventTarget | null): boolean {
 /* Whether Space pans what has the keyboard. Anywhere else the browser pages with it through what scrolls. */
 function spacePans(target: EventTarget | null): boolean {
     const state = useDocument.getState();
-    const cell = state.activeViewId === null ? null : cellElement(cellIdOf(state.activeViewId));
+    const cell = state.activeViewId === null ? null : cellElement(cellIdOf(state.activeViewId, placeInFront()));
 
     if (cell === null || (target !== document.body && !(target instanceof Node && cell.contains(target)))) {
         return false;
@@ -156,7 +157,7 @@ export function canvasKeys(): WorkspaceKeys {
                 onCanvas: pasteOnCanvas,
                 pointer: () => pointerInWorld(focusedCanvas()),
                 createNote: (content, at) => {
-                    void createNodeAction('note', { content, ...(at === null ? {} : { at }) });
+                    void createNodeAction('note', { content, ...(at === null ? {} : { at }) }, placeInFront());
                 }
             });
         },
@@ -218,7 +219,7 @@ export const CANVAS_KEY_HANDLERS: readonly KeyHandler[] = [
         if ((event.key === 'Delete' || event.key === 'Backspace') && canvas.selection.length > 0) {
             event.preventDefault();
             const endpointId = windowWorkspace()?.connection.endpointId ?? null;
-            void deleteSelectionAsking(focusedCanvas(), endpointId === null ? null : transportFor(endpointId));
+            void deleteSelectionAsking(focusedCanvas(), endpointId === null ? null : transportFor(endpointId), placeInFront());
 
             return true;
         }

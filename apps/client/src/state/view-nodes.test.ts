@@ -94,7 +94,7 @@ describe('nodesOfView', () => {
 
 describe('nodeRefsOfView', () => {
     test('counts a session view as the one node it is', () => {
-        expect(nodeRefsOfView({ kind: 'terminal', id: 'term', name: 'Shell', node: {} } as ProjectView)).toEqual([
+        expect(nodeRefsOfView({ kind: 'terminal', id: 'term', name: 'Shell', node: {} } as ProjectView, nodesOfView)).toEqual([
             { id: 'term', kind: 'terminal', title: 'Shell' }
         ]);
     });

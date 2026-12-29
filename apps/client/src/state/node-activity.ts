@@ -3,7 +3,8 @@ import { create } from 'zustand';
 import { currentEndpointId } from '@/state/current-endpoint';
 import { dropEndpoint, endpointKey, endpointOfNode, isOfEndpoint } from '@/state/keys';
 import { onNodeActivated } from '@/state/node-activation';
-import { projectNodes } from '@/state/view-nodes';
+import { placeOfNode } from '@/state/places';
+import { projectNodesOf } from '@/state/view-nodes';
 import { fireAndForget, readOnEveryOpen, type Transport } from '@/transport-api/transport';
 
 /*
@@ -55,7 +56,7 @@ function isLatest(activities: NodeActivities, key: string, endpointId: string): 
 const machines = new Map<string, Transport>();
 
 function touch(nodeId: string): void {
-    const node = projectNodes().find((candidate) => candidate.id === nodeId);
+    const node = projectNodesOf(placeOfNode(nodeId)).find((candidate) => candidate.id === nodeId);
 
     if (node === undefined) {
         return;

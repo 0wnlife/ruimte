@@ -3,6 +3,7 @@ import { REQUEST_SCHEMAS, type GitRepo, type ProjectCanvasView, type ProjectNode
 import { act } from 'react';
 import { useFiles } from '@/state/files';
 import { useUi } from '@/state/ui';
+import { defaultWorkspaceStores } from '@/state/workspace';
 import { windowWorkspace } from '@/workspace/window';
 import { newWorktreeChatDialog, worktreeBindDialog, worktreeSetMergeDialog, worktreeSetRemovalDialog } from '@/worktrees/dialogs';
 import { frameOf, menuItem, openCanvasPage, openContextMenu, savedNodes, type CanvasPage } from '../../testing/canvas-page';
@@ -241,7 +242,7 @@ describe('a group', () => {
         await openSubmenu('Worktree');
         await clickOn(menuItem('Remove worktree…'));
 
-        expect(worktreeSetRemovalDialog.get()).toEqual({ folder: FOLDER, path: SET_PATH });
+        expect(worktreeSetRemovalDialog.get()).toEqual({ place: defaultWorkspaceStores, folder: FOLDER, path: SET_PATH });
     });
 
     test('without a worktree of its own offers the set its chats work in as a whole, beside their plain worktrees', async () => {
@@ -265,7 +266,7 @@ describe('a group', () => {
 
         await clickOn(removals[0]!);
 
-        expect(worktreeSetRemovalDialog.get()).toEqual({ folder: FOLDER, path: SET_PATH });
+        expect(worktreeSetRemovalDialog.get()).toEqual({ place: defaultWorkspaceStores, folder: FOLDER, path: SET_PATH });
     });
 
     test('holds a chat in a set, whose menu opens the Git panel on it and no diff of one repository', async () => {

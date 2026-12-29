@@ -1,7 +1,7 @@
 import { moveViewAction } from '@/action-port/person-actions';
 import type { CellAt, SplitZone } from '@/layout/split';
-import { useDocument } from '@/state/document';
 import { artifactTabKey, openArtifactTab, useFiles } from '@/state/files';
+import { placeInFront } from '@/state/places';
 import { useSettings } from '@/state/settings';
 import { setDragging, VIEW_DRAG_TYPE } from '@/surface/view-drag';
 
@@ -51,8 +51,9 @@ export function dropArtifactTab(artifact: DraggedArtifact, at: CellAt, zone: Spl
 }
 
 export async function addArtifactToSidebar(artifact: DraggedArtifact, after?: string | null): Promise<void> {
-    const id = useDocument.getState().addArtifactView(artifact.title || artifact.artifactId, { id: artifact.artifactId });
+    const place = placeInFront();
+    const id = place.document.getState().addArtifactView(artifact.title || artifact.artifactId, { id: artifact.artifactId });
     if (after !== undefined) {
-        await moveViewAction(id, after);
+        await moveViewAction(id, after, place);
     }
 }

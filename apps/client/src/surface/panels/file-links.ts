@@ -4,8 +4,7 @@ import { create } from 'zustand';
 import { ignoreRefusal, perform } from '@/action-port/perform';
 import { basenameOf } from '@/paths/file-path';
 import { currentEndpointId } from '@/state/current-endpoint';
-import { placeInFront } from '@/state/places';
-import { useProject } from '@/state/project';
+import { placeOf } from '@/state/places';
 import { useToasts } from '@/state/toasts';
 import type { WorkspaceStores } from '@/state/workspace-stores';
 import { machineAnswers } from '@/transport/features';
@@ -403,12 +402,12 @@ export const useFileChoice = create<{ choice: FileChoice | null }>(() => ({ choi
  * Where the machine finds what the link names. Null when it cannot tell (an older machine, a failed
  * ask), and the link opens where it points, as it always did.
  */
-async function located(cwd: string | null, ref: FileRef, path: string, endpointId: string): Promise<string[] | null> {
+async function located(cwd: string | null, ref: FileRef, path: string, endpointId: string, { project }: WorkspaceStores): Promise<string[] | null> {
     const transport = machineTransport(endpointId);
     if (!machineAnswers(transport.connection, 'fs.locate')) {
         return null;
     }
-    const { current, currentEndpointId } = useProject.getState();
+    const { current, currentEndpointId } = project.getState();
     const folder = currentEndpointId === endpointId ? (current?.folder ?? null) : null;
     try {
         const { matches } = await transport.request('fs.locate', {
@@ -440,8 +439,8 @@ export async function openLocatedFile(path: string, ref: FileRef, endpointId: st
 export async function openFileLink(
     cwd: string | null,
     ref: FileRef,
-    endpointId = ref.endpointId ?? currentEndpointId(),
-    place: WorkspaceStores = placeInFront()
+    place: WorkspaceStores,
+    endpointId = ref.endpointId ?? currentEndpointId()
 ): Promise<void> {
     if (endpointId !== currentEndpointId()) {
         useToasts.getState().show({ kind: 'error', title: i18next.t('panels:file.wrongMachine') });
@@ -451,7 +450,7 @@ export async function openFileLink(
     if (path === null) {
         return;
     }
-    const matches = await located(cwd, ref, path, endpointId);
+    const matches = await located(cwd, ref, path, endpointId, place);
     if (matches === null) {
         await openLocatedFile(path, ref, endpointId, place);
     } else if (matches.length === 0) {
@@ -460,5 +459,14 @@ export async function openFileLink(
         await openLocatedFile(matches[0]!, ref, endpointId, place);
     } else {
         useFileChoice.setState({ choice: { matches, ref, endpointId, place } });
+    }
+}
+
+/* A file a language server of a project points at, for as long as that project is on this page. */
+export function openProjectFile(projectId: string, root: string, path: string, line: number): void {
+    const place = placeOf(projectId);
+
+    if (place !== null) {
+        void openFileLink(root, { path, line, directory: false }, place);
     }
 }

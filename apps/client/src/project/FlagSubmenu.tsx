@@ -5,10 +5,13 @@ import { useTranslation } from 'react-i18next';
 import { flagAction } from '@/action-port/person-actions';
 import { accentLabel, NODE_ACCENTS } from '@/canvas-model/accents';
 import { useDocument } from '@/state/document';
+import { usePressPlace } from '@/state/places';
 
 function ColorItem({ ids, entry, picked }: { ids: readonly string[]; entry: (typeof NODE_ACCENTS)[number]; picked: boolean }) {
+    const placeOfPress = usePressPlace();
+
     return (
-        <Menu.Item closeOnClick={false} onClick={() => flagAction(ids, entry.id)}>
+        <Menu.Item closeOnClick={false} onClick={() => flagAction(ids, entry.id, placeOfPress())}>
             <Menu.Check kind="radio" checked={picked} />
             <span className="h-3 w-3 shrink-0 rounded-full" style={{ background: entry.color }} aria-hidden />
             <span className="grow">{accentLabel(entry.id)}</span>
@@ -22,6 +25,7 @@ function ColorItem({ ids, entry, picked }: { ids: readonly string[]; entry: (typ
  */
 export function FlagSubmenu({ id }: { id: string }) {
     const { t } = useTranslation('project');
+    const placeOfPress = usePressPlace();
     const flag = useDocument((state) => flagOf(state.flags, id));
     const ids = [id];
     return (
@@ -36,7 +40,7 @@ export function FlagSubmenu({ id }: { id: string }) {
                     ))}
                 </ScrollArea>
                 <Menu.Separator />
-                <Menu.Item closeOnClick={false} disabled={flag === null} onClick={() => flagAction(ids, null)}>
+                <Menu.Item closeOnClick={false} disabled={flag === null} onClick={() => flagAction(ids, null, placeOfPress())}>
                     <Icon icon={FlagOff} size={14} /> {t('flag.remove')}
                 </Menu.Item>
             </Menu.Popup>

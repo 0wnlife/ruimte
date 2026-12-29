@@ -1,7 +1,6 @@
 import { isShownCanvasView, type ProjectView } from '@ruimte/contracts';
 import type { StoreApi } from 'zustand';
 import type { CanvasState } from '@/state/canvas';
-import { placeInFront, placeOfCanvas } from '@/state/places';
 import type { WorkspaceStores } from '@/state/workspace-stores';
 import { nameOf } from '@/views/active-view';
 
@@ -37,8 +36,8 @@ export function moveIdsOf(canvas: Pick<CanvasState, 'selection' | 'nodes' | 'tex
     return canvas.selection.filter(movable);
 }
 
-export function pickOf(store: StoreApi<CanvasState>, clickedId?: string): MovePick {
-    return { store, ids: moveIdsOf(store.getState(), clickedId), place: placeOfCanvas(store) ?? placeInFront() };
+export function pickOf(store: StoreApi<CanvasState>, place: WorkspaceStores, clickedId?: string): MovePick {
+    return { store, ids: moveIdsOf(store.getState(), clickedId), place };
 }
 
 /* The canvases of the project in the sidebar's order, without the one moved from and without hidden ones. */

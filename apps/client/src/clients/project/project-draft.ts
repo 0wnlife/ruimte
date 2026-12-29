@@ -6,13 +6,30 @@ import type { KeyValueStorage } from '@/state/stored-json';
 
 const DraftSchema = z.object({ base: ProjectDocumentSchema, document: ProjectDocumentSchema });
 
-/* Who keeps a draft: the window that has the project, or a guest on the main canvas of a window, which may be another one. */
-export type DraftKeeper = 'window' | 'guest';
+/* The window that has the project, or a guest on the main canvas of any window by its own id, since two may have the same project there. */
+export type DraftKeeper = 'window' | { guest: string };
+
+/* A storage that names what it holds, which is how a draft of a guest that is gone is found. */
+export type DraftStorage = KeyValueStorage & Partial<Pick<Storage, 'key' | 'length'>>;
 
 type Draft = z.infer<typeof DraftSchema>;
 
+const PREFIX = 'ruimte.projectDraft.';
+
+function guestPrefix(endpointId: string, projectId: string): string {
+    return `${PREFIX}guest.${endpointKey(endpointId, projectId)}#`;
+}
+
 function keyOf(keeper: DraftKeeper, endpointId: string, projectId: string): string {
-    return `ruimte.projectDraft.${keeper === 'guest' ? 'guest.' : ''}${endpointKey(endpointId, projectId)}`;
+    return keeper === 'window' ? `${PREFIX}${endpointKey(endpointId, projectId)}` : `${guestPrefix(endpointId, projectId)}${keeper.guest}`;
+}
+
+/* The guests that left a draft of this project, open or not. */
+function guestsWithDraft(storage: DraftStorage | null, endpointId: string, projectId: string): string[] {
+    const prefix = guestPrefix(endpointId, projectId);
+    const names = Array.from({ length: storage?.length ?? 0 }, (_, index) => storage?.key?.(index) ?? '');
+
+    return names.filter((name) => name.startsWith(prefix)).map((name) => name.slice(prefix.length));
 }
 
 export function readProjectDraft(storage: KeyValueStorage | null, keeper: DraftKeeper, endpointId: string, projectId: string): Draft | null {
@@ -21,26 +38,43 @@ export function readProjectDraft(storage: KeyValueStorage | null, keeper: DraftK
 }
 
 /*
- * The draft a project opens with. Without one of its own it takes over the other keeper's, so edits a guest could not save
- * come back when the project opens in a window of its own, and the other way around. That one goes, or it would be put back
- * over what was made since.
+ * The draft a project opens with. Without one of its own it takes over another keeper's, so edits a guest could not save
+ * come back when the project opens again, in a window of its own or on a main canvas, and the other way around. That one
+ * goes, or it would be put back over what was made since. A guest in `openGuests` still works on its own.
  */
-export function takeProjectDraft(storage: KeyValueStorage | null, keeper: DraftKeeper, endpointId: string, projectId: string): Draft | null {
+export function takeProjectDraft(
+    storage: DraftStorage | null,
+    keeper: DraftKeeper,
+    openGuests: readonly string[],
+    endpointId: string,
+    projectId: string
+): Draft | null {
     const own = readProjectDraft(storage, keeper, endpointId, projectId);
 
     if (own !== null) {
         return own;
     }
 
-    const other: DraftKeeper = keeper === 'guest' ? 'window' : 'guest';
-    const left = readProjectDraft(storage, other, endpointId, projectId);
+    const others: DraftKeeper[] = [
+        ...(keeper === 'window' ? [] : (['window'] as const)),
+        ...guestsWithDraft(storage, endpointId, projectId)
+            .filter((guest) => !openGuests.includes(guest))
+            .map((guest) => ({ guest }))
+    ];
 
-    if (left !== null) {
-        writeProjectDraft(storage, keeper, endpointId, projectId, left.base, left.document);
-        dropProjectDraft(storage, other, endpointId, projectId);
+    // One at a time: a second one that was left comes back the next time, over what this one saved.
+    for (const other of others) {
+        const left = readProjectDraft(storage, other, endpointId, projectId);
+
+        if (left !== null) {
+            writeProjectDraft(storage, keeper, endpointId, projectId, left.base, left.document);
+            dropProjectDraft(storage, other, endpointId, projectId);
+
+            return left;
+        }
     }
 
-    return left;
+    return null;
 }
 
 export function writeProjectDraft(

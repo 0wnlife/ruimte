@@ -32,9 +32,9 @@ import {
     ViewRow
 } from '@/sidebar/SidebarListRows';
 import { useEndpointId } from '@/state/current-endpoint';
-import { useDocument } from '@/state/document';
 import { isDatabaseTab, isPromotableTab, useFiles } from '@/state/files';
 import { endpointKey } from '@/state/keys';
+import { placeInFront } from '@/state/places';
 import { isScratchProject, useProject } from '@/state/project';
 import { showRoutineRun } from '@/state/routines-stage';
 import { useSettings } from '@/state/settings';
@@ -202,20 +202,23 @@ export function Sidebar() {
     const dropAt = (index: number): void => {
         const id = dragging?.viewId ?? null;
         onDrag(null);
-        const from = id === null ? -1 : useDocument.getState().views.findIndex((view) => view.id === id);
+        const place = placeInFront();
+        const { views } = place.document.getState();
+        const from = id === null ? -1 : views.findIndex((view) => view.id === id);
         if (id === null || from === -1) {
             return;
         }
         const to = index > from ? index - 1 : index;
         if (to !== from) {
-            const others = useDocument.getState().views.filter((view) => view.id !== id);
-            void moveViewAction(id, to === 0 ? null : others[to - 1]!.id);
+            const others = views.filter((view) => view.id !== id);
+            void moveViewAction(id, to === 0 ? null : others[to - 1]!.id, place);
         }
     };
 
     const dropFilesAt = (index: number, transfer: DataTransfer): void => {
         setInsertAt(null);
-        const { views } = useDocument.getState();
+        const place = placeInFront();
+        const { views } = place.document.getState();
         const after = index === 0 ? null : (views[Math.min(index, views.length) - 1]?.id ?? null);
         const artifact = droppedArtifact(transfer);
         if (artifact !== null) {
@@ -234,7 +237,7 @@ export function Sidebar() {
         if (paths.length === 0) {
             return;
         }
-        void newFileViewsAfter(paths, after);
+        void newFileViewsAfter(paths, after, place);
     };
 
     const onProjectDrag = (key: string | null, transfer?: DataTransfer): void => {
@@ -580,7 +583,7 @@ export function Sidebar() {
                                                               const shared = {
                                                                   row,
                                                                   tabbable: row.rowId === roving,
-                                                                  onDelete: () => askDeleteView(row.view.id),
+                                                                  onDelete: () => askDeleteView(row.view.id, placeInFront()),
                                                                   onDrag: (viewId: string | null, transfer?: DataTransfer) =>
                                                                       onDrag(viewId === null ? null : { sectionId: section.id, viewId }, transfer)
                                                               };

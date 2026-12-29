@@ -18,7 +18,6 @@ import { basenameOf } from '@/paths/file-path';
 import { assertImageFits, exportKindRegistry, type KindExportRequest } from '@/registry/export-kinds';
 import { RenderError, renderExport, type SceneBody, type SceneMark, type SceneNodePart } from '@/render-port/render-port';
 import { textRect } from '@/state/edge-lines';
-import { canvasEdges, canvasMarks } from '@/surface/canvas-members';
 import { extensionOf, isHtmlName } from '@/surface/panels/file-kind';
 import { chatRunsElsewhere, readChatDocument } from './chat-document';
 import { omitsMember } from './member-failure';
@@ -297,16 +296,14 @@ export async function exportCanvas(request: KindExportRequest): Promise<Uint8Arr
         throw new RenderError('unavailable', 'A node renders as its own kind, never as a canvas');
     }
 
-    // The nodes the call asked permission for, never read again, so none is drawn that it did not ask for.
-    const { nodes } = subject;
+    // What the call asked permission for, never read again, so none is drawn that it did not ask for.
+    const { nodes, edges, texts, lines } = subject;
 
-    const marks = canvasMarks(subject);
-
-    if (nodes.length === 0 && marks.texts.length === 0 && marks.lines.length === 0) {
+    if (nodes.length === 0 && texts.length === 0 && lines.length === 0) {
         throw new RenderError('failed', 'The canvas is empty');
     }
 
-    const scene = sceneOf(nodes, canvasEdges(subject.view), marks);
+    const scene = sceneOf(nodes, edges, { texts, lines });
 
     if (request.format === 'svg') {
         const problem = renderVectorProblem(nodes.map((node) => node.kind));

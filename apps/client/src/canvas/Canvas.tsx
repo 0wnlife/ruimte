@@ -53,7 +53,7 @@ import { showFileOnCanvas } from '@/project/on-canvas';
 import { cameraLocksOf, isNodeActive, maximizedNodeOf, useCanvas, useCanvasCamera, useCanvasStore, type CanvasState } from '@/state/canvas';
 import { useEndpointId } from '@/state/current-endpoint';
 import { canLink } from '@/state/edge-lines';
-import { cellIdOf, settledPlace } from '@/state/places';
+import { placeInFront, cellIdOf, settledPlace } from '@/state/places';
 import { useProjectStores } from '@/state/workspace';
 import { carriesFilesToShow, dropEffectFor } from '@/surface/canvas/drop';
 import { filesOfDrop, spotsOfFiles } from '@/surface/canvas/finder-drop';
@@ -152,7 +152,7 @@ function otherCanvasUnder(viewId: string | null, clientX: number, clientY: numbe
     return document.elementsFromPoint(clientX, clientY).some((element) => {
         const cell = element.closest<HTMLElement>('[data-split-cell]');
 
-        return cell !== null && viewId !== null && (cell.dataset.cellId ?? cell.dataset.viewId) !== cellIdOf(viewId);
+        return cell !== null && viewId !== null && (cell.dataset.cellId ?? cell.dataset.viewId) !== cellIdOf(viewId, placeInFront());
     });
 }
 
@@ -471,7 +471,9 @@ export function Canvas({ frame }: { frame?: ReactNode }) {
         releaseCapture(captureRef);
         s.setGesturing(false);
         s.takeBackMove();
-        carrySelection(canvasStore, grabbed, { pointerId, clientX: e.clientX, clientY: e.clientY }, (pointer) => resumeMove(grabbed, pointerId, pointer));
+        carrySelection(canvasStore, settledPlace(stores), grabbed, { pointerId, clientX: e.clientX, clientY: e.clientY }, (pointer) =>
+            resumeMove(grabbed, pointerId, pointer)
+        );
     };
 
     /*
@@ -951,7 +953,7 @@ export function Canvas({ frame }: { frame?: ReactNode }) {
         const { camera, viewId: onto } = canvasStore.getState();
         const points = spotsOfFiles(toWorld(camera, screenPoint(e)), paths.length);
         for (const [index, path] of paths.entries()) {
-            void showFileOnCanvas(path, points[index]!, onto ?? undefined, settledPlace(stores));
+            void showFileOnCanvas(path, settledPlace(stores), { at: points[index]!, ...(onto === null ? {} : { onto }) });
         }
     };
 

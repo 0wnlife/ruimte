@@ -24,6 +24,7 @@ import { useSeesFailure } from '@/routines/sees-failure';
 import { dayClockWords, dayWords, runWords, scheduleWords, weekdayClock } from '@/routines/words';
 import { useEndpointLabel } from '@/state/endpoints';
 import { isThisMachine } from '@/state/local-machine';
+import { placeOf } from '@/state/places';
 import { leaveRoutines, showRoutine } from '@/state/routines-stage';
 import { FileToolbarSlotProvider, fixedSlot } from '@/surface/panels/file-toolbar-slot';
 
@@ -255,9 +256,11 @@ function RunPane({ entry, run, timeZone }: { entry: RoutineEntry; run: RoutineRu
     // The version's own controls (versions, compare, info) land in this bar rather than in a second one under it.
     const [slot, setSlot] = useState<HTMLElement | null>(null);
     const open = (): void => {
-        if (version !== null) {
+        const place = placeOf(entry.projectId);
+
+        if (version !== null && place !== null) {
             leaveRoutines();
-            openArtifact(version.artifactId, entry.routine.title, pinned ?? version.versionId);
+            openArtifact(place, version.artifactId, entry.routine.title, pinned ?? version.versionId);
         }
     };
     // A version the run's chat saved opens in this run's Output tab; any other artifact leaves for Output.
@@ -267,8 +270,12 @@ function RunPane({ entry, run, timeZone }: { entry: RoutineEntry; run: RoutineRu
             setShown('output');
             return;
         }
-        leaveRoutines();
-        openArtifact(artifactId, title, versionId);
+        const place = placeOf(entry.projectId);
+
+        if (place !== null) {
+            leaveRoutines();
+            openArtifact(place, artifactId, title, versionId);
+        }
     };
     return (
         <div className="flex min-h-0 grow flex-col">

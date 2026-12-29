@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import { typeInto } from '@adecore/editor/testing';
 import { act } from 'react';
 import { useFiles } from '@/state/files';
+import { defaultWorkspaceStores } from '@/state/workspace';
 import { MOD, mount, pressKey, until, type Mounted } from '../../testing/dom';
 import { FakeMachine } from '../../testing/fake-machine';
 import { openFakeWorkspace, type FakeWorkspace } from '../../testing/fake-workspace';
@@ -53,7 +54,7 @@ describe('the database console', () => {
     test('runs what a change from outside left in its file', async () => {
         await page.renderApp();
         await act(async () => {
-            useFiles.getState().open(CONSOLE, 10);
+            useFiles.getState().open(defaultWorkspaceStores, CONSOLE, 10);
             useFiles.getState().setConsole(CONSOLE, { connectionId: CONNECTION.id });
         });
         const runAll = () => [...page.host.querySelectorAll('button')].find((button) => button.textContent === 'Run all');

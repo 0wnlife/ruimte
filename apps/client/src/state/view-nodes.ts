@@ -69,7 +69,7 @@ export interface ProjectNodeRef extends StatusOf {
 }
 
 /* What a view holds in the words the status needs: a standalone view is one node under its own id. */
-export function nodeRefsOfView(view: ProjectView, nodesOf: NodesOfView<CanvasNode> = nodesOfView): readonly ProjectNodeRef[] {
+export function nodeRefsOfView(view: ProjectView, nodesOf: NodesOfView<CanvasNode>): readonly ProjectNodeRef[] {
     if (isDesignView(view)) {
         return viewChats(view).map((chat) => ({ id: chat.id, kind: 'chat', title: chat.name }));
     }
@@ -112,7 +112,7 @@ export function useProjectNodes(): readonly ProjectNodeRef[] {
     return useViewNodes(projectNodesIn, sameNodeRefs);
 }
 
-function projectNodesIn(views: readonly ProjectView[], nodesOf: NodesOfView<CanvasNode>): ProjectNodeRef[] {
+export function projectNodesIn(views: readonly ProjectView[], nodesOf: NodesOfView<CanvasNode>): ProjectNodeRef[] {
     return views.filter((view) => !isHiddenCanvasView(view)).flatMap((view) => nodeRefsOfView(view, nodesOf));
 }
 
@@ -132,11 +132,8 @@ function sameNodeRefs(before: readonly ProjectNodeRef[], next: readonly ProjectN
     return before.length === next.length && before.every((ref, i) => sameNodeRef(ref, next[i]));
 }
 
-/* The nodes of the project in front, or of the one whose stores are given. */
-export function subscribeViewNodes(
-    listener: () => void,
-    { document, canvases }: Pick<WorkspaceStores, 'document' | 'canvases'> = { document: useDocument, canvases: defaultCanvases }
-): () => void {
+/* The nodes of one project, or with `storesInFront` of whichever is in front. */
+export function subscribeViewNodes(listener: () => void, { document, canvases }: Pick<WorkspaceStores, 'document' | 'canvases'>): () => void {
     const offDocument = document.subscribe((state, previous) => {
         if (state.views !== previous.views) {
             listener();

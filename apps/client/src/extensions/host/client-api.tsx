@@ -46,6 +46,7 @@ import {
 } from '@ruimte/contracts';
 import i18next from 'i18next';
 import { Package, type LucideIcon } from 'lucide-react';
+import type { ReactNode, SyntheticEvent } from 'react';
 import {
     createContext,
     createElement,
@@ -77,7 +78,7 @@ import { DevReport } from '@/extensions/DevReport';
 import { ExtensionGlyph } from '@/extensions/ExtensionTile';
 import { addFileIcons } from '@/extensions/file-icons';
 import { openBusyToast, type OpenBusyToast } from '@/extensions/host/busy-toast';
-import { ExtensionPlaces, placeOfContext, UnclearProject } from '@/extensions/host/extension-places';
+import { ClosedProject, ExtensionPlaces, namedPlace, placeOfContext, UnclearProject } from '@/extensions/host/extension-places';
 import {
     readExtensionStorage,
     removeExtensionStorage,
@@ -108,8 +109,9 @@ import {
     type TakenDocument
 } from '@/render-port/render-port';
 import { canvasOfNode, useCanvas, useCanvasStore, type CanvasState } from '@/state/canvas';
+import { canvasInReach } from '@/state/canvas-target';
 import { currentEndpointId, useEndpointId } from '@/state/current-endpoint';
-import { useDocument } from '@/state/document';
+import { viewOfNode, shownViewIds, useDocument } from '@/state/document';
 import { onDrawnChatShow } from '@/state/drawn-chat-shows';
 import {
     contribute,
@@ -125,7 +127,7 @@ import {
 import { ProjectStoresContext } from '@/state/front';
 import { endpointKey } from '@/state/keys';
 import { useNodeInViewport } from '@/state/node-in-view';
-import { placeInFront, placeOf, settledPlace, stillHolds, useCellPlace } from '@/state/places';
+import { usePressPlace, placeInFront, settledPlace, stillHolds, useCellPlace } from '@/state/places';
 import { useProject } from '@/state/project';
 import { nodeStatus, nodeWaitAsk, useSessions } from '@/state/sessions';
 import { isUnsavedDraft, useTextDrafts } from '@/state/text-drafts';
@@ -136,7 +138,7 @@ import { nodesOfViewIn } from '@/state/view-nodes';
 import { defaultWorkspaceStores, useProjectStores } from '@/state/workspace';
 import { CellViewContext, focusedEditor, type WorkspaceStores } from '@/state/workspace-stores';
 import { IS_STATION } from '@/station';
-import { canvasMembers } from '@/surface/canvas-members';
+import { canvasParts, selectedParts } from '@/surface/canvas-members';
 import { openFileLink } from '@/surface/panels/file-links';
 import { machineTransport, TransportError, type Transport } from '@/transport';
 import { FileBytesError, readFileWithin } from '@/transport-api/file-bytes';
@@ -283,6 +285,59 @@ function DrawnIn({ extension }: { extension: LoadedExtension }): null {
     return null;
 }
 
+// What a person does on a surface that its own handlers may answer with a call.
+const PRESSES = [
+    'onClickCapture',
+    'onAuxClickCapture',
+    'onDoubleClickCapture',
+    'onContextMenuCapture',
+    'onPointerDownCapture',
+    'onPointerMoveCapture',
+    'onPointerUpCapture',
+    'onPointerOverCapture',
+    'onPointerOutCapture',
+    'onMouseDownCapture',
+    'onMouseMoveCapture',
+    'onMouseUpCapture',
+    'onMouseOverCapture',
+    'onMouseOutCapture',
+    'onTouchStartCapture',
+    'onTouchEndCapture',
+    'onWheelCapture',
+    'onKeyDownCapture',
+    'onKeyUpCapture',
+    'onBeforeInputCapture',
+    'onInputCapture',
+    'onChangeCapture',
+    'onSubmitCapture',
+    'onFocusCapture',
+    'onBlurCapture',
+    'onCopyCapture',
+    'onCutCapture',
+    'onPasteCapture',
+    'onDragStartCapture',
+    'onDragOverCapture',
+    'onDragEndCapture',
+    'onDropCapture'
+] as const;
+
+/*
+ * Says which project a press on the surface is of before the extension's own handlers hear it, so an extension that names
+ * none keeps working. React brings the presses inside a menu or dialog of the surface past here as well, wherever that
+ * is drawn. The wrapper has no box, so the surface lies where it did without one.
+ */
+// oxlint-disable-next-line react/only-export-components -- Part of every surface of an extension, and never hot-reloaded.
+function PressedIn({ extension, children }: { extension: LoadedExtension; children: ReactNode }): ReactNode {
+    const placeOfPress = usePressPlace();
+    const note = (event: SyntheticEvent): void => placesOf(extension).pressedIn(placeOfPress(), event.nativeEvent);
+
+    return (
+        <span className="contents" {...Object.fromEntries(PRESSES.map((press) => [press, note]))}>
+            {children}
+        </span>
+    );
+}
+
 /* What every surface of an extension sits in: its own name for the hooks, and a boundary of its own so a failure stays in its rectangle. */
 function surfaceOf<Props extends object>(extension: LoadedExtension, surface: Surface<Props>): ComponentType<Props & ExtensionSurfaceProps> {
     const Body =
@@ -300,7 +355,9 @@ function surfaceOf<Props extends object>(extension: LoadedExtension, surface: Su
                     <DrawnIn extension={extension} />
                     <ErrorBoundary label={t('extensions.surfaceFailed', { name: extension.manifest.name })} resetKeys={[extension.base]} compact>
                         <DevReport id={extension.manifest.id} dev={extension.dev === true}>
-                            <Suspense fallback={null}>{createElement(Body as ComponentType<object>, props)}</Suspense>
+                            <PressedIn extension={extension}>
+                                <Suspense fallback={null}>{createElement(Body as ComponentType<object>, props)}</Suspense>
+                            </PressedIn>
                         </DevReport>
                     </ErrorBoundary>
                 </NodeContext>
@@ -559,7 +616,7 @@ function renderedSelection(place: WorkspaceStores, ids: readonly string[]): Expo
         const nodes = nodesOfView(view).filter((node) => wanted.has(node.id));
 
         if (nodes.length === wanted.size) {
-            return { from: 'nodes', view, nodes };
+            return { from: 'nodes', view, ...selectedParts(view, nodes, place) };
         }
     }
 
@@ -601,7 +658,7 @@ function renderedSubject(place: WorkspaceStores, target: NamedRenderTarget): Exp
             throw new Refused('not-found', `There is no view ${target.view.id} in this project`);
         }
 
-        return { from: 'view', view, nodes: canvasMembers(view) };
+        return { from: 'view', view, ...canvasParts(view, place) };
     }
 
     // A canvas on screen holds its nodes as they are now; one off screen as the document has them.
@@ -834,26 +891,81 @@ async function readWholeFile(link: Transport, read: { path: string; within: stri
     }
 }
 
-/* The canvas a new node goes on. A view that is no canvas reads a blank store without a view, which saves nothing. */
-function canvasInUse(place: WorkspaceStores): CanvasState {
-    const canvas = focusedEditor(place.canvases).getState();
+/*
+ * The canvas a call works on that names no node: the one in use, or else the one of this project used last among those in
+ * sight, since a person may be on a canvas of another project beside it. Null where the project shows none.
+ */
+function canvasInSight(place: WorkspaceStores): CanvasState | null {
+    const inUse = focusedEditor(place.canvases).getState();
 
-    if (canvas.viewId === null) {
+    if (inUse.viewId !== null) {
+        return inUse;
+    }
+
+    const state = place.document.getState();
+    const view = canvasInReach(state);
+
+    return view !== null && shownViewIds(state).includes(view.id) ? (place.canvases.peek(view.id)?.getState() ?? null) : null;
+}
+
+function canvasInUse(place: WorkspaceStores): CanvasState {
+    const canvas = canvasInSight(place);
+
+    if (canvas === null) {
         throw new Refused('no-canvas', 'This needs a canvas in front');
     }
 
     return canvas;
 }
 
+/* The canvas on screen that holds these nodes: the one in use when it has any of them, else that of the first one found. */
+function canvasHolding(place: WorkspaceStores, nodes: readonly { id: string }[]): CanvasState | null {
+    const inUse = focusedEditor(place.canvases).getState();
+
+    if (nodes.some((node) => inUse.nodes[node.id] !== undefined)) {
+        return inUse;
+    }
+
+    return (
+        nodes
+            .map((node) => canvasOfNode(node.id, place))
+            .find((canvas) => canvas !== null)
+            ?.getState() ?? null
+    );
+}
+
+function canvasOfNamed(place: WorkspaceStores, nodes: readonly { id: string }[]): CanvasState {
+    const canvas = canvasHolding(place, nodes);
+
+    if (canvas === null) {
+        throw new Refused('not-found', 'None of these nodes is on the canvas in front');
+    }
+
+    return canvas;
+}
+
+/* Where a chat of an extension goes: beside the node it names, on the canvas in use, or on that of the project on the main canvas. */
+function canvasForAgent(place: WorkspaceStores, near: readonly { id: string }[]): string | null {
+    const { views, activeViewId, plane } = place.document.getState();
+    const [beside] = near;
+    const holder = beside === undefined ? null : viewOfNode(views, nodesOfViewIn(place), beside.id);
+    const viewId = holder?.id ?? activeViewId;
+
+    if (views.find((view) => view.id === viewId)?.kind === 'canvas') {
+        return viewId;
+    }
+
+    return plane === null ? null : (canvasInSight(place)?.viewId ?? null);
+}
+
 /* The project a call works in, from the nodes and views it names. Throws where that could be the wrong one. */
 type CallIn = (ids?: readonly string[]) => WorkspaceStores;
 
-/* The canvas a new node goes on and where: the one in use, or in a project nobody works in that of the node it goes beside. */
+/* The canvas a new node goes on and where: that of the node it goes beside, or the one in use. */
 function spotFor(callIn: CallIn, near: readonly { id: string }[] | undefined): { canvas: CanvasState; at: { x: number; y: number } } {
     const beside = near?.[0]?.id;
     const place = callIn(beside === undefined ? [] : [beside]);
-    const anchored = beside === undefined || place.canvases.focused() !== null ? null : canvasOfNode(beside, place);
-    const canvas = anchored?.getState() ?? canvasInUse(place);
+    const canvas = canvasHolding(place, near ?? []) ?? canvasInUse(place);
 
     return { canvas, at: besideNode(canvas, beside) };
 }
@@ -1121,7 +1233,7 @@ export function clientApiFor(extension: LoadedExtension, live: () => boolean = (
         }
 
         const error =
-            e instanceof UnclearProject
+            e instanceof UnclearProject || e instanceof ClosedProject
                 ? { code: 'unavailable' as const, message: e.message }
                 : e instanceof Refused
                   ? { code: e.code, message: e.message }
@@ -1508,7 +1620,9 @@ export function clientApiFor(extension: LoadedExtension, live: () => boolean = (
         defineView<Params>(view: { id: string; title: string; icon?: string } & Surface<{ params: Params }>) {
             assertLazy(view, `defineView ${view.id}`);
 
-            const open = quietly(`${view.id}.open`, (params?: Params) => addView(places.current(), view, params));
+            const open = quietly(`${view.id}.open`, (params?: Params, options: { project?: { id: string } } = {}) => {
+                addView(namedPlace(options) ?? places.current(), view, params);
+            });
             const openInFront = whileLive(() => addView(placeInFront(), view, undefined));
 
             add('extensionViews', {
@@ -1834,11 +1948,11 @@ export function clientApiFor(extension: LoadedExtension, live: () => boolean = (
                         return Promise.resolve();
                     }
 
-                    // From code, so its project is that of what it is about, as for any other call.
-                    const about = attempt(entry.id, () => baseContext(places.holding(nodeIdsOf(context ?? {}))));
+                    // From code, so its project is the one it names, else that of what it is about, as for any other call.
+                    const about = attempt(entry.id, () => baseContext(namedPlace(context ?? {}) ?? places.holding(nodeIdsOf(context ?? {}))));
 
                     return about.ok
-                        ? runAction(entry, { ...about.value, ...context }, 'code')
+                        ? runAction(entry, { ...about.value, ...context, project: about.value.project }, 'code')
                         : runAction({ ...entry, run: () => Promise.reject(new Error(about.error.message)) }, context ?? {}, 'code');
                 },
                 useRunning: () => useActionRuns((state) => state.runs.some((run) => run.actionId === entry.id))
@@ -2365,7 +2479,7 @@ export function clientApiFor(extension: LoadedExtension, live: () => boolean = (
             open: quietly('files.open', (path: string) => {
                 const { place, folder, endpointId } = callScope(callIn());
 
-                void openFileLink(folder, { path, directory: false }, endpointId, place);
+                void openFileLink(folder, { path, directory: false }, place, endpointId);
             })
         },
         git: {
@@ -2636,7 +2750,7 @@ export function clientApiFor(extension: LoadedExtension, live: () => boolean = (
                     }
                 }
             },
-            // A chat a person can see, follow and stop: on the canvas in front, or a view of its own with none there.
+            // A chat a person can see, follow and stop: on a canvas of the project, or a view of its own with none in front.
             start: (options: {
                 prompt?: string;
                 provider?: string;
@@ -2647,17 +2761,16 @@ export function clientApiFor(extension: LoadedExtension, live: () => boolean = (
                 hidden?: boolean;
             }) =>
                 settle('agents.start', async () => {
-                    const scope = callScope(callIn((options.near ?? []).map((node) => node.id)));
-                    const { views, activeViewId } = scope.place.document.getState();
+                    const near = options.near ?? [];
+                    const scope = callScope(callIn(near.map((node) => node.id)));
                     // A chat in another project's folder is a view of that project, and one the extension draws stands on no canvas.
-                    const onCanvas =
-                        options.folder === undefined && options.hidden !== true && views.find((view) => view.id === activeViewId)?.kind === 'canvas';
-                    const beside = options.near?.[0]?.id;
+                    const viewId = options.folder === undefined && options.hidden !== true ? canvasForAgent(scope.place, near) : null;
+                    const beside = near[0]?.id;
                     const { nodeId } = await extensionRequest(scope.link, 'extension.agentStart', {
                         id,
                         projectId: openProjectId(scope),
-                        ...(onCanvas && activeViewId !== null ? { viewId: activeViewId } : {}),
-                        ...(onCanvas && beside !== undefined ? { beside } : {}),
+                        ...(viewId === null ? {} : { viewId }),
+                        ...(viewId !== null && beside !== undefined ? { beside } : {}),
                         ...(options.provider === undefined ? {} : { provider: options.provider }),
                         ...(options.title === undefined ? {} : { title: options.title }),
                         ...(options.prompt === undefined ? {} : { prompt: options.prompt }),
@@ -2749,17 +2862,13 @@ export function clientApiFor(extension: LoadedExtension, live: () => boolean = (
                 }),
             arrange: (nodes: { id: string }[], layout: 'row' | 'column' | 'grid') =>
                 attempt('canvas.arrange', () => {
-                    const store = canvasInUse(callIn(nodes.map((node) => node.id)));
+                    const store = canvasOfNamed(callIn(nodes.map((node) => node.id)), nodes);
                     const placed = nodes.flatMap((node) => {
                         const current = store.nodes[node.id];
 
                         return current === undefined ? [] : [current];
                     });
-                    const first = placed[0];
-
-                    if (first === undefined) {
-                        throw new Refused('not-found', 'None of these nodes is on the canvas in front');
-                    }
+                    const first = placed[0]!;
 
                     const columns = layout === 'row' ? placed.length : layout === 'column' ? 1 : Math.ceil(Math.sqrt(placed.length));
                     const width = Math.max(...placed.map((node) => node.w));
@@ -2778,12 +2887,8 @@ export function clientApiFor(extension: LoadedExtension, live: () => boolean = (
             remove: (nodes: { id: string }[]) =>
                 settle('canvas.remove', async () => {
                     const place = callIn(nodes.map((node) => node.id));
-                    const store = canvasInUse(place);
+                    const store = canvasOfNamed(place, nodes);
                     const ids = nodes.map((node) => node.id).filter((nodeId) => store.nodes[nodeId] !== undefined);
-
-                    if (ids.length === 0) {
-                        throw new Refused('not-found', 'None of these nodes is on the canvas in front');
-                    }
 
                     const words = { count: ids.length, extension: extension.manifest.name };
                     const asked = await askHost({
@@ -2811,9 +2916,8 @@ export function clientApiFor(extension: LoadedExtension, live: () => boolean = (
                 }),
             group: (nodes: { id: string }[]) =>
                 attempt('canvas.group', () => {
-                    const store = canvasInUse(callIn(nodes.map((node) => node.id)));
-
-                    const groupId = store.groupSelection(nodes.map((node) => node.id));
+                    const canvas = canvasHolding(callIn(nodes.map((node) => node.id)), nodes);
+                    const groupId = canvas?.groupSelection(nodes.map((node) => node.id)) ?? null;
 
                     if (groupId === null) {
                         throw new Refused('refused', 'These nodes make no group on the canvas in front');
@@ -2846,7 +2950,9 @@ export function clientApiFor(extension: LoadedExtension, live: () => boolean = (
             select: quietly('canvas.select', (nodes: { id: string }[]) => {
                 const ids = nodes.map((node) => node.id);
 
-                focusedEditor(callIn(ids).canvases).getState().select(ids);
+                const place = callIn(ids);
+
+                (ids.length === 0 ? canvasInUse(place) : canvasOfNamed(place, nodes)).select(ids);
             }),
             reveal: quietly('canvas.reveal', (target: { id: string }) => {
                 revealNode(target.id, callIn([target.id]));
@@ -2859,10 +2965,10 @@ export function clientApiFor(extension: LoadedExtension, live: () => boolean = (
         ...projectApi((ids = []) => places.holding(ids)),
         forProject(project: { id: string }): PublicClient.ProjectApi {
             const callIn: CallIn = () => {
-                const place = placeOf(project.id);
+                const place = namedPlace({ project });
 
                 if (place === null) {
-                    throw new Refused('unavailable', 'That project is not open in this window');
+                    throw new ClosedProject('This names no project');
                 }
 
                 return place;

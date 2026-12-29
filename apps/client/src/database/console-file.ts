@@ -155,7 +155,7 @@ function rememberedConsoleSchema(path: string): string | undefined {
  */
 export function openConsoleFile(path: string, connectionId: string, preview: boolean): void {
     const files = useFiles.getState();
-    files.open(path, useSettings.getState().filesTabLimit, undefined, undefined, {
+    files.open(placeInFront(), path, useSettings.getState().filesTabLimit, undefined, undefined, {
         focus: false,
         opened: () => {
             if (fileTabOf(useFiles.getState(), path)?.console === undefined) {
@@ -198,8 +198,8 @@ export async function switchConsoleConnection(path: string, connectionId: string
 }
 
 /* A console is a `.sql` file that opens in a tab of its own, bound to its connection, with the caret in it. */
-async function openConsole({ project }: WorkspaceStores, connection: DatabaseConnection, binding: ConsoleBinding, sql = ''): Promise<void> {
-    const folder = project.getState().current?.folder ?? null;
+async function openConsole(place: WorkspaceStores, connection: DatabaseConnection, binding: ConsoleBinding, sql = ''): Promise<void> {
+    const folder = place.project.getState().current?.folder ?? null;
     const transport = windowWorkspace()?.connection.transport ?? null;
     if (folder === null || transport === null) {
         return;
@@ -207,7 +207,7 @@ async function openConsole({ project }: WorkspaceStores, connection: DatabaseCon
     try {
         const path = await createConsoleFile(transport, folder, connection.id, consoleBaseName(connection.name), sql);
         const files = useFiles.getState();
-        files.open(path, useSettings.getState().filesTabLimit, undefined, undefined, {
+        files.open(place, path, useSettings.getState().filesTabLimit, undefined, undefined, {
             opened: () => {
                 files.setConsole(path, binding);
                 rememberConsoleSchema(path, binding.schema);

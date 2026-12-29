@@ -5,6 +5,7 @@ import { createNodeAction } from '@/action-port/person-actions';
 import type { Point } from '@/canvas-model/math';
 import { openRoutineForm } from '@/routines/form-state';
 import { useRoutineList } from '@/routines/routine-list';
+import { usePressPlace } from '@/state/places';
 import { useProject } from '@/state/project';
 import { useMachineAnswers } from '@/transport/features';
 
@@ -25,6 +26,7 @@ export function RoutineAddItems({ at }: { at?: () => Point }) {
 function RoutineItems({ endpointId, projectId, at }: { endpointId: string; projectId: string; at: (() => Point) | undefined }) {
     const { t } = useTranslation('canvas');
     const list = useRoutineList(endpointId);
+    const placeOfPress = usePressPlace();
     const entries = list?.status === 'ready' ? list.result.routines.filter((entry) => entry.projectId === projectId) : [];
     if (entries.length === 0) {
         return (
@@ -43,11 +45,15 @@ function RoutineItems({ endpointId, projectId, at }: { endpointId: string; proje
                     <Menu.Item
                         key={entry.routine.id}
                         onClick={() =>
-                            void createNodeAction('routine', {
-                                routine: entry.routine.id,
-                                title: entry.routine.title,
-                                ...(at === undefined ? {} : { at: at() })
-                            })
+                            void createNodeAction(
+                                'routine',
+                                {
+                                    routine: entry.routine.id,
+                                    title: entry.routine.title,
+                                    ...(at === undefined ? {} : { at: at() })
+                                },
+                                placeOfPress()
+                            )
                         }
                     >
                         <span className="truncate">{entry.routine.title}</span>

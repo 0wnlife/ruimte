@@ -5,6 +5,7 @@ import { useTranslation } from 'react-i18next';
 import { offerSelection } from '@/chat-offer/selection-to-chat';
 import { pinArtifact, useCanRemove, useCopyToThisMachine, usePinCanvases } from '@/output/artifact-actions';
 import { addArtifactToSidebar } from '@/output/artifact-drag';
+import { usePressPlace } from '@/state/places';
 import { useProject } from '@/state/project';
 import { useServers } from '@/state/server';
 
@@ -115,6 +116,7 @@ function AddToChatItem({ endpointId, artifact, version }: { endpointId: string; 
     const { t } = useTranslation('chat');
     const project = useProject((state) => state.current);
     const answers = useServers((state) => state.byEndpoint[endpointId]?.outputReferences === true);
+    const placeOfPress = usePressPlace();
 
     if (!answers || project?.projectId !== artifact.projectId) {
         return null;
@@ -132,7 +134,8 @@ function AddToChatItem({ endpointId, artifact, version }: { endpointId: string; 
                         source: { folder: project.folder },
                         reference: { id: artifactReferenceId(artifact.artifactId, version.versionId), name: artifact.title }
                     },
-                    { x: left, y: top }
+                    { x: left, y: top },
+                    placeOfPress()
                 );
             }}
         >

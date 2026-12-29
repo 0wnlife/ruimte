@@ -3,6 +3,7 @@ import type { Worktree, WorktreeMergeStrategy } from '@ruimte/contracts';
 import clsx from 'clsx';
 import { useTranslation } from 'react-i18next';
 import { focusChat } from '@/plan/plan-actions';
+import { usePressPlace } from '@/state/places';
 import { useSettings } from '@/state/settings';
 import { LineCounts, WorktreeTestsLine } from '@/surface/WorktreeTests';
 import { nodeNames, sizeSentence } from '@/worktree-rules/worktree-rows';
@@ -81,6 +82,7 @@ export function MergeConfirm({ worktrees, stops, disabled, onClick }: { worktree
 /* Who worked in what is merged and what the merge does to it, with a way to that chat, which a hidden agent has nowhere else. */
 export function WorkedByLine({ stops, chat, onOpen }: { stops: string | null; chat: { id: string; title: string } | null; onOpen(): void }) {
     const { t } = useTranslation(['shell', 'panels']);
+    const placeOfPress = usePressPlace();
 
     if (stops === null && chat === null) {
         return null;
@@ -95,7 +97,7 @@ export function WorkedByLine({ stops, chat, onOpen }: { stops: string | null; ch
                     className="shrink-0"
                     onClick={() => {
                         onOpen();
-                        focusChat(chat.id);
+                        focusChat(chat.id, placeOfPress());
                     }}
                 >
                     {t('panels:file.agent.openChat')}

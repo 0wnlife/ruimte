@@ -227,7 +227,7 @@ export async function combineCanvases(on: CanvasRef, canvas: CanvasRef, drop: Ca
         return;
     }
 
-    const camera = drop === null ? null : cameraAfter(on.viewId, drop);
+    const camera = drop === null ? null : cameraAfter(on, drop);
     const held = holdProjects(at, [on, canvas]);
     const letGo = held === null ? null : await held;
     const target = joiningOf(on);

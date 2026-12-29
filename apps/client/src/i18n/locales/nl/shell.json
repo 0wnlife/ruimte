@@ -214,6 +214,7 @@
     "projectBanner": {
         "inProject": "{{project}}: {{message}}",
         "goThere": "Ga erheen",
+        "show": "Tonen",
         "back": "Terug",
         "takeTheirs": "Het bestand nemen",
         "keepMine": "Die van mij houden",

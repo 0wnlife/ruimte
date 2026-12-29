@@ -4,6 +4,7 @@ import { defaultDocumentStore } from '@/state/document';
 import { placeTab, useFiles, type Tab } from '@/state/files';
 import { defaultProjectStore } from '@/state/project';
 import { useSettings } from '@/state/settings';
+import { defaultWorkspaceStores } from '@/state/workspace';
 import type { WindowItem, WindowPlace } from './messages';
 
 export interface TakenItems {
@@ -101,7 +102,7 @@ function placeLoose(tab: Tab, place: WindowPlace | null): boolean {
     const next = files.tabs.some((entry) => entry.key === tab.key) ? { tabs: files.tabs, active: tab.key } : placeTab(files, tab);
 
     if (place === null || defaultDocumentStore.getState().layout === null || !files.dropTab(next, limit, place.at, place.zone, place.index)) {
-        useFiles.getState().show(next, limit);
+        useFiles.getState().show(defaultWorkspaceStores, next, limit);
     }
 
     return stands(tab.key);

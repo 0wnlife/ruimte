@@ -9,7 +9,7 @@ import { canvasSettled } from '@/state/canvas';
 import { useEndpointId } from '@/state/current-endpoint';
 import { useDocument } from '@/state/document';
 import { useEndpoints } from '@/state/endpoints';
-import { placeInFront } from '@/state/places';
+import { usePressPlace, placeInFront } from '@/state/places';
 import { useProject } from '@/state/project';
 import { useToasts } from '@/state/toasts';
 import { machineTransport } from '@/transport';
@@ -61,6 +61,7 @@ interface MachineCopy {
  */
 export function useCopyToThisMachine(machineId: string, artifact: Artifact): MachineCopy | null {
     const { t } = useTranslation('output');
+    const placeOfPress = usePressPlace();
     const endpointId = useEndpointId();
     const answers = useMachineAnswers(endpointId, 'artifact.importFrom');
     const project = useProject((s) => s.current);
@@ -73,12 +74,13 @@ export function useCopyToThisMachine(machineId: string, artifact: Artifact): Mac
     }
 
     const copy = (version: ArtifactVersion): void => {
+        const place = placeOfPress();
         setCopying(true);
         machineTransport(endpointId)
             .request('artifact.importFrom', { machineId, artifactId: artifact.artifactId, versionId: version.versionId, projectId: project.projectId })
             .then(({ artifactId }) => {
                 useToasts.getState().show({ kind: 'success', title: t('copyHere.copied'), description: t('copyHere.copiedDetail', { project: project.name }) });
-                openArtifact(artifactId, artifact.title);
+                openArtifact(place, artifactId, artifact.title);
             })
             .catch((failure: unknown) => {
                 const code = failure instanceof TransportError ? failure.code : '';

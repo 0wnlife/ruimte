@@ -5,14 +5,13 @@ import type { LucideIcon } from 'lucide-react';
 import { useSyncExternalStore } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import { agentInfoOf, sourcesOf, type AgentInfo, type AgentParts, type AgentSources } from '@/extensions/agent-info';
-import { canvasOfNode, focusedCanvas, useCanvas, type CanvasNode, type CanvasState } from '@/state/canvas';
+import { focusedCanvas, canvasOfNode, useCanvas, type CanvasNode, type CanvasState } from '@/state/canvas';
 import { membersOf } from '@/state/canvas-model';
 import { currentEndpointId, useEndpointId } from '@/state/current-endpoint';
 import { useDocument } from '@/state/document';
 import { useContributions, type SlotEntry, type SlotName } from '@/state/extension-registry';
 import { memoByIdentity } from '@/state/identity-memo';
 import { endpointKey, endpointOfNode } from '@/state/keys';
-import { placeInFront } from '@/state/places';
 import { useProject } from '@/state/project';
 import { useSessions } from '@/state/sessions';
 import { useSnoozes } from '@/state/snooze';
@@ -192,11 +191,16 @@ export function nodeInfoIn(sources: NodeSources, id: string): NodeInfo {
 
 /* The same, read from the stores as they are now, for code outside a render. */
 export function nodeInfoOf(id: string): NodeInfo {
-    const canvas = (canvasOfNode(id) ?? focusedCanvas()).getState();
+    const inUse = focusedCanvas();
+    const canvas = inUse.getState().nodes[id] === undefined ? canvasOfNode(id) : inUse;
+
+    if (canvas === null) {
+        return unknownInfo(id, '');
+    }
 
     return nodeInfoIn(
         {
-            canvas,
+            canvas: canvas.getState(),
             sessions: useSessions.getState().byKey,
             chats: useChats.getState().statusByKey,
             snoozes: useSnoozes.getState().byKey,
@@ -262,7 +266,7 @@ function followPageTheme(listener: () => void): () => void {
 }
 
 /* For code outside a render, such as a shortcut or a command. */
-export function baseContext(place: WorkspaceStores = placeInFront()): BaseContext {
+export function baseContext(place: WorkspaceStores): BaseContext {
     const { views, activeViewId } = place.document.getState();
 
     return contextOf(place.project.getState().current, views, activeViewId, currentEndpointId(), pageTheme());

@@ -104,7 +104,7 @@ if (sources.ok) {
 
 The agent runs in the project folder, on the person's own CLI and plan.
 
-`agents.start` starts a chat a person sees and can stop. It lands beside `near` on the canvas in front, or as a view of its own when no canvas is open, and answers the chat's node. It needs `agents.start`.
+`agents.start` starts a chat a person sees and can stop. It lands beside `near` on the canvas that has it, or on the canvas in use without one, and as a view of its own when no canvas is open, and answers the chat's node. It needs `agents.start`.
 
 The chat starts in the mode the person picked for new chats. Give it a `mode` to start it in another one, such as `auto` for a chat that edits files on its own. The person can change the mode in the chat afterward, and the chat keeps it.
 

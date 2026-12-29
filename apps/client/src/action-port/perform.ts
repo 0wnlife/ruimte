@@ -36,7 +36,7 @@ export async function perform<Name extends ActionName>(name: Name, input: Action
 }
 
 /* The registry builds out of every feature, so it loads with the workspace, or with the first action before that, and not with the start screen. */
-export async function clientRegistry(place: WorkspaceStores = placeInFront()): Promise<ActionRegistry<void>> {
+export async function clientRegistry(place: WorkspaceStores): Promise<ActionRegistry<void>> {
     return (loadedClientActionRegistry() ?? (await loadClientActionRegistry()))(settledPlace(place));
 }
 

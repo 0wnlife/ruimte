@@ -7,7 +7,7 @@ import { chatOfWorktree } from '@/chat-offer/chat-chooser';
 import { useProjectNodes, worktreeLists } from '@/controllers/worktrees';
 import { nodeWorking } from '@/state/agent-work';
 import { useEndpointId } from '@/state/current-endpoint';
-import { placeInFront } from '@/state/places';
+import { ProjectStoresContext } from '@/state/front';
 import { useSessions } from '@/state/sessions';
 import { useSettings } from '@/state/settings';
 import { useToasts } from '@/state/toasts';
@@ -77,6 +77,16 @@ function useSetReading(request: WorktreeSetRequest | null, attempt = 0): Reading
  * repository out with its box; the merge stops at the first conflict or refusal and names the rest.
  */
 export function MergeWorktreeSetDialog() {
+    const request = worktreeSetMergeDialog.useRequest();
+
+    return (
+        <ProjectStoresContext value={request?.place ?? null}>
+            <SetMergeQuestion />
+        </ProjectStoresContext>
+    );
+}
+
+function SetMergeQuestion() {
     const { t } = useTranslation(['shell', 'common']);
     const request = worktreeSetMergeDialog.useRequest();
     const endpointId = useEndpointId();
@@ -148,7 +158,7 @@ export function MergeWorktreeSetDialog() {
         });
 
         close();
-        void mergeWithToasts(placeInFront(), transport, request.folder, runs, () => worktreeLists.reload(endpointId, request.folder));
+        void mergeWithToasts(request.place, transport, request.folder, runs, () => worktreeLists.reload(endpointId, request.folder));
     };
 
     return (
@@ -198,6 +208,16 @@ export function MergeWorktreeSetDialog() {
  * as a new question.
  */
 export function RemoveWorktreeSetDialog() {
+    const request = worktreeSetRemovalDialog.useRequest();
+
+    return (
+        <ProjectStoresContext value={request?.place ?? null}>
+            <SetRemovalQuestion />
+        </ProjectStoresContext>
+    );
+}
+
+function SetRemovalQuestion() {
     const { t } = useTranslation(['shell', 'common']);
     const request = worktreeSetRemovalDialog.useRequest();
     const endpointId = useEndpointId();

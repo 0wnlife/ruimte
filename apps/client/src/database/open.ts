@@ -6,6 +6,7 @@ import { showView } from '@/project/views';
 import { applyDatabaseAction, databaseViewFor, type DatabaseTabAction } from '@/state/database-tabs';
 import { useDocument } from '@/state/document';
 import { useFiles } from '@/state/files';
+import { placeInFront } from '@/state/places';
 import { useSettings } from '@/state/settings';
 
 interface ActOptions {
@@ -20,14 +21,15 @@ interface ActOptions {
  * the project already keeps as a view of its own is shown instead, so it is never in the grid twice.
  */
 function openDatabaseTab(action: DatabaseTabAction, options: ActOptions = {}): void {
-    const kept = databaseViewFor(useDocument.getState().views, action);
+    const place = placeInFront();
+    const kept = databaseViewFor(place.document.getState().views, action);
     if (kept !== undefined) {
-        showView(kept.id);
+        showView(kept.id, {}, place);
         return;
     }
     const files = useFiles.getState();
     const next = applyDatabaseAction(files, action, () => crypto.randomUUID(), options.source ?? null);
-    files.show(next, useSettings.getState().filesTabLimit, { focus: options.focus !== false });
+    files.show(place, next, useSettings.getState().filesTabLimit, { focus: options.focus !== false });
 }
 
 export function dropDatabaseTab(action: DatabaseTabAction, at: CellAt, zone: SplitZone, index: number | null = null): boolean {

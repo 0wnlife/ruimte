@@ -14,6 +14,7 @@ import { useEndpointId } from '@/state/current-endpoint';
 import { compareTabOf, useFiles, type CompareTab } from '@/state/files';
 import { useGit } from '@/state/git';
 import { useSettings } from '@/state/settings';
+import { defaultWorkspaceStores } from '@/state/workspace';
 import { FILE_TOOLBAR } from '@/surface/panels/classes';
 import { fireAndForget } from '@/transport-api/transport';
 import { refLabel } from '@/worktree-rules/ref-label';
@@ -253,7 +254,7 @@ function OpenMenuItems({ result, cwd, file }: { result: GitCompareResult; cwd: s
     return (
         <>
             {sidesOf(result, t('git.compare.ancestorName')).map((side) => (
-                <Menu.Item key={side.commit} onClick={() => openSnapshot(cwd, side.commit, side.name, file.path)}>
+                <Menu.Item key={side.commit} onClick={() => openSnapshot(defaultWorkspaceStores, cwd, side.commit, side.name, file.path)}>
                     {t('git.compare.openOn', { branch: side.name })}
                 </Menu.Item>
             ))}
@@ -305,7 +306,7 @@ function ComparedFile({ result, cwd, file }: { result: GitCompareResult; cwd: st
             <div className="flex shrink-0 flex-wrap items-center gap-1 border-b border-border px-2 py-1">
                 <span className="min-w-0 grow truncate font-mono text-xs text-text-muted">{file.path}</span>
                 {sidesOf(result, t('git.compare.ancestorName')).map((side) => (
-                    <Button key={side.commit} size="xs" onClick={() => openSnapshot(cwd, side.commit, side.name, file.path)}>
+                    <Button key={side.commit} size="xs" onClick={() => openSnapshot(defaultWorkspaceStores, cwd, side.commit, side.name, file.path)}>
                         {t('git.compare.openOn', { branch: side.name })}
                     </Button>
                 ))}

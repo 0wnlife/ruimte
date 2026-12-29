@@ -5,6 +5,7 @@ import { useDocument } from '@/state/document';
 import { useFiles } from '@/state/files';
 import { useProject } from '@/state/project';
 import { useToasts } from '@/state/toasts';
+import { defaultWorkspaceStores } from '@/state/workspace';
 import { normalizedPath, openFileLink, parseFileRef, resolveFileRef, useFileChoice } from '@/surface/panels/file-links';
 import { machineTransport } from '@/transport/index';
 
@@ -232,32 +233,32 @@ describe('openFileLink', () => {
     });
 
     test('a file opens as a tab, and a host takes a cell of the grid', async () => {
-        await openFileLink('/repo', { path: 'src/main.ts', directory: false });
+        await openFileLink('/repo', { path: 'src/main.ts', directory: false }, defaultWorkspaceStores);
         expect(useFiles.getState().tabs.map((tab) => tab.key)).toEqual(['/repo/src/main.ts']);
         expect(useDocument.getState().activeViewId).toBe('/repo/src/main.ts');
     });
 
     test('the line or range a reference names travels to the viewer, once per ask', async () => {
-        await openFileLink('/repo', { path: 'src/main.ts', line: 42, directory: false });
+        await openFileLink('/repo', { path: 'src/main.ts', line: 42, directory: false }, defaultWorkspaceStores);
         expect(useFiles.getState().revealLine).toEqual({ key: '/repo/src/main.ts', line: 42, nonce: 1 });
-        await openFileLink('/repo', { path: 'src/main.ts', line: 12, column: 4, endLine: 16, directory: false });
+        await openFileLink('/repo', { path: 'src/main.ts', line: 12, column: 4, endLine: 16, directory: false }, defaultWorkspaceStores);
         expect(useFiles.getState().revealLine).toEqual({ key: '/repo/src/main.ts', line: 12, column: 4, endLine: 16, nonce: 2 });
     });
 
     test('a file without a line leaves the jump that was asked for before it alone', async () => {
-        await openFileLink('/repo', { path: 'src/main.ts', line: 42, directory: false });
-        await openFileLink('/repo', { path: 'src/other.ts', directory: false });
+        await openFileLink('/repo', { path: 'src/main.ts', line: 42, directory: false }, defaultWorkspaceStores);
+        await openFileLink('/repo', { path: 'src/other.ts', directory: false }, defaultWorkspaceStores);
         expect(useFiles.getState().revealLine?.line).toBe(42);
     });
 
     test('a folder is brought into view in the files panel instead of opened as a tab', async () => {
-        await openFileLink('/repo', { path: 'src/usage/', directory: true });
+        await openFileLink('/repo', { path: 'src/usage/', directory: true }, defaultWorkspaceStores);
         expect(useFiles.getState().tabs).toEqual([]);
         expect(useFiles.getState().reveal?.path).toBe('/repo/src/usage');
     });
 
     test('a relative reference with no folder to count from opens nothing', async () => {
-        await openFileLink(null, { path: 'src/main.ts', directory: false });
+        await openFileLink(null, { path: 'src/main.ts', directory: false }, defaultWorkspaceStores);
         expect(useFiles.getState().tabs).toEqual([]);
         expect(useDocument.getState().layout).toBeNull();
     });
@@ -298,7 +299,7 @@ describe('openFileLink on a machine that locates files', () => {
 
     test("asks with the agent's folder and the project's, and opens the one place the machine names", async () => {
         matches = ['/repo/lib/src/a.ts'];
-        await openFileLink('/worktree', { path: 'src/a.ts', line: 3, directory: false });
+        await openFileLink('/worktree', { path: 'src/a.ts', line: 3, directory: false }, defaultWorkspaceStores);
         expect(asked).toEqual([{ path: 'src/a.ts', cwd: '/worktree', folder: '/repo' }]);
         expect(useFiles.getState().tabs.map((tab) => tab.key)).toEqual(['/repo/lib/src/a.ts']);
         expect(useFiles.getState().revealLine?.line).toBe(3);
@@ -306,14 +307,14 @@ describe('openFileLink on a machine that locates files', () => {
 
     test('a path that is nowhere opens nothing and says so', async () => {
         matches = [];
-        await openFileLink('/repo', { path: 'src/gone.ts', directory: false });
+        await openFileLink('/repo', { path: 'src/gone.ts', directory: false }, defaultWorkspaceStores);
         expect(useFiles.getState().tabs).toEqual([]);
         expect(useToasts.getState().toasts.map((toast) => toast.title)).toEqual(['src/gone.ts is not on this machine']);
     });
 
     test('more than one place asks the person which one', async () => {
         matches = ['/repo/lib/src/a.ts', '/repo/other/src/a.ts'];
-        await openFileLink('/repo', { path: 'src/a.ts', directory: false });
+        await openFileLink('/repo', { path: 'src/a.ts', directory: false }, defaultWorkspaceStores);
         expect(useFiles.getState().tabs).toEqual([]);
         expect(useFileChoice.getState().choice?.matches).toEqual(matches);
     });

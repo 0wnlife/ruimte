@@ -14,6 +14,7 @@ import { ABOVE_DOCK_CLASS } from '@/canvas/overlay-attributes';
 import { STROKE_STYLES, STROKE_WIDTHS } from '@/drawing/style-choices';
 import { useCanvas, useCanvasCamera, useCanvasStore } from '@/state/canvas';
 import { DEFAULT_LINE_STYLE } from '@/state/canvas-lines-slice';
+import { usePressPlace } from '@/state/places';
 import { selectedIds } from '@/state/selection';
 import { WORKSPACE_SHORTCUTS } from '@/surface/canvas/shortcuts';
 import { isSpaceDown } from '@/surface/canvas/space-pan';
@@ -156,6 +157,7 @@ function LineStyleItems({ line, onChange }: { line: ProjectCanvasLine; onChange(
 const CanvasLine = memo(function CanvasLine({ id }: { id: string }) {
     const { t } = useTranslation(['drawing', 'common', 'canvas']);
     const store = useCanvasStore();
+    const placeOfPress = usePressPlace();
     const line = useCanvas((s) => s.lines[id]);
     const selected = useCanvas((s) => selectedIds(s.selection).has(id));
     const locks = useCanvas((s) => s.locks);
@@ -225,7 +227,7 @@ const CanvasLine = memo(function CanvasLine({ id }: { id: string }) {
         }
 
         store.getState().takeBackMove();
-        carrySelection(store, held.at, { pointerId, clientX: event.clientX, clientY: event.clientY }, (pointer) => {
+        carrySelection(store, placeOfPress(), held.at, { pointerId, clientX: event.clientX, clientY: event.clientY }, (pointer) => {
             const surface = element.closest('[data-canvas-surface]');
 
             if (surface === null || drag.current !== null) {

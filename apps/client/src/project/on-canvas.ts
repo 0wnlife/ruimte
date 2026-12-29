@@ -12,7 +12,7 @@ import { spotsOfFiles } from '@/surface/canvas/finder-drop';
  * `at` is the node's middle in world units; without it the node lands near the middle of the view and
  * the camera travels to it. `onto` is the canvas it goes on, else the one in reach.
  */
-export async function showFileOnCanvas(path: string, at?: Point, onto?: string, place: WorkspaceStores = placeInFront()): Promise<string | null> {
+export async function showFileOnCanvas(path: string, place: WorkspaceStores, { at, onto }: { at?: Point; onto?: string } = {}): Promise<string | null> {
     const canvasViewId = onto ?? canvasInReach(place.document.getState())?.id;
     if (canvasViewId === undefined) {
         return null;
@@ -33,7 +33,7 @@ export async function showFilesOnGround(paths: readonly string[], at: Point | nu
     }
     const spots = at === null ? [] : spotsOfFiles(at, paths.length);
     for (const [index, path] of paths.entries()) {
-        await showFileOnCanvas(path, spots[index], ground.viewId, ground.stores);
+        await showFileOnCanvas(path, ground.stores, { at: spots[index], onto: ground.viewId });
     }
 }
 

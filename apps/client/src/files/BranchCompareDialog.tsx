@@ -4,7 +4,7 @@ import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { perform } from '@/action-port/perform';
 import { useProjectRepos } from '@/controllers/git-repos';
-import { closeBranchCompare, fullRefName, openComparison, useBranchCompare, type BranchCompareSeed } from '@/files/branch-compare';
+import { closeBranchCompare, fullRefName, openComparison, useBranchCompare, type BranchCompareRequest } from '@/files/branch-compare';
 import { basenameOf } from '@/paths/file-path';
 import { useEndpointId } from '@/state/current-endpoint';
 import { shownFolderOf, useProject } from '@/state/project';
@@ -48,7 +48,7 @@ function useRefs(cwd: string): { refs: readonly GitRef[] | null; error: string |
     return { refs: current?.refs ?? null, error: current?.error ?? null, retry: () => setRetries((count) => count + 1) };
 }
 
-function Picker({ seed }: { seed: BranchCompareSeed }) {
+function Picker({ seed }: { seed: BranchCompareRequest }) {
     const { t } = useTranslation('panels');
     const folder = useProject((state) => shownFolderOf(state.current));
     const { repos } = useProjectRepos(folder);
@@ -152,7 +152,7 @@ function Picker({ seed }: { seed: BranchCompareSeed }) {
                     variant="primary"
                     disabled={!ready}
                     onClick={() => {
-                        openComparison(cwd, left, right, mode);
+                        openComparison(seed.place, cwd, left, right, mode);
                         closeBranchCompare();
                     }}
                 >

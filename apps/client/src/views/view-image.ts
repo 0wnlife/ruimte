@@ -3,7 +3,7 @@ import { sameViewImage, viewIconOf, viewImageOf, type ProjectIconChoice, type Pr
 import i18next from 'i18next';
 import { ignoreRefusal, perform } from '@/action-port/perform';
 import { replacedBy } from '@/clients/project/view-image-change';
-import { placeInFront, projectIdIn, stillHolds } from '@/state/places';
+import { projectIdIn, stillHolds } from '@/state/places';
 import { useToasts } from '@/state/toasts';
 import type { WorkspaceStores } from '@/state/workspace-stores';
 import { clientsOf } from '@/workspace/connections';
@@ -58,11 +58,7 @@ function offerImageUndo(place: WorkspaceStores, viewId: string, title: string, b
  * Gives a view the image a person picked, or with null takes it away so the symbol it kept shows again. The request
  * goes to the machine straight, since its answer says what it replaced, which the undo puts back.
  */
-export async function setViewImageAction(
-    viewId: string,
-    image: { mime: string; base64: string } | null,
-    place: WorkspaceStores = placeInFront()
-): Promise<void> {
+export async function setViewImageAction(viewId: string, image: { mime: string; base64: string } | null, place: WorkspaceStores): Promise<void> {
     const view = viewOf(place, viewId);
     if (view === null) {
         return;
@@ -80,7 +76,7 @@ export async function setViewImageAction(
  * A symbol picked or cleared is the last thing a person did, so it takes an image away as well. The dialog shows that
  * at once, and the toast it leaves puts the image back together with the symbol that was under it.
  */
-export async function pickViewSymbol(viewId: string, icon: ProjectIconChoice | null, place: WorkspaceStores = placeInFront()): Promise<void> {
+export async function pickViewSymbol(viewId: string, icon: ProjectIconChoice | null, place: WorkspaceStores): Promise<void> {
     const view = viewOf(place, viewId);
     const before = view === null ? null : { image: viewImageOf(view), icon: viewIconOf(view) };
     const marked = await perform('view.setIcon', { viewId, icon: icon?.value ?? null }, { place }).catch(ignoreRefusal);

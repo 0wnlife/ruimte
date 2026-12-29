@@ -13,7 +13,6 @@ import { canvasInReach } from '@/state/canvas-target';
 import { noteDraftChange } from '@/state/draft-sync';
 import { chatWrittenTo, hiddenAgents } from '@/state/hidden-agents';
 import { defaultNodeSize } from '@/state/node-size';
-import { placeInFront, placeOfNode } from '@/state/places';
 import { useToasts } from '@/state/toasts';
 import type { WorkspaceStores } from '@/state/workspace-stores';
 
@@ -69,7 +68,7 @@ function addressed(chatId: string, text: string, place: WorkspaceStores): { targ
 }
 
 /* Puts text in the draft of a chat and answers the chat that got it. */
-export function offerToChat(chatId: string, text: string, place: WorkspaceStores = placeInFront()): string {
+export function offerToChat(chatId: string, text: string, place: WorkspaceStores): string {
     const { target, text: words } = addressed(chatId, text, place);
 
     offerDraft(target, words);
@@ -81,35 +80,34 @@ export function offerToChat(chatId: string, text: string, place: WorkspaceStores
  * Puts a block in a chat's prompt, below what was typed, and brings that chat into view. It is never
  * sent: the person reads it and presses Enter. The blank line after the block is where they type.
  */
-export function sendToChat(chatId: string, block: string, place: WorkspaceStores = placeInFront()): void {
+export function sendToChat(chatId: string, block: string, place: WorkspaceStores): void {
     focusChat(offerToChat(chatId, `${block}\n\n`, place), place);
 }
 
 /* `offerDraft` takes text alone, so a block with a `#` in it goes in with the whole draft, below what was typed. */
-function sendReference(chatId: string, block: string, { id, name }: NonNullable<SelectionOffer['reference']>): void {
-    const { target, text } = addressed(chatId, `${block} `, placeInFront());
+function sendReference(chatId: string, block: string, { id, name }: NonNullable<SelectionOffer['reference']>, place: WorkspaceStores): void {
+    const { target, text } = addressed(chatId, `${block} `, place);
 
     setDraft(target, joinDrafts(readDraft(target), { ...EMPTY_DRAFT, text, references: [id], referenceNames: { [id]: name } }).draft);
     noteDraftChange(target);
-    focusChat(target);
+    focusChat(target, place);
 }
 
-export function sendOffer(chatId: string, offer: SelectionOffer): void {
+export function sendOffer(chatId: string, offer: SelectionOffer, place: WorkspaceStores): void {
     if (offer.reference === undefined) {
-        sendToChat(chatId, offer.block);
+        sendToChat(chatId, offer.block, place);
     } else {
-        sendReference(chatId, offer.block, offer.reference);
+        sendReference(chatId, offer.block, offer.reference, place);
     }
     offer.onSent?.();
 }
 
-export function linkedChatsOfNode(nodeId: string): string[] {
-    const canvas = canvasOfNode(nodeId)?.getState();
+export function linkedChatsOfNode(nodeId: string, place: WorkspaceStores): string[] {
+    const canvas = canvasOfNode(nodeId, place)?.getState();
     return canvas === undefined ? [] : chatsLinkedTo(canvas.nodes, canvas.texts, canvas.edges, nodeId);
 }
 
-async function startChatIn(folder: string, offer: SelectionOffer, provider: AgentKind | null): Promise<string | null> {
-    const place = placeInFront();
+async function startChatIn(folder: string, offer: SelectionOffer, provider: AgentKind | null, place: WorkspaceStores): Promise<string | null> {
     const viewId = canvasInReach(place.document.getState())?.id;
 
     if (viewId === undefined) {
@@ -129,7 +127,7 @@ async function startChatIn(folder: string, offer: SelectionOffer, provider: Agen
     );
 
     if (chatId !== null) {
-        sendOffer(chatId, offer);
+        sendOffer(chatId, offer, place);
     }
 
     return chatId;
@@ -139,13 +137,12 @@ async function startChatIn(folder: string, offer: SelectionOffer, provider: Agen
  * A new chat beside the node, with a line from it, and the block in its prompt. A file that is only a
  * tab becomes a node first, since a line needs something to start from. Null when no canvas could take it.
  */
-export async function startLinkedChat(offer: SelectionOffer, provider: AgentKind | null): Promise<string | null> {
+export async function startLinkedChat(offer: SelectionOffer, provider: AgentKind | null, place: WorkspaceStores): Promise<string | null> {
     if ('folder' in offer.source) {
-        return startChatIn(offer.source.folder, offer, provider);
+        return startChatIn(offer.source.folder, offer, provider, place);
     }
 
-    const place = 'nodeId' in offer.source ? placeOfNode(offer.source.nodeId) : placeInFront();
-    const nodeId = 'nodeId' in offer.source ? offer.source.nodeId : await showFileOnCanvas(offer.source.path, undefined, undefined, place);
+    const nodeId = 'nodeId' in offer.source ? offer.source.nodeId : await showFileOnCanvas(offer.source.path, place);
     const canvas = nodeId === null ? undefined : canvasOfNode(nodeId, place)?.getState();
     const box = nodeId === null ? undefined : canvas?.nodes[nodeId];
     if (nodeId === null || canvas === undefined || canvas.viewId === null || box === undefined) {
@@ -157,26 +154,26 @@ export async function startLinkedChat(offer: SelectionOffer, provider: AgentKind
         return null;
     }
     await linkNodesAction(canvas.viewId, nodeId, chatId, place);
-    sendOffer(chatId, offer);
+    sendOffer(chatId, offer, place);
     return chatId;
 }
 
 /* `startLinkedChat` with the failure said out loud, for the menus that have no place of their own to say it. */
-export async function startLinkedChatOrTell(offer: SelectionOffer, provider: AgentKind | null): Promise<void> {
-    if ((await startLinkedChat(offer, provider)) === null) {
+export async function startLinkedChatOrTell(offer: SelectionOffer, provider: AgentKind | null, place: WorkspaceStores): Promise<void> {
+    if ((await startLinkedChat(offer, provider, place)) === null) {
         useToasts.getState().show({ kind: 'error', title: i18next.t('chat:selection.noChat') });
     }
 }
 
 /*
  * What a command to add text to a chat does. One chat linked to the source is where it goes, with no
- * question asked; any other count opens the chooser at the point the caller names.
+ * question asked; any other count opens the chooser at the point the caller names. `place` is the project the text is of.
  */
-export function offerSelection(offer: SelectionOffer, at: { x: number; y: number }): void {
-    const linked = 'nodeId' in offer.source ? linkedChatsOfNode(offer.source.nodeId) : [];
+export function offerSelection(offer: SelectionOffer, at: { x: number; y: number }, place: WorkspaceStores): void {
+    const linked = 'nodeId' in offer.source ? linkedChatsOfNode(offer.source.nodeId, place) : [];
     if (linked.length === 1) {
-        sendOffer(linked[0]!, offer);
+        sendOffer(linked[0]!, offer, place);
         return;
     }
-    useChatChooser.getState().open(offer, at);
+    useChatChooser.getState().open(offer, at, place);
 }

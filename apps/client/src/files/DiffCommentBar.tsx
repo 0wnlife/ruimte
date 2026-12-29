@@ -8,6 +8,7 @@ import { useWorktreeOf, useWorktreeSets } from '@/controllers/worktrees';
 import { commentsMessage, NO_COMMENTS, sendable, useDiffReviews, type DiffComment } from '@/files/diff-comments';
 import { useProjectSource } from '@/project/project-source';
 import { useEndpointId } from '@/state/current-endpoint';
+import { usePressPlace } from '@/state/places';
 import { useProject } from '@/state/project';
 import { useToasts } from '@/state/toasts';
 import { useOptionalConnection } from '@/workspace/context';
@@ -67,6 +68,7 @@ function useNewChatFolder(cwd: string, folder: string | null): string {
 function WaitingComments({ review, cwd, commit, comments }: DiffCommentBarProps & { comments: readonly DiffComment[] }) {
     const { t } = useTranslation('panels');
     const folder = useProject((state) => state.current?.folder ?? null);
+    const placeOfPress = usePressPlace();
     const chat = useWorktreeChat(cwd);
     const opener = chat !== null && 'goesTo' in chat && chat.goesTo !== null && chat.goesTo.id !== chat.id ? chat.goesTo : null;
     const newChatFolder = useNewChatFolder(cwd, folder);
@@ -85,7 +87,7 @@ function WaitingComments({ review, cwd, commit, comments }: DiffCommentBarProps 
 
     const choose = (button: HTMLElement): void => {
         const { left, bottom } = button.getBoundingClientRect();
-        offerSelection(offer, { x: left, y: bottom });
+        offerSelection(offer, { x: left, y: bottom }, placeOfPress());
     };
 
     return (
@@ -111,7 +113,7 @@ function WaitingComments({ review, cwd, commit, comments }: DiffCommentBarProps 
                 {chat !== null ? t('diff.comment.otherChat') : t('diff.comment.chooseChat')}
             </Button>
             {chat !== null && (
-                <Button size="xs" variant="primary" onClick={() => sendOffer(chat.id, offer)}>
+                <Button size="xs" variant="primary" onClick={() => sendOffer(chat.id, offer, placeOfPress())}>
                     {t('file.review.addToDraft')}
                 </Button>
             )}

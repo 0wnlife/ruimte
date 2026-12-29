@@ -7,6 +7,8 @@ import { provideHeldInCell } from '@/state/document-model';
 import { textDrafts } from '@/state/text-drafts';
 import { useUi } from '@/state/ui';
 import { closeAfterSaving } from '@/state/unsaved-close';
+import { defaultWorkspaceStores } from '@/state/workspace';
+import type { WorkspaceStores } from '@/state/workspace-stores';
 import { currentEndpointId } from './current-endpoint';
 
 export type FileTabView = ProjectFileTabView;
@@ -362,10 +364,13 @@ interface FilesStore extends TabPool {
     createRequest: CreateRequest | null;
     /* The pool of a project that opens; a tab the layout does not stand anywhere has no view to be and is left out. */
     load(state: { tabs: Tab[]; expandedDirs: string[] }): void;
-    /* A tab in the host the last focused one leads to, brought to the front with the keyboard in it. The limit is that host's. */
-    open(path: string, limit: number, view?: FileTabView, line?: number | Omit<FileLocation, 'path'>, options?: OpenOptions): void;
+    /*
+     * A tab in the host the last focused one leads to, brought to the front with the keyboard in it. The limit is that host's.
+     * `place` is the project it is opened in: the grid is the window's own, so for any other the window goes there first.
+     */
+    open(place: WorkspaceStores, path: string, limit: number, view?: FileTabView, line?: number | Omit<FileLocation, 'path'>, options?: OpenOptions): void;
     /* Tabs a caller worked out itself, such as for a database view (`database/open.ts`), put on screen the way an open file is. */
-    show(next: TabState, limit: number, options?: OpenOptions): void;
+    show(place: WorkspaceStores, next: TabState, limit: number, options?: OpenOptions): void;
     /* The center joins the cell's tabs; an edge splits it. */
     dropTab(next: TabState, limit: number, at: CellAt, zone: SplitZone, index?: number | null): boolean;
     /* A file dragged to a cell's edge becomes a tab there, in a cell of its own. The key, or null when the grid has no room. */
@@ -504,8 +509,8 @@ export const useFiles = create<FilesStore>((set, get) => {
         },
         /* An open shows the file where the person works, like any view: a tab of a focused host, else in the
            place of the cell's view. Tabs beside it come from a drag. */
-        open(path, limit, view, line, options) {
-            if (openElsewhere(() => get().open(path, limit, view, line, options))) {
+        open(place, path, limit, view, line, options) {
+            if (openElsewhere(place, () => get().open(defaultWorkspaceStores, path, limit, view, line, options))) {
                 return;
             }
             const opened = openTab(get(), path, view);
@@ -515,13 +520,15 @@ export const useFiles = create<FilesStore>((set, get) => {
             makeRoom(key, limit);
             options?.opened?.(key);
         },
-        show(next, limit, options) {
+        show(place, next, limit, options) {
             const key = next.active;
             const tab = next.tabs.find((entry) => entry.key === key);
             // The tab goes along and not the pool it was added to, which stays that of the project the window leaves.
             if (
                 tab !== undefined &&
-                openElsewhere(() => get().show({ tabs: [...get().tabs.filter((entry) => entry.key !== tab.key), tab], active: tab.key }, limit, options))
+                openElsewhere(place, () =>
+                    get().show(defaultWorkspaceStores, { tabs: [...get().tabs.filter((entry) => entry.key !== tab.key), tab], active: tab.key }, limit, options)
+                )
             ) {
                 return;
             }
@@ -587,6 +594,7 @@ export const useFiles = create<FilesStore>((set, get) => {
                 return;
             }
             closeAfterSaving(
+                defaultWorkspaceStores,
                 currentEndpointId(),
                 tab.view !== undefined ? [] : [tab.path],
                 () => closeNow(key),
@@ -688,10 +696,11 @@ export const useFiles = create<FilesStore>((set, get) => {
 });
 
 /*
- * Runs `open` once the window is on the project a person opens a file in, and answers whether it does. The grid and its
- * files are of the window's own project, so a file opened from a canvas of another one waits for the window to go there.
+ * Runs `open` once the window is on the project of `place`, and answers whether it does. The grid and its files are of the
+ * window's own project, so a file of another one on the main canvas waits for the window to go there. False for the
+ * window's own, also while another project is in front.
  */
-export type OpenElsewhere = (open: () => void) => boolean;
+export type OpenElsewhere = (place: WorkspaceStores, open: () => void) => boolean;
 
 let openElsewhere: OpenElsewhere = () => false;
 

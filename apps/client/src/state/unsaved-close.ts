@@ -1,7 +1,10 @@
 import { create } from 'zustand';
 import { textDrafts } from '@/state/text-drafts';
+import type { WorkspaceStores } from '@/state/workspace-stores';
 
 export interface PendingClose {
+    /* The project the files were open in, which is where a person keeps editing them. */
+    place: WorkspaceStores;
     endpointId: string;
     /* The files that did not save, absolute on the daemon's machine. */
     paths: readonly string[];
@@ -16,7 +19,7 @@ export const useUnsavedClose = create<{ pending: PendingClose | null }>(() => ({
  * Closes a tab, a view or a node once what it shows is on disk. A file with unsaved changes is saved
  * first, and only one that will not save (it moved on disk, or the machine said no) is a question.
  */
-export function closeAfterSaving(endpointId: string, paths: readonly string[], run: () => void, dismissed?: () => void): void {
+export function closeAfterSaving(place: WorkspaceStores, endpointId: string, paths: readonly string[], run: () => void, dismissed?: () => void): void {
     const unsaved = [...new Set(paths)].filter((path) => textDrafts.isUnsaved(endpointId, path));
     if (unsaved.length === 0) {
         run();
@@ -30,7 +33,7 @@ export function closeAfterSaving(endpointId: string, paths: readonly string[], r
         }
         // A question that is still up is taken over by this one, which settles it as dismissed.
         useUnsavedClose.getState().pending?.dismissed?.();
-        useUnsavedClose.setState({ pending: { endpointId, paths: failed, run, dismissed } });
+        useUnsavedClose.setState({ pending: { place, endpointId, paths: failed, run, dismissed } });
     });
 }
 

@@ -1,5 +1,6 @@
 import type { UncopiedFile, Worktree } from '@ruimte/contracts';
 import { perform } from '@/action-port/perform';
+import type { WorkspaceStores } from '@/state/workspace-stores';
 import type { Transport } from '@/transport-api/transport';
 import { setAsWorktree } from '@/worktree-rules/worktree-sets';
 
@@ -11,6 +12,8 @@ export interface WorktreePlace {
     transport: Transport;
     folder: string;
     projectId: string;
+    /* The stores of that project. */
+    place: WorkspaceStores;
 }
 
 export interface MadeWorktree {
@@ -22,10 +25,10 @@ export interface MadeWorktree {
 }
 
 /* Makes what a person asked for, a set as one worktree, or answers the one the branch already has. */
-export async function makeWorktree(want: WorktreeWant, { transport, folder, projectId }: WorktreePlace): Promise<MadeWorktree> {
+export async function makeWorktree(want: WorktreeWant, { transport, folder, projectId, place }: WorktreePlace): Promise<MadeWorktree> {
     if (want.scope === 'repository') {
         const { scope: _scope, ...asked } = want;
-        const { worktree, uncopied = [] } = await perform('worktree.create', asked);
+        const { worktree, uncopied = [] } = await perform('worktree.create', asked, { place });
 
         return { worktree, uncopied, skipped: [] };
     }

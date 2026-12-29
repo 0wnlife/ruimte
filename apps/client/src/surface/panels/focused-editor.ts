@@ -1,7 +1,7 @@
 import type { Editor } from '@adecore/editor';
 import { cellElement } from '@/layout/cell-rects';
 import { useDocument } from '@/state/document';
-import { cellIdOf } from '@/state/places';
+import { placeInFront, cellIdOf } from '@/state/places';
 import { createFocusRegistry } from './focus-registry';
 
 const editors = createFocusRegistry<Editor>((editor) => editor.focus());
@@ -16,7 +16,7 @@ export const editorForCommand = editors.forCommand;
 /* The active view's last focused editor, when `surface` belongs to that view. */
 export function activeViewEditorFor(surface: Element): Editor | null {
     const state = useDocument.getState();
-    const cell = state.activeViewId === null ? null : cellElement(cellIdOf(state.activeViewId));
+    const cell = state.activeViewId === null ? null : cellElement(cellIdOf(state.activeViewId, placeInFront()));
 
     return cell !== null && cell.contains(surface) ? editors.recentIn(cell) : null;
 }

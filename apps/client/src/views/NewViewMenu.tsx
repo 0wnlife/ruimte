@@ -13,6 +13,7 @@ import { newSubheaderView } from '@/project/views';
 import type { AgentTarget } from '@/state/agent-availability';
 import { useEndpointId } from '@/state/current-endpoint';
 import { useContributions } from '@/state/extension-registry';
+import { placeInFront } from '@/state/places';
 import { shownFolderOf, useProject } from '@/state/project';
 import { useUi } from '@/state/ui';
 import { useKeyOf } from '@/surface/shortcut-overrides';
@@ -56,16 +57,16 @@ export function NewViewTiles({ size = 'sm' }: { size?: 'sm' | 'md' }) {
     const { t } = useTranslation('shell');
     const hasFolder = useProject((s) => shownFolderOf(s.current) !== null);
     const tools = [
-        { kind: 'terminal', icon: Terminal, run: () => void createViewAction('terminal') },
-        { kind: 'browser', icon: Globe, run: () => viewDialog.set({ kind: 'new-browser' }) },
+        { kind: 'terminal', icon: Terminal, run: () => void createViewAction('terminal', {}, placeInFront()) },
+        { kind: 'browser', icon: Globe, run: () => viewDialog.set({ kind: 'new-browser', place: placeInFront() }) },
         ...(hasFolder ? [{ kind: 'file', icon: FileText, run: () => useUi.getState().openFilePicker({ kind: 'view' }) }] : []),
-        { kind: 'canvas', icon: Frame, run: () => void createViewAction('canvas') },
-        { kind: 'diagram', icon: Workflow, run: () => void createViewAction('diagram') },
-        { kind: 'drawing', icon: PenTool, run: () => void createViewAction('drawing') }
+        { kind: 'canvas', icon: Frame, run: () => void createViewAction('canvas', {}, placeInFront()) },
+        { kind: 'diagram', icon: Workflow, run: () => void createViewAction('diagram', {}, placeInFront()) },
+        { kind: 'drawing', icon: PenTool, run: () => void createViewAction('drawing', {}, placeInFront()) }
     ];
     return (
         <div className="flex flex-col gap-6">
-            <ProviderRows onPick={(provider) => void createViewAction('chat', { provider: provider.kind })} />
+            <ProviderRows onPick={(provider) => void createViewAction('chat', { provider: provider.kind }, placeInFront())} />
             <section className="flex flex-col gap-2">
                 <SectionLabel render={<h2 />} className="px-1">
                     {t('projectStart.open')}
@@ -101,14 +102,14 @@ export function NewViewItems() {
     const extensionViews = useContributions((state) => state.extensionViews);
     const newViewKey = useKeyOf('view-new');
     const pickAgent = (target: AgentTarget, provider: ProviderInfo, account?: string): void =>
-        void createViewAction(target, { provider: provider.kind, account });
+        void createViewAction(target, { provider: provider.kind, account }, placeInFront());
     return (
         <>
             {inOrder([
-                itemEntry('canvas', Frame, t('viewKinds.canvas'), () => void createViewAction('canvas'), newViewKey),
-                itemEntry('drawing', PenTool, t('viewKinds.drawing'), () => void createViewAction('drawing')),
-                itemEntry('diagram', Workflow, t('viewKinds.diagram'), () => void createViewAction('diagram')),
-                itemEntry('terminal', Terminal, t('viewKinds.terminal'), () => void createViewAction('terminal')),
+                itemEntry('canvas', Frame, t('viewKinds.canvas'), () => void createViewAction('canvas', {}, placeInFront()), newViewKey),
+                itemEntry('drawing', PenTool, t('viewKinds.drawing'), () => void createViewAction('drawing', {}, placeInFront())),
+                itemEntry('diagram', Workflow, t('viewKinds.diagram'), () => void createViewAction('diagram', {}, placeInFront())),
+                itemEntry('terminal', Terminal, t('viewKinds.terminal'), () => void createViewAction('terminal', {}, placeInFront())),
                 { id: 'agent-chat', label: agentTargetLabel('chat'), node: <AgentSubmenu target="chat" onPick={pickAgent} /> },
                 { id: 'agent-terminal', label: agentTargetLabel('terminal'), node: <AgentSubmenu target="terminal" onPick={pickAgent} /> },
                 hasFolder &&
@@ -120,18 +121,18 @@ export function NewViewItems() {
                                 target="chat"
                                 label={t('viewKinds.design')}
                                 icon={SwatchBook}
-                                onPick={(_target, provider, account) => void createViewAction('design', { provider: provider.kind, account })}
+                                onPick={(_target, provider, account) => void createViewAction('design', { provider: provider.kind, account }, placeInFront())}
                             />
                         )
                     },
-                itemEntry('browser', Globe, t('viewKinds.browser'), () => viewDialog.set({ kind: 'new-browser' })),
+                itemEntry('browser', Globe, t('viewKinds.browser'), () => viewDialog.set({ kind: 'new-browser', place: placeInFront() })),
                 hasFolder && itemEntry('file', FileText, t('viewMenu.filePick'), () => useUi.getState().openFilePicker({ kind: 'view' })),
                 ...extensionViews.map((view) => itemEntry(`extension:${view.id}`, view.icon ?? Blocks, view.title, view.open))
             ])}
             <Menu.Separator />
             {inOrder([
-                itemEntry('separator', Minus, t('viewKinds.separator'), () => void createViewAction('separator')),
-                itemEntry('subheader', Heading, t('viewKinds.subheader'), () => void newSubheaderView())
+                itemEntry('separator', Minus, t('viewKinds.separator'), () => void createViewAction('separator', {}, placeInFront())),
+                itemEntry('subheader', Heading, t('viewKinds.subheader'), () => void newSubheaderView(placeInFront()))
             ])}
         </>
     );

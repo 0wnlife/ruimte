@@ -17,6 +17,7 @@ import { askViewSettings } from '@/project/views';
 import { useDocument } from '@/state/document';
 import { useSettings } from '@/state/settings';
 import { useToasts } from '@/state/toasts';
+import { defaultWorkspaceStores } from '@/state/workspace';
 import { TransportError } from '@/transport-api/transport';
 import { clickOn, mount, until, type Mounted } from '../../testing/dom';
 import { dialog } from '../../testing/dom-helpers';
@@ -97,7 +98,7 @@ function button(label: string, within: ParentNode = document): HTMLButtonElement
 }
 
 async function openSettings(viewId: string): Promise<void> {
-    await act(async () => askViewSettings(viewId));
+    await act(async () => askViewSettings(viewId, defaultWorkspaceStores));
     await until(() => dialog() !== null);
 }
 

@@ -5,6 +5,7 @@ import { useDocument } from '@/state/document';
 import { useFiles } from '@/state/files';
 import { useSnoozes } from '@/state/snooze';
 import { useViewPins } from '@/state/view-pins';
+import { defaultWorkspaceStores } from '@/state/workspace';
 import { openContextMenu } from '../../testing/canvas-page';
 import { chatInfoOf } from '../../testing/chat-info';
 import { clickOn, mount, until, type Mounted } from '../../testing/dom';
@@ -78,7 +79,7 @@ beforeEach(async () => {
         useDocument.getState().dropViewAsTab(SHELL.id, { column: 0, cell: 0 }, null);
     });
     await until(() => tab(CHAT.id) !== null && tab(SHELL.id) !== null);
-    await act(async () => useFiles.getState().open(FILE, 10));
+    await act(async () => useFiles.getState().open(defaultWorkspaceStores, FILE, 10));
     await until(() => tab(FILE) !== null);
 });
 

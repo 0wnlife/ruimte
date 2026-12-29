@@ -36,6 +36,7 @@ import { askDeleteView, askViewSettings, openSessionInKind, setViewShared } from
 import { useNodeProposals } from '@/proposals/proposals';
 import { closeCellsRightOfGuarded, closeOtherCellsGuarded } from '@/state/cell-close';
 import { cellViewOf, hasActiveCanvas, useDocument } from '@/state/document';
+import { usePressPlace } from '@/state/places';
 import { isScratchProject, useProject } from '@/state/project';
 import { fileManagerName, useServer } from '@/state/server';
 import { useSessionRow } from '@/state/sessions';
@@ -80,6 +81,7 @@ export function ViewMenuItems({ viewId, kind, onSidebar = false }: ViewMenuItems
     const ownCard = useNodeProposals(endpointId, viewId).length > 0;
     const moves = useMachineAnswers(endpointId, 'chat.move');
     const transport = useTransport();
+    const placeOfPress = usePressPlace();
 
     const { asChat, asTerminal } = sessionHandoffs(kind, view, chat, { agent, account: sessionAccount }, providers);
     const workingFolder = view === undefined ? null : workingFolderOf(view, chat?.cwd, folder, scratch);
@@ -114,11 +116,11 @@ export function ViewMenuItems({ viewId, kind, onSidebar = false }: ViewMenuItems
     }
     return (
         <>
-            <Menu.Item onClick={() => askViewSettings(viewId)}>
+            <Menu.Item onClick={() => askViewSettings(viewId, placeOfPress())}>
                 <Icon icon={Settings2} size={14} /> {t('viewMenu.viewSettings')} {onSidebar && <Kbd shortcut={KEY_SHORTCUTS.rename} />}
             </Menu.Item>
             {drawn && (
-                <Menu.Item onClick={() => duplicateViewAction(viewId)}>
+                <Menu.Item onClick={() => duplicateViewAction(viewId, placeOfPress())}>
                     <Icon icon={Copy} size={14} /> {t('sidebar.duplicate')}
                 </Menu.Item>
             )}
@@ -135,7 +137,7 @@ export function ViewMenuItems({ viewId, kind, onSidebar = false }: ViewMenuItems
                         {offerFork && <ForkMenuItem chatId={viewId} />}
                         <BookmarkSubmenu chatId={viewId} />
                         {asTerminal !== null && (
-                            <Menu.Item onClick={() => void openSessionInKind(viewId, 'terminal', asTerminal)}>
+                            <Menu.Item onClick={() => void openSessionInKind(viewId, 'terminal', asTerminal, placeOfPress())}>
                                 <Icon icon={Terminal} size={14} /> {t('viewMenu.openInTerminal')}
                             </Menu.Item>
                         )}
@@ -144,7 +146,7 @@ export function ViewMenuItems({ viewId, kind, onSidebar = false }: ViewMenuItems
             )}
             {!conversation && (kind === 'chat' || kind === 'design') && <BookmarkSubmenu chatId={viewId} />}
             {asChat !== null && (
-                <Menu.Item onClick={() => void openSessionInKind(viewId, 'chat', asChat)}>
+                <Menu.Item onClick={() => void openSessionInKind(viewId, 'chat', asChat, placeOfPress())}>
                     <Icon icon={MessageSquare} size={14} /> {t('viewMenu.openInChat')}
                 </Menu.Item>
             )}
@@ -155,12 +157,12 @@ export function ViewMenuItems({ viewId, kind, onSidebar = false }: ViewMenuItems
 
             {place && <Menu.Separator />}
             {offerPut && (
-                <Menu.Item onClick={() => placeViewOnCanvasAction(viewId)}>
+                <Menu.Item onClick={() => placeViewOnCanvasAction(viewId, null, placeOfPress())}>
                     <Icon icon={Frame} size={14} /> {t('viewMenu.showOnCanvas')}
                 </Menu.Item>
             )}
             {offerShow && (
-                <Menu.Item onClick={() => void showViewOnCanvasAction(viewId)}>
+                <Menu.Item onClick={() => void showViewOnCanvasAction(viewId, placeOfPress())}>
                     <Icon icon={Frame} size={14} /> {t('viewMenu.showOnCanvas')}
                 </Menu.Item>
             )}
@@ -176,7 +178,7 @@ export function ViewMenuItems({ viewId, kind, onSidebar = false }: ViewMenuItems
             {offerShare && (
                 <>
                     <Menu.Separator />
-                    <Menu.Item onClick={() => void setViewShared(viewId, !shared)}>
+                    <Menu.Item onClick={() => void setViewShared(viewId, !shared, placeOfPress())}>
                         <Icon icon={shared ? UserRoundMinus : Users} size={14} /> {t(shared ? 'share.stop' : 'share.start')}
                     </Menu.Item>
                 </>
@@ -197,7 +199,7 @@ export function ViewMenuItems({ viewId, kind, onSidebar = false }: ViewMenuItems
 
             <SlotMenuItems kit={Menu} place="viewMenu" context={{ target: { id: viewId, kind } }} />
             <Menu.Separator />
-            <Menu.Item className="text-status-error" onClick={() => askDeleteView(viewId)}>
+            <Menu.Item className="text-status-error" onClick={() => askDeleteView(viewId, placeOfPress())}>
                 <Icon icon={Trash} size={14} /> {t('common:action.delete')}
             </Menu.Item>
         </>

@@ -42,7 +42,7 @@ import { transportFor } from '@/transport';
  * What follows works in one project, `place`, taken as the call is made: two projects on a main canvas may each have a view
  * of the same id, and another one may be in front by the time something lands.
  */
-export function showView(id: string, options: { newTab?: boolean } = {}, place: WorkspaceStores = placeInFront()): void {
+export function showView(id: string, options: { newTab?: boolean }, place: WorkspaceStores): void {
     // Picking a view is how a person leaves Routines, so it goes before the view shows.
     leaveRoutines();
     // Another window has the view, so that window comes to the front with it.
@@ -62,7 +62,7 @@ export function showView(id: string, options: { newTab?: boolean } = {}, place: 
  * Brings a view in front to work on something in it. A canvas on the main canvas on screen takes the focus there; only
  * picking the canvas itself opens it alone.
  */
-export function showInPlace(id: string, place: WorkspaceStores = placeInFront()): void {
+export function showInPlace(id: string, place: WorkspaceStores): void {
     leaveRoutines();
     if (!place.document.getState().focusMember(id)) {
         showView(id, {}, place);
@@ -73,7 +73,7 @@ export function showInPlace(id: string, place: WorkspaceStores = placeInFront())
  * Opens a view the machine writes (a fork) once it is in the document, which may be before or after
  * the answer to the request that made it. The next `project.changed` is what carries it.
  */
-export function showViewWhenItLands(id: string, place: WorkspaceStores = placeInFront()): void {
+export function showViewWhenItLands(id: string, place: WorkspaceStores): void {
     if (place.document.getState().views.some((view) => view.id === id)) {
         showView(id, {}, place);
         return;
@@ -91,7 +91,7 @@ export function showViewWhenItLands(id: string, place: WorkspaceStores = placeIn
  * The node or view that draws an id. A chat of a design has neither of its own (a later one) or shares
  * the design's, so the design is put on that chat and its id comes back; any other id draws itself.
  */
-export function designChatInFront(id: string, place: WorkspaceStores = placeInFront()): string {
+export function designChatInFront(id: string, place: WorkspaceStores): string {
     const found = designOfChat(place.document.getState().views, id);
     if (found === null) {
         return id;
@@ -123,7 +123,7 @@ export function revealNode(id: string, place: WorkspaceStores = placeOfNode(id))
  * `revealWhenItLands`), or a later chat of a design, which never lands as a node, so whichever comes
  * first ends the wait for the other.
  */
-export function revealForkWhenItLands(viewId: string, chatId: string, place: WorkspaceStores = placeInFront()): void {
+export function revealForkWhenItLands(viewId: string, chatId: string, place: WorkspaceStores): void {
     const isLaterChat = (views: readonly ProjectView[]): boolean => {
         const found = designOfChat(views, chatId);
         return found !== null && found.design.id !== chatId;
@@ -148,7 +148,7 @@ export function revealForkWhenItLands(viewId: string, chatId: string, place: Wor
 }
 
 /* Goes to a design the machine writes, a view or a node on a canvas, once it is in the document. */
-export function revealDesignWhenItLands(designId: string, place: WorkspaceStores = placeInFront()): void {
+export function revealDesignWhenItLands(designId: string, place: WorkspaceStores): void {
     if (designOfChat(place.document.getState().views, designId) !== null) {
         revealNode(designId, place);
         return;
@@ -164,8 +164,8 @@ export function revealDesignWhenItLands(designId: string, place: WorkspaceStores
 
 /* A heading over the rows under it. It lands with a name it can be read by, and the sidebar puts the
    caret in it at once, since a heading is nothing but what it says. */
-export async function newSubheaderView(): Promise<void> {
-    const id = await createViewAction('subheader');
+export async function newSubheaderView(place: WorkspaceStores): Promise<void> {
+    const id = await createViewAction('subheader', {}, place);
     if (id !== null) {
         renamingView.set(id);
     }
@@ -175,7 +175,7 @@ export async function newSubheaderView(): Promise<void> {
  * An empty diagram handed to an agent: the diagram goes on the canvas, a chat next to it with a line
  * from the diagram into it, and a first question in its prompt that the person finishes and sends.
  */
-export async function askAgentAboutDiagram(viewId: string, place: WorkspaceStores = placeInFront()): Promise<string | null> {
+export async function askAgentAboutDiagram(viewId: string, place: WorkspaceStores): Promise<string | null> {
     const view = place.document.getState().views.find((candidate) => candidate.id === viewId);
     const mirror = await showViewOnCanvasAction(viewId, place);
     if (!view || mirror === null) {
@@ -197,7 +197,7 @@ export async function askAgentAboutDiagram(viewId: string, place: WorkspaceStore
     return chat;
 }
 
-export async function newFileViewsAfter(paths: readonly string[], after: string | null, place: WorkspaceStores = placeInFront()): Promise<void> {
+export async function newFileViewsAfter(paths: readonly string[], after: string | null, place: WorkspaceStores): Promise<void> {
     let previous = after;
     for (const path of paths) {
         const id = await createViewAction('file', { path }, place);
@@ -257,8 +257,8 @@ export async function promoteLooseDatabase(key: string, after?: string | null): 
  * Puts a view in the shared file, or takes it back out, and says so with a way back. No dialog:
  * nothing reaches anyone until the person commits.
  */
-export async function setViewShared(viewId: string, shared: boolean): Promise<void> {
-    const done = await shareViewAction(viewId, shared);
+export async function setViewShared(viewId: string, shared: boolean, place: WorkspaceStores): Promise<void> {
+    const done = await shareViewAction(viewId, shared, place);
     if (done === null) {
         return;
     }
@@ -282,12 +282,7 @@ export interface SessionHandoff {
  * for the CLI's own screen of a chat. Both read the one session, and the daemon owns the resume. It
  * lands right under the view it came from, the way a fork does.
  */
-export async function openSessionInKind(
-    viewId: string,
-    kind: 'chat' | 'terminal',
-    handoff: SessionHandoff,
-    place: WorkspaceStores = placeInFront()
-): Promise<string | null> {
+export async function openSessionInKind(viewId: string, kind: 'chat' | 'terminal', handoff: SessionHandoff, place: WorkspaceStores): Promise<string | null> {
     const source = place.document.getState().views.find((view) => view.id === viewId);
     if (!source) {
         return null;
@@ -320,7 +315,7 @@ export function stepView(delta: -1 | 1): void {
     const target = viewStepTarget(delta);
 
     if (target !== null) {
-        showView(target.id);
+        showView(target.id, {}, placeInFront());
     }
 }
 
@@ -328,11 +323,11 @@ export function stepView(delta: -1 | 1): void {
  * A node becomes a view of its own, keeping its id and so its session. The lines drawn into it stay
  * behind, because an edge lives on a canvas, so a node that has any asks before it goes.
  */
-export function askOpenAsView(nodeId: string, place: WorkspaceStores = placeInFront()): void {
+export function askOpenAsView(nodeId: string, place: WorkspaceStores): void {
     const view = viewOfNode(place.document.getState().views, nodesOfViewIn(place), nodeId);
     const canvas = view === null ? null : (place.canvases.peek(view.id)?.getState() ?? null);
     if (canvas !== null && canvas.edges.some((edge) => edge.from === nodeId || edge.to === nodeId)) {
-        viewDialog.set({ kind: 'promote', nodeId });
+        viewDialog.set({ kind: 'promote', place, nodeId });
         return;
     }
     promoteNodeAction(nodeId, place);
@@ -343,7 +338,7 @@ export function askOpenAsView(nodeId: string, place: WorkspaceStores = placeInFr
  * anything else goes at once, with a toast to take it back. A file it shows with unsaved changes is
  * saved first (`unsaved-close.ts`).
  */
-export function askDeleteView(id: string, place: WorkspaceStores = placeInFront()): void {
+export function askDeleteView(id: string, place: WorkspaceStores): void {
     const { document, project } = place;
     const view = document.getState().views.find((each) => each.id === id);
     if (!view) {
@@ -360,7 +355,7 @@ export function askDeleteView(id: string, place: WorkspaceStores = placeInFront(
     if (endpointId === null) {
         return;
     }
-    closeAfterSaving(endpointId, filesOfView(exported, current?.folder ?? null), () => {
+    closeAfterSaving(place, endpointId, filesOfView(exported, current?.folder ?? null), () => {
         void askBeforeEndingAgents(
             (nodeId) => transportFor(endpointOfNodeId(nodeId)),
             sessions,
@@ -370,6 +365,6 @@ export function askDeleteView(id: string, place: WorkspaceStores = placeInFront(
     });
 }
 
-export function askViewSettings(id: string): void {
-    return viewDialog.set({ kind: 'settings', viewId: id });
+export function askViewSettings(id: string, place: WorkspaceStores): void {
+    return viewDialog.set({ kind: 'settings', place, viewId: id });
 }

@@ -7,6 +7,7 @@ import { LOCAL_ENDPOINT_ID, useEndpoints } from '@/state/endpoints';
 import { useFiles } from '@/state/files';
 import { useProject } from '@/state/project';
 import { useUi } from '@/state/ui';
+import { defaultWorkspaceStores } from '@/state/workspace';
 import { TransportError } from '@/transport-api/transport';
 import { openContextMenu } from '../../testing/canvas-page';
 import { chatInfoOf } from '../../testing/chat-info';
@@ -149,7 +150,7 @@ describe('Output on a linked machine', () => {
         here.answer('artifact.importFrom', () => {
             throw new TransportError('machine-unreachable', 'The other machine did not answer');
         });
-        await act(async () => openArtifact('art-remote', 'Release notes', null, REMOTE));
+        await act(async () => openArtifact(defaultWorkspaceStores, 'art-remote', 'Release notes', null, REMOTE));
         await openMore();
         await clickOn(menuItemNamed('Copy to this machine'));
         await until(() => everything().includes('MacBook Pro is not reachable.'));
@@ -158,7 +159,7 @@ describe('Output on a linked machine', () => {
 
     test('is not offered for a project this one is not linked to there', async () => {
         links = [];
-        await act(async () => openArtifact('art-remote', 'Release notes', null, REMOTE));
+        await act(async () => openArtifact(defaultWorkspaceStores, 'art-remote', 'Release notes', null, REMOTE));
         await until(() => button('Versions') !== null);
         expect(button('More')).toBeNull();
         expect(here.requests('artifact.importFrom')).toHaveLength(0);

@@ -1,19 +1,21 @@
-import { isCanvasView, type ProjectView } from '@ruimte/contracts';
+import { isCanvasView } from '@ruimte/contracts';
 import type { CaptureAim } from '@/capture/types';
-import { useDocument, viewOfNode } from '@/state/document';
-import { nodesOfView } from '@/state/view-nodes';
+import { viewOfNode } from '@/state/document';
+import { viewsOnPage, placeOfNode, cellIdOf } from '@/state/places';
+import { nodesOfViewIn } from '@/state/view-nodes';
 
-/* What a page of a browser, known by its node or view id, is to the picker: its node on a canvas, or its own view. */
+/* What a page of a browser, known by its node or view id, is to the picker: its node on a canvas, or its own view, whichever project it is of. */
 export function aimOfPage(id: string): CaptureAim | null {
-    const { views } = useDocument.getState();
+    const place = placeOfNode(id);
+    const { views } = place.document.getState();
 
     if (views.some((view) => view.id === id && !isCanvasView(view))) {
-        return { kind: 'view', viewId: id };
+        return { kind: 'view', viewId: cellIdOf(id, place) };
     }
 
-    const view = viewOfNode(views, nodesOfView, id);
+    const view = viewOfNode(views, nodesOfViewIn(place), id);
 
-    return view === null ? null : { kind: 'node', viewId: view.id, nodeId: id };
+    return view === null ? null : { kind: 'node', viewId: cellIdOf(view.id, place), nodeId: id };
 }
 
 function nodeOf(aim: CaptureAim): { kind: string; w: number } | null {
@@ -21,9 +23,10 @@ function nodeOf(aim: CaptureAim): { kind: string; w: number } | null {
         return null;
     }
 
-    const view: ProjectView | undefined = useDocument.getState().views.find((candidate) => candidate.id === aim.viewId);
+    const placed = viewsOnPage().find(({ cellId }) => cellId === aim.viewId);
+    const view = placed?.stores.document.getState().views.find((candidate) => candidate.id === placed.viewId);
 
-    return view === undefined ? null : (nodesOfView(view).find((node) => node.id === aim.nodeId) ?? null);
+    return placed === undefined || view === undefined ? null : (nodesOfViewIn(placed.stores)(view).find((node) => node.id === aim.nodeId) ?? null);
 }
 
 /* Whether the aim is a browser node, whose page is captured on its own; a browser view is cut from the window. */

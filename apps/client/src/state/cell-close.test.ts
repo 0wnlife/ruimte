@@ -1,6 +1,7 @@
 import { afterAll, beforeEach, describe, expect, spyOn, test } from 'bun:test';
 import { cellViewIds } from '@/layout/split';
 import { dismissClose, useUnsavedClose } from '@/state/unsaved-close';
+import { defaultWorkspaceStores } from '@/state/workspace';
 import { tabsOfCells } from '../../testing/document-layout';
 import { canvasOf } from '../../testing/project-fixtures';
 import { settleAll } from '../../testing/settle';
@@ -37,7 +38,7 @@ describe('closing cells through the guards of their loose tabs', () => {
             .getState()
             .load({ version: 3, rev: 1, name: 'p', color: '#000', views: [canvasOf('a'), canvasOf('b'), canvasOf('c')] }, { activeViewId: 'a', views: {} });
         useDocument.getState().splitFocused('right', 'b');
-        useFiles.getState().open('/p/one.ts', 5);
+        useFiles.getState().open(defaultWorkspaceStores, '/p/one.ts', 5);
         // The second file joins the first as a tab, the way a drag does.
         useFiles.getState().dropTab(placeTab(useFiles.getState(), { key: '/p/two.ts', path: '/p/two.ts', pinned: false }), 5, { column: 1, cell: 0 }, 'center');
     });
@@ -99,7 +100,7 @@ describe('closing cells through the guards of their loose tabs', () => {
     });
 
     test('the last database tab stays when edits are kept and closes once discarded', async () => {
-        useFiles.getState().show({ tabs: [...useFiles.getState().tabs, ORDERS], active: ORDERS.key }, 5);
+        useFiles.getState().show(defaultWorkspaceStores, { tabs: [...useFiles.getState().tabs, ORDERS], active: ORDERS.key }, 5);
         useDocument.getState().closeCellAt({ column: 0, cell: 0 });
         useFiles.getState().setUnsubmitted(ORDERS.key, true);
         const closing = closeCellGuarded({ column: 0, cell: 0 });
@@ -139,7 +140,7 @@ describe('closing cells through the guards of their loose tabs', () => {
     });
 
     test('closing the cells to the right goes through the same guards', async () => {
-        useFiles.getState().show({ tabs: [...useFiles.getState().tabs, ORDERS], active: ORDERS.key }, 5);
+        useFiles.getState().show(defaultWorkspaceStores, { tabs: [...useFiles.getState().tabs, ORDERS], active: ORDERS.key }, 5);
         useFiles.getState().setUnsubmitted(ORDERS.key, true);
         const closing = closeCellsRightOfGuarded({ column: 0, cell: 0 });
         await settleAll();

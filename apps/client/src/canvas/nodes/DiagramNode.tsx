@@ -6,6 +6,7 @@ import { DiagramScene } from '@/diagram/DiagramScene';
 import { useDiagramMirror } from '@/diagram/mirror';
 import { showView } from '@/project/views';
 import { useCanvas } from '@/state/canvas';
+import { usePressPlace } from '@/state/places';
 
 /* World units of air around a mirrored diagram, so nothing touches the frame. */
 const PADDING = 24;
@@ -28,13 +29,14 @@ export function DiagramPlate({ id }: { id: string }) {
 export function DiagramNode({ id }: { id: string }) {
     const { t } = useTranslation('canvas');
     const viewId = useCanvas((s) => s.nodes[id]?.viewId ?? null);
+    const placeOfPress = usePressPlace();
     const mirror = useDiagramMirror(viewId);
     const content = mirror?.snapshot ?? null;
     const layout = content === null ? null : layoutOf(content);
     const drawn = content !== null && layout !== null && content.nodes.length > 0;
 
     return (
-        <div className="h-full w-full" data-opens-view onDoubleClick={() => viewId && showView(viewId)}>
+        <div className="h-full w-full" data-opens-view onDoubleClick={() => viewId && showView(viewId, {}, placeOfPress())}>
             {mirror?.gone && (
                 <EmptyState icon={Workflow} className="h-full">
                     {t('diagram.gone')}

@@ -1,39 +1,50 @@
-import { afterEach, beforeEach, expect, test } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import {
     deviceReferenceOf,
     projectSidebarViews,
     type DiagramDocument,
     type MainCanvas,
+    type MergeProposal,
     type ProjectCanvasView,
     type ProjectNode,
-    type ProjectSummary
+    type ProjectSummary,
+    type Worktree
 } from '@ruimte/contracts';
 import { act } from 'react';
 import { perform } from '@/action-port/perform';
 import { createViewAction } from '@/action-port/person-actions';
+import { useChooserSections } from '@/chat-offer/chat-chooser';
 import { foldList } from '@/clients/project/list';
 import type { DesktopBridge } from '@/desktop/bridge';
 import { followStart, startLaunch } from '@/launches/actions';
 import { useLaunches } from '@/launches/state';
+import { planeOf } from '@/main-canvas/camera';
 import { shownMainCanvas } from '@/main-canvas/shown';
 import { openInWindow } from '@/main-canvas/takeover';
 import { createOnCanvas } from '@/project/on-canvas';
+import { startShowViewWatch } from '@/project/show-view-watch';
 import { showViewWhenItLands } from '@/project/views';
 import { defaultDocumentStore } from '@/state/document';
 import { useFiles } from '@/state/files';
+import { ProjectStoresContext } from '@/state/front';
 import { nodesInSight } from '@/state/in-sight';
-import { placeOf } from '@/state/places';
+import { useMergeProposals } from '@/state/merge-proposals';
+import { workInProject, placeInFront, placeOf } from '@/state/places';
 import { defaultProjectStore, useProject } from '@/state/project';
 import { useSettings } from '@/state/settings';
+import { useToasts } from '@/state/toasts';
 import { defaultWorkspaceStores } from '@/state/workspace';
 import type { WorkspaceStores } from '@/state/workspace-stores';
 import { writePathsDrag } from '@/surface/canvas/drop';
 import { clientsOf, projectClient } from '@/workspace/connections';
+import { worktreeMergeDialog } from '@/worktrees/dialogs';
+import { defaultSubject } from '@/worktrees/worktree-merge';
 import { menuItem, openCanvasPage, openContextMenu, type CanvasPage } from '../../testing/canvas-page';
-import { clickOn, openSubmenu, until } from '../../testing/dom';
+import { mount, clickOn, openSubmenu, until } from '../../testing/dom';
 import { button, buttonWithText } from '../../testing/dom-helpers';
 import { FAKE_SIMULATOR } from '../../testing/fake-devices';
 import { FakeMachine } from '../../testing/fake-machine';
+import { claudeProvider } from '../../testing/fake-provider';
 import { FAKE_PROJECT } from '../../testing/fake-workspace';
 import { keepMainCanvases, type KeptMainCanvases } from '../../testing/main-canvases';
 import { projectSummary } from '../../testing/project-fixtures';
@@ -70,6 +81,7 @@ let shopViews: ProjectCanvasView[];
 
 async function open(start: MainCanvas[], api: ProjectSummary = API): Promise<void> {
     machine = new FakeMachine();
+    machine.answer('provider.list', () => ({ providers: [claudeProvider()] }));
     kept = keepMainCanvases(machine, start);
     machine.answer('project.sidebar', () => ({
         projects: [
@@ -253,7 +265,7 @@ test('a new view in another project opens that project in the window, on the vie
         return { rev: baseRev + 1 } as never;
     });
     await act(async () => {
-        await createViewAction('drawing');
+        await createViewAction('drawing', {}, placeInFront());
     });
     await until(() => canvas.page.host.querySelector('[data-main-canvas-ground]') === null);
 
@@ -336,7 +348,7 @@ test('a device made for a canvas of another project goes on it, and the main can
     await showMainCanvas();
     await until(() => node('api-note') !== null);
     await press(node('api-note')!);
-    await act(async () => void (await createOnCanvas(() => createViewAction('device', { device: deviceReferenceOf(FAKE_SIMULATOR) }))));
+    await act(async () => void (await createOnCanvas((place) => createViewAction('device', { device: deviceReferenceOf(FAKE_SIMULATOR) }, place))));
     await until(() => nodesBeside('api-note').length === 2);
 
     expect(node('shop-note')).not.toBeNull();
@@ -385,16 +397,44 @@ test('a project that was not saved says so by its name, and its button saves tha
 });
 
 test('a file opened from a canvas of another project opens in that project, and leaves the files of this one alone', async () => {
-    await showBoth();
-    await press(node('api-note')!);
+    const guest = await showBoth();
+    // The canvas of the window's own project has the focus, so the file and not the front says where it goes.
+    await press(node('shop-note')!);
 
-    await act(async () => useFiles.getState().open('/work/api/orders.ts', 10));
+    await act(async () => useFiles.getState().open(guest, '/work/api/orders.ts', 10));
     await until(() => defaultProjectStore.getState().current?.projectId === API.projectId && useFiles.getState().tabs.length > 0);
     expect(useFiles.getState().tabs.map(({ key }) => key)).toEqual(['/work/api/orders.ts']);
 
     await act(async () => void (await perform('project.switch', { endpointId: MACHINE, projectId: FAKE_PROJECT.projectId })));
     await until(() => defaultProjectStore.getState().current?.projectId === FAKE_PROJECT.projectId);
     expect(useFiles.getState().tabs).toEqual([]);
+});
+
+test('a file of this project opens here, though a canvas of another one is in front', async () => {
+    await showBoth();
+    await press(node('api-note')!);
+
+    await act(async () => useFiles.getState().open(defaultWorkspaceStores, '/work/shop/cart.ts', 10));
+
+    expect(useFiles.getState().tabs.map(({ key }) => key)).toEqual(['/work/shop/cart.ts']);
+    expect(shownProject()).toBe(FAKE_PROJECT.projectId);
+    expect(defaultDocumentStore.getState().plane).toBeNull();
+});
+
+test('a file of a project another window has says so, since nothing can open it from here', async () => {
+    const guest = await showBoth();
+    const before = window.ruimteDesktop;
+    window.ruimteDesktop = { claimWindow: async () => false, openWindow: () => undefined } as unknown as DesktopBridge;
+
+    try {
+        await act(async () => useFiles.getState().open(guest, '/work/api/orders.ts', 10));
+        await until(() => useToasts.getState().toasts.some(({ title }) => title === '“Api” is open in another window. Open this there.'));
+    } finally {
+        window.ruimteDesktop = before;
+    }
+
+    expect(useFiles.getState().tabs).toEqual([]);
+    expect(shownProject()).toBe(FAKE_PROJECT.projectId);
 });
 
 test('two diagrams with the same id each show what their own project has', async () => {
@@ -425,7 +465,7 @@ test('two diagrams with the same id each show what their own project has', async
 test('a view that lands later shows in the project it was asked for, though another one is in front by then', async () => {
     const guest = await showBoth();
     await press(node('api-note')!);
-    showViewWhenItLands('later');
+    showViewWhenItLands('later', guest);
     await press(node('shop-note')!);
 
     const later = { ...canvasView('Later', 'later-note'), id: 'later' };
@@ -447,7 +487,7 @@ test('a project another window has keeps this main canvas for the next time', as
     window.ruimteDesktop = { claimWindow: async () => false, openWindow: (...args: unknown[]) => void opened.push(args) } as unknown as DesktopBridge;
 
     try {
-        expect(await act(() => openInWindow(guest, () => undefined, 'main'))).toBe(false);
+        expect(await act(() => openInWindow(guest, () => undefined, 'main'))).toBe('elsewhere');
     } finally {
         window.ruimteDesktop = before;
     }
@@ -469,4 +509,190 @@ test('the menu of a node acts on that node, though the project in front has one 
 
     await until(() => guest.canvases.peek('main')!.getState().linkDraft !== null);
     expect(defaultWorkspaceStores.canvases.peek('main')!.getState().linkDraft).toBeNull();
+});
+
+const REPORT_VIEW = { ...canvasView('Report', 'report-note'), id: 'report' };
+
+function stateOf(projectId: string) {
+    return placeOf(projectId)!.document.getState();
+}
+
+async function agentShows(projectId: string, viewId: string, by: string): Promise<void> {
+    await act(async () => machine.emit('project.showView', { projectId, viewId, by }));
+}
+
+/* An agent names itself after its node, which a note does as well as a chat. */
+describe('a view an agent of a project on the main canvas opens', () => {
+    const follow = useSettings.getState().agentsShowViews;
+    let stopWatch: () => void;
+
+    beforeEach(async () => {
+        apiViews = [API_VIEW, REPORT_VIEW];
+        await open([BOTH]);
+        useSettings.setState({ agentsShowViews: true });
+        useToasts.setState({ toasts: [] });
+        stopWatch = startShowViewWatch();
+        await showMainCanvas();
+        await until(() => node('api-note') !== null);
+    });
+
+    afterEach(() => {
+        stopWatch();
+        useSettings.setState({ agentsShowViews: follow });
+        useToasts.setState({ toasts: [] });
+    });
+
+    const titles = (): string[] => useToasts.getState().toasts.map(({ title }) => title);
+
+    test('asks by the name of its project and moves nothing, until a press on Show goes to its canvas here', async () => {
+        const camera = planeOf('both').getState().camera;
+
+        await agentShows(API.projectId, 'main', 'api-note');
+        expect(titles()).toEqual(['Orders in Api asked you to look at Orders']);
+        expect(shownProject()).toBe(FAKE_PROJECT.projectId);
+        expect(planeOf('both').getState().camera).toEqual(camera);
+
+        await clickOn(buttonWithText('Show'));
+        expect(shownProject()).toBe(API.projectId);
+        expect(stateOf(API.projectId).plane?.focused).toBe('main');
+        expect(planeOf('both').getState().camera).not.toEqual(camera);
+        expect(defaultProjectStore.getState().current?.projectId).toBe(FAKE_PROJECT.projectId);
+        expect(titles()).toEqual([]);
+    });
+
+    test('takes the window to the project for a view that is not on the main canvas, and only on a press', async () => {
+        await agentShows(API.projectId, 'report', 'api-note');
+        expect(defaultProjectStore.getState().current?.projectId).toBe(FAKE_PROJECT.projectId);
+
+        await clickOn(buttonWithText('Show'));
+        await until(() => defaultProjectStore.getState().current?.projectId === API.projectId);
+        await until(() => defaultDocumentStore.getState().activeViewId === 'report');
+    });
+
+    test('only says so for the canvas in use, and the last of several is the one on offer', async () => {
+        await press(node('api-note')!);
+        await agentShows(API.projectId, 'report', 'api-note');
+        await agentShows(API.projectId, 'main', 'nobody');
+
+        expect(titles()).toEqual(['An agent in Api pointed at Orders, already in view']);
+        expect(buttonWithText('Show')).toBeNull();
+    });
+
+    test("still follows an agent of the window's own project, though a canvas of another one is in front", async () => {
+        await press(node('api-note')!);
+        await agentShows(FAKE_PROJECT.projectId, 'main', 'shop-note');
+
+        expect(titles()).toEqual(['Shop showed Shop where you were working']);
+        expect(shownProject()).toBe(FAKE_PROJECT.projectId);
+    });
+});
+
+/* What belongs to one of two projects goes there, while the other one is in front: a guest's thing with the window's own project in front, and the other way round. */
+describe.each([
+    { of: 'a project on the main canvas', projectId: API.projectId, inFront: 'shop-note', note: 'api-note', other: FAKE_PROJECT.projectId },
+    { of: "the window's own project", projectId: FAKE_PROJECT.projectId, inFront: 'api-note', note: 'shop-note', other: API.projectId }
+])('with the other project in front, what $of', ({ projectId, inFront, note, other }) => {
+    const WORKTREE: Worktree = { path: '/worktrees/parser', branch: 'parser', work: { changed: 0, untracked: 0, ahead: 2 } };
+    const isGuest = projectId === API.projectId;
+
+    function chatNode(id: string, title: string): ProjectNode {
+        return { kind: 'chat', id, title, provider: 'claude', cwd: WORKTREE.path, x: 500, y: 100, w: 400, h: 300 };
+    }
+
+    const placeHere = (): WorkspaceStores => placeOf(projectId)!;
+
+    beforeEach(async () => {
+        shopViews = [{ ...SHOP_VIEW, nodes: [...SHOP_VIEW.nodes, chatNode('shop-chat', 'Cart')] }];
+        apiViews = [{ ...API_VIEW, nodes: [...API_VIEW.nodes, chatNode('api-chat', 'Parser')] }];
+        await showBoth();
+        await press(node(inFront)!);
+        expect(shownProject()).toBe(other);
+    });
+
+    afterEach(async () => {
+        await act(async () => {
+            useMergeProposals.getState().forget(MACHINE);
+            worktreeMergeDialog.set(null);
+        });
+    });
+
+    test('asks on a merge card opens its changes there', async () => {
+        const proposal: MergeProposal = {
+            proposalId: 'proposal-1',
+            chatId: isGuest ? 'api-chat' : 'shop-chat',
+            branch: 'parser',
+            into: 'main',
+            target: '/work/repo',
+            strategy: 'merge',
+            hooks: [{ name: 'post-merge', events: ['post-merge'], path: '/work/repo/.git/hooks/post-merge' }],
+            stale: false,
+            createdAt: 1,
+            expiresAt: 2,
+            worktree: { path: WORKTREE.path, base: 'main' }
+        };
+        await act(async () => useMergeProposals.getState().setProposals(MACHINE, [proposal]));
+        await until(() => buttonWithText('View changes') !== null);
+
+        await clickOn(buttonWithText('View changes'));
+        await until(() => useFiles.getState().tabs.length > 0);
+
+        expect(useFiles.getState().tabs).toEqual([expect.objectContaining({ path: WORKTREE.path })]);
+        expect(shownProject()).toBe(projectId);
+    });
+
+    test('asks in the merge dialog is about its own chat, wherever a person works by then', async () => {
+        machine.answer('git.worktree-list', () => ({ worktrees: [WORKTREE] }));
+        machine.answer('git.worktree-merge', ({ actionId }) => ({ actionId, summary: 'Merged parser.', output: '' }));
+        await act(async () => worktreeMergeDialog.set({ place: placeHere(), folder: '/work/repo', paths: [WORKTREE.path] }));
+        // The dialog names the chat it would stop, out of the nodes of the project it is about.
+        await until(() => document.querySelector('[role="dialog"]')?.textContent?.includes(`${isGuest ? 'Parser' : 'Cart'} is still working.`) === true);
+
+        await clickOn(buttonWithText('Stop and merge'));
+        await until(() => machine.requests('git.worktree-merge').length === 1);
+
+        expect(machine.requests('git.worktree-merge')[0]!.subject).toBe(defaultSubject(isGuest ? 'Parser' : 'Cart', 'parser'));
+    });
+
+    test('starts from a note keeps its line to that note, though a person presses the other canvas meanwhile', async () => {
+        await openContextMenu(node(note)!);
+        await openSubmenu('Start agent from note');
+        await until(() => menuItem('Claude') !== null);
+        const elsewhere = placeOf(other)!;
+
+        const editor = placeHere().canvases.peek('main')!;
+        const lines = () => Object.values(editor.getState().edges);
+        const before = editor.getState().order.length;
+        // The press comes once the chat is there and its line is not.
+        const stop = editor.subscribe((state) => {
+            if (state.order.length > before) {
+                stop();
+                queueMicrotask(() => workInProject(elsewhere));
+            }
+        });
+
+        await clickOn(menuItem('Claude'));
+        await until(() => lines().length === 1);
+
+        expect(Object.values(elsewhere.canvases.peek('main')!.getState().edges)).toEqual([]);
+    });
+
+    test('offers to its chats is its own', async () => {
+        const seen: string[][] = [];
+        const probe = mount();
+
+        function Probe() {
+            const sections = useChooserSections([]);
+            seen.push([...sections.linked, ...sections.here, ...sections.others].map(({ id }) => id));
+
+            return null;
+        }
+
+        await probe.render(
+            <ProjectStoresContext value={placeHere()}>
+                <Probe />
+            </ProjectStoresContext>
+        );
+        expect(seen.at(-1)).toEqual([isGuest ? 'api-chat' : 'shop-chat']);
+        await probe.unmount();
+    });
 });

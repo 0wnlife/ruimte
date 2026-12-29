@@ -25,6 +25,7 @@ import { useProject } from '@/state/project';
 import { useSessions } from '@/state/sessions';
 import { useSnoozes } from '@/state/snooze';
 import { useToasts } from '@/state/toasts';
+import { defaultWorkspaceStores } from '@/state/workspace';
 import { TransportError } from '@/transport';
 import { clientContract, NAME, SEED, type ClientWorld, type ContractScreen, type SeedNode } from '../../../../../extensions/poc/contract/contract/client';
 import { chatInfoOf, subagentItem } from '../../../testing/chat-info';
@@ -104,7 +105,10 @@ function contextOf(extra: object): Record<string, unknown> {
     const nodes = (value: unknown): unknown =>
         Array.isArray(value) ? value.map(nodes) : typeof value === 'object' && value !== null && 'id' in value ? nodeInfoOf(String(value.id)) : value;
 
-    return { ...baseContext(), ...Object.fromEntries(Object.entries(extra).map(([key, value]) => [key, NODE_PLACES.has(key) ? nodes(value) : value])) };
+    return {
+        ...baseContext(defaultWorkspaceStores),
+        ...Object.fromEntries(Object.entries(extra).map(([key, value]) => [key, NODE_PLACES.has(key) ? nodes(value) : value]))
+    };
 }
 
 function screenOf(mounted: Mounted): ContractScreen {

@@ -19,6 +19,7 @@ import { useProjectSource } from '@/project/project-source';
 import { useDocument } from '@/state/document';
 import { chatWrittenTo, useHiddenAgents, type HiddenAgent } from '@/state/hidden-agents';
 import type { NodesOfView } from '@/state/view-nodes';
+import type { WorkspaceStores } from '@/state/workspace-stores';
 import { worktreeOfPath } from '@/worktree-rules/worktree-rows';
 
 export interface ChooserChat {
@@ -147,14 +148,14 @@ export function agentsToOffer(agents: readonly AgentChat[], folder: string | nul
 }
 
 interface ChatChooserState {
-    /* What is being offered and where the menu stands, in the page's pixels; null while it is closed. */
-    readonly request: { readonly offer: SelectionOffer; readonly x: number; readonly y: number } | null;
-    open(offer: SelectionOffer, at: { x: number; y: number }): void;
+    /* What is being offered and where the menu stands, in the page's pixels, and the project the text is of; null while it is closed. */
+    readonly request: { readonly offer: SelectionOffer; readonly x: number; readonly y: number; readonly place: WorkspaceStores } | null;
+    open(offer: SelectionOffer, at: { x: number; y: number }, place: WorkspaceStores): void;
     close(): void;
 }
 
 export const useChatChooser = create<ChatChooserState>((set) => ({
     request: null,
-    open: (offer, at) => set({ request: { offer, x: at.x, y: at.y } }),
+    open: (offer, at, place) => set({ request: { offer, x: at.x, y: at.y, place } }),
     close: () => set({ request: null })
 }));
