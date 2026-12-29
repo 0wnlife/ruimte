@@ -5,6 +5,7 @@ import { AgentLineageStore, TaskStore, type Notice } from '@adecore/agents/coord
 import type { ChatProvider } from '@adecore/agents/providers';
 import { isWithin } from '@adecore/utils/path';
 import {
+    emptyCanvasView,
     nodeSizeOf,
     type AgentKind,
     type BrowserDriveAction,
@@ -31,6 +32,7 @@ import { MessageSenders, placesIn } from '../agent-calls/message-senders.ts';
 import { projectReach } from '../agent-calls/reach.ts';
 import { StartClaims } from '../agent-calls/start-claims.ts';
 import { ArtifactError } from '../artifacts/artifact-names.ts';
+import { ensureScratchProject } from '../chat/scratch-project.ts';
 import { ManualTimers } from '../computer/computer-test-helpers.ts';
 import { DatabaseAccessStore } from '../database/agent-access.ts';
 import { AgentDatabases } from '../database/agent-databases.ts';
@@ -42,7 +44,7 @@ import { freeBranch } from '../git/worktrees.ts';
 import { DiagramStore } from '../projects/diagram-store.ts';
 import { DrawingStore } from '../projects/drawing-store.ts';
 import { projectOverlays } from '../projects/overlays.ts';
-import { documentOnDisk, projectLinks, UNSYNCED_WRITE_IO } from '../projects/project-file-test-helpers.ts';
+import { documentOnDisk, OUTSIDE_CHECKOUT, projectLinks, UNSYNCED_WRITE_IO } from '../projects/project-file-test-helpers.ts';
 import { ProjectStore } from '../projects/project-store.ts';
 import { resolveReference, resolveReferences, type Reference } from '../projects/references.ts';
 import { ProviderRegistry } from '../providers/registry.ts';
@@ -329,6 +331,18 @@ class CanvasFixture {
     /* The host as `host` makes it, whose tools reach the other open projects while the knob is on. */
     reaching(): AgentHost {
         return { ...this.host(), reach: projectReach(this.store, () => this.knobs.reachOpenProjects) };
+    }
+
+    /* The canvas that holds what stands on a main canvas itself: in Chats, beside one chat of its own, `chat-kept`. */
+    async openGround(mainCanvasId: string, nodes: ProjectNode[]): Promise<{ projectId: string; viewId: string }> {
+        const { projectId } = await ensureScratchProject(this.store, OUTSIDE_CHECKOUT.insideCheckout);
+        const ground: ProjectView = { ...emptyCanvasView('ground', 'Main canvas'), nodes, mainCanvas: mainCanvasId };
+        await this.store.mutate(projectId, (current) => ({
+            content: { ...current, views: [{ kind: 'chat', id: 'chat-kept', name: 'Kept', node: {} }, ground, ...current.views] },
+            result: null
+        }));
+
+        return { projectId, viewId: ground.id };
     }
 
     /* A second open project that nobody holds any more, with a note on a canvas and a chat. */

@@ -39,6 +39,7 @@ import { bestEffort } from '../best-effort.ts';
 import { agentNode, groupLines, grownGroup, readsOf } from '../canvas/agent-nodes.ts';
 import { OPENING_OFF_CANVAS, canvasFor, canvasLines } from '../canvas/canvases.ts';
 import { MAX_CANVAS_NODES, NEW_NODE, canvasFull, newNode, nodeLines, nodesNamed, withoutNodes } from '../canvas/nodes.ts';
+import { ownFolderOn } from '../canvas/own-folder.ts';
 import { groupMembers, placeFree, placeInGroup, placeTeam } from '../canvas/placement.ts';
 import { designTaskNote } from '../context/context-note.ts';
 import { errorText } from '../error-text.ts';
@@ -654,6 +655,7 @@ const startAgentNow: StartHandler = async (input, call) => {
                 taken.push(fresh);
                 return fresh;
             };
+            const startsIn = cwd ?? (remote === null ? ownFolderOn(canvas, place.folder, id) : undefined);
             const node = agentNode({
                 id,
                 chat,
@@ -661,7 +663,7 @@ const startAgentNow: StartHandler = async (input, call) => {
                 kindName: provider.name,
                 title: input.title ?? input.task ?? undefined,
                 rect,
-                cwd,
+                cwd: startsIn,
                 account,
                 ...(runtimeMode === undefined ? {} : { runtimeMode })
             });
@@ -763,7 +765,7 @@ const startAgentNow: StartHandler = async (input, call) => {
                     node: kindName,
                     provider: kind,
                     ...(selection ? { selection } : {}),
-                    cwd: cwd ?? place.folder,
+                    cwd: startsIn ?? place.folder,
                     ...(runtimeMode === undefined ? {} : { runtimeMode }),
                     ceiling,
                     ...(account === undefined ? {} : { account })
@@ -973,6 +975,7 @@ async function startTeam(...[input, call]: Parameters<TeamHandler>): Promise<Awa
             const groupId = mint('group');
             const group: ProjectNode = { id: groupId, kind: 'group', title: input.label, ...origin };
             const nodes: ProjectNode[] = canvas ? [group] : [];
+            const startsIn: Array<string | undefined> = [];
             const edges: ProjectEdge[] = [];
             const output: ActionOutput<'team.start'> = {
                 group: canvas ? { nodeId: groupId, title: input.label, viewId: canvas.id } : null,
@@ -984,6 +987,8 @@ async function startTeam(...[input, call]: Parameters<TeamHandler>): Promise<Awa
                 const chat = kindOf(host.starts, role) === 'chat';
                 const rect = layout.rects[index]!;
                 const id = mint(chat ? 'chat' : 'terminal');
+                const roleCwd = roleCwds[index] ?? (remote === null ? ownFolderOn(canvas, place.folder, id) : undefined);
+                startsIn.push(roleCwd);
                 nodes.push(
                     agentNode({
                         id,
@@ -992,7 +997,7 @@ async function startTeam(...[input, call]: Parameters<TeamHandler>): Promise<Awa
                         kindName: host.starts.provider(role.provider).name,
                         title: role.title,
                         rect: { ...rect, x: origin.x + rect.x, y: origin.y + rect.y },
-                        cwd: roleCwds[index],
+                        cwd: roleCwd,
                         account: accounts[index],
                         ...(modes[index] === undefined ? {} : { runtimeMode: modes[index] })
                     })
@@ -1093,7 +1098,7 @@ async function startTeam(...[input, call]: Parameters<TeamHandler>): Promise<Awa
                         node: made.kind,
                         provider: made.provider,
                         ...(selections[index] ? { selection: selections[index] } : {}),
-                        cwd: roleCwds[index] ?? place.folder,
+                        cwd: startsIn[index] ?? place.folder,
                         ...(modes[index] === undefined ? {} : { runtimeMode: modes[index] }),
                         ceiling,
                         ...(accounts[index] === undefined ? {} : { account: accounts[index] })

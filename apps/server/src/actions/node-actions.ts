@@ -40,6 +40,7 @@ import { anchorOf, settled, sideSpot, sizeGiven } from '../canvas/layout.ts';
 import { ownEnd } from '../canvas/links.ts';
 import { EVERY_KIND_LINE, KIND_FIELDS, REQUIRED_FIELD, kindLine, type KindField } from '../canvas/node-kinds.ts';
 import { MAX_CANVAS_NODES, NEW_NODE, NOT_A_GROUP, canvasFull, nodeLines, nodesNamed, openingEdge, withoutNodes } from '../canvas/nodes.ts';
+import { ownFolderOn } from '../canvas/own-folder.ts';
 import { containersOf, groupMembers, placeFree } from '../canvas/placement.ts';
 import { refuseOtherMachine } from '../canvas/remote-node.ts';
 import { newId } from '../projects/ids.ts';
@@ -388,6 +389,7 @@ async function createNodes(call: ServerActionCall, viewId: string, specs: readon
                 };
             });
             const id = newId(kind, current);
+            const nodeCwd = cwd ?? (kind === 'chat' || kind === 'terminal' ? ownFolderOn(canvas, place.folder, id) : undefined);
             const node: ProjectNode = {
                 id,
                 kind,
@@ -401,7 +403,7 @@ async function createNodes(call: ServerActionCall, viewId: string, specs: readon
                 ...(path === undefined ? {} : { path: storedPathOf(place.folder, path) }),
                 ...(spec.source == null ? {} : { viewId: spec.source }),
                 ...(device === undefined ? {} : { device }),
-                ...(cwd === undefined ? {} : { cwd }),
+                ...(nodeCwd === undefined ? {} : { cwd: nodeCwd }),
                 ...(artifact === undefined ? {} : { artifact: artifact.reference }),
                 ...(routine === undefined ? {} : { routine: routine.id })
             };
