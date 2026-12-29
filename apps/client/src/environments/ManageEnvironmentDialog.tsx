@@ -17,13 +17,13 @@ export function ManageEnvironmentDialog() {
         return null;
     }
 
-    const { owner, environment, title, action, accountsCopied } = request;
+    const { owner, environment, title, action, losses } = request;
 
     return (
         <PromptDialog
             open
             title={t(`environment.${action}.title`, { environment: title })}
-            description={manageWarning(action, accountsCopied)}
+            description={manageWarning(action, losses)}
             confirmLabel={t(`environment.${action}.confirm`)}
             confirmIcon={action === 'remove' ? Trash2 : Hammer}
             danger

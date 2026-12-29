@@ -1,7 +1,7 @@
 import type { EnvironmentManageAction } from '@ruimte/contracts';
 import { defineBehaviors } from '@/commands/behavior';
 import type { CommandMoment } from '@/commands/moment';
-import { controlEnvironment, environmentProject, machineHasEnvironments, machineManagesEnvironments } from '@/environments/actions';
+import { controlEnvironment, environmentProject, lossesOf, machineHasEnvironments, machineManagesEnvironments } from '@/environments/actions';
 import { environmentDialog, manageEnvironmentDialog } from '@/environments/dialogs';
 import { environmentStatusOf, environmentTitle, offeredActions, providedActions, type EnvironmentAction } from '@/environments/state';
 
@@ -27,14 +27,20 @@ function offers(action: EnvironmentAction): (moment: CommandMoment) => boolean {
 }
 
 /* Asks first: a rebuild and a removal both take what was installed inside with them. */
-function askToManage(action: EnvironmentManageAction): void {
+async function askToManage(action: EnvironmentManageAction): Promise<void> {
     const owner = environmentProject();
     const status = owner === null ? null : environmentStatusOf(owner.endpointId, owner.projectId);
     if (owner === null || status === null || status.environment === null) {
         return;
     }
-    const { environment, accountsCopied = false } = status;
-    manageEnvironmentDialog.set({ owner, environment, title: environmentTitle(owner.endpointId, environment), action, accountsCopied });
+    const { environment } = status;
+    const losses = await lossesOf(owner, status);
+    const open = environmentProject();
+    // The person went on to another project meanwhile, where this question would be about something they do not see.
+    if (open?.endpointId !== owner.endpointId || open.projectId !== owner.projectId) {
+        return;
+    }
+    manageEnvironmentDialog.set({ owner, environment, title: environmentTitle(owner.endpointId, environment), action, losses });
 }
 
 export const ENVIRONMENT_BEHAVIORS = defineBehaviors({
@@ -42,6 +48,6 @@ export const ENVIRONMENT_BEHAVIORS = defineBehaviors({
     'environment-start': { run: () => void controlEnvironment('start'), offered: offers('start') },
     'environment-stop': { run: () => void controlEnvironment('stop'), offered: offers('stop') },
     'environment-restart': { run: () => void controlEnvironment('restart'), offered: offers('restart') },
-    'environment-rebuild': { run: () => askToManage('rebuild'), offered: offers('rebuild') },
-    'environment-remove': { run: () => askToManage('remove'), offered: offers('remove') }
+    'environment-rebuild': { run: () => void askToManage('rebuild'), offered: offers('rebuild') },
+    'environment-remove': { run: () => void askToManage('remove'), offered: offers('remove') }
 });

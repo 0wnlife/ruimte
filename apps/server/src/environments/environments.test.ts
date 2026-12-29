@@ -1187,7 +1187,7 @@ describe('the agent CLIs inside', () => {
             const announced: EnvironmentStatus[] = [];
             const dispatcher = new Dispatcher();
 
-            environmentArea({ environments, folderOf: () => folder, holdersOf: () => [] }).handlers?.(dispatcher);
+            environmentArea({ environments, folderOf: () => folder, holdersOf: () => [], listWorktrees: async () => [] }).handlers?.(dispatcher);
             environments.onChange((status) => announced.push(status));
             const reply = await askOnce(dispatcher, { id: 'a', access: OWNER }, 'environment.manage', {
                 projectId: 'p1',
@@ -1198,6 +1198,57 @@ describe('the agent CLIs inside', () => {
             expect(announced[0]).toMatchObject({ busy: true, accountsCopied: true });
             expect(reply).toMatchObject({ ok: true, result: announced[0] });
             await environments.status('p1');
+        });
+    });
+
+    describe('with worktrees that exist only inside', () => {
+        const key = projectKey('p1');
+        const fix = insideOnlyFrom(key, ['workspaces', 'app.worktrees', 'fix']);
+        const side = insideOnlyFrom(key, ['workspaces', 'app.worktrees', 'side']);
+
+        /* The daemon after a restart. */
+        const start = (failing = false): void => {
+            environments.dispose();
+            setUp(insideAnswers(), join(folder, 'environments.json'));
+            withProviders(
+                provider(state, {
+                    id: 'docker/container',
+                    actions: ['rebuild', 'remove'],
+                    control: () => (failing ? Promise.reject(new Error('no space left')) : Promise.resolve())
+                }),
+                provider(state, { id: 'docker/other' })
+            );
+        };
+
+        test('names them in every state, also after a restart, and not of another environment', async () => {
+            start();
+            await environments.bind('p1', 'docker/container');
+            await environments.work.listedWorktrees(key, folder, [fix, join(folder, 'nested')]);
+            await environments.work.listedWorktrees(key, join(folder, 'api'), [side]);
+            expect((await environments.status('p1')).worktreesInside).toEqual([fix, side]);
+
+            // One that a person removed is not named any more, and the other repository keeps its own.
+            await environments.work.listedWorktrees(key, folder, []);
+
+            state.value = 'stopped';
+            start();
+            expect(await environments.status('p1')).toMatchObject({ state: 'stopped', worktreesInside: [side] });
+
+            expect((await environments.bind('p1', 'docker/other')).worktreesInside).toBeUndefined();
+            expect((await environments.bind('p1', 'docker/container')).worktreesInside).toEqual([side]);
+        });
+
+        test('forgets them once a rebuild took them, and not when it failed', async () => {
+            start(true);
+            await environments.bind('p1', 'docker/container');
+            await environments.work.listedWorktrees(key, folder, [fix]);
+            await environments.control('p1', 'rebuild').catch(() => null);
+            expect((await environments.status('p1')).worktreesInside).toEqual([fix]);
+
+            start();
+            await environments.status('p1');
+            await environments.control('p1', 'rebuild');
+            expect((await environments.status('p1')).worktreesInside).toBeUndefined();
         });
     });
 

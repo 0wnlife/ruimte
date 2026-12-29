@@ -157,7 +157,7 @@ export function wireGit(
     ]);
     worktrees.provideInside({
         rootsOf: (project) => environments.work.worktreeRootsOf(project),
-        open: (project, listed) => environments.work.openWorktrees(project, listed)
+        listed: (project, repository, listed) => environments.work.listedWorktrees(project, repository, listed)
     });
     const ignoredCopies = new IgnoredCopies({
         path: join(home, 'worktree-files.json'),

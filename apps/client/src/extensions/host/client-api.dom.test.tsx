@@ -466,7 +466,10 @@ describe('the client API', () => {
         const { extension, api } = loaded({ 'environments.provide': 'Runs projects in a box' });
         const status = { projectId: PROJECT.projectId, environment: 'acme.probe/box', state: 'running' as const, ready: true, accountsCopied: true };
 
-        machine.answer('environment.status', () => status);
+        // Names the worktrees only to whoever asks for them.
+        machine.answer('environment.status', ({ worktrees }) =>
+            worktrees === true ? { ...status, worktreesInside: ['/.ruimte-inside/0123456789ab/workspaces/app.worktrees/fix'] } : status
+        );
         machine.answer('environment.list', () => ({ environments: [], fitting: [] }));
         machine.answer('environment.manage', () => status);
         machine.answer('environment.install', () => status);
@@ -486,6 +489,7 @@ describe('the client API', () => {
 
         expect(request?.title).toBe(`${action === 'rebuild' ? 'Rebuild' : 'Remove'} acme.probe/box?`);
         expect(request?.body).toStartWith(`Probe asks to ${action} it. The terminals and agents running inside end`);
+        expect(request?.body).toContain('exist only inside: /workspaces/app.worktrees/fix.');
         expect(request?.body).toEndWith('Agents may also lose the conversations they keep inside.');
         expect(request?.danger).toBe(true);
 

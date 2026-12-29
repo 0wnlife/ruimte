@@ -6,7 +6,13 @@ import { JsonFileStore } from '../json-file-store.ts';
 const BindingsSchema = z.record(
     z.string(),
     // Null for a project on the machine, kept only for what is still known of the environments it was in.
-    z.object({ environment: z.string().nullable(), folders: z.array(z.string()).optional(), accountsCopiedIn: z.array(z.string()).optional() })
+    z.object({
+        environment: z.string().nullable(),
+        folders: z.array(z.string()).optional(),
+        accountsCopiedIn: z.array(z.string()).optional(),
+        // By the environment they are in and the repository they are of.
+        worktreesIn: z.record(z.string(), z.record(z.string(), z.array(z.string()))).optional()
+    })
 );
 type Bindings = z.infer<typeof BindingsSchema>;
 
@@ -83,6 +89,41 @@ export class EnvironmentBindings {
         this.unwritten = true;
     }
 
+    /* The worktrees that exist only in that environment, as git last listed them. */
+    worktreesInside(projectId: string, environment: string): string[] {
+        return [...new Set(Object.values(this.bindings[projectId]?.worktreesIn?.[environment] ?? {}).flat())];
+    }
+
+    /* What git listed for one repository, kept for the same question as the accounts. Whoever calls this calls `save` after it. */
+    listedWorktrees(projectId: string, environment: string, repository: string, worktrees: readonly string[]): void {
+        const { [repository]: before = [], ...others } = this.bindings[projectId]?.worktreesIn?.[environment] ?? {};
+
+        if (before.length !== worktrees.length || before.some((path, i) => path !== worktrees[i])) {
+            this.keepWorktrees(projectId, environment, worktrees.length === 0 ? others : { ...others, [repository]: [...worktrees] });
+        }
+    }
+
+    /* A rebuild or a removal took them. Whoever calls this calls `save` after it. */
+    lostWorktrees(projectId: string, environment: string): void {
+        if (this.worktreesInside(projectId, environment).length > 0) {
+            this.keepWorktrees(projectId, environment, {});
+        }
+    }
+
+    private keepWorktrees(projectId: string, environment: string, listed: Record<string, string[]>): void {
+        if (this.unreadable !== null) {
+            return;
+        }
+        const binding = this.bindings[projectId] ?? { environment: null };
+        const { [environment]: _before, ...others } = binding.worktreesIn ?? {};
+
+        this.bindings = {
+            ...this.bindings,
+            [projectId]: { ...binding, worktreesIn: Object.keys(listed).length === 0 ? others : { ...others, [environment]: listed } }
+        };
+        this.unwritten = true;
+    }
+
     /* Writes what the file does not have yet, also what an earlier write failed on. */
     save(): void {
         if (this.unwritten) {
@@ -104,9 +145,10 @@ export class EnvironmentBindings {
         if (environment !== null) {
             this.write({ ...others, [projectId]: { ...before, environment } });
         } else {
-            const { accountsCopiedIn = [] } = before ?? {};
+            const { accountsCopiedIn = [], worktreesIn = {} } = before ?? {};
+            const known = accountsCopiedIn.length > 0 || Object.keys(worktreesIn).length > 0;
 
-            this.write(accountsCopiedIn.length === 0 ? others : { ...others, [projectId]: { environment, accountsCopiedIn } });
+            this.write(known ? { ...others, [projectId]: { environment, accountsCopiedIn, worktreesIn } } : others);
         }
     }
 

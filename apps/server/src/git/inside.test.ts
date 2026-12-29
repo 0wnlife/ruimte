@@ -78,7 +78,7 @@ describe.skipIf(process.platform === 'win32')('worktrees of a folder of the mach
     /* Where the worktrees of the project `one` go in an environment that shows only its folder. */
     const beside = (app: string): WorktreesInside => ({
         rootsOf: (project) => (project === projectKey('one') ? [{ repository: app, root: insideOnlyFrom(project, ['w', 'app.worktrees']) }] : []),
-        open: async () => undefined
+        listed: async () => undefined
     });
     const worktreesOf = (inside: WorktreesInside): Worktrees => {
         const worktrees = new Worktrees(home, NO_WORKTREE_AGENTS);
@@ -137,18 +137,19 @@ describe.skipIf(process.platform === 'win32')('worktrees of a folder of the mach
             'rev-parse --show-toplevel': answer('/w/app\n')
         });
         const { executor } = shown([{ host: app, inside: '/w/app' }], listed, { '/w/worktree/a/b/fix/a.ts': 'a' });
-        const opened: string[] = [];
-        const worktrees = worktreesOf({ ...beside(app), open: async (_project, paths) => void opened.push(...paths) });
+        const heard: string[] = [];
+        const worktrees = worktreesOf({ ...beside(app), listed: async (_project, repository, paths) => void heard.push(repository, ...paths) });
         const host = checkoutHost(worktrees, new WorktreeSets(worktrees, NO_WORKTREE_AGENTS));
         const fix = insideOnlyFrom(projectKey('one'), ['w', 'worktree', 'a', 'b', 'fix']);
 
         expect(await onGit(executor, () => host.paths(app))).toEqual([fix]);
-        expect(opened).toContain(fix);
+        // The repository first, then what git lists of it, the main checkout included.
+        expect(heard.slice(0, 3)).toEqual([app, app, fix]);
         expect(await onGit(executor, () => worktrees.list(app))).toMatchObject([{ path: fix, branch: 'fix' }]);
     });
 
     test('of two projects with one path inside stay apart', async () => {
-        const worktrees = worktreesOf({ rootsOf: () => [], open: async () => undefined });
+        const worktrees = worktreesOf({ rootsOf: () => [], listed: async () => undefined });
         const listed = (id: string, branch: string) => {
             const git = scriptedGit({
                 'worktree list --porcelain': answer(

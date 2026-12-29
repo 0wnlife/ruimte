@@ -50848,6 +50848,14 @@
       },
       "accountsCopied": {
         "type": "boolean"
+      },
+      "worktreesInside": {
+        "maxItems": 200,
+        "type": "array",
+        "items": {
+          "type": "string",
+          "maxLength": 4096
+        }
       }
     },
     "required": [
@@ -50979,6 +50987,14 @@
       },
       "accountsCopied": {
         "type": "boolean"
+      },
+      "worktreesInside": {
+        "maxItems": 200,
+        "type": "array",
+        "items": {
+          "type": "string",
+          "maxLength": 4096
+        }
       }
     },
     "required": [
@@ -51113,6 +51129,14 @@
       },
       "accountsCopied": {
         "type": "boolean"
+      },
+      "worktreesInside": {
+        "maxItems": 200,
+        "type": "array",
+        "items": {
+          "type": "string",
+          "maxLength": 4096
+        }
       }
     },
     "required": [
@@ -51320,6 +51344,14 @@
       },
       "accountsCopied": {
         "type": "boolean"
+      },
+      "worktreesInside": {
+        "maxItems": 200,
+        "type": "array",
+        "items": {
+          "type": "string",
+          "maxLength": 4096
+        }
       }
     },
     "required": [
@@ -51337,6 +51369,9 @@
         "type": "string",
         "minLength": 1,
         "maxLength": 256
+      },
+      "worktrees": {
+        "type": "boolean"
       }
     },
     "required": [
@@ -51442,6 +51477,14 @@
       },
       "accountsCopied": {
         "type": "boolean"
+      },
+      "worktreesInside": {
+        "maxItems": 200,
+        "type": "array",
+        "items": {
+          "type": "string",
+          "maxLength": 4096
+        }
       }
     },
     "required": [
@@ -113442,6 +113485,14 @@
       },
       "accountsCopied": {
         "type": "boolean"
+      },
+      "worktreesInside": {
+        "maxItems": 200,
+        "type": "array",
+        "items": {
+          "type": "string",
+          "maxLength": 4096
+        }
       }
     },
     "required": [

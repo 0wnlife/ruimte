@@ -242,8 +242,8 @@ describe('a folder that exists only inside', () => {
         const at = (...names: string[]): string => insideOnlyFrom(key, names);
         const elsewhere = at('trees-of-mine', 'a', 'fix');
 
-        await environments.work.openWorktrees(key, [elsewhere, at('workspace.worktrees', 'side'), at(), join(app, 'nested')]);
-        await environments.work.openWorktrees(key, [elsewhere]);
+        await environments.work.listedWorktrees(key, app, [elsewhere, at('workspace.worktrees', 'side'), at(), join(app, 'nested')]);
+        await environments.work.listedWorktrees(key, app, [elsewhere]);
 
         expect(guests.at(-1)!.fs.allowed).toEqual([['/trees-of-mine/a/fix']]);
         expect(environments.work.worktreeFoldersOf('app')).toEqual([at('workspace.worktrees'), elsewhere]);
