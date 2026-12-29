@@ -1,5 +1,5 @@
 import { CodedError } from '@adecore/agents';
-import { FS_WRITE_MAX_BYTES, type FsCreateResult, type RequestType } from '@ruimte/contracts';
+import { FS_WRITE_MAX_BYTES, type FsCreateResult } from '@ruimte/contracts';
 import type { Area } from '../area.ts';
 import { ReplyTurns } from '../backpressure.ts';
 import { bestEffort } from '../best-effort.ts';
@@ -45,6 +45,7 @@ import { cachedRepos } from '../git/machine.ts';
 import type { FileMove, LanguageHost } from '../language/host.ts';
 import type { Timers } from '../timers.ts';
 import type { ClientConnection } from '../wire.ts';
+import { namedOnce } from './named-once.ts';
 
 class UploadClosedError extends CodedError<'closed'> {}
 
@@ -144,36 +145,6 @@ function registerWatches(dispatcher: Dispatcher, { watcher, inside, machineHome 
         (readInsideOnly(payload.path) === null ? watcher : inside.watcher).unwatch(client.id, payload.path);
         return {};
     });
-}
-
-const PATH_FIELDS = ['path', 'to', 'cwd', 'folder', 'within'] as const;
-
-/* The dispatcher with every path of a payload in its own spelling (`InsidePlaces.ownPathOf`), before a handler judges any. */
-function namedOnce(dispatcher: Dispatcher, places: Pick<InsidePlaces, 'ownPathOf'>): Pick<Dispatcher, 'register'> {
-    return {
-        register<T extends RequestType>(
-            type: T,
-            handler: Parameters<typeof dispatcher.register<T>>[1],
-            options?: Parameters<typeof dispatcher.register<T>>[2]
-        ) {
-            dispatcher.register(
-                type,
-                async (payload, client) => {
-                    const asked = payload as Partial<Record<(typeof PATH_FIELDS)[number], string>>;
-                    const named: Partial<typeof asked> = {};
-
-                    for (const field of PATH_FIELDS) {
-                        if (asked[field] !== undefined) {
-                            named[field] = await places.ownPathOf(asked[field]);
-                        }
-                    }
-
-                    return await handler(Object.assign({}, payload, named), client);
-                },
-                options
-            );
-        }
-    };
 }
 
 function registerRequests(

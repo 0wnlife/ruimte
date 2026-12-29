@@ -353,6 +353,7 @@ export function gitDeps({ machine, providers, projects, git, agents, language, e
     const store = projects.store;
 
     return {
+        places: environments.inside,
         placeOf: (folder) => environments.environments.work.at(folder),
         worktrees: git.placed.worktrees,
         sets: git.placed.sets,

@@ -7,7 +7,8 @@ import {
     type GitActionPhase,
     type GitActionResult,
     type GitWorkingAgent,
-    type RequestType
+    type RequestType,
+    UNBOUNDED_REQUESTS
 } from '@ruimte/contracts';
 import type { Area } from '../area.ts';
 import { bestEffort } from '../best-effort.ts';
@@ -16,6 +17,7 @@ import type { MachineHome } from '../disk/machine-home.ts';
 import type { FsLookup } from '../disk/project-fs.ts';
 import { type Dispatcher, type UsageCount } from '../dispatcher.ts';
 import { refuseClosed } from '../fs/inside-lookup.ts';
+import type { InsidePlaces } from '../fs/inside-place.ts';
 import { GitActions } from '../git/actions.ts';
 import { authorPictures } from '../git/author-pictures.ts';
 import { blameFile } from '../git/blame.ts';
@@ -53,8 +55,11 @@ import type { ProviderRegistry } from '../providers/registry.ts';
 import type { ShortTextModels } from '../short-text/model.ts';
 import { withinLimit } from '../timers.ts';
 import { sendEvent, type ClientConnection } from '../wire.ts';
+import { namedOnce } from './named-once.ts';
 
 export interface GitDeps {
+    /* The one spelling of a path a request names. */
+    places: Pick<InsidePlaces, 'ownPathOf'>;
     /* Where the work in a folder runs. Every git request runs in the place of the folder it names, and is refused while that is not ready. */
     placeOf(folder: string): Promise<FsLookup>;
     worktrees: Worktrees;
@@ -102,14 +107,14 @@ function progressTo(client: ClientConnection, cwd: string, actionId: string) {
 }
 
 /*
- * A status answers before the client gives up on it, so a person reads what is slow instead of a dropped request.
- * The run itself goes on, and reaches whoever watches the checkout once it is done.
+ * Git answers before the client gives up on it, so a person reads what is slow instead of a dropped request. The run
+ * itself goes on: a status reaches whoever watches the checkout once it is done, and a git that writes is never cut off.
  */
 function inTime<T>(work: Promise<T>): Promise<T> {
     return withinLimit(
         work,
         ANSWER_TIMEOUT_MS,
-        () => new GitError('git-failed', `Git takes longer than ${ANSWER_TIMEOUT_MS / 1000} seconds to read this folder.`)
+        () => new GitError('git-failed', `Git takes longer than ${ANSWER_TIMEOUT_MS / 1000} seconds in this folder. What it started goes on.`)
     );
 }
 
@@ -124,7 +129,8 @@ export function gitArea(deps: GitDeps): Area {
         closed: (clientId) => bestEffort('Removing the bundles of a client that went', deps.bundles.letGo(clientId)),
         handlers: (dispatcher) => {
             registerUnplaced(dispatcher, deps);
-            registerRequests(placed(dispatcher, deps), deps);
+            // Named first, so a request is placed by the path it goes by.
+            registerRequests(placed(namedOnce(dispatcher, deps.places), deps), deps);
         }
     };
 }
@@ -213,8 +219,11 @@ function registerUnplaced(dispatcher: Dispatcher, { statuses, machineHome, place
     });
 }
 
-/* The dispatcher with every handler run in the place of the folder its payload names, so the git modules need no word of it. */
-function placed(dispatcher: Dispatcher, { placeOf, folderOf }: Pick<GitDeps, 'placeOf' | 'folderOf'>): Pick<Dispatcher, 'register'> {
+/*
+ * The dispatcher with every handler run in the place of the folder its payload names, so the git modules need no word of it,
+ * and answered in time but for what a person ends themselves.
+ */
+function placed(dispatcher: Pick<Dispatcher, 'register'>, { placeOf, folderOf }: Pick<GitDeps, 'placeOf' | 'folderOf'>): Pick<Dispatcher, 'register'> {
     return {
         register<T extends RequestType>(
             type: T,
@@ -224,10 +233,14 @@ function placed(dispatcher: Dispatcher, { placeOf, folderOf }: Pick<GitDeps, 'pl
             dispatcher.register(
                 type,
                 async (payload, client) => {
-                    const folder = await folderAsked((payload ?? {}) as AskedPlace, folderOf);
-                    const executor = folder === null ? MACHINE_GIT : gitAt(await placeOf(folder));
+                    const answering = async () => {
+                        const folder = await folderAsked((payload ?? {}) as AskedPlace, folderOf);
+                        const executor = folder === null ? MACHINE_GIT : gitAt(await placeOf(folder));
 
-                    return await onGit(executor, () => handler(payload, client));
+                        return await onGit(executor, () => handler(payload, client));
+                    };
+
+                    return await (UNBOUNDED_REQUESTS.has(type) ? answering() : inTime(answering()));
                 },
                 options
             );
@@ -343,7 +356,7 @@ function registerRequests(dispatcher: Pick<Dispatcher, 'register'>, deps: GitDep
     dispatcher.register('git.status', async (payload) => {
         await refuse(payload.cwd);
 
-        return await inTime(statuses.status(payload.cwd));
+        return await statuses.status(payload.cwd);
     });
 
     dispatcher.register('git.workingAgents', async (payload) => {
