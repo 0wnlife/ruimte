@@ -106,6 +106,20 @@ describe('the clipboard of a device', () => {
     });
 });
 
+describe('a device without a picture, which takes input from agents alone', () => {
+    test('has its tools, and no buttons or clipboard for a person', async () => {
+        devices.restore();
+        devices = answerDevices(machine, [{ ...FAKE_EMULATOR, capabilities: { ...FAKE_EMULATOR.capabilities, stream: false, input: true } }]);
+
+        await openTools(PIXEL);
+
+        expect(button('Home')).toBeNull();
+        expect(button('Rotate')).toBeNull();
+        expect(buttonWithText('Send my clipboard')).toBeNull();
+        expect(machine.requests('device.open')).toEqual([]);
+    });
+});
+
 describe('the status bar, biometrics and permissions of a device', () => {
     test('sends a clean status bar, a Face ID match and every permission at once', async () => {
         await openTools(PHONE);

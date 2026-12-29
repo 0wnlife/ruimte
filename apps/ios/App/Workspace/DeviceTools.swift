@@ -95,7 +95,10 @@ final class DeviceToolsModel {
     var tools: [String] { DeviceTools.tools(device) }
     /// A tool reached through a request of its own, which the machine has to name too.
     var canCapture: Bool { tools.contains("capture") && client.machineAnswers(.deviceCapture) }
-    var canClipboard: Bool { tools.contains("clipboard") && client.machineAnswers(.deviceClipboard) }
+    /// Only the session its picture opens reaches the clipboard, so a device without one leaves it to agents.
+    var canClipboard: Bool {
+        tools.contains("clipboard") && device.capabilities.stream && client.machineAnswers(.deviceClipboard)
+    }
 
     func has(_ tool: String) -> Bool { tools.contains(tool) }
 
