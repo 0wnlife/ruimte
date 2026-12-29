@@ -303,6 +303,16 @@ describe('a reference in another project', () => {
         expect(note).toContain('`notify runner project other`');
         expect(note).not.toContain('of this project');
     });
+
+    test('that may only be messaged names no read, and one that may only be read no message', () => {
+        const chat = { id: 'their-chat', kind: 'chat' as const, name: 'Endpoints', canvas: null, sources: [], project: 'other' };
+
+        expect(referenceNote([{ ...chat, unreadable: true }])).toStartWith(
+            'The person referenced views and nodes in this message.\n- "Endpoints" (chat in project other): message it with `notify their-chat project other`, since you cannot read it\n'
+        );
+        expect(referenceNote([{ ...chat, unmessageable: true }])).toContain('(chat in project other): `context_read their-chat project other`\n');
+        expect(referenceNote([chat, { ...chat, id: 'second', unreadable: true }])).toContain('Read each that has `context_read` beside it');
+    });
 });
 
 describe('what another project may point at', () => {

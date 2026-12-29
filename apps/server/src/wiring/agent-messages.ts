@@ -1,6 +1,8 @@
 import type { ChatCore } from '@adecore/agents/chat';
 import { chatNoticeTargets, showNotices, steerNotices, type NoticeChat, type NoticeStore } from '@adecore/agents/coordination';
 import type { MessageHost } from '../agent-calls/host.ts';
+import type { MessageSenders } from '../agent-calls/message-senders.ts';
+import { bestEffort } from '../best-effort.ts';
 import { deliverNotice, messageWords } from '../context/notices.ts';
 import { errorText } from '../error-text.ts';
 import type { OutboxWork } from '../outbox/outbox.ts';
@@ -10,6 +12,8 @@ import type { SessionManager } from '../sessions/manager.ts';
 
 interface AgentMessageDeps {
     notices: NoticeStore;
+    /* Who wrote to whom, which lets the receiver answer. */
+    senders: Pick<MessageSenders, 'add'>;
     sessions: Pick<SessionManager, 'get'>;
     chats: ChatCore;
     projects: Pick<ProjectStore, 'index'>;
@@ -81,6 +85,10 @@ export function agentMessages(deps: AgentMessageDeps): MessageHost {
                 notice,
                 correction
             );
+            // Before anything wakes the receiver, whose answer this lets through. A person's client elsewhere stands nowhere to be answered.
+            if (projects.index.locate(notice.from) !== null) {
+                await bestEffort(`Keeping who wrote to ${notice.targetId}`, deps.senders.add(notice.projectId, notice.targetId, notice.from));
+            }
             /* A chat shows it to a person the moment it lands. Never in the way of the answer to the
                sender: the message is in the queue by now, so the model hears it whatever a thread does. */
             await showNotices(notices, noticeChat, words, notice.targetId).catch((e) =>

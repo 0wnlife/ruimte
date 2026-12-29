@@ -6,6 +6,7 @@ import { defineToolkit, PROJECT_INPUT } from './tool.ts';
 const notify = defineActionTool('notify', {
     name: 'notify',
     action: 'agent.notify',
+    judgesProject: true,
     description: 'Messages a terminal or chat, or corrects a task its agent is working on.',
     input: z.object({
         id: requiredField('notify needs id, the terminal or chat node to message').describe('A terminal or chat node'),

@@ -4,6 +4,7 @@ import { DRAWING_EDIT_LIMITS, DrawingElementPatchSchema, NewDrawingElementSchema
 import { DIAGRAM_LIMITS, DRAWING_COLORS, DiagramEdgeSchema, DiagramGroupSchema, DiagramMetaSchema, DiagramNodeSchema, ICON_MAX_BYTES } from '@ruimte/contracts';
 import { z } from 'zod';
 import { field, requiredField, titleField } from '../agent-calls/host.ts';
+import { mainCanvasAgents } from '../agent-calls/talk.ts';
 import { VIEW_KINDS } from '../views/views.ts';
 import { defineActionTool, runAction } from './action-tool.ts';
 import { oneWrite } from './batch.ts';
@@ -28,6 +29,8 @@ const viewList = defineActionTool('view', {
     input: z.object({ project: PROJECT_INPUT }),
     async run(_input, call) {
         const { views, self, revision } = await runAction(call, 'view.list', {});
+        // Another project has its own main canvas, and a client elsewhere stands on none.
+        const agents = call.reached === undefined && call.external === undefined ? await mainCanvasAgents(call.host, call.caller) : [];
 
         return [
             ...views.map((view) =>
@@ -41,6 +44,7 @@ const viewList = defineActionTool('view', {
                     view.flag ?? '-'
                 ].join('\t')
             ),
+            ...agents.map(({ id, kind, title, canvas }) => ['on_main_canvas', id, kind, field(title), field(canvas)].join('\t')),
             `self\t${self}`,
             `revision\t${revision}`
         ];

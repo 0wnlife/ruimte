@@ -86,6 +86,7 @@ describe('wireDaemon', () => {
                 'snoozes',
                 'startClaims',
                 'starts',
+                'talk',
                 'tasks',
                 'templates',
                 'terminals',

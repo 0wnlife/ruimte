@@ -15,6 +15,7 @@ export const coreFeature = defineAgentFeature({
         endSession: projects.endSession,
         messages: agentMessages({
             notices: stores.notices,
+            senders: stores.messageSenders,
             sessions: agents.sessions,
             chats: agents.chats,
             projects: store,
@@ -23,6 +24,7 @@ export const coreFeature = defineAgentFeature({
             giverOf: (chatId) => stores.tasks.openFor(chatId)?.parentId ?? null,
             steerMessages: () => identity.steerMessages
         }),
+        talk: agents.talk,
         snoozes: work.snoozes
     })
 });
