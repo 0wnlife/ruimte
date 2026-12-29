@@ -5,9 +5,14 @@ import { hostFs } from './host-fs.ts';
 import { isSegment } from './paths.ts';
 import { READ_CHUNK, type ProjectFs } from './project-fs.ts';
 
+// The folders of the copies made of files an agent hands a tool, which are gone once the file is open.
+export const AGENT_FILE_PREFIX = 'ruimte-agent-file-';
+
 /* A copy on the machine of a file or folder from inside an environment, gone once `remove` ran. */
 export interface CopiedOut {
     path: string;
+    /* What its files weigh together. */
+    bytes: number;
     remove(): Promise<void>;
 }
 
@@ -78,7 +83,7 @@ async function copyFolder(fs: ProjectFs, from: string, to: string, rules: CopyOu
     // Not recursive: the folder is new in a folder of its own, so one already there is refused.
     await mkdir(to, { mode: 0o700 });
     // Every name, since a list may be cut short and a copy that misses files would say nothing of it.
-    for (const entry of await fs.names(from)) {
+    for (const entry of await fs.names(from, { whole: true })) {
         const target = targetIn(to, entry.name, rules);
         const source = fs.path.join(from, entry.name);
         if (entry.kind === 'directory') {
@@ -118,5 +123,5 @@ export async function copyOut(fs: ProjectFs, real: string, temp: string, rules: 
         await remove();
         throw e;
     }
-    return { path, remove };
+    return { path, bytes: budget.bytes, remove };
 }

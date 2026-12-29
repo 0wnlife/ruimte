@@ -19,6 +19,7 @@ import { isPageReady, trackPageReady, usePreviewFind, type FindablePage, type Fo
 import { useSourceToggle } from '@/files/use-source-toggle';
 import { FindBar } from '@/find/FindBar';
 import { useFind } from '@/find/use-find';
+import { unnamedChange } from '@/state/changed-paths';
 import { useEndpointId } from '@/state/current-endpoint';
 import { useEndpoints } from '@/state/endpoints';
 import { endpointKey } from '@/state/keys';
@@ -174,7 +175,7 @@ export function HtmlFile({ path, name, read }: { path: string; name: string; rea
         }, PREVIEW_RELOAD_MS);
 
         const off = transport.on('fs.changed', (payload) => {
-            if (payload.paths.some((changed) => changeTouchesPage(path, changed))) {
+            if (unnamedChange(payload, path) || payload.paths.some((changed) => changeTouchesPage(path, changed))) {
                 reload.request();
             }
         });

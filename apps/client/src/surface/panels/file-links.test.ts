@@ -6,6 +6,7 @@ import { useFiles } from '@/state/files';
 import { useProject } from '@/state/project';
 import { useToasts } from '@/state/toasts';
 import { normalizedPath, openFileLink, parseFileRef, resolveFileRef, useFileChoice } from '@/surface/panels/file-links';
+import { TransportError } from '@/transport-api/transport';
 import { machineTransport } from '@/transport/index';
 
 describe('parseFileRef', () => {
@@ -267,8 +268,10 @@ describe('openFileLink on a machine that locates files', () => {
     const asked: FsLocatePayload[] = [];
     let matches: string[] = [];
     let restore: () => void = () => undefined;
+    let failure: Error | null = null;
 
     beforeEach(() => {
+        failure = null;
         asked.length = 0;
         useFiles.setState({ tabs: [], focusRequest: null, reveal: null, revealLine: null });
         useDocument.getState().load(null, null);
@@ -280,6 +283,9 @@ describe('openFileLink on a machine that locates files', () => {
         const request = spyOn(transport, 'request').mockImplementation((async (type: RequestType, payload: unknown) => {
             if (type === 'fs.locate') {
                 asked.push(payload as FsLocatePayload);
+                if (failure !== null) {
+                    throw failure;
+                }
                 return { matches };
             }
             throw new Error(`unexpected ${type}`);
@@ -309,6 +315,17 @@ describe('openFileLink on a machine that locates files', () => {
         await openFileLink('/repo', { path: 'src/gone.ts', directory: false });
         expect(useFiles.getState().tabs).toEqual([]);
         expect(useToasts.getState().toasts.map((toast) => toast.title)).toEqual(['src/gone.ts is not on this machine']);
+    });
+
+    test('a path of an environment that is not ready opens nothing and says why, any other failed ask opens where it points', async () => {
+        failure = new TransportError('environment-not-ready', 'Docker is not ready');
+        await openFileLink('/repo', { path: '/etc/hosts', directory: false });
+        expect(useFiles.getState().tabs).toEqual([]);
+        expect(useToasts.getState().toasts.map((toast) => toast.title)).toEqual(['Docker is not ready']);
+
+        failure = new Error('timeout');
+        await openFileLink('/repo', { path: '/repo/src/a.ts', directory: false });
+        expect(useFiles.getState().tabs.map((tab) => tab.key)).toEqual(['/repo/src/a.ts']);
     });
 
     test('more than one place asks the person which one', async () => {

@@ -22,7 +22,8 @@ beforeEach(async () => {
         startedBy: (nodeId) => (nodeId === 'plans-chat' ? 'extension:acme.plans' : nodeId === 'child' ? 'parent' : null),
         madeByAgent: (nodeId) => nodeId === 'child',
         folderOf: (nodeId) => (nodeId === 'unplaced' ? null : project),
-        worktreePaths: () => Promise.resolve([])
+        worktreePaths: () => Promise.resolve([]),
+        ready: () => Promise.resolve()
     });
 });
 

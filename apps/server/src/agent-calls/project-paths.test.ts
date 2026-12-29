@@ -87,13 +87,13 @@ describe('a folder that exists only inside an environment', () => {
 
     test('gives a prompt file and the file of a node, and no file to a device', async () => {
         expect(await readPromptFile(project, `${FIX}/prompt.md`, noWorktrees)).toBe('do this');
-        expect(await checkPath(project, `${FIX}/prompt.md`)).toBe(app.at(`${FIX}/prompt.md`));
-        await expect(checkPath(project, app.at('/etc/secret'))).rejects.toMatchObject({ code: 'bad-path' });
+        expect(await checkPath(project, `${FIX}/prompt.md`, noWorktrees)).toBe(app.at(`${FIX}/prompt.md`));
+        await expect(checkPath(project, app.at('/etc/secret'), noWorktrees)).rejects.toMatchObject({ code: 'bad-path' });
         await expect(checkDevicePath(project, app.at(`${FIX}/prompt.md`), noWorktrees)).rejects.toMatchObject({ code: 'device-path-refused' });
     });
 
     test('is refused at a start with why it cannot be reached, which is not that it is gone', async () => {
-        const guard = startCwdGuard({ madeByAgent: () => true, folderOf: () => project, worktreePaths: noWorktrees });
+        const guard = startCwdGuard({ madeByAgent: () => true, folderOf: () => project, worktreePaths: noWorktrees, ready: async () => undefined });
 
         await guard('node', app.at(FIX));
         await expect(guard('node', app.at('/workspaces/app.worktrees/removed'))).rejects.toThrow('is gone');
@@ -101,6 +101,47 @@ describe('a folder that exists only inside an environment', () => {
         app.refuse('Box is stopped');
 
         await expect(guard('node', app.at(FIX))).rejects.toThrow('Box is stopped');
+    });
+
+    test('is checked at a start only once its environment had the chance to get ready', async () => {
+        const asked: string[] = [];
+        const guard = startCwdGuard({
+            madeByAgent: () => true,
+            folderOf: () => project,
+            worktreePaths: noWorktrees,
+            ready: async (nodeId) => {
+                asked.push(nodeId);
+                app.refuse(null);
+            }
+        });
+        app.refuse('Box is being made ready');
+
+        await guard('node', app.at(FIX));
+
+        expect(asked).toEqual(['node']);
+    });
+
+    test('a path an agent names inside is never the file this machine has under it', async () => {
+        const elsewhere = join(root, 'elsewhere.md');
+        await writeFile(elsewhere, 'of the machine');
+        await writeFile(join(project, 'src', 'own.md'), 'of the project');
+
+        await expect(checkPath(project, elsewhere, noWorktrees)).rejects.toMatchObject({ code: 'bad-path' });
+        expect(await checkPath(project, elsewhere, async () => [root])).toBe(elsewhere);
+        expect(await checkPath(project, join(project, 'src', 'own.md'), noWorktrees)).toBe(join(project, 'src', 'own.md'));
+        // A project of the machine keeps a file from anywhere.
+        expect(await checkPath(join(root, 'other'), elsewhere, noWorktrees)).toBe(elsewhere);
+    });
+
+    test('a path that only the environment could tell is refused with why it cannot be asked', async () => {
+        app.refuse('Box is stopped');
+
+        const refused = { code: 'environment-not-ready', message: 'Box is stopped' };
+
+        await expect(checkPath(project, `${FIX}/prompt.md`, noWorktrees)).rejects.toMatchObject(refused);
+        await expect(checkCwd(project, FIX, noWorktrees)).rejects.toMatchObject(refused);
+        await expect(checkCwd(project, 'gone', noWorktrees)).rejects.toMatchObject({ code: 'bad-cwd' });
+        expect(await checkCwd(project, 'src', noWorktrees)).toBe(join(project, 'src'));
     });
 });
 
@@ -167,7 +208,12 @@ describe('startCwdGuard', () => {
     let root: string;
     let project: string;
 
-    const guard = startCwdGuard({ madeByAgent: (nodeId) => nodeId !== 'person', folderOf: () => project, worktreePaths: async () => [] });
+    const guard = startCwdGuard({
+        madeByAgent: (nodeId) => nodeId !== 'person',
+        folderOf: () => project,
+        worktreePaths: async () => [],
+        ready: async () => undefined
+    });
 
     beforeAll(async () => {
         root = await realpath(await mkdtemp(join(tmpdir(), 'ruimte-start-cwd-')));

@@ -1,4 +1,6 @@
+import { join } from 'node:path';
 import { insideOnlyFrom, insideOwnerOf, readInsideOnly } from '../disk/inside-path.ts';
+import { MachineHome } from '../disk/machine-home.ts';
 import { projectKey } from '../disk/place-key.ts';
 import type { FsLookup } from '../disk/project-fs.ts';
 import { MountedFs } from '../environments/mounted-fs.ts';
@@ -42,7 +44,8 @@ export function fakeInsideProject(projectId: string, folder: string, files: Reco
                 },
                 folderOf: (asked) => (asked === projectId ? folder : null),
                 projectOfFolder: (asked) => (asked === folder ? projectId : null),
-                holdersOf: () => []
+                holdersOf: () => [],
+                home: new MachineHome(join(folder, 'no-home'))
             })
         )
     };

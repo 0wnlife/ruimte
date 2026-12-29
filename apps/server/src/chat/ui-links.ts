@@ -9,7 +9,7 @@ import { checkCwd } from '../agent-calls/project-paths.ts';
 import type { DatabasePlace } from '../database/agent-databases.ts';
 import { isAbsent } from '../disk/fs-error.ts';
 import { nullUnlessInside, RunsInsideError } from '../disk/machine-start.ts';
-import { findAt, isGone, namedInside, realAt } from '../fs/inside-lookup.ts';
+import { findAt, isGone, liesIn, namedInside, realAt } from '../fs/inside-lookup.ts';
 import { locateFile } from '../fs/locate.ts';
 import { cachedRepos, git, toplevel } from '../git/machine.ts';
 import { GitError } from '../git/run.ts';
@@ -127,10 +127,19 @@ async function resolveCommit(host: UiSourceHosts, place: DatabasePlace, access: 
 /* Where the agent's own folder has no such file, the first of the other folders `fs.locate` tries that holds it. */
 async function locatedPath(place: DatabasePlace, access: UiSourceAccess, wanted: string): Promise<string> {
     const own = resolve(access.cwd, wanted);
-    const present = !(await isGone(own));
-    if (present || isAbsolute(wanted)) {
-        // An agent inside an environment writes a path as it sees it there.
-        return present ? own : (namedInside(place.folder, wanted) ?? own);
+    if (isAbsolute(wanted)) {
+        // An agent inside an environment writes a path as it sees it there, which may be another file on this machine.
+        const named = namedInside(place.folder, wanted);
+        if (named.kind === 'here' || (await liesIn(access.roots, own))) {
+            return own;
+        }
+        if (named.kind === 'not-ready') {
+            throw new ChatUiRefusal('target-unavailable', named.reason);
+        }
+        return named.path ?? own;
+    }
+    if (!(await isGone(own))) {
+        return own;
     }
     const { matches } = await locateFile({ path: wanted, cwd: access.cwd, folder: place.folder });
     return matches[0] ?? own;

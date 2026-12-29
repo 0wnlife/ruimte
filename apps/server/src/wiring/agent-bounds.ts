@@ -14,6 +14,8 @@ interface AgentBoundsDeps {
     /* The folder of the project that places the node; null when no project this machine knows does. */
     folderOf(nodeId: string): string | null;
     worktreePaths(folder: string): Promise<string[]>;
+    /* Makes the environment a node starts in ready, its files too; done at once for one that starts on the machine. */
+    ready(nodeId: string): Promise<void>;
 }
 
 /* What a terminal or a chat may start with: an approved command, a mode under its parent's and a cwd in its project. */
@@ -45,6 +47,6 @@ export function agentBounds(deps: AgentBoundsDeps): AgentBounds {
         },
         // A chat an extension opened before its ceiling was lifted still has supervised written down, which no longer holds.
         modeCeiling: (nodeId) => (openerOf(deps.startedBy(nodeId) ?? '').kind === 'extension' ? null : deps.ceilingOf(nodeId)),
-        checkCwd: startCwdGuard({ madeByAgent: deps.madeByAgent, folderOf: deps.folderOf, worktreePaths: deps.worktreePaths })
+        checkCwd: startCwdGuard({ madeByAgent: deps.madeByAgent, folderOf: deps.folderOf, worktreePaths: deps.worktreePaths, ready: deps.ready })
     };
 }

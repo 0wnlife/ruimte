@@ -193,6 +193,20 @@ describe('the files panel', () => {
         await until(() => emptyLine() === null);
     });
 
+    test('a change that names only the root lists every folder that is open again', async () => {
+        await clickOn(treeRow('web/'));
+        await until(() => emptyLine() !== null);
+        machine.answer('fs.list', ({ path }) => ({
+            path,
+            entries: path === WEB ? [file(`${WEB}/FeedList.vue`)] : (LISTINGS[path] ?? []),
+            truncated: false
+        }));
+        await act(async () => machine.emit('fs.changed', { root: FOLDER, paths: [FOLDER] }));
+        await until(() => treeRow('web/FeedList.vue') !== null);
+        expect(emptyLine()).toBeNull();
+        await clickOn(treeRow('web/'));
+    });
+
     test('a folder that cannot be read says so under its row', async () => {
         machine.answer('fs.list', ({ path }) => {
             if (path === WEB) {

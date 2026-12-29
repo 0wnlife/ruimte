@@ -132,6 +132,11 @@ export class WorkPlaces {
         return this.host.writing().find(({ projectId }) => insideOwnerOf(projectKey(projectId)) === owner)?.projectId ?? null;
     }
 
+    /* Whether a project of this place still runs in an environment; also while nobody knows which ones do. */
+    holds(key: PlaceKey): boolean {
+        return this.host.unreadable !== null || this.host.writing().some(({ projectId }) => projectKey(projectId) === key);
+    }
+
     /* Hears the place of a project whose work may run elsewhere now than it did, or can run again. */
     onMove(listener: (key: PlaceKey) => void): () => void {
         this.listeners.add(listener);

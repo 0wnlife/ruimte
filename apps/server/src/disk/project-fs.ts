@@ -136,8 +136,11 @@ export interface ProjectFs {
     realpath(path: string): Promise<string>;
     /* At most `READ_CHUNK` bytes of a regular file from `offset`; fewer only at its end. */
     read(path: string, options?: { offset?: number; length?: number }): Promise<Uint8Array>;
-    /* Every name in a folder with what it is, however many, at the cost of one directory read. */
-    names(dir: string): Promise<FsName[]>;
+    /*
+     * Every name in a folder with what it is, however many, at the cost of one directory read. A name inside an environment
+     * that is none on this machine is left out, or fails the call with `whole`, for a caller that copies or removes by it.
+     */
+    names(dir: string, options?: { whole?: boolean }): Promise<FsName[]>;
     list(dir: string, options?: ListOptions): Promise<FsListing>;
     /* A link at the end of the path is followed, and stays a link; one that leads nowhere fails with `not-found`. */
     write(path: string, bytes: Uint8Array, options: WriteOptions): Promise<void>;

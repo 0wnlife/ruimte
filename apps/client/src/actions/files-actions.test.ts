@@ -150,7 +150,14 @@ describe('file actions', () => {
         expect(revealed).toEqual(['/repo/src']);
         completed(await registry.execute('file.copyPath', { path: '/repo/src/a.ts', relative: true }, VOICE_ACTION_CALL));
         completed(await registry.execute('file.copyPath', { path: 'src/a.ts', relative: false }, PERSON_ACTION_CALL));
-        expect(copied).toEqual(['src/a.ts', '/repo/src/a.ts']);
+        completed(
+            await registry.execute(
+                'file.copyPath',
+                { path: '/.ruimte-inside/0123456789ab/workspaces/app.worktrees/fix/a.ts', relative: true },
+                PERSON_ACTION_CALL
+            )
+        );
+        expect(copied).toEqual(['src/a.ts', '/repo/src/a.ts', '/workspaces/app.worktrees/fix/a.ts']);
     });
 
     test('files are copied once each, a folder standing for what is selected inside it', async () => {

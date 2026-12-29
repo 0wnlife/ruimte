@@ -1,5 +1,5 @@
 import { Button, Dialog, FileIcon } from '@adecore/ui';
-import { relativeTo } from '@ruimte/contracts';
+import { relativeTo, shownPath } from '@ruimte/contracts';
 import { useTranslation } from 'react-i18next';
 import { useProject } from '@/state/project';
 import { openLocatedFile, useFileChoice } from '@/surface/panels/file-links';
@@ -27,7 +27,7 @@ export function FileChoiceDialog() {
                                 }}
                             >
                                 <FileIcon path={path} size={14} />
-                                <span className="min-w-0 truncate">{folder === null ? path : relativeTo(folder, path)}</span>
+                                <span className="min-w-0 truncate">{shownPath(folder === null ? path : relativeTo(folder, path))}</span>
                             </Button>
                         </li>
                     ))}
