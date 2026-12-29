@@ -25,7 +25,8 @@ import {
     readInside,
     writeInside
 } from '../fs/inside-files.ts';
-import { judgeRead, type InsidePlace, type InsidePlaces } from '../fs/inside-place.ts';
+import { liesIn } from '../fs/inside-lookup.ts';
+import { InsideError, type InsidePlace, type InsidePlaces } from '../fs/inside-place.ts';
 import { grepInside, listInsideFiles, searchInside } from '../fs/inside-search.ts';
 import type { InsideWatcher } from '../fs/inside-watch.ts';
 import { indexLines } from '../fs/line-index.ts';
@@ -44,6 +45,7 @@ import { cachedRepos } from '../git/machine.ts';
 import type { FileMove, LanguageHost } from '../language/host.ts';
 import type { Timers } from '../timers.ts';
 import type { ClientConnection } from '../wire.ts';
+import { namedOnce } from './named-once.ts';
 
 class UploadClosedError extends CodedError<'closed'> {}
 
@@ -136,7 +138,10 @@ export function fsArea(deps: FsDeps): Area {
         name: 'fs',
         sources: [watcher, inside.watcher],
         holders: [watcher, inside.watcher],
-        handlers: (dispatcher) => registerRequests(dispatcher, deps, reads, uploads),
+        handlers: (dispatcher) => {
+            registerWatches(dispatcher, deps);
+            registerRequests(namedOnce(dispatcher, inside.places), deps, reads, uploads);
+        },
         closed: (clientId) => {
             reads.drop(clientId);
             uploads.drop(clientId);
@@ -156,9 +161,35 @@ function refuseClosed(client: ClientConnection): void {
     }
 }
 
+/* The watches, each kept under the path the client asked for: that is what it hears of and lets go by. */
+function registerWatches(dispatcher: Dispatcher, { watcher, inside, machineHome }: Pick<FsDeps, 'watcher' | 'inside' | 'machineHome'>): void {
+    dispatcher.register('fs.watch', async (payload, client) => {
+        if (readInsideOnly(payload.path) !== null) {
+            await inside.watcher.watch(client.id, payload.path);
+
+            return {};
+        }
+
+        await machineHome.refuse(payload.path);
+        await watcher.watch(client.id, payload.path, await machineHome.policy());
+
+        // The socket may have closed while the path was judged, and its cleanup ran before this watch existed.
+        if (client.closed) {
+            watcher.detachAll(client.id);
+        }
+
+        return {};
+    });
+
+    dispatcher.register('fs.unwatch', (payload, client) => {
+        (readInsideOnly(payload.path) === null ? watcher : inside.watcher).unwatch(client.id, payload.path);
+        return {};
+    });
+}
+
 function registerRequests(
-    dispatcher: Dispatcher,
-    { watcher, inside, boundaryOf, machineHome, language }: FsDeps,
+    dispatcher: Pick<Dispatcher, 'register'>,
+    { inside, boundaryOf, machineHome, language }: Omit<FsDeps, 'watcher' | 'timers'>,
     reads: ReplyTurns,
     uploads: Uploads<UploadTarget>
 ): void {
@@ -244,17 +275,23 @@ function registerRequests(
             policy: await machineHome.policy(),
             list: async (folder) => (await listSearchableFiles(folder)).files
         };
-        const found = await locateFile(payload, deps);
-        // An agent inside names a file by its path there, which this machine has under another name or not at all.
-        const named = found.matches.length > 0 ? null : inside.places.nameOf(payload.folder ?? payload.cwd, payload.path);
+        const named = inside.places.nameOf(payload.folder ?? payload.cwd, payload.path);
 
-        if (named === null) {
-            return found;
+        // An agent inside names a file by its path there, which this machine has under another name, or as another file.
+        if (named.kind === 'here' || (await liesIn([payload.cwd, ...(payload.folder === undefined ? [] : [payload.folder])], payload.path))) {
+            return await locateFile(payload, deps);
+        }
+        if (named.kind === 'not-ready') {
+            throw new InsideError('environment-not-ready', named.reason);
+        }
+        if (named.path === null) {
+            return { matches: [] };
         }
 
-        const other = await inside.places.heldPlaceOf(client.id, named);
+        const other = await inside.places.heldPlaceOf(client.id, named.path);
+        const request = { ...payload, path: named.path };
 
-        return other === null ? await locateFile({ ...payload, path: named }, deps) : await locateInside(other, { ...payload, path: named }, async () => []);
+        return other === null ? await locateFile(request, deps) : await locateInside(other, request, async () => []);
     });
 
     dispatcher.register('fs.list', async (payload, client) => {
@@ -471,40 +508,11 @@ function registerRequests(
         return edited.length > 0 ? { edited } : {};
     });
 
-    dispatcher.register('fs.watch', async (payload, client) => {
-        const place = await inside.places.heldPlaceOf(client.id, payload.path);
-
-        if (place !== null) {
-            inside.watcher.watch(client.id, place, await judgeRead(place, payload.path));
-
-            if (client.closed) {
-                inside.watcher.detachAll(client.id);
-            }
-
-            return {};
-        }
-
-        await machineHome.refuse(payload.path);
-        await watcher.watch(client.id, payload.path, await machineHome.policy());
-
-        // The socket may have closed while the path was judged, and its cleanup ran before this watch existed.
-        if (client.closed) {
-            watcher.detachAll(client.id);
-        }
-
-        return {};
-    });
-
-    dispatcher.register('fs.unwatch', (payload, client) => {
-        (readInsideOnly(payload.path) === null ? watcher : inside.watcher).unwatch(client.id, payload.path);
-        return {};
-    });
-
     dispatcher.register('fs.reveal', async (payload, client) => {
         const place = await inside.places.heldPlaceOf(client.id, payload.path);
 
         if (place !== null) {
-            return await revealInside(place, payload.path, payload.copyOnly === true, inside.copies);
+            return await revealInside(place, payload.path, payload, inside.copies);
         }
 
         await machineHome.refuse(payload.path);

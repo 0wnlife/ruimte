@@ -4,6 +4,7 @@ import { basename, dirname, isAbsolute, join, parse, resolve, sep } from 'node:p
 import { CodedError } from '@adecore/agents';
 import { fileExists } from '@adecore/utils/fs';
 import { PROJECT_DIR, type FsBrowseResult } from '@ruimte/contracts';
+import { orUnseen } from '../disk/fs-error.ts';
 import { isDirectory } from '../disk/is-directory.ts';
 import type { FsKind } from '../disk/project-fs.ts';
 import { PROJECT_FILE } from '../projects/project-files.ts';
@@ -85,7 +86,7 @@ export async function browseDirectories(partialPath: string, cwd: string | undef
 /* The same for a folder that exists only inside an environment, held to the project's own folders there. */
 export async function browseInside(place: InsidePlace, target: BrowseTarget, options: Pick<BrowseOptions, 'hidden'> = {}): Promise<FsBrowseResult> {
     const { fs } = place;
-    const kindOf = async (path: string): Promise<FsKind | null> => (await fs.stat(path).catch(() => null))?.kind ?? null;
+    const kindOf = async (path: string): Promise<FsKind | null> => (await orUnseen(fs.stat(path)))?.kind ?? null;
     const folders: FolderReader = {
         names: async (folder) => (await fs.names(folder)).map(({ name, kind }) => ({ name, isDirectory: kind === 'directory' })),
         isDirectory: async (path) => (await kindOf(path)) === 'directory',

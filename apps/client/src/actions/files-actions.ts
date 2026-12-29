@@ -235,7 +235,7 @@ export function filesActions(overrides: Partial<FilesMachine> = {}): ActionHandl
         },
         'file.copyPath': async ({ path, relative }, { actor }) => {
             const absolute = resolvedPath(machine, path, actor.kind);
-            const copied = relative ? relativeTo(projectFolder(), absolute) : shownPath(absolute);
+            const copied = shownPath(relative ? relativeTo(projectFolder(), absolute) : absolute);
             await machine.writeText(copied);
             return { output: { path: absolute, copied } };
         },

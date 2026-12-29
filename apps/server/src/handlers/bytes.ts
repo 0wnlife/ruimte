@@ -9,7 +9,7 @@ import type { InsidePlaces } from '../fs/inside-place.ts';
 export interface BytesDeps {
     sources: ByteSources;
     machineHome: Pick<MachineHome, 'refuse'>;
-    inside: Pick<InsidePlaces, 'heldPlaceOf'>;
+    inside: Pick<InsidePlaces, 'heldPlaceOf' | 'ownPathOf'>;
 }
 
 export function bytesArea(deps: BytesDeps): Area {
@@ -18,7 +18,7 @@ export function bytesArea(deps: BytesDeps): Area {
 
 function registerRequests(dispatcher: Dispatcher, { sources, machineHome, inside }: BytesDeps): void {
     dispatcher.register('bytes.read', async (payload, client) => {
-        const { resource } = payload;
+        const resource = payload.resource.kind === 'file' ? { ...payload.resource, path: await inside.ownPathOf(payload.resource.path) } : payload.resource;
         // An archive is opened on the machine only, so an entry of one inside is refused below.
         const place = resource.kind === 'file' && resource.entry === undefined ? await inside.heldPlaceOf(client.id, resource.path) : null;
 
@@ -29,7 +29,7 @@ function registerRequests(dispatcher: Dispatcher, { sources, machineHome, inside
         const { bytes, ...header } =
             resource.kind === 'file' && place !== null
                 ? await readGuestPiece(await servedInside(place, resource.path), payload)
-                : await readBytes(sources, payload, client.id);
+                : await readBytes(sources, { ...payload, resource }, client.id);
 
         return pieceReply(payload, client, header, bytes);
     });

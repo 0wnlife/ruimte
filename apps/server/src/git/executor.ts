@@ -70,7 +70,7 @@ const OWNED_BY_ANOTHER: Record<string, string> = { GIT_CONFIG_COUNT: '1', GIT_CO
  */
 function withoutGit(error: unknown, program: string, timeoutMs: number | undefined): GitResult<Uint8Array> {
     if (error instanceof ProjectFsError && error.code === 'not-started') {
-        return { code: 128, stdout: new Uint8Array(), stderr: `${program} could not be started` };
+        return { code: 128, stdout: new Uint8Array(), stderr: notStarted(program) };
     }
     if (error instanceof ProjectFsError && error.code === 'timeout' && timeoutMs !== undefined) {
         return { code: KILLED_CODE, stdout: new Uint8Array(), stderr: '', timedOut: true };
@@ -125,11 +125,16 @@ class LineReader {
     }
 }
 
+function notStarted(program: string): string {
+    return `${program} could not be started`;
+}
+
 /*
- * Throws when git found no repository inside while the folder is in one whose git folder the environment does not show, as
- * for a worktree of a repository elsewhere. It would read as a folder in no repository, which the person knows is not so.
+ * Throws when git found no repository inside while the folder is in one: its git folder is not shown there, as for a
+ * worktree of a repository elsewhere, or the environment has no git. Either would read as a folder in no repository, which
+ * the person knows is not so.
  */
-async function refuseUnshown(fs: ProjectFs, cwd: string): Promise<void> {
+async function refuseUnfound(fs: ProjectFs, cwd: string, stderr: string): Promise<void> {
     const gitFolder = fs.place.kind === 'mounted' ? await gitFolderOf(cwd) : null;
 
     if (gitFolder === null) {
@@ -144,6 +149,10 @@ async function refuseUnshown(fs: ProjectFs, cwd: string): Promise<void> {
         }
 
         throw error;
+    }
+
+    if (stderr === notStarted('git')) {
+        throw new RunsInsideError('runs-inside', 'Git runs inside the environment of this project, and could not be started there. Install git in it first.');
     }
 }
 
@@ -179,7 +188,7 @@ export function gitExecutorOn(fs: ProjectFs): GitExecutor {
             }
             // What git says when it finds no repository, among other things.
             if (result.code === 128) {
-                await refuseUnshown(fs, cwd);
+                await refuseUnfound(fs, cwd, result.stderr);
             }
 
             return result;

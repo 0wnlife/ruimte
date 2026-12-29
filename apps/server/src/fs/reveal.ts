@@ -49,7 +49,7 @@ export async function revealInFileManager(path: string): Promise<void> {
 export async function revealInside(
     place: InsidePlace,
     path: string,
-    copyOnly: boolean,
+    { copyOnly = false, maxBytes }: { copyOnly?: boolean; maxBytes?: number },
     copies: Pick<InsideCopies, 'copy'>,
     reveal: (path: string) => Promise<void> = revealInFileManager
 ): Promise<FsRevealResult> {
@@ -66,7 +66,7 @@ export async function revealInside(
         );
     }
 
-    const copy = await copies.copy(place.fs, asked);
+    const copy = await copies.copy(place.fs, asked, { maxBytes });
 
     if (!copyOnly) {
         await reveal(copy);

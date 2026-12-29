@@ -206,13 +206,14 @@ export class GitStatusWatcher {
 
     /*
      * Moves every watched folder of the machine to where git for it runs now, so none goes on here for a project that was
-     * bound to an environment. One whose environment is not ready waits, and its client asks and reads why.
+     * bound to an environment. One whose environment is not ready waits, and its client asks and reads why. `judge` refuses a
+     * folder no client may ask about, since one that waited could not be judged while its environment was not there.
      */
-    async placeAgain(placeOf: (cwd: string) => Promise<FsLookup>): Promise<void> {
-        await Promise.all([...this.ofMachine].map((subscription) => this.move(subscription, placeOf)));
+    async placeAgain(placeOf: (cwd: string) => Promise<FsLookup>, judge: (cwd: string) => Promise<void>): Promise<void> {
+        await Promise.all([...this.ofMachine].map((subscription) => this.move(subscription, placeOf, judge)));
     }
 
-    private async move(subscription: Subscription, placeOf: (cwd: string) => Promise<FsLookup>): Promise<void> {
+    private async move(subscription: Subscription, placeOf: (cwd: string) => Promise<FsLookup>, judge: (cwd: string) => Promise<void>): Promise<void> {
         const { clientId, cwd } = subscription;
         const lookup = await placeOf(cwd);
         const placedIn = lookup.kind === 'ready' ? cacheKey(lookup.fs.place, cwd) : null;
@@ -228,7 +229,7 @@ export class GitStatusWatcher {
         try {
             if (lookup.kind === 'ready') {
                 await onGit(gitExecutorOn(lookup.fs), async () => {
-                    await this.watch(clientId, cwd);
+                    await this.watch(clientId, cwd, judge(cwd));
                     // Its watch published nothing yet, so this run tells the client.
                     await this.status(cwd);
                 });

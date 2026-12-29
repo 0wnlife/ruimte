@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { spawnChatProcess } from '@adecore/agents/chat';
 import { insideOnlyFrom } from '../disk/inside-path.ts';
 import { insideTrashOf } from '../disk/inside-trash.ts';
+import { MachineHome } from '../disk/machine-home.ts';
 import { projectKey } from '../disk/place-key.ts';
 import { startGuestFs, type GuestFs } from '../environments/guest-client.ts';
 import { MountedFs } from '../environments/mounted-fs.ts';
@@ -79,7 +80,8 @@ beforeAll(async () => {
         fs: new MountedFs(guest, { life: 1, paths: new PathMap(key, [{ host: machineProject, inside: project }]), title: 'Box' }),
         roots: [shown('app.worktrees')],
         folder: machineProject,
-        within: null
+        within: null,
+        home: new MachineHome(join(base, 'home'))
     };
 });
 
@@ -146,7 +148,7 @@ describe.skipIf(process.platform === 'win32')('a worktree that exists only insid
 
         const { entries: trashed } = await guest.list(insideTrashOf(guest, trees), { depth: 2 });
 
-        expect(trashed.filter((entry) => entry.kind === 'file').map((entry) => entry.name)).toEqual(['moved.md']);
+        expect(trashed.filter((entry) => entry.kind === 'file').map((entry) => entry.name)).toEqual(['.gitignore', 'moved.md']);
     });
 
     test('a check that passed changes nothing until it runs, and looks again then', async () => {
@@ -167,7 +169,7 @@ describe.skipIf(process.platform === 'win32')('a worktree that exists only insid
     });
 
     test('watches a change made inside', async () => {
-        const watcher = new InsideWatcher();
+        const watcher = new InsideWatcher({ places: { heldPlaceOf: async () => place }, work: { onMove: () => () => undefined } });
         const changed: string[][] = [];
 
         watcher.subscribe('client', (event) => {
@@ -175,7 +177,7 @@ describe.skipIf(process.platform === 'win32')('a worktree that exists only insid
                 changed.push((event.payload as { changedPaths?: string[] }).changedPaths ?? []);
             }
         });
-        watcher.watch('client', place, folder);
+        await watcher.watch('client', folder);
         // The guest's watch is up once it answers a request sent after it.
         await guest.stat(inside);
         await writeFile(join(inside, 'src', 'later.ts'), 'export {};\n');
@@ -185,11 +187,11 @@ describe.skipIf(process.platform === 'win32')('a worktree that exists only insid
 
     test('copies a file larger than one read out to the machine, and a folder without its links', async () => {
         const copies = new InsideCopies({ temp });
-        const file = await revealInside(place, join(folder, 'big.bin'), true, copies);
+        const file = await revealInside(place, join(folder, 'big.bin'), { copyOnly: true }, copies);
         expect(new Uint8Array(await readFile(file.copy!))).toEqual(big);
 
-        const docs = await revealInside(place, join(folder, 'docs'), true, copies);
+        const docs = await revealInside(place, join(folder, 'docs'), { copyOnly: true }, copies);
         expect(await readdir(docs.copy!)).toEqual(['readme.md']);
-        await expect(revealInside(place, shown('machine-temp'), true, copies)).rejects.toMatchObject({ code: 'outside-project' });
+        await expect(revealInside(place, shown('machine-temp'), { copyOnly: true }, copies)).rejects.toMatchObject({ code: 'outside-project' });
     });
 });

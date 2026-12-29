@@ -56,13 +56,14 @@ describe('a path that exists only inside', () => {
 test('a path an agent names as it sees it inside goes by its folder here, or by its own spelling where only the environment has it', () => {
     const folder = join(root, 'app');
 
-    expect(namedInside(folder, '/workspaces/app/src/a.ts')).toBe(join(folder, 'src', 'a.ts'));
-    expect(namedInside(folder, '/workspaces/app.worktrees/fix')).toBe(app.at('/workspaces/app.worktrees/fix'));
-    expect(namedInside(folder, 'src/a.ts')).toBeNull();
-    expect(namedInside(join(root, 'elsewhere'), '/workspaces/app/src/a.ts')).toBeNull();
+    expect(namedInside(folder, '/workspaces/app/src/a.ts')).toEqual({ kind: 'inside', path: join(folder, 'src', 'a.ts') });
+    expect(namedInside(folder, '/workspaces/app.worktrees/fix')).toEqual({ kind: 'inside', path: app.at('/workspaces/app.worktrees/fix') });
+    expect(namedInside(folder, 'src/a.ts')).toEqual({ kind: 'here' });
+    expect(namedInside(folder, app.at('/workspaces/app.worktrees/fix'))).toEqual({ kind: 'here' });
+    expect(namedInside(join(root, 'elsewhere'), '/workspaces/app/src/a.ts')).toEqual({ kind: 'here' });
     expect(insideRootsOf(folder)).toEqual([app.at('/workspaces/app.worktrees')]);
 
     app.refuse('Box is stopped');
 
-    expect(namedInside(folder, '/workspaces/app/src/a.ts')).toBeNull();
+    expect(namedInside(folder, '/workspaces/app/src/a.ts')).toEqual({ kind: 'not-ready', reason: 'Box is stopped' });
 });

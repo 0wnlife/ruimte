@@ -1,6 +1,10 @@
 import { afterEach, expect, jest, test } from 'bun:test';
-import { bootArgs, hostPath, integrationArgs, type BootRun } from '../environments/boot.ts';
+import { pathToFileURL } from 'node:url';
+import { insideOnlyFrom } from '../disk/inside-path.ts';
+import { projectKey } from '../disk/place-key.ts';
+import { bootArgs, integrationArgs, type BootRun } from '../environments/boot.ts';
 import type { TerminalPlace } from '../environments/environments.ts';
+import { PathMap } from '../environments/path-map.ts';
 import type { TerminalEnvironments } from './manager.ts';
 import { INSIDE_SHELL_INTEGRATION } from './shell-integration.ts';
 import { Recorder, makeHarness, type Harness } from './test-helpers.ts';
@@ -17,6 +21,8 @@ afterEach(async () => {
  * `mounts`.
  */
 function insideEverywhere(runs: BootRun[], mounts: { host: string; inside: string }[]): TerminalEnvironments {
+    const paths = new PathMap(projectKey('p1'), mounts);
+
     return {
         ownerOf: () => ({ kind: 'project', projectId: 'p1' }),
         placeTerminal: ({ run, sessionId }): Promise<TerminalPlace> => {
@@ -28,7 +34,7 @@ function insideEverywhere(runs: BootRun[], mounts: { host: string; inside: strin
                     shell: 'exec-client',
                     args: ['boot'],
                     env: { RUIMTE_SESSION_ID: sessionId },
-                    hostPath: (path: string) => hostPath(path, mounts),
+                    hostPath: (path: string) => paths.fromInside(path),
                     hostFile: () => null,
                     pidFile: '/tmp/pid',
                     signal: () => undefined,
@@ -122,11 +128,12 @@ test('the shell of a bound folder gets the integration, and the cwd it reports i
     expect(recorder.output).not.toContain('/workspaces/app');
     expect((await sessions.manager.attach('shell', 'other', 80, 24)).screen).toContain('"cwd":"/home/person/app/src"');
 
-    // A folder inside that no mount shows leaves the cwd unknown.
+    // A folder that exists only inside goes by the path that names it as one there.
+    const named = insideOnlyFrom(projectKey('p1'), ['workspaces', 'app.worktrees', 'fix']);
     jest.useFakeTimers();
-    pty.emit('\r\n\x1b]7;file://localhost/root\x07$ ');
+    pty.emit('\r\n\x1b]7;file://localhost/workspaces/app.worktrees/fix\x07$ ');
     jest.advanceTimersByTime(16);
     jest.useRealTimers();
-    expect(recorder.output).toContain('\x1b]7;unknown\x07');
-    expect((await sessions.manager.attach('shell', 'third', 80, 24)).screen).toContain('"cwd":null');
+    expect(recorder.output).toContain(`\x1b]7;${pathToFileURL(named).href}\x07`);
+    expect((await sessions.manager.attach('shell', 'third', 80, 24)).screen).toContain(`"cwd":${JSON.stringify(named)}`);
 });

@@ -2,6 +2,7 @@ import { absoluteOf, consolesFolderOf, isPathBelow, PRIVATE_DIR, PROJECT_DIR } f
 import { useEffect, useState } from 'react';
 import { useFolderWatch } from '@/controllers/fs-watch';
 import { consoleFilesOf } from '@/database/console-file';
+import { unnamedChange } from '@/state/changed-paths';
 import { endpointKey } from '@/state/keys';
 import { useProject } from '@/state/project';
 import { fireAndForget, readOnEveryOpen, TransportError } from '@/transport-api/transport';
@@ -60,7 +61,7 @@ export function useConsoleFiles(): ConsoleFiles {
             return;
         }
         return transport.on('fs.changed', (payload) => {
-            if (payload.paths.some((path) => path === watched || isPathBelow(watched, path))) {
+            if (unnamedChange(payload, watched) || payload.paths.some((path) => path === watched || isPathBelow(watched, path))) {
                 setReads((count) => count + 1);
             }
         });

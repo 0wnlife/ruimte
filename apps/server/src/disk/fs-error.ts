@@ -50,6 +50,27 @@ export function isHidden(error: unknown): boolean {
     return error instanceof ProjectFsError && (error.code === 'outside-root' || error.code === 'denied');
 }
 
+/* Whether a failure is of the environment itself, which did not answer: it says nothing of any path, now or later. */
+export function isUnanswered(error: unknown): boolean {
+    return error instanceof ProjectFsError && (error.code === 'ended' || error.code === 'not-ready' || error.code === 'timeout');
+}
+
+/*
+ * What a folder on the way through a tree holds, for a walk that goes on without the ones it cannot read: null when it went
+ * away, `unread` when it is there and may hold something. An environment that does not answer ends the walk.
+ */
+export async function orUnread<T>(answer: Promise<T>): Promise<T | 'unread' | null> {
+    try {
+        return await orAbsent(answer);
+    } catch (error) {
+        if (isUnanswered(error)) {
+            throw error;
+        }
+
+        return 'unread';
+    }
+}
+
 /* `orAbsent` that takes a hidden path as nothing too, for a caller that goes by what it can see. */
 export async function orUnseen<T>(answer: Promise<T>): Promise<T | null> {
     try {
