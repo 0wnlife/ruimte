@@ -1,5 +1,9 @@
+import { CodedError } from '@adecore/agents';
 import type { Area } from '../area.ts';
+import type { Environments } from '../environments/environments.ts';
+import { errorText } from '../error-text.ts';
 import { forgetRepos } from '../git/repo-cache.ts';
+import { gitExecutorOn, MACHINE_GIT } from '../git/run.ts';
 import { accountsArea } from '../handlers/accounts.ts';
 import { activityArea } from '../handlers/activity.ts';
 import { agentRegistryArea } from '../handlers/agent-registry.ts';
@@ -25,7 +29,7 @@ import { editorAssistArea } from '../handlers/editor-assist.ts';
 import { environmentArea } from '../handlers/environment.ts';
 import { extensionsArea } from '../handlers/extensions.ts';
 import { fsArea } from '../handlers/fs.ts';
-import { gitArea } from '../handlers/git.ts';
+import { gitArea, type GitPlaceOf } from '../handlers/git.ts';
 import { hostArea } from '../handlers/host.ts';
 import { languageArea } from '../handlers/language.ts';
 import { launchesArea } from '../handlers/launches.ts';
@@ -145,7 +149,7 @@ export function daemonAreas(input: AreaInput, later: AreaLater): Area[] {
         draftArea({ drafts: work.drafts, deviceOf: deviceNames(input) }),
         skillArea({ skills: () => agents.skills.list() }),
         activityArea({ activity: work.activity }),
-        gitArea(gitDeps(input)),
+        gitArea(gitDeps(input), gitPlaceOf(input.environments.environments)),
         hostArea({ changes: input.git.shownChanges, machineHome: machine.machineHome, folderOf: (projectId) => store.index.folderOf(projectId) }),
         mergeProposalsArea({ proposals: input.git.mergeProposals }),
         agentWorkLifecycle(work, stores.outbox),
@@ -172,7 +176,12 @@ export function daemonAreas(input: AreaInput, later: AreaLater): Area[] {
         devicesLifecycle(devices),
         deviceArea({ devices: devices.devices, control: devices.deviceControl, watch: devices.deviceWatch, streamingAllowed, home: runtime.config.home }),
         projectArea(projectDeps(input)),
-        projectFoldersArea({ folders: input.git.addedFolders, folderOf: (projectId) => store.index.folderOf(projectId), changed: () => forgetRepos() }),
+        projectFoldersArea({
+            folders: input.git.addedFolders,
+            folderOf: (projectId) => store.index.folderOf(projectId),
+            isInside: (projectId) => input.environments.environments.locationOf(projectId) !== null,
+            changed: () => forgetRepos()
+        }),
         drawingArea({ store: projects.drawings }),
         diagramArea({ store: projects.diagrams }),
         launchesArea({ store: launches.store, runner: launches.runner, approvals: launches.approvals, beforeStart: launches.beforeStart }),
@@ -200,4 +209,29 @@ export function daemonAreas(input: AreaInput, later: AreaLater): Area[] {
         reachArea({ reach: network.reach }),
         networkLifecycle(network)
     ];
+}
+
+/*
+ * Where a git request runs: inside the environment of a project that lives there, named by the request's project or
+ * location, else on the machine. An environment that is not ready refuses with the reason; nothing runs here instead.
+ */
+function gitPlaceOf(environments: Environments): GitPlaceOf {
+    return async (payload) => {
+        const { projectId, location } = (payload ?? {}) as { projectId?: unknown; location?: { environment?: unknown; instance?: unknown } };
+        const inside =
+            typeof projectId === 'string'
+                ? environments.locationOf(projectId)
+                : typeof location?.environment === 'string' && typeof location.instance === 'string'
+                  ? { environment: location.environment, instance: location.instance }
+                  : null;
+
+        if (inside === null) {
+            return MACHINE_GIT;
+        }
+        try {
+            return gitExecutorOn(environments.fsAt(inside));
+        } catch (e) {
+            throw new CodedError('environment-not-ready', errorText(e));
+        }
+    };
 }

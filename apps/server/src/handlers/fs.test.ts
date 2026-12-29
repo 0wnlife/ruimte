@@ -6,6 +6,9 @@ import { FakeWatch } from '@adecore/agents/testing';
 import { BYTES_READ_MAX_BYTES, FS_WRITE_PIECE_BYTES, type FsListResult, type ServerFrame } from '@ruimte/contracts';
 import { MachineHome } from '../disk/machine-home.ts';
 import { Dispatcher } from '../dispatcher.ts';
+import { InsideCopies } from '../fs/inside-copies.ts';
+import { NO_INSIDE } from '../fs/inside-place.ts';
+import { InsideWatcher } from '../fs/inside-watch.ts';
 import { readServedFile } from '../fs/read.ts';
 import { FolderWatcher } from '../fs/watch.ts';
 import { realTimers } from '../timers.ts';
@@ -47,9 +50,12 @@ beforeEach(async () => {
         boundaryOf: async () => ({ folders: [root], worktreesOf: async () => [], worktreesRoot: join(home, 'worktrees') }),
         machineHome,
         language: NO_LANGUAGE_SERVERS,
-        timers: realTimers
+        timers: realTimers,
+        inside: NO_INSIDE,
+        insideWatcher: new InsideWatcher(),
+        copies: new InsideCopies()
     }).handlers?.(dispatcher);
-    bytesArea({ sources: byteSourcesWith({ file: readServedFile }), machineHome }).handlers?.(dispatcher);
+    bytesArea({ sources: byteSourcesWith({ file: readServedFile }), machineHome, inside: NO_INSIDE }).handlers?.(dispatcher);
 });
 
 afterEach(async () => {
@@ -326,7 +332,10 @@ describe('files that go past the language servers', () => {
             boundaryOf: async () => ({ folders: [root], worktreesOf: async () => [], worktreesRoot: join(home, 'worktrees') }),
             machineHome: new MachineHome(home),
             language: language as never,
-            timers: realTimers
+            timers: realTimers,
+            inside: NO_INSIDE,
+            insideWatcher: new InsideWatcher(),
+            copies: new InsideCopies()
         }).handlers?.(dispatcher);
         return { calls, edits };
     }
@@ -666,7 +675,10 @@ describe('bytes within a project', () => {
             boundaryOf: async () => ({ folders: [root], worktreesOf: async () => [], worktreesRoot: join(home, 'worktrees') }),
             machineHome: new MachineHome(home),
             language: NO_LANGUAGE_SERVERS,
-            timers: realTimers
+            timers: realTimers,
+            inside: NO_INSIDE,
+            insideWatcher: new InsideWatcher(),
+            copies: new InsideCopies()
         });
 
         area.handlers?.(own);

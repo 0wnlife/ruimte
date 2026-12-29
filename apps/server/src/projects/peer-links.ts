@@ -5,6 +5,7 @@ import { RuntimeModeSchema, isCanvasView, type PeerLink, type ProjectContent, ty
 import { z } from 'zod';
 import { ClientSinks } from '../client-sinks.ts';
 import type { SessionSink } from '../wire.ts';
+import { MACHINE_PLACE, type PlacedFolder } from './untrusted.ts';
 
 const LinkSchema = z.looseObject({
     projectId: z.string().min(1),
@@ -17,7 +18,9 @@ const TaskRecordSchema = z.object({
     projectId: z.string().min(1),
     cwd: z.string().min(1),
     /* Whether this machine made the folder for the task, which a person removes and nothing else does. */
-    worktree: z.boolean()
+    worktree: z.boolean(),
+    /* The instance the folder lies inside (`PlacedFolder.place`); absent for a folder on the machine. */
+    place: z.string().min(1).optional()
 });
 
 /* Where this machine started a task of another machine, which only this machine writes down. */
@@ -34,11 +37,27 @@ const PeerFileSchema = z.looseObject({
 
 type PeerFile = z.infer<typeof PeerFileSchema>;
 
-const WorktreeSchema = z.looseObject({ cwd: z.string().min(1), branch: z.string().min(1).optional() });
+// `place` is absent for a folder on the machine, so a record an earlier release wrote keeps its meaning and its id.
+const WorktreeSchema = z.looseObject({ cwd: z.string().min(1), branch: z.string().min(1).optional(), place: z.string().min(1).optional() });
 
-/* The record of a folder is keyed on a hash, since a path of any length is no file name. */
-function folderKey(cwd: string): string {
-    return createHash('sha256').update(cwd).digest('hex');
+type WorktreeRecord = z.infer<typeof WorktreeSchema>;
+
+function placeOfRecord(record: { place?: string | undefined }): string {
+    return record.place ?? MACHINE_PLACE;
+}
+
+/*
+ * The record of a folder is keyed on a hash, since a path of any length is no file name. A folder inside an instance
+ * hashes with its place, so the same path inside and here are two records.
+ */
+function folderKey(cwd: string, place: string): string {
+    return createHash('sha256')
+        .update(place === MACHINE_PLACE ? cwd : `${place}\0${cwd}`)
+        .digest('hex');
+}
+
+function placed(place: string): { place?: string } {
+    return place === MACHINE_PLACE ? {} : { place };
 }
 
 /* What a link is until a person says otherwise: an agent from the other machine asks before it acts. */
@@ -77,13 +96,17 @@ export function withHiddenCanvases<T extends ProjectContent>(content: T, hidden:
 export class PeerLinks {
     private readonly files: RecordDirectory<PeerFile>;
     // Every folder this machine made from work another machine sent. A link can go, the folder and what it holds stay.
-    private readonly worktrees: RecordDirectory<z.infer<typeof WorktreeSchema>>;
+    private readonly worktrees: RecordDirectory<WorktreeRecord>;
     private readonly sinks = new ClientSinks();
     private readonly clock: () => number;
 
     constructor(home: string, clock: () => number = Date.now) {
         this.files = new RecordDirectory({ dir: join(home, 'peers'), schema: PeerFileSchema, idOf: (file) => file.machineId });
-        this.worktrees = new RecordDirectory({ dir: join(home, 'peer-worktrees'), schema: WorktreeSchema, idOf: (record) => folderKey(record.cwd) });
+        this.worktrees = new RecordDirectory({
+            dir: join(home, 'peer-worktrees'),
+            schema: WorktreeSchema,
+            idOf: (record) => folderKey(record.cwd, placeOfRecord(record))
+        });
         this.clock = clock;
     }
 
@@ -92,14 +115,15 @@ export class PeerLinks {
         await Promise.all([this.files.load(), this.worktrees.load()]);
     }
 
-    /* The folders made from another machine's work, whose contents that machine wrote and this one never vouched for. */
-    worktreeFolders(): string[] {
-        const recorded = this.files.all().flatMap((file) =>
-            Object.values(file.tasks ?? {})
-                .filter((record) => record.worktree)
-                .map((record) => record.cwd)
-        );
-        return [...new Set([...recorded, ...this.worktrees.all().map((record) => record.cwd)])];
+    /* The folders made from another machine's work, whose contents that machine wrote and this one never vouched for, each with its place. */
+    worktreeFolders(): PlacedFolder[] {
+        const recorded = this.files.all().flatMap((file) => Object.values(file.tasks ?? {}).filter((record) => record.worktree));
+        const folders = new Map<string, PlacedFolder>();
+        for (const record of [...recorded, ...this.worktrees.all()]) {
+            const place = placeOfRecord(record);
+            folders.set(folderKey(record.cwd, place), { place, path: record.cwd });
+        }
+        return [...folders.values()];
     }
 
     /* Every client hears when a link is made, changed or removed. */
@@ -146,24 +170,27 @@ export class PeerLinks {
         return Object.entries(this.files.get(machineId)?.tasks ?? {});
     }
 
-    /* The local branches whose work came from another machine, so a branch cut from one is untrusted too. */
-    peerBranches(): string[] {
-        return this.worktrees.all().flatMap((record) => (record.branch === undefined ? [] : [record.branch]));
+    /*
+     * The local branches whose work came from another machine, in the repositories of one place, so a branch cut from one
+     * is untrusted too. A branch of a repository inside says nothing of a branch of the same name here.
+     */
+    peerBranches(place: string = MACHINE_PLACE): string[] {
+        return this.worktrees.all().flatMap((record) => (record.branch === undefined || placeOfRecord(record) !== place ? [] : [record.branch]));
     }
 
     /*
      * Makes a folder one this machine never vouched for, whoever asked for it and whether or not a link is left.
      * A branch written down once stays when the folder is written again without one.
      */
-    async untrustFolder(cwd: string, branch?: string): Promise<void> {
-        const kept = branch ?? this.worktrees.get(folderKey(cwd))?.branch;
-        await this.worktrees.write({ cwd, ...(kept === undefined ? {} : { branch: kept }) });
+    async untrustFolder(cwd: string, branch?: string, place: string = MACHINE_PLACE): Promise<void> {
+        const kept = branch ?? this.worktrees.get(folderKey(cwd, place))?.branch;
+        await this.worktrees.write({ cwd, ...(kept === undefined ? {} : { branch: kept }), ...placed(place) });
     }
 
     async recordTask(machineId: string, nodeId: string, record: PeerTaskRecord): Promise<void> {
         // Whether or not the link is still there: the folder exists and holds that machine's files either way.
         if (record.worktree) {
-            await this.untrustFolder(record.cwd);
+            await this.untrustFolder(record.cwd, undefined, placeOfRecord(record));
         }
         const file = this.files.get(machineId);
         if (file !== undefined) {

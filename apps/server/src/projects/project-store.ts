@@ -1,10 +1,9 @@
 import { randomBytes } from 'node:crypto';
 import { mkdir, readFile, rm, rmdir } from 'node:fs/promises';
-import { basename, dirname, join } from 'node:path';
+import { basename, dirname, join, posix } from 'node:path';
 import { SYSTEM_WATCH, type DirectoryWatcher, type WatchSeams } from '@adecore/agents';
 import { KeyedSerializer, Serializer } from '@adecore/utils/async';
-import { isNotFound } from '@adecore/utils/errors';
-import { fileExists, writeAtomic } from '@adecore/utils/fs';
+import { writeAtomic } from '@adecore/utils/fs';
 import { isWithin } from '@adecore/utils/path';
 import { revisionConflictMessage } from '@ruimte/actions';
 import {
@@ -36,6 +35,7 @@ import {
     type ProjectNodeOverlay,
     type ProjectOpenPayload,
     type ProjectOpenResult,
+    type ProjectRegisterPayload,
     type ProjectSetIconPayload,
     type ProjectSetIdentityPayload,
     type ProjectSetViewImagePayload,
@@ -49,8 +49,9 @@ import {
 } from '@ruimte/contracts';
 import { bestEffort } from '../best-effort.ts';
 import { ClientSinks } from '../client-sinks.ts';
-import { isDirectory } from '../disk/is-directory.ts';
 import type { MachineHome } from '../disk/machine-home.ts';
+import { hostFs, type ProjectFs } from '../disk/project-fs.ts';
+import { insideWorktreeRoot, LocationNotReady, locationKey, type InsideLocation, type ProjectFsSource } from '../environments/location.ts';
 import { errorText } from '../error-text.ts';
 import type { SessionEvent, SessionSink } from '../wire.ts';
 import { moveDesignFolders, settleDesignFolders, takenDesignFolders, type DesignAtWork } from './design-folders.ts';
@@ -60,6 +61,7 @@ import { splitLegacy, type LoadedFiles, type TrackedProbe } from './legacy-split
 import type { ProjectOverlays } from './overlays.ts';
 import { withHiddenCanvases, type PeerLinks } from './peer-links.ts';
 import { placementsOf, withPlacements, withoutPlacements, type PlacedStore } from './placed-store.ts';
+import { existsIn, isFolderIn, makeFolder, onMachine, removeFile, removeTree, textIn, watchSeamsOf } from './project-disk.ts';
 import { ProjectError } from './project-error.ts';
 import {
     diagramsDirOf,
@@ -86,7 +88,7 @@ import { ProjectFolderWatch, type FolderChange } from './project-folder-watch.ts
 import { ProjectHolds } from './project-holds.ts';
 import { readIdeaName } from './project-identity.ts';
 import { placesOf, ProjectIndex, type IndexedPlace } from './project-index.ts';
-import { ProjectRegistry, type RegistryEntry } from './project-registry.ts';
+import { entryAt, ProjectRegistry, type RegistryEntry } from './project-registry.ts';
 import { isIconFile, sameIcon, ProjectSummaries } from './project-summaries.ts';
 import { ProjectWakes } from './project-wakes.ts';
 import {
@@ -95,6 +97,7 @@ import {
     ProjectWriteStuck,
     pendingWritePathOf,
     recoverProjectWrite,
+    writeIOOn,
     writeProjectFiles,
     type ProjectWriteIO
 } from './project-write.ts';
@@ -125,9 +128,33 @@ function asProjectError(e: unknown): unknown {
 }
 
 /* The overlay the private file holds now, whose entries a shared view of a kind this version does not know keeps. */
-async function keptOverlayOf(path: string): Promise<Record<string, ProjectNodeOverlay>> {
-    const read = await readPrivateFile(privatePathOf(path), { setAside: false }).catch(() => null);
+async function keptOverlayOf(path: string, fs: ProjectFs): Promise<Record<string, ProjectNodeOverlay>> {
+    const read = await readPrivateFile(privatePathOf(path), { setAside: false, fs }).catch(() => null);
     return read?.kind === 'ok' ? read.document.overlay : {};
+}
+
+/* Before an environment is wired, or in a test of folder projects: only the machine's own disk. */
+const MACHINE_ONLY: ProjectFsSource = {
+    fsAt: (location) => {
+        if (location !== null) {
+            throw new LocationNotReady(`No environment ${location.environment} on this machine`);
+        }
+        return hostFs;
+    },
+    admit: (location) => Promise.reject(new LocationNotReady(`No environment ${location.environment} on this machine`)),
+    readyAt: () => false,
+    prepareAt: () => undefined,
+    onReadyChange: () => () => undefined,
+    worktreeRootOf: (_place, path) => insideWorktreeRoot(path)
+};
+
+/* A POSIX path inside an instance as the registry keeps it: normalized, without a trailing slash. */
+function insideFolderOf(path: string): string {
+    return posix.normalize(path).replace(/(.)\/+$/, '$1');
+}
+
+function placeOf(entry: RegistryEntry): InsideLocation | null {
+    return entry.location == null ? null : { environment: entry.location.environment, instance: entry.location.instance };
 }
 
 function newId(): string {
@@ -150,7 +177,7 @@ function identityChanged(entry: RegistryEntry, content: ProjectContent): boolean
 export interface ProjectViewFiles {
     readonly noun: 'drawing' | 'diagram';
     /* Deletes every file whose view is not in `keep`. The project need not be open, so its file's path comes along. */
-    removeOrphans(projectId: string, documentPath: string, keep: Set<string>): Promise<void>;
+    removeOrphans(projectId: string, documentPath: string, keep: Set<string>, fs: ProjectFs): Promise<void>;
     /* Watches the folders of an open project anew: a watcher on a folder git removed and made again never hears of it. */
     watchAgain(projectId: string): Promise<void>;
     closeProject(projectId: string): void;
@@ -158,6 +185,8 @@ export interface ProjectViewFiles {
 
 export interface ProjectPlace {
     documentPath: string;
+    /* The file system the project lives on. */
+    fs: ProjectFs;
     views: ProjectView[];
     shared: string[];
 }
@@ -241,6 +270,8 @@ interface OpenProject {
     overlayFields: string[];
     // The views that live in the shared file, which is what a save has to be told to change.
     shared: string[];
+    // The file system it was opened on, which stays its own until it is let go of.
+    fs: ProjectFs;
     watcher: DirectoryWatcher | null;
     cancelSettle: (() => void) | null;
     // The burst that is settling touched an icon file, so the folder has to be read again.
@@ -263,7 +294,8 @@ interface CurrentDocument {
 type SessionEnder = (kind: 'terminal' | 'chat', nodeId: string, closing?: boolean) => Promise<void>;
 
 /* Told what a person's save changed, with the views as they were before it and as it wrote them. */
-type SaveListener = (folder: string, before: readonly ProjectView[], after: readonly ProjectView[]) => Promise<void>;
+/* `folder` and `projectId` are the saved project's: its path inside, for one that lives in an environment. */
+type SaveListener = (folder: string, before: readonly ProjectView[], after: readonly ProjectView[], projectId: string) => Promise<void>;
 
 export interface ProjectLinks {
     tracked: TrackedProbe;
@@ -348,6 +380,8 @@ export class ProjectStore {
     private readonly links: ProjectLinks;
     private readonly seams: WatchSeams;
     private readonly writeIO: ProjectWriteIO;
+    // Where a project's files are: the machine's disk, or the file guest of the environment it lives in.
+    private files: ProjectFsSource = MACHINE_ONLY;
 
     constructor(home: string, links: ProjectLinks, overlays: ProjectOverlays, seams: WatchSeams = SYSTEM_WATCH, writeIO: ProjectWriteIO = PROJECT_WRITE_IO) {
         this.home = home;
@@ -368,6 +402,77 @@ export class ProjectStore {
     }
 
     /*
+     * Where the projects that live in an environment are reached, once the environments are wired. An instance whose
+     * readiness changes changes the rows of the projects in it, so every client hears their summaries again.
+     */
+    useFiles(files: ProjectFsSource): void {
+        this.files = files;
+        this.summaries.useFiles(files);
+        files.onReadyChange((key) => {
+            for (const entry of this.registry.cached()) {
+                if (entry.location != null && locationKey(entry.location) === key) {
+                    this.publish(entry);
+                }
+            }
+            void this.watchFolders();
+        });
+    }
+
+    /* The file system of a project, refused with the reason when it lives in an environment that is not ready. */
+    private fsOfEntry(entry: RegistryEntry): ProjectFs {
+        try {
+            return this.files.fsAt(placeOf(entry));
+        } catch (e) {
+            if (e instanceof LocationNotReady) {
+                throw new ProjectError('environment-not-ready', e.message);
+            }
+            throw e;
+        }
+    }
+
+    private fsOrNull(entry: RegistryEntry): ProjectFs | null {
+        try {
+            return this.fsOfEntry(entry);
+        } catch {
+            return null;
+        }
+    }
+
+    /* The file system an open or known project lives on, for the drawings and diagrams beside its file. */
+    fsOf(projectId: string): ProjectFs {
+        const entry = this.open.get(projectId)?.entry ?? this.registry.cached().find((candidate) => candidate.projectId === projectId);
+        if (entry === undefined) {
+            throw new ProjectError('project-not-found', `No project ${projectId}`);
+        }
+        return this.fsOfEntry(entry);
+    }
+
+    /* The instance a project lives in, from the registry as last read; null for a folder on the machine or one it does not know. */
+    locationOf(projectId: string): (InsideLocation & { title: string }) | null {
+        const location = this.registry.cached().find((entry) => entry.projectId === projectId)?.location;
+        return location == null ? null : { environment: location.environment, instance: location.instance, title: location.title };
+    }
+
+    /* Every project that lives in an environment, from the registry as last read. */
+    locatedProjects(): { projectId: string; location: InsideLocation & { title: string }; folder: string }[] {
+        return this.registry.cached().flatMap((entry) =>
+            entry.location == null
+                ? []
+                : [
+                      {
+                          projectId: entry.projectId,
+                          location: { environment: entry.location.environment, instance: entry.location.instance, title: entry.location.title },
+                          folder: entry.folder
+                      }
+                  ]
+        );
+    }
+
+    private writeIOOf(fs: ProjectFs): ProjectWriteIO {
+        return writeIOOn(fs, this.writeIO);
+    }
+
+    /*
      * Both files of a project as one document. The shared file is the one a team commits; the
      * private one holds the rest, the rev and the sidebar order. A file from version 1 or 2 is split
      * on the way in (`splitLegacy`).
@@ -379,7 +484,9 @@ export class ProjectStore {
         readOnly = false
     ): Promise<LoadedFiles> {
         const fallback = { name: entry.name, color: entry.color };
-        if (read !== null && read.legacyRev !== null) {
+        const fs = this.fsOfEntry(entry);
+        // A file from before the split asks git on the machine which nodes are tracked; one inside is split as it reads.
+        if (read !== null && read.legacyRev !== null && onMachine(fs)) {
             const split = await splitLegacy(path, { file: read.file, legacyRev: read.legacyRev }, fallback, this.links.tracked);
             if (split !== null) {
                 return split;
@@ -387,7 +494,7 @@ export class ProjectStore {
         }
         const privatePath = privatePathOf(path);
         // A read-only caller must not set a broken file aside, so it refuses instead.
-        const outcome = await readPrivateFile(privatePath, { setAside: !readOnly });
+        const outcome = await readPrivateFile(privatePath, { setAside: !readOnly, fs });
         if (outcome.kind === 'unreadable') {
             throw new ProjectError('project-invalid', `${privatePath} does not parse as a private project file`);
         }
@@ -429,6 +536,7 @@ export class ProjectStore {
      * of the shared one.
      */
     private async writeFiles(
+        fs: ProjectFs,
         path: string,
         content: ProjectContent,
         shared: readonly string[],
@@ -436,9 +544,9 @@ export class ProjectStore {
         moved: readonly string[],
         overlayFields: readonly string[]
     ): Promise<string> {
-        const split = splitContent(content, shared, rev, overlayFields, await keptOverlayOf(path));
+        const split = splitContent(content, shared, rev, overlayFields, await keptOverlayOf(path, fs));
         const text = serializeSharedFile(split.shared);
-        await writeProjectFiles(path, { text, private: serializePrivateFile(split.private) }, moved, shared, this.writeIO).catch((e: unknown) => {
+        await writeProjectFiles(path, { text, private: serializePrivateFile(split.private) }, moved, shared, this.writeIOOf(fs)).catch((e: unknown) => {
             throw asProjectError(e);
         });
         return text;
@@ -490,7 +598,20 @@ export class ProjectStore {
         }
         const entries = await this.registry.load();
         if (this.listWatchers.size > 0) {
-            this.folderWatch.sync(new Map(entries.map((entry) => [entry.projectId, entry.folder])));
+            const folders = new Map<string, string | { folder: string; fs: ProjectFs }>();
+            for (const entry of entries) {
+                const location = placeOf(entry);
+                if (location === null) {
+                    folders.set(entry.projectId, entry.folder);
+                } else if (this.files.readyAt(location)) {
+                    // One whose instance is not ready is not watched: nothing reaches inside it until it is.
+                    const fs = this.fsOrNull(entry);
+                    if (fs !== null) {
+                        folders.set(entry.projectId, { folder: entry.folder, fs });
+                    }
+                }
+            }
+            this.folderWatch.sync(folders);
         }
     }
 
@@ -527,22 +648,27 @@ export class ProjectStore {
         return this.holds.projects();
     }
 
-    /* The folders of the projects this client has on screen, which is as far as a save from it may reach. */
+    /*
+     * The folders on the machine of the projects this client has on screen, which is as far as a save from it may reach.
+     * A project that lives in an environment has none here: its path names a folder inside, which may equal one here.
+     */
     async heldFolders(clientId: string): Promise<string[]> {
         const held = new Set(this.holds.projectsOf(clientId));
-        return (await this.registry.load()).filter((entry) => held.has(entry.projectId)).map((entry) => entry.folder);
+        return (await this.registry.load()).filter((entry) => held.has(entry.projectId) && entry.location == null).map((entry) => entry.folder);
     }
 
     /*
-     * Whether this client has the project at `folder` on screen. The scratch project holds the folders of
-     * the chats that belong to no project, so a caller that writes into a project's files turns `refuseScratch` on.
+     * Whether this client has the project at `folder` on screen, inside an environment or not. The scratch project holds
+     * the folders of the chats that belong to no project, so a caller that writes into a project's files turns
+     * `refuseScratch` on.
      */
     async holdsFolder(clientId: string, folder: string, options: { refuseScratch?: boolean } = {}): Promise<boolean> {
         if (options.refuseScratch === true && folder === this.scratchFolder) {
             return false;
         }
 
-        return (await this.heldFolders(clientId)).includes(folder);
+        const held = new Set(this.holds.projectsOf(clientId));
+        return (await this.registry.load()).some((entry) => held.has(entry.projectId) && entry.folder === folder);
     }
 
     /* What closing would do, for the confirmation that asks before it. */
@@ -633,22 +759,27 @@ export class ProjectStore {
             if (!entry) {
                 throw new ProjectError('project-not-found', `No project ${payload.projectId}`);
             }
+            firstOpen = entry.unopened === true;
+        } else if (payload.folder && payload.location) {
+            const located = await this.locatedEntry(entries, payload.folder, { ...payload, location: payload.location });
+            entry = located.entry;
+            firstOpen = located.firstOpen;
         } else if (payload.folder) {
             const folder = folderToOpen(payload.folder);
             await this.machineHome.refuse(folder);
             /* Nothing is ever created over something that is already there: a file in the way falls
                through to the check below, which says so in the sentence written for it. */
-            if (payload.createFolder && !(await fileExists(folder))) {
+            if (payload.createFolder && !(await existsIn(hostFs, folder))) {
                 try {
                     await mkdir(folder, { recursive: true });
                 } catch (e) {
                     throw new ProjectError('folder-create-failed', `${folder} could not be created: ${e instanceof Error ? e.message : 'unknown error'}`);
                 }
             }
-            if (!(await isDirectory(folder))) {
+            if (!(await isFolderIn(hostFs, folder))) {
                 throw new ProjectError('folder-not-found', `${folder} is not a folder`);
             }
-            const known = entries.find((candidate) => candidate.folder === folder);
+            const known = entries.find((candidate) => entryAt(candidate, folder, null));
             firstOpen = !known;
             entry = known ?? {
                 projectId: newId(),
@@ -664,11 +795,102 @@ export class ProjectStore {
         return this.locked(found.projectId, () => this.openEntry(found, firstOpen, payload));
     }
 
+    /*
+     * A project at a path inside an instance, put in the registry without reaching inside, so a person can start a stopped
+     * instance for it and then open it by its id. It waits under Recent until it opens; one already there is answered as it is.
+     */
+    register(payload: ProjectRegisterPayload): Promise<ProjectSummary> {
+        return this.opens.run(async () => {
+            const { location: picked, name } = payload;
+            const path = payload.folder;
+            const title = picked.title ?? picked.instance;
+            if (!path.startsWith('/') || path.includes('\0')) {
+                throw new ProjectError('folder-not-found', `${path} is no absolute path inside ${title}`);
+            }
+            const folder = insideFolderOf(path);
+            const location = { environment: picked.environment, instance: picked.instance };
+            const known = (await this.registry.load()).find((candidate) => entryAt(candidate, folder, location));
+            if (known !== undefined) {
+                return this.summaries.summarize(known);
+            }
+            const now = Date.now();
+            const entry: RegistryEntry = {
+                projectId: newId(),
+                name: name ?? (posix.basename(folder) || title),
+                color: DEFAULT_PROJECT_COLOR,
+                folder,
+                lastOpenedAt: now,
+                closedAt: now,
+                location: { ...location, title },
+                unopened: true
+            };
+            await this.registry.update((entries) => [...entries, entry]);
+            this.publish(entry);
+            return this.summaries.summarize(entry);
+        });
+    }
+
+    /*
+     * The project at a path inside an instance of an environment, made when the registry has none there. The instance has
+     * to be ready: Ruimte never starts an environment by itself, so the open fails with the reason instead.
+     */
+    private async locatedEntry(
+        entries: readonly RegistryEntry[],
+        path: string,
+        payload: ProjectOpenPayload & { location: NonNullable<ProjectOpenPayload['location']> }
+    ): Promise<{ entry: RegistryEntry; firstOpen: boolean }> {
+        if (!path.startsWith('/') || path.includes('\0')) {
+            throw new ProjectError('folder-not-found', `${path} is no absolute path inside ${payload.location.title ?? payload.location.instance}`);
+        }
+        const folder = insideFolderOf(path);
+        const location = { environment: payload.location.environment, instance: payload.location.instance };
+        const title = payload.location.title ?? payload.location.instance;
+        const fs = await this.admitted(location, folder);
+        if (payload.createFolder && !(await existsIn(fs, folder))) {
+            try {
+                await makeFolder(fs, folder);
+            } catch (e) {
+                throw new ProjectError('folder-create-failed', `${folder} could not be created inside ${title}: ${errorText(e)}`);
+            }
+        }
+        if (!(await isFolderIn(fs, folder))) {
+            throw new ProjectError('folder-not-found', `${folder} is not a folder inside ${title}`);
+        }
+        const known = entries.find((candidate) => entryAt(candidate, folder, location));
+        return {
+            firstOpen: !known,
+            entry: known ?? {
+                projectId: newId(),
+                name: payload.name ?? (posix.basename(folder) || title),
+                color: payload.color ?? DEFAULT_PROJECT_COLOR,
+                folder,
+                lastOpenedAt: Date.now(),
+                location: { ...location, title }
+            }
+        };
+    }
+
+    /* The file system of an instance, once its file guest may reach `folder`; refused with the reason while it is not ready. */
+    private async admitted(location: InsideLocation, folder: string): Promise<ProjectFs> {
+        try {
+            await this.files.admit(location, folder);
+            return this.files.fsAt(location);
+        } catch (e) {
+            if (e instanceof LocationNotReady) {
+                // The reason already names the environment and what to do.
+                throw new ProjectError('environment-not-ready', e.message);
+            }
+            throw e;
+        }
+    }
+
     private async openEntry(found: RegistryEntry, firstOpen: boolean, payload: ProjectOpenPayload): Promise<ProjectOpenResult> {
         let entry = found;
         const path = this.documentPath(entry);
+        const located = placeOf(entry);
+        const fs = located === null ? this.fsOfEntry(entry) : await this.admitted(located, entry.folder);
         await this.recover(entry);
-        let outcome = await readSharedFile(path);
+        let outcome = await readSharedFile(path, fs);
         if (outcome.kind === 'invalid') {
             throw new ProjectError('project-invalid', outcome.message);
         }
@@ -680,12 +902,16 @@ export class ProjectStore {
             outcome = { kind: 'missing' };
         }
         const missing = outcome.kind !== 'ok';
-        if (missing && payload.projectId) {
+        if (missing && payload.projectId && found.unopened !== true) {
             throw new ProjectError('project-missing', `The project file of ${entry.name} is missing from ${entry.folder}`);
+        }
+        // A registered project names a path a person typed while its instance was stopped, which nothing checked then.
+        if (missing && found.unopened === true && !(await isFolderIn(fs, entry.folder))) {
+            throw new ProjectError('folder-not-found', `${entry.folder} is not a folder inside ${entry.location?.title ?? 'its environment'}`);
         }
         // The one moment `.idea/.name` counts: it seeds the file, and the file owns the name from here.
         if (missing && firstOpen && !payload.name) {
-            entry = { ...entry, name: (await readIdeaName(entry.folder)) ?? entry.name };
+            entry = { ...entry, name: (await readIdeaName(entry.folder, fs)) ?? entry.name };
         }
         const loaded = await this.loadFiles(path, entry, outcome.kind === 'ok' ? outcome.document : null);
         const content = missing ? { name: entry.name, color: entry.color, views: [] } : loaded.content;
@@ -705,13 +931,13 @@ export class ProjectStore {
         /* A folder that has no private file yet is one this daemon never wrote: a fresh project, a
            clone of a repository with a canvas in it, or a version-2 file this open is splitting. */
         if (missing || loaded.privateText === null) {
-            text = await this.writeFiles(path, toPortable(content, entry.folder), loaded.shared, loaded.rev, [], loaded.overlayFields);
+            text = await this.writeFiles(fs, path, toPortable(content, entry.folder), loaded.shared, loaded.rev, [], loaded.overlayFields);
         }
-        await writeGitignoreIfMissing(path);
+        await writeGitignoreIfMissing(path, fs);
         const document = documentOf(content, loaded.rev, loaded.shared);
         // A file that was missing or set aside names no image, which says nothing about the files it named.
         if (!missing && loaded.privateText !== null) {
-            await this.sweepViewIcons(entry.projectId, path, document.views, loaded.shared);
+            await this.sweepViewIcons(fs, entry.projectId, path, document.views, loaded.shared);
         }
 
         // Opening is what takes a project back out of Recent, wherever the open came from.
@@ -723,6 +949,7 @@ export class ProjectStore {
             lastOpenedAt: Date.now(),
             closedAt: null
         };
+        delete opened.unopened;
         entry = opened;
         await this.registry.update((entries) => [...entries.filter((candidate) => candidate.projectId !== opened.projectId), opened]);
         // Opening a project is the moment to look at the folder again, whatever the cache holds.
@@ -735,18 +962,19 @@ export class ProjectStore {
             this.tellReopened(entry.projectId);
         }
 
-        await this.settleDesigns(entry.projectId, entry.folder, { views: document.views, shared: document.shared ?? [] });
+        await this.settleDesigns(fs, entry.projectId, entry.folder, { views: document.views, shared: document.shared ?? [] });
         // Not the view files: another client may have some of them open.
         this.unload(entry.projectId);
         await Promise.all(this.links.viewFiles().map((files) => files.watchAgain(entry.projectId)));
         const daemonSide = this.fromDisk(entry.projectId, document, entry.folder);
-        this.index.set(entry.projectId, entry.folder, daemonSide);
+        this.index.set(entry.projectId, entry.folder, daemonSide, entry.location != null);
         const state: OpenProject = {
             entry,
             rev: document.rev,
             lastText: text,
             overlayFields: loaded.overlayFields,
             shared: loaded.shared,
+            fs,
             watcher: null,
             cancelSettle: null,
             iconTouched: false,
@@ -771,12 +999,12 @@ export class ProjectStore {
      */
     ensureProject(folder: string, seed: { name: string; icon: ProjectIconChoice }): Promise<ProjectSummary> {
         return this.opens.run(async () => {
-            const known = (await this.registry.load()).find((candidate) => candidate.folder === folder);
+            const known = (await this.registry.load()).find((candidate) => entryAt(candidate, folder, null));
             const projectId = known?.projectId ?? newId();
             return this.locked(projectId, async () => {
                 if (known) {
                     await this.recover(known);
-                    if (await fileExists(this.documentPath(known))) {
+                    if (await existsIn(hostFs, this.documentPath(known))) {
                         return this.summaries.summarize(known);
                     }
                 }
@@ -793,13 +1021,13 @@ export class ProjectStore {
                 const path = this.documentPath(entry);
                 const loaded = await this.loadFiles(path, entry, null);
                 const content: ProjectContent = { name: entry.name, color: entry.color, icon: entry.icon ?? seed.icon, views: [] };
-                const written = await this.writeFiles(path, toPortable(content, folder), [], loaded.rev, [], loaded.overlayFields);
+                const written = await this.writeFiles(hostFs, path, toPortable(content, folder), [], loaded.rev, [], loaded.overlayFields);
                 await writeGitignoreIfMissing(path);
                 const state = this.open.get(entry.projectId);
                 if (state) {
                     remember(state, written, loaded.rev, [], [], loaded.overlayFields);
                 }
-                this.index.set(entry.projectId, folder, content);
+                this.index.set(entry.projectId, folder, content, entry.location != null);
                 if (!known) {
                     await this.registry.update((entries) => [...entries, entry]);
                     this.publish(entry);
@@ -858,10 +1086,10 @@ export class ProjectStore {
         const document: ProjectDocument = { version: PROJECT_VERSION, rev: state.rev + 1, ...portable, shared: ids };
         const sidesBefore: ViewSides = { views: before, shared: sharedBefore };
         const sidesAfter: ViewSides = { views: document.views, shared: ids };
-        await this.refuseTakenDesignFolders(state.entry.folder, sidesBefore, sidesAfter);
+        await this.refuseTakenDesignFolders(state.fs, state.entry.folder, sidesBefore, sidesAfter);
         const path = this.documentPath(state.entry);
         // A person's save is the one place a view changes sides, so its image follows it before the files say it moved.
-        const placed = await placeViewIcons(path, sidesBefore, sidesAfter, toShared);
+        const placed = await placeViewIcons(path, sidesBefore, sidesAfter, toShared, state.fs);
         const boundBefore = { ...this.remote.nodesOf(projectId) };
         const placedBefore = { ...this.placed.nodesOf(projectId) };
         const alive = idsOf(content);
@@ -871,12 +1099,12 @@ export class ProjectStore {
             // A document that names a node before its binding exists would let a client start it here.
             await this.remote.bind(projectId, machinesOf(content), alive);
             await this.placed.bind(projectId, placementsOf(content), alive);
-            written = await this.writeFiles(path, portable, ids, document.rev, moved, state.overlayFields);
+            written = await this.writeFiles(state.fs, path, portable, ids, document.rev, moved, state.overlayFields);
         } catch (error) {
-            await this.unplaceAfterFailedWrite(projectId, path, placed);
+            await this.unplaceAfterFailedWrite(state.fs, projectId, path, placed);
 
             // An interrupted write may still land, and its document names the nodes this save bound.
-            if (!(await fileExists(pendingWritePathOf(path)))) {
+            if (!(await existsIn(state.fs, pendingWritePathOf(path)))) {
                 await this.remote.restore(projectId, boundBefore);
                 await this.placed.restore(projectId, placedBefore);
             }
@@ -885,8 +1113,8 @@ export class ProjectStore {
         }
 
         remember(state, written, document.rev, ids, document.views);
-        await this.letGoViewIcons(projectId, path, sidesBefore, sidesAfter);
-        await this.followDesigns(projectId, state.entry.folder, sidesBefore, sidesAfter);
+        await this.letGoViewIcons(state.fs, projectId, path, sidesBefore, sidesAfter);
+        await this.followDesigns(state.fs, projectId, state.entry.folder, sidesBefore, sidesAfter);
         await this.remote.prune(projectId, alive);
         await this.placed.prune(projectId, alive);
         /* Not the sender: its screen is already ahead of this document, and taking it in would undo a
@@ -896,7 +1124,7 @@ export class ProjectStore {
             before,
             document,
             async (daemonSide) => {
-                await this.links.personSaved(state.entry.folder, before, daemonSide.views);
+                await this.links.personSaved(state.entry.folder, before, daemonSide.views, state.entry.projectId);
                 if (identityChanged(state.entry, content)) {
                     state.entry = { ...state.entry, name: content.name, color: content.color, icon: content.icon ?? null };
                     await this.replaceEntry(state.entry);
@@ -909,8 +1137,8 @@ export class ProjectStore {
     }
 
     /* Before a write: a design that changes sides must not land on a folder that is there already, or two designs would share it. */
-    private async refuseTakenDesignFolders(folder: string, before: ViewSides, after: ViewSides): Promise<void> {
-        const [taken] = await takenDesignFolders(folder, before, after);
+    private async refuseTakenDesignFolders(fs: ProjectFs, folder: string, before: ViewSides, after: ViewSides): Promise<void> {
+        const [taken] = await takenDesignFolders(folder, before, after, fs);
         if (taken !== undefined) {
             throw new ProjectError(
                 'design-folder-taken',
@@ -925,8 +1153,8 @@ export class ProjectStore {
     }
 
     /* A folder a move left on the wrong side goes back to where the document says its design is; one that cannot only says so. */
-    private async settleDesigns(projectId: string, folder: string, sides: ViewSides, atWork = this.designAtWork()): Promise<void> {
-        await settleDesignFolders(folder, sides, atWork).catch((e: unknown) => {
+    private async settleDesigns(fs: ProjectFs, projectId: string, folder: string, sides: ViewSides, atWork = this.designAtWork()): Promise<void> {
+        await settleDesignFolders(folder, sides, atWork, fs).catch((e: unknown) => {
             console.warn(`Putting back the folders of the designs of project ${projectId} failed:`, errorText(e));
         });
     }
@@ -942,16 +1170,19 @@ export class ProjectStore {
                 const folder = this.index.folderOf(projectId);
                 const sides = this.index.designSidesOf(projectId);
 
-                if (folder !== null && sides !== null) {
-                    await this.settleDesigns(projectId, folder, sides, this.designAtWork(chatId));
+                const entry = this.registry.cached().find((candidate) => candidate.projectId === projectId);
+                // An environment that is not ready keeps what its chat wrote until the next turn that ends with it ready.
+                const fs = entry === undefined ? null : this.fsOrNull(entry);
+                if (folder !== null && sides !== null && fs !== null) {
+                    await this.settleDesigns(fs, projectId, folder, sides, this.designAtWork(chatId));
                 }
             });
         }
     }
 
     /* A design's folder follows its design between the two sides once the files say where it is; a folder that cannot follow only says so. */
-    private async followDesigns(projectId: string, folder: string, before: ViewSides, after: ViewSides): Promise<void> {
-        await moveDesignFolders(folder, before, after, this.designAtWork())
+    private async followDesigns(fs: ProjectFs, projectId: string, folder: string, before: ViewSides, after: ViewSides): Promise<void> {
+        await moveDesignFolders(folder, before, after, this.designAtWork(), fs)
             .then((stuck) => stuck.forEach((id) => console.warn(`The folder of design ${id} is on both sides of the project and stayed where it was`)))
             .catch((e: unknown) => console.warn(`Moving the folders of the designs of project ${projectId} failed:`, errorText(e)));
     }
@@ -1020,7 +1251,7 @@ export class ProjectStore {
         iconsToShared: ReadonlySet<string> = new Set()
     ): Promise<T> {
         const current = await this.readCurrent(projectId);
-        const { entry, path, rev, shared, overlayFields: held } = current;
+        const { entry, fs, path, rev, shared, overlayFields: held } = current;
         if (expectedRev !== undefined && expectedRev !== rev) {
             throw new ProjectError('rev-conflict', revisionConflictMessage('The project', expectedRev, rev));
         }
@@ -1058,16 +1289,16 @@ export class ProjectStore {
         }
         const sidesBefore: ViewSides = { views: before, shared };
         const sidesAfter: ViewSides = { views: document.views, shared };
-        await this.refuseTakenDesignFolders(entry.folder, sidesBefore, sidesAfter);
+        await this.refuseTakenDesignFolders(fs, entry.folder, sidesBefore, sidesAfter);
         // A duplicate of a view the other side holds gets its image on its own side before the document names it there.
-        const placed = await placeViewIcons(path, sidesBefore, sidesAfter, iconsToShared);
+        const placed = await placeViewIcons(path, sidesBefore, sidesAfter, iconsToShared, fs);
         const state = this.open.get(projectId);
-        const written = await this.writeFiles(path, portable, shared, document.rev, [], overlayFields).catch(async (error: unknown) => {
-            await this.unplaceAfterFailedWrite(projectId, path, placed);
+        const written = await this.writeFiles(fs, path, portable, shared, document.rev, [], overlayFields).catch(async (error: unknown) => {
+            await this.unplaceAfterFailedWrite(fs, projectId, path, placed);
             throw error;
         });
-        await this.letGoViewIcons(projectId, path, sidesBefore, sidesAfter);
-        await this.followDesigns(projectId, entry.folder, sidesBefore, sidesAfter);
+        await this.letGoViewIcons(fs, projectId, path, sidesBefore, sidesAfter);
+        await this.followDesigns(fs, projectId, entry.folder, sidesBefore, sidesAfter);
         await this.remote.prune(projectId, idsOf(mutation.content));
         await this.placed.prune(projectId, idsOf(mutation.content));
         const renamed = identityChanged(entry, mutation.content);
@@ -1102,7 +1333,7 @@ export class ProjectStore {
         origin: string | null = null
     ): Promise<void> {
         const daemonSide = withoutMachines(this.fromDisk(entry.projectId, document, entry.folder));
-        this.index.set(entry.projectId, entry.folder, daemonSide);
+        this.index.set(entry.projectId, entry.folder, daemonSide, entry.location != null);
         await this.removeOrphanedFiles(entry, before, document.views);
         await announce(daemonSide);
         await this.announceChange(entry, daemonSide, origin);
@@ -1116,7 +1347,7 @@ export class ProjectStore {
         for (const files of this.links.viewFiles()) {
             const keep = viewIdsIn(after, files.noun);
             if ([...viewIdsIn(before, files.noun)].some((id) => !keep.has(id))) {
-                await files.removeOrphans(entry.projectId, this.documentPath(entry), keep);
+                await files.removeOrphans(entry.projectId, this.documentPath(entry), keep, this.fsOfEntry(entry));
             }
         }
     }
@@ -1164,8 +1395,8 @@ export class ProjectStore {
     }
 
     private async placeUnlocked(projectId: string): Promise<ProjectPlace> {
-        const { path, content, shared } = await this.readCurrent(projectId);
-        return { documentPath: path, views: content.views, shared };
+        const { fs, path, content, shared } = await this.readCurrent(projectId);
+        return { documentPath: path, fs, views: content.views, shared };
     }
 
     /*
@@ -1195,18 +1426,14 @@ export class ProjectStore {
     private async readCurrent(
         projectId: string,
         readOnly = false
-    ): Promise<{ entry: RegistryEntry; path: string; rev: number; content: ProjectContent; shared: string[]; overlayFields: string[] }> {
+    ): Promise<{ entry: RegistryEntry; fs: ProjectFs; path: string; rev: number; content: ProjectContent; shared: string[]; overlayFields: string[] }> {
         const entry = await this.registry.entry(projectId);
+        const fs = this.fsOfEntry(entry);
         const path = this.documentPath(entry);
         await this.recover(entry);
-        let text: string;
-        try {
-            text = await readFile(path, 'utf8');
-        } catch (e) {
-            if (isNotFound(e)) {
-                throw new ProjectError('project-missing', `The project file of ${entry.name} is missing from ${path}`);
-            }
-            throw e;
+        const text = await textIn(fs, path);
+        if (text === null) {
+            throw new ProjectError('project-missing', `The project file of ${entry.name} is missing from ${path}`);
         }
         const parsed = parseSharedOrRefuse(text);
         if (parsed.kind !== 'ok') {
@@ -1215,6 +1442,7 @@ export class ProjectStore {
         const loaded = await this.loadFiles(path, entry, parsed.document, readOnly);
         return {
             entry,
+            fs,
             path,
             rev: loaded.rev,
             content: this.fromDisk(projectId, loaded.content, entry.folder),
@@ -1232,7 +1460,7 @@ export class ProjectStore {
     setIcon(payload: ProjectSetIconPayload): Promise<ProjectSummary> {
         return this.locked(payload.projectId, async () => {
             const entry = await this.registry.entry(payload.projectId);
-            await this.summaries.setImage(entry.folder, payload.image);
+            await this.summaries.setImage(entry.folder, payload.image, this.fsOfEntry(entry));
             const summary = await this.summaries.summarize(entry);
             this.sinks.emit({ event: 'project.summary', payload: { summary } });
             return summary;
@@ -1279,7 +1507,9 @@ export class ProjectStore {
         if (!view || isDividerView(view) || view.kind === UNKNOWN_KIND) {
             throw new ProjectError('view-without-mark', `${viewId} is not a view of this project that wears a mark`);
         }
-        const path = this.documentPath(await this.registry.entry(projectId));
+        const entry = await this.registry.entry(projectId);
+        const fs = this.fsOfEntry(entry);
+        const path = this.documentPath(entry);
         const side = sideOf(viewId, current.shared);
         const worn = viewImageOf(view);
         const image = payload.image;
@@ -1298,8 +1528,8 @@ export class ProjectStore {
             // A file a write let go of may be on either side; the write below puts it on the view's own.
             for (const variant of variantsOf(image.restore)) {
                 if (
-                    (await readViewIcon(path, side, variant)) === null &&
-                    (await readViewIcon(path, side === 'shared' ? 'private' : 'shared', variant)) === null
+                    (await readViewIcon(path, side, variant, fs)) === null &&
+                    (await readViewIcon(path, side === 'shared' ? 'private' : 'shared', variant, fs)) === null
                 ) {
                     throw new ProjectError('bad-icon', 'The earlier image is no longer on this machine');
                 }
@@ -1314,7 +1544,7 @@ export class ProjectStore {
                 throw new ProjectError('bad-icon', 'Add an image for the light theme first');
             }
             // Written also when the document already names it, so a damaged file is mended.
-            if (await writeViewIcon(path, side, decoded)) {
+            if (await writeViewIcon(path, side, decoded, fs)) {
                 made = { side, variant: decoded.variant };
             }
             if (payload.variant === 'dark') {
@@ -1344,8 +1574,8 @@ export class ProjectStore {
             toShared
         ).catch(async (error: unknown) => {
             // An upload that did not land takes its new file away, unless an interrupted write may still name it.
-            if (made !== null && !(await fileExists(pendingWritePathOf(path)))) {
-                await removeViewIcon(path, made.side, made.variant);
+            if (made !== null && !(await existsIn(fs, pendingWritePathOf(path)))) {
+                await removeViewIcon(path, made.side, made.variant, fs);
             }
             throw error;
         });
@@ -1359,7 +1589,9 @@ export class ProjectStore {
      */
     async viewIconBytes(projectId: string, viewId: string, theme: 'light' | 'dark', version: string): Promise<{ bytes: Uint8Array; mime: string } | null> {
         const entry = (await this.registry.load()).find((candidate) => candidate.projectId === projectId);
-        if (!entry) {
+        // A project whose environment is not ready shows no image; its path names nothing on the machine.
+        const fs = entry === undefined ? null : this.fsOrNull(entry);
+        if (!entry || fs === null) {
             return null;
         }
         const path = this.documentPath(entry);
@@ -1367,7 +1599,7 @@ export class ProjectStore {
         const known = indexed?.views.find((candidate) => candidate.id === viewId);
         const knownImage = known ? viewImageOf(known) : null;
         if (indexed !== null && knownImage !== null) {
-            const served = await servedViewIcon(path, knownImage, sideOf(viewId, indexed.shared), theme, version);
+            const served = await servedViewIcon(path, knownImage, sideOf(viewId, indexed.shared), theme, version, fs);
             if (served !== null) {
                 return served;
             }
@@ -1378,26 +1610,28 @@ export class ProjectStore {
         if (current === null || image === null) {
             return null;
         }
-        return servedViewIcon(path, image, sideOf(viewId, current.shared), theme, version);
+        return servedViewIcon(path, image, sideOf(viewId, current.shared), theme, version, fs);
     }
 
     /* A write that failed takes the image files it placed away, unless an interrupted write may still land and name them. */
-    private async unplaceAfterFailedWrite(projectId: string, path: string, placed: readonly PlacedViewIcon[]): Promise<void> {
-        if (placed.length === 0 || (await fileExists(pendingWritePathOf(path)))) {
+    private async unplaceAfterFailedWrite(fs: ProjectFs, projectId: string, path: string, placed: readonly PlacedViewIcon[]): Promise<void> {
+        if (placed.length === 0 || (await existsIn(fs, pendingWritePathOf(path)))) {
             return;
         }
-        await unplaceViewIcons(path, placed).catch((e: unknown) => console.warn(`Taking back the view images of project ${projectId} failed:`, errorText(e)));
+        await unplaceViewIcons(path, placed, fs).catch((e: unknown) =>
+            console.warn(`Taking back the view images of project ${projectId} failed:`, errorText(e))
+        );
     }
 
     /* A write let go of these images: one that moved sides goes now, any other waits out the retention. Never fails the write that landed. */
-    private async letGoViewIcons(projectId: string, path: string, before: ViewSides, after: ViewSides): Promise<void> {
-        await letGoViewIcons(path, before, after, this.links.now()).catch((e: unknown) =>
+    private async letGoViewIcons(fs: ProjectFs, projectId: string, path: string, before: ViewSides, after: ViewSides): Promise<void> {
+        await letGoViewIcons(path, before, after, this.links.now(), fs).catch((e: unknown) =>
             console.warn(`Letting go of the view images of project ${projectId} failed:`, errorText(e))
         );
     }
 
-    private async sweepViewIcons(projectId: string, path: string, views: readonly ProjectView[], shared: readonly string[]): Promise<void> {
-        await sweepViewIcons(path, views, shared, this.links.now()).catch((e: unknown) =>
+    private async sweepViewIcons(fs: ProjectFs, projectId: string, path: string, views: readonly ProjectView[], shared: readonly string[]): Promise<void> {
+        await sweepViewIcons(path, views, shared, this.links.now(), fs).catch((e: unknown) =>
             console.warn(`Sweeping the view images of project ${projectId} failed:`, errorText(e))
         );
     }
@@ -1405,6 +1639,14 @@ export class ProjectStore {
     /* The file behind `GET /projects/<id>/icon`, or null when the project shows no image. */
     async iconFile(projectId: string, theme: 'light' | 'dark'): Promise<{ path: string; mime: string } | null> {
         return this.summaries.iconFile(
+            (await this.registry.load()).find((candidate) => candidate.projectId === projectId),
+            theme
+        );
+    }
+
+    /* The bytes behind `GET /projects/<id>/icon`, read where the project lives, or null when it shows no image. */
+    async iconImage(projectId: string, theme: 'light' | 'dark'): Promise<{ mime: string; bytes: Uint8Array } | null> {
+        return this.summaries.iconImage(
             (await this.registry.load()).find((candidate) => candidate.projectId === projectId),
             theme
         );
@@ -1540,7 +1782,7 @@ export class ProjectStore {
             }
             const sides = await this.readCurrent(projectId, true).catch(() => null);
             if (sides !== null) {
-                await this.sweepViewIcons(projectId, sides.path, sides.content.views, sides.shared);
+                await this.sweepViewIcons(sides.fs, projectId, sides.path, sides.content.views, sides.shared);
             }
             this.release(projectId);
             const closed = { ...(await this.registry.entry(projectId)), closedAt: Date.now() };
@@ -1558,14 +1800,16 @@ export class ProjectStore {
 
     /*
      * Drops every project whose folder is gone, by Bas's choice also one on a drive that is not
-     * mounted: opening that folder again brings it back. The Chats project is left to its own code.
+     * mounted: opening that folder again brings it back. The Chats project is left to its own code,
+     * and a project inside an environment to its location.
      */
     async forgetMissingFolders(): Promise<string[]> {
         const entries = await this.registry.load();
         const forgotten: string[] = [];
 
         for (const entry of entries) {
-            if (entry.folder === this.scratchFolder || (await isDirectory(entry.folder))) {
+            // A project inside an environment has no folder on the machine, and its instance may simply not run yet.
+            if (entry.folder === this.scratchFolder || entry.location != null || (await isFolderIn(hostFs, entry.folder))) {
                 continue;
             }
 
@@ -1578,6 +1822,8 @@ export class ProjectStore {
 
     private async deleteUnlocked(projectId: string, removeFiles: boolean): Promise<void> {
         const entry = await this.registry.entry(projectId);
+        // Before anything goes: a project whose environment is not ready keeps its entry rather than lose its files' way back.
+        const fs = removeFiles ? this.fsOfEntry(entry) : null;
         // First, since a list that could not be written leaves the project whole for another try.
         await this.registry.update((entries) => entries.filter((candidate) => candidate.projectId !== projectId));
         this.release(projectId);
@@ -1593,18 +1839,18 @@ export class ProjectStore {
         await this.links.databases
             .forgetProject(projectId)
             .catch((e: unknown) => console.warn(`Forgetting the schema snapshots of project ${projectId} failed:`, errorText(e)));
-        if (!removeFiles) {
+        if (fs === null) {
             return;
         }
         // Only Ruimte's own files go; the rest of the folder is the person's project.
         const path = this.documentPath(entry);
         for (const dir of [drawingsDirOf(path), diagramsDirOf(path), viewIconsDirOf(path, 'shared'), privateDirOf(path)]) {
-            await rm(dir, { recursive: true, force: true });
+            await removeTree(fs, dir);
         }
-        await rm(gitignorePathOf(path), { force: true });
-        await rm(path, { force: true });
-        // An icon or a file a person put in `.ruimte` keeps it, and `rmdir` says so by failing.
-        await bestEffort('rmdir', rmdir(dirname(path)));
+        await removeFile(fs, gitignorePathOf(path));
+        await removeFile(fs, path);
+        // An icon or a file a person put in `.ruimte` keeps it, and the removal of a folder that is not empty says so by failing.
+        await bestEffort('rmdir', onMachine(fs) ? rmdir(dirname(path)) : fs.delete(dirname(path)));
     }
 
     /*
@@ -1618,10 +1864,10 @@ export class ProjectStore {
         const entries = await this.registry.load();
         await Promise.all(
             entries.map(async (entry) => {
-                let text: string;
-                try {
-                    text = await readFile(this.documentPath(entry), 'utf8');
-                } catch {
+                // A project in an environment that is not ready is indexed once it opens.
+                const fs = this.fsOrNull(entry);
+                const text = fs === null ? null : await textIn(fs, this.documentPath(entry)).catch(() => null);
+                if (text === null) {
                     return;
                 }
                 const parsed = parseSharedFile(text);
@@ -1722,15 +1968,16 @@ export class ProjectStore {
 
     private startWatching(state: OpenProject, path: string): void {
         try {
+            const seams = watchSeamsOf(state.fs, this.seams);
             // The directory, not the file: an atomic rename replaces the inode a file watcher would hold.
-            state.watcher = this.seams.watch(dirname(path), { recursive: false }, (_event, filename) => {
+            state.watcher = seams.watch(dirname(path), { recursive: false }, (_event, filename) => {
                 if (filename && filename !== PROJECT_FILE && !isIconFile(filename)) {
                     return;
                 }
                 // A platform that reports no name could have touched either file.
                 state.iconTouched ||= !filename || isIconFile(filename);
                 state.cancelSettle?.();
-                state.cancelSettle = this.seams.schedule(() => {
+                state.cancelSettle = seams.schedule(() => {
                     state.cancelSettle = null;
                     // Under the lock, so a save or a tool never reads the rev between the file and the bump.
                     return this.locked(state.entry.projectId, () => this.reload(state, path)).catch((e: unknown) => {
@@ -1754,17 +2001,9 @@ export class ProjectStore {
             this.summaries.invalidate(state.entry.folder);
             this.publish(state.entry);
         }
-        let text: string;
-        try {
-            text = await readFile(path, 'utf8');
-        } catch (e) {
-            // A checkout can take the file away for a moment; the event that follows its return reads it.
-            if (isNotFound(e)) {
-                return;
-            }
-            throw e;
-        }
-        if (text === state.lastText) {
+        // A checkout can take the file away for a moment; the event that follows its return reads it.
+        const text = await textIn(state.fs, path);
+        if (text === null || text === state.lastText) {
             return;
         }
         const parsed = parseSharedFile(text);
@@ -1789,15 +2028,10 @@ export class ProjectStore {
         if (await this.recover(state.entry)) {
             throw new ProjectError('rev-conflict', `The interrupted save was recovered; the canvas is now at rev ${state.rev}`);
         }
-        let text: string;
-        try {
-            text = await readFile(path, 'utf8');
-        } catch (e) {
-            // A file that is gone has nothing in it to lose, and the save puts it back.
-            if (isNotFound(e)) {
-                return;
-            }
-            throw e;
+        const text = await textIn(state.fs, path);
+        // A file that is gone has nothing in it to lose, and the save puts it back.
+        if (text === null) {
+            return;
         }
         if (text === state.lastText) {
             return;
@@ -1817,8 +2051,8 @@ export class ProjectStore {
     private async takeOutsideEdit(state: OpenProject, path: string, text: string, read: SharedFileRead): Promise<void> {
         const loaded = await this.loadFiles(path, state.entry, read);
         const rev = state.rev + 1;
-        const privateFile = splitContent(loaded.content, loaded.shared, rev, loaded.overlayFields, await keptOverlayOf(path)).private;
-        await writePrivateFile(privatePathOf(path), privateFile);
+        const privateFile = splitContent(loaded.content, loaded.shared, rev, loaded.overlayFields, await keptOverlayOf(path, state.fs)).private;
+        await writePrivateFile(privatePathOf(path), privateFile, state.fs);
         const document = documentOf(loaded.content, rev, loaded.shared);
         remember(state, text, rev, loaded.shared, document.views, loaded.overlayFields);
         state.entry = { ...state.entry, name: document.name, color: document.color, icon: document.icon ?? null };
@@ -1828,7 +2062,7 @@ export class ProjectStore {
 
     private async recover(entry: RegistryEntry): Promise<boolean> {
         const path = this.documentPath(entry);
-        const written = await recoverProjectWrite(path, this.writeIO).catch((e: unknown) => {
+        const written = await recoverProjectWrite(path, this.writeIOOf(this.fsOfEntry(entry))).catch((e: unknown) => {
             throw asProjectError(e);
         });
         if (!written) {
@@ -1853,9 +2087,12 @@ export class ProjectStore {
      * bindings of nodes it no longer places; answers it in its daemon-side form.
      */
     private async indexRead(entry: RegistryEntry, document: ProjectDocument): Promise<ProjectDocument> {
-        await this.settleDesigns(entry.projectId, entry.folder, { views: document.views, shared: document.shared ?? [] });
+        const fs = this.fsOrNull(entry);
+        if (fs !== null) {
+            await this.settleDesigns(fs, entry.projectId, entry.folder, { views: document.views, shared: document.shared ?? [] });
+        }
         const daemonSide = this.fromDisk(entry.projectId, document, entry.folder);
-        this.index.set(entry.projectId, entry.folder, daemonSide);
+        this.index.set(entry.projectId, entry.folder, daemonSide, entry.location != null);
         await this.remote.prune(entry.projectId, idsOf(document));
         await this.placed.prune(entry.projectId, idsOf(document));
         return daemonSide;

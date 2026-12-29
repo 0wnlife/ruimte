@@ -1,11 +1,13 @@
 import { readdir } from 'node:fs/promises';
 import { homedir } from 'node:os';
-import { basename, dirname, isAbsolute, join, parse, resolve, sep } from 'node:path';
+import { basename, dirname, isAbsolute, join, parse, posix, resolve, sep } from 'node:path';
 import { CodedError } from '@adecore/agents';
 import { fileExists } from '@adecore/utils/fs';
 import { PROJECT_DIR, type FsBrowseResult } from '@ruimte/contracts';
 import { isDirectory } from '../disk/is-directory.ts';
+import type { FsEntry } from '../disk/project-fs.ts';
 import { PROJECT_FILE } from '../projects/project-files.ts';
+import { insidePath, judgeRead, type InsidePlace } from './inside-place.ts';
 import { classifyEntry } from './visibility.ts';
 
 type BrowseErrorCode = 'cwd-required' | 'windows-path';
@@ -101,4 +103,44 @@ export async function browseDirectories(partialPath: string, cwd: string | undef
 /* A separator on the end says "list this", which the answer no longer means; a root keeps its, since `C:` alone is no full path. */
 function trimTrailing(path: string): string {
     return path.endsWith(sep) && path !== parse(path).root ? path.slice(0, -1) : path;
+}
+
+/*
+ * `browseDirectories` for a project that lives inside an environment: its folders there, through its file guest, held
+ * to the project's own folder and worktrees. A relative path counts from `cwd` or the project's folder; there is no
+ * home to stand for `~` inside, so it counts from the project's folder too.
+ */
+export async function browseInside(
+    place: InsidePlace,
+    partialPath: string,
+    cwd: string | undefined,
+    options: Pick<BrowseOptions, 'hidden'> = {}
+): Promise<FsBrowseResult> {
+    const trimmed = partialPath.trim();
+    const from = cwd === undefined ? place.folder : insidePath(cwd);
+    const named = trimmed === '~' || trimmed.startsWith('~/') ? `.${trimmed.slice(1)}` : trimmed;
+    const target = posix.resolve(from, named);
+    const wholeDirectory = named.endsWith('/') || named === '.' || named === '..';
+    const parentPath = wholeDirectory ? target : posix.dirname(target);
+    const prefix = wholeDirectory ? '' : posix.basename(target).toLowerCase();
+    await judgeRead(place, parentPath);
+    let listed: FsEntry[];
+    try {
+        listed = await place.fs.list(parentPath, { depth: 1, hidden: true });
+    } catch {
+        const found = await place.fs.stat(parentPath).catch(() => null);
+        return { parentPath, entries: [], exists: found?.kind === 'directory' };
+    }
+    const showHidden = options.hidden === true || prefix.startsWith('.');
+    const matches = listed
+        .filter((entry) => entry.kind === 'directory' && entry.name.toLowerCase().startsWith(prefix) && visible(entry.name, showHidden))
+        .sort((a, b) => a.name.localeCompare(b.name));
+    const entries = await Promise.all(
+        matches.map(async (entry) => {
+            const fullPath = posix.join(parentPath, entry.name);
+            const canvas = await place.fs.stat(posix.join(fullPath, PROJECT_DIR, PROJECT_FILE)).catch(() => null);
+            return { name: entry.name, fullPath, hasCanvas: canvas?.kind === 'file' };
+        })
+    );
+    return { parentPath, entries, exists: true };
 }

@@ -9,8 +9,11 @@ import { chatForkDeps, forkChat, readForkInfo, readHandoff } from '../chat/fork.
 import { ChatImageFiles } from '../chat/image-files.ts';
 import { chatsLocatedIn, chatsOfViews, chatThreadsOf, ProjectChatSearch } from '../chat/project-search.ts';
 import { storedHiddenChats } from '../chat/stored-hidden-chats.ts';
+import { InsideCopies } from '../fs/inside-copies.ts';
+import { InsideWatcher } from '../fs/inside-watch.ts';
 import { readServedFile } from '../fs/read.ts';
 import { worktreeListsOnce, type WriteBoundary } from '../fs/write.ts';
+import { currentGit } from '../git/run.ts';
 import type { ArchiveDeps } from '../handlers/archive.ts';
 import type { AuthDeps } from '../handlers/auth.ts';
 import type { BytesDeps } from '../handlers/bytes.ts';
@@ -33,6 +36,7 @@ import { PrepareTerminal, shellSyntax } from '../sessions/prepare-terminal.ts';
 import { realTimers } from '../timers.ts';
 import { VERSION } from '../version.ts';
 import type { DaemonBundles } from './bundles.ts';
+import { wireInsidePlaces } from './inside-places.ts';
 import type { Later } from './later.ts';
 import { projectSearch } from './project-search.ts';
 import type { DaemonRuntime } from './runtime.ts';
@@ -144,7 +148,7 @@ export function chatDeps(input: AreaInput): ChatDeps {
     };
 }
 
-export function chatImageDeps({ projects, agents, machine }: AreaInput): ChatImageDeps {
+export function chatImageDeps({ projects, agents, machine, environments }: AreaInput): ChatImageDeps {
     const store = projects.store;
 
     return {
@@ -155,7 +159,11 @@ export function chatImageDeps({ projects, agents, machine }: AreaInput): ChatIma
                     return null;
                 }
                 const project = (await store.known()).find((entry) => entry.projectId === place.projectId);
-                return project === undefined ? null : { folder: place.folder, name: project.name };
+                if (project === undefined) {
+                    return null;
+                }
+                const inside = environments.environments.locationOf(place.projectId) !== null;
+                return { folder: place.folder, name: project.name, ...(inside ? { inside } : {}) };
             },
             attachment: (chatId, attachmentId) => agents.chatManager.findAttachment(chatId, attachmentId),
             refusePath: (path) => machine.machineHome.refuse(path)
@@ -293,6 +301,9 @@ export function remoteDeps({ runtime, machine, stores, projects, work, remote }:
 export function fsDeps(input: AreaInput): FsDeps {
     return {
         watcher: input.git.folders,
+        inside: wireInsidePlaces(input.environments.environments, input.projects.store),
+        insideWatcher: new InsideWatcher(),
+        copies: new InsideCopies(),
         boundaryOf: boundaryOf(input),
         machineHome: input.machine.machineHome,
         language: input.language.host,
@@ -301,14 +312,22 @@ export function fsDeps(input: AreaInput): FsDeps {
 }
 
 export function archiveDeps(input: AreaInput): ArchiveDeps {
-    return { boundaryOf: boundaryOf(input), machineHome: input.machine.machineHome, language: input.language.host };
+    return {
+        boundaryOf: boundaryOf(input),
+        machineHome: input.machine.machineHome,
+        language: input.language.host,
+        inside: wireInsidePlaces(input.environments.environments, input.projects.store)
+    };
 }
 
-export function bytesDeps({ agents, projects, git, artifacts, machine }: AreaInput): BytesDeps {
+export function bytesDeps({ agents, projects, git, artifacts, machine, environments }: AreaInput): BytesDeps {
     return {
+        inside: wireInsidePlaces(environments.environments, projects.store),
         sources: {
             attachment: (chatId, id) => agents.chatManager.findAttachment(chatId, id),
             projectIcon: (projectId, theme) => projects.store.iconFile(projectId, theme),
+            // Read through the instance, as the icon route reads it: its path there is another file on the machine.
+            projectIconInside: async (projectId, theme) => (projects.store.locationOf(projectId) === null ? null : projects.store.iconImage(projectId, theme)),
             viewIcon: (projectId, viewId, theme, version) => projects.store.viewIconBytes(projectId, viewId, theme, version),
             file: readServedFile,
             archiveEntry: readArchiveEntry,
@@ -333,14 +352,17 @@ export function designDeps({ projects }: AreaInput): DesignDeps {
                 return null;
             }
             const { views, shared } = await store.place(projectId);
-            return { folder, views, shared, agents: store.hiddenAgents.designFolders(projectId), scratch: folder === store.scratchFolder };
+            const agents = store.hiddenAgents.designFolders(projectId);
+            const scratch = folder === store.scratchFolder;
+            // A project inside an environment is read through its guest; one whose instance is not ready says so.
+            return { folder, views, shared, agents, scratch, ...(store.locationOf(projectId) === null ? {} : { fs: store.fsOf(projectId) }) };
         },
         keep: (projectId, agentId, name) => keepAgentDesign(store, projectId, agentId, name),
         pages: projects.designPages
     };
 }
 
-export function gitDeps({ machine, providers, projects, git, agents, language }: AreaInput): GitDeps {
+export function gitDeps({ machine, providers, projects, git, agents, language, environments }: AreaInput): GitDeps {
     const store = projects.store;
 
     return {
@@ -358,9 +380,11 @@ export function gitDeps({ machine, providers, projects, git, agents, language }:
         ports: git.ports,
         workingAgents: async (checkouts) => (await git.workingIn(checkouts)).map((nodeId) => ({ nodeId, title: store.index.titleFor(nodeId) ?? '' })),
         folderOf: async (projectId) => (await store.known()).find((project) => project.projectId === projectId)?.folder ?? null,
-        untrusted: (path) => agents.untrusted.inFolder(path),
-        untrustFolder: (path, branch) => store.peers.untrustFolder(path, branch),
+        // A git request runs with git where its project lives, so the place of a path is that of the git in effect.
+        untrusted: (path) => agents.untrusted.inFolder(path, currentGit().fs.key),
+        untrustFolder: (path, branch) => store.peers.untrustFolder(path, branch, currentGit().fs.key),
         oneShotPlace: agents.oneShot,
-        textModels: agents.textModels
+        textModels: agents.textModels,
+        inside: wireInsidePlaces(environments.environments, store)
     };
 }

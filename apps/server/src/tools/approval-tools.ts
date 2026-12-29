@@ -25,8 +25,8 @@ interface ApprovalItem {
 export interface ApprovalPorts {
     content(projectId: string): Promise<ProjectContent>;
     /*
-     * What a terminal agent's mode approval is kept under: the folder of the project it runs in, which is another
-     * project's for a node a person placed there; null for a node no project this machine knows places.
+     * What a terminal agent's mode approval is kept under: the place (`approvalPlace`) of the project it runs in, which
+     * is another project's for a node a person placed there; null for a node no project this machine knows places.
      */
     modePlaceOf(nodeId: string): string | null;
     chatApprovals(chatId: string): Array<{ requestId: string; toolName: string; description: string | null }>;

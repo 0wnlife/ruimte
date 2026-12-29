@@ -21,14 +21,14 @@ test('a folder with a very long path is recorded, and is still known after a res
 
     const reloaded = new PeerLinks(home);
     await reloaded.load();
-    expect(reloaded.worktreeFolders()).toEqual([cwd]);
+    expect(reloaded.worktreeFolders()).toEqual([{ place: 'machine', path: cwd }]);
 });
 
 test('a task recorded after its link went still leaves its worktree untrusted', async () => {
     const links = new PeerLinks(home);
     await links.recordTask('machine-a', 'node', { projectId: 'p', cwd: '/worktrees/task', worktree: true });
     expect(links.taskRecord('machine-a', 'node')).toBeNull();
-    expect(links.worktreeFolders()).toEqual(['/worktrees/task']);
+    expect(links.worktreeFolders()).toEqual([{ place: 'machine', path: '/worktrees/task' }]);
 });
 
 test('the branch of an untrusted folder is kept across a restart and when the folder is written again without one', async () => {

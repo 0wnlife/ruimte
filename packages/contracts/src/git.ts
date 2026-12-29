@@ -76,7 +76,9 @@ export const WorktreeListPayloadSchema = z.object({
     // Counts the work in every worktree answered, which costs a few git calls each.
     inspect: z.boolean().optional(),
     // Answers only the worktrees at these paths, as this request answered them before. An older machine ignores it and answers every one.
-    paths: z.array(z.string()).optional()
+    paths: z.array(z.string()).optional(),
+    // The project that lives inside an environment the checkout belongs to: git runs there, never on the machine.
+    projectId: z.string().min(1).optional()
 });
 
 export const WorktreeListResultSchema = z.object({
@@ -91,7 +93,9 @@ export const WorktreeRemovePayloadSchema = z.object({
     // True keeps the branch; false deletes a branch the register does not know as well.
     keepBranch: z.boolean().optional(),
     // Stops the agents working in the worktree first instead of refusing with `agent-working`.
-    stopAgent: z.boolean().optional()
+    stopAgent: z.boolean().optional(),
+    // The project that lives inside an environment the checkout belongs to: git runs there, never on the machine.
+    projectId: z.string().min(1).optional()
 });
 
 export const WorktreeRemoveResultSchema = z.object({
@@ -107,7 +111,9 @@ export const GitWorktreesEventSchema = z.object({
 
 export const WorktreeSetsPayloadSchema = z.object({
     // The project folder whose sets are asked for.
-    folder: z.string().min(1)
+    folder: z.string().min(1),
+    // The project inside an environment these folders are in; the machine's own without it.
+    projectId: z.string().min(1).optional()
 });
 
 export const WorktreeSetMemberSchema = z.object({
@@ -146,7 +152,9 @@ export const WorktreeSetRemovePayloadSchema = z.object({
     // Removes a set whose members hold work, and the branches the daemon made with them.
     force: z.boolean().optional(),
     // Stops the agents working in the set first instead of refusing with `agent-working`.
-    stopAgent: z.boolean().optional()
+    stopAgent: z.boolean().optional(),
+    // The project inside an environment these folders are in; the machine's own without it.
+    projectId: z.string().min(1).optional()
 });
 
 // A file that is both staged and changed since is in two groups.
@@ -204,7 +212,9 @@ export type GitStatus = z.infer<typeof GitStatusSchema>;
 
 // The checkout to act on: the project folder, or the worktree a bound group carries.
 export const GitCwdPayloadSchema = z.object({
-    cwd: z.string().min(1)
+    cwd: z.string().min(1),
+    // The project that lives inside an environment the checkout belongs to: git runs there, never on the machine.
+    projectId: z.string().min(1).optional()
 });
 
 export const GitWatchPayloadSchema = GitCwdPayloadSchema.extend({
@@ -240,7 +250,9 @@ export type GitRepo = z.infer<typeof GitRepoSchema>;
 export const GitReposPayloadSchema = z.object({
     folder: z.string().min(1),
     // A person's refresh: list the folder again instead of answering from the daemon's short-lived cache.
-    fresh: z.boolean().optional()
+    fresh: z.boolean().optional(),
+    // The project that lives inside an environment the checkout belongs to: git runs there, never on the machine.
+    projectId: z.string().min(1).optional()
 });
 
 export const GitReposResultSchema = z.object({
@@ -286,7 +298,9 @@ export const GitDiffPayloadSchema = z.object({
     base: z.string().min(1).optional(),
     // `newText` repeats `oldText` but for what `diff` already says, so a client that can rebuild it asks the
     // daemon to leave it out, and a large file's reply is about half the size.
-    omitNewText: z.boolean().optional()
+    omitNewText: z.boolean().optional(),
+    // The project that lives inside an environment the checkout belongs to: git runs there, never on the machine.
+    projectId: z.string().min(1).optional()
 });
 
 export const GitDiffFileSchema = z.object({
@@ -349,7 +363,9 @@ export type GitDiffResult = z.infer<typeof GitDiffResultSchema>;
 // For the editor's code vision. `path` is relative to the repository root and held to the checkout like a diff's.
 export const GitBlamePayloadSchema = z.object({
     cwd: z.string().min(1),
-    path: z.string().min(1)
+    path: z.string().min(1),
+    // The project that lives inside an environment the checkout belongs to: git runs there, never on the machine.
+    projectId: z.string().min(1).optional()
 });
 
 export const GitBlameCommitSchema = z.object({
@@ -375,7 +391,9 @@ export type GitBlameResult = z.infer<typeof GitBlameResultSchema>;
 
 // Which repository a folder is a checkout of, so two machines can tell they hold the same one. A clone has the same root commits whatever its remote says.
 export const GitIdentityPayloadSchema = z.object({
-    paths: z.array(z.string().min(1)).max(50)
+    paths: z.array(z.string().min(1)).max(50),
+    // A project that lives inside an environment, whose checkouts these paths are there.
+    projectId: z.string().min(1).optional()
 });
 
 // A client refuses a longer list, so this never grows.
@@ -411,12 +429,16 @@ export const GitStagePayloadSchema = z.object({
     cwd: z.string().min(1),
     paths: z.array(z.string().min(1)).min(1),
     // True stages the paths, false takes them back out of the index.
-    staged: z.boolean()
+    staged: z.boolean(),
+    // The project that lives inside an environment the checkout belongs to: git runs there, never on the machine.
+    projectId: z.string().min(1).optional()
 });
 
 export const GitDiscardPayloadSchema = z.object({
     cwd: z.string().min(1),
-    paths: z.array(z.string().min(1)).min(1)
+    paths: z.array(z.string().min(1)).min(1),
+    // The project that lives inside an environment the checkout belongs to: git runs there, never on the machine.
+    projectId: z.string().min(1).optional()
 });
 
 export const GitDiscardResultSchema = z.object({
@@ -445,7 +467,9 @@ export type GitRef = z.infer<typeof GitRefSchema>;
 
 export const GitRefCommitPayloadSchema = z.object({
     cwd: z.string().min(1),
-    ref: z.string().min(1)
+    ref: z.string().min(1),
+    // The project that lives inside an environment the checkout belongs to: git runs there, never on the machine.
+    projectId: z.string().min(1).optional()
 });
 
 export const GitRefCommitResultSchema = z.object({
@@ -474,7 +498,9 @@ export const GitLogPayloadSchema = z.object({
     // What a previous answer handed back; opaque to the client, it names where the next page starts.
     cursor: z.string().optional(),
     // Adds the `body` of each commit, which a list of commits does not draw.
-    withBody: z.boolean().optional()
+    withBody: z.boolean().optional(),
+    // The project that lives inside an environment the checkout belongs to: git runs there, never on the machine.
+    projectId: z.string().min(1).optional()
 });
 
 export const GitLogResultSchema = z.object({
@@ -495,7 +521,9 @@ export const GitFindCommitsPayloadSchema = z.object({
     hashes: z
         .array(z.string().regex(/^[0-9a-f]{7,64}$/))
         .min(1)
-        .max(GIT_FIND_COMMITS_MAX)
+        .max(GIT_FIND_COMMITS_MAX),
+    // The project inside an environment these folders are in; the machine's own without it.
+    projectId: z.string().min(1).optional()
 });
 
 export const GitFoundCommitSchema = z.object({
@@ -575,7 +603,9 @@ export const GitActionPayloadSchema = z.object({
     // Commit: rewrite the last commit with this message and whatever is staged, which may be nothing.
     // A daemon from before it makes a new commit instead, so a client sends it only where
     // `git.capabilities` says `amend`.
-    amend: z.boolean().optional()
+    amend: z.boolean().optional(),
+    // The project that lives inside an environment the checkout belongs to: git runs there, never on the machine.
+    projectId: z.string().min(1).optional()
 });
 export type GitActionPayload = z.infer<typeof GitActionPayloadSchema>;
 
@@ -615,7 +645,9 @@ export const GitCancelPayloadSchema = z.object({
 export const GitClonePayloadSchema = z.object({
     actionId: z.string().min(1),
     url: z.string().min(1).max(2048),
-    path: z.string().min(1).max(4096)
+    path: z.string().min(1).max(4096),
+    // The project that lives inside an environment the folder belongs to: git clones there, into the project's own folders.
+    projectId: z.string().min(1).optional()
 });
 
 export const GitCloneResultSchema = z.object({
@@ -727,7 +759,9 @@ export const GitSuggestMessagePayloadSchema = z.object({
     // Names the run, so `git.cancel` can stop it.
     actionId: z.string().min(1),
     // Which CLI to ask; without one the daemon takes the first installed provider that can chat.
-    provider: AgentKindSchema.optional()
+    provider: AgentKindSchema.optional(),
+    // The project that lives inside an environment the checkout belongs to: git runs there, never on the machine.
+    projectId: z.string().min(1).optional()
 });
 
 export const GitSuggestMessageResultSchema = z.object({
@@ -759,7 +793,9 @@ export type GitConflictsResult = z.infer<typeof GitConflictsResultSchema>;
 export const GitConflictPayloadSchema = z.object({
     cwd: z.string().min(1),
     // Relative to the repository root, as `git.status` names it.
-    path: z.string().min(1)
+    path: z.string().min(1),
+    // The project that lives inside an environment the checkout belongs to: git runs there, never on the machine.
+    projectId: z.string().min(1).optional()
 });
 
 export const GitConflictResultSchema = z.object({
@@ -785,7 +821,9 @@ export const GitResolvePayloadSchema = z.object({
     content: z.string().optional(),
     // One side whole, for the file nobody merges line by line. `delete` takes the file out.
     take: z.enum(['ours', 'theirs', 'delete']).optional(),
-    hash: z.string().optional()
+    hash: z.string().optional(),
+    // The project that lives inside an environment the checkout belongs to: git runs there, never on the machine.
+    projectId: z.string().min(1).optional()
 });
 export type GitResolvePayload = z.infer<typeof GitResolvePayloadSchema>;
 
@@ -798,7 +836,9 @@ export const GitResolveResultSchema = z.object({
 export const GitOperationPayloadSchema = z.object({
     cwd: z.string().min(1),
     actionId: z.string().min(1),
-    action: z.enum(['continue', 'abort'])
+    action: z.enum(['continue', 'abort']),
+    // The project that lives inside an environment the checkout belongs to: git runs there, never on the machine.
+    projectId: z.string().min(1).optional()
 });
 
 /* One stretch of a conflicted file as a CLI would have it, by where it sits in the file's blocks. */
@@ -817,7 +857,9 @@ export const GitResolveAiPayloadSchema = z.object({
     // Names the run, so `git.cancel` can stop it.
     actionId: z.string().min(1),
     // Which CLI to ask; without one the daemon takes the first installed provider that can chat.
-    provider: AgentKindSchema.optional()
+    provider: AgentKindSchema.optional(),
+    // The project that lives inside an environment the checkout belongs to: git runs there, never on the machine.
+    projectId: z.string().min(1).optional()
 });
 
 export const GitResolveAiResultSchema = z.object({
@@ -851,7 +893,9 @@ export const WorktreeMergePayloadSchema = z.object({
     // Stops the agents working in the worktree first instead of refusing while one is in a turn.
     stopAgent: z.boolean().optional(),
     // Merges into this branch instead of the one the worktree was made from.
-    into: z.string().min(1).optional()
+    into: z.string().min(1).optional(),
+    // The project that lives inside an environment the checkout belongs to: git runs there, never on the machine.
+    projectId: z.string().min(1).optional()
 });
 export type WorktreeMergePayload = z.infer<typeof WorktreeMergePayloadSchema>;
 
@@ -940,7 +984,9 @@ export const GitBundlePayloadSchema = z.object({
     // Commits the receiving machine has; whatever they reach is left out of the bundle. Those this checkout lacks are ignored.
     haves: z.array(z.string().min(1).max(64)).max(200),
     // The subject of the handoff commit.
-    name: z.string().min(1).max(120)
+    name: z.string().min(1).max(120),
+    // The project inside an environment the checkout belongs to: git makes the bundle there and the machine copies it out.
+    projectId: z.string().min(1).optional()
 });
 export type GitBundlePayload = z.infer<typeof GitBundlePayloadSchema>;
 
@@ -1018,7 +1064,9 @@ export const GitComparePayloadSchema = z.object({
     from: CompareRefSchema,
     to: CompareRefSchema,
     // `merge-base` shows what `to` adds since the branches diverged, `tips` the plain difference of the two tips.
-    mode: GitCompareModeSchema.default('merge-base')
+    mode: GitCompareModeSchema.default('merge-base'),
+    // The project that lives inside an environment the checkout belongs to: git runs there, never on the machine.
+    projectId: z.string().min(1).optional()
 });
 
 export const GitCompareResultSchema = z.object({
@@ -1044,7 +1092,9 @@ export const GitCompareCommitsPayloadSchema = z.object({
     toCommit: CommitOidSchema,
     side: z.enum(['left', 'right']),
     skip: z.number().int().min(0).max(1_000_000).default(0),
-    limit: z.number().int().min(1).max(100).default(30)
+    limit: z.number().int().min(1).max(100).default(30),
+    // The project that lives inside an environment the checkout belongs to: git runs there, never on the machine.
+    projectId: z.string().min(1).optional()
 });
 
 // A file side past this is not handed over.
@@ -1055,7 +1105,9 @@ export const GitBlobPayloadSchema = z.object({
     cwd: z.string().min(1),
     commit: CommitOidSchema,
     // Relative to the repository root, without `.`, `..` or empty segments.
-    path: z.string().min(1).max(4096)
+    path: z.string().min(1).max(4096),
+    // The project that lives inside an environment the checkout belongs to: git runs there, never on the machine.
+    projectId: z.string().min(1).optional()
 });
 
 export const GitBlobResultSchema = z.object({
@@ -1072,7 +1124,9 @@ export type GitBlobResult = z.infer<typeof GitBlobResultSchema>;
 
 /* `git.workingAgents`: who is in a turn in these checkouts, asked before something changes the files there. */
 export const GitWorkingAgentsPayloadSchema = z.object({
-    paths: z.array(z.string().min(1)).max(100)
+    paths: z.array(z.string().min(1)).max(100),
+    // The project inside an environment these folders are in; the machine's own without it.
+    projectId: z.string().min(1).optional()
 });
 
 export const GitWorkingAgentSchema = z.object({

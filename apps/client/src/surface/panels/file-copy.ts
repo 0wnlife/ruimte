@@ -40,7 +40,10 @@ export function copyableFiles(targets: readonly CopyTarget[]): string[] {
     return targets.filter((target) => target.gone !== true).map((target) => target.absolute);
 }
 
-/* The shell reaches only the disk of the computer it runs on, so a project on another machine has no file here to copy. */
+/*
+ * The shell reaches only the disk of the computer it runs on, so a project on another machine has no file here to copy.
+ * A project inside an environment on this computer has its files copied out by the machine first (`machinePathOf`).
+ */
 export function canCopyFilesOn(endpointId: string, bridge: DesktopBridge | null = desktop()): boolean {
     return endpointId === LOCAL_ENDPOINT_ID && typeof bridge?.copyFiles === 'function';
 }

@@ -126,6 +126,12 @@ for (const runtime of runtimes) {
             expect(await readFile(join(outside, 'secret'), 'utf8')).toBe('secret');
         });
 
+        test('reaches a folder the machine allows once it is allowed, and only then', async () => {
+            expect(await codeOf(guest.read(join(outside, 'secret')))).toBe('outside-root');
+            await guest.allow([outside]);
+            expect(new TextDecoder().decode(await guest.read(join(outside, 'secret')))).toBe('secret');
+        });
+
         test('runs a program inside a root', async () => {
             const result = await guest.spawn(['git', '--version'], { cwd: root });
 

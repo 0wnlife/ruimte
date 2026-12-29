@@ -4,6 +4,7 @@ import type { ActionHandlers, ActionInput } from '@ruimte/actions';
 import { deviceButtons, deviceReferenceOf, isCanvasView, type DeviceInfo, type DeviceReference } from '@ruimte/contracts';
 import { field, orNote, type AgentHost } from '../agent-calls/host.ts';
 import { checkDevicePath } from '../agent-calls/project-paths.ts';
+import { callerFilesOf } from '../agent-calls/project-place.ts';
 import { refuseOtherMachine } from '../canvas/remote-node.ts';
 import type { DeviceActionBody } from '../devices/agent-driver.ts';
 import type { DeviceDriveHost } from '../devices/agent-host.ts';
@@ -127,9 +128,19 @@ export async function machineDevice(host: AgentHost, deviceId: string): Promise<
     return deviceReferenceOf(await listedDevice(driverOf(host), deviceId));
 }
 
-/* A path an agent hands a device: inside the project folder, one of its worktrees, the caller's own chat folders or the system's temporary ones. */
-function devicePath({ host, place }: ServerActionContext, caller: string, path: string): Promise<string> {
-    return checkDevicePath(place.folder, path, (folder) => host.checkouts.paths(folder), driverOf(host).pathFolders(caller));
+/*
+ * A path an agent hands a device: inside the project folder, one of its worktrees, the caller's own chat folders or the
+ * system's temporary ones. A device runs on the machine, so a path inside an environment names no file it can take.
+ */
+async function devicePath({ host, place }: ServerActionContext, caller: string, path: string): Promise<string> {
+    if (callerFilesOf(host.projects, caller, place).fs.key !== 'machine') {
+        throw new ToolRefusal(
+            'files-inside-environment',
+            `${path} is a file inside the environment your project lives in, and Ruimte hands no file from there to a device yet`
+        );
+    }
+
+    return await checkDevicePath(place.folder, path, (folder) => host.checkouts.paths(folder), driverOf(host).pathFolders(caller));
 }
 
 /* What device set asks for, one action per thing it changes, in the order a person would set them. */

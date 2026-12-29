@@ -105,6 +105,7 @@
         "sizeAndPosition": "Grootte en positie",
         "clearAsking": "Wissen…",
         "openIn": "Tonen in {{app}}",
+        "showInFiles": "Tonen in Bestanden",
         "showWorkflow": "Workflow tonen"
     },
     "kinds": {
@@ -320,7 +321,7 @@
         "menu": "Uitvoeren in project",
         "none": "Geen ander project",
         "noneTip": "Open een ander project op deze machine om er een node in uit te voeren",
-        "pill": "Draait in {{project}}, in {{folder}}, met zijn worktrees",
+        "pill": "Draait in {{project}}, in {{folder}}, met zijn worktrees en omgeving",
         "pillGone": "Draait in een project dat deze machine niet meer kent, dus start er niets",
         "frame": "Draait in {{project}}",
         "refused": "Een node kon niet in dat project draaien, dus draait hij weer in dit project",

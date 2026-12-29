@@ -12,10 +12,10 @@ afterEach(async () => {
 });
 
 /*
- * Environments that place every terminal inside and keep the run each one asked for, its paths inside mapped back through
- * `mounts`.
+ * Environments that place every terminal inside and keep the run each one asked for; with `mounts`, as a folder of the
+ * machine bound there, whose paths inside map back through them.
  */
-function insideEverywhere(runs: BootRun[], mounts: { host: string; inside: string }[]) {
+function insideEverywhere(runs: BootRun[], mounts: { host: string; inside: string }[] | null = null) {
     return {
         placeTerminal: (_cwd: string, _sessionId: string, _env: unknown, run: BootRun): Promise<TerminalPlace> => {
             runs.push(run);
@@ -25,7 +25,7 @@ function insideEverywhere(runs: BootRun[], mounts: { host: string; inside: strin
                 terminal: {
                     shell: 'exec-client',
                     args: ['boot'],
-                    hostPath: (path: string) => hostPath(path, mounts),
+                    ...(mounts === null ? {} : { hostPath: (path: string) => hostPath(path, mounts) }),
                     stop: () => undefined,
                     ended: () => undefined,
                     discard: () => undefined
@@ -35,7 +35,7 @@ function insideEverywhere(runs: BootRun[], mounts: { host: string; inside: strin
     };
 }
 
-async function harness(runs: BootRun[], integrated: boolean, mounts: { host: string; inside: string }[] = []): Promise<Harness> {
+async function harness(runs: BootRun[], integrated: boolean, mounts: { host: string; inside: string }[] | null = null): Promise<Harness> {
     const made = await makeHarness({
         environments: insideEverywhere(runs, mounts),
         ...(integrated

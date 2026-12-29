@@ -1,7 +1,8 @@
 import { readFile, realpath, stat } from 'node:fs/promises';
-import { extname, isAbsolute, resolve } from 'node:path';
+import { extname, isAbsolute, posix, resolve } from 'node:path';
 import { isBelow } from '@adecore/utils/path';
 import { ICON_MAX_BYTES, PROJECT_DIR, clipText } from '@ruimte/contracts';
+import { hostFs, readAll, type ProjectFs } from '../disk/project-fs.ts';
 import { looksLikeSvg, sniffMime } from '../disk/sniff.ts';
 import { ICON_EXTENSION_BY_MIME } from './project-files.ts';
 
@@ -120,11 +121,23 @@ export interface ImageFile extends StampedFile {
     bytes: Uint8Array;
 }
 
+/* The whole of a jailed file, read on the file system it lies on, or null when it is gone or past `maxBytes`. */
+async function bytesOf(fs: ProjectFs, path: string, maxBytes: number): Promise<Uint8Array | null> {
+    try {
+        return fs.key === hostFs.key ? await readFile(path) : await readAll(fs, path, maxBytes);
+    } catch {
+        return null;
+    }
+}
+
 /*
  * Resolves a candidate to a real file inside the folder. A symlink that points out of the folder
  * is refused after `realpath`, so a repository cannot hand the daemon someone's private key.
  */
-async function jailedFile(folder: string, candidate: string): Promise<StampedFile | null> {
+async function jailedFile(folder: string, candidate: string, fs: ProjectFs = hostFs): Promise<StampedFile | null> {
+    if (fs.key !== hostFs.key) {
+        return jailedFileOn(fs, folder, candidate);
+    }
     if (candidate.includes('\0') || isAbsolute(candidate)) {
         return null;
     }
@@ -144,16 +157,41 @@ async function jailedFile(folder: string, candidate: string): Promise<StampedFil
     }
 }
 
+/* The same jail on an environment's files, in its own (POSIX) paths: a path inside is never looked up on the machine. */
+async function jailedFileOn(fs: ProjectFs, folder: string, candidate: string): Promise<StampedFile | null> {
+    const paths = fs.path;
+    const below = (root: string, path: string) => {
+        const rest = paths.relative(root, path);
+        return rest !== '' && rest !== '..' && !rest.startsWith(`..${paths.sep}`) && !paths.isAbsolute(rest);
+    };
+    if (candidate.includes('\0') || paths.isAbsolute(candidate)) {
+        return null;
+    }
+    const path = paths.resolve(folder, candidate);
+    if (!below(folder, path)) {
+        return null;
+    }
+    try {
+        const real = await fs.realpath(path);
+        if (!below(await fs.realpath(folder), real)) {
+            return null;
+        }
+        const info = await fs.stat(real);
+        return info.kind === 'file' ? { path: real, size: info.size, mtimeMs: info.mtimeMs } : null;
+    } catch {
+        return null;
+    }
+}
+
 /* An icon file inside the folder, after the jail, the size cap and the sniff; null for anything else. */
-export async function readImage(folder: string, candidate: string): Promise<ImageFile | null> {
-    const file = await jailedFile(folder, candidate);
+export async function readImage(folder: string, candidate: string, fs: ProjectFs = hostFs): Promise<ImageFile | null> {
+    const file = await jailedFile(folder, candidate, fs);
     if (!file || file.size === 0 || file.size > ICON_MAX_BYTES) {
         return null;
     }
-    let bytes: Uint8Array;
-    try {
-        bytes = await readFile(file.path);
-    } catch {
+    const bytes = await bytesOf(fs, file.path, ICON_MAX_BYTES);
+    // Held to the cap again: the file may have grown between the stat and the read.
+    if (bytes === null || bytes.length === 0 || bytes.length > ICON_MAX_BYTES) {
         return null;
     }
     const mime = sniffIconMime(bytes);
@@ -177,8 +215,8 @@ function versionOf(light: StampedFile, dark: StampedFile | null): string {
     return dark ? `${stamp(light)}.${stamp(dark)}` : stamp(light);
 }
 
-async function toDerived(folder: string, candidate: string, light: ImageFile): Promise<DerivedIcon> {
-    const dark = await readImage(folder, darkVariantOf(candidate));
+async function toDerived(folder: string, candidate: string, light: ImageFile, fs: ProjectFs): Promise<DerivedIcon> {
+    const dark = await readImage(folder, darkVariantOf(candidate), fs);
     return {
         from: candidate,
         mime: light.mime,
@@ -191,11 +229,18 @@ async function toDerived(folder: string, candidate: string, light: ImageFile): P
 
 /*
  * The file to serve for a derived icon, held against the folder again: the cache is minutes old,
- * and a symlink swapped in since must not reach a file outside it.
+ * and a symlink swapped in since must not reach a file outside it. `bytes` are what was judged, read on the file
+ * system the project lives on (`fs`); for a project inside an environment they are the only thing to serve, since
+ * its path means another file on the machine.
  */
-export async function servedIcon(folder: string, icon: DerivedIcon, theme: 'light' | 'dark'): Promise<{ path: string; mime: string } | null> {
-    const file = await readImage(folder, theme === 'dark' && icon.darkPath !== null ? darkVariantOf(icon.from) : icon.from);
-    return file === null ? null : { path: file.path, mime: file.mime };
+export async function servedIcon(
+    folder: string,
+    icon: DerivedIcon,
+    theme: 'light' | 'dark',
+    fs: ProjectFs = hostFs
+): Promise<{ path: string; mime: string; bytes: Uint8Array } | null> {
+    const file = await readImage(folder, theme === 'dark' && icon.darkPath !== null ? darkVariantOf(icon.from) : icon.from, fs);
+    return file === null ? null : { path: file.path, mime: file.mime, bytes: file.bytes };
 }
 
 export function faviconHref(html: string): string | null {
@@ -216,14 +261,15 @@ export function faviconHref(html: string): string | null {
     return null;
 }
 
-async function iconFromHtml(folder: string): Promise<DerivedIcon | null> {
-    const file = await jailedFile(folder, HTML_CANDIDATE);
+async function iconFromHtml(folder: string, fs: ProjectFs): Promise<DerivedIcon | null> {
+    const file = await jailedFile(folder, HTML_CANDIDATE, fs);
     if (!file || file.size === 0) {
         return null;
     }
     let html: string;
     try {
-        html = (await readFile(file.path)).subarray(0, HTML_SCAN_BYTES).toString('utf8');
+        const head = fs.key === hostFs.key ? (await readFile(file.path)).subarray(0, HTML_SCAN_BYTES) : await fs.read(file.path, { length: HTML_SCAN_BYTES });
+        html = Buffer.from(head).toString('utf8');
     } catch {
         return null;
     }
@@ -237,27 +283,27 @@ async function iconFromHtml(folder: string): Promise<DerivedIcon | null> {
     }
     // A Vite or CRA page names its favicon as the browser sees it; on disk that is under `public/`.
     for (const candidate of [`public/${cleaned}`, cleaned]) {
-        const light = await readImage(folder, candidate);
+        const light = await readImage(folder, candidate, fs);
         if (light) {
-            return toDerived(folder, candidate, light);
+            return toDerived(folder, candidate, light, fs);
         }
     }
     return null;
 }
 
 /*
- * The name `.idea/.name` declares, or null when the folder declares none. Asked once, when a
- * folder gets its first canvas; after that the name lives in `project.json` and this file is
+ * The name `.idea/.name` declares, or null when the folder declares none, read on the file system the
+ * project lives on (`fs`), inside an environment too. Asked once, when a folder gets its first canvas; after that the name lives in `project.json` and this file is
  * never read again, so an editor renaming its own project never renames ours.
  */
-export async function readIdeaName(folder: string): Promise<string | null> {
-    const file = await jailedFile(folder, IDEA_NAME_FILE);
+export async function readIdeaName(folder: string, fs: ProjectFs = hostFs): Promise<string | null> {
+    const file = await jailedFile(folder, IDEA_NAME_FILE, fs);
     if (!file || file.size === 0 || file.size > NAME_MAX_BYTES) {
         return null;
     }
     let text: string;
     try {
-        text = await readFile(file.path, 'utf8');
+        text = fs.key === hostFs.key ? await readFile(file.path, 'utf8') : new TextDecoder().decode(await readAll(fs, file.path, NAME_MAX_BYTES));
     } catch {
         return null;
     }
@@ -276,11 +322,13 @@ export async function readIdeaName(folder: string): Promise<string | null> {
 
 /*
  * What a folder says about itself: an icon file, if it has one. Nothing is written back and
- * nothing is remembered on disk, so a folder stays the source of truth for its icon.
+ * nothing is remembered on disk, so a folder stays the source of truth for its icon. `fs` is the file system the
+ * folder lives on, for a project inside an environment its instance's.
  */
-export async function deriveIdentity(folder: string): Promise<DerivedIdentity> {
+export async function deriveIdentity(folder: string, fs: ProjectFs = hostFs): Promise<DerivedIdentity> {
     try {
-        if (!(await stat(folder)).isDirectory()) {
+        const isFolder = fs.key === hostFs.key ? (await stat(folder)).isDirectory() : (await fs.stat(folder)).kind === 'directory';
+        if (!isFolder) {
             return EMPTY;
         }
     } catch {
@@ -288,44 +336,71 @@ export async function deriveIdentity(folder: string): Promise<DerivedIdentity> {
         return { icon: null, unresolved: true };
     }
     for (const candidate of ICON_CANDIDATES) {
-        const light = await readImage(folder, candidate);
+        const light = await readImage(folder, candidate, fs);
         if (light) {
-            return { icon: await toDerived(folder, candidate, light), unresolved: false };
+            return { icon: await toDerived(folder, candidate, light, fs), unresolved: false };
         }
     }
-    return { icon: await iconFromHtml(folder), unresolved: false };
+    return { icon: await iconFromHtml(folder, fs), unresolved: false };
 }
 
-/* Keeps a folder's answer for a few minutes; a folder that could not be read is asked again. */
+/*
+ * Keeps a folder's answer for a few minutes; a folder that could not be read is asked again. A folder inside an
+ * environment is kept apart from the same path on the machine; invalidating a path drops it on both.
+ */
 export class IdentityCache {
     private readonly entries = new Map<string, { at: number; identity: DerivedIdentity }>();
     // Bumped by `invalidate`, so an answer derived before the folder changed is not kept after it.
     private readonly generations = new Map<string, number>();
     private readonly ttlMs: number;
     private readonly now: () => number;
+    // Only its path flavor counts: the machine's folders are keyed in it, a folder inside in POSIX whatever it is.
+    private readonly machine: Pick<ProjectFs, 'key' | 'path'>;
 
-    constructor(ttlMs: number = DERIVE_TTL_MS, now: () => number = Date.now) {
+    constructor(ttlMs: number = DERIVE_TTL_MS, now: () => number = Date.now, machine: Pick<ProjectFs, 'key' | 'path'> = hostFs) {
         this.ttlMs = ttlMs;
         this.now = now;
+        this.machine = machine;
     }
 
-    async resolve(folder: string): Promise<DerivedIdentity> {
-        const key = resolve(folder);
+    async resolve(folder: string, fs: ProjectFs = hostFs): Promise<DerivedIdentity> {
+        const path = this.normalizeKey(folder, fs);
+        const key = entryKey(fs, path);
         const cached = this.entries.get(key);
         if (cached && this.now() - cached.at < this.ttlMs) {
             return cached.identity;
         }
-        const generation = this.generations.get(key) ?? 0;
-        const identity = await deriveIdentity(folder);
-        if (!identity.unresolved && (this.generations.get(key) ?? 0) === generation) {
+        const generation = this.generations.get(path) ?? 0;
+        const identity = await deriveIdentity(folder, fs);
+        if (!identity.unresolved && (this.generations.get(path) ?? 0) === generation) {
             this.entries.set(key, { at: this.now(), identity });
         }
         return identity;
     }
 
+    /* Drops the folder on the machine and the same path inside every instance, each read in its own flavor. */
     invalidate(folder: string): void {
-        const key = resolve(folder);
-        this.entries.delete(key);
-        this.generations.set(key, (this.generations.get(key) ?? 0) + 1);
+        for (const path of new Set([this.normalizeKey(folder, this.machine), posix.resolve(folder)])) {
+            for (const key of [...this.entries.keys()]) {
+                if (key === path || key.endsWith(`\0${path}`)) {
+                    this.entries.delete(key);
+                }
+            }
+            this.generations.set(path, (this.generations.get(path) ?? 0) + 1);
+        }
     }
+
+    private normalizeKey(folder: string, fs: Pick<ProjectFs, 'key'>): string {
+        if (fs.key !== hostFs.key) {
+            return posix.resolve(folder);
+        }
+        const paths = this.machine.path;
+        const path = paths.resolve(folder);
+        return path.length > 1 && path.endsWith(paths.sep) ? path.slice(0, -1) : path;
+    }
+}
+
+/* The machine's folders by their path alone, as always; a folder inside by its instance and its path there. */
+function entryKey(fs: ProjectFs, path: string): string {
+    return fs.key === hostFs.key ? path : `${fs.key}\0${path}`;
 }

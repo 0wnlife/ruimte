@@ -27,7 +27,7 @@ function otherProjectsOf(rows: readonly ProjectRow[], endpointId: string | null,
 
 /*
  * "Run in project": a chat or terminal on this canvas that runs in another project of this machine, in that
- * project's folder and worktrees. The daemon binds it on the save that adds the node, and the
+ * project's folder, worktrees and environment. The daemon binds it on the save that adds the node, and the
  * node stays this canvas's: its lines, references and tasks work as for any other node.
  */
 export function ProjectRunItems({ at }: { at: () => Point }) {

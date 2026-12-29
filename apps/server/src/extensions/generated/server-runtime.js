@@ -116,6 +116,11 @@ class MissingHandler extends Error {
 async function runEnvironmentMethod(environment, method, args) {
   const target = args[0];
   switch (method) {
+    case "instances":
+      if (environment.instances === undefined) {
+        throw new MissingHandler(`${environment.id} lists no instances`);
+      }
+      return await environment.instances();
     case "detect":
       return await environment.detect?.(target) ?? false;
     case "status":
@@ -247,7 +252,8 @@ function createServerApi(options) {
         description: environment.description ?? "",
         network: typeof environment.network === "function" ? "ask" : environment.network ?? "isolated",
         joinsArguments: environment.joinsArguments === true,
-        actions: [...environment.rebuild === undefined ? [] : ["rebuild"], ...environment.remove === undefined ? [] : ["remove"]]
+        actions: [...environment.rebuild === undefined ? [] : ["rebuild"], ...environment.remove === undefined ? [] : ["remove"]],
+        instances: environment.instances !== undefined
       });
     },
     schedule(task) {

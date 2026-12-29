@@ -1,12 +1,10 @@
 import { randomUUID } from 'node:crypto';
 import { readFile, stat } from 'node:fs/promises';
-import { dirname, join, relative } from 'node:path';
 import { CodedError } from '@adecore/agents';
 import type { AgentEvent } from '@adecore/agents/host';
 import { splitLines } from '@adecore/merge';
 import { KeyedSerializer } from '@adecore/utils/async';
 import { hasErrorCode } from '@adecore/utils/errors';
-import { isWithin } from '@adecore/utils/path';
 import {
     PROVENANCE_LIMITS,
     type AgentKind,
@@ -18,12 +16,12 @@ import {
     type ProvenanceRun
 } from '@ruimte/contracts';
 import { ClientSinks } from '../client-sinks.ts';
-import { realOfNearest, realOrSelf } from '../disk/real-path.ts';
+import { ProjectFsError, readAll, type ProjectFs } from '../disk/project-fs.ts';
 import { errorText } from '../error-text.ts';
-import { repositoryRoot } from '../git/run.ts';
+import { currentGit, gitExecutorOn, gitInside, gitPaths, gitWithin, onGit, repositoryRoot } from '../git/run.ts';
 import { mapLimited } from '../map-limited.ts';
 import type { SessionSink } from '../wire.ts';
-import { filesBetweenCommits, linesAtHead, linesInTree, MAX_TEXT_BYTES, pathInRepository } from './file-versions.ts';
+import { filesBetweenCommits, linesAtHead, linesInTree, MAX_TEXT_BYTES, pathInRepository, realOfNearestOnGit, realOrSelfOnGit } from './file-versions.ts';
 import { hashLines, sameLines } from './line-hash.ts';
 import { ProvenanceStore } from './provenance-store.ts';
 import {
@@ -47,9 +45,9 @@ class ProvenanceError extends CodedError<'forbidden'> {}
  * agent may report the real path of a project opened through a symlink, and a symlink in the project may lead out of it.
  */
 async function pathInProject(folder: string, path: string): Promise<string | null> {
-    const [realFolder, real] = await Promise.all([realOrSelf(folder), realOfNearest(path)]);
+    const [realFolder, real] = await Promise.all([realOrSelfOnGit(folder), realOfNearestOnGit(path)]);
 
-    return isWithin(realFolder, real) ? join(folder, relative(realFolder, real)) : null;
+    return gitWithin(realFolder, real) ? gitPaths().join(folder, gitPaths().relative(realFolder, real)) : null;
 }
 
 /* Runs older than this are dropped; whoever wrote the lines is in the history of the checkout by then. */
@@ -99,8 +97,13 @@ interface ProvenanceOptions {
     /* The clients that have the project open, which is who hears a change. */
     holders(projectId: string): string[];
     now?: () => number;
-    /* The repository a folder is in; git's answer by default. */
+    /* The repository a folder on the machine is in; git's answer by default. Inside an environment git there answers. */
     repositoryOf?: (directory: string) => Promise<string | null>;
+    /*
+     * The files a project inside an environment lives on, null for one on the machine; throws while its environment is
+     * not ready. Such a project has its files read and its git run there, in POSIX paths. Absent, every project is on the machine.
+     */
+    fsOf?: (projectId: string) => ProjectFs | null;
 }
 
 interface Job {
@@ -124,8 +127,9 @@ function remember(seen: Set<string>, key: string): boolean {
     return true;
 }
 
+/* Whether a read failed because the file is not there; an environment that cannot answer says nothing about the file. */
 function isGone(e: unknown): boolean {
-    return hasErrorCode(e, 'ENOENT', 'ENOTDIR');
+    return e instanceof ProjectFsError ? e.code === 'not-found' || e.code === 'not-a-directory' : hasErrorCode(e, 'ENOENT', 'ENOTDIR');
 }
 
 function writersIn(runs: readonly ProvenanceRun[]): FileWriter[] {
@@ -136,8 +140,14 @@ function writersIn(runs: readonly ProvenanceRun[]): FileWriter[] {
     });
 }
 
-/* Null for a file that has no lines to note: gone, too large or binary. One that cannot be read right now throws, since its record must stay. */
+/*
+ * The lines of a file on the file system git runs on in this call: the machine, or inside the project's environment.
+ * Null for a file that has no lines to note: gone, too large or binary. One that cannot be read right now throws, since its record must stay.
+ */
 async function readLines(path: string): Promise<{ lines: string[]; mtime: number } | null> {
+    if (gitInside()) {
+        return readLinesOn(currentGit().fs, path);
+    }
     try {
         const info = await stat(path);
         if (!info.isFile() || info.size > MAX_TEXT_BYTES) {
@@ -151,6 +161,27 @@ async function readLines(path: string): Promise<{ lines: string[]; mtime: number
         }
         throw e;
     }
+}
+
+async function readLinesOn(fs: ProjectFs, path: string): Promise<{ lines: string[]; mtime: number } | null> {
+    try {
+        const info = await fs.stat(path);
+        if (info.kind !== 'file' || info.size > MAX_TEXT_BYTES) {
+            return null;
+        }
+        const text = new TextDecoder().decode(await readAll(fs, path, MAX_TEXT_BYTES));
+        return text.includes('\0') ? null : { lines: splitLines(text), mtime: info.mtimeMs };
+    } catch (e) {
+        if (isGone(e)) {
+            return null;
+        }
+        throw e;
+    }
+}
+
+/* Whether a file is gone, asked on the file system git runs on in this call. */
+async function fileIsGone(path: string): Promise<boolean> {
+    return (gitInside() ? currentGit().fs.stat(path) : stat(path)).then(() => false, isGone);
 }
 
 /*
@@ -209,7 +240,7 @@ export class ProvenanceService {
 
     /* The runs of a file, mapped onto the text on disk now. */
     async read(projectId: string, path: string): Promise<ProvenanceReadResult> {
-        this.require(projectId, path);
+        this.on(projectId, () => this.require(projectId, path));
         return this.queue(projectId, path, async () => {
             const current = await readLines(path);
             if (current === null) {
@@ -221,7 +252,7 @@ export class ProvenanceService {
                 return { mtime: current.mtime, lines: current.lines.length, runs: [] };
             }
             const hashes = hashLines(current.lines);
-            const runs = await this.refreshed(stored, hashes, path, await this.repositoryOf(dirname(path)));
+            const runs = await this.refreshed(stored, hashes, path, await this.topOf(gitPaths().dirname(path)));
             if (!sameLines(stored.lineHashes, hashes) || runs.length !== stored.runs.length || JSON.stringify(runs) !== JSON.stringify(stored.runs)) {
                 await this.persist(projectId, { version: 1, path, lineHashes: hashes, mtime: current.mtime, runs });
             }
@@ -231,9 +262,7 @@ export class ProvenanceService {
 
     /* The chats that still have lines in each of these files. A file without one, or that cannot be read right now, is left out. */
     async files(projectId: string, paths: readonly string[]): Promise<ProvenanceFile[]> {
-        for (const path of paths) {
-            this.require(projectId, path);
-        }
+        this.on(projectId, () => paths.forEach((path) => this.require(projectId, path)));
 
         const recorded = await this.store.recorded(projectId, [...new Set(paths)]);
         const files = await mapLimited(recorded, PARALLEL_FILES, async (path) => {
@@ -251,25 +280,29 @@ export class ProvenanceService {
 
     /*
      * The chats with uncommitted lines in these files of a checkout, whichever project they are of. Null when no project
-     * folder holds any of the checkout, as for a worktree, whose files have no records.
+     * folder holds any of the checkout, as for a worktree, whose files have no records. The checkout is where git runs in
+     * this call, so only projects that live there count: the same path inside an environment is another folder.
      */
     async writersOf(root: string, files: readonly string[]): Promise<Map<string, FileWriter[]> | null> {
         const writers = new Map<string, FileWriter[]>();
-        const real = await realOrSelf(root);
+        const paths = gitPaths();
+        const real = await realOrSelfOnGit(root);
         let covered = false;
 
         for (const projectId of this.options.projectIds()) {
-            const folder = this.options.folderOf(projectId);
-            const realFolder = folder === null ? null : await realOrSelf(folder);
+            const folder = this.livesWhereGitRuns(projectId) ? this.options.folderOf(projectId) : null;
+            const realFolder = folder === null ? null : await realOrSelfOnGit(folder);
 
-            if (folder === null || realFolder === null || (!isWithin(realFolder, real) && !isWithin(real, realFolder))) {
+            if (folder === null || realFolder === null || (!gitWithin(realFolder, real) && !gitWithin(real, realFolder))) {
                 continue;
             }
 
             covered = true;
 
             const inside = new Map(
-                files.filter((file) => isWithin(realFolder, join(real, file))).map((file) => [join(folder, relative(realFolder, join(real, file))), file])
+                files
+                    .filter((file) => gitWithin(realFolder, paths.join(real, file)))
+                    .map((file) => [paths.join(folder, paths.relative(realFolder, paths.join(real, file))), file])
             );
 
             await mapLimited(await this.store.recorded(projectId, [...inside.keys()]), PARALLEL_FILES, async (path) => {
@@ -285,7 +318,7 @@ export class ProvenanceService {
 
     /* Sets what a person decided about runs; a run cut in pieces takes the state in every piece. */
     async review(projectId: string, path: string, runIds: readonly string[], state: ProvenanceReviewState): Promise<number> {
-        this.require(projectId, path);
+        this.on(projectId, () => this.require(projectId, path));
         return this.queue(projectId, path, async () => {
             const stored = await this.store.read(projectId, path);
             if (stored === null) {
@@ -319,13 +352,42 @@ export class ProvenanceService {
     /* Every file request stops at the project's folder, so a client cannot read the records of a path it could not read. */
     private require(projectId: string, path: string): void {
         const folder = this.options.folderOf(projectId);
-        if (folder === null || !isWithin(folder, path)) {
+        if (folder === null || !gitWithin(folder, path)) {
             throw new ProvenanceError('forbidden', `${path} is not in project ${projectId}`);
         }
     }
 
     private queue<T>(projectId: string, path: string, work: () => Promise<T>): Promise<T> {
-        return this.track(this.writes.run(`${projectId}\0${path}`, work));
+        return this.track(this.writes.run(`${projectId}\0${path}`, () => this.on(projectId, work)));
+    }
+
+    /* Runs `work` with git and the file reads where the project lives; a project on the machine as always. */
+    private on<T>(projectId: string, work: () => T): T {
+        const fs = this.options.fsOf?.(projectId);
+        return fs === undefined || fs === null || fs.key === 'machine' ? work() : onGit(gitExecutorOn(fs), work);
+    }
+
+    /* Whether a project lies on the file system git runs on in this call; one whose environment is not ready lies nowhere to read. */
+    private livesWhereGitRuns(projectId: string): boolean {
+        try {
+            return (this.options.fsOf?.(projectId)?.key ?? 'machine') === currentGit().fs.key;
+        } catch {
+            return false;
+        }
+    }
+
+    /* The repository a folder is in, asked where git runs in this call. */
+    private topOf(directory: string): Promise<string | null> {
+        return gitInside() ? repositoryRoot(directory) : this.repositoryOf(directory);
+    }
+
+    /* `on`, for an event: a project whose environment is not ready notes nothing, as a failed note is forgotten. */
+    private tryOn(projectId: string, work: () => void): void {
+        try {
+            this.on(projectId, work);
+        } catch (e) {
+            this.fail(`the writes of project ${projectId}`, e);
+        }
     }
 
     private track<T>(work: Promise<T>): Promise<T> {
@@ -355,7 +417,11 @@ export class ProvenanceService {
             return;
         }
         const { turnId } = item;
-        const reported = toolWrites(item, chat.cwd);
+        this.tryOn(place.projectId, () => this.noteTool(chatId, turnId, item, place, chat));
+    }
+
+    private noteTool(chatId: string, turnId: string, item: ChatToolItem, place: { projectId: string; folder: string }, chat: ProvenanceChat): void {
+        const reported = toolWrites(item, chat.cwd, gitPaths());
         if (reported.length === 0) {
             return;
         }
@@ -435,14 +501,18 @@ export class ProvenanceService {
         if (place === null || chat === null || files.length === 0) {
             return;
         }
+        this.tryOn(place.projectId, () => this.noteTurn(chatId, turnId, files, place, chat));
+    }
+
+    private noteTurn(chatId: string, turnId: string, files: readonly string[], place: { projectId: string; folder: string }, chat: ProvenanceChat): void {
         void this.track(
             (async () => {
-                const top = await this.repositoryOf(chat.cwd);
+                const top = await this.topOf(chat.cwd);
                 if (top === null) {
                     return;
                 }
                 for (const file of await this.unmoved(top, chat, turnId, files)) {
-                    const path = await pathInProject(place.folder, join(top, file));
+                    const path = await pathInProject(place.folder, gitPaths().join(top, file));
                     if (path === null) {
                         continue;
                     }
@@ -493,7 +563,7 @@ export class ProvenanceService {
 
     private async matchesCommit(top: string, commit: string, file: string): Promise<boolean> {
         // A file that cannot be read counts as different, and says why when its runs are noted.
-        const [working, committed] = await Promise.all([readLines(join(top, file)).catch(() => null), linesInTree(top, commit, file)]);
+        const [working, committed] = await Promise.all([readLines(gitPaths().join(top, file)).catch(() => null), linesInTree(top, commit, file)]);
         return working !== null && committed !== null && sameLines(working.lines, committed);
     }
 
@@ -518,7 +588,7 @@ export class ProvenanceService {
         }
         const hashes = hashLines(current.lines);
         const stored = await this.store.read(projectId, path);
-        const top = await this.repositoryOf(dirname(path));
+        const top = await this.topOf(gitPaths().dirname(path));
         const existing = stored === null ? [] : await this.refreshed(stored, hashes, path, top);
         const tree = chat.checkpointOf(job.turnId);
         const previousLines = top !== null && tree !== undefined ? await linesInTree(top, tree, await pathInRepository(top, path)) : null;
@@ -603,7 +673,7 @@ export class ProvenanceService {
         const files = await this.store.list(projectId);
         const alive: typeof files = [];
         for (const file of files) {
-            const gone = await stat(file.record.path).then(() => false, isGone);
+            const gone = await fileIsGone(file.record.path);
             if (gone || file.record.runs.every((run) => run.at < now - MAX_AGE_MS)) {
                 await this.store.removeNamed(projectId, file.name);
             } else {

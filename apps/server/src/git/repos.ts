@@ -72,7 +72,8 @@ async function declaredName(path: string): Promise<string | undefined> {
     } catch {
         // No project file, or one that cannot be read: the editor's name is next.
     }
-    return (await readIdeaName(path)) ?? undefined;
+    // Read on the file system git runs on, inside an environment through its files, under the same jail.
+    return (await readIdeaName(path, currentGit().fs)) ?? undefined;
 }
 
 function inOrder(repos: readonly GitRepo[]): GitRepo[] {

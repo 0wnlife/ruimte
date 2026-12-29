@@ -1,5 +1,5 @@
 import { constants, open, stat, type FileHandle } from 'node:fs/promises';
-import { resolve } from 'node:path';
+import { isAbsolute, resolve } from 'node:path';
 import { ToolRefusal } from '@adecore/agents/context';
 import { isWithin } from '@adecore/utils/path';
 import { outsidePath } from '../agent-calls/project-paths.ts';
@@ -61,11 +61,12 @@ async function openedPath(handle: FileHandle, resolved: string): Promise<string 
  * back may also come from the folders the machine keeps its shots in.
  */
 export class AgentFiles {
-    private readonly folder: string;
+    // Null for a caller whose project lives inside an environment, whose relative paths mean nothing on the machine.
+    private readonly folder: string | null;
     private readonly roots: readonly string[];
     private readonly pictureRoots: readonly string[];
 
-    constructor(folder: string, roots: readonly string[], pictureRoots: readonly string[] = roots) {
+    constructor(folder: string | null, roots: readonly string[], pictureRoots: readonly string[] = roots) {
         this.folder = folder;
         this.roots = roots;
         this.pictureRoots = pictureRoots;
@@ -79,6 +80,20 @@ export class AgentFiles {
         const roots = await real(named);
 
         return new AgentFiles(folder, roots, [...new Set([...roots, ...(await real(shotFolders))])]);
+    }
+
+    /*
+     * For a caller whose project lives inside an environment: its files are there, and a path it names is a path there,
+     * which on the machine may be another file with the same name. Ruimte reads no file inside for a tool yet, so only the
+     * caller's own folders on the machine remain, and a picture a tool of the machine handed back.
+     */
+    static async machineOnly(callerFolders: readonly string[], shotFolders: readonly string[] = []): Promise<AgentFiles> {
+        const real = async (paths: readonly string[]) => [
+            ...new Set((await Promise.all(paths.map(realOrNull))).filter((root): root is string => root !== null))
+        ];
+        const roots = await real(callerFolders);
+
+        return new AgentFiles(null, roots, [...new Set([...roots, ...(await real(shotFolders))])]);
     }
 
     /* A regular file the caller may hand a tool, resolved against the project folder unless absolute; the caller closes its handle. */
@@ -155,7 +170,14 @@ export class AgentFiles {
     }
 
     private async openInside(path: string, roots: readonly string[]): Promise<OpenedFile> {
-        const resolved = resolve(this.folder, path);
+        if (this.folder === null && (!isAbsolute(path) || !roots.some((root) => isWithin(root, resolve(path))))) {
+            throw new ToolRefusal(
+                'files-inside-environment',
+                `${path} is a file inside the environment your project lives in, and Ruimte hands no file from there to a tool yet; give its text instead`
+            );
+        }
+
+        const resolved = this.folder === null ? resolve(path) : resolve(this.folder, path);
         const notFile = () => new ToolRefusal('bad-path', `${resolved} is no file; a path is resolved against the project folder unless it is absolute`);
         // Nonblocking, so a fifo planted under the name opens without waiting for a writer, and is then refused.
         const handle = await open(resolved, constants.O_RDONLY | (constants.O_NONBLOCK ?? 0)).catch(() => null);

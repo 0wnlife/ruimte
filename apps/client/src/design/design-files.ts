@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { useFolderWatch } from '@/controllers/fs-watch';
 import { changeReaches, designScope, listingOf, pagesByChange, scopedListingAfter, type DesignListing, type ScopedListing } from '@/design/design-page';
 import { listDesignFolder } from '@/design/design-read';
+import { isOwnFsChange } from '@/transport/project-scope';
 import { useTransport } from '@/workspace/context';
 
 /*
@@ -42,11 +43,11 @@ export function useDesignListing(endpointId: string, folder: string | null, watc
     useEffect(
         () =>
             transport.on('fs.changed', (payload) => {
-                if (folder !== null && payload.paths.some((changed) => changeReaches(changed, folder, found))) {
+                if (folder !== null && isOwnFsChange(endpointId, payload) && payload.paths.some((changed) => changeReaches(changed, folder, found))) {
                     setVersion((previous) => previous + 1);
                 }
             }),
-        [transport, folder, found]
+        [transport, endpointId, folder, found]
     );
 
     return { listing, retry: () => setVersion((previous) => previous + 1) };

@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import type { ProjectCanvasView, ProjectNode } from '@ruimte/contracts';
 import { act } from 'react';
 import { focusedCanvas } from '@/state/canvas';
+import { windowWorkspace } from '@/workspace/window';
 import { mount, until, type Mounted } from '../../testing/dom';
 import { FakeMachine } from '../../testing/fake-machine';
 import { openFakeWorkspace, type FakeWorkspace } from '../../testing/fake-workspace';
@@ -47,13 +48,17 @@ describe('a node that runs in another project', () => {
         await act(async () => {
             focusedCanvas().getState().addNode('chat', { x: 700, y: 800 }, { runsIn: BACKEND });
         });
-        machine
-            .requests('project.save')
-            .some((save) =>
-                save.content.views.some(
-                    (view) => view.kind === 'canvas' && view.nodes.some((node) => node.kind === 'chat' && node.runsIn?.projectId === 'backend')
+        // Past the save clock, which a fast run of the event loop would not wait out.
+        await act(async () => windowWorkspace()!.connection.projects.flush());
+        expect(
+            machine
+                .requests('project.save')
+                .some((save) =>
+                    save.content.views.some(
+                        (view) => view.kind === 'canvas' && view.nodes.some((node) => node.kind === 'chat' && node.runsIn?.projectId === 'backend')
+                    )
                 )
-            );
+        ).toBe(true);
         expect(page.host.querySelectorAll('[data-project-frame]')).toHaveLength(1);
         const frame = page.host.querySelector<HTMLElement>('[data-project-frame="backend"]')!;
         expect(Number.parseInt(frame.style.height, 10)).toBeGreaterThan(800);

@@ -173,6 +173,16 @@ describe('linking a project to another machine', () => {
         expect(await ask('peer.list', {})).toMatchObject({ result: { links: [] } });
     });
 
+    test('a project that lives inside an environment cannot be linked', async () => {
+        store.locationOf = () => ({ environment: 'dev/containers', instance: 'box', title: 'box' }) as never;
+
+        expect(await ask('peer.bind', { machineId: 'machine-a', label: 'MacBook Pro', projectId })).toMatchObject({
+            ok: false,
+            error: { code: 'peer-project-inside' }
+        });
+        expect(await ask('peer.list', {})).toMatchObject({ result: { links: [] } });
+    });
+
     test('is persisted, and a restarted machine hides the canvas of the linked machine again', async () => {
         await store.save(projectId, 0, withPeerCanvas());
         await ask('peer.bind', { machineId: 'machine-a', label: 'MacBook Pro', projectId });

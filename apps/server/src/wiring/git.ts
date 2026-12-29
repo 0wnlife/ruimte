@@ -3,6 +3,7 @@ import { bestEffort } from '../best-effort.ts';
 import type { MachineHome } from '../disk/machine-home.ts';
 import { SharedWatch } from '../disk/shared-watch.ts';
 import type { EndpointIdentity } from '../endpoint-id.ts';
+import type { WorktreeRootOf } from '../environments/location.ts';
 import { errorText } from '../error-text.ts';
 import { forgetSearchCache } from '../fs/search.ts';
 import { FolderWatcher } from '../fs/watch.ts';
@@ -11,7 +12,7 @@ import { Checkpoints } from '../git/checkpoints.ts';
 import { IgnoredCopies } from '../git/ignored-copies.ts';
 import { MergeProposals } from '../git/merge-proposals.ts';
 import { forgetRepos, provideAddedFolders } from '../git/repo-cache.ts';
-import { readGit } from '../git/run.ts';
+import { currentGit, readGit } from '../git/run.ts';
 import { GitStatusWatcher } from '../git/status-watcher.ts';
 import { readStatusAt } from '../git/status.ts';
 import { agentsWorkingIn, worktreeAgents } from '../git/worktree-agents.ts';
@@ -74,7 +75,9 @@ export function wireGit(
     peers: PeerLinks,
     folderOf: (projectId: string) => string | null,
     ownPorts: () => readonly number[],
-    seams: Pick<DaemonSeams, 'clock' | 'git'>
+    seams: Pick<DaemonSeams, 'clock' | 'git'>,
+    // Where the worktrees of a repository inside an environment go, as the environments decided it.
+    insideRoot: WorktreeRootOf
 ): GitBundle {
     const watches = new SharedWatch();
     watches.onBurst(forgetSearchCache);
@@ -97,11 +100,13 @@ export function wireGit(
         now: () => seams.clock.now(),
         checkoutRoot: () => identity.worktreeRoot,
         foreign: {
-            branches: () => peers.peerBranches(),
-            folders: () => peers.worktreeFolders(),
-            untrust: (path, branch) => peers.untrustFolder(path, branch)
+            // Asked while git runs for the repository, so the place is the one that repository lies in.
+            branches: () => peers.peerBranches(currentGit().fs.key),
+            folders: () => peers.worktreeFolders().flatMap(({ place, path }) => (place === currentGit().fs.key ? [path] : [])),
+            untrust: (path, branch) => peers.untrustFolder(path, branch, currentGit().fs.key)
         }
     });
+    worktrees.rootsBeside(insideRoot);
     const ignoredCopies = new IgnoredCopies({
         path: join(home, 'worktree-files.json'),
         folderOf,

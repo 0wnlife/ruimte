@@ -10,6 +10,9 @@ import { Dispatcher } from '../dispatcher.ts';
 import { fsArea } from '../handlers/fs.ts';
 import { NO_LANGUAGE_SERVERS, OWNER } from '../handlers/test-helpers.ts';
 import { realTimers } from '../timers.ts';
+import { InsideCopies } from './inside-copies.ts';
+import { NO_INSIDE } from './inside-place.ts';
+import { InsideWatcher } from './inside-watch.ts';
 import { FolderWatcher } from './watch.ts';
 
 type Reply = ServerFrame | { binary: true; result: BytesReplyHeader; bytes: Uint8Array };
@@ -88,7 +91,10 @@ beforeEach(async () => {
         boundaryOf: async () => ({ folders: [...open], worktreesOf: async () => [], worktreesRoot: join(root, 'home', 'worktrees') }),
         machineHome: new MachineHome(join(root, 'home')),
         language: NO_LANGUAGE_SERVERS,
-        timers: realTimers
+        timers: realTimers,
+        inside: NO_INSIDE,
+        insideWatcher: new InsideWatcher(),
+        copies: new InsideCopies()
     });
 
     area.handlers?.(dispatcher);

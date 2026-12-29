@@ -122,7 +122,7 @@ function WorktreePill({ worktree }: { worktree: { path: string; branch: string }
 }
 
 /*
- * Which other project of the machine a node runs in: its folder and worktrees are that
+ * Which other project of the machine a node runs in: its folder, worktrees and environment are that
  * project's, while the node stays on this canvas with its lines.
  */
 function ProjectPill({ runsIn, narrow }: { runsIn: NodeRunsIn; narrow: boolean }) {

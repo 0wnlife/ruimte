@@ -21,7 +21,9 @@ export const EnvironmentInfoSchema = z.object({
     title: z.string().max(256),
     description: z.string().max(2000),
     // Absent from a machine before `environment.manage`, which offers neither.
-    actions: z.array(EnvironmentManageActionSchema).max(8).optional()
+    actions: z.array(EnvironmentManageActionSchema).max(8).optional(),
+    // Whether its provider lists instances a project can live in (`environment.instances`). Absent from an older machine.
+    instances: z.boolean().optional()
 });
 export type EnvironmentInfo = z.infer<typeof EnvironmentInfoSchema>;
 
@@ -45,6 +47,20 @@ export const EnvironmentInstallSchema = z.object({
 });
 export type EnvironmentInstall = z.infer<typeof EnvironmentInstallSchema>;
 
+// One running copy of an environment a provider lists (`instances`), such as a container: what a project can live in.
+const InstanceIdSchema = z.string().min(1).max(512);
+
+/* An instance of an environment, which a project living in it names together with its path inside. */
+export const EnvironmentPlaceSchema = z.object({ environment: EnvironmentIdSchema, instance: InstanceIdSchema });
+export type EnvironmentPlace = z.infer<typeof EnvironmentPlaceSchema>;
+
+export const EnvironmentInstanceSchema = z.object({
+    id: InstanceIdSchema,
+    title: z.string().max(256),
+    detail: z.string().max(2000).optional()
+});
+export type EnvironmentInstance = z.infer<typeof EnvironmentInstanceSchema>;
+
 export const EnvironmentStatusSchema = z.object({
     projectId: ProjectIdSchema,
     // Null while the project runs on the machine.
@@ -55,11 +71,14 @@ export const EnvironmentStatusSchema = z.object({
     detail: z.string().max(4000).optional(),
     // Only while ready: which CLIs are inside.
     clis: z.array(EnvironmentCliSchema).max(64).optional(),
-    install: EnvironmentInstallSchema.optional()
+    install: EnvironmentInstallSchema.optional(),
+    // The instance a project lives in; absent for a project on the machine, bound or not.
+    location: EnvironmentPlaceSchema.optional()
 });
 export type EnvironmentStatus = z.infer<typeof EnvironmentStatusSchema>;
 
-const ProjectPayloadSchema = z.object({ projectId: ProjectIdSchema });
+// Without a project (a machine since `environment.browse`), every environment, with none fitting.
+const EnvironmentListPayloadSchema = z.object({ projectId: ProjectIdSchema.optional() });
 
 export const EnvironmentListResultSchema = z.object({
     environments: z.array(EnvironmentInfoSchema).max(200),
@@ -68,12 +87,36 @@ export const EnvironmentListResultSchema = z.object({
 });
 
 export const EnvironmentBindPayloadSchema = z.object({ projectId: ProjectIdSchema, environment: EnvironmentIdSchema.nullable() });
+const ProjectPayloadSchema = z.object({ projectId: ProjectIdSchema });
 export const EnvironmentControlPayloadSchema = z.object({ projectId: ProjectIdSchema, action: z.enum(['start', 'stop', 'restart']) });
 export const EnvironmentManagePayloadSchema = z.object({ projectId: ProjectIdSchema, action: EnvironmentManageActionSchema });
+
+export const EnvironmentInstancesPayloadSchema = z.object({ environment: EnvironmentIdSchema });
+export const EnvironmentInstancesResultSchema = z.object({
+    instances: z.array(EnvironmentInstanceSchema).max(500)
+});
+export type EnvironmentInstancesResult = z.infer<typeof EnvironmentInstancesResultSchema>;
+
+export const EnvironmentBrowsePayloadSchema = z.object({
+    environment: EnvironmentIdSchema,
+    instance: InstanceIdSchema,
+    // A POSIX path inside; empty for the instance's home folder.
+    path: z.string().max(4096)
+});
+export const EnvironmentBrowseResultSchema = z.object({
+    // The folder listed, absolute inside.
+    path: z.string().min(1).max(4096),
+    // Null at the root.
+    parent: z.string().max(4096).nullable(),
+    folders: z.array(z.object({ name: z.string().max(1024), path: z.string().max(4096) })).max(5000),
+    // Whether the folder holds more folders than the list.
+    truncated: z.boolean()
+});
+export type EnvironmentBrowseResult = z.infer<typeof EnvironmentBrowseResultSchema>;
 export const EnvironmentInstallPayloadSchema = z.object({ projectId: ProjectIdSchema, kind: CliKindSchema });
 
 export const ENVIRONMENT_REQUEST_SCHEMAS = {
-    'environment.list': { payload: ProjectPayloadSchema, result: EnvironmentListResultSchema },
+    'environment.list': { payload: EnvironmentListPayloadSchema, result: EnvironmentListResultSchema },
     'environment.status': { payload: ProjectPayloadSchema, result: EnvironmentStatusSchema },
     // A person's choice; terminals and agents that already run stay where they are.
     'environment.bind': { payload: EnvironmentBindPayloadSchema, result: EnvironmentStatusSchema },
@@ -84,7 +127,11 @@ export const ENVIRONMENT_REQUEST_SCHEMAS = {
     'environment.manage': { payload: EnvironmentManagePayloadSchema, result: EnvironmentStatusSchema },
     // Installs an agent CLI inside a ready environment with the CLI's own installer. Answers at once with `install`
     // set; how it ends comes as `environment.changed`.
-    'environment.install': { payload: EnvironmentInstallPayloadSchema, result: EnvironmentStatusSchema }
+    'environment.install': { payload: EnvironmentInstallPayloadSchema, result: EnvironmentStatusSchema },
+    // Owner only: the instances of an environment whose provider lists them, for a project to live in. Empty for one that does not.
+    'environment.instances': { payload: EnvironmentInstancesPayloadSchema, result: EnvironmentInstancesResultSchema },
+    // Owner only: the folders inside an instance, for a folder picker; never files. The instance must be ready.
+    'environment.browse': { payload: EnvironmentBrowsePayloadSchema, result: EnvironmentBrowseResultSchema }
 } as const;
 
 export const ENVIRONMENT_EVENT_SCHEMAS = {

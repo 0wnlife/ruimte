@@ -1,8 +1,9 @@
 import { beforeEach, describe, expect, test } from 'bun:test';
 import { mkdir, rm, symlink, writeFile } from 'node:fs/promises';
-import { dirname, join } from 'node:path';
+import { dirname, join, win32 } from 'node:path';
 import { ICON_MAX_BYTES } from '@ruimte/contracts';
 import { tempHomes } from '../temp-home-test-helpers.ts';
+import { FakeProjectFs } from '../testing/fake-project-fs.ts';
 import { deriveIdentity, faviconHref, readIdeaName, sniffIconMime, IdentityCache } from './project-identity.ts';
 
 let root: string;
@@ -175,6 +176,17 @@ describe('IdentityCache', () => {
         expect((await cache.resolve(folder)).icon?.from).toBe('.ruimte/icon.png');
     });
 
+    test('invalidates a folder inside by its POSIX path, on a Windows machine too', async () => {
+        const inside = new FakeProjectFs({ key: 'test/box/one' }).seed({ '/workspaces/app/README.md': '' });
+        const cache = new IdentityCache(60_000, () => 0, { key: 'machine', path: win32 });
+
+        expect((await cache.resolve('/workspaces/app', inside)).icon).toBeNull();
+        inside.seed({ '/workspaces/app/.ruimte/icon.png': PNG });
+        expect((await cache.resolve('/workspaces/app/', inside)).icon).toBeNull();
+        cache.invalidate('/workspaces/app');
+        expect((await cache.resolve('/workspaces/app', inside)).icon?.from).toBe('.ruimte/icon.png');
+    });
+
     test('a folder it could not look into is asked again', async () => {
         const gone = join(root, 'gone');
         const cache = new IdentityCache();
@@ -182,5 +194,14 @@ describe('IdentityCache', () => {
         await mkdir(gone);
         await writeFile(join(gone, 'favicon.png'), PNG);
         expect((await cache.resolve(gone)).icon?.from).toBe('favicon.png');
+    });
+});
+
+describe('readIdeaName inside an environment', () => {
+    test('reads the name through its file system, never the folder of the same path on the machine', async () => {
+        const inside = new FakeProjectFs({ key: 'test/box/one' }).seed({ '/workspaces/app/.idea/.name': 'Inside Name\n', '/workspaces/other/.name': 'x' });
+
+        expect(await readIdeaName('/workspaces/app', inside)).toBe('Inside Name');
+        expect(await readIdeaName('/workspaces/other', inside)).toBeNull();
     });
 });

@@ -204,6 +204,8 @@ export class Worktrees {
     private readonly foreign: ForeignWork | undefined;
     // Per environment (`ProjectFs.key`), the worktree folder a person chose there; null keeps them beside the repository.
     private insideRoot: (place: string) => string | null = () => null;
+    // Per environment and repository, where its worktrees go when no person chose a folder there: as decided once for that folder.
+    private besideRoot: (place: string, main: string) => string | null = () => null;
     private readonly now: () => number;
     private readonly listRepos: (folder: string) => Promise<GitReposResult>;
     readonly sets: WorktreeSetRegister;
@@ -242,6 +244,11 @@ export class Worktrees {
         this.insideRoot = rootOf;
     }
 
+    /* Where the worktrees of a repository inside an environment go when no person chose a folder there (`InsideWorktreeRoots`). */
+    rootsBeside(rootOf: (place: string, main: string) => string | null): void {
+        this.besideRoot = rootOf;
+    }
+
     /*
      * The folder the worktrees made here lie under: the machine's worktree folder, or inside an environment the
      * one for this repository. `main` is needed only inside, where every repository has its own.
@@ -253,8 +260,10 @@ export class Worktrees {
         if (main === undefined) {
             throw new GitError('git-failed', 'Inside an environment every repository has a worktree folder of its own.');
         }
+        const place = currentGit().fs.key;
+        const chosen = this.insideRoot(place);
 
-        return insideWorktreeFolder(main, this.insideRoot(currentGit().fs.key));
+        return chosen === null ? (this.besideRoot(place, main) ?? insideWorktreeFolder(main)) : insideWorktreeFolder(main, chosen);
     }
 
     subscribe(clientId: string, sink: SessionSink): () => void {

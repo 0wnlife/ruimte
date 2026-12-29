@@ -164,7 +164,16 @@ export async function wireRoutines({ home, machineId, stores, agents, projects, 
     const runs = new RoutineRunStore(home);
     const authors = new RoutineAuthorStore(home);
     await Promise.all([runs.load(), authors.load()]);
-    const store = new RoutineStore({ folderOf: (projectId) => project.index.folderOf(projectId) });
+    const store = new RoutineStore({
+        // Routines read their files on the machine, so a project inside an environment has none yet; its path there is no folder here.
+        folderOf: (projectId) => {
+            const location = project.locationOf(projectId);
+            if (location !== null) {
+                throw new RoutineError('project-not-found', `This project lives in ${location.title}, where routines do not run yet`);
+            }
+            return project.index.folderOf(projectId);
+        }
+    });
     const watchers = new RoutineWatchers();
     const placed = (nodeId: string): boolean => project.index.locate(nodeId) !== null;
     const openChat = chatOpener({ chats, placed });

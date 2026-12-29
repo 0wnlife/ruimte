@@ -14,7 +14,16 @@ function declaredCounts(): (type: string, payload?: unknown) => readonly UsageCo
     const unused = {} as never;
     for (const area of [
         databaseArea({ service: unused, connections: unused, agents: unused, changes: unused, sql: unused }),
-        fsArea({ watcher: unused, boundaryOf: unused, machineHome: unused, language: unused, timers: unused }),
+        fsArea({
+            watcher: unused,
+            boundaryOf: unused,
+            machineHome: unused,
+            language: unused,
+            timers: unused,
+            inside: unused,
+            insideWatcher: unused,
+            copies: unused
+        }),
         gitArea(gitDepsWith())
     ]) {
         area.handlers?.(recorder);

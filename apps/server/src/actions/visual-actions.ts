@@ -3,6 +3,7 @@ import { ToolRefusal } from '@adecore/agents/context';
 import type { ActionHandlers } from '@ruimte/actions';
 import { DesignPageError, VISUAL_LIMITS, type ChatVisual, type DesignPageFailure, type VisualLayout } from '@ruimte/contracts';
 import { field, orNote } from '../agent-calls/host.ts';
+import { projectFsOf } from '../agent-calls/project-place.ts';
 import { assembleDesignPage, designFoldersOf, designPageByPath } from '../fs/design-page.ts';
 import type { VisualHost } from '../visuals/agent-host.ts';
 import { PREVIEW_WIDTH } from '../visuals/renderer.ts';
@@ -75,7 +76,7 @@ function designFailureRefusal(failure: DesignPageFailure, folder: string): ToolR
 async function designPageHtml(context: ServerActionContext, path: string): Promise<string> {
     const designs = hostService(context, 'designs', 'unavailable', 'This machine reads no designs; pass the page as html');
     const { projectId, folder } = context.place;
-    const project = { folder, ...(await designs.sides(projectId)) };
+    const project = { folder, ...(await designs.sides(projectId)), fs: projectFsOf(context.host.projects, projectId) };
     const page = designPageByPath(project, path);
     if (page === null) {
         const folders = designFoldersOf(project).map((design) => `folder\t${field(design.folder)}`);
@@ -86,7 +87,7 @@ async function designPageHtml(context: ServerActionContext, path: string): Promi
         );
     }
     try {
-        return await assembleDesignPage(folder, page);
+        return await assembleDesignPage(folder, page, project.fs);
     } catch (e) {
         if (e instanceof DesignPageError) {
             throw designFailureRefusal(e.failure, page.folder);

@@ -4,8 +4,19 @@ import { Socket } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { BackendLaunch, ChatSpawnOptions, SpawnChatProcess } from '@adecore/agents/chat';
+import { hostFs } from '../disk/project-fs.ts';
+import { FakeProjectFs } from '../testing/fake-project-fs.ts';
 import { shareInside } from './boot.ts';
-import { Environments, type EnvironmentAgents, type EnvironmentProvider, type EnvironmentState, type EnvironmentStatus } from './environments.ts';
+import {
+    Environments,
+    type EnvironmentAgents,
+    type EnvironmentProvider,
+    type EnvironmentState,
+    type EnvironmentStatus,
+    type EnvironmentTarget
+} from './environments.ts';
+import type { StartGuestFsOptions } from './guest-client.ts';
+import { LocationNotReady } from './location.ts';
 
 type ChatProcess = ReturnType<SpawnChatProcess>;
 
@@ -74,6 +85,7 @@ function provider(state: { value: EnvironmentState }, overrides: Partial<Environ
         description: '',
         joinsArguments: false,
         actions: [],
+        instances: null,
         network: () => Promise.resolve('isolated'),
         detect: () => Promise.resolve(false),
         status: () => Promise.resolve({ state: state.value }),
@@ -168,7 +180,7 @@ afterEach(async () => {
 
 describe('a project with no binding', () => {
     test('runs on the machine, its chats too', () => {
-        expect(environments.placeNow(folder)).toEqual({ kind: 'machine' });
+        expect(environments.placeNow({ cwd: folder })).toEqual({ kind: 'machine' });
         const spawned = environments.decorate(chatLaunch(folder)).spawn!({ command: ['claude'], cwd: folder, env: {}, onExit: () => undefined });
 
         expect(spawned.pid).toBeGreaterThan(0);
@@ -205,7 +217,7 @@ describe('a bound project', () => {
             detail: 'Docker lacks what Ruimte needs inside: base64, node-or-bun'
         });
         // A refused start gives the real reason, not only that it is not ready.
-        expect(environments.placeNow(folder)).toMatchObject({ kind: 'blocked', reason: expect.stringContaining('lacks what Ruimte needs inside') });
+        expect(environments.placeNow({ cwd: folder })).toMatchObject({ kind: 'blocked', reason: expect.stringContaining('lacks what Ruimte needs inside') });
     });
 
     test('is failed with what the guest said when its relay ends before it listens', async () => {
@@ -236,14 +248,14 @@ describe('a bound project', () => {
     test('runs a folder inside at its path there', async () => {
         await environments.bind('p1', 'docker/container');
 
-        expect(environments.placeNow(join(folder, 'src'))).toMatchObject({ kind: 'inside', cwd: '/workspaces/app/src' });
+        expect(environments.placeNow({ cwd: join(folder, 'src') })).toMatchObject({ kind: 'inside', cwd: '/workspaces/app/src' });
     });
 
     test('runs nothing on the machine while it is stopped', async () => {
         state.value = 'stopped';
         await environments.bind('p1', 'docker/container');
 
-        expect(environments.placeNow(folder)).toMatchObject({ kind: 'blocked' });
+        expect(environments.placeNow({ cwd: folder })).toMatchObject({ kind: 'blocked' });
         const decorated = environments.decorate(chatLaunch(folder));
         expect(() => decorated.spawn!({ command: ['claude'], cwd: folder, env: {}, onExit: () => undefined })).toThrow('not ready');
     });
@@ -253,7 +265,7 @@ describe('a bound project', () => {
         await environments.bind('p1', 'docker/container');
 
         expect(await environments.control('p1', 'start')).toMatchObject({ state: 'running', ready: true });
-        expect(environments.placeNow(folder).kind).toBe('inside');
+        expect(environments.placeNow({ cwd: folder }).kind).toBe('inside');
     });
 
     test('says why when a start fails, and stays blocked', async () => {
@@ -262,7 +274,7 @@ describe('a bound project', () => {
         await environments.bind('p1', 'docker/container');
 
         expect(await environments.control('p1', 'start')).toMatchObject({ state: 'failed', detail: 'image not found' });
-        expect(environments.placeNow(folder).kind).toBe('blocked');
+        expect(environments.placeNow({ cwd: folder }).kind).toBe('blocked');
     });
 
     test('never turns ready from a refresh that began before a stop', async () => {
@@ -284,7 +296,7 @@ describe('a bound project', () => {
 
         expect(await stopping).toMatchObject({ state: 'stopped', ready: false });
         expect(announced).not.toContain(true);
-        expect(environments.placeNow(folder).kind).toBe('blocked');
+        expect(environments.placeNow({ cwd: folder }).kind).toBe('blocked');
     });
 
     test('starts a chat CLI inside, its variables on stdin and none of the machine variables', async () => {
@@ -346,7 +358,7 @@ describe('a bound project', () => {
 
     test('removes a pid file only after the stop that reads it', async () => {
         await environments.bind('p1', 'docker/container');
-        const lookup = environments.placeNow(folder);
+        const lookup = environments.placeNow({ cwd: folder });
 
         if (lookup.kind !== 'inside') {
             throw new Error('not inside');
@@ -365,7 +377,7 @@ describe('a bound project', () => {
 
     test('starts a terminal on the tty prefix, its variables in a file written first', async () => {
         await environments.bind('p1', 'docker/container');
-        const lookup = environments.placeNow(folder);
+        const lookup = environments.placeNow({ cwd: folder });
 
         if (lookup.kind !== 'inside') {
             throw new Error('not inside');
@@ -392,7 +404,7 @@ describe('a bound project', () => {
         environments.onChange((status) => announced.push(status.state));
         await environments.bind('p1', null);
 
-        expect(environments.placeNow(folder)).toEqual({ kind: 'machine' });
+        expect(environments.placeNow({ cwd: folder })).toEqual({ kind: 'machine' });
         expect(announced).not.toContain('failed');
     });
 
@@ -419,7 +431,7 @@ describe('a bound project', () => {
 
         expect(await environments.control('p1', 'remove')).toMatchObject({ state: 'stopped', ready: false });
         expect(changes[0]).toBe('stopping');
-        expect(environments.placeNow(folder).kind).toBe('blocked');
+        expect(environments.placeNow({ cwd: folder }).kind).toBe('blocked');
         expect(await environments.control('p1', 'rebuild')).toMatchObject({ state: 'running', ready: true });
         expect(changes).toContain('starting');
         expect(asked).toEqual(['remove', 'rebuild']);
@@ -441,7 +453,7 @@ describe('a bound project', () => {
 
         status.resolve({ state: 'running' });
         expect(await binding).toMatchObject({ ready: false });
-        expect(environments.placeNow(folder).kind).toBe('blocked');
+        expect(environments.placeNow({ cwd: folder }).kind).toBe('blocked');
         rebuilt.resolve();
         expect(await rebuilding).toMatchObject({ ready: true });
     });
@@ -466,7 +478,7 @@ describe('a bound project', () => {
         withProviders(provider(state, { mounts: () => Promise.resolve([{ host: real, inside: '/workspaces/app' }]) }));
         await environments.bind('p1', 'docker/container');
 
-        expect(environments.placeNow(join(linked, 'src'))).toMatchObject({ kind: 'inside', cwd: '/workspaces/app/src' });
+        expect(environments.placeNow({ cwd: join(linked, 'src') })).toMatchObject({ kind: 'inside', cwd: '/workspaces/app/src' });
     });
 
     test('prepares again once its extension defined it anew', async () => {
@@ -484,7 +496,7 @@ describe('a bound project', () => {
         });
         changed();
 
-        expect(environments.placeNow(folder).kind).toBe('blocked');
+        expect(environments.placeNow({ cwd: folder }).kind).toBe('blocked');
         expect(await environments.status('p1')).toMatchObject({ ready: true });
         expect(relays()).toBe(2);
     });
@@ -513,7 +525,7 @@ describe('a bound project', () => {
         withProviders();
         await environments.refresh('p1');
 
-        expect(environments.placeNow(folder).kind).toBe('blocked');
+        expect(environments.placeNow({ cwd: folder }).kind).toBe('blocked');
     });
 
     test('follows the project to where it is now, and leaves its old folder alone', async () => {
@@ -521,8 +533,8 @@ describe('a bound project', () => {
         const moved = join(folder, 'moved');
         folders.set('p1', moved);
 
-        expect(environments.placeNow(folder)).toEqual({ kind: 'machine' });
-        expect(environments.placeNow(moved).kind).not.toBe('machine');
+        expect(environments.placeNow({ cwd: folder })).toEqual({ kind: 'machine' });
+        expect(environments.placeNow({ cwd: moved }).kind).not.toBe('machine');
     });
 });
 
@@ -541,8 +553,8 @@ describe('a worktree', () => {
         await environments.bind('p1', 'docker/container');
         const worktree = await worktreeOf(repo, 'a');
 
-        expect(environments.placeNow(join(worktree, 'web')).kind).toBe('blocked');
-        expect(environments.placeNow(join(worktree, 'api'))).toEqual({ kind: 'machine' });
+        expect(environments.placeNow({ cwd: join(worktree, 'web') }).kind).toBe('blocked');
+        expect(environments.placeNow({ cwd: join(worktree, 'api') })).toEqual({ kind: 'machine' });
     });
 
     test('belongs to a project whose folder holds its main checkout', async () => {
@@ -551,7 +563,7 @@ describe('a worktree', () => {
         folders.set('p1', outer);
         await environments.bind('p1', 'docker/container');
 
-        expect(environments.placeNow(await worktreeOf(repo, 'a')).kind).toBe('blocked');
+        expect(environments.placeNow({ cwd: await worktreeOf(repo, 'a') }).kind).toBe('blocked');
     });
 
     test('of a repository with two projects goes to the one at the same place in it', async () => {
@@ -565,8 +577,8 @@ describe('a worktree', () => {
         const worktree = await worktreeOf(repo, 'b');
 
         // The root of the worktree is the root project's, ready in Docker; its web folder is the web project's, still stopped.
-        expect(environments.placeNow(worktree)).toMatchObject({ kind: 'blocked', reason: expect.stringContaining('is not shared with Docker') });
-        expect(environments.placeNow(join(worktree, 'web'))).toMatchObject({ kind: 'blocked', reason: expect.stringContaining('Other') });
+        expect(environments.placeNow({ cwd: worktree })).toMatchObject({ kind: 'blocked', reason: expect.stringContaining('is not shared with Docker') });
+        expect(environments.placeNow({ cwd: join(worktree, 'web') })).toMatchObject({ kind: 'blocked', reason: expect.stringContaining('Other') });
     });
 
     test('written with a relative gitdir is found against its own folder', async () => {
@@ -577,7 +589,7 @@ describe('a worktree', () => {
         await mkdir(worktree, { recursive: true });
         await writeFile(join(worktree, '.git'), 'gitdir: ../../repo/.git/worktrees/d\n');
 
-        expect(environments.placeNow(worktree).kind).toBe('blocked');
+        expect(environments.placeNow({ cwd: worktree }).kind).toBe('blocked');
     });
 
     test('made after a first look is still found, since nothing is cached', async () => {
@@ -587,9 +599,9 @@ describe('a worktree', () => {
         const later = join(folder, 'worktrees', 'c');
         await mkdir(later, { recursive: true });
 
-        expect(environments.placeNow(later)).toEqual({ kind: 'machine' });
+        expect(environments.placeNow({ cwd: later })).toEqual({ kind: 'machine' });
         await worktreeOf(repo, 'c');
-        expect(environments.placeNow(later).kind).toBe('blocked');
+        expect(environments.placeNow({ cwd: later }).kind).toBe('blocked');
     });
 });
 
@@ -810,7 +822,7 @@ describe('the relay of a network inside', () => {
         await environments.bind('p1', null);
 
         expect(relay.killed).toEqual([]);
-        expect(environments.placeNow(second)).toMatchObject({ kind: 'inside' });
+        expect(environments.placeNow({ cwd: second })).toMatchObject({ kind: 'inside' });
 
         await environments.bind('p2', null);
 
@@ -840,11 +852,342 @@ describe('the relay of a network inside', () => {
             { projectId: 'p1', state: 'failed', detail: expect.stringContaining('ended with 1') },
             { projectId: 'p2', state: 'failed', detail: expect.stringContaining('ended with 1') }
         ]);
-        expect(environments.placeNow(folder).kind).toBe('blocked');
-        expect(environments.placeNow(second).kind).toBe('blocked');
+        expect(environments.placeNow({ cwd: folder }).kind).toBe('blocked');
+        expect(environments.placeNow({ cwd: second }).kind).toBe('blocked');
 
         expect(await environments.status('p1')).toMatchObject({ ready: true });
         expect(await environments.status('p2')).toMatchObject({ ready: true });
         expect(relays()).toHaveLength(2);
+    });
+});
+
+describe('a project that lives inside an instance', () => {
+    const location = { environment: 'docker/container', instance: 'box' };
+    let located: { projectId: string; location: typeof location; folder: string }[];
+    let guests: { options: StartGuestFsOptions; fs: FakeGuest }[];
+    let targets: EnvironmentTarget[];
+
+    class FakeGuest extends FakeProjectFs {
+        readonly allowed: string[][] = [];
+        private readonly ending = Promise.withResolvers<string>();
+        readonly ended = this.ending.promise;
+        ends = 0;
+
+        end(): void {
+            this.ends += 1;
+            this.ending.resolve('it was ended');
+        }
+
+        endBy(reason: string): void {
+            this.ending.resolve(reason);
+        }
+
+        async allow(roots: readonly string[]): Promise<void> {
+            this.allowed.push([...roots]);
+        }
+    }
+
+    function setUpInside(reply: (argv: string[]) => Answer = insideAnswers()): void {
+        fake = fakeSpawn(reply);
+        environments = new Environments({
+            spawn: fake.spawn,
+            connect: () => new Socket(),
+            folderOf: (projectId) => located.find((project) => project.projectId === projectId)?.folder ?? folders.get(projectId) ?? null,
+            located: () => located,
+            projectOfNode: (nodeId) => (nodeId.startsWith('node-') ? nodeId.slice('node-'.length) : null),
+            hostCwd: '/home/me',
+            startFs: async (options) => {
+                const fs = new FakeGuest({ key: options.key }).seed({ '/workspaces/app/README.md': '', '/workspaces/web/README.md': '' });
+
+                guests.push({ options, fs });
+
+                return fs;
+            },
+            machineEnv: { PATH: '/usr/bin', HOME: '/home/me' },
+            log: () => undefined
+        });
+        withProviders(
+            provider(state, {
+                status: (target) => {
+                    targets.push(target);
+
+                    return Promise.resolve({ state: state.value });
+                },
+                control: (target, action) => {
+                    targets.push(target);
+                    state.value = action === 'stop' ? 'stopped' : 'running';
+
+                    return Promise.resolve();
+                },
+                mounts: () => Promise.resolve([]),
+                // No relay, so nothing here waits for the machine's port.
+                network: () => Promise.resolve('host'),
+                instances: () => Promise.resolve([{ id: 'box', title: 'box' }])
+            })
+        );
+    }
+
+    beforeEach(() => {
+        located = [{ projectId: 'in1', location, folder: '/workspaces/app' }];
+        guests = [];
+        targets = [];
+        environments.dispose();
+        setUpInside();
+    });
+
+    test('runs its processes inside at its own path, its exec client on the machine', async () => {
+        expect(await environments.status('in1')).toMatchObject({ projectId: 'in1', environment: 'docker/container', ready: true, location });
+        expect(targets.at(-1)).toMatchObject({ instance: 'box', folder: '/workspaces/app', projectId: 'in1' });
+        expect(environments.placeNow({ projectId: 'in1', cwd: '/workspaces/app/src' })).toMatchObject({
+            kind: 'inside',
+            cwd: '/workspaces/app/src',
+            hostCwd: '/home/me'
+        });
+
+        // A chat names its project at its admit, and its spawn, given only the cwd, goes by that.
+        await environments.place({ projectId: 'in1', cwd: '/workspaces/app' });
+        environments.decorate(chatLaunch('/workspaces/app')).spawn!({ command: ['claude'], cwd: '/workspaces/app', env: {}, onExit: () => undefined });
+        const chat = fake.spawned.at(-1)!;
+
+        expect(chat.options.cwd).toBe('/home/me');
+        expect(chat.options.command).toContain('/workspaces/app');
+    });
+
+    test('shares one relay with a folder bound to the same instance, reached through another exec', async () => {
+        const answers = insideAnswers('', { network: 'boot/net:[7]' });
+        setUpInside(answers);
+        withProviders(
+            provider(state, {
+                // The folder's placement and the instance's reach the same network through different execs.
+                exec: (target) => Promise.resolve(target.instance === undefined ? ['folder-exec', target.folder] : ['instance-exec', 'box']),
+                mounts: (target) => Promise.resolve(target.instance === undefined ? [{ host: target.folder, inside: '/workspaces/app' }] : []),
+                instances: () => Promise.resolve([{ id: 'box', title: 'box' }])
+            })
+        );
+        environments.serving(4210);
+        const relays = () => fake.spawned.filter((spawn) => spawn.options.command.includes('ruimte-relay'));
+
+        expect(await environments.bind('p1', 'docker/container')).toMatchObject({ ready: true });
+        expect(await environments.status('in1')).toMatchObject({ ready: true });
+        expect(relays()).toHaveLength(1);
+
+        environments.dispose();
+        expect(relays()[0]!.killed).toEqual(['SIGTERM']);
+    });
+
+    test('places a terminal by the project of its node, never by a folder on the machine', async () => {
+        const placed = await environments.placeTerminal('/workspaces/app', 'node-in1', {}, { kind: 'shell' });
+
+        expect(placed.kind).toBe('inside');
+        expect(placed.kind === 'inside' ? placed.terminal.hostCwd : null).toBe('/home/me');
+        // The same path for a node of no project inside runs on the machine.
+        expect(await environments.placeTerminal('/workspaces/app', 'other', {}, { kind: 'shell' })).toEqual({ kind: 'machine' });
+    });
+
+    test('reaches its files through one file guest per instance, jailed to its projects', async () => {
+        located.push({ projectId: 'in2', location, folder: '/workspaces/web' });
+        const statuses: EnvironmentStatus[] = [];
+        environments.onChange((status) => statuses.push(status));
+
+        await environments.status('in1');
+        await environments.status('in2');
+
+        expect(guests).toHaveLength(1);
+        expect(guests[0]!.options.key).toBe('docker/container/box');
+        expect(guests[0]!.options.roots).toEqual(['/workspaces/app', '/workspaces/worktree/app', '/workspaces/web', '/workspaces/worktree/web']);
+        expect(environments.fsFor('in1')).toBe(guests[0]!.fs);
+        expect(environments.fsFor('in2')).toBe(guests[0]!.fs);
+        expect(environments.readyAt(location)).toBe(true);
+        // Both projects hear their instance got ready.
+        expect(statuses.filter((status) => status.ready).map((status) => status.projectId)).toEqual(expect.arrayContaining(['in1', 'in2']));
+
+        await environments.admit(location, '/workspaces/api');
+        expect(guests[0]!.fs.allowed).toEqual([['/workspaces/api', '/workspaces/worktree/api']]);
+    });
+
+    test('puts the worktrees of a folder the user inside cannot write beside under its home, for the jail and every process', async () => {
+        const answers = insideAnswers();
+        setUpInside((argv) => (scriptOf(argv).includes('ls -A') ? { stdout: 'refused\nrefused\n' } : answers(argv)));
+        located.push({ projectId: 'in2', location, folder: '/workspaces/web' });
+
+        await environments.status('in1');
+
+        expect(guests[0]!.options.roots).toEqual(['/workspaces/app', '/home/dev/worktree/app', '/workspaces/web', '/home/dev/worktree/web']);
+        expect(environments.worktreeRootOf('docker/container/box', '/workspaces/app')).toBe('/home/dev/worktree/app');
+        expect(environments.placeNow({ projectId: 'in1', cwd: '/workspaces/app' })).toMatchObject({
+            kind: 'inside',
+            roots: ['/workspaces/app', '/home/dev/worktree/app']
+        });
+
+        await environments.admit(location, '/workspaces/api');
+        expect(guests[0]!.fs.allowed[0]).toEqual(['/workspaces/api', '/home/dev/worktree/api']);
+    });
+
+    test('keeps the worktree root it decided across a restart', async () => {
+        const dir = await mkdtemp(join(tmpdir(), 'ruimte-environments-'));
+        const worktreesPath = join(dir, 'environment-worktrees.json');
+        const probes: string[][] = [];
+        const make = (answer: string) => {
+            const answers = insideAnswers();
+            fake = fakeSpawn((argv) => {
+                if (scriptOf(argv).includes('ls -A')) {
+                    probes.push(argv);
+                    return { stdout: `${answer}\n` };
+                }
+                return answers(argv);
+            });
+            environments = new Environments({
+                worktreesPath,
+                spawn: fake.spawn,
+                connect: () => new Socket(),
+                folderOf: (projectId) => located.find((project) => project.projectId === projectId)?.folder ?? null,
+                located: () => located,
+                hostCwd: '/home/me',
+                startFs: async (options) => {
+                    const fs = new FakeGuest({ key: options.key }).seed({ '/workspaces/app/README.md': '' });
+                    guests.push({ options, fs });
+                    return fs;
+                },
+                machineEnv: { PATH: '/usr/bin', HOME: '/home/me' },
+                log: () => undefined
+            });
+            withProviders(
+                provider(state, {
+                    mounts: () => Promise.resolve([]),
+                    network: () => Promise.resolve('host'),
+                    instances: () => Promise.resolve([{ id: 'box', title: 'box' }])
+                })
+            );
+        };
+
+        try {
+            make('refused');
+            await environments.status('in1');
+            environments.dispose();
+            make('writable');
+            await environments.status('in1');
+
+            expect(probes).toHaveLength(1);
+            expect(guests.at(-1)!.options.roots).toEqual(['/workspaces/app', '/home/dev/worktree/app']);
+        } finally {
+            await rm(dir, { recursive: true, force: true });
+        }
+    });
+
+    test('refuses its files and its starts with the reason while it is not ready, and never starts it', async () => {
+        state.value = 'stopped';
+
+        expect(await environments.status('in1')).toMatchObject({ state: 'stopped', ready: false });
+        expect(environments.readyAt(location)).toBe(false);
+        expect(() => environments.fsFor('in1')).toThrow(LocationNotReady);
+        expect(environments.placeNow({ projectId: 'in1', cwd: '/workspaces/app' })).toMatchObject({
+            kind: 'blocked',
+            reason: expect.stringContaining('lives in Docker')
+        });
+        expect(guests).toHaveLength(0);
+        expect(targets.every((target) => target.instance === 'box')).toBe(true);
+        expect(environments.fsFor('nowhere')).toBe(hostFs);
+    });
+
+    test('makes a running instance ready when a project opens there, before anything asked its status, and never starts a stopped one', async () => {
+        await environments.admit(location, '/workspaces/api');
+
+        expect(environments.readyAt(location)).toBe(true);
+        expect(guests[0]!.fs.allowed[0]).toEqual(['/workspaces/api', '/workspaces/worktree/api']);
+
+        environments.dispose();
+        guests = [];
+        setUpInside();
+        state.value = 'stopped';
+        const refused = await environments.admit(location, '/workspaces/api').catch((e: unknown) => e);
+
+        expect(refused).toBeInstanceOf(LocationNotReady);
+        // Said once: what is not ready and what to do.
+        expect((refused as Error).message).toBe('This project lives in Docker, which is not ready. Start it first.');
+        expect(guests).toHaveLength(0);
+        // Nothing controlled it: a start would have turned it running.
+        expect(state.value).toBe('stopped');
+        state.value = 'running';
+    });
+
+    test('prepares a running instance in the background for the project list, and hears it ready', async () => {
+        const heard: string[] = [];
+        environments.onReadyChange((key) => heard.push(key));
+
+        environments.prepareAt(location);
+        for (let i = 0; i < 50 && !environments.readyAt(location); i++) {
+            await new Promise((done) => setImmediate(done));
+        }
+
+        expect(heard).toContain('docker/container/box');
+    });
+
+    test('a folder that is not inside keeps only its own project from running', async () => {
+        located.push({ projectId: 'gone', location, folder: '/workspaces/gone' });
+
+        expect(await environments.status('gone')).toMatchObject({ ready: false, detail: expect.stringContaining('/workspaces/gone is not inside') });
+        expect(await environments.status('in1')).toMatchObject({ ready: true });
+        expect(environments.placeNow({ projectId: 'gone', cwd: '/workspaces/gone' }).kind).toBe('blocked');
+    });
+
+    test('is bound by where it lives', async () => {
+        expect(environments.bindingOf('in1')).toBe('docker/container');
+        await expect(environments.bind('in1', null)).rejects.toThrow('lives inside');
+    });
+
+    test('a stopped instance starts by a project registered there, and its news names only that project', async () => {
+        state.value = 'stopped';
+        const heard: string[] = [];
+        environments.onChange((status) => heard.push(status.projectId));
+
+        const status = await environments.control('in1', 'start');
+
+        expect(status).toMatchObject({ projectId: 'in1', ready: true, location });
+        expect(targets[0]).toMatchObject({ instance: 'box', projectId: 'in1' });
+        expect(heard.length).toBeGreaterThan(0);
+        expect(heard.every((projectId) => projectId === 'in1')).toBe(true);
+    });
+
+    test('a file guest that ends takes the instance out of ready until a start asks again', async () => {
+        const changed: string[] = [];
+        environments.onReadyChange((key) => changed.push(key));
+        await environments.status('in1');
+        const statuses: EnvironmentStatus[] = [];
+        environments.onChange((status) => statuses.push(status));
+
+        guests[0]!.fs.endBy('the container stopped');
+        await settled();
+
+        expect(environments.readyAt(location)).toBe(false);
+        expect(statuses).toContainEqual(
+            expect.objectContaining({ projectId: 'in1', state: 'failed', detail: expect.stringContaining('the container stopped') })
+        );
+        expect(changed).toEqual(['docker/container/box', 'docker/container/box']);
+        expect((await environments.place({ projectId: 'in1', cwd: '/workspaces/app' })).kind).toBe('inside');
+        expect(guests).toHaveLength(2);
+    });
+
+    test('lists the folders inside for a picker', async () => {
+        environments.dispose();
+        setUpInside((argv) => {
+            if (argv.join(' ').includes('pwd -P')) {
+                return { stdout: '/home/dev\nzeta\0app\0.config\0' };
+            }
+
+            return insideAnswers()(argv);
+        });
+
+        expect(await environments.browse(location, '')).toEqual({
+            path: '/home/dev',
+            parent: '/home',
+            folders: [
+                { name: '.config', path: '/home/dev/.config' },
+                { name: 'app', path: '/home/dev/app' },
+                { name: 'zeta', path: '/home/dev/zeta' }
+            ],
+            truncated: false
+        });
+        await expect(environments.browse(location, 'relative')).rejects.toThrow('not an absolute path');
+        expect(await environments.instances('docker/container')).toEqual([{ id: 'box', title: 'box' }]);
     });
 });

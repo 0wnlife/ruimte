@@ -19,11 +19,68 @@ export interface ExtractRequest {
     to: string;
 }
 
-function tooLarge(): ArchiveError {
+export function tooLarge(): ArchiveError {
     return new ArchiveError('too-large', `An extract writes at most ${ARCHIVE_EXTRACT_MAX_BYTES / 1024 / 1024 / 1024} GiB, and this one unpacks to more`);
 }
 
 type Placement = { write: string } | { skip: string };
+
+/* The entries a request names, each as an archive may name one; absent, the whole archive. */
+export function selectionOf(entries: readonly string[] | undefined): string[] | undefined {
+    return entries?.map((entry) => {
+        const safe = safeEntryPath(entry);
+        if (safe === null) {
+            throw new ArchiveError('bad-path', `${entry} is not a name an entry of an archive can have`);
+        }
+        return safe;
+    });
+}
+
+/* Where entries go, wherever they are written: `destinationOf` answers the place of a safe path, or null for a closed one. */
+export interface Placer {
+    (entry: WalkedEntry): Placement | null;
+    placed: Set<string>;
+}
+
+/* A skipped entry counted, and named while the answer has room. */
+export function noteSkip(result: ArchiveExtractResult, entry: WalkedEntry, reason: string): void {
+    result.skippedTotal++;
+    if (result.skipped.length < ARCHIVE_SKIPPED_MAX) {
+        result.skipped.push({ path: entry.path ?? entry.raw, reason } satisfies ArchiveSkipped);
+    }
+}
+
+export function placerOf(selection: readonly string[] | undefined, destinationOf: (path: string) => string | null): Placer {
+    const placed = new Set<string>();
+
+    /* Where an entry goes, or why it does not. Called once per entry in the archive's order, so the first of two with one path is the one written. */
+    const place = (entry: WalkedEntry): Placement | null => {
+        if (entry.kind === 'other') {
+            return null;
+        }
+        if (entry.path === null) {
+            return selection === undefined ? { skip: 'unsafe-name' } : null;
+        }
+        const path = entry.path;
+        if (selection !== undefined && !selection.some((selected) => selects(selected, path))) {
+            return null;
+        }
+        if (placed.has(path)) {
+            return { skip: 'duplicate' };
+        }
+        placed.add(path);
+        if (entry.kind === 'symlink' || entry.kind === 'hardlink') {
+            return { skip: 'link' };
+        }
+        if (!entry.readable) {
+            return { skip: 'unreadable' };
+        }
+        const destination = destinationOf(path);
+        return destination === null ? { skip: 'closed' } : { write: destination };
+    };
+
+    return Object.assign(place, { placed });
+}
 
 /*
  * Unpacks into a folder of an open project. Where everything lands is judged on real paths before a byte
@@ -54,44 +111,12 @@ export async function planExtract(request: ExtractRequest, boundary: WriteBounda
         throw e instanceof CodedError ? new ArchiveError(e.code, e.message) : e;
     }
 
-    const selection = request.entries?.map((entry) => {
-        const safe = safeEntryPath(entry);
-        if (safe === null) {
-            throw new ArchiveError('bad-path', `${entry} is not a name an entry of an archive can have`);
-        }
-        return safe;
-    });
+    const selection = selectionOf(request.entries);
     const archive = await openArchive(request.path);
-    const placed = new Set<string>();
-
-    /* Where an entry goes, or why it does not. Called once per entry in the archive's order, so the first of two with one path is the one written. */
-    const place = (entry: WalkedEntry): Placement | null => {
-        if (entry.kind === 'other') {
-            return null;
-        }
-        if (entry.path === null) {
-            return selection === undefined ? { skip: 'unsafe-name' } : null;
-        }
-        const path = entry.path;
-        if (selection !== undefined && !selection.some((selected) => selects(selected, path))) {
-            return null;
-        }
-        if (placed.has(path)) {
-            return { skip: 'duplicate' };
-        }
-        placed.add(path);
-        if (entry.kind === 'symlink' || entry.kind === 'hardlink') {
-            return { skip: 'link' };
-        }
-        if (!entry.readable) {
-            return { skip: 'unreadable' };
-        }
+    const place = placerOf(selection, (path) => {
         const destination = join(realTo, ...path.split('/'));
-        if (stateRefusal(relative(root, destination).split(sep), destination, 'written') !== null) {
-            return { skip: 'closed' };
-        }
-        return { write: destination };
-    };
+        return stateRefusal(relative(root, destination).split(sep), destination, 'written') === null ? destination : null;
+    });
 
     // Only a folder that is there can hold a file of the same name, so a new one needs no look first.
     if (there !== null) {
@@ -105,7 +130,7 @@ export async function planExtract(request: ExtractRequest, boundary: WriteBounda
                 throw new ArchiveError('exists', `${placement.write} is already there`);
             }
         });
-        placed.clear();
+        place.placed.clear();
     }
 
     return {
@@ -141,12 +166,7 @@ export async function planExtract(request: ExtractRequest, boundary: WriteBounda
                 inside.add(path);
             };
 
-            const skip = (entry: WalkedEntry, reason: string): void => {
-                result.skippedTotal++;
-                if (result.skipped.length < ARCHIVE_SKIPPED_MAX) {
-                    result.skipped.push({ path: entry.path ?? entry.raw, reason } satisfies ArchiveSkipped);
-                }
-            };
+            const skip = (entry: WalkedEntry, reason: string): void => noteSkip(result, entry, reason);
 
             const writeFile = async (entry: WalkedEntry, destination: string): Promise<void> => {
                 await folder(dirname(destination));

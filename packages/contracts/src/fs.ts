@@ -9,7 +9,9 @@ export const FsBrowsePayloadSchema = z.object({
     // The directory a relative path counts from, usually the open project's folder.
     cwd: z.string().optional(),
     // Includes folders with a leading dot.
-    hidden: z.boolean().optional()
+    hidden: z.boolean().optional(),
+    // The project that lives inside an environment the path belongs to: folders there, held to the project's own, never on the machine.
+    projectId: ProjectIdSchema.optional()
 });
 
 export const FsBrowseEntrySchema = z.object({
@@ -28,9 +30,24 @@ export const FsBrowseResultSchema = z.object({
 });
 export type FsBrowseResult = z.infer<typeof FsBrowseResultSchema>;
 
+/*
+ * Opens the machine's file manager on `path`. With a `projectId` of a project that lives inside an environment, whose
+ * files the machine's file manager cannot see, a file or folder is copied out to a folder of its own in the machine's
+ * temporary folder first and the copy is what opens (a folder only with `copyOnly`: revealing one has no copy to stand
+ * for it), answered as `copy`. `copyOnly` copies and opens nothing, for what needs a file on the machine (Quick Look,
+ * the clipboard, a browser).
+ */
 export const FsRevealPayloadSchema = z.object({
-    path: z.string().min(1)
+    path: z.string().min(1),
+    projectId: ProjectIdSchema.optional(),
+    copyOnly: z.boolean().optional()
 });
+
+export const FsRevealResultSchema = z.object({
+    // Where the copy of a file inside an environment is on the machine; absent for a file of the machine.
+    copy: z.string().optional()
+});
+export type FsRevealResult = z.infer<typeof FsRevealResultSchema>;
 
 // Past this a link names nothing a person would pick from.
 export const FS_LOCATE_MAX_MATCHES = 20;
@@ -48,7 +65,9 @@ export const FsLocatePayloadSchema = z.object({
     // The project's folder, when the agent works somewhere else, such as a worktree.
     folder: z.string().min(1).optional(),
     // A link that ends in a separator names a folder.
-    directory: z.boolean().optional()
+    directory: z.boolean().optional(),
+    // The project that lives inside an environment the path belongs to: the path is inside it and reached there, never on the machine.
+    projectId: ProjectIdSchema.optional()
 });
 export type FsLocatePayload = z.infer<typeof FsLocatePayloadSchema>;
 
@@ -64,7 +83,9 @@ export const FS_SEARCH_MAX_RESULTS = 200;
 export const FsSearchPayloadSchema = z.object({
     cwd: z.string().min(1),
     query: z.string().max(256),
-    limit: z.number().int().positive().max(FS_SEARCH_MAX_RESULTS).optional()
+    limit: z.number().int().positive().max(FS_SEARCH_MAX_RESULTS).optional(),
+    // The project that lives inside an environment the path belongs to: the path is inside it and reached there, never on the machine.
+    projectId: ProjectIdSchema.optional()
 });
 
 export const FsSearchResultSchema = z.object({
@@ -87,7 +108,9 @@ export const FsGrepPayloadSchema = z.object({
     regex: z.boolean().optional(),
     caseSensitive: z.boolean().optional(),
     wholeWord: z.boolean().optional(),
-    limit: z.number().int().positive().max(FS_GREP_MAX_RESULTS).optional()
+    limit: z.number().int().positive().max(FS_GREP_MAX_RESULTS).optional(),
+    // The project that lives inside an environment the path belongs to: the path is inside it and reached there, never on the machine.
+    projectId: ProjectIdSchema.optional()
 });
 
 export const FsGrepMatchSchema = z.object({
@@ -130,7 +153,9 @@ export const FsLineIndexPayloadSchema = z.object({
     mark: z.number().int().nonnegative(),
     stride: z.number().int().min(1024),
     // What the answer before this one gave, so a file whose earlier part changed is refused as `changed`.
-    check: z.string().max(64).optional()
+    check: z.string().max(64).optional(),
+    // The project inside an environment the path is in; the machine's own files without it.
+    projectId: ProjectIdSchema.optional()
 });
 export type FsLineIndexPayload = z.infer<typeof FsLineIndexPayloadSchema>;
 
@@ -156,7 +181,9 @@ export const FsFindInFilePayloadSchema = z.object({
     caseSensitive: z.boolean().optional(),
     wholeWord: z.boolean().optional(),
     offset: z.number().int().nonnegative(),
-    limit: z.number().int().positive().max(FS_FIND_MAX_MATCHES)
+    limit: z.number().int().positive().max(FS_FIND_MAX_MATCHES),
+    // The project inside an environment the path is in; the machine's own files without it.
+    projectId: ProjectIdSchema.optional()
 });
 export type FsFindInFilePayload = z.infer<typeof FsFindInFilePayloadSchema>;
 
@@ -207,7 +234,9 @@ export const FsListPayloadSchema = z.object({
     depth: z.number().int().positive().max(FS_LIST_MAX_DEPTH).optional(),
     hidden: z.boolean().optional(),
     // A folder the real path must stay in, so a symlink inside it cannot lead out (`outside-project`).
-    within: z.string().min(1).optional()
+    within: z.string().min(1).optional(),
+    // The project that lives inside an environment the path belongs to: the path is inside it and reached there, never on the machine.
+    projectId: ProjectIdSchema.optional()
 });
 
 export const FsListResultSchema = z.object({
@@ -221,7 +250,9 @@ export const FsListResultSchema = z.object({
 export type FsListResult = z.infer<typeof FsListResultSchema>;
 
 export const FsWatchPayloadSchema = z.object({
-    path: z.string().min(1)
+    path: z.string().min(1),
+    // The project that lives inside an environment the path belongs to: the path is inside it and reached there, never on the machine.
+    projectId: ProjectIdSchema.optional()
 });
 
 // The directories that changed under a watched root, coalesced over a settle window.
@@ -229,7 +260,9 @@ export const FsChangedEventSchema = z.object({
     root: z.string(),
     paths: z.array(z.string()),
     // Absolute files or directories; absent when a watcher could not name every change.
-    changedPaths: z.array(z.string()).optional()
+    changedPaths: z.array(z.string()).optional(),
+    // The project inside an environment whose watch this is, so its paths are never taken for the machine's.
+    projectId: ProjectIdSchema.optional()
 });
 export type FsChangedEvent = z.infer<typeof FsChangedEventSchema>;
 
@@ -241,7 +274,9 @@ export const FsReadPayloadSchema = z.object({
     // As for `fs.list`.
     within: z.string().min(1).optional(),
     // The `version` of an earlier reply for this path. While the file is still that one, the machine answers `unchanged` without its contents.
-    knownVersion: z.string().min(1).optional()
+    knownVersion: z.string().min(1).optional(),
+    // The project that lives inside an environment the path belongs to: the path is inside it and reached there, never on the machine.
+    projectId: ProjectIdSchema.optional()
 });
 
 // Names one state of a file for `knownVersion`, opaque to a client. Left out of a reply for a file that changed
@@ -296,7 +331,9 @@ export const FsWritePayloadSchema = z.object({
     // The `mtime` the read answered with; overwriting a file that moved is a new write at its fresh mtime.
     expectedMtime: z.number(),
     // A folder the real target must stay in, past every symlink, instead of the client's whole boundary with its worktrees (`outside-project`).
-    within: z.string().min(1).optional()
+    within: z.string().min(1).optional(),
+    // The project that lives inside an environment the path belongs to: the path is inside it and reached there, never on the machine.
+    projectId: ProjectIdSchema.optional()
 });
 
 export const FsWriteResultSchema = z.object({
@@ -315,7 +352,9 @@ export const FS_WRITE_PIECE_BYTES = 64 * 1024;
 export const FsWriteStartPayloadSchema = z.object({
     path: z.string().min(1),
     size: z.number().int().positive().max(FS_WRITE_MAX_BYTES),
-    expectedMtime: z.number()
+    expectedMtime: z.number(),
+    // The project that lives inside an environment the path belongs to: the path is inside it and reached there, never on the machine.
+    projectId: ProjectIdSchema.optional()
 });
 
 export const FsWriteStartResultSchema = z.object({ uploadId: z.string().min(1) });
@@ -342,7 +381,9 @@ export const FsReadBytesPayloadSchema = z.object({
     length: z.number().int().positive().max(BYTES_CHUNK_MAX),
     version: z.string().min(1).optional(),
     binary: z.boolean().optional(),
-    acceptEncoding: BytesEncodingSchema.optional()
+    acceptEncoding: BytesEncodingSchema.optional(),
+    // The project inside an environment the path is in; the machine's own files without it.
+    projectId: ProjectIdSchema.optional()
 });
 export type FsReadBytesPayload = z.infer<typeof FsReadBytesPayloadSchema>;
 
@@ -356,14 +397,17 @@ export const FsWriteBytesStartPayloadSchema = z.object({
     path: z.string().min(1),
     within: z.string().min(1),
     size: z.number().int().nonnegative().max(FS_WRITE_MAX_BYTES),
-    replace: z.boolean().optional()
+    replace: z.boolean().optional(),
+    // The project inside an environment the path is in; the machine's own files without it.
+    projectId: ProjectIdSchema.optional()
 });
 export type FsWriteBytesStartPayload = z.infer<typeof FsWriteBytesStartPayloadSchema>;
 
 /* Makes missing parent folders. An existing path is refused as `exists`, unless `overwrite` makes a file of `text`
    over a file that is there (a folder, or a folder over a file, is still `exists`). Held to the boundary of
    `fs.write`, with `.git` and `.ruimte` closed; `text` is held to `FS_READ_MAX_TEXT_BYTES`. With a `projectId` the
-   language servers first make the edits the new entry brings and then hear it was made. */
+   language servers first make the edits the new entry brings and then hear it was made; for a project that lives inside
+   an environment the entry is made there instead, with no language server. */
 export const FsCreatePayloadSchema = z.object({
     path: z.string().min(1),
     kind: z.enum(['file', 'directory']),
@@ -389,7 +433,8 @@ export type FsCreateResult = z.infer<typeof FsCreateResultSchema>;
 
 /* To the machine's trash. Only inside an open project or one of its worktrees, and never the project
    folder itself, `.git` or `.ruimte`. With a `projectId` the language servers first make the edits the delete
-   brings and then hear it was deleted. */
+   brings and then hear it was deleted. A project that lives inside an environment keeps its trash there, in
+   `.ruimte/private/trash` of its folder. */
 export const FsDeletePayloadSchema = z.object({
     path: z.string().min(1),
     projectId: ProjectIdSchema.optional(),
@@ -406,6 +451,7 @@ export const FsDeleteResultSchema = z.object({
  * Inside the boundary of `fs.write`, with `.git` and `.ruimte` closed. A taken path is refused as
  * `exists`; missing folders above `to` are made. With a `projectId` the language servers first make the
  * edits the move brings (imports, a namespace) and then hear it moved; a slow or failing server holds nothing up.
+ * For a project that lives inside an environment the move happens there, with no language server.
  */
 export const FsRenamePayloadSchema = z.object({
     path: z.string().min(1),
@@ -482,7 +528,7 @@ export function isArchiveMime(mime: string): boolean {
 
 export const FS_REQUEST_SCHEMAS = {
     'fs.browse': { payload: FsBrowsePayloadSchema, result: FsBrowseResultSchema },
-    'fs.reveal': { payload: FsRevealPayloadSchema, result: EmptySchema },
+    'fs.reveal': { payload: FsRevealPayloadSchema, result: FsRevealResultSchema },
     'fs.search': { payload: FsSearchPayloadSchema, result: FsSearchResultSchema },
     'fs.grep': { payload: FsGrepPayloadSchema, result: FsGrepResultSchema },
     'fs.lineIndex': { payload: FsLineIndexPayloadSchema, result: FsLineIndexResultSchema },

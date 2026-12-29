@@ -1,7 +1,4 @@
-import { realpath } from 'node:fs/promises';
-import { resolve } from 'node:path';
 import { ChatUiRefusal, type ChatUiHost, type ChatUiSource } from '@adecore/agents/chat';
-import { isWithin } from '@adecore/utils/path';
 import {
     GitFileSchema,
     GitFileStateSchema,
@@ -21,10 +18,10 @@ import { z } from 'zod';
 import { checkCwd } from '../agent-calls/project-paths.ts';
 import { UI_SOURCE_ARGS } from '../context/ui-source-args.ts';
 import type { AgentDatabases, DatabasePlace } from '../database/agent-databases.ts';
-import { realOrNull } from '../disk/real-path.ts';
 import type { FileChangeOptions } from '../git/diff.ts';
 import type { WorktreePlace } from '../git/worktree-place.ts';
 import { UiSourceAccessSchema } from './ui-access.ts';
+import { onUiDisk, uiDiskOf, type UiDisk, type UiDiskHost } from './ui-disk.ts';
 import { readUiProjectDiff, resolveUiProjectLink } from './ui-links.ts';
 
 interface UiLaunch {
@@ -35,7 +32,11 @@ interface UiLaunch {
     status: Pick<LaunchStatus, 'state' | 'exitCode'> | null;
 }
 
-export interface UiSourceHosts {
+/*
+ * `fsOf` is the file system a project lives on (`ProjectStore.fsOf`): for one inside an environment the reads, the
+ * worktrees and git below run there, never on the machine at the same path.
+ */
+export interface UiSourceHosts extends UiDiskHost {
     place(chatId: string): DatabasePlace | null;
     // `hidden` for an agent that works out of sight, with no node or view to open.
     node(id: string): { projectId: string; title: string; canvasId: string | null; hidden: boolean } | null;
@@ -105,54 +106,63 @@ export function ruimteUiSources(host: UiSourceHosts): ChatUiHost {
         }
         return current;
     };
-    const databasePlace = async (info: ChatInfo, input: unknown): Promise<DatabasePlace> => {
+    const diskOf = (info: ChatInfo): UiDisk => uiDiskOf(host, place(info).projectId);
+    // Every read runs with git on the project's own file system, so one inside an environment reads its repositories there.
+    const onDisk = <T>(info: ChatInfo, work: (disk: UiDisk) => Promise<T>): Promise<T> => {
+        const disk = diskOf(info);
+        return onUiDisk(disk, () => work(disk));
+    };
+    // The folder the reply was written in, so a chat that moved since reads the file its agent read.
+    const databasePlace = (info: ChatInfo, input: unknown): Promise<DatabasePlace> => {
         const current = place(info);
-        // The folder the reply was written in, so a chat that moved since reads the file its agent read.
-        return { ...current, worktree: await host.worktreeAt(current.folder, UiSourceAccessSchema.parse(input).cwd) };
+        return onDisk(info, async () => ({ ...current, worktree: await host.worktreeAt(current.folder, UiSourceAccessSchema.parse(input).cwd) }));
     };
     const authorize = async (info: ChatInfo, input: unknown) => {
         const access = UiSourceAccessSchema.parse(input);
         const current = place(info);
-        if (current.projectId !== access.projectId || (await realpath(current.folder)) !== access.folder) {
+        if (current.projectId !== access.projectId || (await diskOf(info).real(current.folder)) !== access.folder) {
             throw new ChatUiRefusal('access-unavailable', 'This chat has moved to another project.');
         }
         return access;
     };
     const repository = async (info: ChatInfo, input: unknown, args: Record<string, unknown>) => {
         const access = await authorize(info, input);
-        const cwd = await checkCwd(place(info).folder, resolve(access.cwd, String(args.repo)), host.worktreePaths);
-        const real = await realpath(cwd);
-        if (!access.roots.some((root) => isWithin(root, real))) {
+        const disk = diskOf(info);
+        const cwd = await checkCwd(place(info).folder, disk.path.resolve(access.cwd, String(args.repo)), host.worktreePaths, disk.fs);
+        const real = await disk.real(cwd);
+        if (!access.roots.some((root) => disk.within(root, real))) {
             throw new ChatUiRefusal('outside-project', 'This repository is outside the project the agent wrote this in.');
         }
         return cwd;
     };
-    const authorizeOnly = async (info: ChatInfo, input: unknown) => {
-        await authorize(info, input);
-    };
+    const authorizeOnly = (info: ChatInfo, input: unknown) =>
+        onDisk(info, async () => {
+            await authorize(info, input);
+        });
     /*
      * Whatever authorize throws reads as not allowed, without the time of the last read. A repository that is gone
      * is no refusal, so it passes here and fails in the read, which `repository` checks again before anything is read.
      */
-    const authorizeRepository = async (info: ChatInfo, input: unknown, args: Record<string, unknown>) => {
-        const access = await authorize(info, input);
-        if ((await realOrNull(resolve(access.cwd, String(args.repo)))) === null) {
-            return;
-        }
-        await repository(info, input, args);
-    };
+    const authorizeRepository = (info: ChatInfo, input: unknown, args: Record<string, unknown>) =>
+        onDisk(info, async (disk) => {
+            const access = await authorize(info, input);
+            if ((await disk.realOrNull(disk.path.resolve(access.cwd, String(args.repo)))) === null) {
+                return;
+            }
+            await repository(info, input, args);
+        });
     const sources = {
         'git.status': {
             args: UI_SOURCE_ARGS['git.status'],
             result: UiGitStatusSchema,
             authorize: authorizeRepository,
-            read: async (info, args, _signal, access) => uiGitStatus(await host.gitStatus(await repository(info, access, args)))
+            read: (info, args, _signal, access) => onDisk(info, async () => uiGitStatus(await host.gitStatus(await repository(info, access, args))))
         },
         'git.log': {
             args: UI_SOURCE_ARGS['git.log'],
             result: GitLogResultSchema,
             authorize: authorizeRepository,
-            read: async (info, args, _signal, access) => host.gitLog(await repository(info, access, args), Number(args.limit))
+            read: (info, args, _signal, access) => onDisk(info, async () => host.gitLog(await repository(info, access, args), Number(args.limit)))
         },
         'launch.status': {
             args: UI_SOURCE_ARGS['launch.status'],
@@ -203,10 +213,11 @@ export function ruimteUiSources(host: UiSourceHosts): ChatUiHost {
                 hasMore: z.boolean(),
                 elapsedMs: z.number()
             }),
-            authorize: async (info, input, args) => {
-                const access = await authorize(info, input);
-                await host.databases().authorizeUiRead(await databasePlace(info, input), String(args.connection), access.databases);
-            },
+            authorize: (info, input, args) =>
+                onDisk(info, async () => {
+                    const access = await authorize(info, input);
+                    await host.databases().authorizeUiRead(await databasePlace(info, input), String(args.connection), access.databases);
+                }),
             read: async (info, args, signal, input) => {
                 const access = UiSourceAccessSchema.parse(input);
                 const answer = await host.databases().query(await databasePlace(info, input), info.chatId, String(args.connection), String(args.sql), {
@@ -227,10 +238,10 @@ export function ruimteUiSources(host: UiSourceHosts): ChatUiHost {
             }
         }
     } satisfies Record<string, ChatUiSource>;
-    const capturePlace = async (info: ChatInfo, current: DatabasePlace) => {
-        const [folder, cwd, trees] = await Promise.all([realpath(current.folder), realpath(info.cwd), host.worktreePaths(current.folder)]);
-        const roots = [folder, ...(await Promise.all(trees.map(realOrNull))).filter((tree): tree is string => tree !== null)];
-        if (!roots.some((root) => isWithin(root, cwd))) {
+    const capturePlace = async (info: ChatInfo, current: DatabasePlace, disk: UiDisk) => {
+        const [folder, cwd, trees] = await Promise.all([disk.real(current.folder), disk.real(info.cwd), host.worktreePaths(current.folder)]);
+        const roots = [folder, ...(await Promise.all(trees.map(disk.realOrNull))).filter((tree): tree is string => tree !== null)];
+        if (!roots.some((root) => disk.within(root, cwd))) {
             throw new ChatUiRefusal('outside-project', "The agent's chat is outside its project.");
         }
         return { projectId: current.projectId, folder, cwd, roots };
@@ -241,7 +252,10 @@ export function ruimteUiSources(host: UiSourceHosts): ChatUiHost {
         diff: (info, access, request) => readUiProjectDiff(host, info, access, request),
         capture: async (info) => {
             const current = place(info);
-            const [access, databases] = await Promise.all([capturePlace(info, current), host.databases().captureUiAccess(current)]);
+            const [access, databases] = await Promise.all([
+                onDisk(info, (disk) => capturePlace(info, current, disk)),
+                host.databases().captureUiAccess(current)
+            ]);
             return { ...access, databases };
         }
     };

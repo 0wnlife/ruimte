@@ -7,6 +7,7 @@ import { viewDialog } from '@/project/dialogs';
 import { askDeleteView, askViewSettings, newSubheaderView, openSessionInKind, setViewShared, showView, viewAtIndex } from '@/project/views';
 import { currentEndpointId } from '@/state/current-endpoint';
 import { activeViewId } from '@/state/document';
+import { isInsideProject, useProject } from '@/state/project';
 import { useUi } from '@/state/ui';
 import { VIEW_SHORTCUTS } from '@/surface/canvas/shortcuts';
 import { revealFile } from '@/surface/reveal-file';
@@ -51,7 +52,8 @@ export const VIEW_BEHAVIORS = defineBehaviors({
         run: withActiveView(({ workingFolder }) => {
             const transport = transportFor(currentEndpointId());
 
-            if (workingFolder !== null && transport !== null) {
+            // A folder inside an environment has no place in the machine's file manager, so the row is not offered for one.
+            if (workingFolder !== null && transport !== null && !isInsideProject(useProject.getState().current)) {
                 revealFile(transport, workingFolder);
             }
         })

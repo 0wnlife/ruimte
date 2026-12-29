@@ -8,7 +8,7 @@ import { proposalsOf } from '@/proposals/proposals';
 import { currentEndpointId } from '@/state/current-endpoint';
 import { activeViewOf, hasActiveCanvas, useDocument } from '@/state/document';
 import { endpointKey } from '@/state/keys';
-import { isScratchProject, useProject } from '@/state/project';
+import { isInsideProject, isScratchProject, useProject } from '@/state/project';
 import { useSessions } from '@/state/sessions';
 import { pool } from '@/transport';
 import { machineAnswers } from '@/transport/features';
@@ -61,6 +61,7 @@ export function activeViewFacts(): ActiveViewFacts | null {
         asTerminal,
         workingFolder,
         scratch,
+        inside: isInsideProject(current),
         written: !isEmptyChatView(view),
         moves: machineAnswers(pool.statusOf(endpointId), 'chat.move')
     });

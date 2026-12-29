@@ -177,3 +177,34 @@ describe('TransportPool', () => {
         expect(pool.statusOf('a')).toBe(pool.statusOf('b'));
     });
 });
+
+test('a pool with a scope hands every request through it and keeps the rest of the socket as it is', async () => {
+    const asked: unknown[] = [];
+    const opened: FakeTransport[] = [];
+    const pool = new TransportPool({
+        open: (target: Endpoint) => {
+            const transport = new FakeTransport(`${target.wsBaseUrl}/ws`);
+            transport.request = async (_type, payload) => {
+                asked.push(payload);
+                return {} as never;
+            };
+            opened.push(transport);
+            return transport;
+        },
+        scope: (endpointId, _connection, type, payload) => {
+            if (type === 'fs.reveal') {
+                throw new Error('refused');
+            }
+            return { ...(payload as object), endpointId };
+        }
+    });
+    const release = pool.hold(endpoint('a'));
+    const transport = pool.peek('a')!;
+
+    await transport.request('fs.list', { path: '/x' });
+    expect(asked).toEqual([{ path: '/x', endpointId: 'a' }]);
+    await expect(transport.request('fs.reveal', { path: '/x' })).rejects.toThrow('refused');
+    expect(transport.status).toBe(opened[0]!.status);
+    expect(transport.readBytes).toBeUndefined();
+    release();
+});

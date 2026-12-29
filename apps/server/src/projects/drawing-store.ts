@@ -60,7 +60,8 @@ export class DrawingStore extends ProjectViewFileStore<DrawingDocument, DrawingC
             if (!this.projects.isDrawingView(projectId, viewId)) {
                 continue;
             }
-            const outcome = await readDrawing(this.pathIn(await this.projects.place(projectId), viewId), { setAside: false });
+            const place = await this.projects.place(projectId);
+            const outcome = await readDrawing(this.pathIn(place, viewId), { setAside: false, fs: place.fs });
             if (outcome.kind === 'ok') {
                 return outcome.document.elements;
             }
@@ -94,8 +95,9 @@ export class DrawingStore extends ProjectViewFileStore<DrawingDocument, DrawingC
      */
     edit(projectId: string, viewId: string, revision: number, edit: DrawingEdit, options: { dryRun: boolean; mint: DrawingEditMint }): Promise<DrawingEdited> {
         return this.lockedInPlace(projectId, async (placeOf) => {
-            const path = this.pathIn(await this.viewPlace(placeOf, projectId, viewId), viewId);
-            const outcome = await readDrawing(path, { setAside: false });
+            const place = await this.viewPlace(placeOf, projectId, viewId);
+            const path = this.pathIn(place, viewId);
+            const outcome = await readDrawing(path, { setAside: false, fs: place.fs });
             if (outcome.kind === 'invalid' || outcome.kind === 'too-new') {
                 const why = outcome.kind === 'invalid' ? outcome.message : tooNewMessage('drawing');
                 throw new DrawingError('drawing-invalid', `The file of ${viewId} is not a drawing Ruimte will write over: ${why}`);
@@ -134,7 +136,7 @@ export class DrawingStore extends ProjectViewFileStore<DrawingDocument, DrawingC
                 return { rev: current.rev, added: applied.added, elements: applied.elements.length };
             }
             const document: DrawingDocument = { version: DRAWING_VERSION, rev: current.rev + 1, elements: applied.elements };
-            const text = await writeDrawing(path, document);
+            const text = await writeDrawing(path, document, place.fs);
             this.noteWritten(projectId, viewId, document.rev, text);
             this.emit(DRAWING_FILES.changed(projectId, viewId, document));
             return { rev: document.rev, added: applied.added, elements: document.elements.length };

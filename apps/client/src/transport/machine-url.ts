@@ -3,13 +3,14 @@ import type { ByteResource } from '@ruimte/contracts';
 import i18next from 'i18next';
 import { useEffect, useState } from 'react';
 import { endpointById, useEndpoints } from '@/state/endpoints';
-import { transportFor } from '@/transport';
+import { pool, transportFor } from '@/transport';
 import { credentialFor } from '@/transport-api/credentials';
 import { readPiece } from '../transport-api/piece';
 import { BlobCache, type BlobLease, type BlobState } from './blob-cache';
 import { fileTooLarge, previewByteLimit, readResource, readResourceBuffer } from './byte-transfer';
 import { bytesStreamUrl } from './bytes-stream';
 import { bytesWorkerReady } from './bytes-worker-host';
+import { insideProjectIdFor } from './project-scope';
 import { useEndpointConnection } from './status';
 
 /*
@@ -60,6 +61,13 @@ export function httpUrlFor(endpointId: string, resource: MachineResource): strin
         resource.kind === 'projectIcon' || resource.kind === 'viewIcon'
             ? new URLSearchParams({ v: resource.version, theme: resource.theme })
             : new URLSearchParams({ path: resource.path, v: `${resource.mtime}-${resource.size}` });
+    if (resource.kind !== 'projectIcon' && resource.kind !== 'viewIcon') {
+        // A file of a project inside an environment is served from there, never from the machine's own disk.
+        const projectId = insideProjectIdFor(endpointId, pool.statusOf(endpointId), resource.path);
+        if (projectId !== null) {
+            query.set('projectId', projectId);
+        }
+    }
     if (credential) {
         query.set('token', credential);
     }

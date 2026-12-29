@@ -31,7 +31,7 @@ export interface GrepOptions {
 
 type GrepErrorCode = 'invalid-query';
 
-class GrepError extends CodedError<GrepErrorCode> {}
+export class GrepError extends CodedError<GrepErrorCode> {}
 
 function invalidQuery(): GrepError {
     return new GrepError('invalid-query', 'That is not a valid search pattern');

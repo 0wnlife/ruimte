@@ -29,6 +29,7 @@ export type ServerMessage =
           network: 'isolated' | 'host' | 'ask';
           joinsArguments: boolean;
           actions: ('rebuild' | 'remove')[];
+          instances: boolean;
       }
     | { type: 'subscribe'; name: string }
     | { type: 'emit'; name: string; payload: unknown };
@@ -70,6 +71,12 @@ async function runEnvironmentMethod(environment: EnvironmentDefinition, method: 
     const target = args[0] as EnvironmentTarget;
 
     switch (method) {
+        case 'instances':
+            if (environment.instances === undefined) {
+                throw new MissingHandler(`${environment.id} lists no instances`);
+            }
+
+            return await environment.instances();
         case 'detect':
             return (await environment.detect?.(target)) ?? false;
         case 'status':
@@ -233,7 +240,8 @@ export function createServerApi(options: ServerApiOptions): ServerCore {
                 network: typeof environment.network === 'function' ? 'ask' : (environment.network ?? 'isolated'),
                 joinsArguments: environment.joinsArguments === true,
                 // Only what it defines, so the machine never offers a person an action that would answer `not-found`.
-                actions: [...(environment.rebuild === undefined ? [] : ['rebuild' as const]), ...(environment.remove === undefined ? [] : ['remove' as const])]
+                actions: [...(environment.rebuild === undefined ? [] : ['rebuild' as const]), ...(environment.remove === undefined ? [] : ['remove' as const])],
+                instances: environment.instances !== undefined
             });
         },
         schedule(task: { id: string; every: string; run(): unknown }): void {

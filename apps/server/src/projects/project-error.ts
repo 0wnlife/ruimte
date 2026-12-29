@@ -29,6 +29,8 @@ type ProjectErrorCode =
     // A design would move onto the folder of another, such as one a teammate shared under the same name.
     | 'design-folder-taken'
     // The design agent to keep is gone, is no design agent, or belongs to another project.
-    | 'no-design-agent';
+    | 'no-design-agent'
+    // The project lives in an environment that is not ready; Ruimte never starts one by itself.
+    | 'environment-not-ready';
 
 export class ProjectError extends CodedError<ProjectErrorCode> {}

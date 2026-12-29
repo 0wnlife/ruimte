@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { bootArgs, exportScript, forwardedEnv, hostPath, insideArg, insidePath, preparedOf, shareInside, signInEnv, stdinLine } from './boot.ts';
+import { bootArgs, exportScript, forwardedEnv, heldInside, hostPath, insideArg, insidePath, preparedOf, shareInside, signInEnv, stdinLine } from './boot.ts';
 
 const MOUNTS = [
     { host: '/home/person/app', inside: '/workspaces/app' },
@@ -45,6 +45,16 @@ describe('paths inside', () => {
         expect(insideArg('--model=sonnet', MOUNTS)).toBe('--model=sonnet');
         expect(insideArg('/etc/hosts', MOUNTS)).toBe('/etc/hosts');
     });
+
+    test('keep an argument of a project that lives inside as it is, even where a mount would map the same path', () => {
+        const roots = ['/home/person/app', '/home/worktree/app'];
+
+        expect(insideArg('/home/person/app/a.md', MOUNTS, roots)).toBe('/home/person/app/a.md');
+        expect(insideArg('--add-dir=/home/worktree/app/feature', MOUNTS, roots)).toBe('--add-dir=/home/worktree/app/feature');
+        expect(insideArg('/home/person/app-old/a.md', [], roots)).toBe('/home/person/app-old/a.md');
+        expect(heldInside('/home/person/app/../other', roots)).toBe(false);
+        expect(heldInside('C:\\app', roots)).toBe(false);
+    });
 });
 
 describe('variables inside', () => {
@@ -60,6 +70,21 @@ describe('variables inside', () => {
         const env = { NOTES: '/home/person/app/notes', CLAUDE_CONFIG_DIR: '/home/person/.ruimte/accounts/claude/work' };
 
         expect(forwardedEnv(env, {}, MOUNTS)).toEqual({ NOTES: '/workspaces/app/notes' });
+    });
+
+    test('carry a path of a project that lives inside as it is, and still map or drop a host path', () => {
+        const env = {
+            PROJECT: '/srv/app/src',
+            WORKTREE: '/srv/worktree/app/feature',
+            NOTES: '/home/person/app/notes',
+            CLAUDE_CONFIG_DIR: '/home/person/.ruimte/accounts/claude/work'
+        };
+
+        expect(forwardedEnv(env, {}, MOUNTS, ['/srv/app', '/srv/worktree/app'])).toEqual({
+            PROJECT: '/srv/app/src',
+            WORKTREE: '/srv/worktree/app/feature',
+            NOTES: '/workspaces/app/notes'
+        });
     });
 
     test('quote every value for sh and leave out a name sh cannot read', () => {

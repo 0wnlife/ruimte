@@ -50,10 +50,19 @@ export function defineAgentTool<Input extends object = { [key: string]: Json | u
     run(input: Input, context: { caller: string }): string | Promise<string>;
 }): void;
 
-/** A project an environment is asked about, and the folder it is in on this machine. */
+/**
+ * A project an environment is asked about, and the folder it is in on this machine. For a project that lives in an
+ * `instance`, `folder` is its POSIX path inside that instance, not a folder on this machine, and nothing is mounted.
+ */
 export interface EnvironmentTarget {
     project: ProjectRef;
     folder: string;
+    /**
+     * The instance (an `id` of `instances`) a project lives in, which `exec`, `status`, `start` and `stop` act on
+     * directly. Absent for a project folder on this machine. The project id is empty when Ruimte asks about an instance
+     * before any project in it is open, such as to start it.
+     */
+    instance?: string;
     /**
      * The config folders of the agent CLIs' accounts on this machine, as Ruimte manages them: `host` on this machine, and
      * `inside` the POSIX path Ruimte chose for it, the same for the same folder at every call, such as
@@ -119,7 +128,13 @@ export function defineEnvironment(environment: {
      * `['docker', 'exec', '-i', '-t', 'my-container']`. With `tty` the program gets a terminal; without it stdin and stdout are pipes.
      */
     exec(target: EnvironmentTarget, options: { tty: boolean }): string[] | Promise<string[]>;
-    /** The folders of this machine that are inside, and where. The project's folder has to be among them. */
+    /**
+     * The instances a project can live in, its folder existing only inside, such as running containers or ssh hosts.
+     * Without it Ruimte offers no project inside, only folders of this machine it mounts. A person picks one, then a
+     * folder in it; every call about that project then carries the instance's `id` in `target.instance`.
+     */
+    instances?(): Promise<{ id: string; title: string; detail?: string }[]>;
+    /** The folders of this machine that are inside, and where. The project's folder has to be among them, except for a target with an `instance`. */
     mounts(target: EnvironmentTarget): { host: string; inside: string }[] | Promise<{ host: string; inside: string }[]>;
 }): void;
 

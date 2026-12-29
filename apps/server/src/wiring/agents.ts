@@ -4,6 +4,7 @@ import { AttachmentStore, BookmarkStore, ChatCore, ChatStore, ClaudeTitleReader,
 import { AgentLineageStore, NoticeNotes, NoticeStore, TaskStore, restartBackgroundLimits, unshownNotes, type Clock } from '@adecore/agents/coordination';
 import { homeFolder } from '@ruimte/service/home';
 import { PendingPromptStore } from '../agent-calls/pending-prompts.ts';
+import { onProjectFs } from '../agent-calls/project-place.ts';
 import { AgentStore } from '../agents/agent-store.ts';
 import { CodexTitleReader } from '../agents/codex-title.ts';
 import type { Area } from '../area.ts';
@@ -25,6 +26,7 @@ import type { Environments } from '../environments/environments.ts';
 import type { Checkpoints } from '../git/checkpoints.ts';
 import { fileChange } from '../git/diff.ts';
 import { readLog } from '../git/log.ts';
+import { currentGit } from '../git/run.ts';
 import { worktreePlaceOf } from '../git/worktree-place.ts';
 import { NodeLifecycle } from '../node-lifecycle.ts';
 import { OutboxStore } from '../outbox/outbox.ts';
@@ -38,12 +40,12 @@ import { standsOffCanvas } from '../projects/project-index.ts';
 import { ProjectProposals } from '../projects/project-proposals.ts';
 import { referenced } from '../projects/references.ts';
 import { scratchFolderOf } from '../projects/scratch-folder.ts';
-import { UntrustedFolders } from '../projects/untrusted.ts';
+import { placeOfLocation, UntrustedFolders } from '../projects/untrusted.ts';
 import { defaultClaudeMemoryFolder } from '../providers/claude-memory.ts';
 import { personShell } from '../pty/pty.ts';
 import { routineReport } from '../routines/routine-report.ts';
 import { CHAT_TOKEN_VARIABLE } from '../ruimte-mcp.ts';
-import { CommandApprovals } from '../sessions/command-approvals.ts';
+import { approvalPlace, CommandApprovals } from '../sessions/command-approvals.ts';
 import { SessionManager } from '../sessions/manager.ts';
 import { ModeApprovals, personModeOf } from '../sessions/mode-approvals.ts';
 import { prepareShellIntegration, type ShellEnvironment } from '../sessions/shell-integration.ts';
@@ -172,7 +174,7 @@ export interface AgentsBundle {
     skills: RuimteSkills;
     /* Refuses a directory an agent node may not start in, at every start. */
     startCwd(nodeId: string, cwd: string): Promise<void>;
-    /* What a node's command and mode approvals are kept under, the folder of the project it runs in; null for a node no project this machine knows places. */
+    /* What a node's command and mode approvals are kept under (`approvalPlace`); null for a node no project this machine knows places. */
     approvalPlaceOf(nodeId: string): string | null;
     /* A bearer token speaks for a terminal session or a chat, for reading context and for agent commands alike. */
     targetForToken(token: string): string | null;
@@ -201,6 +203,15 @@ export async function wireAgents({
 
         return placement === null ? (index().locate(nodeId)?.folder ?? null) : placement.folder;
     };
+    /* The project a node runs in: the one a person placed it in, else its canvas's; null for a node no project this machine knows holds. */
+    const runProjectOf = (nodeId: string): string | null => later.projects().store.placementOf(nodeId)?.projectId ?? index().locate(nodeId)?.projectId ?? null;
+    /* What a node's command and mode approvals are kept under: its project's folder here, or its instance and path inside. */
+    const approvalPlaceOf = (nodeId: string): string | null => {
+        const projectId = runProjectOf(nodeId);
+        const folder = folderOf(nodeId);
+
+        return projectId === null || folder === null ? null : approvalPlace(folder, environments.locationOf(projectId));
+    };
     const projectAccount = projectAccountChooser({
         projectOf: (id) => index().locate(id)?.projectId ?? null,
         accountsOf: (projectId) => index().accountsOf(projectId),
@@ -214,16 +225,35 @@ export async function wireAgents({
         startedBy: (nodeId) => lineage.startedBy(nodeId),
         madeByAgent: (nodeId) => lineage.madeBy(nodeId) !== null,
         folderOf,
-        worktreePaths: (folder) => later.git().checkouts.paths(folder)
+        approvalPlaceOf,
+        worktreePaths: (folder) => later.git().checkouts.paths(folder),
+        insideOf: (nodeId) => {
+            const projectId = runProjectOf(nodeId);
+            const folder = projectId === null || environments.locationOf(projectId) === null ? null : folderOf(nodeId);
+
+            return projectId === null || folder === null
+                ? null
+                : { folder, fs: () => environments.fsFor(projectId), worktreeRootOf: environments.worktreeRootOf };
+        }
     });
     const untrusted = new UntrustedFolders({
         lineage,
         folders: () => later.projects().store.peers.worktreeFolders(),
-        cwdOf: (nodeId) => chats.get(nodeId)?.info.cwd ?? sessions.get(nodeId)?.cwd ?? null
+        cwdOf: (nodeId) => chats.get(nodeId)?.info.cwd ?? sessions.get(nodeId)?.cwd ?? null,
+        placeOf: (nodeId) => {
+            const projectId = runProjectOf(nodeId);
+            return placeOfLocation(projectId === null ? null : environments.locationOf(projectId));
+        }
     });
     // Loose chats have nothing in common to remember, and work of another machine stays out of the person's own memory.
     const memoryFolder = (nodeId: string): string | undefined => {
         const folder = identity.shareClaudeMemory ? folderOf(nodeId) : null;
+        const projectId = runProjectOf(nodeId);
+
+        // A path inside an environment is another folder on the machine, so the CLI there keeps the memory it picks itself.
+        if (projectId !== null && environments.locationOf(projectId) !== null) {
+            return undefined;
+        }
 
         return folder === null || folder === scratchFolderOf(config.home) || untrusted.node(nodeId) ? undefined : defaultClaudeMemoryFolder(folder, seams.env);
     };
@@ -232,7 +262,8 @@ export async function wireAgents({
         choice: () => identity.textModel,
         registry: providers.providers,
         accounts: providers.accounts,
-        cwdFor: (folder) => oneShot.cwdFor(folder)
+        // Where git runs for the call that asks: a checkout inside an environment gets the daemon's empty folder, never its path here.
+        cwdFor: (folder) => oneShot.cwdFor(folder, currentGit().fs.key)
     });
     const proposals = new ProjectProposals(cardPorts(() => ({ chats, outboxLink })));
     stores.lifecycle.on('closed', (chatId) => proposals.forget(chatId));
@@ -269,8 +300,8 @@ export async function wireAgents({
         commands: bounds.commands,
         modeCeiling: bounds.modeCeiling,
         personMode: (sessionId) => {
-            const folder = folderOf(sessionId);
-            return personModeOf(folder === null ? null : modeApprovals.modeOf(folder, sessionId), chats.composerPreferences.terminalMode());
+            const place = approvalPlaceOf(sessionId);
+            return personModeOf(place === null ? null : modeApprovals.modeOf(place, sessionId), chats.composerPreferences.terminalMode());
         },
         checkCwd: bounds.checkCwd,
         claudeTitles,
@@ -358,6 +389,7 @@ export async function wireAgents({
                           hidden: later.projects().store.hiddenAgents.get(id) !== undefined
                       };
             },
+            fsOf: (projectId) => later.projects().store.fsOf(projectId),
             worktreePaths: (folder) => later.git().checkouts.paths(folder),
             worktreeAt: (folder, cwd) => worktreePlaceOf(later.git().checkouts, folder, cwd),
             gitStatus: (cwd) => later.git().statuses.status(cwd),
@@ -425,10 +457,14 @@ export async function wireAgents({
                     return [];
                 }
 
-                const set = git.worktrees.sets.holdingKnown(cwd);
+                const running = runProjectOf(chatId) ?? place.projectId;
+                const inside = environments.locationOf(running) !== null;
+                // A set is kept by where it lies, so an agent inside never gets one of the machine's at the same path.
+                const set = onProjectFs(later.projects().store.fsOf(running), () => git.worktrees.sets.holdingKnown(cwd));
 
                 return grantedFolders(
-                    git.addedFolders.of(place.projectId),
+                    // The folders a person added are the machine's, which an agent inside cannot reach.
+                    inside ? [] : git.addedFolders.of(place.projectId),
                     place.folder,
                     cwd,
                     set === null ? null : { path: set.path, members: set.record.members }
@@ -443,7 +479,7 @@ export async function wireAgents({
             // A chat in a bound project waits here for its environment, which its synchronous start cannot.
             checkCwd: async (chatId, cwd) => {
                 await bounds.checkCwd(chatId, cwd);
-                await environments.place(cwd);
+                await environments.place({ projectId: runProjectOf(chatId), cwd });
             },
             projectFolder: folderOf,
             holdsProject: async (chatId, clientId) => {
@@ -511,7 +547,7 @@ export async function wireAgents({
         proposals,
         skills,
         startCwd: bounds.checkCwd,
-        approvalPlaceOf: folderOf,
+        approvalPlaceOf,
         targetForToken,
         messagesFor
     };

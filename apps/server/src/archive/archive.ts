@@ -2,16 +2,19 @@ import { isUtf8 } from 'node:buffer';
 import { basename } from 'node:path';
 import { ARCHIVE_LIST_MAX_ENTRIES, BYTES_READ_MAX_BYTES, type ArchiveEntry, type ArchiveFormat, type ArchiveListResult } from '@ruimte/contracts';
 import { ARCHIVE_SCAN_MAX_BYTES, ARCHIVE_SCAN_MAX_ENTRIES, ArchiveError, InflateMeter } from '../disk/archive-limits.ts';
-import { ChunkReader, collect, withFile, type RandomAccess } from '../disk/archive-streams.ts';
+import type { ArchiveSource } from '../disk/archive-source.ts';
+import { ChunkReader, collect, type RandomAccess } from '../disk/archive-streams.ts';
 import { gunzipChunks, parseGzipHeader, plainChunks } from '../disk/gzip.ts';
 import { languageOf } from '../disk/language-of.ts';
 import { looksLikeSvg, sniffMime } from '../disk/sniff.ts';
 import { isTarHeader, TAR_BLOCK, tarEntries, type TarKind } from '../disk/tar.ts';
 import { readZipDirectory, zipEntryChunks, zipReadable } from '../disk/zip.ts';
-import { inspect, looksBinary, SERVED_TEXT_MIME, SNIFF_BYTES } from '../fs/read.ts';
+import { looksBinary, SERVED_TEXT_MIME, SNIFF_BYTES } from '../fs/read.ts';
 import { namesTop, safeEntryPath } from './entry-path.ts';
+import { hostArchive } from './source.ts';
 
 export interface ArchiveFile {
+    source: ArchiveSource;
     path: string;
     format: ArchiveFormat;
     size: number;
@@ -19,8 +22,8 @@ export interface ArchiveFile {
 }
 
 /* Whether a gzip holds a tar: its first block, unpacked, is a tar header. A gzip too short for one holds a file. */
-async function holdsTar(path: string): Promise<boolean> {
-    const reader = new ChunkReader(gunzipChunks(path, new InflateMeter(ARCHIVE_SCAN_MAX_BYTES, () => new ArchiveError('too-large', 'Too large'))));
+async function holdsTar(source: ArchiveSource): Promise<boolean> {
+    const reader = new ChunkReader(gunzipChunks(source, new InflateMeter(ARCHIVE_SCAN_MAX_BYTES, () => new ArchiveError('too-large', 'Too large'))));
     try {
         const block = await reader.read(TAR_BLOCK);
         return block !== null && isTarHeader(block);
@@ -31,10 +34,14 @@ async function holdsTar(path: string): Promise<boolean> {
     }
 }
 
-/* What kind of archive the file is, read from its bytes and never from its name. */
-export async function openArchive(path: string): Promise<ArchiveFile> {
-    const { file, mime } = await inspect(path);
-    const found = { path: file.path, size: file.size, mtime: file.mtime };
+/* What kind of archive the file is, read from its bytes and never from its name. A path is a file on the machine. */
+export async function openArchive(from: string | ArchiveSource): Promise<ArchiveFile> {
+    const opened = typeof from === 'string' ? hostArchive(from) : from;
+    const file = await opened.inspect();
+    const { mime } = file;
+    // The resolved path the bytes are read from, so a link is read as the file it leads to.
+    const source = typeof from === 'string' ? hostArchive(file.path) : opened;
+    const found = { source, path: file.path, size: file.size, mtime: file.mtime };
     // A USDZ package is a zip by every other measure, and its entries are as readable as any.
     if (mime === 'application/zip' || mime === 'model/vnd.usdz+zip') {
         return { ...found, format: 'zip' };
@@ -43,7 +50,7 @@ export async function openArchive(path: string): Promise<ArchiveFile> {
         return { ...found, format: 'tar' };
     }
     if (mime === 'application/gzip') {
-        return { ...found, format: (await holdsTar(file.path)) ? 'tar-gzip' : 'gzip' };
+        return { ...found, format: (await holdsTar(source)) ? 'tar-gzip' : 'gzip' };
     }
     throw new ArchiveError('not-an-archive', `${basename(file.path)} is not a zip, a tar or a gzip`);
 }
@@ -90,7 +97,7 @@ function gzipName(archivePath: string, recorded: string | null): string {
 }
 
 async function walkZip(archive: ArchiveFile, limits: WalkLimits, visit: Visit): Promise<void> {
-    await withFile(archive.path, async (file) => {
+    await archive.source.withFile(async (file) => {
         const { entries, truncated } = await readZipDirectory(file);
         for (const entry of entries) {
             if (namesTop(entry.name)) {
@@ -120,7 +127,7 @@ async function walkZip(archive: ArchiveFile, limits: WalkLimits, visit: Visit): 
 
 async function walkTar(archive: ArchiveFile, limits: WalkLimits, visit: Visit): Promise<void> {
     const meter = meterOf(limits);
-    const reader = new ChunkReader(archive.format === 'tar' ? plainChunks(archive.path, meter) : gunzipChunks(archive.path, meter));
+    const reader = new ChunkReader(archive.format === 'tar' ? plainChunks(archive.source, meter) : gunzipChunks(archive.source, meter));
     try {
         let count = 0;
         for await (const { header, body } of tarEntries(reader)) {
@@ -159,7 +166,7 @@ async function gzipTrailerSize(file: RandomAccess): Promise<number> {
 }
 
 async function walkGzip(archive: ArchiveFile, limits: WalkLimits, visit: Visit): Promise<void> {
-    const { header, size } = await withFile(archive.path, async (file) => ({
+    const { header, size } = await archive.source.withFile(async (file) => ({
         header: parseGzipHeader(await file.read(0, 64 * 1024)),
         size: await gzipTrailerSize(file)
     }));
@@ -176,7 +183,7 @@ async function walkGzip(archive: ArchiveFile, limits: WalkLimits, visit: Visit):
         compressedSize: archive.size,
         mtime: header.mtime,
         mode: null,
-        chunks: () => gunzipChunks(archive.path, meterOf(limits))
+        chunks: () => gunzipChunks(archive.source, meterOf(limits))
     });
 }
 
@@ -199,8 +206,8 @@ class ScanBudgetSpent extends Error {}
  * left out, the second of two entries with one path is left out, and devices and FIFOs are never listed.
  * Listing a compressed tar unpacks it, so its walk also ends as truncated at `ARCHIVE_SCAN_MAX_BYTES`.
  */
-export async function listArchive(path: string): Promise<ArchiveListResult> {
-    const archive = await openArchive(path);
+export async function listArchive(from: string | ArchiveSource): Promise<ArchiveListResult> {
+    const archive = await openArchive(from);
     const entries: ArchiveEntry[] = [];
     const seen = new Set<string>();
     let unsafe = 0;
@@ -298,10 +305,11 @@ const cache = new Map<string, Promise<ArchiveEntryBytes>>();
  * One entry whole, for `bytes.read`. A client asks for it a piece at a time, and a compressed entry cannot
  * be entered halfway, so the last few unpacked entries are kept until another takes their place.
  */
-export async function readArchiveEntry(path: string, entry: string): Promise<ArchiveEntryBytes> {
-    const archive = await openArchive(path);
+export async function readArchiveEntry(from: string | ArchiveSource, entry: string): Promise<ArchiveEntryBytes> {
+    const archive = await openArchive(from);
     const version = `${archive.mtime}-${archive.size}`;
-    const key = JSON.stringify([archive.path, version, entry]);
+    // The place keys it too: a path inside an environment can equal one on the machine.
+    const key = JSON.stringify([archive.source.key, archive.path, version, entry]);
     let pending = cache.get(key);
     if (pending === undefined) {
         pending = readEntry(archive, entry).then((bytes) => {

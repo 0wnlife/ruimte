@@ -10,7 +10,7 @@ import { DiagramStore } from '../projects/diagram-store.ts';
 import { DrawingStore } from '../projects/drawing-store.ts';
 import { projectOverlays } from '../projects/overlays.ts';
 import type { ProjectLinks, ProjectStore } from '../projects/project-store.ts';
-import { commandsSet } from '../sessions/command-approvals.ts';
+import { approvalPlace, commandsSet } from '../sessions/command-approvals.ts';
 import { SessionError } from '../sessions/manager.ts';
 import { modesSet } from '../sessions/mode-approvals.ts';
 import { failTasksOfClosedProject } from '../tasks/closed-project.ts';
@@ -47,7 +47,7 @@ interface ProjectsInput {
     stores: AgentStores;
     agents: AgentsBundle;
     seams: Pick<DaemonSeams, 'projectStore' | 'clock'>;
-    later: Later<Pick<DaemonBundles, 'launches' | 'work' | 'databases' | 'language' | 'templates'>>;
+    later: Later<Pick<DaemonBundles, 'environments' | 'launches' | 'work' | 'databases' | 'language' | 'templates'>>;
 }
 
 export async function wireProjects({ home, machineId, machineHome, stores, agents, seams, later }: ProjectsInput): Promise<ProjectsBundle> {
@@ -83,24 +83,30 @@ export async function wireProjects({ home, machineId, machineHome, stores, agent
     };
 
     const overlays = projectOverlays(home, machineHome);
-    /* The folder a node's approvals are kept under, its project's; null for a node placed in a project this machine no longer knows, which nothing is approved for. */
-    const runPlaceOf = (nodeId: string, folder: string): string | null => {
+    /*
+     * What a node's approvals are kept under: the folder of the project it runs in, or that project's instance and path
+     * when it lives inside an environment. Null for a node placed in a project this machine no longer knows, which nothing
+     * is approved for.
+     */
+    const runPlaceOf = (nodeId: string, canvas: { projectId: string; folder: string }): string | null => {
         const placement = store.placementOf(nodeId);
+        const { projectId, folder } = placement ?? canvas;
 
-        return placement === null ? folder : placement.folder;
+        return folder === null ? null : approvalPlace(folder, store.locationOf(projectId));
     };
     const links: ProjectLinks = {
         tracked: isTrackedPath,
         endSession,
-        personSaved: async (folder, before, after) => {
+        personSaved: async (folder, before, after, projectId) => {
+            const canvas = { projectId, folder };
             for (const { nodeId, command, cwd: nodeCwd } of commandsSet(before, after)) {
-                // Approved against the folder the node runs in, which is another project's for a node a person placed there.
-                const runPlace = runPlaceOf(nodeId, folder);
+                // Approved against the place the node runs in, which is another project's for a node a person placed there.
+                const runPlace = runPlaceOf(nodeId, canvas);
                 if (runPlace === null) {
                     continue;
                 }
                 // A terminal without a cwd of its own starts in the project folder, as the client creates it.
-                const cwd = nodeCwd ?? runPlace;
+                const cwd = nodeCwd ?? store.placementOf(nodeId)?.folder ?? folder;
                 try {
                     await stores.commandApprovals.approve(runPlace, nodeId, command, cwd);
                 } catch (e) {
@@ -111,7 +117,7 @@ export async function wireProjects({ home, machineId, machineHome, stores, agent
                 sessions.runApproved(nodeId, command, cwd);
             }
             for (const { nodeId, mode } of modesSet(before, after)) {
-                const runPlace = runPlaceOf(nodeId, folder);
+                const runPlace = runPlaceOf(nodeId, canvas);
                 if (runPlace === null) {
                     continue;
                 }
@@ -122,7 +128,12 @@ export async function wireProjects({ home, machineId, machineHome, stores, agent
             }
         },
         launches: {
-            opened: (projectId) => void later.launches().runner.opened(projectId),
+            // A project inside an environment has no launches yet, so opening it autostarts none.
+            opened: (projectId) => {
+                if (store.locationOf(projectId) === null) {
+                    void later.launches().runner.opened(projectId);
+                }
+            },
             running: (projectId) => later.launches().runner.running(projectId),
             end: (projectId) => later.launches().runner.end(projectId)
         },
@@ -156,6 +167,8 @@ export async function wireProjects({ home, machineId, machineHome, stores, agent
         now: () => seams.clock.now()
     };
     const store = seams.projectStore({ home, links, overlays });
+    // Built before the projects, so a project that lives in an environment reaches its files through it from the first read.
+    store.useFiles(later.environments().environments);
     await store.hiddenAgents.load();
     await store.remote.load();
     await store.placed.load();

@@ -1,9 +1,6 @@
-import { mkdir, readFile, rename, rm } from 'node:fs/promises';
-import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path';
+import machinePaths, { basename, dirname, isAbsolute, join, posix, relative, resolve } from 'node:path';
 import { settled, type DirectoryWatcher, type Settled, type WatchSeams } from '@adecore/agents';
 import type { Serializer } from '@adecore/utils/async';
-import { isNotFound } from '@adecore/utils/errors';
-import { fileExists, writeAtomic } from '@adecore/utils/fs';
 import { climbsOut } from '@adecore/utils/path';
 import { isRecord } from '@adecore/utils/record';
 import {
@@ -38,9 +35,10 @@ import {
     type SharedFileRead,
     mapDesignChats
 } from '@ruimte/contracts';
-import { retryingRename } from '../disk/busy-retry.ts';
 import { toPosix } from '../disk/posix-path.ts';
+import { hostFs, type ProjectFs } from '../disk/project-fs.ts';
 import { errorText } from '../error-text.ts';
+import { existsIn, makeFolder, moveFile, removeFile, textIn, writeWhole } from './project-disk.ts';
 
 export const PROJECT_FILE = 'project.json';
 const GITIGNORE_FILE = '.gitignore';
@@ -73,6 +71,8 @@ export interface JsonDocumentReadOptions {
      * `unless-conflicted` also leaves a file a merge left broken, which git and the person still work on.
      */
     setAside?: boolean | 'unless-conflicted';
+    /* The file system the file is on; the machine's own without one. */
+    fs?: ProjectFs;
 }
 
 /* Whether a merge left its markers in the text, each at the start of a line and as long as the others. Git writes seven characters, unless `conflict-marker-size` says otherwise. */
@@ -95,14 +95,10 @@ export async function readJsonDocument<T>(
     parse: (text: string) => JsonDocumentParse<T>,
     options: JsonDocumentReadOptions = {}
 ): Promise<JsonDocumentRead<T>> {
-    let text: string;
-    try {
-        text = await readFile(path, 'utf8');
-    } catch (e) {
-        if (isNotFound(e)) {
-            return { kind: 'missing' };
-        }
-        throw e;
+    const fs = options.fs ?? hostFs;
+    const text = await textIn(fs, path);
+    if (text === null) {
+        return { kind: 'missing' };
     }
     const parsed = parse(text);
     if (parsed.kind === 'ok') {
@@ -115,7 +111,7 @@ export async function readJsonDocument<T>(
         return { kind: 'unreadable' };
     }
     const setAside = `${path}.corrupt-${new Date().toISOString().replace(/[:.]/g, '-')}`;
-    await retryingRename(rename)(path, setAside);
+    await moveFile(fs, path, setAside);
     return { kind: 'corrupt', setAside };
 }
 
@@ -126,10 +122,10 @@ export interface ViewSides {
 }
 
 /* The text that landed is the answer: a caller keeps it to tell its own write from someone else's. */
-export async function writeJsonDocument<T>(path: string, document: T, serialize: (document: T) => string): Promise<string> {
-    await mkdir(dirname(path), { recursive: true });
+export async function writeJsonDocument<T>(path: string, document: T, serialize: (document: T) => string, fs: ProjectFs = hostFs): Promise<string> {
+    await makeFolder(fs, dirname(path));
     const text = serialize(document);
-    await writeAtomic(path, text, 0o644, { durable: true });
+    await writeWhole(fs, path, text, 0o644, true);
     return text;
 }
 
@@ -166,13 +162,13 @@ export const GITIGNORE_TEXT = [
     ''
 ].join('\n');
 
-export async function writeGitignoreIfMissing(documentPath: string): Promise<void> {
+export async function writeGitignoreIfMissing(documentPath: string, fs: ProjectFs = hostFs): Promise<void> {
     const path = gitignorePathOf(documentPath);
-    if (await fileExists(path)) {
+    if (await existsIn(fs, path)) {
         return;
     }
-    await mkdir(dirname(path), { recursive: true });
-    await writeAtomic(path, GITIGNORE_TEXT, 0o644);
+    await makeFolder(fs, dirname(path));
+    await writeWhole(fs, path, GITIGNORE_TEXT, 0o644);
 }
 
 /* JSON that is not from a newer version, or the parse result that says why there is none. */
@@ -228,7 +224,10 @@ export interface TwoSidedFile<Shared, Private> {
 }
 
 export function sidePathsIn(folder: string, file: string): { shared: string; own: string } {
-    return { shared: join(folder, PROJECT_DIR, file), own: join(folder, PROJECT_DIR, PRIVATE_DIR, file) };
+    // A folder inside an environment is POSIX on every machine, and no folder of a Windows machine starts with a slash.
+    const paths = folder.startsWith('/') ? posix : machinePaths;
+
+    return { shared: paths.join(folder, PROJECT_DIR, file), own: paths.join(folder, PROJECT_DIR, PRIVATE_DIR, file) };
 }
 
 /* Reads both sides. One from a newer Ruimte is refused, never set aside: a later release reads it. */
@@ -551,8 +550,8 @@ export function inPersonalOrder<T extends { id: string }>(entries: readonly T[],
         .map(({ entry }) => entry);
 }
 
-export function readSharedFile(path: string): Promise<JsonDocumentRead<SharedFileRead>> {
-    return readJsonDocument(path, parseSharedFile);
+export function readSharedFile(path: string, fs: ProjectFs = hostFs): Promise<JsonDocumentRead<SharedFileRead>> {
+    return readJsonDocument(path, parseSharedFile, { fs });
 }
 
 export function parseSharedFile(text: string): JsonDocumentParse<SharedFileRead> {
@@ -651,8 +650,8 @@ export function serializePrivateFile(file: ProjectPrivateFile): string {
     return `{\n${fields.join(',\n')}\n}\n`;
 }
 
-export function writePrivateFile(path: string, file: ProjectPrivateFile): Promise<string> {
-    return writeJsonDocument(path, file, serializePrivateFile);
+export function writePrivateFile(path: string, file: ProjectPrivateFile, fs: ProjectFs = hostFs): Promise<string> {
+    return writeJsonDocument(path, file, serializePrivateFile, fs);
 }
 
 /* Maps the folder of a node or a standalone view; undefined takes the folder away. A node on another machine keeps the folder as that machine knows it. */
@@ -796,8 +795,8 @@ export function readDrawing(path: string, options?: JsonDocumentReadOptions): Pr
     return readJsonDocument(path, parseDrawing, options);
 }
 
-export function writeDrawing(path: string, document: DrawingDocument): Promise<string> {
-    return writeJsonDocument(path, document, serializeDrawing);
+export function writeDrawing(path: string, document: DrawingDocument, fs: ProjectFs = hostFs): Promise<string> {
+    return writeJsonDocument(path, document, serializeDrawing, fs);
 }
 
 /* The same shape for a diagram, so a diff names the node, group or edge that was added. */
@@ -836,8 +835,8 @@ export function readDiagram(path: string, options?: JsonDocumentReadOptions): Pr
     return readJsonDocument(path, parseDiagram, options);
 }
 
-export function writeDiagram(path: string, document: DiagramDocument): Promise<string> {
-    return writeJsonDocument(path, document, serializeDiagram);
+export function writeDiagram(path: string, document: DiagramDocument, fs: ProjectFs = hostFs): Promise<string> {
+    return writeJsonDocument(path, document, serializeDiagram, fs);
 }
 
 // What an uploaded icon may be, and what it is called on disk. An `.ico` is a favicon, not
@@ -862,16 +861,16 @@ function iconPathInFolder(folder: string, extension: string, name: 'icon' | 'ico
  * Only one `.ruimte/icon.*` may exist, or the derivation order would decide which one wins. A dark variant goes
  * with it, since it would pair with the next icon of its extension.
  */
-export async function removeIconFiles(folder: string): Promise<void> {
+export async function removeIconFiles(folder: string, fs: ProjectFs = hostFs): Promise<void> {
     for (const extension of ICON_EXTENSIONS) {
-        await rm(iconPathInFolder(folder, extension), { force: true });
-        await rm(iconPathInFolder(folder, extension, 'icon_dark'), { force: true });
+        await removeFile(fs, iconPathInFolder(folder, extension));
+        await removeFile(fs, iconPathInFolder(folder, extension, 'icon_dark'));
     }
 }
 
-export async function writeIconFile(folder: string, extension: string, bytes: Uint8Array): Promise<void> {
+export async function writeIconFile(folder: string, extension: string, bytes: Uint8Array, fs: ProjectFs = hostFs): Promise<void> {
     const path = iconPathInFolder(folder, extension);
-    await mkdir(dirname(path), { recursive: true });
-    await removeIconFiles(folder);
-    await writeAtomic(path, bytes, 0o644);
+    await makeFolder(fs, dirname(path));
+    await removeIconFiles(folder, fs);
+    await writeWhole(fs, path, bytes, 0o644);
 }

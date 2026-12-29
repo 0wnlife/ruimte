@@ -442,7 +442,8 @@
         "moveTab": "Move tab",
         "cell": "Cell",
         "conversation": "Conversation",
-        "openIn": "Reveal in {{app}}"
+        "openIn": "Reveal in {{app}}",
+        "showInFiles": "Show in Files"
     },
     "share": {
         "start": "Share with team",
@@ -509,6 +510,7 @@
     "projectMenu": {
         "folderGone": "That folder is gone",
         "openIn": "Reveal in {{app}}",
+        "showInFiles": "Show in Files",
         "projectSettings": "Project settings…",
         "closeProject": "Close project",
         "projects": "Projects",
@@ -757,7 +759,10 @@
         "connectMachine": "Connect machine",
         "throughAccount": "Through your account",
         "commandPalette": "Command palette",
-        "whatsNew": "What's new"
+        "whatsNew": "What's new",
+        "openInEnvironment": "Open in environment",
+        "openInEnvironmentHint": "A folder inside a container or another environment",
+        "notRunning": "not running"
     },
     "palette": {
         "newAgent": {
@@ -1652,7 +1657,31 @@
         "install": "Install",
         "installing": "Installing…",
         "installInImage": "Not installed. Add it to the image.",
-        "installFailed": "{{cli}} could not be installed"
+        "installFailed": "{{cli}} could not be installed",
+        "notReady": "The environment did not get ready.",
+        "inside": {
+            "title": "Open in environment",
+            "description": "A project whose folder lives only inside an environment. Its terminals and agents run there.",
+            "environment": "Environment",
+            "instance": "Instance",
+            "none": "No environment on this machine lists instances a project can live in.",
+            "loadingInstances": "Looking for instances…",
+            "noInstances": "This environment has no instances yet. Create one with its own tools first.",
+            "checking": "Checking the instance…",
+            "notRunning": "This instance is not running. Type the folder of the project inside it; Ruimte starts the instance, then opens the project.",
+            "start": "Start",
+            "starting": "Starting…",
+            "startAndOpen": "Start and open",
+            "folder": "Path inside",
+            "folders": "Folders inside",
+            "loadingFolders": "Reading folders…",
+            "up": "Up",
+            "noFolders": "No folders here",
+            "truncated": "This folder holds more folders than are shown.",
+            "open": "Open",
+            "opening": "Opening…",
+            "openFailed": "The project could not be opened."
+        }
     },
     "capture": {
         "rail": {

@@ -146,3 +146,16 @@ describe('ProjectIndex', () => {
         expect(index.canvasOf('nobody')).toBeNull();
     });
 });
+
+describe('a project inside an environment in the index', () => {
+    test('is never the project of a folder on the machine with the same path', () => {
+        const index = emptyIndex();
+        index.set('inside', '/workspaces/app', { views: [] }, true);
+        index.set('here', '/home/me/app', { views: [] });
+
+        expect(index.projectOfFolder('/workspaces/app')).toBeNull();
+        expect(index.projectOfFolder('/home/me/app')).toBe('here');
+        expect(index.folders()).toEqual(['/home/me/app']);
+        expect(index.folderOf('inside')).toBe('/workspaces/app');
+    });
+});

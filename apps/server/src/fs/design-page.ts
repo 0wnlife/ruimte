@@ -1,5 +1,6 @@
 import { realpath } from 'node:fs/promises';
-import { isAbsolute, join, relative, resolve } from 'node:path';
+import * as machinePaths from 'node:path';
+import { join } from 'node:path';
 import { CodedError } from '@adecore/agents';
 import { isBelow } from '@adecore/utils/path';
 import {
@@ -11,14 +12,20 @@ import {
     designPlaces,
     DesignPageError,
     inlineDesignPage,
+    isAudioMime,
+    isImageMime,
+    isModelMime,
+    isPdfMime,
+    isVideoMime,
     isDesignPage,
     isPagePath,
     isSharedDesign,
     type DesignFiles,
     type ProjectView
 } from '@ruimte/contracts';
-import { toPosix } from '../disk/posix-path.ts';
-import { decodeWhole, inspect, readServedFile } from './read.ts';
+import { hostFs, readAll, type ProjectFs } from '../disk/project-fs.ts';
+import { looksLikeSvg, sniffMime } from '../disk/sniff.ts';
+import { decodeWhole, inspect, looksBinary, readServedFile, SERVED_TEXT_MIME, SNIFF_BYTES } from './read.ts';
 
 type DesignPathErrorCode = 'not-a-design' | 'outside-design';
 
@@ -33,6 +40,25 @@ export interface DesignProject {
     agents: readonly { id: string; folder: string }[];
     /* The Chats project, which keeps no designs of its own. */
     scratch?: boolean;
+    /* The file system the project lives on; the machine's when absent. Inside an environment every path is POSIX. */
+    fs?: ProjectFs;
+}
+
+type PathFlavor = ProjectFs['path'];
+
+/* The path flavor of a project: the machine's, or the one of the environment it lives in. */
+function pathsOf(project: DesignProject): PathFlavor {
+    return project.fs === undefined || project.fs.key === 'machine' ? machinePaths : project.fs.path;
+}
+
+function withinIn(paths: PathFlavor, folder: string, path: string): boolean {
+    const rest = paths.relative(folder, path);
+
+    return rest !== '..' && !rest.startsWith(`..${paths.sep}`) && !paths.isAbsolute(rest);
+}
+
+function belowIn(paths: PathFlavor, folder: string, path: string): boolean {
+    return paths.relative(folder, path) !== '' && withinIn(paths, folder, path);
 }
 
 /* One page of one design folder: the folder absolute, the page by its path inside it. */
@@ -43,12 +69,14 @@ export interface DesignPageAt {
 
 /* The folder of every design of the project and of every hidden design agent it names, absolute. */
 export function designFoldersOf(project: DesignProject): Array<{ id: string; folder: string }> {
+    const paths = pathsOf(project);
+
     return [
         ...designPlaces(project.views).map((design) => ({
             id: design.id,
-            folder: resolve(project.folder, designFolderOf(design, isSharedDesign(design, project.shared)))
+            folder: paths.resolve(project.folder, designFolderOf(design, isSharedDesign(design, project.shared)))
         })),
-        ...project.agents.map((agent) => ({ id: agent.id, folder: resolve(project.folder, agent.folder) }))
+        ...project.agents.map((agent) => ({ id: agent.id, folder: paths.resolve(project.folder, agent.folder) }))
     ];
 }
 
@@ -91,16 +119,17 @@ export function designPageById(project: DesignProject, designId: string, file: s
  * design whose folder lies in another's is the one the page is nearest to.
  */
 export function designPageByPath(project: DesignProject, path: string): DesignPageAt | null {
-    const absolute = isAbsolute(path) ? resolve(path) : resolve(project.folder, path);
+    const paths = pathsOf(project);
+    const absolute = paths.isAbsolute(path) ? paths.resolve(path) : paths.resolve(project.folder, path);
     const holding = designFoldersOf(project)
-        .filter((design) => isBelow(design.folder, absolute))
+        .filter((design) => belowIn(paths, design.folder, absolute))
         .sort((one, other) => other.folder.length - one.folder.length)[0];
 
     if (holding === undefined) {
         return null;
     }
 
-    const file = pagePathOf(toPosix(relative(holding.folder, absolute)));
+    const file = pagePathOf(paths.relative(holding.folder, absolute).split(paths.sep).join('/'));
 
     return file === null ? null : { folder: holding.folder, file };
 }
@@ -166,7 +195,96 @@ async function folderFiles(projectFolder: string, folder: string): Promise<Desig
     };
 }
 
-/* One page of a design folder standing on its own (`inlineDesignPage`); throws a `DesignPageError` when the page itself cannot be built. */
-export async function assembleDesignPage(projectFolder: string, page: DesignPageAt): Promise<string> {
-    return inlineDesignPage(await folderFiles(projectFolder, page.folder), page.file);
+/* What `readServedFile` serves besides text. */
+function isServedMime(mime: string): boolean {
+    return isImageMime(mime) || isVideoMime(mime) || isAudioMime(mime) || isPdfMime(mime) || isModelMime(mime);
+}
+
+/* What a file inside is, from its head, as `inspect` tells it on the machine: null for text. */
+async function mimeInside(fs: ProjectFs, path: string, size: number): Promise<string | null> {
+    const head = await fs.read(path, { offset: 0, length: SNIFF_BYTES });
+    const magic = sniffMime(head, size);
+
+    if (magic) {
+        return magic;
+    }
+    if (looksBinary(head, head.length === SNIFF_BYTES)) {
+        return 'application/octet-stream';
+    }
+
+    return looksLikeSvg(head) ? 'image/svg+xml' : null;
+}
+
+/*
+ * The files of a design folder of a project inside an environment, read through its guest under the same bounds as
+ * `folderFiles`: every path judged on the real path inside, never at the same path on the machine.
+ */
+function folderFilesInside(fs: ProjectFs, projectFolder: string, folder: string): DesignFiles {
+    const paths = fs.path;
+    const roots = Promise.all([fs.realpath(projectFolder).catch(() => null), fs.realpath(folder).catch(() => null)]);
+
+    const inside = async (path: string): Promise<{ real: string; size: number } | null> => {
+        const [project, root] = await roots;
+
+        if (project === null || root === null || !belowIn(paths, project, root) || assetPathOf(path) !== path) {
+            return null;
+        }
+
+        const real = await fs.realpath(paths.join(root, ...path.split('/'))).catch(() => null);
+
+        if (real === null || real === root || !withinIn(paths, root, real)) {
+            return null;
+        }
+
+        const info = await fs.stat(real).catch(() => null);
+
+        return info?.kind === 'file' ? { real, size: info.size } : null;
+    };
+
+    return {
+        readPage: async (path) => {
+            const file = await inside(path);
+
+            if (file === null) {
+                throw new DesignPageError({ kind: 'missing', name: path });
+            }
+            if ((await mimeInside(fs, file.real, file.size)) !== null) {
+                throw new DesignPageError({ kind: 'not-text', name: path });
+            }
+            if (file.size > DESIGN_PAGE_MAX_BYTES) {
+                throw new DesignPageError({ kind: 'too-large', name: path, size: file.size, limit: DESIGN_PAGE_MAX_BYTES });
+            }
+
+            const text = decodeWhole(await readAll(fs, file.real, DESIGN_PAGE_MAX_BYTES));
+
+            if (text === null) {
+                throw new DesignPageError({ kind: 'not-text', name: path });
+            }
+
+            return { text, size: file.size };
+        },
+        readAsset: async (path) => {
+            const file = await inside(path);
+            const mime = file === null ? null : await mimeInside(fs, file.real, file.size);
+            const served = mime === null || isServedMime(mime);
+
+            if (file === null || !served || file.size > DESIGN_ASSET_MAX_BYTES) {
+                throw new DesignPathError('outside-design', `${path} is not a file the page may carry`);
+            }
+
+            const bytes = Buffer.from(await readAll(fs, file.real, DESIGN_ASSET_MAX_BYTES));
+
+            return { url: `data:${designAssetType(path, mime ?? SERVED_TEXT_MIME)};base64,${bytes.toString('base64')}`, size: file.size };
+        }
+    };
+}
+
+/*
+ * One page of a design folder standing on its own (`inlineDesignPage`); throws a `DesignPageError` when the page itself
+ * cannot be built. `fs` is the file system the project lives on, so a design inside an environment is read there.
+ */
+export async function assembleDesignPage(projectFolder: string, page: DesignPageAt, fs: ProjectFs = hostFs): Promise<string> {
+    const files = fs.key === 'machine' ? await folderFiles(projectFolder, page.folder) : folderFilesInside(fs, projectFolder, page.folder);
+
+    return inlineDesignPage(files, page.file);
 }

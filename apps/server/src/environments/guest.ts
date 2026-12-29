@@ -326,6 +326,7 @@ function files() {
         delete: (args) => { const target = entry(args.p); if (fs.lstatSync(target).isDirectory()) fs.rmdirSync(target); else fs.unlinkSync(target); return null; },
         deleteTree: (args) => { fs.rmSync(entry(args.p), { recursive: true }); return null; },
         watch,
+        allow: (args) => { for (const root of Array.isArray(args.roots) ? args.roots : []) { if (typeof root === 'string' && path.isAbsolute(root)) roots.push(path.resolve(root)); } return null; },
         unwatch: (args) => { const state = watches.get(Number(args.id)); watches.delete(Number(args.id)); if (state) state.close(); return null; }
     };
 

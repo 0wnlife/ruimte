@@ -1,7 +1,7 @@
-import { createReadStream } from 'node:fs';
 import { createGunzip } from 'node:zlib';
 import type { InflateMeter } from './archive-limits.ts';
-import { counted, inflated } from './archive-streams.ts';
+import type { ArchiveSource } from './archive-source.ts';
+import { counted, diskChunks, inflated } from './archive-streams.ts';
 
 /* Format: RFC 1952, section 2.3. */
 
@@ -41,25 +41,23 @@ export function parseGzipHeader(bytes: Uint8Array): GzipHeader | null {
     return { name, mtime: seconds === 0 ? null : seconds * 1000 };
 }
 
+/* What a gzip is read from: a file by its path on the machine, or a source that says how its bytes come. */
+type GzipSource = string | Pick<ArchiveSource, 'bytes'>;
+
 /* The file's bytes from the start, counted into the meter as they are read. */
-async function* fileBytes(path: string, meter: InflateMeter): AsyncGenerator<Uint8Array> {
-    const stream = createReadStream(path, { highWaterMark: 256 * 1024 });
-    try {
-        for await (const chunk of stream as AsyncIterable<Buffer>) {
-            meter.take(chunk.length);
-            yield new Uint8Array(chunk.buffer, chunk.byteOffset, chunk.length);
-        }
-    } finally {
-        stream.destroy();
+async function* fileBytes(source: GzipSource, meter: InflateMeter): AsyncGenerator<Uint8Array> {
+    for await (const chunk of typeof source === 'string' ? diskChunks(source) : source.bytes()) {
+        meter.take(chunk.length);
+        yield chunk;
     }
 }
 
 /* The file as it unpacks, every member after the other, under the meter's ceiling and ratio. */
-export function gunzipChunks(path: string, meter: InflateMeter): AsyncGenerator<Uint8Array> {
-    return inflated(fileBytes(path, meter), createGunzip(), meter);
+export function gunzipChunks(source: GzipSource, meter: InflateMeter): AsyncGenerator<Uint8Array> {
+    return inflated(fileBytes(source, meter), createGunzip(), meter);
 }
 
 /* The file as it is, for a tar that is not compressed; the meter only counts. */
-export function plainChunks(path: string, meter: InflateMeter): AsyncGenerator<Uint8Array> {
-    return counted(fileBytes(path, meter), meter);
+export function plainChunks(source: GzipSource, meter: InflateMeter): AsyncGenerator<Uint8Array> {
+    return counted(fileBytes(source, meter), meter);
 }

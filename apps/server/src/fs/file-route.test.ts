@@ -5,6 +5,7 @@ import { MachineHome } from '../disk/machine-home.ts';
 import { tempHomes } from '../temp-home-test-helpers.ts';
 import { asLocal, OPTIONS } from '../testing/local-requests.ts';
 import { FS_FILE_PATH, handleFsFileRequest } from './file-route.ts';
+import { NO_INSIDE } from './inside-place.ts';
 
 const PNG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d]);
 const SVG = Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"></svg>');
@@ -17,7 +18,7 @@ let machineHome: MachineHome;
 
 function ask(path: string, remote = '127.0.0.1', init?: RequestInit): Promise<Response> {
     const url = new URL(`http://127.0.0.1:4210${FS_FILE_PATH}?v=1-1&path=${encodeURIComponent(join(root, path))}`);
-    return handleFsFileRequest(new Request(url, asLocal(init)), url, remote, OPTIONS, machineHome);
+    return handleFsFileRequest(new Request(url, asLocal(init)), url, remote, OPTIONS, machineHome, NO_INSIDE);
 }
 
 const newHome = tempHomes('ruimte-fs-file-route-');
@@ -82,14 +83,14 @@ describe('the file route', () => {
 
     test('a client from elsewhere needs the ticket its channel handed out', async () => {
         const url = new URL(`http://127.0.0.1:4210${FS_FILE_PATH}?path=${encodeURIComponent(join(root, 'icon.png'))}`);
-        const refused = await handleFsFileRequest(new Request(url), url, '192.168.1.20', OPTIONS, machineHome);
+        const refused = await handleFsFileRequest(new Request(url), url, '192.168.1.20', OPTIONS, machineHome, NO_INSIDE);
         expect(refused.status).toBe(401);
         // A tunnel on this machine looks exactly like this.
-        expect((await handleFsFileRequest(new Request(url), url, '127.0.0.1', OPTIONS, machineHome)).status).toBe(401);
+        expect((await handleFsFileRequest(new Request(url), url, '127.0.0.1', OPTIONS, machineHome, NO_INSIDE)).status).toBe(401);
 
         const ticketed = { ...OPTIONS, tickets: { ticketAccess: async (ticket: string) => (ticket === 'a-ticket' ? { sessionId: 'laptop' } : null) } };
         url.searchParams.set('token', 'a-ticket');
-        const allowed = await handleFsFileRequest(new Request(url), url, '192.168.1.20', ticketed, machineHome);
+        const allowed = await handleFsFileRequest(new Request(url), url, '192.168.1.20', ticketed, machineHome, NO_INSIDE);
         expect(allowed.status).toBe(200);
     });
 

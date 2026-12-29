@@ -1,7 +1,6 @@
-import { readdir } from 'node:fs/promises';
-import { join } from 'node:path';
 import { ToolRefusal } from '@adecore/agents/context';
 import { DESIGN_FOLDERS, designFolderOf, freeDesignFolder, type ProjectView } from '@ruimte/contracts';
+import { hostFs, ProjectFsError, type ProjectFs } from '../disk/project-fs.ts';
 
 /* What of an `agent_start` call decides whether `design` may come along. */
 interface DesignStart {
@@ -47,7 +46,7 @@ export function refuseDesignStart(start: DesignStart): void {
     }
 
     if (start.machine) {
-        throw new ToolRefusal('design-here', 'design works in a folder of this project on this machine; leave out machine');
+        throw new ToolRefusal('design-here', 'design works in a folder of this project where it lives; leave out machine');
     }
 
     if (!start.task) {
@@ -55,14 +54,17 @@ export function refuseDesignStart(start: DesignStart): void {
     }
 }
 
-/* The folders of designs on disk on both sides, which a removed design leaves behind; none for a side that is not there. */
-async function designFoldersOnDisk(projectFolder: string): Promise<string[]> {
+/*
+ * The folders of designs on disk on both sides, which a removed design leaves behind; none for a side that is not there.
+ * Read on the file system the project lives on, so a project inside an environment is listed there.
+ */
+async function designFoldersOnDisk(projectFolder: string, fs: ProjectFs): Promise<string[]> {
     const sides = await Promise.all(
         DESIGN_FOLDERS.map((side) =>
-            readdir(join(projectFolder, side), { withFileTypes: true }).then(
-                (entries) => entries.filter((entry) => entry.isDirectory()).map((entry) => entry.name),
-                (e: NodeJS.ErrnoException) => {
-                    if (e.code === 'ENOENT') {
+            fs.list(fs.path.join(projectFolder, ...side.split('/')), { depth: 1 }).then(
+                (entries) => entries.filter((entry) => entry.kind === 'directory').map((entry) => entry.name),
+                (e: unknown) => {
+                    if (e instanceof ProjectFsError && e.code === 'not-found') {
                         return [];
                     }
 
@@ -83,9 +85,10 @@ export async function freeAgentDesignFolder(
     projectFolder: string,
     views: readonly ProjectView[],
     agentFolders: readonly string[],
-    name: string
+    name: string,
+    fs: ProjectFs = hostFs
 ): Promise<string> {
-    const onDisk = await designFoldersOnDisk(projectFolder);
+    const onDisk = await designFoldersOnDisk(projectFolder, fs);
     const taken = agentFolders.map((folder) => folder.split('/').at(-1) ?? folder);
 
     return designFolderOf({ path: freeDesignFolder(views, name, [...onDisk, ...taken]) }, false);

@@ -1,5 +1,6 @@
-import { Icon, Menu } from '@adecore/ui';
+import { Icon, Menu, messageOf } from '@adecore/ui';
 import { relativeTo } from '@ruimte/contracts';
+import i18next from 'i18next';
 import { Columns2, CornerUpRight, Folder, Frame, Globe, RefreshCw } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { ignoreRefusal, perform } from '@/action-port/perform';
@@ -8,14 +9,17 @@ import { fileInfoOf } from '@/extensions/file-info';
 import { SlotMenuItems } from '@/extensions/SlotSurfaces';
 import { localFileUrl } from '@/files/file-url';
 import { FileCopyRow } from '@/files/FileCopyRow';
+import { machinePathOf } from '@/files/machine-copy';
 import { basenameOf } from '@/paths/file-path';
 import { showFileOnCanvas } from '@/project/views';
 import { hasActiveCanvas, useDocument } from '@/state/document';
-import { useProject } from '@/state/project';
+import { useInsideProject, useProject } from '@/state/project';
 import { fileManagerName, useServer } from '@/state/server';
+import { useToasts } from '@/state/toasts';
 import { isHtmlName } from '@/surface/panels/file-kind';
 import { revealableInFiles } from '@/surface/panels/files-tree';
 import { revealFile } from '@/surface/reveal-file';
+import type { Transport } from '@/transport-api/transport';
 import { useTransport } from '@/workspace/context';
 
 /* Where these items are drawn, since a file already there does not offer to go there again: a node is
@@ -33,6 +37,15 @@ interface FileActionItemsProps {
     gone?: boolean;
 }
 
+/* A page of the project in a browser node, by its file URL: inside an environment, of the copy the machine made of it. */
+async function openInBrowser(transport: Transport, path: string): Promise<void> {
+    try {
+        await createNodeAction('browser', { url: localFileUrl(await machinePathOf(transport, path)) });
+    } catch (e) {
+        useToasts.getState().show({ kind: 'error', title: i18next.t('panels:file.openInBrowserFailed'), description: messageOf(e) });
+    }
+}
+
 /*
  * What can be asked of a file wherever it is drawn: a preview tab, a node on the canvas, a view of its
  * own or a row of a list. Nothing here is about a tab, so every surface offers the same things in the
@@ -43,6 +56,8 @@ export function FileActionItems({ path, on, onRefresh, gone = false }: FileActio
     const platform = useServer((s) => s.platform);
     const folder = useProject((s) => s.current?.folder ?? null);
     const transport = useTransport();
+    // A file inside an environment reaches the machine's file manager and browser as a copy, which the label says.
+    const inside = useInsideProject();
     const onCanvas = useDocument(hasActiveCanvas);
     const offerShow = on !== 'node' && onCanvas;
     const offerView = on !== 'view';
@@ -61,7 +76,7 @@ export function FileActionItems({ path, on, onRefresh, gone = false }: FileActio
                 </Menu.Item>
             )}
             {isHtmlName(name) && (
-                <Menu.Item disabled={gone} onClick={() => void createNodeAction('browser', { url: localFileUrl(path) })}>
+                <Menu.Item disabled={gone} onClick={() => void openInBrowser(transport, path)}>
                     <Icon icon={Globe} size={14} /> {t('file.menu.openInBrowser')}
                 </Menu.Item>
             )}
@@ -71,7 +86,7 @@ export function FileActionItems({ path, on, onRefresh, gone = false }: FileActio
                 </Menu.Item>
             )}
             <Menu.Item disabled={gone} onClick={() => revealFile(transport, path)}>
-                <Icon icon={CornerUpRight} size={14} /> {t('file.revealIn', { app: fileManagerName(platform) })}
+                <Icon icon={CornerUpRight} size={14} /> {t(inside ? 'file.revealCopyIn' : 'file.revealIn', { app: fileManagerName(platform) })}
             </Menu.Item>
             <Menu.Separator />
             <FileCopyRow targets={[{ absolute: path, relative: folder === null ? null : relativeTo(folder, path), gone }]} />

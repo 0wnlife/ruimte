@@ -26,6 +26,7 @@ import { useSettings } from '@/state/settings';
 import { CellViewContext } from '@/state/workspace-stores';
 import { focusCellOfView, watchGuestFocus } from '@/surface/guest-focus';
 import { fireAndForget } from '@/transport-api/transport';
+import { isOwnFsChange } from '@/transport/project-scope';
 import { useTransport } from '@/workspace/context';
 
 const ABORTED = -3;
@@ -69,6 +70,7 @@ export function HtmlFile({ path, name, read }: { path: string; name: string; rea
     const [loading, setLoading] = useState(nativePreview);
     const [error, setError] = useState<string | null>(null);
     const transport = useTransport();
+    const endpointId = useEndpointId();
     const host = useRef<HTMLDivElement>(null);
     const page = useRef<PreviewWebview | null>(null);
     const cell = useContext(CellViewContext);
@@ -173,7 +175,7 @@ export function HtmlFile({ path, name, read }: { path: string; name: string; rea
         }, PREVIEW_RELOAD_MS);
 
         const off = transport.on('fs.changed', (payload) => {
-            if (payload.paths.some((changed) => changeTouchesPage(path, changed))) {
+            if (isOwnFsChange(endpointId, payload) && payload.paths.some((changed) => changeTouchesPage(path, changed))) {
                 reload.request();
             }
         });
@@ -182,7 +184,7 @@ export function HtmlFile({ path, name, read }: { path: string; name: string; rea
             off();
             reload.cancel();
         };
-    }, [transport, nativePreview, path]);
+    }, [transport, endpointId, nativePreview, path]);
 
     const retry = () => {
         setError(null);

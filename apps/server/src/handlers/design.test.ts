@@ -12,6 +12,7 @@ import {
 } from '@ruimte/contracts';
 import { Dispatcher } from '../dispatcher.ts';
 import { HeldDesignPages } from '../fs/held-design-pages.ts';
+import { NO_INSIDE } from '../fs/inside-place.ts';
 import { bytesArea } from './bytes.ts';
 import { designArea } from './design.ts';
 import { askOnce, byteSourcesWith, HOME_WITHOUT_STATE } from './test-helpers.ts';
@@ -58,7 +59,8 @@ beforeEach(async () => {
             designPage: (clientId, pageId) => pages.bytesOf(clientId, pageId),
             designPageSent: (clientId, pageId, offset, length) => pages.sent(clientId, pageId, offset, length)
         }),
-        machineHome: HOME_WITHOUT_STATE
+        machineHome: HOME_WITHOUT_STATE,
+        inside: NO_INSIDE
     }).handlers?.(dispatcher);
 });
 

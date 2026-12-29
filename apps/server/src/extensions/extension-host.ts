@@ -62,7 +62,9 @@ const ProtocolMessageSchema = z.discriminatedUnion('type', [
         actions: z
             .array(z.enum(['rebuild', 'remove']))
             .max(2)
-            .optional()
+            .optional(),
+        // Whether the definition lists instances a project can live in; absent from a runtime before `instances`.
+        instances: z.boolean().optional()
     }),
     z.object({ type: z.literal('ready') }),
     z.object({ type: z.literal('subscribe'), name: z.string() }),
@@ -78,6 +80,17 @@ const MountsSchema = z.array(
         inside: z.string().startsWith('/', 'a mount names an absolute path inside')
     })
 );
+
+// The bounds of `EnvironmentInstanceSchema` on the wire.
+const EnvironmentInstancesSchema = z
+    .array(
+        z.object({
+            id: z.string().min(1).max(512),
+            title: z.string().max(256),
+            detail: z.string().max(2000).optional()
+        })
+    )
+    .max(500);
 
 const EnvironmentStatusSchema = z.object({
     state: z.enum(['stopped', 'starting', 'running', 'stopping', 'failed', 'unknown']),
@@ -212,6 +225,8 @@ interface EnvironmentDefinition {
     network: 'isolated' | 'host' | 'ask';
     joinsArguments: boolean;
     actions: readonly EnvironmentManageAction[];
+    // Whether it lists the instances a project can live in (`instances`).
+    listsInstances: boolean;
 }
 
 /*
@@ -657,18 +672,33 @@ export class ExtensionHost implements EnvironmentProviders {
 
     /* An environment as the machine uses it: every call a call of the extension's own `defineEnvironment`. */
     private environmentProvider(key: string, definition: EnvironmentDefinition): EnvironmentProvider {
-        const call = async (method: string, target: EnvironmentTarget, args: unknown[] = [], timeoutMs = ANSWER_TIMEOUT_MS): Promise<unknown> => {
+        const ask = async (method: string, args: unknown[], timeoutMs = ANSWER_TIMEOUT_MS): Promise<unknown> => {
             const slash = key.indexOf('/');
             const running = await this.runningFor(key.slice(0, slash));
-            const asked = { project: { id: target.projectId }, folder: target.folder, shares: target.shares.map(({ host, inside }) => ({ host, inside })) };
 
-            return await this.send(running, { type: 'environment', name: key.slice(slash + 1), method, args: [asked, ...args] }, `${key} ${method}`, timeoutMs);
+            return await this.send(running, { type: 'environment', name: key.slice(slash + 1), method, args }, `${key} ${method}`, timeoutMs);
         };
-        const { network, ...shown } = definition;
+        const call = (method: string, target: EnvironmentTarget, args: unknown[] = [], timeoutMs = ANSWER_TIMEOUT_MS): Promise<unknown> =>
+            ask(
+                method,
+                [
+                    {
+                        project: { id: target.projectId },
+                        folder: target.folder,
+                        shares: target.shares.map(({ host, inside }) => ({ host, inside })),
+                        ...(target.instance === undefined ? {} : { instance: target.instance })
+                    },
+                    ...args
+                ],
+                timeoutMs
+            );
+
+        const { network, listsInstances, ...shown } = definition;
 
         return {
             id: key,
             ...shown,
+            instances: listsInstances ? async () => EnvironmentInstancesSchema.parse(await ask('instances', [])) : null,
             network: async (target) => (network === 'ask' ? z.enum(['isolated', 'host']).parse(await call('network', target)) : network),
             detect: async (target) => (await call('detect', target)) === true,
             status: async (target) => EnvironmentStatusSchema.parse(await call('status', target)),
@@ -959,7 +989,8 @@ export class ExtensionHost implements EnvironmentProviders {
                     description: message.description,
                     network: message.network,
                     joinsArguments: message.joinsArguments,
-                    actions: [...new Set(message.actions ?? [])]
+                    actions: [...new Set(message.actions ?? [])],
+                    listsInstances: message.instances === true
                 });
                 this.environmentsChanged();
             }

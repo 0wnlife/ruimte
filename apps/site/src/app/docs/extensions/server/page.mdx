@@ -158,6 +158,16 @@ Give it `rebuild` and `remove` when it can recreate itself from its configuratio
 
 `target.shares` lists the folders where Ruimte keeps the sign-in of each agent CLI account on this machine. Each comes with `host`, the folder on this machine, and `inside`, a POSIX path Ruimte chose for it, such as `/ruimte/accounts/claude-1a2b3c4d5e6f`, the same at every call. An environment that can bind folders binds each `host` at its `inside` when it creates itself, such as with `--mount type=bind,source=<host>,target=<inside>`, and lists it in `mounts`. Ruimte then points every CLI inside at its account's folder, so it is signed in as it is on the machine, also when the machine runs Windows. One that cannot leaves them out, and the CLIs inside use their own sign-in. Ruimte also says which CLIs are inside, offers to install a missing one with its own installer, and starts no chat or terminal agent whose CLI is not there, saying why.
 
+Give it `instances` when a project can also live inside it, its folder existing only there and mounted from nowhere, such as in a running container or on an ssh host. It lists them as `{ id, title, detail? }`. A person then picks an instance and a folder in it, and every call about that project carries the instance's `id` as `target.instance`, with `target.folder` its POSIX path inside. Act on that instance straight away: `exec` into it, `start` and `stop` it, and leave `mounts` to what it already shows, since nothing of the project is mounted. Without `instances`, Ruimte offers only folders of the machine your `mounts` share.
+
+```ts
+defineEnvironment({
+    // ...
+    instances: async () => (await runningContainers()).map((name) => ({ id: name, title: name })),
+    exec: (target, { tty }) => ['docker', 'exec', '-i', ...(tty ? ['-t'] : []), target.instance ?? nameOf(target.folder)]
+});
+```
+
 A management UI of the extension's own drives its environment through Ruimte with `environments` from `@ruimte/extension/client`, never around it, so Ruimte never believes an old state: `useStatus()` reads the environment of the project in front, `bind(id)` binds it to one of the extension's environments, or to the machine with `null`, `control(action)` starts, stops, restarts, rebuilds or removes it, and `install(kind)` installs an agent CLI inside. They need `environments.provide` and only reach the extension's own environments.
 
 ## Logging

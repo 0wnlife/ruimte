@@ -3,6 +3,7 @@ import {
     PROJECT_VERSION,
     type ProjectContent,
     type ProjectDocument,
+    type ProjectOpenPayload,
     type ProjectAccounts,
     type ProjectFlags,
     type ProjectIconChoice,
@@ -355,8 +356,8 @@ export class ProjectClient {
     }
 
     /* Creating is browse mode's business. Everywhere else a folder that is gone stays gone. */
-    async openFolder(folder: string, createFolder = false): Promise<void> {
-        await this.open({ folder, createFolder });
+    async openFolder(folder: string, createFolder = false, location?: { environment: string; instance: string; title?: string }): Promise<void> {
+        await this.open({ folder, createFolder, ...(location === undefined ? {} : { location }) });
     }
 
     /*
@@ -600,7 +601,7 @@ export class ProjectClient {
         rememberProject(this.endpointId(), projectId, this.storage);
     }
 
-    private async open(payload: { projectId?: string; folder?: string; createFolder?: boolean }): Promise<void> {
+    private async open(payload: ProjectOpenPayload): Promise<void> {
         if (this.opened) {
             await this.leave();
         }

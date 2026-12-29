@@ -160,6 +160,11 @@ export class GuestFs implements ProjectFs {
         this.close('it was ended');
     }
 
+    /* Widens the folders the guest may touch, as a project opens at a new path inside; the machine never narrows them. */
+    async allow(roots: readonly string[]): Promise<void> {
+        await this.call('allow', { roots: [...roots] });
+    }
+
     stat(path: string): Promise<FsStat> {
         return this.call('stat', { p: path }) as Promise<FsStat>;
     }

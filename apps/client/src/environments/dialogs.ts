@@ -9,6 +9,16 @@ export const environmentDialog = createFlagState();
 /* The question before an environment is removed: whose, and the name a person reads. */
 export const removeEnvironmentDialog = createDialogState<{ owner: EnvironmentOwner; title: string }>();
 
+/* "Open in environment" on a machine: a project whose folder lives inside an instance of an environment. */
+export const openInEnvironmentDialog = createDialogState<{ endpointId: string }>();
+
+const OpenInEnvironmentDialog = lazyDialog(
+    () => import('@/environments/OpenInEnvironmentDialog'),
+    'OpenInEnvironmentDialog',
+    openInEnvironmentDialog.store,
+    (state) => state.request !== null
+);
+
 const EnvironmentDialog = lazyDialog(
     () => import('@/environments/EnvironmentDialog'),
     'EnvironmentDialog',
@@ -27,3 +37,6 @@ export const ENVIRONMENT_DIALOGS: readonly DialogContribution[] = [
     { id: 'environment-choose', surface: 'dialog', component: EnvironmentDialog },
     { id: 'environment-remove', surface: 'dialog', component: RemoveEnvironmentDialog }
 ];
+
+/* Opened from the start screen, so it is the window's, not a workspace's. */
+export const ENVIRONMENT_WINDOW_DIALOGS: readonly DialogContribution[] = [{ id: 'open-in-environment', surface: 'dialog', component: OpenInEnvironmentDialog }];

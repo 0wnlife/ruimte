@@ -3,8 +3,10 @@ import { mkdir, mkdtemp, realpath, rm, symlink, writeFile } from 'node:fs/promis
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { ProjectContent } from '@ruimte/contracts';
+import { FakeProjectFs } from '../testing/fake-project-fs.ts';
 import type { AgentHost } from './host.ts';
-import { checkDevicePath, startCwdGuard, storedCwd } from './project-paths.ts';
+import { checkCwd, checkInsideFile, checkPath, checkDevicePath, readPromptFile, readResultFile, startCwdGuard, storedCwd } from './project-paths.ts';
+import { callerFilesOf, projectFsOf } from './project-place.ts';
 import { sourceCheckout } from './remote-agent.ts';
 
 describe('checkDevicePath', () => {
@@ -126,5 +128,48 @@ describe('startCwdGuard', () => {
         });
         await expect(guard('agent', join(root, 'outside'))).rejects.toMatchObject({ code: 'cwd-outside-project' });
         await expect(guard('person', 'removed-worktree')).resolves.toBeUndefined();
+    });
+});
+
+describe('the paths of a project inside an environment', () => {
+    const inside = new FakeProjectFs({ key: 'test/box/one' }).seed({
+        '/workspaces/app/src/main.ts': 'main',
+        '/workspaces/app/prompt.md': 'do the work',
+        '/workspaces/worktree/app/feature/result.md': 'done',
+        '/workspaces/other/secret.md': 'secret'
+    });
+    const worktrees = (): Promise<string[]> => Promise.resolve(['/workspaces/worktree/app/feature']);
+
+    test('are judged and read through its file system, POSIX, never the machine', async () => {
+        expect(await checkCwd('/workspaces/app', 'src', worktrees, inside)).toBe('/workspaces/app/src');
+        expect(await checkCwd('/workspaces/app', '/workspaces/worktree/app/feature', worktrees, inside)).toBe('/workspaces/worktree/app/feature');
+        expect(await readPromptFile('/workspaces/app', 'prompt.md', worktrees, inside)).toBe('do the work');
+        expect(await readResultFile('/workspaces/app', '/workspaces/worktree/app/feature/result.md', worktrees, inside)).toBe('done');
+        expect(await checkInsideFile('/workspaces/app', 'src/main.ts', worktrees, inside)).toBe('/workspaces/app/src/main.ts');
+        expect(await checkPath('/workspaces/app', 'src/main.ts', inside)).toBe('/workspaces/app/src/main.ts');
+    });
+
+    test('refuse what lies outside its folders, there or not', async () => {
+        await expect(readPromptFile('/workspaces/app', '/workspaces/other/secret.md', worktrees, inside)).rejects.toMatchObject({
+            code: 'prompt-file-outside-project'
+        });
+        await expect(checkCwd('/workspaces/app', '/nowhere', worktrees, inside)).rejects.toMatchObject({ code: 'cwd-outside-project' });
+        await expect(checkCwd('/workspaces/app', 'missing', worktrees, inside)).rejects.toMatchObject({ code: 'bad-cwd' });
+        await expect(checkCwd('/workspaces/app', 'src/main.ts', worktrees, inside)).rejects.toMatchObject({ code: 'bad-cwd' });
+        await expect(checkPath('/workspaces/app', 'src', inside)).rejects.toMatchObject({ code: 'bad-path' });
+    });
+
+    test("are a placed caller's own files in the project it was placed in", () => {
+        const projects = {
+            fsOf: (projectId: string) => (projectId === 'inside' ? inside : projectFsOf({}, projectId)),
+            placementOf: (nodeId: string) =>
+                nodeId === 'placed' ? { projectId: 'inside', folder: '/workspaces/app' } : nodeId === 'gone' ? { projectId: 'gone', folder: null } : null
+        };
+        const canvas = { projectId: 'canvas', folder: '/home/me/canvas' };
+
+        expect(callerFilesOf(projects, 'placed', canvas)).toMatchObject({ projectId: 'inside', folder: '/workspaces/app', fs: inside });
+        expect(callerFilesOf(projects, 'own', canvas)).toMatchObject({ projectId: 'canvas', folder: '/home/me/canvas' });
+        expect(callerFilesOf(projects, 'own', canvas).fs.key).toBe('machine');
+        expect(() => callerFilesOf(projects, 'gone', canvas)).toThrow('no longer knows');
     });
 });

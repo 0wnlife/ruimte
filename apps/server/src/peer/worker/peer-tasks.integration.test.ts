@@ -60,7 +60,7 @@ beforeEach(async () => {
     links = new PeerLinks(homeB);
     worktreesB = new Worktrees(homeB, NO_WORKTREE_AGENTS, Date.now, () => null, {
         branches: () => links.peerBranches(),
-        folders: () => links.worktreeFolders(),
+        folders: () => links.worktreeFolders().map((folder) => folder.path),
         untrust: (path, branch) => links.untrustFolder(path, branch)
     });
     await links.bind(A, 'Studio', PROJECT);
@@ -80,6 +80,7 @@ beforeEach(async () => {
             }
         },
         projects: {
+            locationOf: () => null,
             mutate: async (_id: string, apply: (current: ProjectContent) => unknown) => {
                 const mutation = (await apply(structuredClone(content))) as { content: ProjectContent | null; result: unknown };
                 content = mutation.content ?? content;
@@ -152,7 +153,7 @@ test('the files of the other machine land in a worktree, and what the agent does
     expect(started.cwd).not.toBe(repoB);
     expect(started.branch).toBe('ruimte/fix-it');
     expect(untrustedAt).toContainEqual({ cwd: started.cwd!, existed: false });
-    expect(links.worktreeFolders()).toContain(started.cwd!);
+    expect(links.worktreeFolders().map((folder) => folder.path)).toContain(started.cwd!);
     expect(await readFile(join(started.cwd!, 'a.txt'), 'utf8')).toBe('one, changed on A\n');
     const node = (content.views.find((view) => isCanvasView(view)) as ProjectCanvasView).nodes[0]!;
     expect(node.cwd).toBe(started.cwd!);
@@ -189,20 +190,20 @@ test('a worktree cut from the branch of another machine is untrusted too, and on
     const { worktree: fromCommit } = await worktreesB.addFresh(repoB, 'third', { madeBy: 'verb' }, { base: tip });
     const existing = await worktreesB.add(repoB, started.branch!, { madeBy: 'verb' });
     const { worktree: plain } = await worktreesB.addFresh(repoB, 'plain', { madeBy: 'verb' }, { base: 'HEAD' });
-    const folders = links.worktreeFolders();
+    const folders = links.worktreeFolders().map((folder) => folder.path);
     expect(folders).toContain(fromBranch.path);
     expect(folders).toContain(fromCommit.path);
     expect(folders).not.toContain(plain.path);
     expect(existing.created).toBe(false);
     // A branch cut from that one is cut from foreign work as well.
     const { worktree: chained } = await worktreesB.addFresh(repoB, 'fourth', { madeBy: 'verb' }, { base: 'second' });
-    expect(links.worktreeFolders()).toContain(chained.path);
+    expect(links.worktreeFolders().map((folder) => folder.path)).toContain(chained.path);
 });
 
 test('a branch name of any length the path allows still leaves a record of the folder', async () => {
     const bundle = await sendFromA();
     const started = await startFromA(bundle, { branch: 'b'.repeat(PEER_MAX_BRANCH_LENGTH) });
-    expect(links.worktreeFolders()).toContain(started.cwd!);
+    expect(links.worktreeFolders().map((folder) => folder.path)).toContain(started.cwd!);
     expect(links.taskRecord(A, 'chat-one')).not.toBeNull();
 });
 

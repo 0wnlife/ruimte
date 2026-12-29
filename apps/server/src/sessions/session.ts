@@ -50,10 +50,13 @@ function dimmed(text: string): string {
 export type InsideSignal = 'INT' | 'HUP' | 'TERM' | 'KILL';
 
 export interface InsideProcess {
+    // Where its exec client runs on the machine, for a session whose cwd is a path only inside has.
+    hostCwd?: string;
     /*
-     * The folder on the machine a path inside stands for, through the environment's mounts; null when none shows it.
+     * For a folder of the machine bound to an environment: the folder here a path inside stands for, through its mounts,
+     * null when none shows it. Absent for a project that lives inside, whose paths there are its own.
      */
-    hostPath(path: string): string | null;
+    hostPath?(path: string): string | null;
     stop(signal: InsideSignal): void;
     // The process inside ended, so nothing can signal another process that takes its pid.
     ended(): void;
@@ -187,9 +190,10 @@ export class Session {
         this.terminal.unicode.activeVersion = '11';
         keepTerminalRows(this.terminal);
         this.serializer = new ScreenSerializer(this.terminal);
-        const inside = this.inside;
-        this.cwdRewriter = inside === null ? null : cwdRewriter((path) => inside.hostPath(path));
-        this.outputCwd = trackTerminalCwd(this.terminal, process.platform);
+        const hostPathOf = options.inside?.hostPath;
+        this.cwdRewriter = hostPathOf === undefined ? null : cwdRewriter((path) => hostPathOf(path));
+        // A cwd reported from inside an environment is a POSIX path there, whatever the machine is, unless it is mapped back here.
+        this.outputCwd = trackTerminalCwd(this.terminal, options.inside && this.cwdRewriter === null ? null : process.platform);
         if (options.restoredScreen !== undefined) {
             this.terminal.write(options.restoredScreen + '\r\n\x1b]7;unknown\x07' + RESTORED_MARKER, () => {
                 this.restoring = false;
@@ -209,7 +213,7 @@ export class Session {
             this.pty = options.adapter.spawn({
                 shell: options.shell,
                 args: options.args,
-                cwd: options.cwd,
+                cwd: options.inside?.hostCwd ?? options.cwd,
                 cols: options.cols,
                 rows: options.rows,
                 env: long ? { ...options.env, [START_LINE_ENV]: command } : options.env

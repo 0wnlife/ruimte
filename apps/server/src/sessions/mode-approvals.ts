@@ -16,7 +16,7 @@ const ApprovalSchema = z.object({
 type Approval = z.infer<typeof ApprovalSchema>;
 
 /*
- * The permission mode a person on this machine gave each terminal agent, per project folder and node.
+ * The permission mode a person on this machine gave each terminal agent, per project place (`approvalPlace`) and node.
  * Under `$RUIMTE_HOME` for the reason command approvals are: an agent with a shell can rewrite the mode
  * in `.ruimte/private/project.json`, and only a person's save may widen what a node starts in.
  */
@@ -39,13 +39,13 @@ export class ModeApprovals {
     }
 
     /* What a person's save gave this node; null for a node no save named since the daemon kept these. */
-    modeOf(folder: string, nodeId: string): RuntimeMode | null {
-        return this.approvals.get(approvalHash(folder, nodeId))?.mode ?? null;
+    modeOf(place: string, nodeId: string): RuntimeMode | null {
+        return this.approvals.get(approvalHash(place, nodeId))?.mode ?? null;
     }
 
     /* One at a time per node, since a write that fails goes back to the approval before it, which must be one that landed. */
-    approve(folder: string, nodeId: string, mode: RuntimeMode): Promise<void> {
-        const hash = approvalHash(folder, nodeId);
+    approve(place: string, nodeId: string, mode: RuntimeMode): Promise<void> {
+        const hash = approvalHash(place, nodeId);
 
         return this.writes.run(hash, () => this.write(hash, mode));
     }

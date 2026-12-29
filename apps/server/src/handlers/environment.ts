@@ -3,6 +3,7 @@ import type { Area } from '../area.ts';
 import { bestEffort } from '../best-effort.ts';
 import { ClientSinks } from '../client-sinks.ts';
 import { controlState, type EnvironmentAction, type Environments, type EnvironmentStatus, type EnvironmentTarget } from '../environments/environments.ts';
+import { LocationNotReady } from '../environments/location.ts';
 import { errorText } from '../error-text.ts';
 
 interface EnvironmentDeps {
@@ -39,16 +40,26 @@ export function environmentArea({ environments, folderOf, holdersOf }: Environme
         handlers: (dispatcher) => {
             dispatcher.register('environment.list', async ({ projectId }) => ({
                 environments: environments.list(),
-                fitting: await environments.detect(targetOf(projectId))
+                // A project inside lives where it is, so nothing else fits it.
+                fitting: projectId === undefined || environments.locationOf(projectId) !== null ? [] : await environments.detect(targetOf(projectId))
             }));
             // Any client may ask: opening a terminal makes an environment ready too, so status holds back nothing more.
-            dispatcher.register('environment.status', ({ projectId }) => environments.status(targetOf(projectId).projectId));
+            dispatcher.register('environment.status', async ({ projectId }) => {
+                try {
+                    return await environments.status(targetOf(projectId).projectId);
+                } catch (e) {
+                    throw e instanceof CodedError ? e : new CodedError('environment-not-found', errorText(e));
+                }
+            });
             // Only the owner: unbinding runs a project on the machine again, and a client elsewhere must not decide that.
             dispatcher.register(
                 'environment.bind',
                 async ({ projectId, environment }) => {
+                    if (environments.locationOf(targetOf(projectId).projectId) !== null) {
+                        throw new CodedError('environment-located', 'This project lives inside its environment, so it runs nowhere else');
+                    }
                     try {
-                        return await environments.bind(targetOf(projectId).projectId, environment);
+                        return await environments.bind(projectId, environment);
                     } catch (e) {
                         throw e instanceof CodedError ? e : new CodedError('environment-not-found', errorText(e));
                     }
@@ -70,12 +81,37 @@ export function environmentArea({ environments, folderOf, holdersOf }: Environme
                 },
                 { owner: true }
             );
+            // Only the owner: it lists what runs on this machine, which a project inside is picked from.
+            dispatcher.register(
+                'environment.instances',
+                async ({ environment }) => {
+                    try {
+                        return { instances: (await environments.instances(environment)).slice(0, 500) };
+                    } catch (e) {
+                        throw new CodedError('environment-not-found', errorText(e));
+                    }
+                },
+                { owner: true }
+            );
+            // Only the owner: it shows the folders inside, as the folder picker on the machine does.
+            dispatcher.register(
+                'environment.browse',
+                async ({ environment, instance, path }) => {
+                    try {
+                        return await environments.browse({ environment, instance }, path);
+                    } catch (e) {
+                        throw new CodedError(e instanceof LocationNotReady ? 'environment-not-ready' : 'environment-browse-failed', errorText(e));
+                    }
+                },
+                { owner: true }
+            );
         },
         stop: [{ phase: 'halt', label: 'Ending the relays into environments', run: () => environments.dispose() }]
     };
 
     function controlOf({ projectId, action }: { projectId: string; action: EnvironmentAction }): EnvironmentStatus {
-        const environment = environments.bindingOf(targetOf(projectId).projectId);
+        targetOf(projectId);
+        const environment = environments.bindingOf(projectId);
 
         if (environment === null) {
             throw new CodedError('environment-not-bound', 'This project runs on the machine, with no environment to start or stop');
@@ -93,6 +129,14 @@ export function environmentArea({ environments, folderOf, holdersOf }: Environme
         // Its end comes as `environment.changed`: a start may build an image for longer than a request waits.
         void bestEffort(`Environment ${action}`, environments.control(projectId, action));
 
-        return { projectId, environment, state: controlState(action), ready: false };
+        const location = environments.locationOf(projectId);
+
+        return {
+            projectId,
+            environment,
+            state: controlState(action),
+            ready: false,
+            ...(location === null ? {} : { location: { ...location } })
+        };
     }
 }

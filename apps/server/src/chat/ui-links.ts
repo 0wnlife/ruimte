@@ -1,10 +1,5 @@
-import { realpath, stat } from 'node:fs/promises';
-import { basename, dirname, isAbsolute, relative, resolve } from 'node:path';
 import { ChatUiRefusal, type ChatUiDiffRequest } from '@adecore/agents/chat';
 import type { UiLinkResolution, UiLinkTarget } from '@adecore/intelligent-ui/links';
-import { isNotFound } from '@adecore/utils/errors';
-import { fileExists } from '@adecore/utils/fs';
-import { isWithin } from '@adecore/utils/path';
 import type { ChatInfo } from '@ruimte/contracts';
 import { checkCwd } from '../agent-calls/project-paths.ts';
 import type { DatabasePlace } from '../database/agent-databases.ts';
@@ -12,15 +7,19 @@ import { locateFile } from '../fs/locate.ts';
 import { cachedRepos } from '../git/repo-cache.ts';
 import { git, toplevel, GitError } from '../git/run.ts';
 import { UiSourceAccessSchema, type UiSourceAccess } from './ui-access.ts';
+import { onUiDisk, uiDiskOf, type UiDisk } from './ui-disk.ts';
 import type { UiSourceHosts } from './ui-sources.ts';
 
-async function repositoryOf(directory: string): Promise<string | null> {
+async function repositoryOf(disk: UiDisk, directory: string): Promise<string | null> {
     try {
-        return await realpath(await toplevel(directory));
+        return await disk.real(await toplevel(directory));
     } catch {
         return null;
     }
 }
+
+/* The chat's project beside the disk it lives on, the machine's or an environment's. */
+type LinkPlace = DatabasePlace & { disk: UiDisk };
 
 /*
  * The change an open Diff shows. The file is placed as its link is, so it lies in a repository of the
@@ -34,13 +33,21 @@ export async function readUiProjectDiff(host: UiSourceHosts, info: ChatInfo, inp
         throw new ChatUiRefusal(link.code ?? 'target-unavailable', link.reason ?? 'This file has no change to show.');
     }
 
+    const place = host.place(info.chatId);
+    if (!place) {
+        throw new ChatUiRefusal('access-unavailable', 'This chat has moved to another project.');
+    }
+    const { cwd, relativePath } = link;
+
     try {
-        const change = await host.gitDiff(link.cwd, link.relativePath, {
-            from,
-            to,
-            staged: link.staged === true,
-            ignoreWhitespace: request.whitespace === 'hide'
-        });
+        const change = await onUiDisk(uiDiskOf(host, place.projectId), () =>
+            host.gitDiff(cwd, relativePath, {
+                from,
+                to,
+                staged: link.staged === true,
+                ignoreWhitespace: request.whitespace === 'hide'
+            })
+        );
 
         if (change.omitted === 'binary') {
             throw new ChatUiRefusal('link-unsupported', 'This file is not text, so its change is not shown here.');
@@ -70,8 +77,18 @@ export async function resolveUiProjectLink(
     history = false
 ): Promise<UiLinkResolution> {
     const access = UiSourceAccessSchema.parse(input);
-    const place = host.place(info.chatId);
-    if (!place || place.projectId !== access.projectId || (await realpath(place.folder)) !== access.folder) {
+    const found = host.place(info.chatId);
+    if (!found || found.projectId !== access.projectId) {
+        return { state: 'plain', code: 'access-unavailable', reason: 'This chat has moved to another project.' };
+    }
+    const place: LinkPlace = { ...found, disk: uiDiskOf(host, found.projectId) };
+    return onUiDisk(place.disk, () => resolveIn(host, place, access, target, history));
+}
+
+/* The link resolved on the disk of the chat's project, with git there for one that lives inside an environment. */
+async function resolveIn(host: UiSourceHosts, place: LinkPlace, access: UiSourceAccess, target: UiLinkTarget, history: boolean): Promise<UiLinkResolution> {
+    const { disk } = place;
+    if ((await disk.real(place.folder)) !== access.folder) {
         return { state: 'plain', code: 'access-unavailable', reason: 'This chat has moved to another project.' };
     }
     if (target.type === 'Node') {
@@ -84,8 +101,8 @@ export async function resolveUiProjectLink(
         }
         return { state: 'chip', projectId: place.projectId, target, label: node.title, viewId: node.canvasId ?? undefined };
     }
-    const cwd = await checkCwd(place.folder, access.cwd, host.worktreePaths);
-    if (!access.roots.some((root) => isWithin(root, cwd))) {
+    const cwd = await checkCwd(place.folder, access.cwd, host.worktreePaths, disk.fs);
+    if (!access.roots.some((root) => disk.within(root, cwd))) {
         return { state: 'plain', code: 'access-unavailable', reason: "The agent's working folder is outside the project it wrote this in." };
     }
     if (target.type === 'Commit') {
@@ -94,12 +111,12 @@ export async function resolveUiProjectLink(
     return resolvePath(host, place, access, cwd, target, history);
 }
 
-async function resolveCommit(host: UiSourceHosts, place: DatabasePlace, access: UiSourceAccess, cwd: string, wanted: string): Promise<UiLinkResolution> {
+async function resolveCommit(host: UiSourceHosts, place: LinkPlace, access: UiSourceAccess, cwd: string, wanted: string): Promise<UiLinkResolution> {
     // The agent's own repository first, then every other checkout of the project folder (submodules, repositories beside it).
     const candidates = new Set<string>();
     for (const directory of [cwd, ...(await cachedRepos(place.folder)).repos.map((repo) => repo.path)]) {
-        const root = await repositoryOf(directory);
-        if (root !== null && access.roots.some((allowed) => isWithin(allowed, root))) {
+        const root = await repositoryOf(place.disk, directory);
+        if (root !== null && access.roots.some((allowed) => place.disk.within(allowed, root))) {
             candidates.add(root);
         }
     }
@@ -108,7 +125,7 @@ async function resolveCommit(host: UiSourceHosts, place: DatabasePlace, access: 
         if (!resolved) {
             continue;
         }
-        await checkCwd(place.folder, root, host.worktreePaths);
+        await checkCwd(place.folder, root, host.worktreePaths, place.disk.fs);
         const sha = resolved.trim();
         const subject = await git(['show', '-s', '--format=%s', sha], root);
         return {
@@ -123,10 +140,16 @@ async function resolveCommit(host: UiSourceHosts, place: DatabasePlace, access: 
 }
 
 /* Where the agent's own folder has no such file, the first of the other folders `fs.locate` tries that holds it. */
-async function locatedPath(place: DatabasePlace, access: UiSourceAccess, wanted: string): Promise<string> {
-    const own = resolve(access.cwd, wanted);
-    if (isAbsolute(wanted) || (await fileExists(own))) {
+async function locatedPath(place: LinkPlace, access: UiSourceAccess, wanted: string): Promise<string> {
+    const { disk } = place;
+    const own = disk.path.resolve(access.cwd, wanted);
+    if (disk.path.isAbsolute(wanted) || (await disk.exists(own))) {
         return own;
+    }
+    if (disk.fs.key !== 'machine') {
+        // Inside an environment the project folder is the one other place tried; its checkouts are listed by git there.
+        const inFolder = disk.path.resolve(place.folder, wanted);
+        return (await disk.exists(inFolder)) ? inFolder : own;
     }
     const { matches } = await locateFile({ path: wanted, cwd: access.cwd, folder: place.folder });
     return matches[0] ?? own;
@@ -134,22 +157,24 @@ async function locatedPath(place: DatabasePlace, access: UiSourceAccess, wanted:
 
 async function resolvePath(
     host: UiSourceHosts,
-    place: DatabasePlace,
+    place: LinkPlace,
     access: UiSourceAccess,
     cwd: string,
     target: Extract<UiLinkTarget, { type: 'File' | 'Diff' }>,
     history: boolean
 ): Promise<UiLinkResolution> {
+    const { disk } = place;
+    const { basename, dirname, relative, resolve } = disk.path;
     let path = await locatedPath(place, access, target.path);
     let parent = path;
     const missing: string[] = [];
     let real: string;
     while (true) {
         try {
-            real = await realpath(parent);
+            real = await disk.real(parent);
             break;
         } catch (error) {
-            if (target.type !== 'Diff' || !isNotFound(error) || dirname(parent) === parent) {
+            if (target.type !== 'Diff' || !disk.notFound(error) || dirname(parent) === parent) {
                 throw new ChatUiRefusal('target-unavailable', 'This file is no longer available.');
             }
             missing.unshift(basename(parent));
@@ -157,21 +182,21 @@ async function resolvePath(
         }
     }
     path = resolve(real, ...missing);
-    if (!access.roots.some((root) => isWithin(root, path))) {
+    if (!access.roots.some((root) => disk.within(root, path))) {
         throw new ChatUiRefusal('outside-project', 'This file is outside the project the agent wrote this in.');
     }
-    if (target.type === 'File' && !(await stat(real)).isFile()) {
+    if (target.type === 'File' && !(await disk.isFile(real))) {
         throw new ChatUiRefusal('link-unsupported', 'This target is not a file.');
     }
-    await checkCwd(place.folder, missing.length ? real : dirname(real), host.worktreePaths);
+    await checkCwd(place.folder, missing.length ? real : dirname(real), host.worktreePaths, disk.fs);
     if (target.type === 'File') {
         return { state: 'chip', projectId: place.projectId, target: { ...target, path }, cwd, label: basename(path) };
     }
-    const root = await repositoryOf(missing.length ? real : dirname(path));
-    if (!root || !access.roots.some((allowed) => isWithin(allowed, root)) || !isWithin(root, path)) {
+    const root = await repositoryOf(disk, missing.length ? real : dirname(path));
+    if (!root || !access.roots.some((allowed) => disk.within(allowed, root)) || !disk.within(root, path)) {
         throw new ChatUiRefusal('outside-project', "This diff is outside the repositories of the agent's project.");
     }
-    await checkCwd(place.folder, root, host.worktreePaths);
+    await checkCwd(place.folder, root, host.worktreePaths, disk.fs);
     if (history) {
         return { state: 'chip', projectId: place.projectId, target: { ...target, path }, cwd: root, label: basename(path), relativePath: relative(root, path) };
     }

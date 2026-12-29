@@ -90,10 +90,12 @@ export function useProjectMenu() {
         icon: <ProjectGlyph projectId={row.summary.projectId} endpointId={row.endpointId} icon={row.summary.icon} color={row.summary.color} />,
         description: (
             <span className="flex flex-col items-start">
-                <span>{row.summary.folder}</span>
+                <span>{row.summary.location === undefined ? row.summary.folder : `${row.summary.location.title} · ${row.summary.folder}`}</span>
                 {/* Not connected is about the machine, unavailable about the folder; a row can be either. */}
                 {!row.connected && <span className="text-text-muted">{t('connection.noLink')}</span>}
-                {!row.summary.available && <span className="text-text-muted">{t('projectMenu.folderGone')}</span>}
+                {!row.summary.available && (
+                    <span className="text-text-muted">{t(row.summary.location === undefined ? 'projectMenu.folderGone' : 'start.notRunning')}</span>
+                )}
             </span>
         ),
         hint: showMachine ? row.machineLabel : undefined,

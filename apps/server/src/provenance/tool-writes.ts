@@ -1,7 +1,8 @@
-import { resolve } from 'node:path';
 import { toolFileEdit, type ToolFileEditPiece } from '@adecore/agents/chat';
 import { splitLines } from '@adecore/merge';
 import type { ChatToolItem } from '@ruimte/contracts';
+import type { ProjectFs } from '../disk/project-fs.ts';
+import { gitPaths } from '../git/run.ts';
 import type { WriteSignature } from './runs.ts';
 
 export interface ToolWrite {
@@ -35,10 +36,11 @@ function editBlock(piece: ToolFileEditPiece): WriteSignature['blocks'][number] {
  * MultiEdit (the Apple backend uses the same names), or the changes Codex lists with a unified diff each.
  * Any other tool writes nothing as far as this goes; a shell command is found by the checkpoint.
  */
-export function toolWrites(item: Pick<ChatToolItem, 'name' | 'input' | 'changes'>, cwd: string): ToolWrite[] {
+/* `paths` is the flavor of the chat's cwd: POSIX for a chat inside an environment, whatever the machine runs. */
+export function toolWrites(item: Pick<ChatToolItem, 'name' | 'input' | 'changes'>, cwd: string, paths: ProjectFs['path'] = gitPaths()): ToolWrite[] {
     if (item.changes !== undefined && item.changes.length > 0) {
         return item.changes.map((change) => ({
-            path: resolve(cwd, change.path),
+            path: paths.resolve(cwd, change.path),
             signature: change.kind === 'add' || change.diff === '' ? { all: true, blocks: [] } : { all: false, blocks: blocksOfDiff(change.diff) }
         }));
     }
@@ -49,5 +51,5 @@ export function toolWrites(item: Pick<ChatToolItem, 'name' | 'input' | 'changes'
         return [];
     }
 
-    return [{ path: resolve(cwd, edit.path), signature: edit.write ? { all: true, blocks: [] } : { all: false, blocks: edit.pieces.map(editBlock) } }];
+    return [{ path: paths.resolve(cwd, edit.path), signature: edit.write ? { all: true, blocks: [] } : { all: false, blocks: edit.pieces.map(editBlock) } }];
 }

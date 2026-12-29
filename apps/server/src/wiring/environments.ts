@@ -27,10 +27,38 @@ export function wireEnvironments(
     seams: Pick<DaemonSeams, 'chatSpawn' | 'env'>,
     later: Later<Pick<DaemonBundles, 'projects'>>
 ): EnvironmentsBundle {
+    const projectsWired = (): boolean => {
+        try {
+            later.projects();
+
+            return true;
+        } catch {
+            return false;
+        }
+    };
     const environments = new Environments({
         path: join(home, 'environments.json'),
+        worktreesPath: join(home, 'environment-worktrees.json'),
         // Asked at every lookup, so a moved project is found where it is now, never by the folder it had when it was bound.
         folderOf: (projectId) => later.projects().store.index.folderOf(projectId),
+        // The registry's, read at every lookup like the folder: the location of a project is its binding. Before the
+        // projects are wired no project lives anywhere yet; the refresh once the machine serves finds them.
+        located: () =>
+            projectsWired()
+                ? later
+                      .projects()
+                      .store.locatedProjects()
+                      .map(({ projectId, location, folder }) => ({
+                          projectId,
+                          location: { environment: location.environment, instance: location.instance },
+                          folder
+                      }))
+                : [],
+        projectOfNode: (nodeId) => {
+            const store = later.projects().store;
+
+            return store.placementOf(nodeId)?.projectId ?? store.index.locate(nodeId)?.projectId ?? null;
+        },
         spawn: seams.chatSpawn,
         connect: (port) => connect(port, '127.0.0.1'),
         machineEnv: seams.env,

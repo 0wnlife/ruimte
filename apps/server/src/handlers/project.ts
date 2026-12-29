@@ -1,4 +1,6 @@
+import { CodedError } from '@adecore/agents';
 import type { Area } from '../area.ts';
+import { isOwner } from '../auth/access.ts';
 import { newScratchChat, type ScratchChatOptions } from '../chat/scratch-project.ts';
 import type { Dispatcher } from '../dispatcher.ts';
 import { newInlineChat, removeInlineChat, showInlineChat, type InlineChatHost } from '../projects/inline-chat.ts';
@@ -47,6 +49,10 @@ function registerRequests(dispatcher: Dispatcher, { store, scratch, inline, reac
     });
 
     dispatcher.register('project.open', async (payload, client) => {
+        // Where a project lives is the owner's, as `project.register` is.
+        if (payload.location !== undefined && !isOwner(client.access)) {
+            throw new CodedError('forbidden', 'Only a person on this machine may open a project inside an environment');
+        }
         const opened = await store.openProject(payload);
         countProjectOpened(opened.summary.projectId);
         // Told after the open, so a client is only counted as watching a project it really got and is still there for.
@@ -58,6 +64,9 @@ function registerRequests(dispatcher: Dispatcher, { store, scratch, inline, reac
         }
         return opened;
     });
+
+    // Only the owner: it says where a project lives, as `project.open` with a location does.
+    dispatcher.register('project.register', async (payload) => ({ summary: await store.register(payload) }), { owner: true });
 
     dispatcher.register('project.save', async (payload, client) => ({
         rev: await store.save(payload.projectId, payload.baseRev, payload.content, payload.shared, client.id)

@@ -19,6 +19,8 @@ export interface ViewOffersInput {
     workingFolder: string | null;
     /* The view is in the Chats project, whose folders are the daemon's and are not to be shared. */
     scratch?: boolean;
+    /* The project lives inside an environment, whose folders the machine's file manager cannot open; the view menu shows them in Files instead. */
+    inside?: boolean;
     /* A person wrote in the chat; a chat nobody wrote in is hidden from the list and has nothing to keep. */
     written: boolean;
     moves: boolean;
@@ -51,7 +53,7 @@ export function viewOffers(input: ViewOffersInput): ViewOffers {
         fork: (input.kind === 'chat' || input.kind === 'design') && input.offersFork,
         putOnCanvas: !drawn && input.kind !== 'file' && input.kind !== 'database' && input.hasCanvas,
         showOnCanvas: (input.kind === 'drawing' || input.kind === 'diagram') && input.onCanvas,
-        reveal: input.workingFolder !== null && input.scratch !== true,
+        reveal: input.workingFolder !== null && input.scratch !== true && input.inside !== true,
         // A divider goes where the group under it goes and is nobody's to share.
         share: input.kind !== 'separator' && input.kind !== 'subheader' && input.scratch !== true && (input.shared || input.canShare),
         makeProject: leavesChats,

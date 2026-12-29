@@ -71,7 +71,14 @@ export interface Workspace {
     connection: Connection;
 }
 
-export type OpenRequest = { projectId: string } | { folder: string; createFolder: boolean };
+/* Where a folder lives when it is inside an environment: its path is a POSIX path there, never on the machine. */
+export interface OpenLocation {
+    environment: string;
+    instance: string;
+    title?: string;
+}
+
+export type OpenRequest = { projectId: string } | { folder: string; createFolder: boolean; location?: OpenLocation };
 
 const stores = defaultWorkspaceStores;
 const machines = new Map<string, Machine>();
@@ -416,7 +423,7 @@ export async function enterWorkspace(endpointId: string, request: OpenRequest): 
         if ('projectId' in request) {
             await connection.projects.openProject(request.projectId);
         } else {
-            await connection.projects.openFolder(request.folder, request.createFolder);
+            await connection.projects.openFolder(request.folder, request.createFolder, request.location);
         }
     } catch (e) {
         // The window shows the open that overtook this one, and the rows of a shared machine are its rows too.

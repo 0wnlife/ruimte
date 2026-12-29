@@ -1,6 +1,7 @@
 import type { ServerFrame } from '@ruimte/contracts';
 import type { ByteSources } from '../bytes/read-bytes.ts';
 import type { Dispatcher } from '../dispatcher.ts';
+import { NO_INSIDE } from '../fs/inside-place.ts';
 import type { LanguageHost } from '../language/host.ts';
 import type { ClientAccess } from '../wire.ts';
 import type { GitDeps } from './git.ts';
@@ -45,6 +46,7 @@ export function gitDepsWith(overrides: Partial<GitDeps> = {}): GitDeps {
         untrusted: () => false,
         untrustFolder: async () => undefined,
         oneShotPlace: { cwdFor: async (folder) => folder },
+        inside: NO_INSIDE,
         ...overrides
     };
 }

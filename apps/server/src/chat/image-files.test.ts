@@ -3,12 +3,13 @@ import { chmod, link, mkdir, readFile, readdir, realpath, rm, stat, symlink, wri
 import { join } from 'node:path';
 import { MachineHome } from '../disk/machine-home.ts';
 import { tempHomes } from '../temp-home-test-helpers.ts';
+import { FakeProjectFs } from '../testing/fake-project-fs.ts';
 import { ChatImageFiles } from './image-files.ts';
 
 const IMAGE = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jWZkAAAAASUVORK5CYII=', 'base64');
 const newHome = tempHomes('ruimte-image-save-');
 
-async function fixture(image = IMAGE, mime = 'image/png', name = 'rabbit.png') {
+async function fixture(image = IMAGE, mime = 'image/png', name = 'rabbit.png', inside = false) {
     const home = await realpath(await newHome());
     const folder = join(home, 'project');
     await mkdir(join(folder, 'assets'), { recursive: true });
@@ -16,7 +17,7 @@ async function fixture(image = IMAGE, mime = 'image/png', name = 'rabbit.png') {
     await writeFile(source, image);
     const machineHome = new MachineHome(join(folder, 'machine-state'));
     const files = new ChatImageFiles({
-        project: async (chatId, clientId) => (chatId === 'chat' && clientId === 'person' ? { folder, name: 'Project' } : null),
+        project: async (chatId, clientId) => (chatId === 'chat' && clientId === 'person' ? { folder, name: 'Project', inside } : null),
         attachment: async (chatId, attachmentId) =>
             chatId === 'chat' && attachmentId === 'image' ? { id: 'image', name, mime, size: image.length, path: source } : null,
         refusePath: (path) => machineHome.refuse(path)
@@ -58,6 +59,13 @@ describe('ChatImageFiles', () => {
         await expect(files.save({ ...payload, chatId: 'other' }, 'person')).rejects.toMatchObject({ code: 'outside-project' });
         await expect(files.save(payload, 'other')).rejects.toMatchObject({ code: 'outside-project' });
         await expect(files.save({ ...payload, attachmentId: 'other' }, 'person')).rejects.toMatchObject({ code: 'not-found' });
+    });
+
+    test('a project inside an environment without its file system writes nothing on this disk at its path there', async () => {
+        const { folder, files, payload } = await fixture(IMAGE, 'image/png', 'rabbit.png', true);
+        await expect(files.target(payload, 'person')).rejects.toMatchObject({ code: 'environment-located' });
+        await expect(files.save(payload, 'person')).rejects.toMatchObject({ code: 'environment-located' });
+        expect(await readdir(join(folder, 'assets'))).toEqual([]);
     });
 
     test('never overwrites through Save and only replaces the checked version', async () => {
@@ -125,5 +133,108 @@ describe('ChatImageFiles', () => {
         expect(results.filter((result) => result.status === 'fulfilled')).toHaveLength(1);
         expect(await readFile(join(folder, payload.path))).toEqual(IMAGE);
         expect(await readdir(join(folder, 'assets'))).toEqual(['rabbit.png']);
+    });
+});
+
+const INSIDE = '/workspaces/app';
+
+async function insideFixture() {
+    const { home, source, payload } = await fixture();
+    const fs = new FakeProjectFs({ key: 'ext/box/c1' }).seed({ [`${INSIDE}/package.json`]: '{}', [`${INSIDE}/.git/HEAD`]: 'ref\n' });
+    await fs.mkdir(`${INSIDE}/assets`, { recursive: true });
+    await fs.mkdir(`${INSIDE}/.ruimte`, { recursive: true });
+    const refused: string[] = [];
+    const files = new ChatImageFiles({
+        project: async (chatId, clientId) => (chatId === 'chat' && clientId === 'person' ? { folder: INSIDE, name: 'App', inside: true, fs } : null),
+        attachment: async (chatId, attachmentId) =>
+            chatId === 'chat' && attachmentId === 'image' ? { id: 'image', name: 'rabbit.png', mime: 'image/png', size: IMAGE.length, path: source } : null,
+        refusePath: async (path) => {
+            refused.push(path);
+        }
+    });
+    return { home, source, fs, files, payload, refused };
+}
+
+function namesIn(fs: FakeProjectFs, folder: string): Promise<string[]> {
+    return fs.list(folder).then((entries) => entries.map((entry) => entry.name));
+}
+
+describe('ChatImageFiles for a project inside an environment', () => {
+    test('saves the image through its file system there, under the same name, leaving no temporary file and nothing on this disk', async () => {
+        const { home, fs, files, payload, refused } = await insideFixture();
+
+        expect(await files.target(payload, 'person')).toEqual({ folder: INSIDE, projectName: 'App', name: 'rabbit.png', exists: false, revision: null });
+        const saved = await files.save(payload, 'person');
+
+        expect(saved).toMatchObject({ path: `${INSIDE}/assets/rabbit.png`, size: IMAGE.length });
+        expect(Buffer.from(await fs.read(`${INSIDE}/assets/rabbit.png`))).toEqual(IMAGE);
+        expect((await fs.lstat(`${INSIDE}/assets/rabbit.png`)).mode & 0o777).toBe(0o644);
+        expect(await namesIn(fs, `${INSIDE}/assets`)).toEqual(['rabbit.png']);
+        expect(await readdir(home)).not.toContain('workspaces');
+        // The machine's home rules judge only paths on this disk.
+        expect(refused).toEqual([]);
+    });
+
+    test('never overwrites through Save and replaces only the version it checked, keeping its permission bits', async () => {
+        const { fs, files, payload } = await insideFixture();
+        const path = `${INSIDE}/assets/rabbit.png`;
+        await fs.write(path, new TextEncoder().encode('existing'), { atomic: false, mode: 0o600 });
+
+        const target = await files.target(payload, 'person');
+        expect(target.exists).toBe(true);
+        await expect(files.save(payload, 'person')).rejects.toMatchObject({ code: 'exists' });
+        expect(fs.text(path)).toBe('existing');
+        await expect(files.save({ ...payload, replace: 'inside:1:2:3' }, 'person')).rejects.toMatchObject({ code: 'stale' });
+
+        await files.save({ ...payload, replace: target.revision! }, 'person');
+        expect(Buffer.from(await fs.read(path))).toEqual(IMAGE);
+        expect((await fs.lstat(path)).mode & 0o777).toBe(0o600);
+        await expect(files.save({ ...payload, replace: target.revision! }, 'person')).rejects.toMatchObject({ code: 'stale' });
+        expect(await namesIn(fs, `${INSIDE}/assets`)).toEqual(['rabbit.png']);
+    });
+
+    test('refuses traversal, a missing folder, project state and a folder as the destination', async () => {
+        const { fs, files, payload } = await insideFixture();
+        const cases: Array<[string, string]> = [
+            ['../outside.png', 'outside-project'],
+            ['', 'outside-project'],
+            ['missing/rabbit.png', 'not-a-directory'],
+            ['.git/image.png', 'project-state'],
+            ['.ruimte/project.json', 'project-state'],
+            ['assets', 'not-a-file'],
+            ['a\0b.png', 'bad-path']
+        ];
+        for (const [path, code] of cases) {
+            await expect(files.save({ ...payload, path }, 'person')).rejects.toMatchObject({ code });
+        }
+        expect(fs.exists('/workspaces/outside.png')).toBe(false);
+        expect(await namesIn(fs, `${INSIDE}/assets`)).toEqual([]);
+    });
+
+    test('follows a link there to where it leads, and refuses one that leads out of the project', async () => {
+        const { fs, files, payload } = await insideFixture();
+        await fs.mkdir('/srv/elsewhere', { recursive: true });
+        const realpath = fs.realpath.bind(fs);
+        fs.realpath = async (path) => (path === `${INSIDE}/escape` ? '/srv/elsewhere' : realpath(path));
+
+        await expect(files.save({ ...payload, path: 'escape/rabbit.png' }, 'person')).rejects.toMatchObject({ code: 'outside-project' });
+        expect(await namesIn(fs, '/srv/elsewhere')).toEqual([]);
+    });
+
+    test('invalid image bytes leave no destination and no temporary file', async () => {
+        const { fs, files, payload, source } = await insideFixture();
+        await writeFile(source, 'not an image');
+
+        await expect(files.save(payload, 'person')).rejects.toMatchObject({ code: 'invalid-image' });
+        expect(await namesIn(fs, `${INSIDE}/assets`)).toEqual([]);
+    });
+
+    test('concurrent saves inside put the image there once', async () => {
+        const { fs, files, payload } = await insideFixture();
+
+        const results = await Promise.allSettled([files.save(payload, 'person'), files.save(payload, 'person')]);
+
+        expect(results.filter((result) => result.status === 'fulfilled')).toHaveLength(1);
+        expect(await namesIn(fs, `${INSIDE}/assets`)).toEqual(['rabbit.png']);
     });
 });

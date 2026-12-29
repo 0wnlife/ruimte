@@ -20,6 +20,7 @@ import { LinkTransport, type LinkOpener } from './link-transport';
 import { bothMeters, linkUsage, localUsage } from './local-usage';
 import { MachineTransports } from './machine-transport';
 import { TransportPool } from './pool';
+import { scopeRequest } from './project-scope';
 import { lanDoorUrls, lanSkips, routedLink } from './route-race';
 import type { SignalingOpener } from './signaling';
 import { webRtcLink, type WebRtcLinkOptions } from './webrtc-link';
@@ -132,7 +133,9 @@ export const pool = new TransportPool({
                           (link) => `connections.${linkPathOf({ ...link, socket: linkKindOf(id).link === 'socket' })}`
                       )
                   )
-              })
+              }),
+    // A project inside an environment names its files by paths there, so its requests carry its id (`project-scope.ts`).
+    scope: scopeRequest
 });
 
 /* The machine the person is working on, as one transport. Everything cwd-shaped and node-shaped talks through it. */

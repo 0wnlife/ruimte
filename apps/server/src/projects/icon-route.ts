@@ -5,7 +5,8 @@ import type { ProjectStore } from './project-store.ts';
 export const PROJECTS_PATH = '/projects';
 
 /*
- * `GET /projects/<projectId>/icon?v=<version>&theme=dark`: the image a project's folder declares.
+ * `GET /projects/<projectId>/icon?v=<version>&theme=dark`: the image a project's folder declares, on the machine or
+ * inside the environment it lives in.
  * `GET /projects/<projectId>/views/<viewId>/icon?v=<digest>&theme=dark`: the image a view wears, only under the
  * digest its document names now, so a cached URL never answers for other bytes.
  * Behind the same access rules as the socket, so a client sends the ticket its channel handed out.
@@ -36,15 +37,12 @@ export async function handleProjectRequest(
     if (viewId !== null) {
         return viewIconResponse(projects, projectId, viewId, theme, url.searchParams.get('v') ?? '');
     }
-    const file = await projects.iconFile(projectId, theme);
-    if (!file) {
+    // The bytes that were judged, read where the project lives: a path inside an environment is another file here.
+    const image = await projects.iconImage(projectId, theme);
+    if (!image) {
         return new Response('No icon', { status: 404 });
     }
-    const bytes = Bun.file(file.path);
-    if (!(await bytes.exists())) {
-        return new Response('No icon', { status: 404 });
-    }
-    return bytesResponse({ mime: file.mime, size: bytes.size, body: bytes }, { inline: true });
+    return bytesResponse({ mime: image.mime, size: image.bytes.length, body: new Blob([image.bytes as Uint8Array<ArrayBuffer>]) }, { inline: true });
 }
 
 async function viewIconResponse(projects: ProjectStore, projectId: string, viewId: string, theme: 'light' | 'dark', version: string): Promise<Response> {

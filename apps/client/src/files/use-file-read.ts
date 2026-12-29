@@ -9,6 +9,7 @@ import { isConnectionError } from '@/transport-api/transport';
 import { readFile, readFileContent } from '@/transport/file-content';
 import { TransportError } from '@/transport/index';
 import { readLargeText, TEXT_MAX_BYTES } from '@/transport/large-text';
+import { isOwnFsChange } from '@/transport/project-scope';
 import { useTransport } from '@/workspace/context';
 
 type FileRead = { status: 'loading' } | { status: 'error'; message: string } | { status: 'ready'; read: FsReadContent };
@@ -128,11 +129,11 @@ export function useFileRead(path: string, wholeUpTo = TEXT_MAX_BYTES): { state: 
 
     useEffect(() => {
         return transport.on('fs.changed', (payload) => {
-            if (pathAffected(path, payload.changedPaths ?? payload.paths)) {
+            if (isOwnFsChange(endpointId, payload) && pathAffected(path, payload.changedPaths ?? payload.paths)) {
                 setAttempt((count) => count + 1);
             }
         });
-    }, [transport, path]);
+    }, [transport, endpointId, path]);
 
     const retry = () => {
         cached.current = null;

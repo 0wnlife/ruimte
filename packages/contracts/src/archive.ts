@@ -26,7 +26,9 @@ export type ArchiveEntry = z.infer<typeof ArchiveEntrySchema>;
 
 /* Held to the boundary of `fs.read`. A gzip that holds no tar lists one entry, named after the file it was made from. */
 export const ArchiveListPayloadSchema = z.object({
-    path: z.string().min(1)
+    path: z.string().min(1),
+    // The project that lives inside an environment the archive belongs to: read there through its files, never on the machine.
+    projectId: ProjectIdSchema.optional()
 });
 
 export const ArchiveListResultSchema = z.object({
@@ -43,7 +45,8 @@ export type ArchiveListResult = z.infer<typeof ArchiveListResultSchema>;
 /*
  * Writes entries into `to`, making the folders that are missing. Held to the boundary of `fs.write`,
  * with `.git` and `.ruimte` closed; a file that is already there is refused as `exists` before anything
- * is written. Links are never made. With a `projectId` the language servers hear that `to` was made.
+ * is written. Links are never made. With a `projectId` the language servers hear that `to` was made; for a project that
+ * lives inside an environment the archive is read and unpacked there, through its files.
  */
 export const ArchiveExtractPayloadSchema = z.object({
     path: z.string().min(1),
