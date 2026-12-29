@@ -107,7 +107,9 @@ export const GitWorktreesEventSchema = z.object({
 
 export const WorktreeSetsPayloadSchema = z.object({
     // The project folder whose sets are asked for.
-    folder: z.string().min(1)
+    folder: z.string().min(1),
+    // False leaves out the work and the tests of the members, which cost several git calls each.
+    inspect: z.boolean().optional()
 });
 
 export const WorktreeSetMemberSchema = z.object({
@@ -129,6 +131,8 @@ export const WorktreeSetSchema = z.object({
     branch: z.string(),
     nodeId: z.string().optional(),
     projectId: z.string().optional(),
+    // The port of the whole folder, for its launches; absent when it has none.
+    port: z.number().int().min(1).max(65_535).optional(),
     members: z.array(WorktreeSetMemberSchema),
     // The repositories left out, by label, such as one without a commit.
     skipped: z.array(z.string())
@@ -139,10 +143,13 @@ export const WorktreeSetsResultSchema = z.object({
     sets: z.array(WorktreeSetSchema)
 });
 
-// Made for a person; a set the branch already has in this folder, with every repository in place, is answered as it stands.
+/*
+ * Made for a person. A set the branch already has in this folder is answered as it stands, and refused with `worktree-taken`
+ * when it lacks a repository the folder holds now.
+ */
 export const WorktreeSetAddPayloadSchema = z.object({
     folder: z.string().min(1),
-    // Made in every repository of the folder at the HEAD of its own checkout.
+    // Made in every repository of the folder at the HEAD of its own checkout; refused with `branch-exists` when one already has it.
     branch: z.string().min(1),
     projectId: z.string().optional(),
     // As for `git.worktree-add`, for the whole folder of the set.

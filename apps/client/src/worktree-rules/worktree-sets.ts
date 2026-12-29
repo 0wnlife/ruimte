@@ -32,7 +32,7 @@ function summedWork(works: readonly WorktreeWork[]): WorktreeWork | undefined {
     };
 }
 
-/* A set as one worktree: its folder, its branch, the node it was made for and the work of every member together. */
+/* A set as one worktree: its folder, its branch, its port, the node it was made for and the work of every member together. */
 export function setAsWorktree(set: WorktreeSet): Worktree {
     const work = summedWork(set.members.flatMap((member) => (member.work === undefined ? [] : [member.work])));
 
@@ -41,6 +41,7 @@ export function setAsWorktree(set: WorktreeSet): Worktree {
         branch: set.branch,
         ...(set.nodeId === undefined ? {} : { nodeId: set.nodeId }),
         ...(set.projectId === undefined ? {} : { projectId: set.projectId }),
+        ...(set.port === undefined ? {} : { port: set.port }),
         ...(set.members.length > 0 && set.members.every((member) => member.missing === true) ? { missing: true } : {}),
         ...(work === undefined ? {} : { work })
     };

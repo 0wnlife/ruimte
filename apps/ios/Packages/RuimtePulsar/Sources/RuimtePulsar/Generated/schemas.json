@@ -58581,6 +58581,11 @@
           "projectId": {
             "type": "string"
           },
+          "port": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 65535
+          },
           "members": {
             "type": "array",
             "items": {
@@ -58808,6 +58813,9 @@
       "folder": {
         "type": "string",
         "minLength": 1
+      },
+      "inspect": {
+        "type": "boolean"
       }
     },
     "required": [
@@ -58834,6 +58842,11 @@
             },
             "projectId": {
               "type": "string"
+            },
+            "port": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 65535
             },
             "members": {
               "type": "array",

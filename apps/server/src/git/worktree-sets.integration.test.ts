@@ -111,12 +111,54 @@ test('a person gets the set a branch already has, and a new one with the port th
     expect(again).toEqual({ created: false, set: first.set });
     expect(asked).toEqual([4311]);
 
-    // One repository short, it is no place to start and no other set takes its branch.
+    // With another branch out in one repository, or without that repository, it is no place to start.
+    const lacksWeb = { code: 'worktree-taken', message: expect.stringContaining('not with web on that branch') };
+    await gitIn(join(first.set.path, 'web'), ['switch', '--quiet', '-c', 'aside']);
+    await expect(sets.addOrOpen(plain, { branch: 'mine' }, origin)).rejects.toMatchObject(lacksWeb);
+    await gitIn(join(first.set.path, 'web'), ['switch', '--quiet', 'mine']);
+    await gitIn(join(plain, 'web'), ['branch', '-D', 'aside']);
     await worktrees.remove(join(plain, 'web'), join(first.set.path, 'web'), { keepBranch: true });
-    await expect(sets.addOrOpen(plain, { branch: 'mine' }, origin)).rejects.toMatchObject({ code: 'worktree-taken' });
+    await expect(sets.addOrOpen(plain, { branch: 'mine' }, origin)).rejects.toMatchObject(lacksWeb);
 
     await sets.remove(plain, first.set.path, { force: true });
     await gitIn(join(plain, 'web'), ['branch', '-D', 'mine']);
+});
+
+test('a person gets no set on a branch one repository already has, which would mix old work with new', async () => {
+    await gitIn(join(plain, 'web'), ['branch', 'old']);
+
+    await expect(sets.addOrOpen(plain, { branch: 'old' }, { madeBy: 'client' })).rejects.toMatchObject({
+        code: 'branch-exists',
+        message: expect.stringContaining('in web')
+    });
+    expect(await sets.list(plain, { inspect: false })).toEqual([]);
+
+    await gitIn(join(plain, 'web'), ['branch', '-D', 'old']);
+});
+
+test('two windows that ask for the same branch at once get the one set', async () => {
+    const ask = () => sets.addOrOpen(plain, { branch: 'twice' }, { madeBy: 'client' });
+    const [first, second] = await Promise.all([ask(), ask()]);
+
+    expect([first.created, second.created]).toEqual([true, false]);
+    expect(second.set).toEqual(first.set);
+
+    await sets.remove(plain, first.set.path);
+});
+
+test('a repository that came after a set was made is named instead of a set that lacks it', async () => {
+    const growing = join(root, 'growing');
+    await initRepo(join(growing, 'one'), { 'one.md': 'one\n' });
+    const origin = { madeBy: 'client' } as const;
+    const { set } = await sets.addOrOpen(growing, { branch: 'grow' }, origin);
+    await initRepo(join(growing, 'two'), { 'two.md': 'two\n' });
+
+    await expect(sets.addOrOpen(growing, { branch: 'grow' }, origin)).rejects.toMatchObject({
+        code: 'worktree-taken',
+        message: expect.stringContaining('not with two on that branch')
+    });
+
+    await sets.remove(growing, set.path);
 });
 
 test('a branch that is taken in one repository makes nothing, and what was made before it is taken back', async () => {

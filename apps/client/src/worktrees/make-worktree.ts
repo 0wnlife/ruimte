@@ -17,6 +17,8 @@ export interface MadeWorktree {
     worktree: Worktree;
     /* The ignored files of the project that did not arrive in it. */
     uncopied: UncopiedFile[];
+    /* The repositories of the project a set was made without; empty for a worktree of one repository. */
+    skipped: string[];
 }
 
 /* Makes what a person asked for, a set as one worktree, or answers the one the branch already has. */
@@ -25,11 +27,11 @@ export async function makeWorktree(want: WorktreeWant, { transport, folder, proj
         const { scope: _scope, ...asked } = want;
         const { worktree, uncopied = [] } = await perform('worktree.create', asked);
 
-        return { worktree, uncopied };
+        return { worktree, uncopied, skipped: [] };
     }
 
     const { scope: _scope, ...asked } = want;
     const { set, uncopied = [] } = await transport.request('git.worktreeSetAdd', { folder, projectId, ...asked });
 
-    return { worktree: setAsWorktree(set), uncopied };
+    return { worktree: setAsWorktree(set), uncopied, skipped: set.skipped };
 }

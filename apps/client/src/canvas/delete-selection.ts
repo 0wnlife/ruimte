@@ -73,8 +73,10 @@ export function deleteSelectionAsking(
             return { folder, worktrees: [] };
         }
 
-        // A worktree set goes only as a whole, from its own dialog, so none of its worktrees is offered here.
-        const { sets } = machineAnswers(transport.connection, 'git.worktreeSets') ? await transport.request('git.worktreeSets', { folder }) : { sets: [] };
+        // A worktree set goes only as a whole, from its own dialog, so none of its worktrees is offered here. Which those are takes no count.
+        const { sets } = machineAnswers(transport.connection, 'git.worktreeSets')
+            ? await transport.request('git.worktreeSets', { folder, inspect: false })
+            : { sets: [] };
         const left = withoutSetMembers(leftListed, sets);
 
         if (left.length === 0) {

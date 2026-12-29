@@ -114,6 +114,34 @@ test('git.worktree-list reads the tests of a worktree only for a client that has
     expect(JSON.stringify(replies[0])).not.toContain('tests');
 });
 
+test('git.worktreeSets tells the port of a set, and reads its members only for a client that did not turn that off', async () => {
+    const inspected: boolean[] = [];
+    const dispatcher = new Dispatcher();
+    const set = { path: '/wt/try/app', branch: 'try', members: [{ label: 'api', main: '/app/api', path: '/wt/try/app/api' }], skipped: [] };
+    gitArea(
+        gitDepsWith({
+            sets: {
+                list: async (_folder: string, { inspect }: { inspect: boolean }) => {
+                    inspected.push(inspect);
+
+                    return [set];
+                }
+            } as never,
+            tests: { describeAll: async (listed) => listed.map((one) => ({ ...one, tests: {} })) },
+            ports: { describeAll: (listed: object[]) => listed.map((one) => ({ ...one, port: 4310 })) } as never
+        })
+    ).handlers?.(dispatcher);
+    const replies: ServerFrame[] = [];
+    const client = { id: 'desktop', closed: false, send: (frame: ServerFrame) => replies.push(frame) };
+
+    await dispatcher.handle(client, JSON.stringify({ id: 'a', type: 'git.worktreeSets', payload: { folder: '/app' } }));
+    await dispatcher.handle(client, JSON.stringify({ id: 'b', type: 'git.worktreeSets', payload: { folder: '/app', inspect: false } }));
+
+    expect(inspected).toEqual([true, false]);
+    expect(replies).toMatchObject([{ result: { sets: [{ port: 4310, members: [{ tests: {} }] }] } }, { result: { sets: [{ ...set, port: 4310 }] } }]);
+    expect(JSON.stringify(replies[1])).not.toContain('tests');
+});
+
 test('git.worktreeSetAdd makes a set for the person, after the folder and the port they typed are judged', async () => {
     const added: unknown[] = [];
     const dispatcher = new Dispatcher();

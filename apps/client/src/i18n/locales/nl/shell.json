@@ -282,7 +282,11 @@
         "own": "Alleen {{name}}",
         "every_one": "{{count}} repository",
         "every_other": "Alle {{count}} repositories",
-        "everyHint": "Je krijgt één map met een worktree van elke repository, allemaal op deze branch. Elke repository begint bij zijn eigen HEAD."
+        "everyHint": "Je krijgt één map met een worktree van elke repository, allemaal op deze branch. Elke repository begint bij zijn eigen HEAD.",
+        "skipped_one": "{{repos}} zit niet in deze worktree, omdat git er geen commit in vindt.",
+        "skipped_other": "{{repos}} zitten niet in deze worktree, omdat git er geen commit in vindt.",
+        "skippedToast": "De nieuwe worktree mist een repository",
+        "tooMany": "Deze map bevat te veel repositories voor een worktree van allemaal."
     },
     "newWorktreeChat": {
         "title": "Nieuwe chat in worktree",
@@ -292,7 +296,6 @@
         "baseCommit": "Basis: {{commit}} {{subject}}",
         "baseMissing": "Deze repository heeft geen branch, tag of commit met die naam.",
         "reusesWorktree": "Deze branch heeft al een worktree. De chat opent daarin.",
-        "reusesSet": "Deze branch heeft al een worktree van elke repository. De chat opent daarin.",
         "baseLooking": "De basis opzoeken…",
         "baseEmpty": "Typ een branch, tag of commit om vanaf te beginnen.",
         "noProvider": "Installeer eerst een agent zoals Claude Code of Codex op deze machine.",
@@ -301,6 +304,7 @@
         "accountOf": "{{provider}}-account",
         "defaultAccount": "Standaard",
         "start": "Starten",
+        "startAnyway": "Toch starten",
         "starting": "Bezig met starten…",
         "failed": "Kon de chat niet starten",
         "noCanvas": "Open een canvas om de chat op te zetten.",

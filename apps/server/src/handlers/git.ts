@@ -201,9 +201,10 @@ function registerRequests(dispatcher: Dispatcher, deps: GitDeps): void {
     dispatcher.register('git.worktreeSets', async (payload) => {
         await refuse(payload.folder);
 
-        const listed = await sets.list(payload.folder);
+        const inspect = payload.inspect !== false;
+        const listed = ports.describeAll(await sets.list(payload.folder, { inspect }));
 
-        return { sets: await Promise.all(listed.map(async (set) => ({ ...set, members: await tests.describeAll(set.members) }))) };
+        return { sets: inspect ? await Promise.all(listed.map(async (set) => ({ ...set, members: await tests.describeAll(set.members) }))) : listed };
     });
 
     dispatcher.register('git.worktreeSetAdd', async ({ folder, branch, projectId, port }) => {
