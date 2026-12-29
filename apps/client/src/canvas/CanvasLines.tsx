@@ -356,7 +356,7 @@ export function CanvasLineTool({ onDraftChange }: { onDraftChange(line: ProjectC
     };
     return (
         <div
-            className="absolute inset-0 z-10 cursor-crosshair"
+            className="pointer-events-auto absolute inset-0 z-10 cursor-crosshair"
             onContextMenu={(event) => {
                 event.preventDefault();
                 event.stopPropagation();

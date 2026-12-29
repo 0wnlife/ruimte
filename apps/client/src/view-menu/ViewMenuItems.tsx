@@ -29,6 +29,7 @@ import { useDatabaseViewShareRefusal } from '@/database/view-sharing';
 import { SlotMenuItems } from '@/extensions/SlotSurfaces';
 import { FileActionItems } from '@/files/FileActionItems';
 import { canSplit, cellAt, cellCount, cellsRightOf, freeViewFor, isTabHost, maximizedCell, type CellAt } from '@/layout/split';
+import { CombineItems } from '@/main-canvas/MainCanvasItems';
 import { FlagSubmenu } from '@/project/FlagSubmenu';
 import { MoveChatItems } from '@/project/MoveChatItems';
 import { askDeleteView, askViewSettings, openSessionInKind, setViewShared } from '@/project/views';
@@ -121,6 +122,8 @@ export function ViewMenuItems({ viewId, kind, onSidebar = false }: ViewMenuItems
                     <Icon icon={Copy} size={14} /> {t('sidebar.duplicate')}
                 </Menu.Item>
             )}
+
+            {kind === 'canvas' && <CombineItems viewId={viewId} />}
 
             {kindRows && <Menu.Separator />}
             {conversation && (
