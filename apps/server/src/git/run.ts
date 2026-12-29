@@ -4,6 +4,7 @@ import {
     currentGit,
     gitBelow,
     gitCacheKey,
+    gitInside,
     gitNative,
     gitPaths,
     gitWithin,
@@ -110,6 +111,11 @@ export async function readGit(args: string[], cwd: string, timeoutMs: number = R
 export type LeftOut = (top: string) => Promise<readonly string[]>;
 
 export const LEAVE_NOTHING_OUT: LeftOut = async () => [];
+
+/* Leaves out the machine's own state. Inside an environment there is none, and a path there is another folder on the machine. */
+export function machineStateIn(home: { stateWithin(folder: string): Promise<string[]> }): LeftOut {
+    return async (top) => (gitInside() ? [] : await home.stateWithin(top));
+}
 
 /* The pathspec tail of a git run over a whole checkout that leaves these paths out, relative to its top; nothing for none. */
 export function leavingOut(paths: readonly string[], include: readonly string[] = []): string[] {
@@ -268,8 +274,7 @@ export async function streamTimedOn(
             onSpawn: (stop) => {
                 kill = stop;
                 options.onSpawn?.(stop);
-            },
-            killAfterMs: null
+            }
         });
     } finally {
         clearTimeout(timer);

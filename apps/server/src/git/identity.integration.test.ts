@@ -121,7 +121,8 @@ test.skipIf(process.platform === 'win32')('a read of a git that hangs fails inst
     const pidFile = join(root, 'hanging.pid');
     await mkdir(bin);
     // Out of the group git is ended with, and holding its pipes, so only the limit itself can end the wait.
-    await writeFile(join(bin, 'git'), `#!/bin/sh\nset -m\n(trap '' TERM HUP; exec sleep 30) &\necho $! > '${pidFile}'\nwait\n`, { mode: 0o755 });
+    // By bash, since dash has no job control without a terminal and would leave the child in the group.
+    await writeFile(join(bin, 'git'), `#!/usr/bin/env bash\nset -m\n(trap '' TERM HUP; exec sleep 30) &\necho $! > '${pidFile}'\nwait\n`, { mode: 0o755 });
     const path = process.env.PATH;
     jest.useFakeTimers();
     let pid = NaN;

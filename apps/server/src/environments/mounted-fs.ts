@@ -161,10 +161,6 @@ export class MountedFs implements ProjectFs {
         });
     }
 
-    connect(host: string, port: number, options: { timeoutMs: number }): Promise<boolean> {
-        return this.inside.connect(host, port, options);
-    }
-
     async run(argv: readonly string[], options: RunOptions): Promise<RunResult> {
         return await this.inside.run(argv, { ...options, cwd: this.toProgram(options.cwd) });
     }

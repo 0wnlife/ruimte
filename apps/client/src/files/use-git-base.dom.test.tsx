@@ -61,6 +61,11 @@ test.each([
     expect(machine.requests('git.diff')).toHaveLength(2);
     expect(page.host.querySelector('output')?.dataset.checkout).toBe('1');
 
+    // The same path inside an environment is another checkout.
+    await act(async () => machine.emit('git.changed', { cwd, projectId: 'inside' }));
+    expect(machine.requests('git.diff')).toHaveLength(2);
+    expect(page.host.querySelector('output')?.dataset.checkout).toBe('1');
+
     for (const changedPaths of [[path], [directory], undefined]) {
         const before = machine.requests('git.diff').length;
         await act(async () => machine.emit('git.changed', { cwd, ...(changedPaths === undefined ? {} : { changedPaths }) }));

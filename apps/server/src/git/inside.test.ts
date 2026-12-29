@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import { mkdir, mkdtemp, readdir, rm, symlink } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { ProjectFsError } from '../disk/fs-error.ts';
 import { projectKey } from '../disk/place-key.ts';
 import type { Mount } from '../environments/boot.ts';
 import { MountedFs } from '../environments/mounted-fs.ts';
@@ -10,11 +11,11 @@ import { answer, gitArgs, scriptedGit } from '../testing/scripted-git.ts';
 import { folderKey } from './checkpoints.ts';
 import { readConflict } from './conflict.ts';
 import { gitExecutorOn, onGit, onMachine } from './executor.ts';
+import { findCommits } from './find-commits.ts';
 import { readMergeHooks } from './merge-hooks.ts';
 import { listRepos } from './repos.ts';
 import { checkoutHost } from './worktree-host.ts';
 import type { WorktreeAgents } from './worktree-merge.ts';
-import { insideWorktreeFolder } from './worktree-root.ts';
 import { WorktreeSetRegister } from './worktree-set-register.ts';
 import { WorktreeSets } from './worktree-sets.ts';
 import { Worktrees } from './worktrees.ts';
@@ -164,11 +165,6 @@ describe('worktrees inside an environment', () => {
         expect(fs.ran.map(({ argv }) => gitArgs(argv).slice(0, 2).join(' '))).not.toContain('worktree remove');
         expect(fs.ran.map(({ argv }) => gitArgs(argv).slice(0, 2).join(' '))).not.toContain('worktree prune');
     });
-
-    test('follow a root a person chose for the environment', () => {
-        expect(insideWorktreeFolder('/work/app')).toBe('/work/worktree/app');
-        expect(insideWorktreeFolder('/work/app', '/trees')).toMatch(/^\/trees\/app-[0-9a-f]{8}$/);
-    });
 });
 
 test('a worktree set inside an environment is known in its next life, and never on the machine or in another one', async () => {
@@ -204,6 +200,14 @@ describe('the repositories of a folder inside an environment', () => {
 
         await expect(onGit(gitExecutorOn(fs), () => listRepos('/work'))).rejects.toMatchObject({ code: 'ended' });
     });
+});
+
+test('commits are not reported as missing when the environment is gone', async () => {
+    const fs = environment(() => {
+        throw new ProjectFsError('ended', 'the environment stopped');
+    }).seed({ '/work/app/a': '' });
+
+    await expect(onGit(gitExecutorOn(fs), () => findCommits('/work/app', undefined, ['abc1234']))).rejects.toMatchObject({ code: 'ended' });
 });
 
 describe('what a person decides on inside an environment', () => {

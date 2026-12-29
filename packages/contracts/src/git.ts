@@ -106,8 +106,11 @@ export const WorktreeRemoveResultSchema = z.object({
 export type WorktreeRemoveResult = z.infer<typeof WorktreeRemoveResultSchema>;
 
 export const GitWorktreesEventSchema = z.object({
-    repo: z.string()
+    repo: z.string(),
+    // A project of the environment the repository lies in, one event for each; absent for a repository on the machine.
+    projectId: z.string().optional()
 });
+export type GitWorktreesEvent = z.infer<typeof GitWorktreesEventSchema>;
 
 export const WorktreeSetsPayloadSchema = z.object({
     // The project folder whose sets are asked for.
@@ -265,6 +268,8 @@ export type GitReposResult = z.infer<typeof GitReposResultSchema>;
 
 export const GitStatusEventSchema = z.object({
     cwd: z.string(),
+    // The project the watch was asked for when the checkout is inside an environment; absent for one on the machine.
+    projectId: z.string().optional(),
     status: GitStatusSchema
 });
 export type GitStatusEvent = z.infer<typeof GitStatusEventSchema>;
@@ -273,6 +278,8 @@ export type GitStatusEvent = z.infer<typeof GitStatusEventSchema>;
 // modified file leaves the status alone while its diff changed.
 export const GitChangedEventSchema = z.object({
     cwd: z.string(),
+    // As in `git.status`.
+    projectId: z.string().optional(),
     // Absolute working-tree paths; absent when metadata or an unnamed event can affect any file.
     changedPaths: z.array(z.string()).optional()
 });

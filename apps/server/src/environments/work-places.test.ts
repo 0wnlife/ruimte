@@ -152,7 +152,11 @@ describe('the work of a project', () => {
         const account = join(root, 'account');
 
         await mkdir(account);
-        environments.useAgents({ clis: () => [], accountFolders: () => [{ kind: 'claude', folder: account }] } satisfies EnvironmentAgents);
+        environments.useAgents({
+            clis: () => [],
+            installLine: () => null,
+            accountFolders: () => [{ kind: 'claude', folder: account }]
+        } satisfies EnvironmentAgents);
         await environments.bind('app', ENVIRONMENT);
         expect(guests.at(-1)!.options.roots).toEqual(['/workspace', '/trees']);
     });

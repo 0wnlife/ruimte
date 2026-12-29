@@ -40,8 +40,6 @@ export interface StreamOptions {
     stdin?: string;
     /* Keeps only the last this many characters of stdout while it streams, so a huge answer never sits whole in memory. */
     keepTail?: number;
-    /* `killAfterMs` of the port. */
-    killAfterMs?: number | null;
 }
 
 export interface GitExecutor {
@@ -202,7 +200,8 @@ export function gitExecutorOn(fs: ProjectFs): GitExecutor {
                     stdin: options.stdin,
                     timeoutMs: null,
                     signal: canceled.signal,
-                    killAfterMs: options.killAfterMs,
+                    // On the machine an end stays one SIGTERM, since a hook may still be putting changes back.
+                    killAfterMs: fs.place.kind === 'machine' ? null : undefined,
                     stdout: limit,
                     stderr: limit,
                     onOutput: (chunk, stream) => readers[stream].take(chunk)

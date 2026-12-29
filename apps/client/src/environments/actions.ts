@@ -76,13 +76,14 @@ export function refreshListed(owner: EnvironmentOwner, environment: string | nul
 }
 
 const FAILED_TOAST = 'environment-failed:';
+const INSTALL_FAILED_TOAST = 'environment-install-failed:';
 
 export function failedToastId(owner: EnvironmentOwner): string {
     return `${FAILED_TOAST}${owner.endpointId}:${owner.projectId}`;
 }
 
 export function isFailedToast(id: string): boolean {
-    return id.startsWith(FAILED_TOAST);
+    return id.startsWith(FAILED_TOAST) || id.startsWith(INSTALL_FAILED_TOAST);
 }
 
 /* Only a change into `failed` says so, and only for the project on screen; one toast per project, replaced by the next. */
@@ -105,13 +106,16 @@ export function announceFailure(owner: EnvironmentOwner, previous: EnvironmentSt
     });
 }
 
-/* An install that turned `failed` says so once, for the project on screen, with what the installer said. */
+/*
+ * An install this client saw running that turned `failed` says so once, for the project on screen, with what the installer
+ * said. The machine keeps a failed one, which the environment dialog shows, so a first look at it is no news.
+ */
 export function announceInstallFailure(owner: EnvironmentOwner, previous: EnvironmentStatus | null, status: EnvironmentStatus): void {
     const open = environmentProject();
     const install = status.install;
     if (
         install?.state !== 'failed' ||
-        previous?.install?.state === 'failed' ||
+        previous?.install?.state !== 'installing' ||
         open === null ||
         open.endpointId !== owner.endpointId ||
         open.projectId !== owner.projectId
@@ -120,6 +124,7 @@ export function announceInstallFailure(owner: EnvironmentOwner, previous: Enviro
     }
     const cli = status.clis?.find((each) => each.kind === install.kind)?.title ?? install.kind;
     useToasts.getState().show({
+        id: `${INSTALL_FAILED_TOAST}${owner.endpointId}:${owner.projectId}`,
         kind: 'error',
         title: i18next.t('shell:environment.installFailed', { cli }),
         ...(install.detail === undefined ? {} : { description: install.detail })

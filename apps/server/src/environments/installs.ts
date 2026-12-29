@@ -1,4 +1,5 @@
 import { stripVTControlCharacters } from 'node:util';
+import { CodedError } from '@adecore/agents';
 import type { SpawnChatProcess } from '@adecore/agents/chat';
 import type { EnvironmentInstall } from '@ruimte/contracts';
 import { bestEffort } from '../best-effort.ts';
@@ -32,14 +33,15 @@ export interface InstallHost {
 /* One install, told from a later one of the same project by its identity. */
 interface Install {
     status: EnvironmentInstall;
-    stop(): Promise<void>;
+    stop(): Promise<unknown>;
 }
 
 /* An installer that runs inside. */
 interface Installer {
     // The last of what it said; rejects with why it failed.
     readonly ended: Promise<string>;
-    stop(): Promise<void>;
+    /* `left` when something of it may still run inside. */
+    stop(): Promise<'gone' | 'left'>;
 }
 
 /* The CLIs being installed inside environments, one at a time per project, and the last one of each that failed. */
@@ -65,21 +67,25 @@ export class EnvironmentInstalls {
         const running = this.of(key);
 
         if (cli === null) {
-            throw new Error(`Ruimte drives no CLI ${kind}, so it has nothing to install inside an environment`);
+            throw new CodedError('environment-cli-unknown', `Ruimte drives no CLI ${kind}, so it has nothing to install inside an environment`);
         }
-        if (cli.install === null) {
-            throw new Error(
+
+        const line = this.agents.installLineOf(cli);
+
+        if (line === null) {
+            throw new CodedError(
+                'environment-cli-not-installable',
                 `Ruimte has no way to install ${cli.title} inside an environment: its provider gives no install line that runs on Linux, and ${cli.executable} on this machine is not from an npm package. Install it there by hand.`
             );
         }
         if (placement === undefined) {
-            throw new Error('The environment is not ready; start it first');
+            throw new CodedError('environment-not-ready', 'The environment is not ready; start it first');
         }
         if (running?.state === 'installing') {
-            throw new Error(`${this.agents.cliOf(running.kind)?.title ?? 'A CLI'} is already being installed`);
+            throw new CodedError('environment-busy', `${this.agents.cliOf(running.kind)?.title ?? 'A CLI'} is already being installed`);
         }
 
-        const installer = this.run(placement, cli, cli.install);
+        const installer = this.run(placement, cli, line);
         const install: Install = { status: { kind, state: 'installing' }, stop: installer.stop };
 
         this.installs.set(key, install);
@@ -166,16 +172,27 @@ export class EnvironmentInstalls {
         const inside = insideProcess(`install-${cli.kind}`, (argv) => this.runner.run(placement, argv));
         const { promise: ended, resolve, reject } = Promise.withResolvers<string>();
         let exited = false;
+        // The stop at the deadline ends the exec client too, whose exit is then no news of its own.
+        let late = false;
         let child: ChatProcess | null = null;
         let timer: ReturnType<typeof setTimeout> | undefined;
         let output: Promise<[string, string]> = Promise.resolve(['', '']);
 
-        const stop = async (): Promise<void> => {
+        const fail = (reason: unknown): void => {
+            if (!late) {
+                clearTimeout(timer);
+                reject(reason);
+            }
+        };
+        const stop = async (): Promise<'gone' | 'left'> => {
             clearTimeout(timer);
-            await inside.stop();
+            const answer = await inside.stop();
+
             if (!exited) {
                 child?.kill('SIGKILL');
             }
+
+            return answer;
         };
 
         try {
@@ -192,6 +209,9 @@ export class EnvironmentInstalls {
                     void inside.ended();
                     // The deadline holds until the pipes end too: what the installer left in the background may keep them open.
                     void output.then(([stdout, stderr]) => {
+                        if (late) {
+                            return;
+                        }
                         clearTimeout(timer);
                         const said = lastLines(stderr) || lastLines(stdout);
 
@@ -200,12 +220,11 @@ export class EnvironmentInstalls {
                         } else {
                             reject(new Error(`The installer of ${cli.title} ended with ${code ?? 'a signal'}${said === '' ? '' : `: ${said}`}`));
                         }
-                    }, reject);
+                    }, fail);
                 },
                 onError: (error) => {
                     exited = true;
-                    clearTimeout(timer);
-                    reject(error);
+                    fail(error);
                 }
             });
         } catch (e) {
@@ -218,8 +237,13 @@ export class EnvironmentInstalls {
         output = Promise.all([lastOf(child.stdout, MAX_SAID_LENGTH), child.stderr === undefined ? '' : lastOf(child.stderr, MAX_SAID_LENGTH)]);
         output.catch(() => undefined);
         timer = setTimeout(() => {
-            // Told only once it is gone inside, so another try never runs beside it.
-            void stop().finally(() => reject(new Error(`The installer of ${cli.title} did not end within ${INSTALL_TIMEOUT_MS / 60_000} minutes`)));
+            late = true;
+            // Told only once the stop inside answered, so another try runs beside it only where that stop could not end it.
+            void stop().then((answer) => {
+                const left = answer === 'left' ? '. Something it started may still run inside' : '';
+
+                reject(new Error(`The installer of ${cli.title} did not end within ${INSTALL_TIMEOUT_MS / 60_000} minutes${left}`));
+            }, reject);
         }, INSTALL_TIMEOUT_MS);
         child.stdin.write(stdinLine(placement.path === '' ? {} : { PATH: placement.path }));
         child.stdin.end();
