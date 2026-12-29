@@ -37,6 +37,8 @@ export interface Repository {
     sharesEnvironment(left: string, right: string): boolean;
 }
 
+// Matching them with the register looks at each for each record, so their number is limited before that as well.
+const MAX_MATCHED = 1000;
 // Names at the end of a path that are tried on this machine; each costs two looks at the disk.
 const MAX_NAMES = 24;
 // A process inside writes what git lists, so how many of them this machine is searched for is decided here.
@@ -66,10 +68,12 @@ export async function standingOf(path: string): Promise<Standing['kind']> {
 /* Every worktree git lists with where it stands. Only one git does not find costs more than a look at its folder. */
 export async function locateWorktrees(repository: Repository, entries: readonly Listed[]): Promise<LocatedWorktree[]> {
     const seen = await mapLimited(entries, MAX_AT_ONCE, async (entry) => (entry.prunable ? 'missing' : await standingOf(entry.path)));
-    const recorded = recordedPaths(repository, entries, (entry) => seen[entries.indexOf(entry)] === 'there');
-
-    const absent = entries.filter((_, index) => seen[index] !== 'there');
-    // Those the register has first: the rest may be made up.
+    const there = new Set(entries.filter((_, index) => seen[index] === 'there'));
+    // Those that stand here first, then those the register has by this very path: the rest may be made up.
+    const rank = (entry: Listed): number => (there.has(entry) ? 0 : repository.records.has(entry.path) ? 1 : 2);
+    const matched = [...entries].sort((left, right) => rank(left) - rank(right)).slice(0, MAX_MATCHED);
+    const recorded = recordedPaths(repository, matched, (entry) => there.has(entry));
+    const absent = matched.filter((entry) => !there.has(entry));
     const sought = new Set([...absent.filter((entry) => recorded.has(entry)), ...absent.filter((entry) => !recorded.has(entry))].slice(0, MAX_SOUGHT));
 
     return await mapLimited(
@@ -152,7 +156,7 @@ function hereOf(): PlaceKey | null {
 }
 
 /* A path as git wrote it down, whichever project's environment it goes by here. */
-function pathInside(path: string): string {
+export function pathInside(path: string): string {
     return readInsideOnly(path)?.path ?? path;
 }
 
