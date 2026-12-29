@@ -37,6 +37,11 @@ const SNAPSHOT_BUSY_PASSES = 2;
 const MAX_TYPED_LINE = 1000;
 export const START_LINE_ENV = 'RUIMTE_START_LINE';
 
+/* The variable a first line goes through when it is too long to type, which the shell has to start with; none for one that is typed. */
+export function startLineVariables(line: string | undefined): Record<string, string> {
+    return line !== undefined && Buffer.byteLength(line) > MAX_TYPED_LINE ? { [START_LINE_ENV]: line } : {};
+}
+
 export const RESTORED_TEXT = '[session restored, previous shell ended]';
 const RESTORED_MARKER = `\r\n\x1b[2m${RESTORED_TEXT}\x1b[0m\r\n`;
 
@@ -71,7 +76,8 @@ interface SessionOptions {
     // Shown dimmed above the first prompt, for what the shell cannot tell on its own (the linked context).
     motd?: string;
     hookToken: string;
-    // Set for a session inside an environment, whose exec client passes no signal on: what reaches the process there.
+    // Set for a session inside an environment, whose exec client passes no signal on: what reaches the process there. Its
+    // shell already has the `startLineVariables` of `command`, since `env` stays with the exec client.
     inside?: SessionInside;
     deliver(clientId: string, data: string): void;
     /* A screen was taken for this client, so whatever it still holds back of this session's output is in it. */
@@ -196,7 +202,8 @@ export class Session {
         }
 
         const command = options.command;
-        const long = command !== undefined && Buffer.byteLength(command) > MAX_TYPED_LINE;
+        const lineVariables = startLineVariables(command);
+        const long = START_LINE_ENV in lineVariables;
         const editor = options.env.RUIMTE_ZLE_INTEGRATION === '1' ? openShellEditor(options.env, this.shellPrompt) : null;
         try {
             this.pty = options.adapter.spawn({
@@ -205,7 +212,7 @@ export class Session {
                 cwd: options.cwd,
                 cols: options.cols,
                 rows: options.rows,
-                env: long ? { ...options.env, [START_LINE_ENV]: command } : options.env
+                env: this.inside === null ? { ...options.env, ...lineVariables } : options.env
             });
         } catch (error) {
             this.shellPrompt.dispose();

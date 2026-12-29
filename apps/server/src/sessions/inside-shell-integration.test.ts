@@ -19,7 +19,7 @@ afterEach(async () => {
 function insideEverywhere(runs: BootRun[], mounts: { host: string; inside: string }[]): TerminalEnvironments {
     return {
         ownerOf: () => ({ kind: 'project', projectId: 'p1' }),
-        placeTerminal: ({ run }): Promise<TerminalPlace> => {
+        placeTerminal: ({ run, sessionId }): Promise<TerminalPlace> => {
             runs.push(run);
 
             return Promise.resolve({
@@ -27,6 +27,7 @@ function insideEverywhere(runs: BootRun[], mounts: { host: string; inside: strin
                 terminal: {
                     shell: 'exec-client',
                     args: ['boot'],
+                    env: { RUIMTE_SESSION_ID: sessionId },
                     hostPath: (path: string) => hostPath(path, mounts),
                     hostFile: () => null,
                     pidFile: '/tmp/pid',

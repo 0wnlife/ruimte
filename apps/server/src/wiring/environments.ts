@@ -46,6 +46,8 @@ export function wireEnvironments(
         places: {
             ofProcess: (launch) => environments.ofProcess(withRuimteMcp(launch)),
             ofProtocol: (launch) => environments.ofProtocol(withRuimteMcp(launch)),
+            ofMachine: (launch) => environments.ofMachine(withRuimteMcp(launch)),
+            startedInside: (spawn) => environments.startedInside(spawn),
             inDaemon: (launch) => environments.inDaemon(withRuimteMcp(launch))
         }
     };

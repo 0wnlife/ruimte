@@ -28,6 +28,8 @@ type ChatProcess = ReturnType<SpawnChatProcess>;
 export interface InsideTerminal extends InsideProcess {
     readonly shell: string;
     readonly args: string[];
+    // What that program runs with: the machine's own variables, never those of the process inside, which could send it elsewhere.
+    readonly env: Record<string, string>;
     // The folder here a path inside stands for (`hostPath` in boot.ts); null for one no mount shows.
     hostPath(path: string): string | null;
     // The file here a path inside names, its links followed; null for one that is not there or leads out of the mounts.
@@ -42,6 +44,11 @@ export interface TerminalStart {
     // The kind of the CLI the terminal is started for.
     agent?: string | undefined;
     variables: StartVariables;
+    /*
+     * More variables of the process inside, which go in as they are. Asked only once the place is known and just before they
+     * are written, for a first line whose prompt is taken from where it waits: a start refused earlier leaves it there.
+     */
+    lateVariables?: (() => Promise<Readonly<Record<string, string>>>) | undefined;
 }
 
 type InsideLookup = Extract<PlaceLookup, { kind: 'inside' }>;
@@ -61,11 +68,31 @@ export class InsideStarts {
     }
 
     /* The program and folder of a terminal inside, its variables going through a file written first. */
-    async terminal({ placement, cwd }: InsideLookup, { sessionId, run, agent, variables }: TerminalStart): Promise<InsideTerminal> {
-        const cli = agent === undefined ? null : this.agents.cliOf(agent);
-        const file = await this.writeEnvFile(placement, this.agents.insideEnv(variables, cli, placement));
+    async terminal({ placement, cwd }: InsideLookup, start: TerminalStart): Promise<InsideTerminal> {
         // A terminal whose exec failed before the boot script ran leaves its variable file; it goes with the pid file.
-        const process = this.process(sessionId, placement, [file]);
+        const leftovers: string[] = [];
+        // Before anything is waited for, so the way back to the machine cannot end while the terminal is placed.
+        const process = this.process(start.sessionId, placement, leftovers);
+
+        try {
+            return await this.terminalOf(placement, cwd, start, process, leftovers);
+        } catch (e) {
+            void process.ended();
+            throw e;
+        }
+    }
+
+    private async terminalOf(
+        placement: Placement,
+        cwd: string,
+        { run, agent, variables, lateVariables }: TerminalStart,
+        process: InsideProcess,
+        leftovers: string[]
+    ): Promise<InsideTerminal> {
+        const cli = agent === undefined ? null : this.agents.cliOf(agent);
+        const env = this.agents.insideEnv(variables, cli, placement);
+        const file = await this.writeEnvFile(placement, { ...env, ...(await lateVariables?.()) });
+        leftovers.push(file);
         const integration = run.kind === 'shell' && run.integration !== undefined ? await this.integrationIn(placement, run.integration) : null;
         const [shell, ...args] = insideCommand(
             placement.tty,
@@ -77,6 +104,7 @@ export class InsideStarts {
             ...process,
             shell: shell!,
             args,
+            env: { ...this.runner.env, TERM: 'xterm-256color', COLORTERM: 'truecolor' },
             // It reports its cwd as its mount inside, which the session maps back here through the mounts.
             hostPath: (path) => hostPath(path, placement.mounts),
             hostFile: (path) => hostFile(path, placement.mounts),
@@ -144,10 +172,10 @@ export class InsideStarts {
         };
     }
 
-    /* A process inside that holds the way back to the machine until it ended. */
+    /* A process inside that holds the way back to the machine until it ended; throws when that way is gone. */
     private process(id: string, placement: Placement, leftovers: readonly string[] = []): InsideProcess {
-        const process = insideProcess(id, (argv) => this.runner.run(placement, argv), leftovers);
         const release = placement.holdRelay();
+        const process = insideProcess(id, (argv) => this.runner.run(placement, argv), leftovers);
 
         return { ...process, ended: () => process.ended().finally(release) };
     }

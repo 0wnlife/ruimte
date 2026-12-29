@@ -1,8 +1,7 @@
 import { realpath } from 'node:fs/promises';
 import type { Socket } from 'node:net';
-import { isAbsolute } from 'node:path';
 import type { AgentKind } from '@ruimte/contracts';
-import { defaultConfigFolder, hookPathIn, mergeHooks } from '../agents/install.ts';
+import { mergeHooks, posixHookPlace } from '../agents/install.ts';
 import type { AgentsInside } from './agents-inside.ts';
 import { hooksInput, insideCommand, insidePath, PREPARE_SCRIPT, preparedOf, WRITE_HOOKS_SCRIPT, type Mount } from './boot.ts';
 import type { InsideRunner } from './inside-runner.ts';
@@ -144,25 +143,24 @@ export class EnvironmentPreparer {
 
     /* Ruimte's hooks in the CLIs' own folders inside, which a CLI there reads instead of the machine's. */
     private async installHooks(exec: InsideExec, home: string): Promise<void> {
-        if (!isAbsolute(home)) {
+        if (!home.startsWith('/')) {
             throw new Error(`${exec.title} has no home folder for the CLIs' hooks`);
         }
 
         for (const kind of HOOKED) {
-            const folder = defaultConfigFolder(kind, { HOME: home });
-            const path = folder === null ? null : hookPathIn(kind, folder);
+            const place = posixHookPlace(kind, home);
 
-            if (folder === null || path === null) {
+            if (place === null) {
                 continue;
             }
             if (
                 !ALWAYS_HOOKED.includes(kind) &&
-                (await this.runner.run(exec, ['sh', '-c', '[ -d "$1" ] && echo yes; exit 0', 'ruimte', folder])).trim() !== 'yes'
+                (await this.runner.run(exec, ['sh', '-c', '[ -d "$1" ] && echo yes; exit 0', 'ruimte', place.folder])).trim() !== 'yes'
             ) {
                 continue;
             }
 
-            await this.mergeHooksInto(exec, kind, path);
+            await this.mergeHooksInto(exec, kind, place.path);
         }
     }
 

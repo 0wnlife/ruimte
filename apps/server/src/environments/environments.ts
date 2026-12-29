@@ -1,5 +1,7 @@
+import { realpathSync } from 'node:fs';
 import type { Socket } from 'node:net';
 import { spawnChatProcess, type BackendLaunch, type ChatSpawnOptions, type SpawnChatProcess } from '@adecore/agents/chat';
+import { isWithin } from '@adecore/utils/path';
 import { ANSWER_TIMEOUT_MS, MAX_ENVIRONMENT_DETAIL } from '@ruimte/contracts';
 import { bestEffort } from '../best-effort.ts';
 import { projectKey } from '../disk/place-key.ts';
@@ -22,7 +24,7 @@ import {
     type EnvironmentTarget
 } from './provider.ts';
 import { ReadySignal } from './ready-signal.ts';
-import { CHAT_ID_VARIABLE, ownerOfNode, type StartOwner } from './start-owner.ts';
+import { CHAT_ID_VARIABLE, ownerOfNode, withoutChatId, type StartOwner } from './start-owner.ts';
 
 // Status, prepare and relay together end within the wait of the request that asked, so the person reads the machine's reason.
 const READY_DEADLINE_MS = ANSWER_TIMEOUT_MS - 5_000;
@@ -81,6 +83,11 @@ export class Environments {
     private readonly listeners = new Set<(status: EnvironmentStatus) => void>();
     // Why a bound project is not ready, for the reason a refused start gives.
     private readonly failures = new Map<string, string>();
+    // The `spawn` of each launch whose CLI was started inside, for `startedInside`.
+    private readonly spawnedInside = new WeakSet<SpawnChatProcess>();
+    // The folders each bound project's environment was last seen to show. They outlive the placement: what a process wrote there stays.
+    private readonly shown = new Map<string, readonly string[]>();
+    private readonly endings: (() => void)[] = [];
     private source: EnvironmentProviders | null = null;
 
     constructor(options: EnvironmentsOptions) {
@@ -156,6 +163,7 @@ export class Environments {
             throw new Error(`No environment ${environment} on this machine`);
         }
         this.bindings.set(projectId, environment);
+        this.shown.delete(projectId);
         this.invalidate(projectId);
 
         return await this.refresh(projectId);
@@ -306,16 +314,44 @@ export class Environments {
         const base = launch.spawn ?? this.spawn;
         const lookup = this.placeNow({ owner, cwd: launch.cwd });
         const folders = lookup.kind === 'inside' ? launch.folders?.filter((folder) => insidePath(folder, lookup.placement.mounts) === folder) : launch.folders;
+        const spawn: SpawnChatProcess = (options) => {
+            const now = this.placeNow({ owner, cwd: options.cwd });
+
+            if (now.kind === 'inside') {
+                if (now.cwd !== options.cwd) {
+                    throw new Error(
+                        `This agent is told its folder by its path on the machine, and ${now.placement.title} has it at ${now.cwd}. Mount it at ${options.cwd} there too, or use Claude Code in this project.`
+                    );
+                }
+                this.spawnedInside.add(spawn);
+            } else {
+                this.spawnedInside.delete(spawn);
+            }
+
+            return this.spawnChat(owner, base, options);
+        };
+
+        return { ...launch, ...(folders === undefined ? {} : { folders }), spawn };
+    }
+
+    /* Whether the last CLI a launch of `ofProtocol` started runs inside, so a file it names is none of this machine's. */
+    startedInside(spawn: SpawnChatProcess | undefined): boolean {
+        return spawn !== undefined && this.spawnedInside.has(spawn);
+    }
+
+    /* A chat whose CLI keeps its settings and history in a folder of this machine that goes into no environment. */
+    ofMachine(given: BackendLaunch): BackendLaunch {
+        const { launch, owner } = this.chatStart(given);
+        const base = launch.spawn ?? this.spawn;
 
         return {
             ...launch,
-            ...(folders === undefined ? {} : { folders }),
             spawn: (options) => {
-                const now = this.placeNow({ owner, cwd: options.cwd });
+                const title = this.boundTitle(owner);
 
-                if (now.kind === 'inside' && now.cwd !== options.cwd) {
+                if (title !== null) {
                     throw new Error(
-                        `This agent is told its folder by its path on the machine, and ${now.placement.title} has it at ${now.cwd}. Mount it at ${options.cwd} there too, or use Claude Code in this project.`
+                        `This agent keeps its settings and history on this machine, while this project runs in ${title}. Use Claude Code in this project.`
                     );
                 }
 
@@ -335,12 +371,10 @@ export class Environments {
         return {
             launch,
             check: () => {
-                const environment = owner.kind === 'project' ? this.bindingOf(owner.projectId) : null;
+                const title = this.boundTitle(owner);
 
-                if (environment !== null) {
-                    throw new Error(
-                        `runs its commands on this machine, while this project runs in ${this.provider(environment)?.title ?? environment}. Use an agent that is installed there.`
-                    );
+                if (title !== null) {
+                    throw new Error(`runs its commands on this machine, while this project runs in ${title}. Use an agent that is installed there.`);
                 }
 
                 const lookup = this.placeNow({ owner, cwd: launch.cwd });
@@ -352,19 +386,55 @@ export class Environments {
         };
     }
 
+    /* Whether any project is bound, or may be: a file of bindings that will not read says nothing. */
+    hasBound(): boolean {
+        return this.bindings.unreadable !== null || this.bindings.projects().length > 0;
+    }
+
+    /*
+     * Whether a process inside an environment can write at a path of this machine, its links followed: the folder of a bound project,
+     * and what its environment was last seen to show. While that cannot be told, it can.
+     */
+    canWrite(path: string): boolean {
+        if (this.bindings.unreadable !== null) {
+            return true;
+        }
+
+        const real = realOf(path);
+
+        return this.bindings.projects().some((projectId) => {
+            const folder = this.options.folderOf(projectId);
+
+            return [...(folder === null ? [] : [realOf(folder)]), ...(this.shown.get(projectId) ?? [])].some((shown) => isWithin(shown, real));
+        });
+    }
+
+    /* What to run once the daemon lets go of the environments. */
+    onDispose(run: () => void): void {
+        this.endings.push(run);
+    }
+
     /* Ends every relay; the environments themselves keep running, as a person left them. */
     dispose(): void {
         for (const projectId of [...this.prepared.keys()]) {
             this.drop(projectId);
         }
         this.preparer.dispose();
+        this.endings.splice(0).forEach((run) => run());
+    }
+
+    /* What the environment of a start's project is called, ready or not; null for a project that runs on the machine. */
+    private boundTitle(owner: StartOwner): string | null {
+        const environment = owner.kind === 'project' ? this.bindingOf(owner.projectId) : null;
+
+        return environment === null ? null : (this.provider(environment)?.title ?? environment);
     }
 
     /* Whose chat it is, by the id the launch carries, which goes no further than here. */
     private chatStart(given: BackendLaunch): ChatStart {
-        const { [CHAT_ID_VARIABLE]: chatId, ...env } = given.env;
+        const { [CHAT_ID_VARIABLE]: chatId } = given.env;
 
-        return { launch: { ...given, env }, owner: chatId === undefined ? { kind: 'unknown' } : this.ownerOf(chatId) };
+        return { launch: { ...given, env: withoutChatId(given.env) }, owner: chatId === undefined ? { kind: 'unknown' } : this.ownerOf(chatId) };
     }
 
     private spawnChat(owner: StartOwner, base: SpawnChatProcess, options: ChatSpawnOptions): ReturnType<SpawnChatProcess> {
@@ -458,6 +528,10 @@ export class Environments {
                 return { projectId, environment: provider.id, state: 'running', ready: false };
             }
             this.prepared.set(projectId, prepared);
+            this.shown.set(
+                projectId,
+                prepared.placement.mounts.map(({ host }) => host)
+            );
             this.ready.set(projectKey(projectId), true);
         }
 
@@ -547,6 +621,14 @@ export class Environments {
         for (const listener of this.listeners) {
             listener(status);
         }
+    }
+}
+
+function realOf(folder: string): string {
+    try {
+        return realpathSync(folder);
+    } catch {
+        return folder;
     }
 }
 
