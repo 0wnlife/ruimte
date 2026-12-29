@@ -655,8 +655,8 @@ export function FilesPanel() {
         // The machine's change report settles for a moment; asking its listing now keeps the new row from blinking out and back.
         void load(parentPath);
         if (kind === 'file') {
-            useFiles.getState().open(place, path, tabLimit);
-            useFiles.getState().requestCaret(path);
+            // Once it is open: a project of its own takes a moment, and loading it forgets a caret asked for before.
+            useFiles.getState().open(place, path, tabLimit, undefined, undefined, { opened: () => useFiles.getState().requestCaret(path) });
         }
     };
 

@@ -13,7 +13,7 @@ API version `1` is a preview. It goes to a small group of invited developers fir
 - What your own component does on a press, a key or a drop runs in the project it is drawn in, up to the first `await`, so a button that calls the API there keeps working without a change.
 - `view.open(params, { project })` opens your view in a project you name, and `action.run({ project })` runs an action there.
 - A canvas call that names nodes uses the canvas that has them. One that names none uses the canvas of its project a person used last. `no-canvas` now means that the project shows no canvas.
-- In a window with one project nothing changes.
+- In a window with one project, a call works on the same project as before. The rule for a canvas call holds there too: one that used to answer `no-canvas` while a chat beside the canvas had the focus now works on that canvas.
 - An extension that calls after an `await`, in a timer or in an effect should make those calls with `forProject(useProject())`, or with the `project` of the context in an action. [Which project a call works on](/docs/extensions/machine#which-project-a-call-works-on) shows how.
 - The test host has `forProject` too. An older Ruimte does not, so an extension that uses it needs this version.
 
