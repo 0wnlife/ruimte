@@ -34,7 +34,7 @@ interface LanguageInput {
     machineHome: MachineHome;
     watches: SharedWatch;
     projects: ProjectStore;
-    environments: Pick<Environments, 'place' | 'processIn' | 'ready' | 'onInsideGrew'>;
+    environments: Pick<Environments, 'place' | 'processIn' | 'ready' | 'onInsideGrew' | 'projectsChanged'>;
     sqlAnalysis: SqlAnalysis;
     agents: AgentsBundle;
     providers: ProvidersBundle;
@@ -83,6 +83,8 @@ export async function wireLanguage({
         })
     });
     await host.load();
+    // Here, where the projects are wired, since the environments are built before them and ask them for their folders.
+    projects.onProjectsChanged(() => environments.projectsChanged());
     environments.onInsideGrew(() => void bestEffort('Stopping the language servers of a folder an environment shows', host.stopRefused()));
     const editorAssist = new EditorAssistModel({ home, registry: providers.providers, accounts: providers.accounts });
     const provenance = new ProvenanceService({

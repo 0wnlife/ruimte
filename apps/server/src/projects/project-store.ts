@@ -439,6 +439,11 @@ export class ProjectStore {
         });
     }
 
+    /* Calls back after every change of which projects there are or where they lie, `locatedProjects` answering the new state. */
+    onProjectsChanged(listener: () => void): void {
+        this.registry.onUpdate(listener);
+    }
+
     /* The file system of a project, refused with the reason when it lives in an environment that is not ready. */
     private fsOfEntry(entry: RegistryEntry): ProjectFs {
         try {
