@@ -1,9 +1,10 @@
 import type { MainCanvasGround } from '@ruimte/contracts';
 import { focusedPlane } from '@/main-canvas/camera';
+import { openMainCanvas } from '@/main-canvas/open';
 import { savesOf } from '@/main-canvas/saves';
 import { currentEndpointId } from '@/state/current-endpoint';
 import { defaultDocumentStore } from '@/state/document';
-import type { OpenGround } from '@/state/ground';
+import type { GroundRef, OpenGround } from '@/state/ground';
 import { mainCanvasesOf, useMainCanvases } from '@/state/main-canvases';
 import { followPlaces, placeOf } from '@/state/places';
 import { machineAnswers } from '@/transport/features';
@@ -86,4 +87,17 @@ export async function openGroundOnScreen(): Promise<OpenGround | null> {
     const ground = shownGround(endpointId, id) ?? ((await savesOf(endpointId, transport).makeGround(id)) ? await whenOpen(endpointId, id) : null);
 
     return ground !== null && ground.stores.document.getState().focusMember(ground.viewId) ? ground : null;
+}
+
+/* Goes to the main canvas whose own nodes this view holds, with the focus on them. Null when the view is no ground. */
+export function showMainCanvasOf({ endpointId, projectId, viewId }: GroundRef): Promise<OpenGround | null> | null {
+    const mainCanvas = mainCanvasesOf(useMainCanvases.getState(), endpointId).find(({ ground }) => ground?.projectId === projectId && ground.viewId === viewId);
+
+    if (mainCanvas === undefined) {
+        return null;
+    }
+
+    return openMainCanvas(mainCanvas, endpointId)
+        .then(() => whenOpen(endpointId, mainCanvas.id))
+        .then((ground) => (ground !== null && ground.stores.document.getState().focusMember(ground.viewId) ? ground : null));
 }

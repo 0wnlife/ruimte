@@ -1,5 +1,14 @@
 import { offerDraft } from '@adecore/agents-react/chat';
-import { designOfChat, isDrawnChatView, isOpenableView, sessionNodesOfView, type AgentKind, type ProjectView, storedPathOf } from '@ruimte/contracts';
+import {
+    designOfChat,
+    isDrawnChatView,
+    isGroundView,
+    isOpenableView,
+    sessionNodesOfView,
+    type AgentKind,
+    type ProjectView,
+    storedPathOf
+} from '@ruimte/contracts';
 import i18next from 'i18next';
 import {
     createNodeAction,
@@ -25,6 +34,7 @@ import { useDesignChat } from '@/state/design-chat';
 import { canStandInCell, useDocument, viewOfNode } from '@/state/document';
 import { showDrawnChat } from '@/state/drawn-chat-shows';
 import { fileTabOf, isDatabaseTab, useFiles } from '@/state/files';
+import { showGround } from '@/state/ground';
 import { announceActivation } from '@/state/node-activation';
 import { endpointOfNodeId } from '@/state/node-endpoint';
 import { defaultNodeSize } from '@/state/node-size';
@@ -100,12 +110,29 @@ export function designChatInFront(id: string, place: WorkspaceStores): string {
     return found.design.id;
 }
 
+/* A node that stands on a main canvas itself, which is then shown first. */
+function revealOnMainCanvas(viewId: string, nodeId: string, place: WorkspaceStores): void {
+    const { current, currentEndpointId } = place.project.getState();
+    if (current === null || currentEndpointId === null) {
+        return;
+    }
+    void showGround({ endpointId: currentEndpointId, projectId: current.projectId, viewId })?.then((ground) => {
+        if (ground !== null) {
+            revealNode(nodeId, ground.stores);
+        }
+    });
+}
+
 export function revealNode(id: string, place: WorkspaceStores = placeOfNode(id)): void {
     leaveRoutines();
     const nodeId = designChatInFront(id, place);
-    const { views, activeViewId } = place.document.getState();
+    const { views, activeViewId, plane } = place.document.getState();
     const view = viewOfNode(views, nodesOfViewIn(place), nodeId);
     if (view && isDrawnChatView(view) && showDrawnChat(view.drawnBy, view.id)) {
+        return;
+    }
+    if (view && isGroundView(view) && plane?.members.includes(view.id) !== true) {
+        revealOnMainCanvas(view.id, nodeId, place);
         return;
     }
     if (view && view.id !== activeViewId) {

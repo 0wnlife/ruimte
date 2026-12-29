@@ -39,7 +39,8 @@ export function MainCanvasRows({ mainCanvases, roving }: { mainCanvases: readonl
 
 function MainCanvasRow({ mainCanvas, tabbable }: { mainCanvas: MainCanvas; tabbable: boolean }) {
     const { t } = useTranslation('canvas');
-    const nameOfCanvas = useNameOfCanvas(useEndpointId());
+    const endpointId = useEndpointId();
+    const nameOfCanvas = useNameOfCanvas(endpointId);
     const shown = useStore(defaultDocumentStore, (state) => state.plane?.id === mainCanvas.id);
     const [dropping, setDropping] = useState(false);
 
@@ -72,7 +73,7 @@ function MainCanvasRow({ mainCanvas, tabbable }: { mainCanvas: MainCanvas; tabba
                     dropping && 'bg-accent/10',
                     shown ? 'font-medium text-text' : dropping ? 'text-text' : 'text-text-muted hover:text-text'
                 )}
-                onClick={() => void openMainCanvas(mainCanvas)}
+                onClick={() => void openMainCanvas(mainCanvas, endpointId)}
                 onDragOver={onDragOver}
                 onDragLeave={() => setDropping(false)}
                 onDrop={onDrop}

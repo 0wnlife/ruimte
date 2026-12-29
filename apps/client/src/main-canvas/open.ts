@@ -1,7 +1,6 @@
 import { isRecentProject, type MainCanvas } from '@ruimte/contracts';
 import { showMainCanvas, shownMainCanvas } from '@/main-canvas/shown';
 import { showSidebarProject } from '@/project/sidebar-navigation';
-import { currentEndpointId } from '@/state/current-endpoint';
 import { defaultDocumentStore } from '@/state/document';
 import { defaultProjectStore } from '@/state/project';
 import { useProjectList } from '@/state/project-list';
@@ -20,23 +19,22 @@ function projectFor(mainCanvas: MainCanvas, endpointId: string): string {
 }
 
 /*
- * Goes to a main canvas from anywhere on its machine. A window always has a project of its own, so one that shows a project
+ * Goes to a main canvas, also from another machine. A window always has a project of its own, so one that shows a project
  * with no canvas on it opens one that has, which then opens on this main canvas.
  */
-export async function openMainCanvas(mainCanvas: MainCanvas): Promise<void> {
-    const current = defaultProjectStore.getState().current?.projectId;
+export async function openMainCanvas(mainCanvas: MainCanvas, endpointId: string): Promise<void> {
+    const { current, currentEndpointId } = defaultProjectStore.getState();
 
     if (defaultDocumentStore.getState().plane?.id === mainCanvas.id) {
         return;
     }
 
-    if (mainCanvas.members.some((member) => member.projectId === current)) {
+    if (currentEndpointId === endpointId && mainCanvas.members.some((member) => member.projectId === current?.projectId)) {
         showMainCanvas(mainCanvas.id);
 
         return;
     }
 
-    const endpointId = currentEndpointId();
     const projectId = projectFor(mainCanvas, endpointId);
     const stored = shownMainCanvas(endpointId, projectId);
     const before = stored.read();

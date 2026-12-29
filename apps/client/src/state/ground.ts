@@ -6,12 +6,21 @@ export interface OpenGround {
     viewId: string;
 }
 
+/* A view that may be the ground of a main canvas, on the machine that has its project. */
+export interface GroundRef {
+    endpointId: string;
+    projectId: string;
+    viewId: string;
+}
+
 /* What `main-canvas/ground.ts` answers for the modules under it, which know no main canvas. */
 interface GroundReach {
     /* Whether what a person adds without naming a canvas goes on the main canvas itself. */
     takes(): boolean;
     /* The ground of the main canvas on screen, made when it has none, with the focus. Null when it did not open or the person left. */
     open(): Promise<OpenGround | null>;
+    /* Goes to the main canvas this view holds the nodes of. Null when it holds none, so the caller shows the view its own way. */
+    show(ground: GroundRef): Promise<OpenGround | null> | null;
 }
 
 let reach: GroundReach | null = null;
@@ -26,4 +35,8 @@ export function addsToGround(): boolean {
 
 export function openGround(): Promise<OpenGround | null> {
     return reach?.open() ?? Promise.resolve(null);
+}
+
+export function showGround(ground: GroundRef): Promise<OpenGround | null> | null {
+    return reach?.show(ground) ?? null;
 }

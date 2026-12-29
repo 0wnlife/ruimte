@@ -1,6 +1,6 @@
 import i18next from 'i18next';
 import { keepPlanes, planeOf } from '@/main-canvas/camera';
-import { addsToMainCanvas, openGroundOnScreen } from '@/main-canvas/ground';
+import { addsToMainCanvas, openGroundOnScreen, showMainCanvasOf } from '@/main-canvas/ground';
 import { viewIdsHere } from '@/main-canvas/members';
 import { keepSaves } from '@/main-canvas/saves';
 import { showMainCanvas, shownMainCanvas } from '@/main-canvas/shown';
@@ -218,7 +218,7 @@ export function startMainCanvas(): () => void {
 
     follow();
     provideOpenElsewhere(openElsewhere);
-    provideGround({ takes: addsToMainCanvas, open: openGroundOnScreen });
+    provideGround({ takes: addsToMainCanvas, open: openGroundOnScreen, show: showMainCanvasOf });
 
     const offs = [
         () => provideOpenElsewhere(null),
