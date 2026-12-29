@@ -26,7 +26,7 @@ import { cloneRepository } from '../git/clone.ts';
 import { compareBranches, compareCommits, readSnapshot } from '../git/compare.ts';
 import { abortOperation, readConflict, readConflicts, resolveConflict, runOperation } from '../git/conflict.ts';
 import { diffCheckout, diffCommit, diffFile } from '../git/diff.ts';
-import { gitInside, gitOnMachine, gitPaths, MACHINE_GIT, onGit, onMachine } from '../git/executor.ts';
+import { gitOnMachine, gitPaths, MACHINE_GIT, onGit, onMachine } from '../git/executor.ts';
 import { findCommits } from '../git/find-commits.ts';
 import { gitAt } from '../git/folder-place.ts';
 import { IdentityReader } from '../git/identity.ts';
@@ -235,13 +235,6 @@ function placed(dispatcher: Dispatcher, { placeOf, folderOf }: Pick<GitDeps, 'pl
     };
 }
 
-/* Refuses a request that needs the machine's own tools or files for a checkout inside an environment. */
-function onTheMachineOnly(what: string): void {
-    if (gitInside()) {
-        throw new GitError('git-failed', `${what} is not available for a checkout inside an environment.`);
-    }
-}
-
 /* Refuses a request that runs git on the machine for a checkout whose work runs inside an environment, also when its files are here. */
 function refuseWorkInside(what: string): void {
     if (!gitOnMachine()) {
@@ -274,19 +267,12 @@ function registerRequests(dispatcher: Pick<Dispatcher, 'register'>, deps: GitDep
     const actions = new GitActions(leftOut);
 
     // Judged before any git runs, like the file requests: a client asks about folders, never about the machine's own state.
-    // Inside an environment the paths are not the machine's, and the environment's file guest keeps its own jail.
     const refuse = async (...folders: string[]): Promise<void> => {
-        if (gitInside()) {
-            return;
-        }
         await Promise.all(folders.map((folder) => refuseClosed(machineHome, folder)));
     };
 
     // A file is named relative to the root of its checkout, which may hold the home, so each is judged where it really lies.
     const refuseFiles = async (cwd: string, paths: readonly string[]): Promise<void> => {
-        if (gitInside()) {
-            return;
-        }
         await refuse(cwd);
         const top = await toplevel(cwd);
         const refuseFile = async (path: string): Promise<void> => (readInsideOnly(path) === null ? await machineHome.refuseHolding(path) : await refuse(path));
@@ -298,8 +284,7 @@ function registerRequests(dispatcher: Pick<Dispatcher, 'register'>, deps: GitDep
         const { repo, branch, projectId, base, port } = payload;
         await refuse(repo);
 
-        // The ports are this machine's, and a worktree inside an environment gets none of them.
-        if (projectId !== undefined && port !== undefined && !gitInside()) {
+        if (projectId !== undefined && port !== undefined) {
             await ports.requireFree(projectId, port);
         }
 
@@ -318,11 +303,6 @@ function registerRequests(dispatcher: Pick<Dispatcher, 'register'>, deps: GitDep
             inspect: payload.inspect === true,
             ...(payload.paths === undefined ? {} : { paths: payload.paths })
         });
-
-        // What is known of tests, sizes and ports is kept by a path on the machine, where the same path may be another worktree.
-        if (gitInside()) {
-            return { worktrees: listed };
-        }
 
         return { worktrees: ports.describeAll(payload.inspect === true ? await tests.describeAll(listed) : listed) };
     });
@@ -349,10 +329,6 @@ function registerRequests(dispatcher: Pick<Dispatcher, 'register'>, deps: GitDep
         await refuse(payload.folder);
 
         const listed = await sets.list(payload.folder);
-
-        if (gitInside()) {
-            return { sets: listed };
-        }
 
         return { sets: await Promise.all(listed.map(async (set) => ({ ...set, members: await tests.describeAll(set.members) }))) };
     });
@@ -488,7 +464,6 @@ function registerRequests(dispatcher: Pick<Dispatcher, 'register'>, deps: GitDep
     });
 
     dispatcher.register('git.authors', async (payload) => {
-        onTheMachineOnly('Reading author pictures');
         await refuse(payload.cwd);
         return { authors: await authorPictures.authorsOf(payload.cwd) };
     });
@@ -521,7 +496,6 @@ function registerRequests(dispatcher: Pick<Dispatcher, 'register'>, deps: GitDep
      * path, before git makes it. Not on a peer's list, and no agent reaches it.
      */
     dispatcher.register('git.clone', async (payload, client) => {
-        onTheMachineOnly('Cloning');
         await Promise.all([machineHome.refuse(payload.path), machineHome.refuse(dirname(payload.path))]);
         const slot = actions.claim(payload.actionId);
         let canceled = false;
@@ -597,8 +571,6 @@ function registerRequests(dispatcher: Pick<Dispatcher, 'register'>, deps: GitDep
 
     /* An agent CLI behind a cancellable action: `git.cancel` with its id kills what it spawned. */
     const runAgent = async <T>(actionId: string, provider: AgentKind | undefined, run: (options: AgentRunOptions) => Promise<T>): Promise<T> => {
-        // The agent CLI runs on the machine, in the checkout's folder, which inside an environment it cannot reach.
-        onTheMachineOnly('An agent CLI');
         const job = actions.claim(actionId);
         try {
             // The machine's pick answers when it has one; a hint that disagrees is refused there.
