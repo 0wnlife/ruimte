@@ -61,7 +61,7 @@ async function notesOf(shared: SharedSet, item: JudgedItem, items: readonly Judg
             ...read(
                 text ?? '',
                 dirname(file),
-                copied.map(({ path }) => path.host),
+                copied.map(({ path }) => path),
                 shared.home
             )
         );

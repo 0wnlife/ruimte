@@ -2,7 +2,7 @@ import { expect, test } from 'bun:test';
 import { gitNotes, sshNotes } from './home-notes.ts';
 
 const HOME = '/home/me';
-const COPIED = ['/home/me/.gitconfig', '/home/me/.config/git', '/home/me/.ssh'];
+const COPIED = ['/home/me/.gitconfig', '/home/me/.config/git', '/home/me/.ssh'].map((host) => ({ host, skip: [] }));
 
 test('names what of the git settings is missing inside, and never a setting that works there', () => {
     const text = [
@@ -45,6 +45,19 @@ test('names the program of a helper and never a value set in front of it', () =>
     expect(noteOf('!GH_TOKEN="hid den" gh auth git-credential')).toEqual([{ code: 'command', detail: '' }]);
     expect(noteOf('"!f() { echo password=hidden; }; f"')).toEqual([{ code: 'command', detail: '' }]);
     expect(noteOf('')).toEqual([]);
+});
+
+test('names a path in what a copied folder leaves out, unless it goes inside by itself', () => {
+    const folder = { host: `${HOME}/.config`, skip: ['keys', 'git/private'] };
+    const text = 'Include ~/.config/ssh ~/.config/keys/work ~/.config/git/private';
+
+    expect(sshNotes(text, `${HOME}/.ssh`, [folder], HOME)).toEqual([
+        { code: 'outside', detail: '~/.config/keys/work' },
+        { code: 'outside', detail: '~/.config/git/private' }
+    ]);
+    expect(sshNotes(text, `${HOME}/.ssh`, [folder, { host: `${HOME}/.config/keys`, skip: [] }], HOME)).toEqual([
+        { code: 'outside', detail: '~/.config/git/private' }
+    ]);
 });
 
 test('passes over a line longer than any path', () => {

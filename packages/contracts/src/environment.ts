@@ -63,7 +63,7 @@ export const EnvironmentStatusSchema = z.object({
     // A start or stop Ruimte runs is under way, which refuses another one until it ended.
     busy: z.boolean().optional(),
     detail: z.string().max(MAX_ENVIRONMENT_DETAIL).optional(),
-    // Only while ready: what the environment wants the person to know all the same, such as what it could not copy.
+    // Only while ready: what the environment wants the person to know all the same, such as what it could not copy. Only for the machine's owner.
     notice: z.string().max(MAX_ENVIRONMENT_NOTICE).optional(),
     // Only while ready: which CLIs are inside.
     clis: z.array(EnvironmentCliSchema).max(64).optional(),

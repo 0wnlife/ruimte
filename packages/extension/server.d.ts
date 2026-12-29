@@ -137,7 +137,7 @@ export function defineEnvironment(environment: {
     /**
      * `detail` says why it does not run. `notice` is for while it runs: what the person should know all the same, such as
      * what could not be copied, shown in Run, Environment. Ruimte asks again each time it needs the state and shows the
-     * notice of the last answer, up to 2000 characters.
+     * notice of the last answer, up to 2000 characters, only in the app on the machine itself.
      */
     status(target: EnvironmentTarget): Promise<{ state: EnvironmentState; detail?: string; notice?: string }>;
     start(target: EnvironmentTarget): Promise<void>;

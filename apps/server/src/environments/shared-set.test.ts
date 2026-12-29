@@ -23,11 +23,11 @@ afterEach(async () => {
     await rm(home, { recursive: true, force: true });
 });
 
-function sharedSet(): SharedSet {
+function sharedSet(env: Record<string, string> = {}): SharedSet {
     return new SharedSet({
         path,
         home,
-        env: {},
+        env,
         platform: 'linux',
         ruimteHome: join(home, '.ruimte'),
         accounts: () => ['.claude', '.claude-work'].map((name) => ({ kind: 'claude', title: 'Claude Code', folder: join(home, name) }))
@@ -183,6 +183,28 @@ describe('a folder that holds other items of the list', () => {
 
         expect(await skipped(shared, 'dotfiles')).toEqual(['secret']);
         expect(await skipped(shared, 'settings')).toContain('gh');
+    });
+
+    test('leaves out what would land in the place of an item that comes from elsewhere, on or off', async () => {
+        const xdg = join(home, 'xdg');
+        await Promise.all(['gh', 'git'].map((name) => mkdir(join(xdg, name), { recursive: true })));
+        await mkdir(join(home, '.config', 'git'));
+        // The very folder that `nvim` comes from, so there is nothing older to keep out.
+        await mkdir(join(xdg, 'nvim'));
+        await symlink(join(xdg, 'nvim'), join(home, '.config', 'nvim'));
+        const shared = sharedSet({ XDG_CONFIG_HOME: xdg });
+        await shared.add(null, '~/.config');
+        shared.set(null, 'nvim', true);
+        shared.set('p1', 'gh', false);
+
+        for (const projectId of ['p1', 'p2']) {
+            const skip = await skipped(shared, '.config', projectId);
+
+            expect(skip).toEqual(expect.arrayContaining(['gh', 'git']));
+            expect(skip).not.toContain('nvim');
+        }
+        expect((await shared.homeOf('p1')).some(({ item }) => item === 'gh')).toBe(false);
+        expect((await shared.homeOf('p2')).find(({ item }) => item === 'gh')).toMatchObject({ host: join(xdg, 'gh'), at: '.config/gh' });
     });
 
     test('leaves out an item that is on and refused', async () => {

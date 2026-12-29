@@ -1,6 +1,7 @@
 import { expect, test } from 'bun:test';
 import { Dispatcher } from '../dispatcher.ts';
 import type { Environments } from '../environments/environments.ts';
+import type { EnvironmentStatus } from '../environments/provider.ts';
 import { SharedSet } from '../environments/shared-set.ts';
 import { environmentArea } from './environment.ts';
 import { askOnce, GUEST, OWNER } from './test-helpers.ts';
@@ -8,8 +9,14 @@ import { askOnce, GUEST, OWNER } from './test-helpers.ts';
 /* The area over a project bound to `bound`, with what reached the environment. */
 function setup(bound: string | null) {
     const reached: string[] = [];
+    let announce: (status: EnvironmentStatus) => void = () => undefined;
     const environments = {
-        onChange: () => () => undefined,
+        onChange: (listener: typeof announce) => {
+            announce = listener;
+
+            return () => undefined;
+        },
+        status: async (projectId: string) => ({ projectId, environment: bound, state: 'running', ready: true, notice: 'Not copied: .ssh' }),
         bindingOf: () => bound,
         serves: () => true,
         offers: () => true,
@@ -28,9 +35,11 @@ function setup(bound: string | null) {
 
     const shared = new SharedSet({ home: '/home/me', env: {}, platform: 'linux', ruimteHome: '/home/me/.ruimte', accounts: () => [] });
 
-    environmentArea({ environments, shared, folderOf: (projectId) => (projectId === 'p1' ? '/work/a' : null), holdersOf: () => [] }).handlers?.(dispatcher);
+    const area = environmentArea({ environments, shared, folderOf: (projectId) => (projectId === 'p1' ? '/work/a' : null), holdersOf: () => ['a', 'b'] });
 
-    return { dispatcher, reached };
+    area.handlers?.(dispatcher);
+
+    return { dispatcher, reached, area, announce: (status: EnvironmentStatus) => announce(status) };
 }
 
 const CLIENT = { id: 'a', access: OWNER };
@@ -55,6 +64,33 @@ test('only the owner reads or changes what is copied, for the machine or a proje
     ] as const) {
         expect(await askOnce(dispatcher, { id: 'b', access: GUEST }, type, { projectId: null, ...more } as never)).toMatchObject({ ok: false });
     }
+});
+
+test('only the owner reads what an environment has to say of the copies, asked or told', async () => {
+    const { dispatcher, area, announce } = setup('docker/new');
+    const told: [string, unknown][] = [];
+
+    for (const [id, access] of [
+        ['a', OWNER],
+        ['b', GUEST]
+    ] as const) {
+        area.opened?.(id, access);
+        area.sources?.[0]?.subscribe(id, (event) => told.push([id, event]));
+    }
+
+    const status = { projectId: 'p1', environment: 'docker/new', state: 'running', ready: true } as const;
+
+    expect(await askOnce(dispatcher, CLIENT, 'environment.status', { projectId: 'p1' })).toMatchObject({ result: { ...status, notice: 'Not copied: .ssh' } });
+    expect(await askOnce(dispatcher, { id: 'b', access: GUEST }, 'environment.status', { projectId: 'p1' })).toEqual({
+        id: 'request',
+        ok: true,
+        result: status
+    });
+    announce({ ...status, notice: 'Not copied: .ssh' });
+    expect(told).toEqual([
+        ['a', { event: 'environment.changed', payload: { ...status, notice: 'Not copied: .ssh' } }],
+        ['b', { event: 'environment.changed', payload: status }]
+    ]);
 });
 
 test('rebuilds, removes and installs only in the environment the person was asked about', async () => {

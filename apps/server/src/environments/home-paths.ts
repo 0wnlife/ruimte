@@ -106,18 +106,54 @@ export class HomePaths {
             )
         );
         const off = judged.filter(({ item }) => !item.on).flatMap(({ paths }) => paths);
+        const claims = judged.flatMap(({ item, paths }) =>
+            paths.map(({ path, places, refusal }) => ({ at: path.at, places, comes: item.on && refusal === null }))
+        );
 
-        return judged.map(({ item, paths }) => ({
-            ...item,
-            paths: paths.map(({ path, there, refusal, copied, places }) => ({
-                path: copied ? { ...path, skip: [...new Set([...path.skip, ...barred.flatMap((inner) => namesBelow(places, inner))])] } : path,
-                there,
-                refusal,
-                copied,
-                within: copied && item.group === null ? (off.find((outer) => holds(outer.places, places))?.path.host ?? null) : null
+        return await Promise.all(
+            judged.map(async ({ item, paths }) => ({
+                ...item,
+                paths: await Promise.all(
+                    paths.map(async ({ path, there, refusal, copied, places }) => {
+                        const below = copied ? [...barred.flatMap((inner) => namesBelow(places, inner)), ...(await claimedBelow(path, claims))] : [];
+
+                        return {
+                            path: { ...path, skip: [...new Set([...path.skip, ...below])] },
+                            there,
+                            refusal,
+                            copied,
+                            within: copied && item.group === null ? (off.find((outer) => holds(outer.places, places))?.path.host ?? null) : null
+                        };
+                    })
+                )
             }))
-        }));
+        );
     }
+}
+
+/* The place inside that an item of the list has, whether its own file there comes along or it stays out. */
+interface Claim {
+    at: string;
+    places: readonly string[];
+    comes: boolean;
+}
+
+/*
+ * What of a folder would land where another item goes. An item may come from elsewhere, as `gh` does with `XDG_CONFIG_HOME`
+ * set, and an older file at its usual place would then stand in for it inside. The very file that comes along may stay.
+ */
+async function claimedBelow({ host, at }: HomePath, claims: readonly Claim[]): Promise<string[]> {
+    const names = await Promise.all(
+        claims
+            .filter((claim) => claim.at.startsWith(`${at}/`))
+            .map(async ({ at: claimed, places, comes }) => {
+                const name = claimed.slice(at.length + 1);
+
+                return comes && places.includes(await realOfNearest(join(host, ...name.split('/')))) ? null : name;
+            })
+    );
+
+    return names.filter((name) => name !== null);
 }
 
 function overlaps(left: string, right: string): boolean {

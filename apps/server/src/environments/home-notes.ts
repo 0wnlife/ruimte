@@ -18,8 +18,14 @@ export interface HomeNote {
     detail: string;
 }
 
+/* A path of this machine that goes inside, without what its `skip` names below it. */
+export interface CopiedPath {
+    host: string;
+    skip: readonly string[];
+}
+
 /* `copied` is every path of this machine that goes inside, `beside` the folder of the file. */
-export type SettingsReader = (text: string, beside: string, copied: readonly string[], home?: string) => HomeNote[];
+export type SettingsReader = (text: string, beside: string, copied: readonly CopiedPath[], home?: string) => HomeNote[];
 
 export const MAX_SETTINGS_BYTES = 256 * 1024;
 // No path setting is longer; the patterns below never see a line that is.
@@ -54,8 +60,12 @@ function unquoted(value: string): string {
     return value.startsWith('"') && value.endsWith('"') && value.length > 1 ? value.slice(1, -1) : value;
 }
 
+function goesInside({ host, skip }: CopiedPath, path: string): boolean {
+    return isWithin(host, path) && !skip.some((name) => isWithin(join(host, ...name.split('/')), path));
+}
+
 /* A path in a setting, against what is copied: null when it is there inside too. A path from `~` moves along with the home folder. */
-function noteOfPath(value: string, beside: string, copied: readonly string[], home: string): HomeNote | null {
+function noteOfPath(value: string, beside: string, copied: readonly CopiedPath[], home: string): HomeNote | null {
     if (value === '' || value.toLowerCase() === 'none' || value.startsWith('$') || value.startsWith('%') || value.startsWith('/dev/')) {
         return null;
     }
@@ -68,7 +78,7 @@ function noteOfPath(value: string, beside: string, copied: readonly string[], ho
 
     const path = fromHome ? join(home, value.slice(1)) : resolve(beside, value);
 
-    return copied.some((folder) => isWithin(folder, path)) ? null : { code: 'outside', detail: value };
+    return copied.some((folder) => goesInside(folder, path)) ? null : { code: 'outside', detail: value };
 }
 
 /* The program of a credential helper, never a variable set before it, whose value may be a sign-in. */
@@ -98,7 +108,7 @@ export function boundedNotes(notes: readonly HomeNote[]): HomeNote[] {
     return [...seen.values()].slice(0, MAX_ENVIRONMENT_COPY_NOTES);
 }
 
-export function gitNotes(text: string, beside: string, copied: readonly string[], home: string = homedir()): HomeNote[] {
+export function gitNotes(text: string, beside: string, copied: readonly CopiedPath[], home: string = homedir()): HomeNote[] {
     let section = '';
 
     return linesOf(text)
@@ -134,7 +144,7 @@ export function gitNotes(text: string, beside: string, copied: readonly string[]
         .filter((note) => note !== null);
 }
 
-export function sshNotes(text: string, beside: string, copied: readonly string[], home: string = homedir()): HomeNote[] {
+export function sshNotes(text: string, beside: string, copied: readonly CopiedPath[], home: string = homedir()): HomeNote[] {
     return linesOf(text)
         .flatMap((line) => {
             const setting = /^([A-Za-z]+)(?:\s*=\s*|\s+)(.*)$/.exec(line);
