@@ -1,4 +1,5 @@
 import { GIT_IDENTITY_MAX_COMMITS, type GitIdentity, type GitIdentityMiss, type GitIdentityResult } from '@ruimte/contracts';
+import { ProjectFsError } from '../disk/fs-error.ts';
 import { RunsInsideError } from '../disk/machine-start.ts';
 import type { FsLookup } from '../disk/project-fs.ts';
 import { mapLimited } from '../map-limited.ts';
@@ -83,8 +84,8 @@ export class IdentityReader {
         try {
             return (await onGit(gitExecutorOn(place.fs), () => this.readIdentity(path))) ?? { path, error: 'not-a-repository' };
         } catch (e) {
-            // Git that may not start here answers nothing either, which is not the same as no repository.
-            if (e instanceof TimedOut || e instanceof RunsInsideError) {
+            // Git that may not start here answers nothing either, nor does an environment that is gone, which is not the same as no repository.
+            if (e instanceof TimedOut || e instanceof RunsInsideError || e instanceof ProjectFsError) {
                 return { path, error: 'timed-out' };
             }
             throw e;
