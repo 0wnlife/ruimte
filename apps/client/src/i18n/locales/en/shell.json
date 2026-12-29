@@ -283,8 +283,8 @@
         "every_one": "{{count}} repository",
         "every_other": "All {{count}} repositories",
         "everyHint": "You get one folder with a worktree of each repository, all on this branch. Each repository starts at its own HEAD.",
-        "skipped_one": "{{repos}} is not in this worktree, since git finds no commit in it.",
-        "skipped_other": "{{repos}} are not in this worktree, since git finds no commit in them.",
+        "skipped_one": "{{repos}} is not in this worktree, since git finds no commit in it or cannot read it.",
+        "skipped_other": "{{repos}} are not in this worktree, since git finds no commit in them or cannot read them.",
         "skippedToast": "The new worktree lacks a repository",
         "tooMany": "This folder holds too many repositories for a worktree of all of them."
     },
