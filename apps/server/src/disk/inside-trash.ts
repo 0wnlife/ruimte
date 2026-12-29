@@ -1,11 +1,12 @@
 import { posix } from 'node:path';
 import { PRIVATE_DIR, PROJECT_DIR } from '@ruimte/contracts';
 import { orAbsent, ProjectFsError } from './fs-error.ts';
+import { moveInside } from './move-inside.ts';
 import type { ProjectFs } from './project-fs.ts';
 
 /*
  * What a person deleted from a project inside an environment, kept there. A project's folder and its worktree roots may
- * each lie on a file system of their own, which no rename crosses, so each root keeps a trash under itself. An entry
+ * each lie on a file system of their own, which a rename does not cross, so each root keeps a trash under itself. An entry
  * goes into a folder of its own, named by when it was deleted, so a name is never taken.
  */
 
@@ -67,7 +68,7 @@ export async function moveToInsideTrash(fs: ProjectFs, root: string, path: strin
     const holder = posix.join(trash, holderName(now));
 
     await fs.mkdir(holder, { recursive: false });
-    await fs.rename(path, posix.join(holder, posix.basename(path)), { noReplace: true });
+    await moveInside(fs, path, posix.join(holder, posix.basename(path)));
 }
 
 /* Removes what was deleted from a root longer ago than the retention. */

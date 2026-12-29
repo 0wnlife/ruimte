@@ -28,6 +28,7 @@ import { orAbsent } from '../disk/fs-error.ts';
 import { cacheKey } from '../disk/fs-place.ts';
 import { moveToInsideTrash } from '../disk/inside-trash.ts';
 import { languageOf } from '../disk/language-of.ts';
+import { moveInside } from '../disk/move-inside.ts';
 import { isInside } from '../disk/paths.ts';
 import { readAll, type FsStat, type ProjectFs } from '../disk/project-fs.ts';
 import { looksLikeSvg, sniffMime } from '../disk/sniff.ts';
@@ -496,7 +497,7 @@ export async function renameInside(place: InsidePlace, path: string, to: string,
         if (taken !== null) {
             await moveToInsideTrash(fs, target.root, target.real);
         }
-        await fs.rename(source.real, target.real, { noReplace: true });
+        await moveInside(fs, source.real, target.real);
     });
 }
 
