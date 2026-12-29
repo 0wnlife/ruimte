@@ -64,11 +64,11 @@ export function wireEnvironments(
     return {
         environments,
         places: {
-            ofProcess: (launch) => environments.ofProcess(withRuimteMcp(launch)),
-            ofProtocol: (launch) => environments.ofProtocol(withRuimteMcp(launch)),
-            ofMachine: (launch) => environments.ofMachine(withRuimteMcp(launch)),
-            startedInside: (spawn) => environments.startedInside(spawn),
-            inDaemon: (launch) => environments.inDaemon(withRuimteMcp(launch))
+            ofProcess: (launch) => environments.chats.ofProcess(withRuimteMcp(launch)),
+            ofProtocol: (launch) => environments.chats.ofProtocol(withRuimteMcp(launch)),
+            ofMachine: (launch) => environments.chats.ofMachine(withRuimteMcp(launch)),
+            startedInside: (spawn) => environments.chats.startedInside(spawn),
+            inDaemon: (launch) => environments.chats.inDaemon(withRuimteMcp(launch))
         }
     };
 }

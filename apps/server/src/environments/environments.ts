@@ -1,6 +1,6 @@
 import { realpathSync } from 'node:fs';
 import type { Socket } from 'node:net';
-import { spawnChatProcess, type BackendLaunch, type ChatSpawnOptions, type SpawnChatProcess } from '@adecore/agents/chat';
+import { spawnChatProcess, type SpawnChatProcess } from '@adecore/agents/chat';
 import { isWithin } from '@adecore/utils/path';
 import { ANSWER_TIMEOUT_MS, MAX_ENVIRONMENT_DETAIL } from '@ruimte/contracts';
 import { bestEffort } from '../best-effort.ts';
@@ -8,7 +8,7 @@ import { projectKey } from '../disk/place-key.ts';
 import { errorText } from '../error-text.ts';
 import { AgentsInside } from './agents-inside.ts';
 import { EnvironmentBindings } from './bindings.ts';
-import { insidePath } from './boot.ts';
+import { ChatStarts } from './chat-starts.ts';
 import { InsideRunner } from './inside-runner.ts';
 import { InsideStarts, type InsideTerminal, type TerminalStart } from './inside-starts.ts';
 import { PlaceResolver, type PlacedStart } from './place-resolver.ts';
@@ -24,7 +24,7 @@ import {
     type EnvironmentTarget
 } from './provider.ts';
 import { ReadySignal } from './ready-signal.ts';
-import { CHAT_ID_VARIABLE, ownerOfNode, withoutChatId, type StartOwner } from './start-owner.ts';
+import { ownerOfNode, type StartOwner } from './start-owner.ts';
 
 // Status, prepare and relay together end within the wait of the request that asked, so the person reads the machine's reason.
 const READY_DEADLINE_MS = ANSWER_TIMEOUT_MS - 5_000;
@@ -50,12 +50,6 @@ export interface EnvironmentsOptions {
 /* Where a terminal runs, settled within one deadline: the terminal inside, ready to spawn, or why it cannot. */
 export type TerminalPlace = { kind: 'machine' } | { kind: 'inside'; terminal: InsideTerminal } | { kind: 'blocked'; reason: string };
 
-/* A start of a chat, and which project's it is. */
-interface ChatStart {
-    launch: BackendLaunch;
-    owner: StartOwner;
-}
-
 /*
  * The environments of this machine: which project runs in which, whether each is ready, and how a process gets
  * inside. A binding is a person's and lives under `$RUIMTE_HOME`, never in `project.json`, which an agent with a
@@ -68,13 +62,14 @@ interface ChatStart {
 export class Environments {
     /* Whether each bound project's environment is ready, for whoever keeps something running inside. */
     readonly ready = new ReadySignal();
+    /* How each kind of chat starts where its project runs. */
+    readonly chats: ChatStarts;
     private readonly options: EnvironmentsOptions;
     private readonly bindings: EnvironmentBindings;
     private readonly agents: AgentsInside;
     private readonly starts: InsideStarts;
     private readonly preparer: EnvironmentPreparer;
     private readonly places: PlaceResolver;
-    private readonly spawn: SpawnChatProcess;
     private readonly prepared = new Map<string, Prepared>();
     private readonly refreshing = new Map<string, { generation: number; done: Promise<EnvironmentStatus> }>();
     private readonly generations = new Map<string, number>();
@@ -83,8 +78,6 @@ export class Environments {
     private readonly listeners = new Set<(status: EnvironmentStatus) => void>();
     // Why a bound project is not ready, for the reason a refused start gives.
     private readonly failures = new Map<string, string>();
-    // The `spawn` of each launch whose CLI was started inside, for `startedInside`.
-    private readonly spawnedInside = new WeakSet<SpawnChatProcess>();
     // The folders each bound project's environment was last seen to show. They outlive the placement: what a process wrote there stays.
     private readonly shown = new Map<string, readonly string[]>();
     private readonly endings: (() => void)[] = [];
@@ -92,8 +85,8 @@ export class Environments {
 
     constructor(options: EnvironmentsOptions) {
         this.options = options;
-        this.spawn = options.spawn ?? spawnChatProcess;
-        const runner = new InsideRunner(this.spawn, options.machineEnv);
+        const spawn = options.spawn ?? spawnChatProcess;
+        const runner = new InsideRunner(spawn, options.machineEnv);
 
         this.bindings = new EnvironmentBindings(options.path);
         this.agents = new AgentsInside(options.machineEnv);
@@ -105,6 +98,15 @@ export class Environments {
             title: (environment) => this.provider(environment)?.title ?? environment,
             projectsInside: () => options.hasProjectsInside()
         });
+        this.chats = new ChatStarts(
+            {
+                ownerOf: (chatId) => this.ownerOf(chatId),
+                placeNow: (start) => this.placeNow(start),
+                boundTitle: (owner) => this.boundTitle(owner)
+            },
+            this.starts,
+            spawn
+        );
     }
 
     /* The providers, once the extension host is up; a provider that comes back after a restart finds its projects again. */
@@ -292,100 +294,6 @@ export class Environments {
         }
     }
 
-    /*
-     * A chat whose CLI works in the folder its process starts in. Where it runs is decided at every start, since a project
-     * may be bound after the launch was made: the launch's own `spawn` (a test's) or the real one, on the exec prefix, with
-     * its variables on the first line of stdin. Composed after `withRuimteMcp`, whose server keeps its loopback address,
-     * which the relay answers inside.
-     */
-    ofProcess(given: BackendLaunch): BackendLaunch {
-        const { launch, owner } = this.chatStart(given);
-        const base = launch.spawn ?? this.spawn;
-
-        return { ...launch, spawn: (options) => this.spawnChat(owner, base, options) };
-    }
-
-    /*
-     * A chat whose CLI hears its folder over its protocol, which nothing maps: it can only run where that folder has the
-     * same path inside. A folder beside it that has another path there is left out, since the agent would not find it.
-     */
-    ofProtocol(given: BackendLaunch): BackendLaunch {
-        const { launch, owner } = this.chatStart(given);
-        const base = launch.spawn ?? this.spawn;
-        const lookup = this.placeNow({ owner, cwd: launch.cwd });
-        const folders = lookup.kind === 'inside' ? launch.folders?.filter((folder) => insidePath(folder, lookup.placement.mounts) === folder) : launch.folders;
-        const spawn: SpawnChatProcess = (options) => {
-            const now = this.placeNow({ owner, cwd: options.cwd });
-
-            if (now.kind === 'inside') {
-                if (now.cwd !== options.cwd) {
-                    throw new Error(
-                        `This agent is told its folder by its path on the machine, and ${now.placement.title} has it at ${now.cwd}. Mount it at ${options.cwd} there too, or use Claude Code in this project.`
-                    );
-                }
-                this.spawnedInside.add(spawn);
-            } else {
-                this.spawnedInside.delete(spawn);
-            }
-
-            return this.spawnChat(owner, base, options);
-        };
-
-        return { ...launch, ...(folders === undefined ? {} : { folders }), spawn };
-    }
-
-    /* Whether the last CLI a launch of `ofProtocol` started runs inside, so a file it names is none of this machine's. */
-    startedInside(spawn: SpawnChatProcess | undefined): boolean {
-        return spawn !== undefined && this.spawnedInside.has(spawn);
-    }
-
-    /* A chat whose CLI keeps its settings and history in a folder of this machine that goes into no environment. */
-    ofMachine(given: BackendLaunch): BackendLaunch {
-        const { launch, owner } = this.chatStart(given);
-        const base = launch.spawn ?? this.spawn;
-
-        return {
-            ...launch,
-            spawn: (options) => {
-                const title = this.boundTitle(owner);
-
-                if (title !== null) {
-                    throw new Error(
-                        `This agent keeps its settings and history on this machine, while this project runs in ${title}. Use Claude Code in this project.`
-                    );
-                }
-
-                return this.spawnChat(owner, base, options);
-            }
-        };
-    }
-
-    /*
-     * A chat that runs in the daemon itself, its commands and file tools included, so it can work only for a project that
-     * runs on the machine. `check` throws why it cannot, and is asked again as it goes on, since a project may be bound
-     * while its chat runs.
-     */
-    inDaemon(given: BackendLaunch): { launch: BackendLaunch; check(): void } {
-        const { launch, owner } = this.chatStart(given);
-
-        return {
-            launch,
-            check: () => {
-                const title = this.boundTitle(owner);
-
-                if (title !== null) {
-                    throw new Error(`runs its commands on this machine, while this project runs in ${title}. Use an agent that is installed there.`);
-                }
-
-                const lookup = this.placeNow({ owner, cwd: launch.cwd });
-
-                if (lookup.kind === 'blocked') {
-                    throw new Error(`cannot run here: ${lookup.reason}`);
-                }
-            }
-        };
-    }
-
     /* Whether any project is bound, or may be: a file of bindings that will not read says nothing. */
     hasBound(): boolean {
         return this.bindings.unreadable !== null || this.bindings.projects().length > 0;
@@ -428,26 +336,6 @@ export class Environments {
         const environment = owner.kind === 'project' ? this.bindingOf(owner.projectId) : null;
 
         return environment === null ? null : (this.provider(environment)?.title ?? environment);
-    }
-
-    /* Whose chat it is, by the id the launch carries, which goes no further than here. */
-    private chatStart(given: BackendLaunch): ChatStart {
-        const { [CHAT_ID_VARIABLE]: chatId } = given.env;
-
-        return { launch: { ...given, env: withoutChatId(given.env) }, owner: chatId === undefined ? { kind: 'unknown' } : this.ownerOf(chatId) };
-    }
-
-    private spawnChat(owner: StartOwner, base: SpawnChatProcess, options: ChatSpawnOptions): ReturnType<SpawnChatProcess> {
-        const lookup = this.placeNow({ owner, cwd: options.cwd });
-
-        if (lookup.kind === 'machine') {
-            return base(options);
-        }
-        if (lookup.kind === 'blocked') {
-            throw new Error(lookup.reason);
-        }
-
-        return this.starts.chat(lookup, base, options);
     }
 
     private refreshAll(): void {

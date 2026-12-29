@@ -239,14 +239,14 @@ afterEach(async () => {
 describe('a project with no binding', () => {
     test('runs on the machine, its chats too', () => {
         expect(placeOf()).toEqual({ kind: 'machine' });
-        const spawned = startChat(environments.ofProcess(chatLaunch(folder)));
+        const spawned = startChat(environments.chats.ofProcess(chatLaunch(folder)));
 
         expect(spawned.pid).toBeGreaterThan(0);
         expect(fake.spawned.at(-1)!.options.command).toEqual(['claude']);
     });
 
     test('a launch made before the project was bound still runs inside once it is', async () => {
-        const decorated = environments.ofProcess(chatLaunch(folder));
+        const decorated = environments.chats.ofProcess(chatLaunch(folder));
         await environments.bind('p1', 'docker/container');
 
         startChat(decorated);
@@ -315,7 +315,7 @@ describe('a bound project', () => {
         await environments.bind('p1', 'docker/container');
 
         expect(placeOf()).toMatchObject({ kind: 'blocked' });
-        const decorated = environments.ofProcess(chatLaunch(folder));
+        const decorated = environments.chats.ofProcess(chatLaunch(folder));
         expect(() => startChat(decorated)).toThrow('not ready');
     });
 
@@ -360,7 +360,7 @@ describe('a bound project', () => {
 
     test('starts a chat CLI inside, its variables on stdin and none of the machine variables', async () => {
         await environments.bind('p1', 'docker/container');
-        const decorated = environments.ofProcess(chatLaunch(folder));
+        const decorated = environments.chats.ofProcess(chatLaunch(folder));
         const before = fake.spawned.length;
 
         decorated.spawn!({
@@ -382,7 +382,7 @@ describe('a bound project', () => {
         await environments.bind('p1', 'docker/container');
         const before = fake.spawned.length;
 
-        startChat(environments.ofProcess(chatLaunch(folder)), { command: ['claude', "it's"] });
+        startChat(environments.chats.ofProcess(chatLaunch(folder)), { command: ['claude', "it's"] });
 
         const command = fake.spawned[before]!.options.command;
         expect(command).toHaveLength(3);
@@ -394,7 +394,7 @@ describe('a bound project', () => {
     test('stops a chat inside before its exec client, which may be the only way in', async () => {
         await environments.bind('p1', 'docker/container');
         let ended = false;
-        const chat = startChat(environments.ofProcess(chatLaunch(folder)), {
+        const chat = startChat(environments.chats.ofProcess(chatLaunch(folder)), {
             onExit: () => {
                 ended = true;
             }
@@ -415,7 +415,7 @@ describe('a bound project', () => {
 
     test('kills a chat inside at once when it is killed here', async () => {
         await environments.bind('p1', 'docker/container');
-        const chat = startChat(environments.ofProcess(chatLaunch(folder)));
+        const chat = startChat(environments.chats.ofProcess(chatLaunch(folder)));
         const from = fake.spawned.length;
 
         chat.kill('SIGKILL');
@@ -426,7 +426,7 @@ describe('a bound project', () => {
 
     test('looks after a chat inside whose exec client ended by itself, as on a lost connection', async () => {
         await environments.bind('p1', 'docker/container');
-        startChat(environments.ofProcess(chatLaunch(folder)));
+        startChat(environments.chats.ofProcess(chatLaunch(folder)));
         const from = fake.spawned.length;
 
         fake.spawned.at(-1)!.options.onExit(255);
@@ -692,7 +692,7 @@ describe('who a start belongs to', () => {
     });
 
     test('is unknown for a chat no project holds, which starts only where no project may run inside', async () => {
-        const stray = environments.ofProcess(chatLaunch(folder, 'stray'));
+        const stray = environments.chats.ofProcess(chatLaunch(folder, 'stray'));
 
         expect(startChat(stray).pid).toBeGreaterThan(0);
         projectsInside = true;
@@ -703,7 +703,7 @@ describe('who a start belongs to', () => {
     });
 
     test('goes no further than here: the CLI never sees the id of its chat', () => {
-        expect(environments.ofProcess(chatLaunch(folder)).env).toEqual({});
+        expect(environments.chats.ofProcess(chatLaunch(folder)).env).toEqual({});
     });
 });
 
@@ -711,7 +711,7 @@ describe('a chat whose agent is told its folder', () => {
     test('is refused where the folder has another path inside, with what to do about it', async () => {
         await environments.bind('p1', 'docker/container');
 
-        expect(() => startChat(environments.ofProtocol(chatLaunch(folder)))).toThrow(`has it at /workspaces/app. Mount it at ${folder} there too`);
+        expect(() => startChat(environments.chats.ofProtocol(chatLaunch(folder)))).toThrow(`has it at /workspaces/app. Mount it at ${folder} there too`);
     });
 
     test('runs where the folder has the same path, without the folders beside it that do not', async () => {
@@ -725,7 +725,7 @@ describe('a chat whose agent is told its folder', () => {
             })
         );
         await environments.bind('p1', 'docker/container');
-        const launch = environments.ofProtocol({ ...chatLaunch(folder), folders: [join(folder, 'more'), '/srv/docs', '/srv/other'] });
+        const launch = environments.chats.ofProtocol({ ...chatLaunch(folder), folders: [join(folder, 'more'), '/srv/docs', '/srv/other'] });
 
         startChat(launch);
 
@@ -734,7 +734,7 @@ describe('a chat whose agent is told its folder', () => {
     });
 
     test('is left as it is on the machine', () => {
-        const launch = environments.ofProtocol({ ...chatLaunch(folder), folders: ['/srv/docs'] });
+        const launch = environments.chats.ofProtocol({ ...chatLaunch(folder), folders: ['/srv/docs'] });
 
         startChat(launch);
 
@@ -745,7 +745,7 @@ describe('a chat whose agent is told its folder', () => {
 
 describe('a chat that runs in the daemon', () => {
     test('may go on until its project is bound, ready or not', async () => {
-        const { check } = environments.inDaemon(chatLaunch(folder));
+        const { check } = environments.chats.inDaemon(chatLaunch(folder));
 
         expect(check).not.toThrow();
         await environments.bind('p1', 'docker/container');
@@ -755,7 +755,7 @@ describe('a chat that runs in the daemon', () => {
     });
 
     test('may not where its project cannot be told and one may run inside', () => {
-        const { check } = environments.inDaemon(chatLaunch(folder, 'stray'));
+        const { check } = environments.chats.inDaemon(chatLaunch(folder, 'stray'));
 
         expect(check).not.toThrow();
         projectsInside = true;
@@ -833,7 +833,7 @@ describe('a terminal on its way inside', () => {
 
 describe('a chat that keeps its history on the machine', () => {
     test('does not start in a bound project, ready or not, and says why', async () => {
-        const launch = environments.ofMachine(chatLaunch(folder));
+        const launch = environments.chats.ofMachine(chatLaunch(folder));
 
         startChat(launch);
         expect(fake.spawned.at(-1)!.options.command).toEqual(['claude']);
@@ -847,16 +847,16 @@ describe('a chat that keeps its history on the machine', () => {
 
 test('tells which launch started its CLI inside', async () => {
     withProviders(provider(state, { mounts: () => Promise.resolve([{ host: folder, inside: folder }]) }));
-    const launch = environments.ofProtocol(chatLaunch(folder));
+    const launch = environments.chats.ofProtocol(chatLaunch(folder));
 
     startChat(launch);
-    expect(environments.startedInside(launch.spawn)).toBe(false);
+    expect(environments.chats.startedInside(launch.spawn)).toBe(false);
     await environments.bind('p1', 'docker/container');
     startChat(launch);
-    expect(environments.startedInside(launch.spawn)).toBe(true);
+    expect(environments.chats.startedInside(launch.spawn)).toBe(true);
     await environments.bind('p1', null);
     startChat(launch);
-    expect(environments.startedInside(launch.spawn)).toBe(false);
+    expect(environments.chats.startedInside(launch.spawn)).toBe(false);
 });
 
 function agents(accountFolders: string[] = []): EnvironmentAgents {
@@ -882,7 +882,7 @@ describe('the agent CLIs inside', () => {
     test('a chat whose CLI is not inside does not start, and says so', async () => {
         environments.useAgents(agents());
         await environments.bind('p1', 'docker/container');
-        const decorated = environments.ofProcess(chatLaunch(folder));
+        const decorated = environments.chats.ofProcess(chatLaunch(folder));
 
         expect(() => startChat(decorated, { command: ['/usr/local/bin/claude'] })).toThrow(
             'Claude Code is not installed in Docker. Install it there to use it in this project.'
@@ -922,7 +922,7 @@ describe('the agent CLIs inside', () => {
             await environments.bind('p1', 'docker/container');
             const before = fake.spawned.length;
 
-            environments.ofProcess(chatLaunch(folder)).spawn!({
+            environments.chats.ofProcess(chatLaunch(folder)).spawn!({
                 command: ['/usr/local/bin/claude', '-p'],
                 cwd: folder,
                 env: { PATH: '/usr/bin', HOME: '/home/me', ANTHROPIC_API_KEY: 'sk-test' },
@@ -1037,7 +1037,7 @@ describe('the relay of a network inside', () => {
     test('stays for a process inside after its project was bound elsewhere, and ends with that process', async () => {
         setUpTwo({ 'box-p1': 'boot/net:[1]' });
         await environments.bind('p1', 'docker/container');
-        startChat(environments.ofProcess(chatLaunch(folder)));
+        startChat(environments.chats.ofProcess(chatLaunch(folder)));
         const chat = fake.spawned.at(-1)!;
         const terminal = await insideTerminal('node-1');
         const relay = relays()[0]!;
@@ -1056,7 +1056,7 @@ describe('the relay of a network inside', () => {
     test('is joined again by a project that is bound back while a process of before holds it, also in a network not known', async () => {
         setUpTwo({});
         await environments.bind('p1', 'docker/container');
-        startChat(environments.ofProcess(chatLaunch(folder)));
+        startChat(environments.chats.ofProcess(chatLaunch(folder)));
         await environments.bind('p1', null);
 
         expect(await environments.bind('p1', 'docker/container')).toMatchObject({ ready: true });
@@ -1066,7 +1066,7 @@ describe('the relay of a network inside', () => {
     test('ends with the machine, whoever still holds it', async () => {
         setUpTwo({ 'box-p1': 'boot/net:[1]' });
         await environments.bind('p1', 'docker/container');
-        startChat(environments.ofProcess(chatLaunch(folder)));
+        startChat(environments.chats.ofProcess(chatLaunch(folder)));
 
         environments.dispose();
 
