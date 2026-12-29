@@ -23,7 +23,7 @@ import { AndroidMark } from '@/devices/AndroidMark';
 import { controlDevice } from '@/devices/control';
 import { deviceStateText, unavailableNotes } from '@/devices/device-text';
 import { DeviceControls, DeviceSurface } from '@/devices/DeviceBody';
-import { createOnCanvas } from '@/project/views';
+import { createOnCanvas } from '@/project/on-canvas';
 import { useEndpointId } from '@/state/current-endpoint';
 import { useDocument } from '@/state/document';
 import { useEndpointLabel } from '@/state/endpoints';

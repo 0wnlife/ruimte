@@ -6,7 +6,8 @@ import { createNodeAction, linkNodesAction } from '@/action-port/person-actions'
 import { useChatChooser } from '@/chat-offer/chat-chooser';
 import { chatsLinkedTo } from '@/context/sources';
 import { focusChat } from '@/plan/plan-actions';
-import { showFileOnCanvas, showInPlace } from '@/project/views';
+import { showFileOnCanvas } from '@/project/on-canvas';
+import { showInPlace } from '@/project/views';
 import { canvasOfNode } from '@/state/canvas';
 import { canvasInReach } from '@/state/canvas-target';
 import { useDocument } from '@/state/document';
