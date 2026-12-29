@@ -14,10 +14,7 @@ import { useEndpointId } from '@/state/current-endpoint';
 import { useDocument } from '@/state/document';
 import { carriesView, draggedViewId, dragging } from '@/surface/view-drag';
 import { ICON_SLOT } from './AgentRow';
-
-export function mainCanvasRowId(id: string): string {
-    return `main-canvas:${id}`;
-}
+import { mainCanvasRowId } from './main-canvas-row-id';
 
 /* The main canvases of the machine, above its projects, since each holds canvases and is part of no project. */
 export function MainCanvasRows({ mainCanvases, roving }: { mainCanvases: readonly MainCanvas[]; roving: string | null }) {

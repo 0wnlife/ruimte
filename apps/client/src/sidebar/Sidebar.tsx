@@ -1,4 +1,5 @@
 import { Icon, Menu, ScrollArea, SectionLabel, SlidingColumn } from '@adecore/ui';
+import type { MainCanvas } from '@ruimte/contracts';
 import clsx from 'clsx';
 import { ArrowDown, ArrowUp, Plus } from 'lucide-react';
 import { Fragment, useEffect, useRef, useState, type ReactNode } from 'react';
@@ -69,7 +70,8 @@ import { NeedsYouCard } from '../attention/NeedsYouCard';
 import { useActiveProject } from './active-project';
 import { useAgentStores } from './agent-node';
 import { IncompleteSources } from './IncompleteSources';
-import { mainCanvasRowId, MainCanvasRows } from './MainCanvasRows';
+import { mainCanvasRowId } from './main-canvas-row-id';
+import { MainCanvasRows } from './MainCanvasRows';
 import { useSidebarGroups } from './sidebar-groups';
 
 const NO_SEPARATORS: SeparatorPlaces = { before: {}, trailing: [] };
@@ -93,11 +95,19 @@ function newViewIn(section: SidebarSection): boolean {
     return section.kind === 'views' && section.group !== undefined && !section.group.collapsed && section.group.state === 'ready';
 }
 
-function sidebarRowOrder(sections: readonly SidebarSection[], separators: SeparatorPlaces, hidden: ReadonlySet<string>, empty: boolean): string[] {
+function sidebarRowOrder(
+    mainCanvases: readonly MainCanvas[],
+    sections: readonly SidebarSection[],
+    separators: SeparatorPlaces,
+    hidden: ReadonlySet<string>,
+    empty: boolean
+): string[] {
+    const mainCanvasRows = mainCanvases.map((mainCanvas) => mainCanvasRowId(mainCanvas.id));
     if (empty) {
-        return [];
+        return mainCanvasRows;
     }
     return [
+        ...mainCanvasRows,
         ...sections.flatMap((section) => [
             ...(section.group ? (separators.before[section.group.key] ?? []).map((separator) => separatorKey(separator.id)) : []),
             ...(section.group && hidden.has(section.group.key) ? [] : [...rowOrder([section]), ...(newViewIn(section) ? [`new-view:${section.id}`] : [])])
@@ -162,7 +172,7 @@ export function Sidebar() {
           ? buildSidebarEverywhere({ project, expandedIds, order }, groups)
           : buildSidebar({ project, expandedIds, order });
     const empty = !combined && project.views.every((view) => view.hidden);
-    const rows = [...mainCanvases.map((mainCanvas) => mainCanvasRowId(mainCanvas.id)), ...sidebarRowOrder(sections, separators, hidden, empty)];
+    const rows = sidebarRowOrder(mainCanvases, sections, separators, hidden, empty);
     const roving = rovingId !== null && rows.includes(rovingId) ? rovingId : (rows[0] ?? null);
     useEffect(() => {
         if (rovingId !== null && !rows.includes(rovingId) && roving !== null && listHadFocus.current && document.activeElement === document.body) {
